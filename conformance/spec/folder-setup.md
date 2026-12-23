@@ -2002,9 +2002,17 @@ When `folders autostart on` writes the agent, the CLI MUST set it to start the w
 
 ### `folder-setup/autostart-launchd-priority`
 
-Where the platform is macOS, when `folders autostart on` writes the agent, the CLI MUST set the agent’s `Nice` to 10 and its `LowPriorityIO` to true.
+Where the platform is macOS, when `folders autostart on` writes the agent, the CLI MUST set the agent’s `Nice` to 10.
 
-**Reason:** The watch lowers its CPU and I/O priority without privilege, as the systemd unit does under `folder-setup/autostart-systemd-priority`. Its threads also give way to foreground work through utility quality of service under `folder-setup/watch-utility-priority`.
+**Reason:** The watch lowers its CPU priority without privilege, as the systemd unit does under `folder-setup/autostart-systemd-priority`. Its threads also give way to foreground work through utility quality of service under `folder-setup/watch-utility-priority`.
+
+**Tests:** `device/folders-autostart.test.ts › writes an agent in the person's account that runs the watch of every folder by this binary's path, holding no credential, and starts it`.
+
+### `folder-setup/autostart-launchd-disk-priority`
+
+Where the platform is macOS, when `folders autostart on` writes the agent, the CLI MUST NOT set the agent’s `LowPriorityIO`.
+
+**Reason:** macOS holds that disk access back while another program uses the disk, so a person's edits could wait for minutes on a busy external disk.
 
 **Tests:** `device/folders-autostart.test.ts › writes an agent in the person's account that runs the watch of every folder by this binary's path, holding no credential, and starts it`.
 
@@ -2020,7 +2028,7 @@ Where the platform is macOS, when `folders autostart on` writes the agent, the C
 
 Where the platform is Linux, when `folders autostart on` writes the agent, the CLI MUST set the unit’s `Nice` to 10, its `IOSchedulingClass` to `best-effort` and its `IOSchedulingPriority` to 7.
 
-**Reason:** The watch lowers its CPU and I/O priority without privilege. The unit sets no `CPUWeight`, since a user manager does not always have the cpu controller delegated.
+**Reason:** The watch lowers its CPU and I/O priority without privilege. `best-effort` is the class every program has by default, and its lowest level gives the watch a smaller share of a busy disk without holding it back. The unit sets no `CPUWeight`, since a user manager does not always have the cpu controller delegated.
 
 **Tests:** `device/folders-autostart.test.ts › writes an agent in the person's account that runs the watch of every folder by this binary's path, holding no credential, and starts it`.
 

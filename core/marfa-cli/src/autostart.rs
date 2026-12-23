@@ -42,11 +42,11 @@ pub enum AutostartCommand {
     /// from and the credential the keychain keeps for it. Run again, it
     /// changes nothing unless the agent would differ, as one written by an
     /// earlier build does, or the copy of `marfa` that launchd starts is
-    /// missing or broken. The watch runs at a lower CPU and I/O priority, so
-    /// it gives way to foreground work but keeps working when every core is
-    /// busy. Once a new build is installed at the binary's path, as an
-    /// upgrade does, the watch ends after the passes under way finish and the
-    /// service manager starts the new build.
+    /// missing or broken. The watch runs at a lower CPU priority, and on Linux
+    /// at a lower I/O priority too, so it gives way to foreground work but
+    /// keeps working when every core is busy. Once a new build is installed at
+    /// the binary's path, as an upgrade does, the watch ends after the passes
+    /// under way finish and the service manager starts the new build.
     ///
     /// The watch writes to its log, `folder-watch.log` beside the folder
     /// registry. An error it makes before it opens the log goes, on macOS, to
@@ -257,8 +257,6 @@ impl Agent {
 \t<integer>{exit}</integer>
 \t<key>Nice</key>
 \t<integer>{NICE}</integer>
-\t<key>LowPriorityIO</key>
-\t<true/>
 </dict>
 </plist>
 ",
@@ -1901,10 +1899,10 @@ mod tests {
     }
 
     #[test]
-    fn the_launchd_agent_lowers_the_watch_cpu_and_io_priority_and_is_not_background_work() {
+    fn the_launchd_agent_lowers_the_watch_cpu_priority_alone_and_is_not_background_work() {
         let plist = agent("/bin/marfa").plist(launcher()).unwrap();
         assert!(plist.contains("\t<key>Nice</key>\n\t<integer>10</integer>\n"));
-        assert!(plist.contains("\t<key>LowPriorityIO</key>\n\t<true/>\n"));
+        assert!(!plist.contains("LowPriorityIO"));
         assert!(!plist.contains("ProcessType"));
     }
 
@@ -1929,14 +1927,18 @@ mod tests {
 
     #[test]
     fn an_agent_from_an_earlier_build_is_one_to_replace() {
-        const LAUNCHD_PRIORITY: &str =
-            "\t<key>Nice</key>\n\t<integer>10</integer>\n\t<key>LowPriorityIO</key>\n\t<true/>\n";
+        const LAUNCHD_PRIORITY: &str = "\t<key>Nice</key>\n\t<integer>10</integer>\n";
         for (manager, without, instead) in [
             (Manager::Launchd, LAUNCHD_PRIORITY, ""),
             (
                 Manager::Launchd,
                 LAUNCHD_PRIORITY,
                 "\t<key>ProcessType</key>\n\t<string>Background</string>\n",
+            ),
+            (
+                Manager::Launchd,
+                LAUNCHD_PRIORITY,
+                "\t<key>Nice</key>\n\t<integer>10</integer>\n\t<key>LowPriorityIO</key>\n\t<true/>\n",
             ),
             (
                 Manager::Systemd,

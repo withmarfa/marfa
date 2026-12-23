@@ -559,7 +559,6 @@ describe("folder syncing from login", () => {
         ThrottleInterval: 30,
         ExitTimeOut: 25,
         Nice: 10,
-        LowPriorityIO: true,
         StandardOutPath: launchdLog,
         StandardErrorPath: launchdLog,
       });
@@ -722,7 +721,7 @@ describe("folder syncing from login", () => {
 
     const earlier = macOS
       ? current.replace(
-          "\t<key>Nice</key>\n\t<integer>10</integer>\n\t<key>LowPriorityIO</key>\n\t<true/>\n",
+          "\t<key>Nice</key>\n\t<integer>10</integer>\n",
           "\t<key>ProcessType</key>\n\t<string>Background</string>\n",
         )
       : current.replace(
