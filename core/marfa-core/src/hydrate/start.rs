@@ -175,15 +175,7 @@ pub(super) fn position_checked(
     let went = if replays {
         super::replay::replayed(core, http, head, stop)?
     } else {
-        let (from, fingerprint) = (opening.from(), opening.fingerprint().map(str::to_string));
-        log_held(
-            http,
-            &from,
-            fingerprint.as_deref(),
-            &cursor,
-            Some(&mut opening),
-            stop,
-        )?
+        log_held(http, &mut opening, &cursor, stop)?
     };
     Ok(match went {
         None => Checked {
@@ -200,60 +192,90 @@ pub(super) fn position_checked(
     })
 }
 
-/// What the credential reads of the types the receipts still unseen name, where a copy of this instance is built under another reach.
+/// What the credential reads of the types the kept receipts name, where a copy of this instance is built under another reach.
 pub(super) fn readable_now(
     core: &Core,
     http: &Http,
     catalog: &WireCatalog,
 ) -> Result<crate::reach::Readable> {
-    let (types, edge_types) = store::restored::unseen_types(&*core.conn()?)?;
+    let (types, edge_types) = store::restored::receipt_types(&*core.conn()?)?;
     crate::reach::Readable::asked(http, catalog, &types, &edge_types)
 }
 
-pub(super) fn resume_point(
+/// `device/hydrate-log-checked`, for the cursor the copy holds.
+pub(super) fn start_compared(
     core: &Core,
     http: &Http,
-    instance: &str,
-    fence: &str,
+    restart: Option<HydrateRestart>,
     built: &Built<'_>,
     listings: &[String],
     stop: &AtomicBool,
 ) -> Result<Start> {
-    let (reached, head, from_start, fingerprint) = {
+    let planned = match restart {
+        Some(HydrateRestart::HeadPastLog | HydrateRestart::HeadAgedOut) => {
+            return Ok(Start::Fresh(restart));
+        }
+        Some(_) => Start::Fresh(restart),
+        None => resume_point(&*core.conn()?, built, listings)?,
+    };
+    let held = {
         let conn = core.conn()?;
-        if store::hydration_complete(&conn)? {
-            return Ok(Start::Fresh(None));
-        }
-        let point = store::meta_get(&conn, store::META_HYDRATE_RESUME)?;
-        let head = store::meta_get(&conn, store::META_EVENT_CURSOR)?;
-        let fingerprint = store::cursor_fingerprint(&conn)?;
-        let (Some(point), Some(head)) = (point, head) else {
-            return Ok(Start::Fresh(None));
-        };
-        let from_start = store::meta_get(&conn, store::META_HYDRATE_FROM_START)?.is_some();
-        let Ok(reached) = serde_json::from_str::<Reached>(&point) else {
-            return Ok(Start::Fresh(None));
-        };
-        if store::meta_get(&conn, store::META_INSTANCE_ID)?.as_deref() != Some(instance) {
-            return Ok(Start::Fresh(Some(HydrateRestart::InstanceChanged)));
-        }
-        if store::meta_get(&conn, crate::reach::FENCE)?.as_deref() != Some(fence) {
-            return Ok(Start::Fresh(Some(HydrateRestart::ReachChanged)));
-        }
-        if !holds_built_slice(&conn, built)?
-            || reached.indices(listings, built.edge_types).is_none()
+        let same_instance =
+            store::meta_get(&conn, store::META_INSTANCE_ID)?.as_deref() == Some(built.instance);
+        match store::meta_get(&conn, store::META_EVENT_CURSOR)?
+            .filter(|cursor| same_instance && crate::reach::cursor(cursor).is_some())
         {
-            return Ok(Start::Fresh(Some(HydrateRestart::SliceChanged)));
+            Some(cursor) => {
+                let opening = crate::restored::Opening::read(&conn, &cursor, true)?;
+                Some((opening, cursor))
+            }
+            None => None,
         }
-        (reached, head, from_start, fingerprint)
+    };
+    let Some((mut opening, cursor)) = held else {
+        return Ok(planned);
     };
     Ok(
-        match log_held(http, &head, fingerprint.as_deref(), &head, None, stop)? {
-            Some(HydrateRestart::ReachChanged) => Start::Reread(HydrateRestart::ReachChanged),
-            Some(gap) => Start::Fresh(Some(gap)),
+        match (log_held(http, &mut opening, &cursor, stop)?, planned) {
+            (None, planned) => planned,
+            (Some(HydrateRestart::ReachChanged), _) => Start::Reread(HydrateRestart::ReachChanged),
+            // A log aged past the cursor shows no restore.
+            (Some(HydrateRestart::HeadAgedOut), Start::Fresh(reason)) => Start::Fresh(reason),
+            (Some(gap), _) => Start::Fresh(Some(gap)),
+        },
+    )
+}
+
+fn resume_point(
+    conn: &rusqlite::Connection,
+    built: &Built<'_>,
+    listings: &[String],
+) -> Result<Start> {
+    if store::hydration_complete(conn)? {
+        return Ok(Start::Fresh(None));
+    }
+    let Some(reached) = store::meta_get(conn, store::META_HYDRATE_RESUME)?
+        .and_then(|point| serde_json::from_str::<Reached>(&point).ok())
+    else {
+        return Ok(Start::Fresh(None));
+    };
+    let fence = store::meta_get(conn, crate::reach::FENCE)?;
+    Ok(
+        if store::meta_get(conn, store::META_INSTANCE_ID)?.as_deref() != Some(built.instance) {
+            Start::Fresh(Some(HydrateRestart::InstanceChanged))
+        } else if fence.as_deref() != Some(built.fence) {
+            Start::Fresh(Some(HydrateRestart::ReachChanged))
+        } else if !holds_built_slice(conn, built)?
+            || reached.indices(listings, built.edge_types).is_none()
+        {
+            Start::Fresh(Some(HydrateRestart::SliceChanged))
+        } else if store::meta_get(conn, store::META_EVENT_CURSOR)?.is_none()
             // `device/schema-upgrade-restarts-fill`.
-            None if from_start => Start::Fresh(None),
-            None => Start::Resume(reached),
+            || store::meta_get(conn, store::META_HYDRATE_FROM_START)?.is_some()
+        {
+            Start::Fresh(None)
+        } else {
+            Start::Resume(reached)
         },
     )
 }
@@ -280,23 +302,11 @@ pub(super) fn refill_compared(
     if !opening.compares() {
         return Ok(None);
     }
-    let (from, fingerprint) = (opening.from(), opening.fingerprint().map(str::to_string));
-    Ok(
-        match log_held(
-            http,
-            &from,
-            fingerprint.as_deref(),
-            &cursor,
-            Some(&mut opening),
-            stop,
-        )? {
-            Some(HydrateRestart::ReachChanged) => Some(Start::Reread(HydrateRestart::ReachChanged)),
-            Some(HydrateRestart::HeadPastLog) => {
-                Some(Start::Fresh(Some(HydrateRestart::HeadPastLog)))
-            }
-            _ => None,
-        },
-    )
+    Ok(match log_held(http, &mut opening, &cursor, stop)? {
+        Some(HydrateRestart::ReachChanged) => Some(Start::Reread(HydrateRestart::ReachChanged)),
+        Some(HydrateRestart::HeadPastLog) => Some(Start::Fresh(Some(HydrateRestart::HeadPastLog))),
+        _ => None,
+    })
 }
 
 /// `device/hydrate-icon-only-catalog`: a catalog differing only in icons or creatability is adopted.

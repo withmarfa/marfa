@@ -194,6 +194,13 @@ fn a_slice_of_every_type_expects_every_type_but_system_and_leaves_the_count_out_
                 vec![scripted::copy_marker("stream_cursor", "10")],
                 Then::End,
             ),
+            scripted::stream(
+                vec![
+                    scripted::copy_marker("stream_cursor", "10"),
+                    scripted::copy_marker("stream_live", "10"),
+                ],
+                Then::End,
+            ),
             Answer::WaitFor {
                 ready: std::sync::Arc::clone(&ready),
                 answer: Box::new(scripted::stream(
@@ -210,7 +217,7 @@ fn a_slice_of_every_type_expects_every_type_but_system_and_leaves_the_count_out_
         let core = std::sync::Arc::clone(&core);
         std::thread::spawn(move || hydrate_every_type(&core))
     };
-    server.wait_for("/events", 2, std::time::Duration::from_secs(10));
+    server.wait_for("/events", 3, std::time::Duration::from_secs(10));
     let status = core.status().unwrap();
     assert_eq!(
         status.items_expected,
@@ -238,6 +245,13 @@ fn a_slice_of_every_type_expects_every_type_but_system_and_leaves_the_count_out_
                 vec![scripted::copy_marker("stream_cursor", "10")],
                 Then::End,
             ),
+            scripted::stream(
+                vec![
+                    scripted::copy_marker("stream_cursor", "10"),
+                    scripted::copy_marker("stream_live", "10"),
+                ],
+                Then::End,
+            ),
             Answer::WaitFor {
                 ready: std::sync::Arc::clone(&ready),
                 answer: Box::new(scripted::stream(
@@ -254,7 +268,7 @@ fn a_slice_of_every_type_expects_every_type_but_system_and_leaves_the_count_out_
         let core = std::sync::Arc::clone(&core);
         std::thread::spawn(move || hydrate_every_type(&core))
     };
-    server.wait_for("/events", 2, std::time::Duration::from_secs(10));
+    server.wait_for("/events", 3, std::time::Duration::from_secs(10));
     assert_eq!(core.status().unwrap().items_expected, None);
     ready.store(true, Ordering::SeqCst);
     hydrating.join().unwrap().unwrap();

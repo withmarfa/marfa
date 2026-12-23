@@ -55,7 +55,7 @@ use rows::{walk, with_overflow};
 pub(crate) use start::NOT_STALE;
 use start::{
     Built, Start, catalog_differs, checks_another_reach, expire_if_built_elsewhere, not_in_place,
-    position_checked, readable_now, refill_compared, resume_point,
+    position_checked, readable_now, refill_compared, start_compared,
 };
 
 /// Whether a hydration may clear the copy to fill it.
@@ -125,7 +125,7 @@ fn hydrate_inner(
                     server: None,
                 });
             }
-            // A restart never resumes, so this goes round at most twice.
+            // A restart never resumes, so this goes round again only for a reach that changed again.
             Attempt::Again(reason) => restart = Some(reason),
         }
     }
@@ -212,28 +212,23 @@ fn attempt(
     if checked.went == Some(HydrateRestart::ReachChanged) {
         return Ok(Attempt::Again(HydrateRestart::ReachChanged));
     }
-    let start = match checked.went.or(restart).or(ended) {
-        Some(reason) => Start::Fresh(Some(reason)),
-        None => match refill_compared(core, http, stop)? {
-            Some(start) => start,
-            None => resume_point(
-                core,
-                http,
-                &instance,
-                &fence,
-                &Built {
-                    instance: &instance,
-                    cursor: &cursor,
-                    fence: &fence,
-                    types,
-                    tier,
-                    edge_types,
-                    query,
-                },
-                &listings,
-                stop,
-            )?,
-        },
+    let built = Built {
+        instance: &instance,
+        cursor: &cursor,
+        fence: &fence,
+        types,
+        tier,
+        edge_types,
+        query,
+    };
+    let restart = checked.went.or(restart).or(ended);
+    let refused = match restart {
+        Some(_) => None,
+        None => refill_compared(core, http, stop)?,
+    };
+    let start = match refused {
+        Some(start) => start,
+        None => start_compared(core, http, restart, &built, &listings, stop)?,
     };
     if fill == Fill::InPlaceOnly
         && let Start::Fresh(Some(HydrateRestart::HeadPastLog)) = start
@@ -277,20 +272,16 @@ fn attempt(
         None => {
             let counts = counted(plain, types, tier, query);
             let pinned = read_pins(core, http, stop)?;
-            let other_reach =
-                if checked.proven && checks_another_reach(&*core.conn()?, &instance, &fence)? {
-                    Some(readable_now(core, http, &catalog_rows)?)
-                } else {
-                    None
-                };
-            let built = Built {
-                instance: &instance,
-                cursor: &cursor,
-                fence: &fence,
-                types,
-                tier,
-                edge_types,
-                query,
+            let asks = {
+                let conn = core.conn()?;
+                restarted != Some(HydrateRestart::HeadPastLog)
+                    && (checked.proven || !store::restored::in_folder(&conn)?)
+                    && checks_another_reach(&conn, &instance, &fence)?
+            };
+            let other_reach = if asks {
+                Some(readable_now(core, http, &catalog_rows)?)
+            } else {
+                None
             };
             crate::catch_up::refuse_if_stopped(stop)?;
             let mut conn = core.conn()?;
@@ -316,6 +307,10 @@ fn attempt(
             }
             // `device/queue-other-instance-held`, `device/queue-other-origin-held`.
             store::block_for_another_instance(&tx, &instance, &http.origin())?;
+            let of_instance = store::meta_get(&tx, store::META_INSTANCE_ID)?.as_deref()
+                == Some(instance.as_str());
+            let of_reach = crate::reach::built_under(&tx)?.as_deref() == Some(fence.as_str());
+            let checked_reach = other_reach.as_ref().filter(|_| checked.proven);
             if moved {
                 store::restored::release_held_back(&tx)?;
                 store::restored::forget_receipts(&tx)?;
@@ -323,19 +318,25 @@ fn attempt(
                 if !store::restored::restore_held(&tx)? {
                     store::restored::hold_copy(&tx)?;
                 }
-            } else if store::meta_get(&tx, store::META_INSTANCE_ID)?.as_deref()
-                == Some(instance.as_str())
-                && (other_reach.is_some()
-                    || crate::reach::built_under(&tx)?.as_deref() == Some(fence.as_str()))
-            {
+            } else if of_instance && (checked_reach.is_some() || of_reach) {
                 // `device/restored-checked-before-clear`; under another reach, only once the log showed what it could.
-                if other_reach.is_some() && checked.replayed {
+                if checked_reach.is_some() && checked.replayed {
                     crate::restored_rows::let_go_seen(&tx)?;
                 }
-                store::restored::hold_unseen(&tx, other_reach.as_ref())?;
+                store::restored::hold_unseen(&tx, checked_reach)?;
             } else if !store::restored::restore_held(&tx)? {
-                store::restored::release_held_back(&tx)?;
+                if store::restored::in_folder(&tx)? {
+                    store::restored::release_held_back(&tx)?;
+                } else {
+                    store::restored::release_compared(&tx)?;
+                }
                 crate::restored_rows::release(&tx)?;
+            }
+            if of_instance
+                && (other_reach.is_some() || of_reach)
+                && !store::restored::restore_held(&tx)?
+            {
+                store::fill_aside::hold(&tx, other_reach.as_ref())?;
             }
             store::restored::forget_anchor(&tx)?;
             store::forget_log_position(&tx)?;
@@ -687,6 +688,7 @@ fn attempt(
                 crate::restored::keep_taken(&tx, &catalog, lost)?;
             } else {
                 crate::restored::keep(&tx, &catalog, lost)?;
+                store::restored::release_held_back(&tx)?;
             }
             lay_queue_over(
                 &tx,

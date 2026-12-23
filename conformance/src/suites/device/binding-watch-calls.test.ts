@@ -76,7 +76,7 @@ describe("a hydration or a catch-up called on a copy that is watched", () => {
       events.set(
         ...(call === "a catch-up"
           ? [copyReplay("10", [])]
-          : [copyHeadRead("20"), copyReplay("20", [])]),
+          : [copyHeadRead("20"), copyReplay("20", []), copyReplay("20", [])]),
         // The stream the watch holds again is refused, so that only the call
         // itself can have told the listener the server was reachable.
         BUSY,
@@ -140,6 +140,7 @@ describe("a hydration or a catch-up called on a copy that is watched", () => {
       } else {
         events.set(
           held(copyHeadRead("12")),
+          copyReplay("12", []),
           copyReplay("12", []),
           heldBy(feed),
         );

@@ -269,6 +269,21 @@ pub struct Edge {
     pub updated_at: String,
 }
 
+impl From<crate::wire::WireEdge> for Edge {
+    fn from(edge: crate::wire::WireEdge) -> Self {
+        Self {
+            id: edge.id,
+            from_id: edge.from_id,
+            to_id: edge.to_id,
+            edge_type: edge.edge_type,
+            properties: edge.properties,
+            version: edge.version,
+            created_at: edge.created_at,
+            updated_at: edge.updated_at,
+        }
+    }
+}
+
 impl Edge {
     pub(crate) fn as_wire(&self) -> crate::wire::WireEdge {
         crate::wire::WireEdge {

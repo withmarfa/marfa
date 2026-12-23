@@ -132,7 +132,8 @@ CREATE TABLE IF NOT EXISTS answer_receipts (
   body TEXT,
   base TEXT CHECK (base IN ('absent', 'proven', 'unproven')),
   base_version INTEGER,
-  base_fingerprint TEXT
+  base_fingerprint TEXT,
+  conflicted_copy_id TEXT
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS answer_receipts_subject ON answer_receipts (subject, id);
 CREATE INDEX IF NOT EXISTS answer_receipts_unseen ON answer_receipts (seen, answered_at);
@@ -182,6 +183,18 @@ CREATE TABLE IF NOT EXISTS event_anchor (
 CREATE TABLE IF NOT EXISTS held_back (
   subject TEXT NOT NULL CHECK (subject IN ('item', 'edge')),
   id TEXT NOT NULL,
+  row TEXT NOT NULL,
+  PRIMARY KEY (subject, id)
+) WITHOUT ROWID;
+
+-- What this device's kept answers name, set aside from the start of a fill to
+-- its commit and compared only once a restore is found. `item_type` is the
+-- item's type, or the type of an edge's from item where the copy held it.
+CREATE TABLE IF NOT EXISTS fill_aside (
+  subject TEXT NOT NULL CHECK (subject IN ('item', 'edge')),
+  id TEXT NOT NULL,
+  item_type TEXT,
+  edge_type TEXT,
   row TEXT NOT NULL,
   PRIMARY KEY (subject, id)
 ) WITHOUT ROWID;
