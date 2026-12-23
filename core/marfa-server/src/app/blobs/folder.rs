@@ -284,11 +284,8 @@ pub fn outside(root: &Path, data: &[(&str, &Path)]) -> Result<(), Failure> {
 }
 
 impl Folder {
-    /// Takes the named folder, which must exist, making only `files/<instance id>/` inside it.
-    /// A folder whose files area went away since the server recorded it, such as a disk that
-    /// did not mount, is kept as it is, and each backup fails until it is back or the owner
-    /// adopts the folder there now. `found` is what a probe of that files area answered. It
-    /// blocks.
+    // Blocks. `found` is what a probe of the folder's files area answered. An area that went
+    // away since the server recorded it, such as a disk that did not mount, is never made anew.
     pub fn open(
         root: &Path,
         instance: &str,
