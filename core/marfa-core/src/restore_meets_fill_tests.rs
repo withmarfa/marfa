@@ -798,3 +798,322 @@ fn another_client_s_changes_during_a_fill_keep_nothing_without_a_restore() {
         }
     }
 }
+
+fn archived(version: i64, title: &str) -> Value {
+    let mut row = row("edited", version, title);
+    row["item"]["state"] = "archived".into();
+    row["item"]["updated_at"] = "2026-02-01T00:00:00Z".into();
+    row
+}
+
+fn archive_in_flight(core: &Core) -> crate::QueuedWrite {
+    let write = core
+        .transition_item_from("edited", crate::ItemState::Archived, None)
+        .unwrap();
+    store::mark_sent(&core.conn().unwrap(), &write.id).unwrap();
+    write
+}
+
+#[test]
+fn an_archive_a_restored_server_answered_replaces_no_edit_set_aside() {
+    let before = archived(1, "before");
+    for found in ["by a catch-up before the answer", "after the answer"] {
+        let server = Scripted::start();
+        let core = written(&server);
+        let write = archive_in_flight(&core);
+        if found == "after the answer" {
+            interrupted(&core, &server, SliceTier::Library);
+        } else {
+            server.on("/events", vec![head("30")]);
+            core.catch_up().unwrap_err();
+        }
+        answer_in_flight(&core, &write, &before);
+        restored(&server);
+        server.on("/items/edited", vec![answer(&before)]);
+        server.on(
+            "/items",
+            vec![page(vec![row("kept", 1, "kept"), before.clone()], None)],
+        );
+        server.on("/events", vec![head("30"), replay(vec![], "30")]);
+        hydrate(&core, SliceTier::Library).unwrap();
+        assert_eq!(kept(&core), all_lost(), "{found}");
+    }
+}
+
+#[test]
+fn an_archive_answered_during_a_fill_keeps_its_state_and_no_later_content_of_another_writer() {
+    // The witness: the archive landed in the whole copy, and a catch-up finds the restore.
+    for (during, answered) in [
+        (false, archived(2, "mine")),
+        (true, archived(2, "mine")),
+        (true, archived(3, "theirs")),
+    ] {
+        let server = Scripted::start();
+        let core = written(&server);
+        let write = archive_in_flight(&core);
+        if during {
+            interrupted(&core, &server, SliceTier::Library);
+            answer_in_flight(&core, &write, &answered);
+        } else {
+            answer_in_flight(&core, &write, &answered);
+            put(&core, std::slice::from_ref(&answered));
+            server.on("/events", vec![head("30")]);
+            core.catch_up().unwrap_err();
+        }
+        hydrated_after_restore(&core, &server);
+        let mut expected = all_lost();
+        expected.insert(2, lost("transition_item", "edited", None));
+        assert_eq!(kept(&core), expected, "during: {during}, {answered}");
+    }
+}
+
+#[test]
+fn a_tag_answered_during_a_fill_is_kept_with_its_item() {
+    // The witness: the tag landed in the whole copy, and a catch-up finds the restore.
+    for during in [false, true] {
+        let server = Scripted::start();
+        let core = written(&server);
+        let write = core.add_tag("made", "later").unwrap();
+        store::mark_sent(&core.conn().unwrap(), &write.id).unwrap();
+        // The restored server's answer names only the tags it holds.
+        let answered = json!({"tags": ["later"]});
+        if during {
+            interrupted(&core, &server, SliceTier::Library);
+            answer_in_flight(&core, &write, &answered);
+        } else {
+            answer_in_flight(&core, &write, &answered);
+            let conn = core.conn().unwrap();
+            let catalog = crate::catalog::load(&conn).unwrap();
+            let made = serde_json::from_value(row("made", 1, "made")["item"].clone()).unwrap();
+            store::put_server_item(&conn, &made, Some(&["later".into()]), &catalog).unwrap();
+            drop(conn);
+            server.on("/events", vec![head("30")]);
+            core.catch_up().unwrap_err();
+        }
+        hydrated_after_restore(&core, &server);
+        let mut expected = all_lost();
+        expected.insert(0, lost("add_tag", "made", None));
+        assert_eq!(kept(&core), expected, "during: {during}");
+    }
+}
+
+const TARGET: &str = "019a0000-0000-7000-8000-000000000001";
+
+/// This device's create of a note with an edge to `TARGET`, and what the server answers.
+fn linked_create(core: &Core) -> (crate::QueuedWrite, Value, Value) {
+    put(core, &[row(TARGET, 1, "target")]);
+    let draft = crate::Draft {
+        r#type: "core.note".into(),
+        properties: json!({"title": "linked"}).as_object().unwrap().clone(),
+        edges: [("core.related".to_string(), vec![TARGET.to_string()])].into(),
+        ..Default::default()
+    };
+    let write = core.create_item(&draft).unwrap();
+    store::mark_sent(&core.conn().unwrap(), &write.id).unwrap();
+    let id = write.item_id.clone().unwrap();
+    let mut edge = link(1, TARGET);
+    edge["id"] = "inline".into();
+    edge["from_id"] = id.as_str().into();
+    let mut made = row(&id, 1, "linked");
+    made["item"]["edges"] = json!({"core.related": {"data": [edge.clone()], "next_cursor": null}});
+    (write, made, edge)
+}
+
+/// An edit of this device whose text the server put in the conflicted copy `copy`, which the copy holds.
+fn conflicted_edit(core: &Core) -> (Value, Value) {
+    let write = in_flight(core, "my words");
+    let theirs = row("edited", 3, "their words");
+    let copied = row("copy", 1, "my words");
+    let mut derived = link(1, "edited");
+    derived["id"] = "derived".into();
+    derived["from_id"] = "copy".into();
+    derived["edge_type"] = "derived-from".into();
+    store::record_verdict(
+        &core.conn().unwrap(),
+        &write.id,
+        &store::Answered {
+            verdict: crate::Verdict::Conflicted,
+            reason: None,
+            answer: Some(
+                &json!({
+                    "item": theirs["item"],
+                    "conflict_resolution": {"fields": ["title"], "conflicted_copy_id": "copy"},
+                })
+                .to_string(),
+            ),
+            conflicted_copy_id: Some("copy"),
+        },
+    )
+    .unwrap();
+    // A person who cleared the answer leaves only the receipt to name the copy.
+    core.forget_answered().unwrap();
+    put(core, &[theirs, copied.clone()]);
+    put_edge(core, &derived);
+    (copied, derived)
+}
+
+fn put_edge(core: &Core, edge: &Value) {
+    let edge = serde_json::from_value(edge.clone()).unwrap();
+    store::put_server_edge(&core.conn().unwrap(), &edge).unwrap();
+}
+
+fn landed(core: &Core, write: &crate::QueuedWrite, made: &Value, edge: &Value) {
+    answer_in_flight(core, write, &json!({"item": made["item"]}));
+    core.conn()
+        .unwrap()
+        .execute("DELETE FROM edges WHERE from_id = ?1", [&write.item_id])
+        .unwrap();
+    put(core, std::slice::from_ref(made));
+    put_edge(core, edge);
+}
+
+fn every_receipt_shown(core: &Core) {
+    core.conn()
+        .unwrap()
+        .execute("UPDATE answer_receipts SET seen = 1", [])
+        .unwrap();
+}
+
+fn gone(server: &Scripted, paths: &[&str]) {
+    for path in paths {
+        server.on(
+            path,
+            vec![scripted::certified(scripted::refusal(404, "not_found"))],
+        );
+    }
+}
+
+/// Finds a restore in a copy a fill left part-filled, or in the whole copy by a catch-up.
+fn restore_found(core: &Core, server: &Scripted, during: bool) {
+    if during {
+        interrupted(core, server, SliceTier::Library);
+    } else {
+        server.on("/events", vec![head("30")]);
+        core.catch_up().unwrap_err();
+    }
+    hydrated_after_restore(core, server);
+}
+
+/// Hydrates a server that lists `rows` and whose log holds `since` after the copy's last event.
+fn hydrated_with_log(core: &Core, server: &Scripted, rows: Vec<Value>, since: &[String]) {
+    server.on("/items", vec![page(rows, None)]);
+    let mut log = vec![scripted::copy_marker("stream_cursor", "60"), anchor()];
+    log.extend_from_slice(since);
+    log.push(scripted::copy_marker("stream_live", "60"));
+    server.on(
+        "/events",
+        unrestored(vec![replay(vec![], "60"), scripted::stream(log, Then::End)]),
+    );
+    hydrate(core, SliceTier::Library).unwrap();
+}
+
+#[test]
+fn an_edge_a_create_carried_is_kept_with_the_item() {
+    // The witness: a catch-up of the whole copy finds the same restore.
+    for case in ["a catch-up", "a fill", "answered during a fill", "unshown"] {
+        let server = Scripted::start();
+        let core = written(&server);
+        let (write, made, edge) = linked_create(&core);
+        let id = write.item_id.clone().unwrap();
+        gone(&server, &[&format!("/items/{id}"), "/edges/inline"]);
+        server.on(
+            &format!("/items/{TARGET}"),
+            vec![answer(&row(TARGET, 1, "target"))],
+        );
+        if case == "answered during a fill" {
+            interrupted(&core, &server, SliceTier::Library);
+            answer_in_flight(&core, &write, &json!({"item": made["item"]}));
+            // The waiting create pinned the item, which the restored server does not hold.
+            let none = json!({"data": [], "metadata": [], "listed": []});
+            server.on("/items/bulk-get", vec![answer(&none)]);
+            hydrated_after_restore(&core, &server);
+        } else {
+            landed(&core, &write, &made, &edge);
+            if case == "unshown" {
+                // Restored after the copy's last event and before the create.
+                let rows = vec![row("kept", 1, "kept"), row("edited", 2, "mine")];
+                hydrated_with_log(&core, &server, rows, &[]);
+            } else {
+                every_receipt_shown(&core);
+                restore_found(&core, &server, case == "a fill");
+            }
+        }
+        let mut expected = vec![
+            lost("create_edge", "inline", None),
+            lost("create_item", &id, Some("linked")),
+        ];
+        if case != "unshown" {
+            expected.extend(all_lost());
+        }
+        expected.sort();
+        assert_eq!(kept(&core), expected, "{case}");
+    }
+}
+
+#[test]
+fn the_conflicted_copy_an_answer_made_is_kept() {
+    // The witness: a catch-up of the whole copy finds the same restore.
+    for case in ["a catch-up", "a fill", "unshown"] {
+        let server = Scripted::start();
+        let core = written(&server);
+        conflicted_edit(&core);
+        gone(&server, &["/items/copy", "/edges/derived"]);
+        if case == "unshown" {
+            server.on("/items/edited", vec![answer(&row("edited", 2, "mine"))]);
+            let rows = vec![row("kept", 1, "kept"), row("edited", 2, "mine")];
+            hydrated_with_log(&core, &server, rows, &[]);
+        } else {
+            every_receipt_shown(&core);
+            restore_found(&core, &server, case == "a fill");
+        }
+        let mut expected = vec![
+            lost("create_edge", "derived", None),
+            lost("create_item", "copy", Some("my words")),
+            lost("update_item", "edited", Some("their words")),
+        ];
+        if case != "unshown" {
+            expected.extend([
+                lost("create_edge", "link", None),
+                lost("create_item", "made", Some("made")),
+            ]);
+        }
+        expected.sort();
+        assert_eq!(kept(&core), expected, "{case}");
+    }
+}
+
+#[test]
+fn what_another_client_removed_of_an_answer_is_not_kept_without_a_restore() {
+    // The witness of each unshown case is the test above that keeps it, whose log holds no removal.
+    for shown in [false, true] {
+        let server = Scripted::start();
+        let core = written(&server);
+        let (write, made, edge) = linked_create(&core);
+        landed(&core, &write, &made, &edge);
+        let (copied, derived) = conflicted_edit(&core);
+        if shown {
+            every_receipt_shown(&core);
+        }
+        let id = write.item_id.clone().unwrap();
+        gone(&server, &["/edges/inline", "/items/copy", "/edges/derived"]);
+        server.on(&format!("/items/{id}"), vec![answer(&made)]);
+        server.on(
+            "/items/edited",
+            vec![answer(&row("edited", 3, "their words"))],
+        );
+        let mut without = made.clone();
+        without["item"]["edges"] = json!({});
+        hydrated_with_log(
+            &core,
+            &server,
+            vec![row("edited", 3, "their words"), without],
+            &[
+                edge_event("41", "edge.deleted", edge),
+                edge_event("42", "edge.deleted", derived),
+                event("43", "item.purged", &copied),
+            ],
+        );
+        assert_eq!(kept(&core), [], "shown: {shown}");
+        assert_eq!(set_aside(&core), 0);
+    }
+}

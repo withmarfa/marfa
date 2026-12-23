@@ -884,8 +884,8 @@ const SHAPES: [&str; 30] = [
     "3e621663d1bf9cc6",
     "855c9e23c705550d",
     "2a9b3318c6ec6bf4",
-    "74a8a538eefbfa74",
-    "7dea08907295c18c",
+    "76cfadcb6bfa732a",
+    "b2a95cc5e90a4446",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -2087,30 +2087,60 @@ fn a_folder_store_upgraded_from_schema_21_proves_the_line_an_items_one_binding_c
 }
 
 #[test]
-fn a_store_given_schema_28_or_29_has_its_shape_and_sets_nothing_aside_once_upgraded() {
-    for (given, version_given) in [
-        (
-            crate::store::testing::as_schema_28 as fn(&std::path::Path),
-            28,
-        ),
-        (crate::store::testing::as_schema_29, 29),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("core.sqlite");
-        let made = shape_of(&open(&dir.path().join("made.sqlite")).unwrap());
-        built_copy(&path);
-        given(&path);
-        assert_eq!(
-            crate::folder::state::hash(shape_of(&Connection::open(&path).unwrap()).as_bytes()),
-            SHAPES[version_given - 1]
-        );
-        let conn = open(&path).unwrap();
-        assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
-        assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
-        for aside in ["fill_aside", "aside_rows", "aside_tables"] {
-            assert_eq!(crate::store::count(&conn, aside).unwrap(), 0);
-        }
+fn a_store_given_schema_29_has_its_shape_and_the_newest_once_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    let made = shape_of(&open(&path).unwrap());
+    crate::store::testing::as_schema_29(&path);
+    assert_eq!(
+        crate::folder::state::hash(shape_of(&Connection::open(&path).unwrap()).as_bytes()),
+        SHAPES[28]
+    );
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+}
+
+#[test]
+fn a_store_given_schema_28_has_its_shape_and_sets_nothing_aside_once_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    let made = shape_of(&open(&dir.path().join("made.sqlite")).unwrap());
+    built_copy(&path);
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO queue (id, kind, item_id, payload, queued_at, verdict, conflicted_copy_id, idempotency_key)
+               VALUES ('held', 'update_item', 'a', '{}', '', 'conflicted', 'copy', 'k');
+             INSERT INTO answer_receipts (write_id, subject, id, removal, answered_at)
+               VALUES ('held', 'item', 'a', 0, 1), ('cleared', 'item', 'a', 0, 1);",
+        )
+        .unwrap();
+    crate::store::testing::as_schema_28(&path);
+    assert_eq!(
+        crate::folder::state::hash(shape_of(&Connection::open(&path).unwrap()).as_bytes()),
+        SHAPES[27]
+    );
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+    for aside in ["fill_aside", "aside_rows", "aside_tables"] {
+        assert_eq!(crate::store::count(&conn, aside).unwrap(), 0);
     }
+    let copies: Vec<(String, Option<String>)> = conn
+        .prepare("SELECT write_id, conflicted_copy_id FROM answer_receipts ORDER BY write_id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        copies,
+        [
+            ("cleared".into(), None),
+            ("held".into(), Some("copy".into()))
+        ]
+    );
 }
 
 #[test]

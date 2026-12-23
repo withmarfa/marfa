@@ -73,7 +73,11 @@ pub fn as_schema_28(path: &std::path::Path) {
     as_schema_29(path);
     Connection::open(path)
         .unwrap()
-        .execute_batch("DROP TABLE fill_aside; PRAGMA user_version = 28;")
+        .execute_batch(
+            "DROP TABLE fill_aside;
+             ALTER TABLE answer_receipts DROP COLUMN conflicted_copy_id;
+             PRAGMA user_version = 28;",
+        )
         .unwrap();
 }
 

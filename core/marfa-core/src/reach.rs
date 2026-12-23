@@ -423,7 +423,7 @@ pub(crate) fn owe_refill(conn: &Connection) -> Result<()> {
 
 const BUILT_UNDER: &str = "reach_built_under";
 
-/// Which of the types an unseen receipt names a credential reads, asked of the server, since an app's token cannot read its own grant.
+/// Which of the types the kept receipts name a credential reads, asked of the server, since an app's token cannot read its own grant.
 #[derive(Default)]
 pub(crate) struct Readable {
     unread_types: std::collections::HashSet<String>,

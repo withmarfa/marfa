@@ -144,6 +144,9 @@ pub(crate) fn keep_receipt(
             Some(id) => (Subject::Edge, id.clone(), None, None, true, None),
             None => return Ok(()),
         },
+        WriteKind::AddTag | WriteKind::RemoveTag | WriteKind::ReplaceTags => {
+            return super::fill_aside::take_tags(conn, row);
+        }
         _ => return Ok(()),
     };
     let base = if matches!(row.kind, WriteKind::CreateItem | WriteKind::CreateEdge) {
@@ -209,10 +212,11 @@ pub(crate) fn keep_receipt(
             body: Some(&row.body.to_string()),
             base: &base,
             seen: shown,
+            conflicted_copy_id: row.conflicted_copy_id.as_deref(),
         },
         now,
     )?;
-    super::fill_aside::take_answer(conn, subject, &id, removal, answered.as_ref())?;
+    super::fill_aside::take_answer(conn, row, subject, &id, removal, answered.as_ref())?;
     let_go_of_events(conn, now, subject, &id)
 }
 
@@ -349,6 +353,7 @@ struct Kept<'a> {
     body: Option<&'a str>,
     base: &'a Base,
     seen: bool,
+    conflicted_copy_id: Option<&'a str>,
 }
 
 fn keep(conn: &Connection, kept: &Kept<'_>, now: i64) -> Result<(), CoreError> {
@@ -362,14 +367,16 @@ fn keep(conn: &Connection, kept: &Kept<'_>, now: i64) -> Result<(), CoreError> {
     };
     conn.prepare_cached(
         "INSERT INTO answer_receipts (write_id, subject, id, version, updated_at, removal, answered_at, seen,
-                                      fingerprint, kind, body, base, base_version, base_fingerprint)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?14, ?8, ?9, ?10, ?11, ?12, ?13)
+                                      fingerprint, kind, body, base, base_version, base_fingerprint,
+                                      conflicted_copy_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?14, ?8, ?9, ?10, ?11, ?12, ?13, ?15)
          ON CONFLICT (write_id) DO UPDATE SET
            subject = excluded.subject, id = excluded.id, version = excluded.version,
            updated_at = excluded.updated_at, removal = excluded.removal,
            answered_at = excluded.answered_at, seen = excluded.seen, fingerprint = excluded.fingerprint,
            kind = excluded.kind, body = excluded.body, base = excluded.base,
-           base_version = excluded.base_version, base_fingerprint = excluded.base_fingerprint",
+           base_version = excluded.base_version, base_fingerprint = excluded.base_fingerprint,
+           conflicted_copy_id = excluded.conflicted_copy_id",
     )?
     .execute(params![
         kept.write_id,
@@ -386,6 +393,7 @@ fn keep(conn: &Connection, kept: &Kept<'_>, now: i64) -> Result<(), CoreError> {
         base_version,
         base_fingerprint,
         kept.seen,
+        kept.conflicted_copy_id,
     ])?;
     Ok(())
 }
@@ -471,6 +479,7 @@ pub(crate) fn keep_missing(
             body: None,
             base: &Base::Unproven,
             seen: false,
+            conflicted_copy_id: None,
         },
         now,
     )?;
@@ -1012,27 +1021,75 @@ pub(crate) fn any_unseen(conn: &Connection) -> Result<bool, CoreError> {
     Ok(rows.is_some() || !unseen_receipts(conn, i64::MAX)?.is_empty())
 }
 
+/// What the answers of the receipts `r` in `which` name (`device/shown-set-aside`).
+fn named(
+    conn: &Connection,
+    which: &str,
+    bound: impl rusqlite::Params,
+) -> Result<HashSet<(Subject, String)>, CoreError> {
+    let mut named = HashSet::new();
+    let mut of_copy = conn.prepare("SELECT id FROM edges WHERE from_id = ?1 OR to_id = ?1")?;
+    // Version 0 is an edge shown before the server gave it an ID.
+    let mut carried = conn.prepare(
+        "SELECT id FROM edges
+          WHERE from_id = ?1 AND version > 0
+            AND EXISTS (SELECT 1 FROM answer_receipts r, json_each(r.body, '$.edges.\"' || edge_type || '\"') target
+                         WHERE r.write_id = ?2 AND target.value = to_id)",
+    )?;
+    let mut receipts = conn.prepare(&format!(
+        "SELECT r.subject, r.id, r.kind = 'create_item', r.conflicted_copy_id, r.write_id
+           FROM answer_receipts r WHERE {which}"
+    ))?;
+    let mut rows = receipts.query(bound)?;
+    while let Some(row) = rows.next()? {
+        let (id, write): (String, String) = (row.get(1)?, row.get(4)?);
+        if row.get::<_, Option<bool>>(2)? == Some(true) {
+            for edge in carried.query_map([&id, &write], |row| row.get(0))? {
+                named.insert((Subject::Edge, edge?));
+            }
+        }
+        if let Some(copy) = row.get::<_, Option<String>>(3)? {
+            for edge in of_copy.query_map([&copy], |row| row.get(0))? {
+                named.insert((Subject::Edge, edge?));
+            }
+            named.insert((Subject::Item, copy));
+        }
+        named.insert((subject_named(&row.get::<_, String>(0)?)?, id));
+    }
+    Ok(named)
+}
+
+pub(super) fn named_kept(conn: &Connection) -> Result<HashSet<(Subject, String)>, CoreError> {
+    named(conn, &kept("r", 1), [shown_floor(now_millis())])
+}
+
 /// The item types and edge types of the items and edges the kept receipts name, of what is set aside, and of the items whose rows an unseen receipt names.
 pub(crate) fn receipt_types(
     conn: &Connection,
 ) -> Result<(BTreeSet<String>, BTreeSet<String>), CoreError> {
     let (mut types, mut edge_types) = super::fill_aside::types(conn)?;
-    let named: Vec<(Option<String>, Option<String>)> = conn
-        .prepare_cached(&format!(
-            "SELECT items.type, NULL FROM row_receipts r
-               JOIN items ON items.id = r.item_id WHERE r.seen = 0
-             UNION SELECT items.type, NULL FROM answer_receipts r
-               JOIN items ON items.id = r.id WHERE r.subject = 'item' AND {0}
-             UNION SELECT items.type, edges.edge_type FROM answer_receipts r
-               JOIN edges ON edges.id = r.id LEFT JOIN items ON items.id = edges.from_id
-              WHERE r.subject = 'edge' AND {0}",
-            kept("r", 1)
-        ))?
-        .query_map([shown_floor(now_millis())], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?
-        .collect::<Result<_, _>>()?;
-    for (item_type, edge_type) in named {
+    types.extend(
+        conn.prepare(
+            "SELECT DISTINCT items.type FROM row_receipts r
+               JOIN items ON items.id = r.item_id WHERE r.seen = 0",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?,
+    );
+    let mut item = conn.prepare("SELECT type, NULL FROM items WHERE id = ?1")?;
+    let mut edge = conn.prepare(
+        "SELECT items.type, edges.edge_type FROM edges
+           LEFT JOIN items ON items.id = edges.from_id WHERE edges.id = ?1",
+    )?;
+    for (subject, id) in named_kept(conn)? {
+        let of = match subject {
+            Subject::Item => &mut item,
+            Subject::Edge => &mut edge,
+        };
+        let held: Option<(Option<String>, Option<String>)> = of
+            .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()?;
+        let (item_type, edge_type) = held.unwrap_or_default();
         types.extend(item_type);
         edge_types.extend(edge_type);
     }
@@ -1459,8 +1516,15 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<(), CoreError> {
         }
     }
     hold_items(conn, &ids)?;
+    // An edge shown before the server gave it an ID is the one its create's answer set aside.
     let edges: Vec<(String, String, String)> = conn
-        .prepare("SELECT id, from_id, to_id FROM edges")?
+        .prepare(
+            "SELECT id, from_id, to_id FROM edges
+              WHERE version > 0 OR NOT EXISTS
+                (SELECT 1 FROM held_back h
+                  WHERE h.subject = 'edge' AND h.row ->> 'from_id' = edges.from_id
+                    AND h.row ->> 'to_id' = edges.to_id AND h.row ->> 'edge_type' = edges.edge_type)",
+        )?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<Result<_, _>>()?;
     hold_edges(conn, edges)?;
@@ -1495,30 +1559,25 @@ pub(crate) fn hold_unseen(
     if restore_held(conn)? {
         return hold_states(conn);
     }
-    let mut unseen = unseen_receipts(conn, i64::MAX)?;
-    if let Some(reach) = other_reach {
-        let mut readable = Vec::with_capacity(unseen.len());
-        for receipt in unseen {
-            if still_read(conn, reach, receipt.subject, &receipt.id)? {
-                readable.push(receipt);
-            }
+    before_fill(conn)?;
+    let mut readable = Vec::new();
+    for (subject, id) in named(conn, "r.seen = 0", [])? {
+        if match other_reach {
+            Some(reach) => still_read(conn, reach, subject, &id)?,
+            None => true,
+        } {
+            readable.push((subject, id));
         }
-        unseen = readable;
     }
-    before_fill(conn, &unseen)?;
-    let named: Vec<(Subject, String)> = unseen
-        .into_iter()
-        .map(|receipt| (receipt.subject, receipt.id))
-        .collect();
-    hold_named(conn, &named)?;
+    hold_named(conn, &readable)?;
     crate::restored_rows::hold_unseen(conn, other_reach)?;
     super::meta_set(conn, META_CHECKING, "true")
 }
 
 // What judges the rows set aside, taken before the fill replaces it.
-pub(super) fn before_fill(conn: &Connection, unseen: &[Receipt]) -> Result<(), CoreError> {
+pub(super) fn before_fill(conn: &Connection) -> Result<(), CoreError> {
     hold_states(conn)?;
-    hold_version_keeping(conn, unseen)?;
+    hold_version_keeping(conn, &unseen_receipts(conn, i64::MAX)?)?;
     // The first set-aside wins: a later fill's cursor is past events the copy never took, and its anchor is gone.
     if log_check(conn)?.is_none() {
         // An expiry dropped the cursor and anchor and kept them as the log position.

@@ -132,7 +132,8 @@ CREATE TABLE IF NOT EXISTS answer_receipts (
   body TEXT,
   base TEXT CHECK (base IN ('absent', 'proven', 'unproven')),
   base_version INTEGER,
-  base_fingerprint TEXT
+  base_fingerprint TEXT,
+  conflicted_copy_id TEXT
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS answer_receipts_subject ON answer_receipts (subject, id);
 CREATE INDEX IF NOT EXISTS answer_receipts_unseen ON answer_receipts (seen, answered_at);

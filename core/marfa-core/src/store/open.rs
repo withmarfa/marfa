@@ -67,6 +67,9 @@ CREATE TABLE fill_aside (
   row TEXT NOT NULL,
   PRIMARY KEY (subject, id)
 ) WITHOUT ROWID;
+ALTER TABLE answer_receipts ADD COLUMN conflicted_copy_id TEXT;
+UPDATE answer_receipts SET conflicted_copy_id =
+  (SELECT queue.conflicted_copy_id FROM queue WHERE queue.id = answer_receipts.write_id);
 ";
 
 const JOURNAL_UNANSWERED: &str = "
