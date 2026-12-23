@@ -292,3 +292,25 @@ fn a_scan_that_breaks_off_in_a_new_file_leaves_none_of_it_and_no_long_log_and_th
     assert_eq!(folder.scan().unwrap().created as i64, 90 - bound);
     assert_eq!(count("queue WHERE kind = 'create_item'"), 90);
 }
+
+#[test]
+fn a_statement_that_ends_the_transaction_leaves_nothing_of_the_new_file() {
+    let (dir, folder) = scanned_folder_with(serde_json::json!({ "query": {} }), None);
+    new_files(&dir, 3);
+    let sql = |sql: &str| folder.core.conn().unwrap().execute_batch(sql).unwrap();
+    sql("CREATE TRIGGER breaks BEFORE INSERT ON edges
+         BEGIN SELECT RAISE(ROLLBACK, 'the disk went'); END");
+    for _ in 0..2 {
+        let error = folder.scan().unwrap_err();
+        assert!(error.to_string().contains("the disk went"), "{error}");
+        assert!(
+            state::bindings(&folder.core.conn().unwrap())
+                .unwrap()
+                .is_empty()
+        );
+        assert!(folder.core.queue().unwrap().is_empty());
+    }
+    sql("DROP TRIGGER breaks");
+    let report = folder.scan().unwrap();
+    assert_eq!((report.created, report.lost), (3, 0), "{report:?}");
+}

@@ -152,7 +152,9 @@ impl Folder {
         let placed =
             store::catalog_scope(conn, |conn| self.queue_placement(conn, item_id, path, form));
         match placed {
-            Err(_) if !crate::store::item_held(conn, item_id)? => Ok(false),
+            Err(_) if !conn.is_autocommit() && !crate::store::item_held(conn, item_id)? => {
+                Ok(false)
+            }
             placed => placed,
         }
     }
