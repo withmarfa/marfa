@@ -85,6 +85,8 @@ interface Made {
   end: string;
   /** A note the server and the copy hold, with no link. */
   other: string;
+  /** Files waiting on their uploads. */
+  files: string[];
 }
 
 interface Later {
@@ -93,7 +95,10 @@ interface Later {
   keyed?: boolean;
   /** Whether the drain that lands the write ends as an expired copy (`queue-and-verdicts/edge-from-move-one-expiry`). */
   expires?: boolean;
-  queue: (made: Made) => Promise<void>;
+  /** Queued before the item. */
+  ahead?: (made: Made) => Promise<void>;
+  /** Queued after it. */
+  queue?: (made: Made) => Promise<void>;
   landed: (made: Made) => Promise<void>;
 }
 
@@ -171,9 +176,25 @@ const behind: Later[] = [
       expect(await linksOf(other, "references")).toContain(end);
     },
   },
+  {
+    name: "the item itself, whose links replace one the row it lands on had to another file",
+    keyed: true,
+    ahead: async ({ device, files, other }) => {
+      value(
+        await device.createEdge({
+          source: other,
+          target: files[1]!,
+          type: "references",
+        }),
+      );
+    },
+    landed: async ({ files, other }) => {
+      expect(await linksOf(other, "references")).toEqual([files[0]]);
+    },
+  },
 ];
 
-/** Makes fifty files, then an item with links to the first and to a note, which the copy holds or was made offline too, then the later write. */
+/** Makes sixty files, enough to be held for a page without the one that keeps its place, then an item with links to the first and to a note, which the copy holds or was made offline too, then the later write. */
 async function landsAheadOf(later: Later, held: boolean): Promise<void> {
   const cites = await toNotes();
   const run = newRunId();
@@ -206,7 +227,7 @@ async function landsAheadOf(later: Later, held: boolean): Promise<void> {
     ),
   );
   const files: string[] = [];
-  for (let at = 0; at < 50; at += 1) {
+  for (let at = 0; at < 60; at += 1) {
     const queued = value(
       await device.addFile(
         fileOf(`file-${String(at)}.txt`, `file ${String(at)} of ${run}`),
@@ -224,6 +245,8 @@ async function landsAheadOf(later: Later, held: boolean): Promise<void> {
         }),
       ),
     );
+  const made = { device, cites, end, other, files };
+  await later.ahead?.(made);
   const report = itemOf(
     value(
       await device.create({
@@ -236,8 +259,7 @@ async function landsAheadOf(later: Later, held: boolean): Promise<void> {
       }),
     ),
   );
-  const made = { device, cites, end, other };
-  await later.queue(made);
+  await later.queue?.(made);
 
   const drained = await device.drain();
 

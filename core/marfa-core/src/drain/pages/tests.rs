@@ -704,6 +704,27 @@ fn a_create_waits_for_its_upload_with_the_tags_and_links_behind_it() {
 }
 
 #[test]
+fn a_create_stays_ahead_of_a_later_create_that_replaces_the_links_to_it() {
+    let after = |edge_type: &str, source_id: Option<&str>| {
+        files_in_order(|core, _, _| {
+            let end = core.queue().unwrap()[1].item_id.clone().unwrap();
+            core.create_item(&Draft {
+                r#type: "core.note".into(),
+                source: source_id.map(|_| "test".into()),
+                source_id: source_id.map(str::to_string),
+                edges: [(edge_type.into(), vec![end])].into(),
+                ..Default::default()
+            })
+            .unwrap();
+        })
+    };
+    // The files' links are of the type `references`.
+    assert_eq!(after("references", Some("key")), [true; 3]);
+    assert_eq!(after("about", Some("key")), [false; 3]);
+    assert_eq!(after("references", None), [false; 3]);
+}
+
+#[test]
 fn a_create_stays_ahead_of_an_edit_and_of_an_item_made_with_a_link_to_it() {
     assert_eq!(
         files_in_order(|core, files, _| {

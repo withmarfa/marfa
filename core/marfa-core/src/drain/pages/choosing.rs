@@ -124,11 +124,15 @@ pub(super) struct Found<'a> {
 /// A later delete, or move into the bin, of any item leads every create of
 /// an edge queued before it: the server takes into the bin each item a
 /// cascading edge reaches from that item, and refuses an edge to one there.
+///
+/// A later create under a source key replaces the edges of each type it names
+/// on the row that holds the key, which it does not name.
 pub(super) fn led<'a>(standing: &Standing<'a, '_>) -> HashSet<&'a str> {
     let mut led = HashSet::new();
     let mut items: HashSet<&str> = HashSet::new();
     let mut edges: HashSet<&str> = HashSet::new();
     let mut links: HashSet<(&str, &str, &str)> = HashSet::new();
+    let mut replaced: HashSet<&str> = HashSet::new();
     let mut bins = false;
     for row in standing
         .all
@@ -149,6 +153,7 @@ pub(super) fn led<'a>(standing: &Standing<'a, '_>) -> HashSet<&'a str> {
             .and_then(serde_json::Value::as_str);
         if row.kind == WriteKind::CreateEdge {
             let named = bins
+                || edge_type.is_some_and(|kind| replaced.contains(kind))
                 || [from, to]
                     .into_iter()
                     .flatten()
@@ -165,6 +170,14 @@ pub(super) fn led<'a>(standing: &Standing<'a, '_>) -> HashSet<&'a str> {
         } else {
             bins |= bins_an_item(row);
             items.extend(items_named(row));
+            if row.body.get("source_id").is_some() {
+                let drawn = row.body.get("edges").and_then(serde_json::Value::as_object);
+                replaced.extend(
+                    drawn
+                        .into_iter()
+                        .flat_map(|edges| edges.keys().map(String::as_str)),
+                );
+            }
         }
         edges.extend(row.edge_id.as_deref());
     }
