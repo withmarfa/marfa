@@ -1063,7 +1063,7 @@ pub(super) fn named_kept(conn: &Connection) -> Result<HashSet<(Subject, String)>
     named(conn, &kept("r", 1), [shown_floor(now_millis())])
 }
 
-/// The item types and edge types of the items and edges the kept receipts name, of what a fill set aside, and of the items whose rows an unseen receipt names.
+/// The item types and edge types of the items and edges the kept receipts name, of what is set aside, and of the items whose rows an unseen receipt names.
 pub(crate) fn receipt_types(
     conn: &Connection,
 ) -> Result<(BTreeSet<String>, BTreeSet<String>), CoreError> {

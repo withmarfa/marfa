@@ -28,6 +28,10 @@ pub(crate) struct Opening {
     /// When the stream was asked for, on the store's clock: a receipt
     /// answered before it is one the stream had the chance to show.
     opened: i64,
+    /// The tables set aside that were whole when the stream was asked for.
+    whole: Vec<crate::restored_rows::aside::Whole>,
+    /// The log holds the event at the cursor, or the last the copy took.
+    proven: bool,
     checked: bool,
 }
 
@@ -67,7 +71,10 @@ impl Opening {
             true => store::restored::anchor(conn)?,
             false => None,
         };
-        Self::compared(cursor, fingerprint, anchor)
+        Ok(Self {
+            whole: crate::restored_rows::aside::whole(conn)?,
+            ..Self::compared(cursor, fingerprint, anchor)?
+        })
     }
 
     /// Compares a cursor with the fingerprint or anchor kept beside it, as an expiry keeps them.
@@ -84,6 +91,8 @@ impl Opening {
             settled: anchor.is_none(),
             anchor,
             opened: store::now_millis(),
+            whole: Vec::new(),
+            proven: false,
             checked: false,
         })
     }
@@ -96,6 +105,8 @@ impl Opening {
             anchor: None,
             settled: true,
             opened: 0,
+            whole: Vec::new(),
+            proven: false,
             checked: true,
         }
     }
@@ -125,9 +136,11 @@ impl Opening {
     }
 
     pub(crate) fn heard(&mut self, kind: &str, id: Option<&str>, payload: &EventPayload) -> Heard {
-        if kind == "stream_cursor" && self.fingerprint.is_some() && payload.resume_checked.is_none()
-        {
-            return Heard::Unchecked;
+        if kind == "stream_cursor" && self.fingerprint.is_some() {
+            if payload.resume_checked.is_none() {
+                return Heard::Unchecked;
+            }
+            self.proven = payload.resume_checked == Some(true);
         }
         let Some((anchor, print)) = &self.anchor else {
             return match id.and_then(crate::reach::cursor) {
@@ -154,9 +167,9 @@ impl Opening {
         };
         if !self.settled && at >= *anchor {
             self.settled = true;
-            if at == *anchor
-                && !store::restored::same_print(print, &store::restored::event_print(kind, payload))
-            {
+            self.proven = at == *anchor
+                && store::restored::same_print(print, &store::restored::event_print(kind, payload));
+            if at == *anchor && !self.proven {
                 return Heard::Went(format!(
                     "the server's event log holds another event at {at}, the last this copy took, {RESTORED}"
                 ));
@@ -206,7 +219,16 @@ pub(crate) fn went_back(
     if crate::restored_rows::lost(core, http, stop, opening.opened)? {
         return Err(CoreError::expired(format!("{LOST_WRITE}, {RESTORED}")));
     }
-    store::restored::stream_checked(&*core.conn()?)
+    store::restored::stream_checked(&*core.conn()?)?;
+    if !opening.proven {
+        return Ok(());
+    }
+    crate::busy::retrying(&core.conn, stop, || {
+        let mut conn = core.conn()?;
+        let tx = conn.transaction()?;
+        crate::restored_rows::aside::let_go_proven(&tx, &opening.whole)?;
+        Ok(tx.commit()?)
+    })
 }
 
 fn judged(http: &Http, stop: &AtomicBool, receipt: &Receipt, folder: bool) -> Result<Option<bool>> {
@@ -2038,6 +2060,8 @@ mod tests {
             anchor: Some((anchor, print.into())),
             settled: false,
             opened: 0,
+            whole: Vec::new(),
+            proven: false,
             checked: false,
         }
     }

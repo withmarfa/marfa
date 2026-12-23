@@ -39,7 +39,7 @@ const REREAD_PAGE: i64 = 1000;
 const OWED: &str = "owed";
 pub(crate) const FILLING: &str = "filling";
 pub(crate) const WHOLE: &str = "whole";
-const ONLINE: &str = "online";
+pub(crate) const ONLINE: &str = "online";
 
 /// What one pass over the tables not yet whole did.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -192,6 +192,12 @@ fn drop_table(conn: &Connection, item: &str, table: &str) -> Result<()> {
         conn.execute(sql, params![item, table])?;
     }
     Ok(())
+}
+
+/// The server answers a table gone where it purged the item, and where it was restored to before the item was made.
+fn drop_gone(conn: &Connection, item: &str, table: &str) -> Result<()> {
+    crate::restored_rows::hold_named(conn, Some((item, table)))?;
+    drop_table(conn, item, table)
 }
 
 pub(crate) fn owe_table(conn: &Connection, item: &str, table: &str) -> Result<()> {
@@ -814,7 +820,7 @@ fn advance(
             Ok(())
         })
     };
-    let gone = || write(&|tx| drop_table(tx, item, table));
+    let gone = || write(&|tx| drop_gone(tx, item, table));
     if state == OWED && !crate::store::untaken_creates_for_item(&*core.conn()?, item)?.is_empty() {
         let moved = crate::busy::transaction(core, context, stop, |tx| {
             if !still(tx)? {
@@ -1247,7 +1253,7 @@ pub(crate) fn take_reread(conn: &Connection, reread: &Reread) -> Result<Vec<(Str
     let mut changed: Vec<(String, String)> = Vec::new();
     for (item, table) in &reread.gone {
         if holds_rows(conn, item, table)? {
-            drop_table(conn, item, table)?;
+            drop_gone(conn, item, table)?;
             changed.push((item.clone(), table.clone()));
         }
     }
@@ -1339,7 +1345,7 @@ pub(crate) fn take_again(
             return Ok(());
         }
         // Set aside before a taken write is dropped, so a server restore can still find it.
-        crate::restored_rows::hold_named(tx, Some((item, table)))?;
+        crate::restored_rows::hold_replaced(tx, item, table, ids)?;
         for (id, before) in ids.iter().zip(&before) {
             // An event applied while the read was out may be later than it.
             if crate::row_writes::answered_version(tx, item, table, id)? != *before {
@@ -1383,7 +1389,7 @@ pub(crate) fn apply(conn: &Connection, event: &RowsEvent, read: Option<&Named>) 
     }
     let read = match read {
         Some(Named::Gone) => {
-            drop_table(conn, item, table)?;
+            drop_gone(conn, item, table)?;
             return Ok(Applied::Changed);
         }
         Some(Named::Failed) => {

@@ -57,7 +57,8 @@ pub(crate) fn hold(conn: &Connection, other_reach: Option<&Readable>) -> Result<
             edges.push((edge.id, edge.from_id, edge.to_id));
         }
     }
-    beneath_edges(conn, edges, |edge| put_edge(conn, &edge))
+    beneath_edges(conn, edges, |edge| put_edge(conn, &edge))?;
+    crate::restored_rows::aside::hold_for_fill(conn, other_reach)
 }
 
 // An item type the copy did not hold is left to the comparison, which asks the server.
@@ -86,7 +87,7 @@ pub(super) fn promote(conn: &Connection) -> Result<(), CoreError> {
         "INSERT OR REPLACE INTO held_back (subject, id, row) SELECT subject, id, row FROM fill_aside;
          DELETE FROM fill_aside;",
     )?;
-    Ok(())
+    crate::restored_rows::aside::promote(conn)
 }
 
 // Any other row a part-filled copy holds may come from a restored server.
@@ -303,14 +304,17 @@ pub(super) fn take_tags(conn: &Connection, write: &QueuedWrite) -> Result<(), Co
 
 pub(crate) fn let_go_removed(conn: &Connection, payload: &EventPayload) -> Result<(), CoreError> {
     match (&payload.item, &payload.edge) {
-        (Some(item), _) => let_go(conn, Subject::Item, &item.id),
+        (Some(item), _) => {
+            let_go(conn, Subject::Item, &item.id)?;
+            crate::restored_rows::aside::let_go_item(conn, &item.id)
+        }
         (None, Some(edge)) => let_go(conn, Subject::Edge, &edge.id),
         (None, None) => Ok(()),
     }
 }
 
 pub(super) fn types(conn: &Connection) -> Result<(BTreeSet<String>, BTreeSet<String>), CoreError> {
-    let mut types = (BTreeSet::new(), BTreeSet::new());
+    let mut types = (crate::restored_rows::aside::types(conn)?, BTreeSet::new());
     for (item_type, edge_type) in type_pairs(conn)? {
         types.0.extend(item_type);
         types.1.extend(edge_type);

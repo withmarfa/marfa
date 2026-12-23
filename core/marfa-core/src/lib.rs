@@ -104,6 +104,8 @@ mod request_limit_tests;
 mod resend_tests;
 #[cfg(test)]
 mod restore_meets_fill_tests;
+#[cfg(all(test, debug_assertions))]
+mod restore_meets_tables_tests;
 #[cfg(test)]
 mod restore_while_filling_tests;
 mod restored;

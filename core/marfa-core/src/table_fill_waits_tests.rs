@@ -52,7 +52,7 @@ fn ledger() -> Value {
         "id": LEDGER,
         "fields": {},
         "tables": {
-            "steps": {"columns": {"a": {"type": "string"}}},
+            "steps": {"columns": {"a": {"type": "string"}, "b": {"type": "string"}}},
             "notes": {"columns": {"a": {"type": "string"}}},
         },
     })
@@ -141,7 +141,7 @@ pub(crate) fn until(ready: &Arc<AtomicBool>, answer: Answer) -> Answer {
     }
 }
 
-fn slice() -> Vec<String> {
+pub(crate) fn slice() -> Vec<String> {
     vec![NOTE.into(), LEDGER.into()]
 }
 
@@ -153,7 +153,7 @@ pub(crate) struct Copy {
     pub(crate) go: Arc<AtomicBool>,
 }
 
-fn open(path: &Path, server: &Scripted) -> Core {
+pub(crate) fn open(path: &Path, server: &Scripted) -> Core {
     Core::open(
         path,
         Some(Server {

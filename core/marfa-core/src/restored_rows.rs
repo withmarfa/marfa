@@ -14,6 +14,9 @@ use crate::store::{self, Cached};
 use crate::wire::RowsEvent;
 use crate::{Core, CoreError, Result};
 
+pub(crate) mod aside;
+mod undos;
+
 pub(crate) fn batch_seen(conn: &Connection, batch: &str) -> Result<bool> {
     Ok(conn
         .query_row_cached("SELECT 1 FROM rows_seen WHERE batch = ?1", [batch], |_| {
@@ -123,6 +126,9 @@ pub(crate) fn keep_receipts(
         not_kept("row_receipts", 1)
     ))?
     .execute([shown_floor(now)])?;
+    conn.prepare_cached("DELETE FROM row_receipts_past WHERE answered_at < ?1")?
+        .execute([shown_floor(now)])?;
+    let undoes = undos::undone_batch(write);
     let ord: i64 = conn.query_row_cached(
         "SELECT COALESCE(MAX(ord), 0) + 1 FROM row_receipts",
         [],
@@ -130,21 +136,30 @@ pub(crate) fn keep_receipts(
     )?;
     for (id, (effect, fingerprint)) in effects(write, results) {
         let removal = effect == Effect::Delete;
-        conn.prepare_cached(
-            "DELETE FROM row_receipts
-              WHERE item_id = ?1 AND name = ?2 AND id = ?3 AND removal = ?4 AND write_id <> ?5",
-        )?
-        .execute(params![item, table, id, !removal, write.id])?;
+        for replaced in [
+            "INSERT OR REPLACE INTO row_receipts_past
+               (item_id, name, id, batch, removal, answered_at, fingerprint, ord, undoes)
+             SELECT item_id, name, id, batch, removal, answered_at, fingerprint, ord, undoes
+               FROM row_receipts",
+            "DELETE FROM row_receipts",
+        ] {
+            conn.prepare_cached(&format!(
+                "{replaced}
+                  WHERE item_id = ?1 AND name = ?2 AND id = ?3 AND removal = ?4 AND write_id <> ?5"
+            ))?
+            .execute(params![item, table, id, !removal, write.id])?;
+        }
         let (_, patch) = effect.stored();
         conn.prepare_cached(
             "INSERT INTO row_receipts
                (write_id, item_id, name, id, batch, at, removal, answered_at, seen, fingerprint,
-                patch, ord)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                patch, ord, undoes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT (write_id, id) DO UPDATE SET
                batch = excluded.batch, at = excluded.at, removal = excluded.removal,
                answered_at = excluded.answered_at, seen = excluded.seen,
-               fingerprint = excluded.fingerprint, patch = excluded.patch, ord = excluded.ord",
+               fingerprint = excluded.fingerprint, patch = excluded.patch, ord = excluded.ord,
+               undoes = excluded.undoes",
         )?
         .execute(params![
             write.id,
@@ -158,7 +173,8 @@ pub(crate) fn keep_receipts(
             seen,
             fingerprint,
             patch,
-            ord
+            ord,
+            undoes
         ])?;
     }
     conn.prepare_cached("UPDATE rows_laid SET at = ?2 WHERE batch = ?1")?
@@ -174,6 +190,7 @@ pub(crate) fn seen_by(conn: &Connection, event: &RowsEvent) -> Result<()> {
         .execute([batch])?;
     if receipts == 0 {
         row_writes::seen_first(conn, item, table, batch)?;
+        aside::let_go_changed(conn, event)?;
     }
     for row in event.rows.iter().filter(|row| row.deleted) {
         conn.prepare_cached("DELETE FROM held_rows WHERE item_id = ?1 AND name = ?2 AND id = ?3")?
@@ -264,12 +281,14 @@ fn compose(
 /// A receipt's row, removal, patch, fingerprint and time.
 type StoredReceipt = (String, bool, Option<String>, Option<String>, String);
 
-/// Sets aside the final outcome of this device's kept writes to each row named, or to every row of the table; one already set aside stays as it was (`device/restored-rows-final`).
-fn hold_outcomes(conn: &Connection, item: &str, table: &str, only: Option<&str>) -> Result<()> {
+/// Sets aside the final outcome of this device's kept writes to every row of the table, or to each a write no event has shown names; one already set aside stays as it was (`device/restored-rows-final`).
+fn hold_outcomes(conn: &Connection, item: &str, table: &str, only_unseen: bool) -> Result<()> {
     let receipts: Vec<StoredReceipt> = conn
         .prepare_cached(&format!(
             "SELECT id, removal, patch, fingerprint, at FROM row_receipts
-              WHERE item_id = ?1 AND name = ?2 AND {} AND (?4 IS NULL OR id = ?4)
+              WHERE item_id = ?1 AND name = ?2 AND {}
+                AND (NOT ?4 OR id IN (SELECT id FROM row_receipts
+                                       WHERE item_id = ?1 AND name = ?2 AND seen = 0))
                 AND NOT EXISTS (SELECT 1 FROM held_outcomes h
                                  WHERE h.item_id = row_receipts.item_id
                                    AND h.name = row_receipts.name AND h.id = row_receipts.id)
@@ -277,7 +296,7 @@ fn hold_outcomes(conn: &Connection, item: &str, table: &str, only: Option<&str>)
             kept("row_receipts", 3)
         ))?
         .query_map(
-            params![item, table, shown_floor(store::now_millis()), only],
+            params![item, table, shown_floor(store::now_millis()), only_unseen],
             |row| {
                 Ok((
                     row.get(0)?,
@@ -337,7 +356,12 @@ pub(crate) fn fold(
     let (Some(item), Some(table)) = (write.item_id.as_deref(), write.table.as_deref()) else {
         return Ok(());
     };
-    if marked(conn, item, table)?.is_none() {
+    let marked = marked(conn, item, table)?;
+    if marked != Some(true) {
+        aside::take_answer(conn, write, (item, table), at, results)?;
+    }
+    undos::found_unchanged(conn, write, item, table, results)?;
+    if marked.is_none() {
         return Ok(());
     }
     let held = |id: &str| -> Result<Option<row_writes::RowText>> {
@@ -560,10 +584,12 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
         );
         let conn = core.conn()?;
         let Some(read) = crate::restored::heard(read)? else {
-            conn.prepare_cached(
-                "DELETE FROM row_receipts WHERE item_id = ?1 AND name = ?2 AND answered_at < ?3",
-            )?
-            .execute(params![item, table, before])?;
+            for from in ["row_receipts", "row_receipts_past"] {
+                conn.prepare_cached(&format!(
+                    "DELETE FROM {from} WHERE item_id = ?1 AND name = ?2 AND answered_at < ?3"
+                ))?
+                .execute(params![item, table, before])?;
+            }
             continue;
         };
         let gone = !read;
@@ -597,7 +623,8 @@ pub(crate) fn forget_changes(conn: &Connection) -> Result<()> {
 }
 
 pub(crate) fn forget(conn: &Connection) -> Result<()> {
-    conn.execute("DELETE FROM row_receipts", [])?;
+    conn.execute_batch("DELETE FROM row_receipts; DELETE FROM row_receipts_past;")?;
+    aside::forget(conn)?;
     release(conn)
 }
 
@@ -605,6 +632,22 @@ pub(crate) fn release(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "DELETE FROM held_rows; DELETE FROM held_outcomes; DELETE FROM held_tables;",
     )?;
+    Ok(())
+}
+
+/// Lets go of what no restore found set aside to compare; a table a restore set aside still waits for its fill.
+pub(crate) fn release_unproven(conn: &Connection) -> Result<()> {
+    for from in ["held_rows", "held_outcomes"] {
+        conn.execute(
+            &format!(
+                "DELETE FROM {from} WHERE EXISTS (
+                   SELECT 1 FROM held_tables h
+                    WHERE h.item_id = {from}.item_id AND h.name = {from}.name AND h.restored = 0)"
+            ),
+            [],
+        )?;
+    }
+    conn.execute("DELETE FROM held_tables WHERE restored = 0", [])?;
     Ok(())
 }
 
@@ -675,7 +718,7 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
             continue;
         };
         mark(conn, &item, &table, true)?;
-        hold_outcomes(conn, &item, &table, None)?;
+        hold_outcomes(conn, &item, &table, false)?;
         if !rows {
             continue;
         }
@@ -701,26 +744,45 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Keeps what the server may have lost of the rows a clear of the copy would take (`device/restored-checked-before-clear`).
+/// Keeps what the server may have lost of the rows a clear of the copy, or of the table `only` names, would take (`device/restored-checked-before-clear`, `device/shown-rows-set-aside`).
 pub(crate) fn hold_named(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> {
-    let named: Vec<(String, String, String, bool)> = conn
-        .prepare_cached(
-            "SELECT DISTINCT item_id, name, id, removal FROM row_receipts
-              WHERE seen = 0 AND (?1 IS NULL OR (item_id = ?1 AND name = ?2))",
-        )?
-        .query_map(
-            params![only.map(|only| only.0), only.map(|only| only.1)],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )?
-        .collect::<rusqlite::Result<_>>()?;
-    for (item, table, id, removal) in named {
+    aside::hold(conn, only)?;
+    hold_compared(conn, only)
+}
+
+/// [`hold_named`], before a read replaces only `ids`.
+pub(crate) fn hold_replaced(
+    conn: &Connection,
+    item: &str,
+    table: &str,
+    ids: &[String],
+) -> Result<()> {
+    aside::hold_replaced(conn, item, table, ids)?;
+    hold_compared(conn, Some((item, table)))
+}
+
+fn hold_compared(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> {
+    let mut named: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    let mut query = conn.prepare_cached(
+        "SELECT DISTINCT item_id, name, CASE removal WHEN 0 THEN id END FROM row_receipts
+          WHERE seen = 0 AND (?1 IS NULL OR (item_id = ?1 AND name = ?2))",
+    )?;
+    let rows = query.query_map(
+        params![only.map(|only| only.0), only.map(|only| only.1)],
+        |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?)),
+    )?;
+    for row in rows {
+        let (table, put): (_, Option<String>) = row?;
+        named.entry(table).or_default().extend(put);
+    }
+    for ((item, table), put) in named {
         let Some(rows) = holdable(conn, &item, &table)? else {
             continue;
         };
         mark(conn, &item, &table, false)?;
-        hold_outcomes(conn, &item, &table, Some(&id))?;
-        if rows && !removal {
-            hold_row(conn, &item, &table, &id)?;
+        hold_outcomes(conn, &item, &table, true)?;
+        for id in put.iter().filter(|_| rows) {
+            hold_row(conn, &item, &table, id)?;
         }
     }
     Ok(())
@@ -807,6 +869,7 @@ pub(crate) fn let_go_seen(conn: &Connection) -> Result<()> {
 }
 
 pub(crate) fn let_go_unheld(conn: &Connection) -> Result<()> {
+    aside::let_go_unheld(conn)?;
     for table in ["held_rows", "held_outcomes", "held_tables"] {
         conn.execute(
             &format!(
@@ -995,6 +1058,7 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str) -> Result<()
             None => continue,
         };
         if let Some(kept) = planned(&id, effect, copy.get(&id), server.as_ref())? {
+            aside::let_go(conn, item, table, &id)?;
             plan.insert(id, kept);
         }
     }
