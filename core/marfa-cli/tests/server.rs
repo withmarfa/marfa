@@ -5580,9 +5580,9 @@ fn a_second_run_of_the_same_install_counts_no_start() {
     let mut first = rig.run_server(&[NEW, ("FAKE_SERVER_TRAP", "0")]);
     wait_for(&rig.state.join("ready"));
     assert_eq!(rig.starts(), Some(1));
-    let mut second = rig.run_server(&[NEW, ("FAKE_SERVER_EXIT", "1")]);
+    let mut second = rig.run_server(&[NEW, ("MARFA_TEST_LET_GO_MS", "1000")]);
     let status = ended(&mut second, 20).expect("the second run did not end");
-    assert_eq!(status.code(), Some(1), "{}", rig.run_said());
+    assert_eq!(status.code(), Some(75), "{}", rig.run_said());
     assert_eq!(rig.starts(), Some(1));
     signal(&first, "TERM");
     ended(&mut first, 20).expect("run did not end");
@@ -6140,25 +6140,51 @@ fn folders_made_above_the_install_folder_are_not_writable_by_others_under_any_um
 }
 
 #[test]
-fn only_the_run_that_holds_the_lock_tells_the_server_it_may_update_itself() {
-    let rig = Rig::new("u-fresh");
+fn a_run_starts_no_server_while_another_run_of_the_install_goes_on() {
+    let rig = Rig::new("u-beside");
+    rig.native_installed(&["--access", "local"]);
+    let mut first = rig.run_server(&[("FAKE_SERVER_TRAP", "0")]);
+    wait_for(&rig.state.join("ready"));
+    let wait = ("MARFA_TEST_LET_GO_MS", "1000");
+    assert_eq!(rig.started_once(&[wait]), Some(75), "{}", rig.run_said());
+    assert!(!rig.server_started(), "{}", rig.run_said());
+    assert!(
+        rig.run_said().contains("starts no server"),
+        "{}",
+        rig.run_said()
+    );
+    assert!(first.try_wait().unwrap().is_none());
+    signal(&first, "TERM");
+    ended(&mut first, 20).expect("run did not end");
+    assert_eq!(rig.started_once(&[wait]), Some(0), "{}", rig.run_said());
+    assert!(rig.server_started(), "the witness: {}", rig.run_said());
+}
+
+#[test]
+fn a_run_waits_for_the_last_one_to_end_and_its_server_may_update_itself() {
+    let rig = Rig::new("u-after");
     rig.native_installed(&["--access", "local"]);
     assert!(!rig.update_record().exists(), "no update has run here");
     let mut first = rig.run_server(&[("FAKE_SERVER_TRAP", "0")]);
     wait_for(&rig.state.join("ready"));
-    let marked = |env: &str| {
-        env.lines()
-            .any(|line| line.starts_with("MARFA_INSTALL_DIR="))
-    };
-    let env = fs::read_to_string(rig.state.join("server-env")).unwrap();
-    assert!(marked(&env), "the witness: {env}");
     fs::remove_file(rig.state.join("server-env")).unwrap();
-    let mut second = rig.run_server(&[("FAKE_SERVER_EXIT", "1")]);
-    ended(&mut second, 20).expect("the second run did not end");
-    let env = fs::read_to_string(rig.state.join("server-env")).unwrap();
-    assert!(!marked(&env), "{env}");
+    let mut second = rig.run_server(&[]);
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(
+        second.try_wait().unwrap().is_none() && !rig.server_started(),
+        "the second run did not wait: {}",
+        rig.run_said()
+    );
     signal(&first, "TERM");
     ended(&mut first, 20).expect("run did not end");
+    let status = ended(&mut second, 20).expect("the second run did not end");
+    assert_eq!(status.code(), Some(0), "{}", rig.run_said());
+    let env = fs::read_to_string(rig.state.join("server-env")).unwrap();
+    assert!(
+        env.lines()
+            .any(|line| line.starts_with("MARFA_INSTALL_DIR=")),
+        "{env}"
+    );
 }
 
 /// A server that a stop of its service left running. The system shows the environment of no program of its own, such as the shell a stand-in script runs in, so this runs a copy of the test program, and with no arguments, as a server has none.

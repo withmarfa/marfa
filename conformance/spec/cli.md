@@ -2834,6 +2834,22 @@ If the server has not ended 15 seconds after `marfa server run` passed a stop on
 
 **Tests:** `cli/server-stop.test.ts › ends a server that outlives the grace of a stop`.
 
+### `cli/server-run-waits-for-last`
+
+If another `marfa server run` holds a native install's update lock when `marfa server run` starts, then the CLI MUST wait up to 30 seconds for that lock before it starts the server.
+
+**Reason:** a service manager can start `marfa server run` again while the last one still ends, such as when the copy that launchd started was killed. The lock is what lets the server update itself.
+
+**Tests:** `cli/server-stop.test.ts › starts no server beside another run of the install, and waits for one that is ending`.
+
+### `cli/server-run-not-beside-another`
+
+If another `marfa server run` still holds a native install's update lock after those 30 seconds, then the CLI MUST exit without starting a server, with a status that its service manager starts it again on.
+
+**Reason:** the server would run without the update lock, and could not update itself until its next start.
+
+**Tests:** `cli/server-stop.test.ts › starts no server beside another run of the install, and waits for one that is ending`.
+
 ### `cli/server-stop-waits`
 
 Where a launchd agent runs a native install, when a person runs `marfa server stop`, the CLI MUST NOT exit 0 while the install's server runs.

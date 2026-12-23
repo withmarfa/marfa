@@ -576,7 +576,7 @@ Where the server is installed as a service by `marfa server install`, when a cal
 
 Where `marfa server run` runs with `--dir` and holds the install's update lock, when it starts and how an earlier update ended is not written, the CLI MUST try again to write it before it starts the server.
 
-**Reason:** once the disk has room, a restart of the service writes the outcome, whatever the server does. A run without `--dir`, a second run of the same install and a `--check` hold no lock, so they leave the record to the one that does.
+**Reason:** once the disk has room, a restart of the service writes the outcome, whatever the server does. A run without `--dir` and a `--check` hold no lock, so they leave the record to the one that does.
 
 **Tests:** `cli/server-run-updates.test.ts › keeps a put-back it cannot write as the last update, and marfa server run writes it before it starts the server once the disk has room`.
 

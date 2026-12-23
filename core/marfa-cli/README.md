@@ -61,6 +61,7 @@ Run `marfa types check FOLDER` locally or in CI to validate item type definition
 | A watch's passes that keep failing                                     | Spaced by a wait that starts at 1 second and doubles up to 5 minutes; a change on disk, a server change or the server answering again ends the wait                |
 | The watch's log                                                        | Checked for size every 10 seconds                                                                                                                                  |
 | A server that `marfa server run` stops                                 | Killed after 15 seconds if it has not ended, and the run's log says so                                                                                             |
+| A `marfa server run` that finds another run of its install             | Waits up to 30 seconds for it to end, then starts no server and ends for the service manager to start it again                                                     |
 | A program that the launcher stops, on a Mac                            | Killed after 20 seconds if it has not ended; launchd gives the two of them 25 seconds                                                                              |
 | A server that its stopped service left running, on a Mac               | Asked once to end by `marfa server stop`, or by a start, a restart or an upgrade before it starts another; named by its process ID after 15 seconds (exit 3)                |
 

@@ -676,8 +676,9 @@ name>` line) and on the names the server uses in the programs folder:
   stand-in service managers. It kills `marfa server run` alone, so that its
   server is left running, finds that server by the port it listens on, and
   freezes it with `SIGSTOP`. It also replaces `marfa-server` with a script that
-  ignores a stop. No door or fault leaves a server without its `marfa server
-run` or deaf to a stop.
+  ignores a stop, or that writes down the folder it was given. No door or fault
+  leaves a server without its `marfa server run` or deaf to a stop, or shows
+  what `marfa server run` gives a server.
 - `cli/upgrade-put-back.test.ts` runs `marfa server upgrade` and `marfa server
 run` over an install `marfa server install` made behind stand-in service
   managers. It replaces the install's programs as the install script does:
@@ -842,8 +843,9 @@ A debug build of `marfa`, which the `device` and `cli` projects drive, reads
 `MARFA_TEST_TRIAL_LIMIT_MS`, `MARFA_TEST_UPGRADE_LIMIT_MS`,
 `MARFA_TEST_LET_GO_MS` and `MARFA_TEST_STOP_GRACE_MS` in place of the 10 minutes
 `marfa server run` gives a start of a new release to settle, the 2 hours it
-gives that start's database upgrade, the 30 seconds it waits for the last server
-of the install and the 15 seconds it gives a server to end after a stop. It
+gives that start's database upgrade, the 30 seconds it waits for the last run of
+the install, or for a server that run left, and the 15 seconds it gives a server
+to end after a stop. It
 reads `MARFA_TEST_SERVER_END_MS` in place of the 15 seconds a stop or a restart
 waits for a server its service left running, and `MARFA_TEST_LAUNCHER_GRACE_MS`,
 in whole seconds, in place of the 20 seconds the copy of `marfa` that launchd

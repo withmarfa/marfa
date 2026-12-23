@@ -74,6 +74,43 @@ while :; do sleep 0.1; done
     expect(processAlive(server)).toBe(false);
   });
 
+  it("starts no server beside another run of the install, and waits for one that is ending", async ({
+    signal,
+  }) => {
+    const install = await supervised();
+    const started = join(install.root, "started-server");
+    const starts = `#!/bin/sh
+case "$1" in
+--version) echo 'marfa-server 0.0.0' ; exit 0 ;;
+esac
+echo "$MARFA_INSTALL_DIR" > '${started}'
+`;
+    install.replace("marfa-server", starts);
+    const beside = install.run({ env: { MARFA_TEST_LET_GO_MS: "1000" } });
+    expect(await beside.exited, beside.said()).toBe(75);
+    expect(existsSync(started), beside.said()).toBe(false);
+    expect(install.service.running()).toBe(true);
+    install.service.signal("SIGTERM");
+    await install.service.exited;
+
+    const deaf = join(install.root, "deaf");
+    install.replace(
+      "marfa-server",
+      `${starts.replace(started, deaf)}trap '' TERM
+while :; do sleep 0.1; done
+`,
+    );
+    const last = install.run({ env: { MARFA_TEST_STOP_GRACE_MS: "2000" } });
+    await pollUntil("the server to run", () => existsSync(deaf), signal);
+    install.replace("marfa-server", starts);
+    last.signal("SIGTERM");
+    const next = install.run();
+    expect(last.running(), last.said()).toBe(true);
+    expect(await next.exited, next.said()).toBe(0);
+    expect(last.running()).toBe(false);
+    expect(readFileSync(started, "utf8").trim()).toBe(install.dir);
+  });
+
   it(
     "asks a server the service left running to end, and returns 0 once it has",
     ON_MACOS,
