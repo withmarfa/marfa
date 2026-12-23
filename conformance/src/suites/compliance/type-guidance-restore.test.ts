@@ -407,35 +407,29 @@ describe("an app restoring an archive that carries guidance", () => {
     expect(refused.error?.error.code).toBe("invalid_schema");
   });
 
-  it("answers 409 conflict rather than 403 to an app without schema.write for an archive that registers a type the instance holds differently", async () => {
+  it("leaves the guidance of a type the instance holds as it is for an app without schema.write", async () => {
     const reader = new MarfaClient({
       baseUrl: keyed.apiUrl,
       apiKey: keyed.workingKey,
     });
-    const held = "user.guided-order-held";
+    const held = "user.guided-held";
     const fields = { title: { type: "string" } };
     expect(
       (await reader.registerType({ id: held, fields } as never)).status,
     ).toBe(201);
+    const guided = (id: string) =>
+      itemsArchive([], [], [{ id, guidance: "Use it.", fields }]);
     const lacking = await appToken("backups.manage");
-    const guided = {
-      id: "user.guided-order-other",
-      guidance: "Use it.",
-      fields,
-    };
-    // The witness: the guided type alone is refused for the permission.
-    const alone = await lacking.restoreArchive(itemsArchive([], [], [guided]));
+    // The witness: the same guidance on a type the instance lacks is refused.
+    const alone = await lacking.restoreArchive(guided("user.guided-lacked"));
     expect(alone.status, JSON.stringify(alone.error)).toBe(403);
 
-    const refused = await lacking.restoreArchive(
-      itemsArchive(
-        [],
-        [],
-        [guided, { id: held, description: "Held differently.", fields }],
-      ),
-    );
-    expect(refused.status, JSON.stringify(refused.error)).toBe(409);
-    expect(refused.error?.error.code).toBe("conflict");
-    expect(refused.error?.error.details?.conflicting_ids).toEqual([held]);
+    const kept = await lacking.restoreArchive(guided(held));
+    expect(kept.status, JSON.stringify(kept.error)).toBe(200);
+    expect(kept.data).toMatchObject({
+      types_registered: 0,
+      types_kept: [held],
+    });
+    expect((await reader.getType(held)).data).not.toHaveProperty("guidance");
   });
 });

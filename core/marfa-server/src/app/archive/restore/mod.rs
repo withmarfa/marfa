@@ -154,17 +154,6 @@ pub(crate) fn previous_instance(kept_here: Option<Kept>, id: &str) -> Value {
         "message": message,
     })
 }
-pub(crate) fn conflicting(ids: Vec<String>) -> Refusal {
-    Refusal::new(
-        Code::Conflict,
-        format!(
-            "The archive registers {} this instance holds differently: {}",
-            ids.len(),
-            ids.join(", ")
-        ),
-    )
-    .with_detail("conflicting_ids", ids)
-}
 
 /// Refuses a restore of a backup that names files neither this instance nor `kept`, where the
 /// backups were read from, holds whole. Of `lacking`, `archived` are held there in an archived
@@ -287,18 +276,10 @@ fn plan_registered(
     types: &[types::write::Archived],
     edge_types: &[Obj],
 ) -> Result<(types::write::Restoring, edge_types::Restoring)> {
-    let types_plan = types::write::plan_restored(before, types)?;
-    let edges_plan = edge_types::plan_restored(before, edge_types)?;
-    let conflicts: Vec<String> = types_plan
-        .conflicts
-        .iter()
-        .chain(&edges_plan.conflicts)
-        .cloned()
-        .collect();
-    if !conflicts.is_empty() {
-        return Err(conflicting(conflicts));
-    }
-    Ok((types_plan, edges_plan))
+    Ok((
+        types::write::plan_restored(before, types)?,
+        edge_types::plan_restored(before, edge_types)?,
+    ))
 }
 
 /// Shares the registration checks before file placement and inside the restore write.

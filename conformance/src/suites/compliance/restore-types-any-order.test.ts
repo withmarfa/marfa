@@ -182,8 +182,8 @@ describe("type archives", () => {
   );
 
   it.each([false, true])(
-    "merges registrations into a non-empty store (conflict: %s)",
-    async (conflict) => {
+    "merges registrations into a non-empty store (kept: %s)",
+    async (kept) => {
       const destination = await bootFreshServer("restore-order-merge");
       try {
         const worker = new MarfaClient({
@@ -197,7 +197,7 @@ describe("type archives", () => {
         const existing = {
           id: parent,
           ...shape,
-          ...(conflict
+          ...(kept
             ? {
                 fields: { title: { type: "integer" as const, required: true } },
               }
@@ -205,22 +205,14 @@ describe("type archives", () => {
         };
         expect((await worker.registerType(existing)).status).toBe(201);
         const restored = await owner.restoreArchive(archive);
-        expect(restored.status, JSON.stringify(restored.error)).toBe(
-          conflict ? 409 : 200,
-        );
-        if (conflict) {
-          expect(restored.error?.error).toMatchObject({
-            code: "conflict",
-            details: { conflicting_ids: [parent] },
-          });
-          expect((await worker.getType(child)).status).toBe(404);
-        } else {
-          expect(restored.data).toMatchObject({
-            types_registered: 1,
-            types_skipped: 1,
-            imported: 2,
-          });
-        }
+        expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+        expect(restored.data).toMatchObject({
+          types_registered: 1,
+          types_skipped: kept ? 0 : 1,
+          types_kept: kept ? [parent] : [],
+          imported: 2,
+        });
+        expect((await worker.getType(child)).status).toBe(200);
         expect((await worker.getType(parent)).data).toMatchObject({
           fields: existing.fields,
         });

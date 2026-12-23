@@ -8,6 +8,7 @@ import {
   itemsArchive,
   ndjson,
 } from "../../utils/archive.js";
+import { expectMatchesSchema } from "../../utils/openapi.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -18,6 +19,7 @@ import {
   cleanup,
   createTestContext,
   getOwnerClient,
+  trackEdgeType,
   trackItem,
   trackType,
 } from "../../utils/setup.js";
@@ -242,7 +244,113 @@ describe("a type that holds a field of a name reserved since", () => {
   });
 });
 
-describe("a plugin's definitions", () => {
+describe("a type or an edge type the instance already holds", () => {
+  const edgeType = (id: string, more: Record<string, unknown> = {}) => ({
+    id,
+    cardinality: "many-to-many",
+    ...more,
+  });
+
+  const withEdges = (
+    lines: unknown[],
+    items: ArchiveItem[],
+    edgeTypes: string[],
+  ) => {
+    const edges = edgeTypes.map((edge_type) => ({
+      id: uuidv7(),
+      from_id: items[0]!.id,
+      to_id: items[1]!.id,
+      edge_type,
+    }));
+    const archive = editLineFile(registering(lines, items), "edges", () =>
+      ndjson(edges.map((edge) => ({ edge, lending_blobs: [] }))),
+    );
+    return { archive, edges };
+  };
+
+  const two = (type: string, properties: Record<string, unknown>) =>
+    [0, 1].map(() => {
+      const id = uuidv7();
+      trackItem(ctx, id);
+      return { id, type, source: ctx.source, properties };
+    });
+
+  it("restores the items of a type and an edge type changed since the backup, keeping and naming the instance's own", async () => {
+    const type = attempt("kept");
+    const edge = `user.kept_${fresh()}`;
+    trackEdgeType(ctx, edge);
+    const current = {
+      id: type,
+      label: "Now",
+      fields: { size: { type: "integer" }, added: { type: "string" } },
+    };
+    expect((await client.registerType(current as never)).status).toBe(201);
+    const held = await client.registerEdgeType(
+      edgeType(edge, { description: "Now." }) as never,
+    );
+    expect(held.status, JSON.stringify(held.error)).toBe(201);
+    const before = await listed(type);
+
+    const properties = { size: "large", gone: "kept" };
+    const items = two(type, properties);
+    const { archive, edges } = withEdges(
+      [
+        { type: typed(type, { fields: { size: { type: "string" } } }) },
+        { edge_type: edgeType(edge) },
+      ],
+      items,
+      [edge],
+    );
+    const restored = await owner.restoreArchive(archive);
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    expect(restored.data).toMatchObject({
+      imported: 2,
+      edges_imported: 1,
+      types_registered: 0,
+      types_skipped: 0,
+      types_kept: [type],
+      edge_types_registered: 0,
+      edge_types_skipped: 0,
+      edge_types_kept: [edge],
+    });
+    await expectMatchesSchema("POST", "/restore", 200, restored.data);
+    expect(await listed(type)).toEqual(before);
+    const read = await client.getItem(items[0]!.id);
+    expect(read.data.item.properties).toEqual(properties);
+    expect((await client.getEdge(edges[0]!.id)).status).toBe(200);
+  });
+
+  it("leaves out and names an edge type whose ID Marfa ships or whose name another has, and restores its edges", async () => {
+    const name = `user.cited_${fresh()}`;
+    const cites = `user.cites_${fresh()}`;
+    trackEdgeType(ctx, name);
+    const registered = await client.registerEdgeType(edgeType(name) as never);
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    const before = (await client.listEdgeTypes()).data.data;
+    const { archive, edges } = withEdges(
+      [
+        { edge_type: edgeType("about", { description: "The owner's." }) },
+        { edge_type: edgeType(cites, { reverse_name: name }) },
+      ],
+      two("core.note", { title: "an end" }),
+      ["about", cites],
+    );
+    const restored = await owner.restoreArchive(archive);
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    expect(restored.data).toMatchObject({
+      edge_types_registered: 0,
+      edge_types_kept: ["about", cites],
+      edges_imported: 2,
+    });
+    expect((await client.listEdgeTypes()).data.data).toEqual(before);
+    for (const edge of edges) {
+      const read = await client.getEdge(edge.id);
+      expect(read.data.edge.edge_type).toBe(edge.edge_type);
+    }
+  });
+});
+
+describe("definitions on an instance of their own", () => {
   let origin: FreshServer;
   let server: FreshServer;
 
@@ -341,4 +449,39 @@ describe("a plugin's definitions", () => {
     },
     FRESH_SERVER_TIMEOUT_MS,
   );
+
+  it("takes in strict mode a property the archive's definition of a kept type declares, and refuses one it does not", async () => {
+    const id = `user.strict_${fresh()}`;
+    const { client: writer } = await ownerKey(server, ["schema.write"]);
+    const current = { id, fields: { title: { type: "string" } } };
+    expect((await writer.registerType(current as never)).status).toBe(201);
+    const strict = await local(server).rawRequest("/config", {
+      method: "PATCH",
+      body: { enforcement: { strict_mode: { types: [id] } } },
+    });
+    expect(strict.status, JSON.stringify(strict.error)).toBe(200);
+    const archive = (properties: Record<string, unknown>) =>
+      registering(
+        [
+          {
+            type: typed(id, {
+              fields: { title: { type: "string" }, gone: { type: "string" } },
+            }),
+          },
+        ],
+        [{ id: uuidv7(), type: id, source: "strict", properties }],
+      );
+    const refused = await local(server).restoreArchive(
+      archive({ gone: "kept", stray: "x" }),
+    );
+    expect(refused.status).toBe(400);
+    expect(refused.error?.error.code).toBe("invalid_properties");
+    expect(errorPaths(refused.error)).toEqual(["/properties/stray"]);
+
+    const restored = await local(server).restoreArchive(
+      archive({ gone: "kept" }),
+    );
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    expect(restored.data).toMatchObject({ imported: 1, types_kept: [id] });
+  });
 });

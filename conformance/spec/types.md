@@ -1452,7 +1452,7 @@ If a replacement would leave a type inheriting from it with a `display_hints` or
 
 When the server decides whether two type definitions give the same number, the server MUST treat two numbers as the same when a read of the type writes them alike.
 
-**Reason:** a read writes a stored `5.0` as `5` and a stored `1.2345678901234567e18` as `1234567890123456800`, so a client that sends back what it read would otherwise be refused for a change it did not make. This holds for a replacement (`types/evolve-schema-change`), a retype (`tables/retype-schema-change`), a subtype that restates what it inherits, its `enum_values` included (`types/child-shape`, `tables/inherit-restated`), and an archive (`archive/restore-type-conflict`).
+**Reason:** a read writes a stored `5.0` as `5` and a stored `1.2345678901234567e18` as `1234567890123456800`, so a client that sends back what it read would otherwise be refused for a change it did not make. This holds for a replacement (`types/evolve-schema-change`), a retype (`tables/retype-schema-change`), a subtype that restates what it inherits, its `enum_values` included (`types/child-shape`, `tables/inherit-restated`), and an archive (`archive/restore-definition-kept`).
 
 **Tests:** `compliance/type-number-forms.test.ts › is unchanged however it is written, to a key without schema.write`, `› is unchanged when sent back as a read writes it, past the whole numbers a float holds exactly`, `› lets a subtype restate an inherited list or table that writes it another way`, `› lets a parent gain a list its subtype already writes another way`, `› lets a key without schema.write retype an item between tables that write it another way`, `› does not make an archived type differ from the one the instance holds`.
 

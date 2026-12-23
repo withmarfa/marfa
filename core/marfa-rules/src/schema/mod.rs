@@ -30,7 +30,7 @@ pub use check::{
 pub use compat::{ShapeConflict, stored_shape_conflicts, stored_thumbnail_conflicts};
 pub use edge::{
     EdgeIssues, Judging, constraint_evolution_changes, edge_id, edge_type_from_request,
-    request_shape,
+    request_shape, restored_edge_type,
 };
 pub use evolution::{evolution_of, item_table_changes};
 pub use field::normalize_field;

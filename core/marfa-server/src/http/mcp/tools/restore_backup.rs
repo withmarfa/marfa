@@ -21,13 +21,14 @@ pub const NAME: &str = "marfa_restore_backup";
 /// How long a confirmed call waits for its restore before it answers that the restore runs.
 const WAIT: Duration = Duration::from_secs(25);
 
-const ROOM: usize = ANSWER_BUDGET_CHARS - 6_000;
+const KEPT_ROOM: usize = 4_000;
+const ROOM: usize = ANSWER_BUDGET_CHARS - 6_000 - 2 * KEPT_ROOM;
 
 const ADDS: &str = "A restore adds what this instance lacks and changes nothing it holds: an item, type, setting or file already here stays as it is.";
 const PREVIEW_NEXT: &str = "Nothing has been restored. Show the person what the backup holds and what a restore adds, and ask them; only if they agree, call marfa_restore_backup again with the same instance_id, name and allow_missing_files, and confirm.";
 const MISSING_NEXT: &str = "Nothing has been restored. The backup folder lacks files this backup names, listed in missing_files, so a restore with these arguments is refused. Ask the person to put them back in the backup folder, or, only if they agree to restore without them, preview again with allow_missing_files true.";
 const LEFT_OUT: &str = "The files listed in missing_files are left out: their items are restored without their bytes, and blobs_missing names them in the answer.";
-const RESTORED_NEXT: &str = "Restored. Tell the person what the restore added and skipped, which files blobs_missing names, and what not_restored says they must set again.";
+const RESTORED_NEXT: &str = "Restored. Tell the person what the restore added and skipped, which definitions types_kept and edge_types_kept say it kept here, which files blobs_missing names, and what not_restored says they must set again.";
 const RUNNING_NEXT: &str = "The restore is still running, and goes on without this call. Call marfa_restore_backup again with the same arguments and confirm to get its outcome.";
 const REPEATED: &str = "This confirmation already restored the backup. This call changed nothing.";
 const STALE: &str = "This confirmation does not hold for this backup. This call changed nothing. Preview again to get a new confirmation.";
@@ -70,6 +71,12 @@ pub fn definition() -> Definition {
                 "missing_files": { "type": "array", "items": { "type": "string" },
                     "description": "Files the backup names that neither this instance nor the backup folder holds whole." },
                 "missing_files_left_out": { "type": "integer" },
+                "types_kept": { "type": "array", "items": { "type": "string" },
+                    "description": "Types this instance defines differently from the backup. A restore keeps the definition here." },
+                "types_kept_left_out": { "type": "integer" },
+                "edge_types_kept": { "type": "array", "items": { "type": "string" },
+                    "description": "Edge types a restore leaves out, because an edge type here has the ID or one of the names." },
+                "edge_types_kept_left_out": { "type": "integer" },
                 "allow_missing_files": { "type": "boolean" },
                 "adds": { "type": "string" },
                 "not_restored": { "type": "array", "items": { "type": "object" } },
@@ -157,13 +164,11 @@ fn body(
     let mut lacking = false;
     if let Some(missing) = preview.missing_files {
         lacking = !missing.is_empty();
-        let (listed, left_out) = fit_list(missing.into_iter().map(Value::from).collect(), ROOM);
-        body.insert("missing_files".into(), Value::Array(listed));
-        if left_out > 0 {
-            body.insert("missing_files_left_out".into(), left_out.into());
-        }
+        body.insert("missing_files".into(), missing.into());
     }
     body.insert("allow_missing_files".into(), (!asked.whole).into());
+    body.insert("types_kept".into(), preview.types_kept.into());
+    body.insert("edge_types_kept".into(), preview.edge_types_kept.into());
     body.insert("adds".into(), ADDS.into());
     body.insert(
         "not_restored".into(),
@@ -180,7 +185,27 @@ fn body(
         (false, _) => PREVIEW_NEXT.to_string(),
     };
     body.insert("next".into(), next.into());
+    fit(&mut body);
     Ok(body)
+}
+
+/// Cuts each list of names to what an answer holds, counting what it leaves out.
+fn fit(answer: &mut Map<String, Value>) {
+    for (key, room) in [
+        ("missing_files", ROOM),
+        ("blobs_missing", ROOM),
+        ("types_kept", KEPT_ROOM),
+        ("edge_types_kept", KEPT_ROOM),
+    ] {
+        let Some(Value::Array(names)) = answer.get_mut(key) else {
+            continue;
+        };
+        let (listed, left_out) = fit_list(std::mem::take(names), room);
+        *names = listed;
+        if left_out > 0 {
+            answer.insert(format!("{key}_left_out"), left_out.into());
+        }
+    }
 }
 
 async fn preview(
@@ -257,12 +282,8 @@ async fn answered(
     match finished.as_ref() {
         Ok(Restoring::Done(answer)) => {
             let mut answer = answer.clone();
-            if let Some(Value::Array(missing)) = answer.get("blobs_missing").cloned() {
-                let (listed, left_out) = fit_list(missing, ROOM);
-                answer["blobs_missing"] = Value::Array(listed);
-                if left_out > 0 {
-                    answer["blobs_missing_left_out"] = left_out.into();
-                }
+            if let Value::Object(members) = &mut answer {
+                fit(members);
             }
             answer["status"] = "restored".into();
             answer["restored"] = true.into();

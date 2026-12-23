@@ -1,3 +1,4 @@
+use marfa_rules::catalog::Catalog as Rules;
 use marfa_rules::grammar;
 use marfa_rules::number::{keep_forms, same_object};
 use marfa_rules::schema::{
@@ -760,7 +761,8 @@ pub struct Archived {
 pub struct Restoring {
     fresh: Vec<(String, Obj, Origin, Option<Value>)>,
     pub skipped: usize,
-    pub conflicts: Vec<String>,
+    /// Each archived type the instance holds with another definition, which stays.
+    pub kept: Vec<String>,
 }
 
 impl Restoring {
@@ -799,7 +801,7 @@ pub fn plan_restored(catalog: &Catalog, archived: &[Archived]) -> Result<Restori
     let mut plan = Restoring {
         fresh: Vec::new(),
         skipped: 0,
-        conflicts: Vec::new(),
+        kept: Vec::new(),
     };
     let mut fresh = Vec::new();
     // A held type that does not read is judged by nothing, and its archived definition stands in for it where a new type names it as parent.
@@ -825,7 +827,7 @@ pub fn plan_restored(catalog: &Catalog, archived: &[Archived]) -> Result<Restori
         } else if held.is_some_and(|held| same_when_restored(catalog, held, definition)) {
             plan.skipped += 1;
         } else {
-            plan.conflicts.push(id.to_string());
+            plan.kept.push(id.to_string());
         }
     }
     let registry = with_set_stored(&catalog.types, &judged_with);
@@ -852,6 +854,16 @@ pub fn plan_restored(catalog: &Catalog, archived: &[Archived]) -> Result<Restori
         ));
     }
     Ok(plan)
+}
+
+/// The types as the archive holds them, over those `catalog` holds.
+pub fn archived_rules(catalog: &Catalog, archived: &[Archived]) -> Rules {
+    let definitions: Vec<Obj> = archived
+        .iter()
+        .filter_map(|line| line.definition.as_object().cloned())
+        .collect();
+    let registry = with_set_stored(&catalog.types, &definitions);
+    Rules::from_rows(registry.rows().values()).0
 }
 
 fn same_when_restored(catalog: &Catalog, held: &Obj, archived: &Obj) -> bool {

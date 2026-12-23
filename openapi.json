@@ -10140,7 +10140,7 @@
         ],
         "description": "The instance configuration: its display name, enforcement levers and live settings, with the instance's ID."
       },
-      "InheritanceViolationOrInvalidPropertiesOrInvalidSchemaOrPropertyShadowsFieldOrValidationErrorRefusal": {
+      "InvalidPropertiesOrInvalidSchemaOrValidationErrorRefusal": {
         "type": "object",
         "properties": {
           "error": {
@@ -10149,10 +10149,8 @@
               "code": {
                 "type": "string",
                 "enum": [
-                  "inheritance_violation",
                   "invalid_properties",
                   "invalid_schema",
-                  "property_shadows_field",
                   "validation_error"
                 ],
                 "description": "A machine-readable code for the error. Use it in your logic."
@@ -90233,6 +90231,13 @@
                       "type": "number",
                       "description": "How many types Marfa skipped because the instance already registers them identically."
                     },
+                    "types_kept": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The types the archive defines differently from this instance. The instance keeps its own definition of each."
+                    },
                     "edge_types_registered": {
                       "type": "number",
                       "description": "How many edge types Marfa registered."
@@ -90240,6 +90245,13 @@
                     "edge_types_skipped": {
                       "type": "number",
                       "description": "How many edge types Marfa skipped because the instance already registers them identically."
+                    },
+                    "edge_types_kept": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The edge types Marfa left out because this instance has one with the same ID and another definition, or one that has either name."
                     },
                     "type_icons_added": {
                       "type": "number",
@@ -90425,8 +90437,10 @@
                     "line_kinds_skipped",
                     "types_registered",
                     "types_skipped",
+                    "types_kept",
                     "edge_types_registered",
                     "edge_types_skipped",
+                    "edge_types_kept",
                     "type_icons_added",
                     "type_icons_skipped",
                     "type_icons_skipped_reasons",
@@ -90468,8 +90482,10 @@
                   "blobs_missing": [],
                   "types_registered": 0,
                   "types_skipped": 3,
+                  "types_kept": [],
                   "edge_types_registered": 0,
                   "edge_types_skipped": 0,
+                  "edge_types_kept": [],
                   "type_icons_added": 0,
                   "type_icons_skipped": 0,
                   "type_icons_skipped_reasons": {},
@@ -90535,11 +90551,11 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the body isn't an archive, lacks or repeats an entry, is from before 0.0.72 or a later version, or has an invalid line or one over 64 MiB.\n- `invalid_properties`: a `core` or `system` item breaks its type, or `strict_mode` refuses a property.\n- `invalid_schema`, `inheritance_violation`, `property_shadows_field`: an archived type is refused as `POST /types` would refuse it.",
+            "description": "- `validation_error`: the body isn't an archive, lacks or repeats an entry, is from before 0.0.72 or a later version, or has an invalid line or one over 64 MiB.\n- `invalid_properties`: a `core` or `system` item breaks its type, or `strict_mode` refuses a property.\n- `invalid_schema`: an archived type or edge type has a part no client can read, named in `details.errors`.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InheritanceViolationOrInvalidPropertiesOrInvalidSchemaOrPropertyShadowsFieldOrValidationErrorRefusal"
+                  "$ref": "#/components/schemas/InvalidPropertiesOrInvalidSchemaOrValidationErrorRefusal"
                 }
               }
             },
@@ -90622,7 +90638,7 @@
             }
           },
           "409": {
-            "description": "- `conflict`: the archive redefines a type this instance registers differently or registered while the restore ran, carries a core edge type, or carries a snapshot ID that already exists.\n- `link_taken`: the archive registers a type naming a `link_field` in which two items a forced delete left share a value.\n- `connector_source_held`: a restored connector's source is held here.",
+            "description": "- `conflict`: the archive carries a snapshot ID that already exists.\n- `link_taken`: the archive registers a type naming a `link_field` in which two items a forced delete left share a value.\n- `connector_source_held`: a restored connector's source is held here.",
             "content": {
               "application/json": {
                 "schema": {
@@ -91713,6 +91729,13 @@
                       "type": "number",
                       "description": "How many types Marfa skipped because the instance already registers them identically."
                     },
+                    "types_kept": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The types the archive defines differently from this instance. The instance keeps its own definition of each."
+                    },
                     "edge_types_registered": {
                       "type": "number",
                       "description": "How many edge types Marfa registered."
@@ -91720,6 +91743,13 @@
                     "edge_types_skipped": {
                       "type": "number",
                       "description": "How many edge types Marfa skipped because the instance already registers them identically."
+                    },
+                    "edge_types_kept": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The edge types Marfa left out because this instance has one with the same ID and another definition, or one that has either name."
                     },
                     "type_icons_added": {
                       "type": "number",
@@ -91925,8 +91955,10 @@
                     "line_kinds_skipped",
                     "types_registered",
                     "types_skipped",
+                    "types_kept",
                     "edge_types_registered",
                     "edge_types_skipped",
+                    "edge_types_kept",
                     "type_icons_added",
                     "type_icons_skipped",
                     "type_icons_skipped_reasons",
@@ -91969,8 +92001,10 @@
                   "blobs_missing": [],
                   "types_registered": 0,
                   "types_skipped": 1,
+                  "types_kept": [],
                   "edge_types_registered": 0,
                   "edge_types_skipped": 0,
+                  "edge_types_kept": [],
                   "type_icons_added": 0,
                   "type_icons_skipped": 0,
                   "type_icons_skipped_reasons": {},
@@ -92028,11 +92062,11 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the backup doesn't read, lacks or repeats an entry, is from before 0.0.72 or a later version, or has an invalid line or one over 64 MiB.\n- `invalid_properties`: a `core` or `system` item breaks its type, or `strict_mode` refuses a property.\n- `invalid_schema`, `inheritance_violation`, `property_shadows_field`: an archived type is refused as `POST /types` would refuse it.",
+            "description": "- `validation_error`: the backup doesn't read, lacks or repeats an entry, is from before 0.0.72 or a later version, or has an invalid line or one over 64 MiB.\n- `invalid_properties`: a `core` or `system` item breaks its type, or `strict_mode` refuses a property.\n- `invalid_schema`: an archived type or edge type has a part no client can read, named in `details.errors`.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InheritanceViolationOrInvalidPropertiesOrInvalidSchemaOrPropertyShadowsFieldOrValidationErrorRefusal"
+                  "$ref": "#/components/schemas/InvalidPropertiesOrInvalidSchemaOrValidationErrorRefusal"
                 }
               }
             },
@@ -92115,7 +92149,7 @@
             }
           },
           "409": {
-            "description": "- `backup_files_missing`, `backup_parts_missing`: files in `details.missing_blobs` or parts in `details.missing_parts` are absent, altered or archived.\n- `conflict`: the archive redefines a type registered here, carries a core edge type, or reuses a snapshot ID.\n- `link_taken`: the archive's type names a `link_field` two items share.\n- `no_backup_destination`: there is nowhere to put backups.",
+            "description": "- `backup_files_missing`, `backup_parts_missing`: files in `details.missing_blobs` or parts in `details.missing_parts` are absent, altered or archived.\n- `conflict`: the backup reuses a snapshot ID.\n- `link_taken`: the archive's type names a `link_field` two items share.\n- `no_backup_destination`: there is nowhere to put backups.",
             "content": {
               "application/json": {
                 "schema": {

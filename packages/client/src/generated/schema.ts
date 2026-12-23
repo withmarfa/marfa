@@ -7897,14 +7897,14 @@ export interface components {
             cors_origins?: string[];
         };
         /** @description An error response. */
-        InheritanceViolationOrInvalidPropertiesOrInvalidSchemaOrPropertyShadowsFieldOrValidationErrorRefusal: {
+        InvalidPropertiesOrInvalidSchemaOrValidationErrorRefusal: {
             /** @description What went wrong. */
             error: {
                 /**
                  * @description A machine-readable code for the error. Use it in your logic.
                  * @enum {string}
                  */
-                code: "inheritance_violation" | "invalid_properties" | "invalid_schema" | "property_shadows_field" | "validation_error";
+                code: "invalid_properties" | "invalid_schema" | "validation_error";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -52996,8 +52996,10 @@ export interface operations {
                      *       "blobs_missing": [],
                      *       "types_registered": 0,
                      *       "types_skipped": 3,
+                     *       "types_kept": [],
                      *       "edge_types_registered": 0,
                      *       "edge_types_skipped": 0,
+                     *       "edge_types_kept": [],
                      *       "type_icons_added": 0,
                      *       "type_icons_skipped": 0,
                      *       "type_icons_skipped_reasons": {},
@@ -53077,10 +53079,14 @@ export interface operations {
                         types_registered: number;
                         /** @description How many types Marfa skipped because the instance already registers them identically. */
                         types_skipped: number;
+                        /** @description The types the archive defines differently from this instance. The instance keeps its own definition of each. */
+                        types_kept: string[];
                         /** @description How many edge types Marfa registered. */
                         edge_types_registered: number;
                         /** @description How many edge types Marfa skipped because the instance already registers them identically. */
                         edge_types_skipped: number;
+                        /** @description The edge types Marfa left out because this instance has one with the same ID and another definition, or one that has either name. */
+                        edge_types_kept: string[];
                         /** @description How many of the owner's type icons Marfa added, for types the instance had no owner icon for. */
                         type_icons_added: number;
                         /** @description How many of the owner's type icons Marfa skipped. */
@@ -53152,7 +53158,7 @@ export interface operations {
             /**
              * @description - `validation_error`: the body isn't an archive, lacks or repeats an entry, is from before 0.0.72 or a later version, or has an invalid line or one over 64 MiB.
              *     - `invalid_properties`: a `core` or `system` item breaks its type, or `strict_mode` refuses a property.
-             *     - `invalid_schema`, `inheritance_violation`, `property_shadows_field`: an archived type is refused as `POST /types` would refuse it.
+             *     - `invalid_schema`: an archived type or edge type has a part no client can read, named in `details.errors`.
              */
             400: {
                 headers: {
@@ -53162,7 +53168,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InheritanceViolationOrInvalidPropertiesOrInvalidSchemaOrPropertyShadowsFieldOrValidationErrorRefusal"];
+                    "application/json": components["schemas"]["InvalidPropertiesOrInvalidSchemaOrValidationErrorRefusal"];
                 };
             };
             /**
@@ -53209,7 +53215,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `conflict`: the archive redefines a type this instance registers differently or registered while the restore ran, carries a core edge type, or carries a snapshot ID that already exists.
+             * @description - `conflict`: the archive carries a snapshot ID that already exists.
              *     - `link_taken`: the archive registers a type naming a `link_field` in which two items a forced delete left share a value.
              *     - `connector_source_held`: a restored connector's source is held here.
              */
@@ -53818,8 +53824,10 @@ export interface operations {
                      *       "blobs_missing": [],
                      *       "types_registered": 0,
                      *       "types_skipped": 1,
+                     *       "types_kept": [],
                      *       "edge_types_registered": 0,
                      *       "edge_types_skipped": 0,
+                     *       "edge_types_kept": [],
                      *       "type_icons_added": 0,
                      *       "type_icons_skipped": 0,
                      *       "type_icons_skipped_reasons": {},
@@ -53891,10 +53899,14 @@ export interface operations {
                         types_registered: number;
                         /** @description How many types Marfa skipped because the instance already registers them identically. */
                         types_skipped: number;
+                        /** @description The types the archive defines differently from this instance. The instance keeps its own definition of each. */
+                        types_kept: string[];
                         /** @description How many edge types Marfa registered. */
                         edge_types_registered: number;
                         /** @description How many edge types Marfa skipped because the instance already registers them identically. */
                         edge_types_skipped: number;
+                        /** @description The edge types Marfa left out because this instance has one with the same ID and another definition, or one that has either name. */
+                        edge_types_kept: string[];
                         /** @description How many of the owner's type icons Marfa added, for types the instance had no owner icon for. */
                         type_icons_added: number;
                         /** @description How many of the owner's type icons Marfa skipped. */
@@ -53977,7 +53989,7 @@ export interface operations {
             /**
              * @description - `validation_error`: the backup doesn't read, lacks or repeats an entry, is from before 0.0.72 or a later version, or has an invalid line or one over 64 MiB.
              *     - `invalid_properties`: a `core` or `system` item breaks its type, or `strict_mode` refuses a property.
-             *     - `invalid_schema`, `inheritance_violation`, `property_shadows_field`: an archived type is refused as `POST /types` would refuse it.
+             *     - `invalid_schema`: an archived type or edge type has a part no client can read, named in `details.errors`.
              */
             400: {
                 headers: {
@@ -53987,7 +53999,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InheritanceViolationOrInvalidPropertiesOrInvalidSchemaOrPropertyShadowsFieldOrValidationErrorRefusal"];
+                    "application/json": components["schemas"]["InvalidPropertiesOrInvalidSchemaOrValidationErrorRefusal"];
                 };
             };
             /**
@@ -54035,7 +54047,7 @@ export interface operations {
             };
             /**
              * @description - `backup_files_missing`, `backup_parts_missing`: files in `details.missing_blobs` or parts in `details.missing_parts` are absent, altered or archived.
-             *     - `conflict`: the archive redefines a type registered here, carries a core edge type, or reuses a snapshot ID.
+             *     - `conflict`: the backup reuses a snapshot ID.
              *     - `link_taken`: the archive's type names a `link_field` two items share.
              *     - `no_backup_destination`: there is nowhere to put backups.
              */

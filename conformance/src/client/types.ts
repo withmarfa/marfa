@@ -950,7 +950,9 @@ export interface RestoreArchiveResponse {
   imported: number;
   duplicates: number;
   types_registered: number;
+  types_kept: string[];
   edge_types_registered: number;
+  edge_types_kept: string[];
   edges_imported: number;
   edges_skipped: number;
   edges_skipped_reasons: Record<string, number>;

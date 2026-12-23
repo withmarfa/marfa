@@ -1350,6 +1350,7 @@ describe("what a restore answers", () => {
         "blobs_missing",
         "duplicates",
         "edge_types_registered",
+        "edge_types_kept",
         "edge_types_skipped",
         "edges_imported",
         "edges_skipped",
@@ -1368,6 +1369,7 @@ describe("what a restore answers", () => {
         "connector_mappings_added",
         "connector_mappings_skipped",
         "types_registered",
+        "types_kept",
         "types_skipped",
         "settings_added",
         "settings_stored",
@@ -1411,8 +1413,10 @@ describe("what a restore answers", () => {
       blobs_missing: [],
       types_registered: 1,
       types_skipped: 0,
+      types_kept: [],
       edge_types_registered: 1,
       edge_types_skipped: 0,
+      edge_types_kept: [],
       type_icons_added: 0,
       type_icons_skipped: 0,
       type_icons_skipped_reasons: {},
@@ -1473,8 +1477,10 @@ describe("what a restore answers", () => {
       blobs_missing: [],
       types_registered: 0,
       types_skipped: 1,
+      types_kept: [],
       edge_types_registered: 0,
       edge_types_skipped: 1,
+      edge_types_kept: [],
       type_icons_added: 0,
       type_icons_skipped: 0,
       type_icons_skipped_reasons: {},
@@ -1621,91 +1627,6 @@ describe("what a restore answers", () => {
     const kept = await client.getEdge(unknown);
     expect(kept.status).toBe(200);
     expect(kept.data.edge.edge_type).toBe(`restorekept.${ctx.runId}`);
-  });
-
-  it("refuses an archive that registers a type or an edge type this instance holds differently, naming each, and writes nothing", async () => {
-    const ids = {
-      type: `user.restoreconflict${ctx.runId}`,
-      edgeType: `restoreconflict.${ctx.runId}`,
-    };
-    const held = carrying(ids);
-    trackItem(ctx, held.a);
-    trackItem(ctx, held.b);
-    trackType(ctx, ids.type);
-    trackEdgeType(ctx, ids.edgeType);
-    const taken = await owner.restoreArchive(held.archive());
-    expect(taken.ok, JSON.stringify(taken.error)).toBe(true);
-
-    const fresh = {
-      type: `user.restorefresh${ctx.runId}`,
-      id: uuidv7(),
-    };
-    const types = [
-      {
-        type: {
-          id: ids.type,
-          label: "Answer",
-          version: 1,
-          fields: { label: { type: "integer" } },
-        },
-      },
-      { edge_type: { ...edgeType(ids.edgeType), cardinality: "one-to-one" } },
-      {
-        type: {
-          id: fresh.type,
-          label: "Fresh",
-          version: 1,
-          fields: { label: { type: "string" } },
-        },
-      },
-    ];
-    const redefining = withLines(
-      itemsArchive([
-        {
-          id: fresh.id,
-          type: fresh.type,
-          source: ctx.source,
-          properties: { label: "an item of a type the archive registers" },
-        },
-      ]),
-      "instance",
-      types.map((line) => `${JSON.stringify(line)}\n`).join(""),
-    );
-    const refused = await owner.restoreArchive(redefining);
-    expect(refused.status, JSON.stringify(refused.error)).toBe(409);
-    expect(refused.error?.error.code).toBe("conflict");
-    expect(refused.error?.error.details?.conflicting_ids).toEqual(
-      expect.arrayContaining([ids.type, ids.edgeType]),
-    );
-    expect((await client.getType(fresh.type)).status).toBe(404);
-    expect((await client.getItem(fresh.id)).status).toBe(404);
-    const held_ = await client.getType(ids.type);
-    expect(held_.data.fields).toEqual({
-      label: { type: "string", label: "Label" },
-      blob: { type: "string", label: "Blob" },
-    });
-  });
-
-  it("refuses an archive that carries a core edge type with 409 conflict", async () => {
-    const archive = tar([
-      {
-        name: "manifest.json",
-        body: JSON.stringify(emptyManifest({ edge_type_count: 1 })),
-      },
-      lineFile("files", ""),
-      lineFile(
-        "instance",
-        `${JSON.stringify({ edge_type: { id: "about", label: "About" } })}\n`,
-      ),
-      lineFile("items", ""),
-      lineFile("versions", ""),
-      lineFile("edges", ""),
-      lineFile("rows", ""),
-    ]);
-    const restored = await owner.restoreArchive(archive);
-    expect(restored.status).toBe(409);
-    expect(restored.error?.error.code).toBe("conflict");
-    await expectMatchesSchema("POST", "/restore", 409, restored.error);
   });
 });
 

@@ -74,6 +74,20 @@ fn notes(answer: &serde_json::Value) -> Vec<String> {
             kinds.join(", ")
         ));
     }
+    let kept = texts(answer, "types_kept");
+    if !kept.is_empty() {
+        notes.push(format!(
+            "Kept this instance's own definition of each type the archive defines differently: {}.",
+            kept.join(", ")
+        ));
+    }
+    let kept = texts(answer, "edge_types_kept");
+    if !kept.is_empty() {
+        notes.push(format!(
+            "Left out each edge type whose ID or name an edge type here has: {}.",
+            kept.join(", ")
+        ));
+    }
     let stored = texts(answer, "settings_stored");
     if !stored.is_empty() {
         notes.push(format!(
@@ -162,6 +176,8 @@ mod tests {
     #[test]
     fn prints_one_line_for_each_kind_the_archive_left_out_and_what_the_restore_did() {
         let answer = json!({
+            "types_kept": ["common.ticket", "user.meter"],
+            "edge_types_kept": ["cites"],
             "settings_stored": ["heartbeat_enabled", "trash_retention_days"],
             "settings_without_receiver": ["heartbeat_enabled"],
             "enforcement_added": ["source_filter"],
@@ -182,6 +198,8 @@ mod tests {
         assert_eq!(
             notes(&answer),
             [
+                "Kept this instance's own definition of each type the archive defines differently: common.ticket, user.meter.",
+                "Left out each edge type whose ID or name an edge type here has: cites.",
                 "Restored the archive's settings: heartbeat_enabled, trash_retention_days.",
                 "Stored heartbeat_enabled, which sends nothing until its receiver is set.",
                 "Restored the archive's enforcement settings: source_filter.",

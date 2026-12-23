@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use marfa_rules::catalog::Catalog as Rules;
 use marfa_rules::{number, time, validation};
 use rusqlite::Transaction;
 use serde_json::{Map, Value};
@@ -107,6 +108,7 @@ pub fn restore(
     line: &Value,
     archived_types: &HashMap<String, String>,
     retained_from: &str,
+    archived_rules: Option<&Rules>,
 ) -> Result<Restored> {
     let tx = unit.tx();
     let item = line
@@ -141,7 +143,13 @@ pub fn restore(
     {
         return Ok(Restored::Duplicate);
     }
-    super::write::refuse_undeclared(&unit.caller, catalog, type_id, &properties, Some(id))?;
+    super::write::refuse_undeclared(
+        &unit.caller,
+        catalog,
+        type_id,
+        &properties,
+        Some((id, archived_rules)),
+    )?;
     if type_id == CONNECTION && text(&properties, "kind") == Some("app") {
         properties.insert("status".into(), "revoked".into());
     }
