@@ -1,12 +1,4 @@
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   connectorOn,
   type RegisteredConnector,
@@ -34,12 +26,17 @@ let operator: MarfaClient;
 let working: MarfaClient;
 let connector: RegisteredConnector;
 
-beforeAll(async () => {
+// One for each run of a test, since an instance takes an archive's settings once, and a period
+// shorter than its own only while it holds no items.
+beforeEach(async () => {
   server = await bootFreshServer("export-instance-lines", DISK_ONLY);
   ({ operator, working } = clientsFor(server));
+  connector = await connectorOn(server, "export lines", {
+    keyChanges: { type_permissions: { "core.note": "write" } },
+  });
 }, FRESH_SERVER_TIMEOUT_MS);
 
-afterAll(async () => {
+afterEach(async () => {
   await server.stop();
 }, FRESH_SERVER_TIMEOUT_MS);
 
@@ -73,9 +70,6 @@ describe("the instance lines of an archive", () => {
       properties: { title: "agreed" },
     });
     expect(note.status, JSON.stringify(note.error)).toBe(201);
-    connector = await connectorOn(server, "export lines", {
-      keyChanges: { type_permissions: { "core.note": "write" } },
-    });
     const process = "export-lines";
     const held = await connector.client.takeConnectorHold(
       connector.id,
@@ -219,10 +213,6 @@ describe("the instance lines of an archive", () => {
         })
       ).status,
     ).toBe(200);
-    // A second run of this test finds the setting its first run restored.
-    expect(
-      (await operator.patchConfig({ row_log_retention_days: null })).status,
-    ).toBe(200);
     const archive = await (
       await everythingClient(server)
     ).exportArchive({ state: "any" });
@@ -266,7 +256,7 @@ describe("the instance lines of an archive", () => {
     expect(restored.data.settings_stored).toEqual(["row_log_retention_days"]);
     expect(restored.data.settings_skipped).toBeGreaterThanOrEqual(2);
     expect(restored.data.connector_states_added).toBe(1);
-    expect(restored.data.connector_agreements_added).toBe(2);
+    expect(restored.data.connector_agreements_added).toBe(1);
     expect(restored.data.connector_agreements_skipped).toBeGreaterThanOrEqual(
       1,
     );
@@ -288,23 +278,9 @@ describe("the instance lines of an archive", () => {
     expect(JSON.stringify(agreed.data)).toContain('"etag":"c"');
     expect(JSON.stringify(agreed.data)).not.toContain('"etag":"a"');
   });
-});
-
-// Each needs an instance that holds no items and stores none of the settings yet.
-describe("the setting lines of an archive, on a new instance", () => {
-  let fresh: FreshServer;
-  let owner: MarfaClient;
-
-  beforeEach(async () => {
-    fresh = await bootFreshServer("export-instance-lines-new", DISK_ONLY);
-    owner = clientsFor(fresh).local;
-  }, FRESH_SERVER_TIMEOUT_MS);
-
-  afterEach(async () => {
-    await fresh.stop();
-  }, FRESH_SERVER_TIMEOUT_MS);
 
   it("refuses settings that cannot be used together, answering as /config does, and stores none", async () => {
+    const owner = clientsFor(server).local;
     const withSettings = (settings: Record<string, unknown>) =>
       editLineFile(itemsArchive([]), "instance", (text) =>
         Object.entries(settings).reduce(
@@ -314,7 +290,7 @@ describe("the setting lines of an archive, on a new instance", () => {
         ),
       );
     for (const settings of [{ version_daily_snapshot_days: 7 }]) {
-      const configured = await owner.patchConfig(settings);
+      const configured = await operator.patchConfig(settings);
       // The witness: /config refuses the same settings on this instance.
       expect(configured.status, JSON.stringify(configured.data)).toBe(400);
       const refused = await owner.restoreArchive(withSettings(settings));
@@ -323,7 +299,7 @@ describe("the setting lines of an archive, on a new instance", () => {
       expect(refused.error?.error.details?.errors).toEqual(
         configured.error?.error.details?.errors,
       );
-      const config = (await owner.getConfig()).data as unknown as Record<
+      const config = (await operator.getConfig()).data as unknown as Record<
         string,
         unknown
       >;
@@ -344,8 +320,9 @@ describe("the setting lines of an archive, on a new instance", () => {
   });
 
   it("refuses an archive that carries one setting twice, and stores neither value", async () => {
+    const owner = clientsFor(server).local;
     const key = "revoked_grant_retention_days";
-    const before = (await owner.getConfig()).data as unknown as Record<
+    const before = (await operator.getConfig()).data as unknown as Record<
       string,
       unknown
     >;
@@ -364,7 +341,7 @@ describe("the setting lines of an archive, on a new instance", () => {
     expect(refused.status, JSON.stringify(refused.data)).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
     expect(refused.error?.error.message).toContain(key);
-    const after = (await owner.getConfig()).data as unknown as Record<
+    const after = (await operator.getConfig()).data as unknown as Record<
       string,
       unknown
     >;
@@ -377,9 +354,10 @@ describe("the setting lines of an archive, on a new instance", () => {
   });
 
   it("leaves out a setting the instance does not have, names it, and restores the rest", async () => {
+    const owner = clientsFor(server).local;
     const known = "grant_inactivity_days";
     const gone = ["audit_cleanup_interval_ms", "no_such_setting"];
-    const before = (await owner.getConfig()).data as unknown as Record<
+    const before = (await operator.getConfig()).data as unknown as Record<
       string,
       unknown
     >;
@@ -398,7 +376,7 @@ describe("the setting lines of an archive, on a new instance", () => {
     expect([...restored.data.settings_dropped].sort()).toEqual(
       [...gone].sort(),
     );
-    const after = (await owner.getConfig()).data as unknown as Record<
+    const after = (await operator.getConfig()).data as unknown as Record<
       string,
       unknown
     >;

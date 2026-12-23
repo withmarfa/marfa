@@ -85,6 +85,13 @@ describe("what a restore says", () => {
       heartbeat_enabled: true,
     });
     expect(set.status, JSON.stringify(set.error)).toBe(200);
+    // Before the export, so that it is newer than what a second run of this test clears here.
+    const targetOperator = clientsFor(target).operator;
+    const empty = await targetOperator.patchConfig({
+      enforcement: {},
+      heartbeat_enabled: null,
+    });
+    expect(empty.status, JSON.stringify(empty.error)).toBe(200);
     const exported = await (await everythingClient(origin)).exportArchive();
     expect(exported.status).toBe(200);
 
@@ -101,9 +108,6 @@ describe("what a restore says", () => {
     expect(keys).toContain("heartbeat_enabled");
 
     const owner = localOf(target);
-    const targetOperator = clientsFor(target).operator;
-    const empty = await targetOperator.patchConfig({ enforcement: {} });
-    expect(empty.status, JSON.stringify(empty.error)).toBe(200);
     const first = await owner.restoreArchive(exported.data);
     expect(first.status, JSON.stringify(first.error)).toBe(200);
     expect(first.data.enforcement_added).toEqual(ALL_LEVERS);
