@@ -12,7 +12,7 @@ use super::super::housekeeping::{DAY_MS, Report, Run, cutoff};
 use super::super::refusal::{Refusal, Result};
 use super::super::unit::Unit;
 use super::plan::{Act, Asked, Gate, plan};
-use super::rows;
+use super::rows::{self, RETAINED_FROM};
 use super::write::purge;
 use crate::settings::registry::TRASH_RETENTION_DAYS;
 
@@ -22,17 +22,23 @@ const NAMED: usize = 5;
 
 type Position = (String, String);
 
+fn binned_after_sql() -> String {
+    format!(
+        "SELECT {RETAINED_FROM}, id FROM items WHERE state = 'trashed' AND {} \
+         AND {RETAINED_FROM} < ?1 AND {RETAINED_FROM} >= ?2 \
+         AND ({RETAINED_FROM}, id) > (?2, ?3) \
+         ORDER BY {RETAINED_FROM}, id LIMIT ?4",
+        readable(RETAINED_FROM)
+    )
+}
+
 fn binned_after(
     tx: &Transaction<'_>,
     before: &str,
     after: &Position,
     limit: i64,
 ) -> Result<Vec<Position>> {
-    let mut statement = tx.prepare_cached(&format!(
-        "SELECT trashed_at, id FROM items WHERE state = 'trashed' AND {} AND trashed_at < ?1 \
-         AND (trashed_at, id) > (?2, ?3) ORDER BY trashed_at, id LIMIT ?4",
-        readable("trashed_at")
-    ))?;
+    let mut statement = tx.prepare_cached(&binned_after_sql())?;
     Ok(statement
         .query_map(params![before, after.0, after.1, limit], |row| {
             Ok((row.get(0)?, row.get(1)?))
@@ -180,7 +186,7 @@ fn result(deleted: usize, passed_over: usize) -> Value {
 
 const UNREAD: Unread<'static> = Unread {
     table: "items",
-    time: "trashed_at",
+    time: RETAINED_FROM,
     scope: "state = 'trashed'",
 };
 
@@ -256,7 +262,28 @@ async fn purge_due(app: &Arc<App>, run: &Run, stopped: &mut Stopped) -> Result<R
 
 #[cfg(test)]
 mod tests {
+    use rusqlite::Connection;
+
     use super::*;
+
+    #[test]
+    fn the_purge_reads_the_items_past_their_retention_by_their_index() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&conn).unwrap();
+        let tx = conn.transaction().unwrap();
+        let plan: Vec<String> = tx
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", binned_after_sql()))
+            .unwrap()
+            .query_map(params!["2026", "", "", 1], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(plan.len(), 1, "{plan:?}");
+        assert!(
+            plan[0].contains("INDEX items_bin_age (<expr>>? AND <expr><?)"),
+            "{plan:?}"
+        );
+    }
 
     #[test]
     fn a_run_counts_every_row_it_could_not_take_and_names_the_first_few() {

@@ -144,7 +144,9 @@ describe("what a restore says", () => {
       enforcement: { strict_mode: own },
     });
     expect(partial.status, JSON.stringify(partial.error)).toBe(200);
-    const merged = await owner.restoreArchive(exported.data);
+    // Made after the change above cleared the two source lists.
+    const later = await (await everythingClient(origin)).exportArchive();
+    const merged = await owner.restoreArchive(later.data);
     expect(merged.status, JSON.stringify(merged.error)).toBe(200);
     expect(merged.data.enforcement_added).toEqual([
       "source_allowlist",

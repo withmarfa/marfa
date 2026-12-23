@@ -158,7 +158,7 @@ describe("the instance lines of an archive", () => {
       ).toEqual([]);
     }
   });
-  it("restores the settings, connector state and agreements the instance lacks, and replaces none it holds", async () => {
+  it("restores the settings, connector state and agreements the instance lacks, and replaces none it holds or cleared since", async () => {
     const owner = new MarfaClient({
       baseUrl: server.apiUrl,
       controlSocket: server.controlSocket,
@@ -241,10 +241,18 @@ describe("the instance lines of an archive", () => {
       ).status,
     ).toBe(200);
 
-    const restored = await owner.restoreArchive(archive.data);
+    const lacked = { setting: { key: "row_log_retention_days", value: 90 } };
+    const restored = await owner.restoreArchive(
+      editLineFile(
+        archive.data,
+        "instance",
+        (text) => `${text}${JSON.stringify(lacked)}\n`,
+      ),
+    );
     expect(restored.status, JSON.stringify(restored.error)).toBe(200);
     expect(restored.data.settings_added).toBe(1);
-    expect(restored.data.settings_skipped).toBeGreaterThanOrEqual(1);
+    expect(restored.data.settings_stored).toEqual(["row_log_retention_days"]);
+    expect(restored.data.settings_skipped).toBeGreaterThanOrEqual(2);
     expect(restored.data.connector_states_added).toBe(1);
     expect(restored.data.connector_agreements_added).toBe(2);
     expect(restored.data.connector_agreements_skipped).toBeGreaterThanOrEqual(
@@ -255,7 +263,8 @@ describe("the instance lines of an archive", () => {
     const value = (key: string) =>
       (config.data as unknown as Record<string, { value?: unknown }>)[key]
         ?.value ?? (config.data as unknown as Record<string, unknown>)[key];
-    expect(value("trash_retention_days")).toBe(45);
+    expect(value("row_log_retention_days")).toBe(90);
+    expect(value("trash_retention_days")).toBeUndefined();
     expect(value("event_log_retention_days")).toBe(600);
     const state = await connector.client.getConnectorState(connector.id);
     expect(state.data.state).toEqual({ cursor: "archived" });

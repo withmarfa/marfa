@@ -2101,7 +2101,7 @@
                   "string",
                   "null"
                 ],
-                "description": "When automatic deletion becomes eligible under the effective policy, or null when disabled or the date is unknown. The sweep may delete it later.",
+                "description": "When automatic deletion becomes eligible: `retention_days` after `trashed_at`, or after the restore for an item an archive restored to the trash. `null` when `retention_days` is 0. The sweep may delete it later.",
                 "example": "2026-10-03T09:30:00.000Z"
               },
               "trashed_at": {
@@ -90281,11 +90281,18 @@
                     },
                     "settings_added": {
                       "type": "number",
-                      "description": "How many settings Marfa stored, for settings the instance had not stored."
+                      "description": "How many settings Marfa stored. `settings_stored` names them."
+                    },
+                    "settings_stored": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The settings Marfa stored from the archive, each one the instance neither stored nor cleared since the archive was made."
                     },
                     "settings_skipped": {
                       "type": "number",
-                      "description": "How many settings Marfa skipped because the instance already stores them."
+                      "description": "How many settings Marfa skipped because the instance already stores them or cleared them since the archive was made."
                     },
                     "settings_dropped": {
                       "type": "array",
@@ -90323,7 +90330,7 @@
                           "source_filter"
                         ]
                       },
-                      "description": "The archive's enforcement settings Marfa skipped, because the instance already stores each one or stores enforcement settings that don't read."
+                      "description": "The archive's enforcement settings Marfa skipped, because the instance already stores each one, cleared it since the archive was made or stores enforcement settings that don't read."
                     },
                     "types_without_writer": {
                       "type": "array",
@@ -90379,7 +90386,7 @@
                       "items": {
                         "type": "string"
                       },
-                      "description": "The secret settings the archive's instance had set that this instance holds no value it can read for. Set each again; the attention list names them until you do."
+                      "description": "The secret settings the archive's instance had set that this instance holds no value it can read for and didn't clear since the archive was made. Set each again; the attention list names them until you do."
                     },
                     "connector_secrets_to_set": {
                       "type": "array",
@@ -90420,6 +90427,7 @@
                     "sources_skipped",
                     "sources_skipped_reasons",
                     "settings_added",
+                    "settings_stored",
                     "settings_skipped",
                     "settings_dropped",
                     "connector_states_added",
@@ -90465,6 +90473,7 @@
                   "plugins_added": 0,
                   "plugins_skipped": 0,
                   "settings_added": 0,
+                  "settings_stored": [],
                   "settings_skipped": 0,
                   "settings_dropped": [],
                   "settings_without_receiver": [],
@@ -91743,11 +91752,18 @@
                     },
                     "settings_added": {
                       "type": "number",
-                      "description": "How many settings Marfa stored, for settings the instance had not stored."
+                      "description": "How many settings Marfa stored. `settings_stored` names them."
+                    },
+                    "settings_stored": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The settings Marfa stored from the archive, each one the instance neither stored nor cleared since the archive was made."
                     },
                     "settings_skipped": {
                       "type": "number",
-                      "description": "How many settings Marfa skipped because the instance already stores them."
+                      "description": "How many settings Marfa skipped because the instance already stores them or cleared them since the archive was made."
                     },
                     "settings_dropped": {
                       "type": "array",
@@ -91785,7 +91801,7 @@
                           "source_filter"
                         ]
                       },
-                      "description": "The archive's enforcement settings Marfa skipped, because the instance already stores each one or stores enforcement settings that don't read."
+                      "description": "The archive's enforcement settings Marfa skipped, because the instance already stores each one, cleared it since the archive was made or stores enforcement settings that don't read."
                     },
                     "types_without_writer": {
                       "type": "array",
@@ -91861,7 +91877,7 @@
                       "items": {
                         "type": "string"
                       },
-                      "description": "The secret settings the archive's instance had set that this instance holds no value it can read for. Set each again; the attention list names them until you do."
+                      "description": "The secret settings the archive's instance had set that this instance holds no value it can read for and didn't clear since the archive was made. Set each again; the attention list names them until you do."
                     },
                     "connector_secrets_to_set": {
                       "type": "array",
@@ -91902,6 +91918,7 @@
                     "sources_skipped",
                     "sources_skipped_reasons",
                     "settings_added",
+                    "settings_stored",
                     "settings_skipped",
                     "settings_dropped",
                     "connector_states_added",
@@ -91946,6 +91963,7 @@
                   "plugins_added": 0,
                   "plugins_skipped": 0,
                   "settings_added": 0,
+                  "settings_stored": [],
                   "settings_skipped": 0,
                   "settings_dropped": [],
                   "settings_without_receiver": [],

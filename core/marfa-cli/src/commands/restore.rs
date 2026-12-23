@@ -74,6 +74,13 @@ fn notes(answer: &serde_json::Value) -> Vec<String> {
             kinds.join(", ")
         ));
     }
+    let stored = texts(answer, "settings_stored");
+    if !stored.is_empty() {
+        notes.push(format!(
+            "Restored the archive's settings: {}.",
+            stored.join(", ")
+        ));
+    }
     for switch in texts(answer, "settings_without_receiver") {
         notes.push(format!(
             "Stored {switch}, which sends nothing until its receiver is set."
@@ -155,6 +162,7 @@ mod tests {
     #[test]
     fn prints_one_line_for_each_kind_the_archive_left_out_and_what_the_restore_did() {
         let answer = json!({
+            "settings_stored": ["heartbeat_enabled", "trash_retention_days"],
             "settings_without_receiver": ["heartbeat_enabled"],
             "enforcement_added": ["source_filter"],
             "enforcement_skipped": ["strict_mode", "source_allowlist"],
@@ -173,6 +181,7 @@ mod tests {
         assert_eq!(
             notes(&answer),
             [
+                "Restored the archive's settings: heartbeat_enabled, trash_retention_days.",
                 "Stored heartbeat_enabled, which sends nothing until its receiver is set.",
                 "Restored the archive's enforcement settings: source_filter.",
                 "Kept this instance's own enforcement settings instead of the archive's: strict_mode, source_allowlist.",

@@ -20,7 +20,7 @@ const BLOCK: usize = 512;
 const MEGABYTE: usize = 1_000_000;
 
 struct Instance {
-    _data: TempDir,
+    data: TempDir,
     app: Arc<App>,
     control: Router,
     public: Router,
@@ -35,7 +35,10 @@ struct Reply {
 
 impl Instance {
     async fn start(folder: &Path, more: &[(&str, &str)]) -> Instance {
-        let data = TempDir::new().unwrap();
+        Instance::over(TempDir::new().unwrap(), folder, more).await
+    }
+
+    async fn over(data: TempDir, folder: &Path, more: &[(&str, &str)]) -> Instance {
         let database = data.path().join("marfa.db");
         let blobs = data.path().join("blobs");
         let socket = data.path().join("s.sock");
@@ -55,7 +58,7 @@ impl Instance {
             control: control(app.clone()),
             public: public(app.clone()),
             app,
-            _data: data,
+            data,
             writer: String::new(),
         };
         let minted = instance
@@ -1364,4 +1367,329 @@ async fn a_cascade_mark_naming_an_item_the_archive_lacks_leaves_the_item_its_own
     fresh.bring_back(&bin.child).await;
     assert_eq!(fresh.item(&bin.child).await["state"], "active");
     assert_eq!(fresh.item(&bin.grandchild).await["state"], "trashed");
+}
+
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+
+impl Instance {
+    // The clock stands still, so a time a test reads is the time the server stamped.
+    async fn still() -> Instance {
+        let instance = Instance::start(TempDir::new().unwrap().path(), &[]).await;
+        instance.app.clock.pause(true);
+        instance
+    }
+
+    async fn ok(&self, method: Method, path: &str, body: Value) -> Value {
+        let answered = self.local(method, path, body).await;
+        assert!(answered.status.is_success(), "{path}: {}", answered.body);
+        answered.body
+    }
+
+    async fn configure(&self, change: Value) {
+        self.ok(Method::PATCH, "/config", change).await;
+    }
+
+    async fn configured(&self, key: &str) -> Value {
+        self.ok(Method::GET, "/config", Value::Null).await[key].clone()
+    }
+
+    async fn binned(&self, title: &str) -> String {
+        let id = self.note(title).await;
+        self.act(&id, "trash").await;
+        id
+    }
+
+    async fn act(&self, id: &str, action: &str) {
+        let version: i64 = self.read("SELECT version FROM items WHERE id = ?1", id);
+        let (method, path) = match action {
+            "trash" => (Method::DELETE, format!("/items/{id}")),
+            _ => (Method::POST, format!("/items/{id}/{action}")),
+        };
+        self.ok(method, &format!("{path}?version={version}"), json!({}))
+            .await;
+    }
+
+    async fn everything(&self) -> Vec<u8> {
+        let source = format!("everything-{}", uuid::Uuid::now_v7());
+        let asked = json!({ "label": "reaches everything", "source": source });
+        let key = self.ok(Method::POST, "/keys", asked).await["key"].clone();
+        let path = "/export?format=archive&state=any";
+        let (body, kind) = (Body::empty(), "application/json");
+        let exported = self
+            .call(&self.public, key.as_str(), Method::GET, path, body, kind)
+            .await;
+        assert_eq!(exported.status, StatusCode::OK, "{}", exported.body);
+        exported.bytes
+    }
+
+    async fn restored(&self, archive: &[u8]) -> Value {
+        let restored = self.restore(archive.to_vec()).await;
+        assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+        restored.body
+    }
+
+    async fn run(&self, job: &str) {
+        self.ok(Method::POST, &format!("/housekeeping/{job}/run"), json!({}))
+            .await;
+    }
+
+    fn forward_days(&self, days: u64) {
+        self.app.clock.advance(days * DAY_MS).unwrap();
+    }
+
+    fn read<T: rusqlite::types::FromSql>(&self, sql: &str, id: &str) -> T {
+        rusqlite::Connection::open(self.data.path().join("marfa.db"))
+            .unwrap()
+            .query_row(sql, [id], |row| row.get(0))
+            .unwrap()
+    }
+
+    fn sql(&self, sql: &str, value: &str) {
+        rusqlite::Connection::open(self.data.path().join("marfa.db"))
+            .unwrap()
+            .execute(sql, [value])
+            .unwrap();
+    }
+
+    fn holds(&self, id: &str) -> bool {
+        self.read("SELECT EXISTS (SELECT 1 FROM items WHERE id = ?1)", id)
+    }
+
+    async fn in_bin(&self, id: &str) -> Value {
+        self.ok(Method::GET, "/trash", Value::Null).await["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap_or_else(|| panic!("{id} is not in the bin"))
+            .clone()
+    }
+
+    fn days_on(&self, days: i64) -> String {
+        let day = DAY_MS as i64;
+        self.app.clock.instant().plus_ms(days * day).unwrap().text()
+    }
+}
+
+fn without_bin_time(archive: &[u8], id: &str) -> Vec<u8> {
+    let mut held = entries(archive);
+    let items = at(&held, "items.ndjson.gz");
+    let mut changed = lines(&held[items].1);
+    let line = changed.iter_mut().find(|line| line["item"]["id"] == id);
+    let line = line.unwrap().as_object_mut().unwrap();
+    line["item"]["trashed_at"] = Value::Null;
+    line.remove("trashed_by");
+    held[items].1 = gzip(&changed);
+    tar(&held)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_item_a_restore_puts_in_the_bin_stays_for_a_full_retention_and_keeps_when_it_went_there()
+{
+    let instance = Instance::still().await;
+    let old = instance.binned("binned long ago").await;
+    let unrecorded = instance.binned("binned at no recorded time").await;
+    let before = instance.in_bin(&old).await;
+    instance.forward_days(20);
+    let recent = instance.binned("binned lately").await;
+    let archive = without_bin_time(&instance.everything().await, &unrecorded);
+    for id in [&old, &unrecorded, &recent] {
+        instance.act(id, "purge").await;
+    }
+    instance.forward_days(50);
+    // The witness: an item of the same age that no restore brought back is purged.
+    let witness = instance.note("the witness").await;
+    instance.act(&witness, "trash").await;
+    let aged = "UPDATE items SET trashed_at = ?1 WHERE state = 'trashed'";
+    let trashed_at = before["trashed_at"].as_str().unwrap();
+    instance.sql(aged, trashed_at);
+
+    assert_eq!(instance.restored(&archive).await["imported"], 3);
+    let (restored_on, due) = (instance.app.clock.stamp(), instance.days_on(60));
+    instance.run("trash-purge").await;
+    assert!(!instance.holds(&witness));
+    let held = instance.in_bin(&old).await;
+    assert_eq!(held["trashed_at"], before["trashed_at"]);
+    assert_eq!(held["trashed_by"], before["trashed_by"]);
+    assert_eq!(held["eligible_for_deletion_at"], due);
+    assert_eq!(
+        instance.in_bin(&recent).await["eligible_for_deletion_at"],
+        due
+    );
+    let bare = instance.in_bin(&unrecorded).await;
+    assert_eq!(bare["trashed_at"], Value::Null);
+    assert_eq!(bare["eligible_for_deletion_at"], due);
+
+    instance.forward_days(1);
+    let again = instance.restored(&archive).await;
+    assert_eq!(
+        (&again["imported"], &again["duplicates"]),
+        (&json!(0), &json!(3))
+    );
+    let from = "SELECT retained_from FROM items WHERE id = ?1";
+    assert_eq!(instance.read::<String>(from, &old), restored_on);
+
+    // Out of the bin and in again, an item counts from the later move.
+    instance.act(&recent, "restore").await;
+    instance.act(&recent, "trash").await;
+    assert_eq!(
+        instance.in_bin(&recent).await["eligible_for_deletion_at"],
+        instance.days_on(60)
+    );
+
+    instance.forward_days(58);
+    instance.run("trash-purge").await;
+    assert!(instance.holds(&old) && instance.holds(&unrecorded));
+    instance.forward_days(2);
+    instance.run("trash-purge").await;
+    assert!(!instance.holds(&old) && !instance.holds(&unrecorded));
+    assert!(instance.holds(&recent));
+}
+
+const WINDOWS: [&str; 3] = [
+    "version_recent_days",
+    "version_daily_snapshot_days",
+    "version_weekly_snapshot_days",
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_setting_cleared_since_a_backup_stays_cleared_and_what_it_kept_is_kept() {
+    let instance = Instance::still().await;
+    let binned = instance.binned("in the backup").await;
+    instance
+        .configure(
+            json!({ "trash_retention_days": 1, WINDOWS[0]: 1, WINDOWS[1]: 1, WINDOWS[2]: 1 }),
+        )
+        .await;
+    instance
+        .configure(json!({ "event_log_retention_days": 500, "enforcement": {
+            "strict_mode": { "types": ["core.task"] },
+            "source_filter": { "types": ["core.task"], "sources": ["elsewhere"] },
+        } }))
+        .await;
+    instance
+        .configure(json!({ "heartbeat_url": "https://example.com/beat" }))
+        .await;
+    let archive = instance.everything().await;
+
+    // The clock stands still, so each clear carries the very time of the export.
+    instance
+        .configure(json!({
+            "trash_retention_days": null, WINDOWS[0]: null, WINDOWS[1]: null, WINDOWS[2]: null,
+            "heartbeat_url": null,
+            "enforcement": { "strict_mode": { "types": ["core.event"] } },
+        }))
+        .await;
+    instance.act(&binned, "purge").await;
+    let since = instance.binned("binned since").await;
+    let edited = instance.note("draft 0").await;
+    for draft in 1..=10 {
+        instance.forward_days(1);
+        instance
+            .edit(&edited, draft, &format!("draft {draft}"))
+            .await;
+    }
+    let drafts = instance.versions(&edited).await.len();
+    assert!(drafts > 5, "{drafts}");
+
+    let restored = instance.restored(&archive).await;
+    assert_eq!(restored["imported"], 1);
+    assert_eq!(restored["settings_added"], 0, "{restored}");
+    assert_eq!(restored["settings_stored"], json!([]));
+    assert_eq!(restored["secrets_to_set"], json!([]));
+    assert_eq!(restored["enforcement_added"], json!([]));
+    assert_eq!(
+        restored["enforcement_skipped"],
+        json!(["strict_mode", "source_filter"])
+    );
+    assert_eq!(
+        instance.configured("trash_retention_days").await,
+        Value::Null
+    );
+    assert_eq!(
+        instance.configured("enforcement").await,
+        json!({ "strict_mode": { "types": ["core.event"] } })
+    );
+
+    // Two days on, the restored item and the one binned since are both past the day the backup held.
+    instance.forward_days(2);
+    instance.run("trash-purge").await;
+    instance.run("version-thinning").await;
+    assert!(instance.holds(&binned) && instance.holds(&since));
+    assert_eq!(instance.versions(&edited).await.len(), drafts);
+
+    // The witness: the same archive stores them all where the instance never had them.
+    let fresh = Instance::still().await;
+    let restored = fresh.restored(&archive).await;
+    let mut stored: Vec<&str> = restored["settings_stored"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    stored.sort_unstable();
+    let mut expected = vec!["trash_retention_days", "event_log_retention_days"];
+    expected.extend(WINDOWS);
+    expected.sort_unstable();
+    assert_eq!(stored, expected);
+    assert_eq!(restored["settings_added"], 5);
+    assert_eq!(restored["secrets_to_set"], json!(["heartbeat_url"]));
+    assert_eq!(
+        restored["enforcement_added"],
+        json!(["strict_mode", "source_filter"])
+    );
+    let audited: String = fresh.read(
+        "SELECT json_extract(details, '$.settings_stored') FROM audit_log WHERE action = ?1",
+        "restore_archive",
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&audited).unwrap(),
+        restored["settings_stored"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_setting_chosen_again_after_its_clear_comes_back_from_an_archive_newer_than_the_database()
+{
+    let instance = Instance::still().await;
+    let strict = json!({ "strict_mode": { "types": ["core.task"] } });
+    instance
+        .configure(
+            json!({ "trash_retention_days": 7, "audit_retention_days": 7, "enforcement": strict }),
+        )
+        .await;
+    instance
+        .configure(
+            json!({ "trash_retention_days": null, "audit_retention_days": null, "enforcement": null }),
+        )
+        .await;
+    let copy = TempDir::new().unwrap();
+    let file = copy.path().join("marfa.db");
+    instance.sql("VACUUM INTO ?1", file.to_str().unwrap());
+
+    instance.app.clock.advance(1).unwrap();
+    instance
+        .configure(json!({ "trash_retention_days": 9, "enforcement": strict }))
+        .await;
+    let archive = instance.everything().await;
+
+    let older = Instance::over(copy, TempDir::new().unwrap().path(), &[]).await;
+    let restored = older.restored(&archive).await;
+    assert_eq!(restored["settings_stored"], json!(["trash_retention_days"]));
+    assert_eq!(restored["enforcement_added"], json!(["strict_mode"]));
+    assert_eq!(older.configured("trash_retention_days").await, 9);
+    assert_eq!(older.configured("audit_retention_days").await, Value::Null);
+
+    // Setting it took its clear away, so clearing it again is what counts from here.
+    older
+        .configure(json!({ "trash_retention_days": null }))
+        .await;
+    let undated = with_manifest(entries(&archive), |manifest| {
+        manifest.remove("created_at");
+    });
+    for archive in [&archive, &undated] {
+        let kept = older.restored(archive).await;
+        assert_eq!(kept["settings_stored"], json!([]));
+        assert_eq!(kept["settings_skipped"], 1);
+    }
 }

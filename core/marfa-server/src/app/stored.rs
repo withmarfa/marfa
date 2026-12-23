@@ -1,9 +1,11 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::access::Levers;
+use super::config::ENFORCEMENT_ROW;
 use super::faults::FAIL_SETTINGS_RELOAD;
 use super::refusal::{Refusal, Result};
 use super::{App, provenance};
@@ -24,21 +26,63 @@ pub fn rows(tx: &Transaction<'_>) -> Result<Vec<(String, String)>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-fn write_row(tx: &Transaction<'_>, key: &str, value: &str) -> Result<()> {
-    tx.execute(
-        "INSERT INTO settings (key, value) VALUES (?1, ?2) \
-         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-        params![key, value],
-    )?;
+// The names a row's clear is remembered under: the setting's own, or one for each enforcement
+// setting the row holds. An enforcement row that does not read may hold any of them.
+fn names_in(key: &str, row: Option<&str>) -> Vec<String> {
+    let Some(row) = row else {
+        return Vec::new();
+    };
+    if key != ENFORCEMENT_ROW {
+        return vec![key.to_string()];
+    }
+    match Levers::from_row(row) {
+        Some(levers) => levers.names().map(enforcement_name).collect(),
+        None => Levers::every_name().map(enforcement_name).collect(),
+    }
+}
+
+fn enforcement_name(lever: &str) -> String {
+    format!("{ENFORCEMENT_ROW}.{lever}")
+}
+
+fn write_row(tx: &Transaction<'_>, key: &str, value: Option<&str>, at: &str) -> Result<()> {
+    let held = names_in(key, get(tx, key)?.as_deref());
+    match value {
+        Some(value) => tx.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?,
+        None => tx.execute("DELETE FROM settings WHERE key = ?1", [key])?,
+    };
+    let set = names_in(key, value);
+    for name in held.iter().filter(|name| !set.contains(name)) {
+        tx.execute(
+            "INSERT INTO cleared_settings (name, cleared_at) VALUES (?1, ?2) \
+             ON CONFLICT (name) DO UPDATE SET cleared_at = excluded.cleared_at",
+            params![name, at],
+        )?;
+    }
+    for name in &set {
+        tx.execute("DELETE FROM cleared_settings WHERE name = ?1", [name])?;
+    }
     Ok(())
 }
 
+// What was cleared at `exported_at` or later, or at any time where that is not known.
+fn cleared_since(tx: &Transaction<'_>, exported_at: Option<&str>) -> Result<HashSet<String>> {
+    Ok(tx
+        .prepare("SELECT name FROM cleared_settings WHERE ?1 IS NULL OR cleared_at >= ?1")?
+        .query_map([exported_at], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// Writes one of the server's notes. A note can never take a setting's row.
-pub fn put(tx: &Transaction<'_>, key: &str, value: &str) -> Result<()> {
+pub fn put(tx: &Transaction<'_>, key: &str, value: &str, at: &str) -> Result<()> {
     if registry::entry(key).is_some() {
         return Err(Refusal::internal("a note took a setting's key"));
     }
-    write_row(tx, key, value)
+    write_row(tx, key, Some(value), at)
 }
 
 pub fn get(tx: &Transaction<'_>, key: &str) -> Result<Option<String>> {
@@ -70,11 +114,6 @@ pub fn deciding<T: Kind>(tx: &Transaction<'_>, seeds: &Seeds, setting: Setting<T
     }
 }
 
-pub fn remove(tx: &Transaction<'_>, key: &str) -> Result<()> {
-    tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
-    Ok(())
-}
-
 fn row_of(change: Change) -> Result<(String, Option<String>)> {
     let Some(entry) = registry::entry(&change.key) else {
         return Err(Refusal::validation(format!(
@@ -92,14 +131,9 @@ fn row_of(change: Change) -> Result<(String, Option<String>)> {
 
 pub type Rows = [(String, Option<String>)];
 
-pub fn write_rows(tx: &Transaction<'_>, rows: &Rows) -> Result<()> {
-    for (key, text) in rows {
-        match text {
-            Some(text) => write_row(tx, key, text)?,
-            None => remove(tx, key)?,
-        }
-    }
-    Ok(())
+pub fn write_rows(tx: &Transaction<'_>, rows: &Rows, at: &str) -> Result<()> {
+    rows.iter()
+        .try_for_each(|(key, text)| write_row(tx, key, text.as_deref(), at))
 }
 
 pub struct Staged {
@@ -190,7 +224,7 @@ pub async fn change(app: &Arc<App>, write: Write, changes: Vec<Change>) -> Resul
         let staged = doing
             .db
             .write(write, move |tx| {
-                write_rows(tx, &changes)?;
+                write_rows(tx, &changes, &writing.clock.stamp())?;
                 stage(tx, &writing).map(Some)
             })
             .await?;
@@ -199,7 +233,7 @@ pub async fn change(app: &Arc<App>, write: Write, changes: Vec<Change>) -> Resul
     .await
 }
 
-const NOTES: [&str; 1] = [super::config::ENFORCEMENT_ROW];
+const NOTES: [&str; 1] = [ENFORCEMENT_ROW];
 
 pub fn report_unknown(rows: &[(String, String)]) {
     let unknown: Vec<&str> = rows
@@ -256,7 +290,7 @@ const SET_AGAIN: &str = "set-again";
 
 #[derive(Debug, Default)]
 pub struct Restored {
-    pub added: usize,
+    pub stored: Vec<String>,
     pub skipped: usize,
     pub without_receiver: Vec<&'static str>,
     pub secrets_to_set: Vec<String>,
@@ -264,7 +298,7 @@ pub struct Restored {
 
 impl Restored {
     pub fn changed(&self) -> bool {
-        self.added > 0 || !self.secrets_to_set.is_empty()
+        !self.stored.is_empty() || !self.secrets_to_set.is_empty()
     }
 }
 
@@ -280,8 +314,10 @@ fn plan(
     app: &App,
     archived: &[(String, String)],
     secrets: &[String],
+    exported_at: Option<&str>,
 ) -> Result<Plan> {
     let before = rows(tx)?;
+    let cleared = cleared_since(tx, exported_at)?;
     let held = |key: &str| before.iter().any(|(stored, _)| stored == key);
     let readable = app.settings.candidate(&before);
     let mut set_again = Vec::new();
@@ -290,7 +326,7 @@ fn plan(
         let Some(entry) = registry::entry(key) else {
             continue;
         };
-        if readable.secret_set(entry) {
+        if readable.secret_set(entry) || cleared.contains(key) {
             continue;
         }
         if !held(key) {
@@ -300,7 +336,7 @@ fn plan(
     }
     let added = archived
         .iter()
-        .filter(|(key, _)| !held(key))
+        .filter(|(key, _)| !held(key) && !cleared.contains(key))
         .cloned()
         .collect();
     Ok(Plan {
@@ -317,8 +353,9 @@ pub fn restoring(
     archived: &[(String, String)],
     secrets: &[String],
     enforcement: Option<&serde_json::Map<String, serde_json::Value>>,
+    exported_at: Option<&str>,
 ) -> Result<Vec<String>> {
-    let plan = plan(tx, app, archived, secrets)?;
+    let plan = plan(tx, app, archived, secrets, exported_at)?;
     let mut names: Vec<String> = plan
         .added
         .into_iter()
@@ -326,9 +363,9 @@ pub fn restoring(
         .chain(plan.set_again)
         .collect();
     if let Some(levers) = enforcement
-        && plan_levers(tx, levers)?.0.is_some()
+        && plan_levers(tx, levers, exported_at)?.0.is_some()
     {
-        names.push(super::config::ENFORCEMENT_ROW.to_string());
+        names.push(ENFORCEMENT_ROW.to_string());
     }
     Ok(names)
 }
@@ -338,22 +375,24 @@ pub fn restore(
     app: &App,
     archived: &[(String, String)],
     secrets: &[String],
+    exported_at: Option<&str>,
+    at: &str,
 ) -> Result<Restored> {
     let Plan {
         before,
         added,
         set_again,
         secrets_to_set,
-    } = plan(tx, app, archived, secrets)?;
+    } = plan(tx, app, archived, secrets, exported_at)?;
     for key in &set_again {
-        write_row(tx, key, SET_AGAIN)?;
+        write_row(tx, key, Some(SET_AGAIN), at)?;
     }
     let mut after = before.clone();
     after.extend(added.iter().cloned());
     let touched: Vec<&str> = added.iter().map(|(key, _)| key.as_str()).collect();
     super::config::judge_together(app, &before, &after, &touched)?;
     for (key, text) in &added {
-        write_row(tx, key, text)?;
+        write_row(tx, key, Some(text), at)?;
     }
     let now = app.settings.candidate(&rows(tx)?);
     let without_receiver = [
@@ -369,8 +408,8 @@ pub fn restore(
     })
     .collect();
     Ok(Restored {
-        added: added.len(),
         skipped: archived.len() - added.len(),
+        stored: added.into_iter().map(|(key, _)| key).collect(),
         without_receiver,
         secrets_to_set,
     })
@@ -388,8 +427,9 @@ pub struct RestoredLevers {
 fn plan_levers(
     tx: &Transaction<'_>,
     archived: &serde_json::Map<String, serde_json::Value>,
+    exported_at: Option<&str>,
 ) -> Result<(Option<Levers>, RestoredLevers)> {
-    let mut held = match get(tx, super::config::ENFORCEMENT_ROW)? {
+    let mut held = match get(tx, ENFORCEMENT_ROW)? {
         None => serde_json::Map::new(),
         Some(text) => match Levers::from_row(&text) {
             Some(levers) => match levers.to_json() {
@@ -408,9 +448,10 @@ fn plan_levers(
             }
         },
     };
+    let cleared = cleared_since(tx, exported_at)?;
     let mut restored = RestoredLevers::default();
     for (name, setting) in archived {
-        if held.contains_key(name) {
+        if held.contains_key(name) || cleared.contains(&enforcement_name(name)) {
             restored.skipped.push(name.clone());
         } else {
             held.insert(name.clone(), setting.clone());
@@ -427,17 +468,15 @@ fn plan_levers(
 pub fn restore_enforcement(
     tx: &Transaction<'_>,
     archived: &serde_json::Map<String, serde_json::Value>,
+    exported_at: Option<&str>,
+    at: &str,
 ) -> Result<RestoredLevers> {
-    let (levers, mut restored) = plan_levers(tx, archived)?;
+    let (levers, mut restored) = plan_levers(tx, archived, exported_at)?;
     if let Some(levers) = levers {
         if restored.added.iter().any(|name| name == "source_allowlist") {
             restored.allowlist = levers.source_allowlist();
         }
-        put(
-            tx,
-            super::config::ENFORCEMENT_ROW,
-            &levers.to_json().to_string(),
-        )?;
+        put(tx, ENFORCEMENT_ROW, &levers.to_json().to_string(), at)?;
     }
     Ok(restored)
 }
@@ -451,6 +490,8 @@ mod tests {
     use crate::settings::registry::{
         ENTRIES, MCP_FETCH_TIMEOUT_SECONDS, RATE_LIMIT_ENABLED, Value,
     };
+
+    const AT: &str = "2026-01-01T00:00:00.000Z";
 
     fn table() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
@@ -466,9 +507,9 @@ mod tests {
         let seeded = Seeds::from([(MCP_FETCH_TIMEOUT_SECONDS.entry.key, Value::Whole(5))]);
         assert_eq!(setting(&tx, &none, MCP_FETCH_TIMEOUT_SECONDS).unwrap(), 60);
         assert_eq!(setting(&tx, &seeded, MCP_FETCH_TIMEOUT_SECONDS).unwrap(), 5);
-        write_row(&tx, "mcp_fetch_timeout_seconds", "9").unwrap();
+        write_row(&tx, "mcp_fetch_timeout_seconds", Some("9"), AT).unwrap();
         assert_eq!(setting(&tx, &seeded, MCP_FETCH_TIMEOUT_SECONDS).unwrap(), 9);
-        write_row(&tx, "mcp_fetch_timeout_seconds", "").unwrap();
+        write_row(&tx, "mcp_fetch_timeout_seconds", Some(""), AT).unwrap();
         assert_eq!(setting(&tx, &seeded, MCP_FETCH_TIMEOUT_SECONDS).unwrap(), 5);
         assert!(setting(&tx, &seeded, RATE_LIMIT_ENABLED).unwrap());
     }
@@ -479,7 +520,7 @@ mod tests {
         let tx = conn.transaction().unwrap();
         let seeded = Seeds::from([(MCP_FETCH_TIMEOUT_SECONDS.entry.key, Value::Whole(5))]);
         for broken in ["soon", "-1", "0", "3601"] {
-            write_row(&tx, "mcp_fetch_timeout_seconds", broken).unwrap();
+            write_row(&tx, "mcp_fetch_timeout_seconds", Some(broken), AT).unwrap();
             let rows = rows(&tx).unwrap();
             let live = registry::Snapshot::resolve(&seeded, None, &rows, 0);
             assert_eq!(live.unreadable(), ["mcp_fetch_timeout_seconds"], "{broken}");
@@ -501,13 +542,13 @@ mod tests {
             deciding(&tx, &seeded, MCP_FETCH_TIMEOUT_SECONDS).unwrap(),
             5
         );
-        write_row(&tx, "mcp_fetch_timeout_seconds", "").unwrap();
+        write_row(&tx, "mcp_fetch_timeout_seconds", Some(""), AT).unwrap();
         assert_eq!(
             deciding(&tx, &seeded, MCP_FETCH_TIMEOUT_SECONDS).unwrap(),
             5
         );
         for broken in ["soon", "-1", "0", "3601"] {
-            write_row(&tx, "mcp_fetch_timeout_seconds", broken).unwrap();
+            write_row(&tx, "mcp_fetch_timeout_seconds", Some(broken), AT).unwrap();
             let refused = deciding(&tx, &seeded, MCP_FETCH_TIMEOUT_SECONDS).unwrap_err();
             assert_eq!(refused.code, Code::InternalError, "{broken}");
         }
@@ -552,30 +593,33 @@ mod tests {
     }
 
     #[test]
-    fn levers_are_planned_only_where_one_is_new_and_the_stored_ones_read() {
+    fn levers_are_planned_only_where_one_is_new_and_the_stored_ones_read_or_were_cleared_before() {
         let mut conn = table();
         let tx = conn.transaction().unwrap();
         let archived = serde_json::json!({ "strict_mode": { "types": ["core.task"] } });
         let archived = archived.as_object().unwrap();
 
-        let (levers, planned) = plan_levers(&tx, archived).unwrap();
+        let (levers, planned) = plan_levers(&tx, archived, None).unwrap();
         assert!(levers.is_some());
         assert_eq!(planned.added, ["strict_mode"]);
-        assert!(
-            get(&tx, crate::app::config::ENFORCEMENT_ROW)
-                .unwrap()
-                .is_none()
-        );
+        assert!(get(&tx, ENFORCEMENT_ROW).unwrap().is_none());
 
-        restore_enforcement(&tx, archived).unwrap();
-        let (levers, planned) = plan_levers(&tx, archived).unwrap();
+        restore_enforcement(&tx, archived, None, AT).unwrap();
+        let (levers, planned) = plan_levers(&tx, archived, None).unwrap();
         assert!(levers.is_none());
         assert_eq!(planned.skipped, ["strict_mode"]);
 
-        put(&tx, crate::app::config::ENFORCEMENT_ROW, "not levers").unwrap();
-        let (levers, planned) = plan_levers(&tx, archived).unwrap();
+        put(&tx, ENFORCEMENT_ROW, "not levers", AT).unwrap();
+        let (levers, planned) = plan_levers(&tx, archived, None).unwrap();
         assert!(levers.is_none());
         assert_eq!(planned.skipped, ["strict_mode"]);
+
+        write_row(&tx, ENFORCEMENT_ROW, None, AT).unwrap();
+        let (levers, planned) = plan_levers(&tx, archived, Some(AT)).unwrap();
+        assert!(levers.is_none());
+        assert_eq!(planned.skipped, ["strict_mode"]);
+        let (levers, _) = plan_levers(&tx, archived, Some("2026-01-01T00:00:00.001Z")).unwrap();
+        assert!(levers.is_some());
     }
 
     #[test]
@@ -583,9 +627,9 @@ mod tests {
         let mut conn = table();
         let tx = conn.transaction().unwrap();
         for entry in ENTRIES {
-            assert!(put(&tx, entry.key, "note").is_err(), "{}", entry.key);
+            assert!(put(&tx, entry.key, "note", AT).is_err(), "{}", entry.key);
         }
-        put(&tx, crate::app::config::ENFORCEMENT_ROW, "note").unwrap();
+        put(&tx, ENFORCEMENT_ROW, "note", AT).unwrap();
         assert_eq!(rows(&tx).unwrap().len(), 1);
     }
 }

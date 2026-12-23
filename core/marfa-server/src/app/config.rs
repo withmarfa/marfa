@@ -899,7 +899,7 @@ where
                     ));
                 }
                 let change = plan.sign_in_change(&writing, &moved);
-                stored::write_rows(tx, &plan.ops)?;
+                stored::write_rows(tx, &plan.ops, &unit.at)?;
                 if moved.sign_in_moves {
                     session::end_every(tx, &unit.at, &unit.caller)?;
                     oauth::store::end_every_sign_in(tx, unit.instant)?;
@@ -995,7 +995,7 @@ pub async fn adopt_sign_in_address(
                 plan.judge(&writing)?;
                 let moved = plan.addresses_at(&writing, tx)?;
                 let change = plan.sign_in_change(&writing, &moved);
-                stored::write_rows(tx, &plan.ops)?;
+                stored::write_rows(tx, &plan.ops, &unit.at)?;
                 if moved.sign_in_moves {
                     session::end_every(tx, &unit.at, &unit.caller)?;
                 }

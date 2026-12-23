@@ -415,6 +415,24 @@ pub const MIGRATIONS: &[Migration] = &[
         fill: Some(crate::app::webhooks::fill_fingerprints),
         vacuum: false,
     },
+    Migration {
+        version: 46,
+        sql: include_str!("migrations/0046_item_retained_from.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') \
+             WHERE name = 'retained_from')",
+        ),
+        fill: None,
+        vacuum: false,
+    },
+    // Its one statement names IF NOT EXISTS, so running it twice changes nothing.
+    Migration {
+        version: 47,
+        sql: include_str!("migrations/0047_cleared_settings.sql"),
+        done: None,
+        fill: None,
+        vacuum: false,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

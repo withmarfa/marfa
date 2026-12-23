@@ -358,10 +358,17 @@ impl Commit {
             &self.settings,
             &registrations.settings,
             &registrations.secrets,
+            registrations.exported_at.as_deref(),
+            &unit.at,
         )?;
         let levers = match &registrations.enforcement {
             None => stored::RestoredLevers::default(),
-            Some(levers) => stored::restore_enforcement(tx, levers)?,
+            Some(levers) => stored::restore_enforcement(
+                tx,
+                levers,
+                registrations.exported_at.as_deref(),
+                &unit.at,
+            )?,
         };
         Ok(Configured {
             restored_settings,
@@ -552,7 +559,8 @@ impl Commit {
             "plugins_skipped": connected.plugins_skipped,
             "connector_mappings_added": connected.mappings_added,
             "connector_mappings_skipped": connected.mappings_skipped,
-            "settings_added": restored_settings.added,
+            "settings_added": restored_settings.stored.len(),
+            "settings_stored": restored_settings.stored,
             "settings_skipped": restored_settings.skipped,
             "settings_dropped": self.archive.registrations.dropped_settings,
             "settings_without_receiver": restored_settings.without_receiver,

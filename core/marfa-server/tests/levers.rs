@@ -399,11 +399,12 @@ async fn a_row_that_does_not_read_holds_every_type_until_config_replaces_it() {
     let instance = Instance::start().await;
     let key = instance.key("writer", json!({})).await;
     instance.made(&key, note(json!({}))).await;
+    let at = instance.app.clock.stamp();
     instance
         .app
         .db
-        .write(Write::own(), |tx| {
-            stored::put(tx, "enforcement", "{ this is not a lever")
+        .write(Write::own(), move |tx| {
+            stored::put(tx, "enforcement", "{ this is not a lever", &at)
         })
         .await
         .unwrap();

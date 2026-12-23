@@ -963,6 +963,7 @@ export interface RestoreArchiveResponse {
   sources_skipped: number;
   sources_skipped_reasons: Record<string, number>;
   settings_added: number;
+  settings_stored: string[];
   settings_skipped: number;
   settings_dropped: string[];
   connector_states_added: number;

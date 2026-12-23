@@ -118,6 +118,7 @@ pub struct Item {
     pub updated_at: String,
     pub last_activity_at: String,
     pub trashed_at: Option<String>,
+    retained_from: Option<String>,
     restored_at: Option<String>,
     pub capture_latitude: Option<f64>,
     pub capture_longitude: Option<f64>,

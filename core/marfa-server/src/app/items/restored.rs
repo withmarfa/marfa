@@ -210,6 +210,7 @@ pub fn restore(
             restored_at: restored_at.as_deref(),
             mark: mark.as_ref(),
             state_writer: state_writer.as_ref(),
+            retained_from: (state == "trashed").then_some(unit.at.as_str()),
         },
     )?;
     references::archived(&properties, &lent).apply(tx, Row::Item(row.seq))?;

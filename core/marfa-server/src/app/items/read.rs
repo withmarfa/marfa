@@ -1062,14 +1062,14 @@ pub async fn summaries(app: &App, caller: &Caller, listing: Listing) -> Result<S
     .await
 }
 
-fn eligible_at(trashed_at: Option<&str>, retention_days: u64) -> Result<Option<String>> {
-    let (Some(trashed_at), true) = (trashed_at, retention_days > 0) else {
+fn eligible_at(retained_from: Option<&str>, retention_days: u64) -> Result<Option<String>> {
+    let (Some(retained_from), true) = (retained_from, retention_days > 0) else {
         return Ok(None);
     };
     let kept = i64::try_from(retention_days)
         .unwrap_or(i64::MAX)
         .saturating_mul(DAY_MS);
-    Ok(Some(Stamp::read(trashed_at)?.plus_ms(kept)?.text()))
+    Ok(Some(Stamp::read(retained_from)?.plus_ms(kept)?.text()))
 }
 
 pub async fn bin(app: &App, caller: &Caller, listing: Listing) -> Result<String> {
@@ -1083,7 +1083,7 @@ pub async fn bin(app: &App, caller: &Caller, listing: Listing) -> Result<String>
                 summary["trashed_at"] = json!(row.trashed_at);
                 summary["trashed_by"] = json!(row.trashed_by);
                 summary["eligible_for_deletion_at"] =
-                    json!(eligible_at(row.trashed_at.as_deref(), retention_days)?);
+                    json!(eligible_at(row.retained_from.as_deref(), retention_days)?);
                 Ok(summary)
             })
             .collect::<Result<Vec<Value>>>()?;

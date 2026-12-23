@@ -315,6 +315,7 @@ fn judge(
         &registrations.settings,
         &registrations.secrets,
         registrations.enforcement.as_ref(),
+        registrations.exported_at.as_deref(),
     )?)?;
     let (connected, named) = connector_settings::restoring(
         tx,

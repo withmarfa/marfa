@@ -3665,3 +3665,49 @@ async fn a_schema_40_database_upgrades_through_41_leaving_purgeable_nothing_anot
         ]
     );
 }
+
+#[tokio::test]
+async fn a_schema_45_database_upgrades_through_47_keeping_each_binned_item_from_when_it_went_there()
+{
+    let place = folder();
+    db_open(&options(&place.file, &MIGRATIONS[..45]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+    let trashed_at = "2026-01-02T00:00:00.000Z";
+    Connection::open(&place.file)
+        .unwrap()
+        .execute_batch(&format!(
+            "INSERT INTO items (id, type, state, tier, source, version, schema_version, \
+             occurred_at, created_at, updated_at, trashed_at, last_activity_at, properties) \
+             VALUES ('binned', 'core.note', 'trashed', 'library', 's', 1, 0, 'a', 'a', 'a', \
+             '{trashed_at}', 'a', jsonb('{{}}')); \
+             INSERT INTO settings (key, value) VALUES ('trash_retention_days', '7');"
+        ))
+        .unwrap();
+
+    db_open(&options(&place.file, &MIGRATIONS[..47]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+
+    assert_eq!(version_of(&place.file), 47);
+    let conn = Connection::open(&place.file).unwrap();
+    let kept_from: String = conn
+        .query_row(
+            "SELECT COALESCE(retained_from, trashed_at) FROM items INDEXED BY items_bin_age \
+             WHERE state = 'trashed'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept_from, trashed_at);
+    let cleared: i64 = conn
+        .query_row("SELECT count(*) FROM cleared_settings", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(cleared, 0);
+}
