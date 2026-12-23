@@ -407,6 +407,7 @@ impl Folder {
         match registry::listed_at(&root, &listed) {
             Some(entry) => Folder::remove_listed(entry, server, renew, wait),
             None => {
+                super::access::allowed(&root)?;
                 let folder =
                     Folder::open_without_listing(root.clone(), server, wait)?.renewing(renew);
                 let id = folder.folder_id().to_string();
@@ -434,6 +435,9 @@ impl Folder {
         renew: Option<Renew>,
         wait: Option<Duration>,
     ) -> Result<Removal> {
+        if entry.dir.is_dir() {
+            super::access::allowed(&entry.dir)?;
+        }
         let reason = if let Some(link) = registry::first_link(&entry.dir) {
             format!("{} is now a symbolic link", link.display())
         } else if !held(&entry.dir) {

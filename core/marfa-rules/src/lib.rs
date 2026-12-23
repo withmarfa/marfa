@@ -1,5 +1,5 @@
 //! Marfa's pure rules: what a client and a server both judge, with no database, network, runtime or client code.
-//! A refusal is data: see [`RuleError`]. The one record on disk is the self-update's ([`update_record`]).
+//! A refusal is data: see [`RuleError`]. Only the self-update's record ([`update_record`]) and a folder macOS holds ([`folder_access`]) are read from disk.
 
 #![forbid(unsafe_code)]
 
@@ -17,6 +17,7 @@ pub mod error;
 pub mod filter;
 pub mod fingerprint;
 pub mod folder;
+pub mod folder_access;
 pub mod grammar;
 pub mod group;
 pub mod idempotency;

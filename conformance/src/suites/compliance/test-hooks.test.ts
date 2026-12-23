@@ -311,6 +311,28 @@ describe("the test hooks", () => {
   );
 
   it(
+    "refuses a file of macOS's answers without MARFA_TEST_HOOKS, naming the setting",
+    async () => {
+      const refused = await bootRefused("test-hooks-access", {
+        extraEnv: {
+          MARFA_TEST_HOOKS: "false",
+          MARFA_TEST_MACOS_ACCESS: "/nowhere",
+        },
+      });
+      try {
+        expect(refused).toMatchObject({ code: 1, signal: null });
+        expect(listened(refused)).toBe(false);
+        expect(settingLines(refused)).toEqual([
+          'MARFA_TEST_MACOS_ACCESS needs MARFA_TEST_HOOKS to be true (got "/nowhere")',
+        ]);
+      } finally {
+        await refused.stop();
+      }
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
     "refuses a release that does not read as one, naming the setting",
     async () => {
       const refused = await bootRefused("test-hooks-release-form", {

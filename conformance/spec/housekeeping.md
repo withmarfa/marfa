@@ -93,7 +93,7 @@ Where the condition that `housekeeping/switched-heartbeat`, `housekeeping/switch
 
 ### `housekeeping/last-outcome`
 
-The server MUST answer a job's `last_outcome` as `null` until a run of it has finished, and as `succeeded`, `failed` or `held` after.
+The server MUST answer a job's `last_outcome` as `null` until a run of it has finished, and as `succeeded`, `failed` or `held` after, except where `instance/backup-store-taken-job` answers `null` again.
 
 **Tests:** `compliance/housekeeping.test.ts › lists the housekeeping jobs to the management key`, `compliance/clock-hold.test.ts › deletes nothing at 2, 31, 61, 91 and 400 days ahead, and cleans up by its rules once the owner confirms the clock`.
 

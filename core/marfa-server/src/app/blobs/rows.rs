@@ -474,6 +474,18 @@ pub fn folder_at(tx: &Transaction<'_>, locator: &str) -> Result<Option<String>> 
         .optional()?)
 }
 
+/// The store beside the disk recorded last, and whether it is attached.
+pub fn last_beside_disk(tx: &Transaction<'_>) -> Result<Option<(String, bool)>> {
+    Ok(tx
+        .query_row(
+            "SELECT id, detached_at IS NULL FROM stores WHERE kind <> 'disk' \
+             ORDER BY detached_at IS NULL DESC, detached_at DESC, attached_at DESC, id LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
 pub fn attached_folder(tx: &Transaction<'_>) -> Result<Option<String>> {
     Ok(tx
         .query_row(

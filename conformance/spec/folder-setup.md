@@ -1470,6 +1470,56 @@ While the directory of a folder that a watch of every folder lists cannot be fou
 
 **Tests:** `device/folders-watch-every.test.ts › says in one line which listed folders cannot be found, keeps them listed, and keeps the others in step`, `device/folders-autostart.test.ts › says whether the watch runs, where it logs, and from the record which folders it has no credential for, with no server or credential of its own`.
 
+### `folder-setup/watch-record-macos-asking`
+
+While the first open of a listed folder's directory since the watch started has not returned and the directory is where macOS asks before a program may use it, a device MUST list the folder in the record of a watch of every folder with `watching` set to `false` and `reason` set to `macos_asking`.
+
+**Reason:** no program can read that macOS is asking, only that an open waits, and only the person can answer macOS. Once one open has returned, macOS has answered, so one that waits after it waits for the disk.
+
+**Tests:** `device/folder-watch-record.test.ts › lists a folder macOS asks about or refuses with a reason of its own, says how to allow it, and watches it once it is allowed`, `device/folders-autostart.test.ts › says when it is turned on, and in its status, what macOS keeps from the watch`.
+
+### `folder-setup/watch-record-macos-refused`
+
+While macOS refuses the watch's access to a listed folder's directory, a device MUST list the folder in the record of a watch of every folder with `watching` set to `false` and `reason` set to `macos_refused`.
+
+**Tests:** `device/folder-watch-record.test.ts › lists a folder macOS asks about or refuses with a reason of its own, says how to allow it, and watches it once it is allowed`, `device/folders-autostart.test.ts › says when it is turned on, and in its status, what macOS keeps from the watch`.
+
+### `folder-setup/watch-record-macos-lists`
+
+When a watch writes its entry in the record, a device MUST set `macos_lists_marfa` to `true` where launchd started the watch as the job `so.marfa.folder-watch`, and to `false` otherwise.
+
+**Reason:** macOS lists a job under the program it runs, and a watch run in a terminal or another app under that app, so a person told of the wrong name finds no switch.
+
+**Tests:** `device/folder-watch-record.test.ts › says whether macOS lists the watch as marfa, which decides the name to look for in System Settings`.
+
+### `folder-setup/watch-record-one-macos-refused`
+
+While a watch of one directory that watched it is refused access to it by macOS, a device MUST list the folder in the record with `watching` set to `false` and `reason` set to `macos_refused`.
+
+**Reason:** the directory is there, so `missing` would send the person looking for it.
+
+**Tests:** `device/folder-watch-record.test.ts › records the folder of a watch of one directory as refused by macOS, not as missing, until macOS allows it`.
+
+### `folder-setup/watch-macos-allowed`
+
+When macOS allows access to a directory that a watch of every folder lists as `macos_asking` or `macos_refused`, a device MUST watch the folder with no restart of the watch.
+
+**Tests:** `device/folder-watch-record.test.ts › lists a folder macOS asks about or refuses with a reason of its own, says how to allow it, and watches it once it is allowed`.
+
+### `folder-setup/watch-macos-others`
+
+While macOS is asking about access to a directory that a watch of every folder lists, or refuses it, a device MUST keep every other listed folder in step.
+
+**Tests:** `device/folder-watch-record.test.ts › lists a folder macOS asks about or refuses with a reason of its own, says how to allow it, and watches it once it is allowed`.
+
+### `folder-setup/watch-macos-stop`
+
+When a watch of every folder is stopped while macOS is asking about access to a directory it lists, the CLI MUST end within ten seconds.
+
+**Reason:** a question on a Mac with nobody at its screen can stand for days.
+
+**Tests:** `device/folder-watch-record.test.ts › ends at once on a stop while macOS asks about a folder`.
+
 ### `folder-setup/watch-record-instance-changed`
 
 When a folder's watch ends because its server answers as another Marfa instance, a device MUST list the folder in the record with `watching` set to `false` and `reason` set to `instance_changed`.
@@ -2155,6 +2205,20 @@ When `folders autostart status` finds folders in the current entry whose `reason
 **Reason:** A machine’s registry can list many folders whose directories were deleted long ago, and `folders remove` takes each off the list.
 
 **Tests:** `device/folders-autostart.test.ts › says whether the watch runs, where it logs, and from the record which folders it has no credential for, with no server or credential of its own`.
+
+### `folder-setup/autostart-status-macos`
+
+When `folders autostart status` finds a folder in the current entry whose `reason` is `macos_asking` or `macos_refused`, the CLI MUST say that macOS may be asking about access to the folder or refuses it, and what the person does on that Mac to allow it.
+
+**Tests:** `device/folders-autostart.test.ts › says when it is turned on, and in its status, what macOS keeps from the watch`.
+
+### `folder-setup/autostart-on-macos`
+
+If the watch that `folders autostart on` started records a listed folder as `macos_asking` or `macos_refused` within ten seconds, then the CLI MUST say on standard error that macOS may be asking about access to that folder or refuses it, and what the person does to allow it.
+
+**Reason:** the watch runs in the background, so only the command that starts it can tell the person at the terminal.
+
+**Tests:** `device/folders-autostart.test.ts › says when it is turned on, and in its status, what macOS keeps from the watch`.
 
 ### `folder-setup/autostart-status-credential`
 

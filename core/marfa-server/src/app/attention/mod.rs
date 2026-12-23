@@ -148,7 +148,8 @@ fn backing(health: &BackupHealth) -> Vec<Concern> {
                 .to_string(),
         ));
     }
-    let mut folded = false;
+    // What a run said of the store before is not told of the one being opened.
+    let mut folded = health.run_in_store && text("reason") == Some("destination_opening");
     if let (Some(error), Some(fault)) = (text("store_error"), health.fault) {
         let place = match text("destination") {
             Some("folder") => "backup folder",
@@ -163,6 +164,12 @@ fn backing(health: &BackupHealth) -> Vec<Concern> {
                 "The backup folder waits for earlier work to end".to_string()
             }
             StoreFault::FolderSilent => "The backup folder is not answering".to_string(),
+            StoreFault::FolderAsking => {
+                "macOS may be asking about access to the backup folder".to_string()
+            }
+            StoreFault::FolderRefused => {
+                "macOS does not let Marfa use the backup folder".to_string()
+            }
             StoreFault::Refused => format!("Files are waiting for their copy in the {place}"),
             StoreFault::Unusable => "The backup destination cannot be used".to_string(),
         };
@@ -677,9 +684,12 @@ fn clocked(standing: Standing) -> Option<Concern> {
 }
 
 async fn jobs(app: &Arc<App>) -> Result<Vec<Concern>> {
+    // Read before the rows: taking the store clears them before it ends the opening.
+    let opening = app.destination_opening();
     Ok(housekeeping::failed(app)
         .await?
         .into_iter()
+        .filter(|(name, _)| !(opening && name == "backup"))
         .map(|(name, error)| Concern {
             kind: "job",
             failed_run: false,

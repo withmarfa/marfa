@@ -101,11 +101,12 @@ pub struct Report {
 }
 
 /// Fields of the `backups` object given only to a caller who may read the reasons.
-const BACKUP_DETAIL: [&str; 12] = [
+const BACKUP_DETAIL: [&str; 13] = [
     "destination",
     "copies_waiting",
     "last_backup_files_waiting",
     "store_error",
+    "folder_access",
     "damaged_parts",
     "archived_files",
     "archived_backups",

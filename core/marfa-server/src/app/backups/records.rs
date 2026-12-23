@@ -115,6 +115,15 @@ pub(super) fn record_failure(
     Ok(())
 }
 
+pub(super) fn forget_failure_in_store(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute(
+        "UPDATE backup_state SET failures = 0, last_error = NULL, last_failed_at = NULL, \
+         last_error_in_store = 0 WHERE id = 1 AND last_error_in_store = 1",
+        [],
+    )?;
+    Ok(())
+}
+
 pub(super) fn note_archived(tx: &Transaction<'_>, store: &str, archived: &[String]) -> Result<()> {
     tx.prepare_cached("DELETE FROM archived_manifests WHERE store_id = ?1")?
         .execute([store])?;

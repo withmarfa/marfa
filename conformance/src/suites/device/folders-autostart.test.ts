@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { describe, it, expect, afterEach, vi } from "vitest";
+import { macOSAnswers } from "../../utils/macos-answers.js";
 import { keychainEnv, ownKeychain } from "../../utils/keychain.js";
 import { folderHarness, requireBinary } from "./harness.js";
 import type { FolderHarness } from "./harness.js";
@@ -82,7 +83,7 @@ const failOnce = (verb) => {
 const start = (argv, env, output) => {
   const out = output ? [openSync(output.stdout, "a"), openSync(output.stderr, "a")] : ["ignore", "ignore"];
   const session = { HOME: root, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR ?? "/tmp" };
-  if (process.env.MARFA_KEYCHAIN) session.MARFA_KEYCHAIN = process.env.MARFA_KEYCHAIN;
+  for (const name of ["MARFA_KEYCHAIN", "MARFA_TEST_FAULT"]) if (process.env[name]) session[name] = process.env[name];
   const child = spawn(argv[0], argv.slice(1), {
     detached: true,
     stdio: ["ignore", ...out],
@@ -357,13 +358,18 @@ function startedProgram(root: string): string | undefined {
 }
 
 /** The watch's own process, which on macOS is the child of the one launchd started. */
-function watchPid(root: string): number {
+async function watchPid(root: string): Promise<number> {
   const pid = managerState(root).pid!;
   if (!macOS) return pid;
-  const children = spawnSync("pgrep", ["-P", String(pid)], {
-    encoding: "utf8",
-  });
-  return Number(children.stdout.trim());
+  // The launcher counts as running before it has started the watch.
+  return vi.waitFor(() => {
+    const children = spawnSync("pgrep", ["-P", String(pid)], {
+      encoding: "utf8",
+    });
+    const watch = Number(children.stdout.trim());
+    expect(watch).toBeGreaterThan(0);
+    return watch;
+  }, WAIT);
 }
 
 function agentRuns(root: string): {
@@ -927,7 +933,7 @@ describe("folder syncing from login", () => {
       expect(statSync(launcher).ino).toBe(made.ino);
       expect(statSync(launcher).mtimeMs).toBe(made.mtimeMs);
 
-      const watch = watchPid(root);
+      const watch = await watchPid(root);
       expect(alive(watch)).toBe(true);
       parsed<Switched>(autostart(root, "off", { registry }));
       expect(alive(watch)).toBe(false);
@@ -964,27 +970,27 @@ describe("folder syncing from login", () => {
   it(
     "starts the watch again when it still runs from a copy of marfa that was replaced",
     ON_MACOS,
-    () => {
+    async () => {
       const root = standIn("launcher-left");
       const registry = registryOf(root);
       parsed<Switched>(autostart(root, "on", { registry }));
-      const watch = watchPid(root);
+      const watch = await watchPid(root);
       rmSync(join(root, LAUNCHER));
       writeFileSync(join(root, "fail-once"), "bootout");
       const failed = autostart(root, "on", { registry });
       expect(failed.status).not.toBe(0);
       expect(failed.stderr).toContain("bootout failed, as the fixture asked");
       expect(existsSync(join(root, LAUNCHER))).toBe(true);
-      expect(watchPid(root)).toBe(watch);
+      expect(await watchPid(root)).toBe(watch);
 
       const on = parsed<Switched>(autostart(root, "on", { registry }));
       expect(on.changed).toBe(true);
       expect(alive(watch)).toBe(false);
-      const again = watchPid(root);
+      const again = await watchPid(root);
       expect(
         parsed<Switched>(autostart(root, "on", { registry })).changed,
       ).toBe(false);
-      expect(watchPid(root)).toBe(again);
+      expect(await watchPid(root)).toBe(again);
     },
   );
 
@@ -1083,7 +1089,7 @@ exec /usr/bin/sandbox-exec -p '(version 1) (allow default) (deny process-exec (r
           ?.reason,
       );
     }, WAIT);
-    const pid = watchPid(root);
+    const pid = await watchPid(root);
     expect(status).toMatchObject({
       installed: true,
       file: agentFile(root),
@@ -1154,6 +1160,48 @@ exec /usr/bin/sandbox-exec -p '(version 1) (allow default) (deny process-exec (r
     expect(
       readFileSync(join(dirname(registry), "folder-watch.log"), "utf8"),
     ).toContain(harness.dir);
+  });
+
+  it("says when it is turned on, and in its status, what macOS keeps from the watch", async () => {
+    const harness = await folderHarness("autostart-macos");
+    made.push(harness);
+    const root = standIn("macos");
+    const registry = harness.registry;
+    const answers = join(root, "answers");
+    const env = {
+      MARFA_KEYCHAIN: join(root, "none.keychain-db"),
+      MARFA_TEST_FAULT: `macos-access=${answers}`,
+    };
+    // The witness: with nothing asked, the same command says nothing of macOS.
+    macOSAnswers(answers);
+    const quiet = autostart(root, "on", { registry, env });
+    expect(parsed<Switched>(quiet).running).toBe(true);
+    expect(quiet.stderr).not.toContain("macOS");
+    parsed<Switched>(autostart(root, "off", { registry, env }));
+
+    for (const [state, reason, words] of [
+      ["asking", "macos_asking", /macOS may be asking whether Marfa .*Allow/],
+      ["refused", "macos_refused", /macOS does not let Marfa .*Settings/],
+    ] as const) {
+      macOSAnswers(answers, `${state} ${harness.dir}`);
+      const on = autostart(root, "on", { registry, env });
+      expect(parsed<Switched>(on).running).toBe(true);
+      expect(on.stderr).toMatch(words);
+      expect(on.stderr).toContain(harness.dir);
+      const status = parsed<Status>(
+        autostart(root, "status", { registry, env }),
+      );
+      expect(
+        status.record?.folders.find((folder) => folder.dir === harness.dir),
+      ).toMatchObject({ watching: false, reason });
+      const text = autostart(root, "status", { registry, json: false, env });
+      const line = text.stdout
+        .split("\n")
+        .find((line) => line.includes(`${harness.dir}: not watched`));
+      expect(line, text.stdout).toContain(`(${reason}): `);
+      expect(line).toMatch(words);
+      parsed<Switched>(autostart(root, "off", { registry, env }));
+    }
   });
 
   function keyFile(root: string, url: string, key: string, mode = 0o600) {

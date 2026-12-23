@@ -53,6 +53,7 @@ describe("the test hooks and what is released", () => {
       "MARFA_TEST_TUNING",
       "MARFA_TEST_NO_LOCKS",
       "MARFA_TEST_NETWORK_SHARE",
+      "MARFA_TEST_MACOS_ACCESS",
     ]) {
       const naming = namingFiles(name);
       expect(naming.some((path) => path.startsWith("conformance/"))).toBe(true);

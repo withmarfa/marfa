@@ -45,8 +45,8 @@ pub use health::{BackupHealth, StoreFault};
 pub use names::{Listing, doomed, instance_of, name_of, parse};
 use parts::{Manifest, Part};
 use records::{
-    State, files_waiting, forget_refused, hold, newest_backup, reconcile, record_failure,
-    record_put, refuse, refused, settle, state,
+    State, files_waiting, forget_failure_in_store, forget_refused, hold, newest_backup, reconcile,
+    record_failure, record_put, refuse, refused, settle, state,
 };
 pub use records::{changes, held, put_back_changes};
 use stock::Stock;
@@ -56,6 +56,7 @@ pub const FOLDER: &str = backup_folder::BACKUPS;
 pub const PARTS: &str = backup_folder::PARTS;
 const MANIFEST_READS: usize = 8;
 const REPLICATION: &str = "blob-replicate";
+const BACKUP: &str = "backup";
 
 #[derive(Debug, Default)]
 pub struct Backups {
@@ -253,8 +254,17 @@ impl Outcome {
 }
 
 pub async fn job(app: Arc<App>, _run: Run) -> Result<Report> {
-    let outcome = back_up(&app, false, None).await?;
-    Ok(Report::done(outcome.report()))
+    let began = app.blobs.attachment();
+    let mut outcome = back_up(&app, false, None).await;
+    if outcome.is_err() {
+        // A run that failed in the store it began with says nothing of one taken meanwhile.
+        let settled = app.follow_stores(Retry::Settle).await.is_ok();
+        let now = app.blobs.attachment();
+        if settled && now.trouble().is_none() && !Arc::ptr_eq(&began, &now) {
+            outcome = back_up(&app, false, None).await;
+        }
+    }
+    Ok(Report::done(outcome?.report()))
 }
 
 /// Past one part, so a multipart upload has begun before `backup:put` holds.
@@ -312,6 +322,12 @@ impl App {
             Wanted::Disk => Err(no_backup_destination()),
             wanted => Ok(wanted),
         }
+    }
+
+    /// Whether the settings name a destination that the server has not taken yet.
+    pub(crate) fn destination_opening(&self) -> bool {
+        self.named_destination()
+            .is_ok_and(|wanted| self.blobs.stores_in_use(&wanted).is_err() && self.blobs.settled())
     }
 
     /// The settings are read again after the follow, which may outlast several changes to them.
@@ -560,11 +576,16 @@ async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<
                 gone.is_some() && matches!(refused.code, Code::Unauthorized | Code::Forbidden);
             if !theirs {
                 let (message, at) = (refused.message.to_string(), app.clock.instant());
+                let (store, now) = (destination.id(), app.clock.stamp());
                 let in_store = refused.code == Code::BlobStoreUnavailable
                     && refused.message != super::blobs::WORKING_FILES_REFUSED;
                 if let Err(error) = app
                     .db
                     .write(Write::own(), move |tx| {
+                        let last = super::blobs::last_beside_disk(tx)?;
+                        if in_store && last.is_some_and(|(last, _)| last != store) {
+                            return housekeeping::bring_forward_idle(tx, BACKUP, &now);
+                        }
                         record_failure(tx, &message, at, in_store)
                     })
                     .await
@@ -575,6 +596,25 @@ async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<
             Err(gone.unwrap_or(refused))
         }
     }
+}
+
+pub fn run_a_failed_one_again(tx: &Transaction<'_>, at: &str) -> Result<()> {
+    let job = housekeeping::last_run(tx, BACKUP)?;
+    if state(tx)?.failures > 0 || job.is_some_and(|run| run.failure.is_some()) {
+        housekeeping::bring_forward_idle(tx, BACKUP, at)?;
+    }
+    Ok(())
+}
+
+/// A failure in a store stays with it, so `another` store does not inherit it. The job's own
+/// failure may be of settings that named no usable store, so it goes whichever store is taken.
+pub fn store_taken(tx: &Transaction<'_>, another: bool, at: &str) -> Result<()> {
+    run_a_failed_one_again(tx, at)?;
+    housekeeping::forget_failure(tx, BACKUP)?;
+    if another {
+        forget_failure_in_store(tx)?;
+    }
+    Ok(())
 }
 
 async fn bring_replication_forward(app: &Arc<App>) {

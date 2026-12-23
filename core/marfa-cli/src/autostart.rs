@@ -5,16 +5,17 @@ use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
 use clap::Subcommand;
-use marfa_core::folder::{MISSING, Registry, WatchRecord};
+use marfa_core::folder::{MISSING, Registry, WatchRecord, access_said, macos_asks_about};
 use serde::{Deserialize, Serialize};
 
 use crate::error::CliError;
 use crate::launcher;
+use crate::macos_access::{self, Found};
 use crate::output;
 use crate::remote::Named;
 use crate::server::{launchd, process};
 
-pub const LABEL: &str = "so.marfa.folder-watch";
+pub const LABEL: &str = marfa_rules::folder_access::WATCH_JOB;
 
 pub const UNIT: &str = "marfa-folder-watch.service";
 
@@ -65,6 +66,11 @@ pub enum AutostartCommand {
     /// With `--key-file` the agent runs the watch with that file in place of
     /// the keychain, for a machine where nobody signs in to unlock it. The
     /// agent holds the file's path and never what is in it.
+    ///
+    /// When macOS may be asking about the watch's access to a folder, or
+    /// refuses it, the command says so and how to allow it. At a terminal it
+    /// waits up to two minutes for the folder to open, and Control-C ends the
+    /// wait.
     On {
         /// A file that holds `MARFA_API_URL` and `MARFA_API_KEY` lines, which
         /// only you can read (mode 600) and which lies outside every folder.
@@ -1067,7 +1073,26 @@ fn on(place: &Place, key_file: Option<&Path>, json: bool) -> Result<(), CliError
             );
         }
         lines.join("\n")
-    })
+    })?;
+    tell_macos_access(place, &agent.registry, json);
+    Ok(())
+}
+
+fn tell_macos_access(place: &Place, registry: &Path, json: bool) {
+    let registry = Registry::at(registry);
+    let asked_about = registry
+        .folders()
+        .is_ok_and(|folders| folders.iter().any(|entry| macos_asks_about(&entry.dir)));
+    if !asked_about {
+        return;
+    }
+    let record = WatchRecord::beside(&registry);
+    macos_access::tell(json, || {
+        let pid = place.state().ok().and_then(|state| state.pid);
+        pid.zip(RecordFile::read(record.path()))
+            .and_then(|(pid, file)| macos_access::watched_folders(&file, pid, SystemTime::now()))
+            .unwrap_or_else(|| vec![("the folders".into(), Found::Unknown)])
+    });
 }
 
 fn off(place: &Place, json: bool) -> Result<(), CliError> {
@@ -1251,6 +1276,8 @@ pub(crate) struct RecordProcess {
     pub(crate) pid: u32,
     #[serde(default)]
     pub(crate) build_version: Option<String>,
+    #[serde(default)]
+    pub(crate) macos_lists_marfa: bool,
     heartbeat_at: String,
     heartbeat_interval_seconds: u64,
     ended_at: Option<String>,
@@ -1584,7 +1611,13 @@ fn describe_status(place: &Place, report: &Status) -> String {
                         ),
                     }
                 } else {
-                    format!("{}: not watched ({reason})", output::printable(&folder.dir))
+                    let said = folder
+                        .reason
+                        .as_deref()
+                        .and_then(|reason| access_said(reason, Path::new(&folder.dir), true))
+                        .map(|said| format!(": {}", output::printable(&said)))
+                        .unwrap_or_default();
+                    format!("{}: not watched ({reason}){said}", output::printable(&folder.dir))
                 });
             }
         } else if running {
@@ -2161,6 +2194,7 @@ mod tests {
         let entry = |beat: &str, ended: Option<&str>| RecordProcess {
             pid: 1,
             build_version: None,
+            macos_lists_marfa: false,
             heartbeat_at: beat.into(),
             heartbeat_interval_seconds: 5,
             ended_at: ended.map(str::to_string),

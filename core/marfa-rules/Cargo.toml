@@ -32,6 +32,13 @@ ryu = "1"
 [target.'cfg(unix)'.dependencies]
 marfa-acl.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[features]
+# `folder_access::stated`, for the server's test hooks. A debug build has it without this.
+test-hooks = []
+
 [dev-dependencies]
 tempfile = "3"
 uuid.workspace = true

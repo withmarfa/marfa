@@ -486,6 +486,7 @@ async function startServer(args: BootOptions): Promise<Started> {
   delete env.MARFA_TEST_RELEASE;
   delete env.MARFA_TEST_NO_LOCKS;
   delete env.MARFA_TEST_NETWORK_SHARE;
+  delete env.MARFA_TEST_MACOS_ACCESS;
   // A throwaway server reports nothing, whatever the shell sets; the server reads no `OTEL_*` name, so the command-line switch is not passed.
   silenceTelemetry(env);
   delete env.OTEL_SDK_DISABLED;

@@ -837,6 +837,15 @@ folder there to be on a network file system, `nfs`. Each is refused unless the
 hooks are on. A fixture uses them for what a backup or blob folder on such a
 file system gives, which CI's disks cannot.
 
+`--env MARFA_TEST_MACOS_ACCESS=<file>`, an absolute path, boots the target with macOS's
+answers about access read from that file, on every system. Each line is
+`asking <folder>`, `refused <folder>` or `allowed <folder>`, for that folder and
+everything in it, which is then where macOS asks before a program may use a folder,
+and the target reads the file again each time it opens a folder, so a fixture
+changes or removes a line to answer for the owner. A folder under `asking` does
+not open while the line stands, and one under `refused` fails to open. One
+under `allowed` opens. It is refused unless the hooks are on.
+
 ## The command line's time limits
 
 A debug build of `marfa`, which the `device` and `cli` projects drive, reads
@@ -847,10 +856,12 @@ gives that start's database upgrade, the 30 seconds it waits for the last run of
 the install, or for a server that run left, and the 15 seconds it gives a server
 to end after a stop. It
 reads `MARFA_TEST_SERVER_END_MS` in place of the 15 seconds a stop or a restart
-waits for a server its service left running, and `MARFA_TEST_LAUNCHER_GRACE_MS`,
-in whole seconds, in place of the 20 seconds the copy of `marfa` that launchd
-starts gives its program to end after a stop. A release build reads none of them.
-A fixture that sets one tests the bound, not the figure it replaces.
+waits for a server its service left running, `MARFA_TEST_MACOS_ANSWER_MS` in
+place of the 2 minutes a command at a terminal waits for the owner to answer
+macOS, and `MARFA_TEST_LAUNCHER_GRACE_MS`, in whole seconds, in place of the 20
+seconds the copy of `marfa` that launchd starts gives its program to end after a
+stop. A release build reads none of them. A fixture that sets one tests the
+bound, not the figure it replaces.
 
 ## Faults
 

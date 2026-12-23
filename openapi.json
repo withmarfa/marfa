@@ -1809,9 +1809,10 @@
                 "enum": [
                   "no_backup_destination",
                   "turned_off",
+                  "destination_opening",
                   "destination_unusable"
                 ],
-                "description": "Why backups are `off` or `failing`: `no_backup_destination` when no destination is set, `destination_unusable` when the one set can't be used, or `turned_off` when `backup_interval_seconds` is 0. `destination_unusable` wins if both apply."
+                "description": "Why backups are `off` or `failing`: `no_backup_destination` when none is set, `destination_opening` while Marfa opens a new one, `destination_unusable` when it can't be used, or `turned_off` when only a `backup_interval_seconds` of 0 stops them."
               },
               "destination": {
                 "type": "string",
@@ -1881,6 +1882,18 @@
                   "null"
                 ],
                 "description": "Why the object store or backup folder isn't taking copies, or `null` while it does. It covers a backup folder whose disk isn't there and a destination that can't be used. Present only for a caller that holds `instance.read`."
+              },
+              "folder_access": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "asking",
+                  "refused",
+                  null
+                ],
+                "description": "Whether macOS keeps the backup folder from Marfa: `asking` when it may be asking, as the folder hasn't opened yet, `refused`, or `null`. `store_error` says what to do. Present only for a folder, to a caller that holds `instance.read`."
               },
               "damaged_parts": {
                 "type": [
@@ -2048,6 +2061,7 @@
             "copies_waiting": 0,
             "last_backup_files_waiting": 0,
             "store_error": null,
+            "folder_access": null,
             "damaged_parts": 0,
             "archived_files": 0,
             "archived_backups": []
@@ -7481,7 +7495,7 @@
                 "type": "null"
               }
             ],
-            "description": "How the last run ended, or `null` if none has finished."
+            "description": "How the last run ended, or `null` if none has finished. For `backup`, a failure is also `null` once the server takes another backup folder or object store."
           },
           "last_error": {
             "type": [
