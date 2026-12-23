@@ -35,7 +35,6 @@ pub struct BackupPreview {
     pub previous_instance: Option<Value>,
     /// `None` where backups go to an object store, which is asked only as a restore places files.
     pub missing_files: Option<Vec<String>>,
-    /// The types and edge types whose definition here a restore would keep instead of the backup's.
     pub types_kept: Vec<String>,
     pub edge_types_kept: Vec<String>,
     manifest_digest: String,
@@ -263,9 +262,11 @@ impl App {
             .db
             .read(move |tx| catalog::current(&cache, tx, Snapshot::Committed))
             .await?;
-        tokio::task::spawn_blocking(move || intake::kept(committed, line_cap, &archive, &held))
-            .await
-            .map_err(|_| Refusal::internal("a backup's registrations were not read"))?
+        tokio::task::spawn_blocking(move || {
+            intake::definitions_kept(committed, line_cap, &archive, &held)
+        })
+        .await
+        .map_err(|_| Refusal::internal("a backup's registrations were not read"))?
     }
 
     async fn read_backup_manifest(

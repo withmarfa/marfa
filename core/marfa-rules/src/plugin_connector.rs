@@ -171,6 +171,29 @@ struct Judge {
 }
 
 impl Judge {
+    fn source(&mut self, section: &Obj) {
+        match section.get("source") {
+            None => self.missing("/connector/source".into()),
+            Some(Value::String(source)) if is_source(source) => {}
+            Some(_) => self.wrong(
+                "/connector/source".into(),
+                format!(
+                    "source must be 1 to {SOURCE_CAP} characters with no space at either end, not . or .., and not start with {}",
+                    RESERVED_SOURCE_PREFIXES.join(", ")
+                ),
+            ),
+        }
+    }
+
+    fn kind_type(&mut self, at: &str, id: &str, types: Option<&BTreeSet<&str>>) {
+        if types.is_some_and(|types| !types.contains(id)) {
+            self.wrong(
+                format!("{at}/type"),
+                format!("{id} is not one of the plugin's own types"),
+            );
+        }
+    }
+
     fn unknown_keys(&mut self, object: &Obj, path: &str, known: &[&str]) {
         for key in object.keys().filter(|key| !known.contains(&key.as_str())) {
             self.faults.push(fault(
@@ -308,14 +331,7 @@ impl Judge {
             self.identifier(kind, &at, &mut seen);
             match kind.get("type") {
                 None => self.missing(format!("{at}/type")),
-                Some(Value::String(id)) => {
-                    if types.is_some_and(|types| !types.contains(id.as_str())) {
-                        self.wrong(
-                            format!("{at}/type"),
-                            format!("{id} is not one of the plugin's own types"),
-                        );
-                    }
-                }
+                Some(Value::String(id)) => self.kind_type(&at, id, types),
                 Some(_) => self.wrong(format!("{at}/type"), "type must be a type identifier"),
             }
             self.word(kind, &at, "direction", &DIRECTIONS);
@@ -799,17 +815,7 @@ pub fn connector_faults(
 ) -> Vec<Problem> {
     let mut judge = Judge { faults: Vec::new() };
     judge.unknown_keys(section, "/connector", &SECTION_KEYS);
-    match section.get("source") {
-        None => judge.missing("/connector/source".into()),
-        Some(Value::String(source)) if is_source(source) => {}
-        Some(_) => judge.wrong(
-            "/connector/source".into(),
-            format!(
-                "source must be 1 to {SOURCE_CAP} characters with no space at either end, not . or .., and not start with {}",
-                RESERVED_SOURCE_PREFIXES.join(", ")
-            ),
-        ),
-    }
+    judge.source(section);
     judge.text(section, "/connector", "source_name", LABEL_CAP);
     if let Some(mark) = section.get("source_mark")
         && let Some(issue) = icon_issue(Some(mark), "source_mark")
@@ -827,6 +833,38 @@ pub fn connector_faults(
     judge.inbound(section, &declared);
     judge.runs(section);
     judge.code(section);
+    judge.faults
+}
+
+/// Why a restore refuses an archived bundle's `connector`: it widens what the connector's key may write, or the server could not read it. `types` and `edge_types` hold the bundle's own.
+/// No other rule of an install belongs here, for it would refuse the backups of every instance that broke it earlier.
+pub fn restored_faults(
+    bundle: &Obj,
+    section: &Obj,
+    types: &BTreeSet<&str>,
+    edge_types: &BTreeMap<&str, &Obj>,
+) -> Vec<Problem> {
+    let mut judge = Judge { faults: Vec::new() };
+    judge.source(section);
+    let kinds = section.get("kinds").and_then(Value::as_array);
+    for (index, kind) in kinds.into_iter().flatten().enumerate() {
+        if let Some(id) = kind.get("type").and_then(Value::as_str) {
+            let at = format!("/connector/kinds/{}", token(index));
+            judge.kind_type(&at, id, Some(types));
+        }
+    }
+    judge.edge_types(section, Some(edge_types));
+    let reads = connector::connector_of(bundle).is_some()
+        && settings(section).is_some()
+        && sign_in(section).is_some()
+        && inbound(section).is_some()
+        && run_every_minutes(section).is_some();
+    if judge.faults.is_empty() && !reads {
+        judge.wrong(
+            "/connector".into(),
+            "The connector does not read as one this server runs",
+        );
+    }
     judge.faults
 }
 

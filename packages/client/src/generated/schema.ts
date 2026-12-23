@@ -53150,7 +53150,7 @@ export interface operations {
                         connector_secrets_to_set: components["schemas"]["ConnectorSecretToSet"][];
                         /** @description Connector mappings the archive held for a plugin the instance had none saved for, now stored. */
                         connector_mappings_added: number;
-                        /** @description Connector mappings the archive held for a plugin that already had one saved, which were kept as they were. */
+                        /** @description Connector mappings Marfa left out, because the plugin already had one saved here or its version here has no connector. */
                         connector_mappings_skipped: number;
                     };
                 };
@@ -53981,7 +53981,7 @@ export interface operations {
                         connector_secrets_to_set: components["schemas"]["ConnectorSecretToSet"][];
                         /** @description Connector mappings the archive held for a plugin the instance had none saved for, now stored. */
                         connector_mappings_added: number;
-                        /** @description Connector mappings the archive held for a plugin that already had one saved, which were kept as they were. */
+                        /** @description Connector mappings Marfa left out, because the plugin already had one saved here or its version here has no connector. */
                         connector_mappings_skipped: number;
                     };
                 };

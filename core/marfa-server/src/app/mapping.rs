@@ -797,6 +797,7 @@ fn refused_line(line: &Archived, message: String) -> Refusal {
 pub fn restore(
     tx: &Transaction<'_>,
     archived: &[Archived],
+    recorded: &[String],
     at: &str,
     caller: &Caller,
     rules: &Rules,
@@ -813,6 +814,11 @@ pub fn restore(
             ));
         };
         let Some(connector) = connector::connector_of(&installed.manifest) else {
+            // The instance keeps its own version of the plugin, which may have no connector yet.
+            if !recorded.contains(&line.plugin) {
+                held += 1;
+                continue;
+            }
             return Err(refused_line(
                 line,
                 format!(
@@ -830,7 +836,7 @@ pub fn restore(
             "kinds": connector::declared_kinds(&line.kinds, &connector),
         });
         let judged = connector::read_body(&body, &connector, rules).and_then(|(_, kinds)| {
-            let problems = connector::judge(&kinds, &connector, rules, |target| {
+            let problems = connector::judge_reach(&kinds, &connector, |target| {
                 caller.require_type(target, Level::Write).is_ok()
             });
             if problems.is_empty() {
@@ -844,7 +850,7 @@ pub fn restore(
             refused_line(
                 line,
                 format!(
-                    "Line {} of the archive holds a mapping for plugin {} that this instance would not save: {}.",
+                    "Line {} of the archive holds a mapping for plugin {} that no restore takes: {}.",
                     line.line,
                     line.plugin,
                     named.join(", ")

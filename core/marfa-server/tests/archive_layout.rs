@@ -2182,7 +2182,9 @@ async fn strict_mode_takes_only_what_the_archives_definition_of_a_kept_type_decl
     let fresh = Instance::still().await;
     fresh.register("user.box", json!({})).await;
     fresh
-        .configure(json!({ "enforcement": { "strict_mode": { "types": ["user.box", "user.crate"] } } }))
+        .configure(
+            json!({ "enforcement": { "strict_mode": { "types": ["user.box", "user.crate"] } } }),
+        )
         .await;
     let refused = fresh.restore(archive).await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
@@ -2318,4 +2320,67 @@ async fn an_edge_type_whose_id_or_name_is_held_is_left_out_and_its_edges_restore
         again["edges_skipped_reasons"],
         json!({ "already_present": 4 })
     );
+}
+
+fn plugin(version: &str, fields: Value) -> Value {
+    json!({
+        "format": 1, "name": "tickets", "title": "Tickets", "description": "Tickets.",
+        "mark": "lucide:ticket", "maker": "Marfa", "marfa": "0.0.1", "version": version,
+        "types": [{ "id": "common.ticket", "description": "A ticket.", "fields": fields }],
+        "edge_types": [],
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_backup_restores_where_its_plugin_is_newer_or_its_bundle_is_one_an_install_now_refuses() {
+    let title = json!({ "type": "string" });
+    let origin = Instance::still().await;
+    let earlier = plugin("1.0.0", json!({ "title": title, "earlier": title }));
+    origin.ok(Method::POST, "/plugins", earlier).await;
+    let ticket = origin
+        .typed(
+            "common.ticket",
+            json!({ "title": "one", "earlier": "mine" }),
+        )
+        .await;
+    origin.left_by_an_earlier_release(&format!(
+        "UPDATE plugins SET manifest = replace(replace(manifest, 'earlier', 'read_only'), 'A ticket.', '{0}'); \
+         UPDATE types SET definition = replace(definition, 'earlier', 'read_only');",
+        "t".repeat(5_000)
+    ));
+    let archive = origin.archive().await;
+    let bundle = origin
+        .ok(Method::GET, "/plugins/tickets", Value::Null)
+        .await;
+
+    let empty = Instance::still().await;
+    let restored = empty.restored(&archive).await;
+    assert_eq!(restored["plugins_added"], 1, "{restored}");
+    assert_eq!(restored["types_kept"], json!([]));
+    let read = empty.ok(Method::GET, "/plugins/tickets", Value::Null).await;
+    assert_eq!(read, bundle);
+
+    let newer = plugin("1.1.0", json!({ "title": title, "added": title }));
+    let ahead = Instance::still().await;
+    ahead.ok(Method::POST, "/plugins", newer.clone()).await;
+    empty.ok(Method::POST, "/plugins", newer).await;
+    for instance in [&origin, &empty, &ahead] {
+        let changed = !std::ptr::eq(instance, &origin);
+        let restored = instance.restored(&archive).await;
+        assert_eq!(restored["plugins_skipped"], 1, "{restored}");
+        let kept = if changed {
+            json!(["common.ticket"])
+        } else {
+            json!([])
+        };
+        assert_eq!(restored["types_kept"], kept);
+        assert_eq!(
+            instance.item(&ticket).await["properties"],
+            json!({ "title": "one", "earlier": "mine" })
+        );
+        if changed {
+            let fields = instance.definition("common.ticket").await["fields"].clone();
+            assert_eq!(sorted_keys(&fields), ["added", "title"]);
+        }
+    }
 }

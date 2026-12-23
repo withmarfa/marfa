@@ -592,17 +592,9 @@ When `POST /restore` restores a plugin with a connector that the instance does n
 
 **Tests:** `compliance/plugin-connectors.test.ts › restores a plugin with a connector with its record and no host or key`.
 
-### `plugins/restore-default-mapping`
-
-If `POST /restore` would restore a plugin whose connector names a `default_mapping` that `plugins/connector-default-mapping` refuses, judged against the types as restored, then the server MUST answer `400 validation_error` with `details.entry` `instance.ndjson.gz` and `details.line` naming the plugin's line, and restore nothing.
-
-**Reason:** a restored plugin's default is the mapping its connector's key reaches by until the owner saves one, so it is judged as installing judges it.
-
-**Tests:** `compliance/connector-mapping.test.ts › refuses a restore whose plugin's default_mapping installing would refuse, naming its line, and restores nothing`.
-
 ### `plugins/restore-default-enabled`
 
-When `POST /restore` restores a plugin whose connector names a `default_mapping` that holds `enabled` and otherwise passes `plugins/connector-default-mapping`, the server MUST restore the plugin and answer that kind's `enabled` as the default gives it, as `plugins/mapping-default-enabled` does.
+When `POST /restore` restores a plugin whose connector names a `default_mapping` that holds `enabled` and no member that `plugins/connector-default-mapping` refuses a default to hold, the server MUST restore the plugin and answer that kind's `enabled` as the default gives it, as `plugins/mapping-default-enabled` does.
 
 **Tests:** `compliance/connector-mapping-choices.test.ts › accepts a restore of a plugin whose default_mapping holds enabled, and answers that kind off on the instance it lands on`.
 

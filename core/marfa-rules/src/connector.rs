@@ -638,6 +638,34 @@ pub fn judge(
     problems
 }
 
+/// What `judge` refuses because it decides what the connector's key may write, whatever the types now declare.
+pub fn judge_reach(
+    kinds: &Kinds,
+    connector: &Connector,
+    may_write: impl Fn(&str) -> bool,
+) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    for (name, entry) in kinds.iter().filter(|(_, entry)| entry.enabled) {
+        let at = format!("/kinds/{}", token(name));
+        if !within_reach(&entry.target_type, &may_write) {
+            problems.push(target_refused(&at));
+        }
+        judge_owner_items(connector, entry, &at, &mut problems);
+    }
+    problems
+}
+
+fn within_reach(target: &str, may_write: &impl Fn(&str) -> bool) -> bool {
+    target.split('.').next() != Some("system") && may_write(target)
+}
+
+fn target_refused(at: &str) -> Problem {
+    problem(
+        &format!("{at}/target_type"),
+        "Must be a registered type you may write, outside system.",
+    )
+}
+
 // The key's type map alone decides a connector's own types, so the choice could neither open nor close them.
 fn judge_owner_items(connector: &Connector, entry: &Entry, at: &str, problems: &mut Vec<Problem>) {
     if entry.owner_items == Some(true) && connector.owns(&entry.target_type) {
@@ -688,12 +716,8 @@ pub(crate) fn judge_entry(
     problems: &mut Vec<Problem>,
 ) {
     let target = entry.target_type.as_str();
-    let reserved = target.split('.').next() == Some("system");
-    if reserved || !catalog.known(target) || !may_write(target) {
-        problems.push(problem(
-            &format!("{at}/target_type"),
-            "Must be a registered type you may write, outside system.",
-        ));
+    if !catalog.known(target) || !within_reach(target, may_write) {
+        problems.push(target_refused(at));
         return;
     }
     let own = catalog.resolved(own_type).unwrap_or_default();

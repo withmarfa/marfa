@@ -301,7 +301,6 @@ pub async fn delete(app: &App, caller: &Caller, id: String, force: bool) -> Resu
 pub struct Restoring {
     fresh: Vec<Obj>,
     pub skipped: usize,
-    /// Each archived edge type left out for what holds its ID or one of its names.
     pub kept: Vec<String>,
 }
 
@@ -347,7 +346,7 @@ pub fn plan_restored(catalog: &Catalog, archived: &[Obj]) -> Result<Restoring> {
     Ok(plan)
 }
 
-/// An edge type's ID, then its reverse name.
+// The ID comes first, which `plan_restored` counts on.
 fn names_of(edge: &Obj) -> Vec<String> {
     ["id", "reverse_name"]
         .iter()
@@ -391,26 +390,6 @@ pub fn require_install_names(
         require_names(caller, id, text_of(body, "reverse_name"))?;
         if let Some(held) = catalog.edge_type(id) {
             require_names(caller, id, text_of(held, "reverse_name"))?;
-        }
-    }
-    Ok(())
-}
-
-pub fn judge_bundle(definitions: &[Obj]) -> Result<()> {
-    let mut named: Vec<(String, String)> = Vec::new();
-    for body in definitions {
-        let id = text_of(body, "id").unwrap_or_default().to_string();
-        let taken = |name: &str| {
-            named
-                .iter()
-                .find(|(held, _)| held == name)
-                .map(|(_, owner)| owner.clone())
-        };
-        let built = marfa_rules::plugin::judge_edge_type(body, &taken)
-            .map_err(|issues| refusal_of(issues).with_detail("edge_type", id.as_str()))?;
-        named.push((id.clone(), id.clone()));
-        if let Some(reverse) = text_of(&built, "reverse_name") {
-            named.push((reverse.to_string(), id.clone()));
         }
     }
     Ok(())

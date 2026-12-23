@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::catalog::Catalog;
 use crate::error::RuleError;
-use crate::plugin_connector::{connector_faults, default_faults};
+use crate::plugin_connector::{connector_faults, default_faults, restored_faults};
 use crate::schema::{
     EdgeIssues, FolderVerdict, Judging, Obj, Problem, Registry, TypeFile, check_plugin_type_files,
     edge_id, edge_type_from_request, icon_issue, is_guidance_file, is_type_file, request_shape,
@@ -304,6 +304,49 @@ pub fn bundle_faults(bundle: &Obj) -> Vec<Problem> {
     }
     if let Some(Value::Object(connector)) = bundle.get(CONNECTOR) {
         faults.extend(connector_faults(connector, Some(&seen), Some(&own_edges)));
+    }
+    faults
+}
+
+/// Why a restore refuses an archived bundle: its definitions do not name themselves, or it widens what a plugin may hold or its connector may write. The rest of a bundle is history, judged as it was installed.
+pub fn restored_bundle_faults(bundle: &Obj) -> Vec<Problem> {
+    let mut faults = Vec::new();
+    let mut named = |key: &str| -> BTreeMap<&str, &Obj> {
+        let mut held = BTreeMap::new();
+        for (at, definition) in list_of_objects(bundle, key, &mut faults)
+            .into_iter()
+            .enumerate()
+        {
+            match definition.get("id").and_then(Value::as_str) {
+                Some(id) => {
+                    held.insert(id, definition);
+                }
+                None => faults.push(fault(
+                    format!("/{}/{}/id", token(key), token(at)),
+                    "missing_required_field",
+                    "Each definition names its id",
+                )),
+            }
+        }
+        held
+    };
+    let types: BTreeSet<&str> = named("types").into_keys().collect();
+    let edge_types = named("edge_types");
+    for id in &types {
+        if let Some(root) = reserved_root(id) {
+            faults.push(fault("/types", "forbidden", reserved_message(root)));
+        }
+    }
+    match bundle.get(CONNECTOR) {
+        None => {}
+        Some(Value::Object(section)) => {
+            faults.extend(restored_faults(bundle, section, &types, &edge_types));
+        }
+        Some(_) => faults.push(fault(
+            format!("/{CONNECTOR}"),
+            "validation_error",
+            "connector must be an object",
+        )),
     }
     faults
 }

@@ -90422,7 +90422,7 @@
                     "connector_mappings_skipped": {
                       "type": "integer",
                       "minimum": 0,
-                      "description": "Connector mappings the archive held for a plugin that already had one saved, which were kept as they were."
+                      "description": "Connector mappings Marfa left out, because the plugin already had one saved here or its version here has no connector."
                     }
                   },
                   "required": [
@@ -91940,7 +91940,7 @@
                     "connector_mappings_skipped": {
                       "type": "integer",
                       "minimum": 0,
-                      "description": "Connector mappings the archive held for a plugin that already had one saved, which were kept as they were."
+                      "description": "Connector mappings Marfa left out, because the plugin already had one saved here or its version here has no connector."
                     }
                   },
                   "required": [

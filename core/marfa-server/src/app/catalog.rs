@@ -69,7 +69,6 @@ pub struct Catalog {
     pub provenance: HashMap<String, Provenance>,
     pub unreadable: Vec<String>,
     pub edge_types: Vec<Obj>,
-    /// The ID and reverse name of each stored edge type that does not read.
     pub unread_edge_names: Vec<String>,
     pub rules: Rules,
 }

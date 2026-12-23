@@ -4,6 +4,7 @@ import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
 import {
   type ArchiveItem,
+  archiveLines,
   editLineFile,
   itemsArchive,
   ndjson,
@@ -14,7 +15,11 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
-import { fresh, ownerKey } from "../../utils/plugin-connector.js";
+import {
+  connectorBundle,
+  fresh,
+  ownerKey,
+} from "../../utils/plugin-connector.js";
 import {
   cleanup,
   createTestContext,
@@ -404,7 +409,7 @@ describe("definitions on an instance of their own", () => {
       text
         .split("\n")
         .map((line) =>
-          line.startsWith('{"type"')
+          line.startsWith('{"type"') || line.startsWith('{"plugin"')
             ? line.replaceAll('"earlier"', '"read_only"')
             : line,
         )
@@ -433,19 +438,15 @@ describe("definitions on an instance of their own", () => {
       expect(narrowed.status).toBe(409);
       expect(narrowed.error?.error.code).toBe("plugin_narrows");
       expect(narrowed.error?.error.details?.changes).toMatchObject([
-        { type: `common.${name}`, path: "fields.earlier" },
         { type: `common.${name}`, path: "fields.title" },
       ]);
       const updated = await local(server).installPlugin(
-        bundle(name, "1.1.0", { title, earlier: { type: "string" } }),
+        bundle(name, "1.1.0", { title }),
       );
       expect(updated.status, JSON.stringify(updated.error)).toBe(200);
       expect(updated.data.outcome).toBe("updated");
       const read = await reader.getType(`common.${name}`);
-      expect(Object.keys(read.data.fields).sort()).toEqual([
-        "earlier",
-        "title",
-      ]);
+      expect(Object.keys(read.data.fields)).toEqual(["title"]);
     },
     FRESH_SERVER_TIMEOUT_MS,
   );
@@ -483,5 +484,235 @@ describe("definitions on an instance of their own", () => {
     );
     expect(restored.status, JSON.stringify(restored.error)).toBe(200);
     expect(restored.data).toMatchObject({ imported: 1, types_kept: [id] });
+  });
+
+  it("keeps the record of a plugin whose bundle an install now refuses, on a new instance and on the one that wrote it", async () => {
+    const name = `t${fresh()}`;
+    const archive = editLineFile(await exported(name), "instance", (text) =>
+      text.replaceAll('"A ticket."', JSON.stringify(LONG)),
+    );
+    const line = archiveLines<{ plugin?: { name: string; bundle: object } }>(
+      archive,
+      "instance",
+    ).find((held) => held.plugin?.name === name)!.plugin!;
+    const refused = await local(server).installPlugin(line.bundle);
+    expect(refused.status).toBe(400);
+    expect(refused.error?.error.code).toBe("property_shadows_field");
+
+    const restored = await local(server).restoreArchive(archive);
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    expect(restored.data).toMatchObject({ plugins_added: 1 });
+    const read = await local(server).getPlugin(name);
+    expect(read.data).toMatchObject({
+      version: "1.0.0",
+      types: [`common.${name}`],
+    });
+    const { client: reader } = await ownerKey(server, []);
+    const again = await reader.exportArchive();
+    expect(
+      archiveLines<{ plugin?: { name: string } }>(again.data, "instance").find(
+        (held) => held.plugin?.name === name,
+      )?.plugin,
+    ).toEqual(line);
+
+    const same = await local(origin).restoreArchive(archive);
+    expect(same.status, JSON.stringify(same.error)).toBe(200);
+    expect(same.data).toMatchObject({
+      plugins_added: 0,
+      types_kept: expect.arrayContaining([`common.${name}`]),
+    });
+  });
+
+  describe("with a connector", () => {
+    const target = async () => {
+      const id = `user.target_${fresh()}`;
+      const { client: writer } = await ownerKey(origin, ["schema.write"]);
+      const registered = await writer.registerType({
+        id,
+        fields: { note: { type: "string" } },
+      });
+      expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+      return { id, writer };
+    };
+
+    const connected = async (target_type: string) => {
+      const part = fresh();
+      const name = `feed-${part}`;
+      const held = connectorBundle(name, `feed${part}`, `feed${part}`);
+      const installed = await local(origin).installPlugin(held);
+      expect(installed.status, JSON.stringify(installed.error)).toBe(201);
+      const saved = await local(origin).saveConnectorMapping(name, {
+        version: 0,
+        kinds: { entry: { target_type } },
+      });
+      expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+      return { name, held };
+    };
+
+    /** The origin's archive with only the lines of these plugins, types and mappings. */
+    const only = async (named: string[]) => {
+      const { client: reader } = await ownerKey(origin, ["connectors.manage"]);
+      const archive = await reader.exportArchive();
+      expect(archive.status).toBe(200);
+      return editLineFile(archive.data, "instance", (text) =>
+        text
+          .split("\n")
+          .filter((line) => named.some((name) => line.includes(name)))
+          .map((line) => `${line}\n`)
+          .join(""),
+      );
+    };
+
+    it("restores a mapping whose target gained a required field or was deleted since it was saved", async () => {
+      const grown = await target();
+      const deleted = await target();
+      const onto = [await connected(grown.id), await connected(deleted.id)];
+      const replaced = await grown.writer.replaceType(grown.id, {
+        id: grown.id,
+        fields: {
+          note: { type: "string" },
+          owner: { type: "string", required: true },
+        },
+      });
+      expect(replaced.status, JSON.stringify(replaced.error)).toBe(200);
+      const gone = await deleted.writer.deleteType(deleted.id, true);
+      expect(gone.status, JSON.stringify(gone.error)).toBe(200);
+
+      const archive = await only([
+        grown.id,
+        ...onto.flatMap(({ name, held }) => [
+          name,
+          held.types[0]!.id as string,
+        ]),
+      ]);
+      const restored = await local(server).restoreArchive(archive);
+      expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+      expect(restored.data).toMatchObject({ connector_mappings_added: 2 });
+      for (const [at, id] of [grown.id, deleted.id].entries()) {
+        const name = onto[at]!.name;
+        const read = await local(server).getConnectorMapping(name);
+        expect(read.data.kinds.entry).toMatchObject({ target_type: id });
+        // The witness: the owner's next save of the same mapping is judged.
+        const saved = await local(server).saveConnectorMapping(name, {
+          version: read.data.version,
+          kinds: read.data.kinds,
+        });
+        expect(saved.status, JSON.stringify(saved.data)).toBe(400);
+      }
+    });
+
+    it("leaves out the mapping of a plugin whose version on the instance has no connector", async () => {
+      const { id } = await target();
+      const { name, held } = await connected(id);
+      const { connector: _, ...without } = held;
+      const earlier = await local(server).installPlugin({
+        ...without,
+        version: "0.9.0",
+      });
+      expect(earlier.status, JSON.stringify(earlier.error)).toBe(201);
+      const restored = await local(server).restoreArchive(
+        await only([id, name, held.types[0]!.id as string]),
+      );
+      expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+      expect(restored.data).toMatchObject({
+        plugins_skipped: 1,
+        connector_mappings_added: 0,
+        connector_mappings_skipped: 1,
+      });
+      const read = await local(server).getPlugin(name);
+      expect(read.data).toMatchObject({ version: "0.9.0", connector: null });
+    });
+
+    it("refuses a plugin line whose connector would write more than an install lets it, naming each fault", async () => {
+      const part = fresh();
+      const name = `reach-${part}`;
+      const owned = `user.owned_${part}`;
+      const other = `reach${part}.owned`;
+      const { client: writer } = await ownerKey(server, ["schema.write"]);
+      for (const id of [owned, other]) {
+        const registered = await writer.registerType({
+          id,
+          fields: { note: { type: "string" } },
+        });
+        expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+      }
+      const held = connectorBundle(name, `reach${part}`, `reach${part}`);
+      const connector = held.connector as Record<string, unknown>;
+      const kinds = (type: string) => [
+        { name: "entry", type, direction: "in" },
+      ];
+      const restoring = (more: Record<string, unknown>) =>
+        local(server).restoreArchive(
+          editLineFile(
+            itemsArchive([], [], [], (manifest) => ({
+              ...manifest,
+              version: 2,
+              plugin_count: 1,
+              app_vendor_count: 0,
+            })),
+            "instance",
+            () =>
+              ndjson([
+                {
+                  plugin: {
+                    name,
+                    version: held.version,
+                    bundle: { ...held, ...more },
+                    edge_types: [],
+                    fingerprint: "ab".repeat(32),
+                    installed_at: "2026-11-01T10:00:00.000Z",
+                    installed_by: null,
+                    updated_at: "2026-11-01T10:00:00.000Z",
+                  },
+                },
+              ]),
+          ),
+        );
+      const type = held.types[0]!;
+      for (const [more, path] of [
+        [{ types: [{ ...type, id: "core.note" }] }, "/types"],
+        [{ types: [{ ...type, id: owned }] }, "/types"],
+        [{ types: [{ fields: {} }] }, "/types/0/id"],
+        [{ edge_types: "none" }, "/edge_types"],
+        [
+          { connector: { ...connector, source: "connector-host:x" } },
+          "/connector/source",
+        ],
+        [
+          { connector: { ...connector, kinds: kinds("core.note") } },
+          "/connector/kinds/0/type",
+        ],
+        [
+          {
+            types: [{ ...type, id: other }],
+            connector: { ...connector, kinds: kinds(other) },
+          },
+          "/connector/kinds",
+        ],
+        [
+          { connector: { ...connector, edge_types: ["user.mine"] } },
+          "/connector/edge_types/0",
+        ],
+        [{ connector: { ...connector, kinds: "none" } }, "/connector"],
+        [{ connector: { ...connector, settings: [{}] } }, "/connector"],
+        [{ connector: "none" }, "/connector"],
+      ] as const) {
+        const refused = await restoring(more);
+        const said = JSON.stringify(more);
+        expect(refused.status, said).toBe(400);
+        expect(refused.error?.error.code, said).toBe("validation_error");
+        expect(refused.error?.error.details, said).toMatchObject({
+          entry: "instance.ndjson.gz",
+          line: 1,
+          name,
+        });
+        expect(errorPaths(refused.error), said).toContain(path);
+        expect((await local(server).getPlugin(name)).status).toBe(404);
+      }
+      // The witness: the line as an install takes it restores.
+      const restored = await restoring({});
+      expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+      expect((await local(server).getPlugin(name)).status).toBe(200);
+    });
   });
 });

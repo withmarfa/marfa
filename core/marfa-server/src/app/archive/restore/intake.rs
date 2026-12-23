@@ -1366,8 +1366,7 @@ fn why_undecoded(decoder: &mut MultiGzDecoder<Splitter>) -> Refusal {
     failed.unwrap_or_else(|| not_gzip(file))
 }
 
-/// The types and the edge types a restore of an archive would keep `committed`'s own definition of, from the archive's manifest and its instance lines alone. It blocks.
-pub fn kept(
+pub fn definitions_kept(
     committed: Arc<Catalog>,
     line_cap: usize,
     archive: &[u8],

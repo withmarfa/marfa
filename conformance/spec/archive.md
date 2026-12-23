@@ -586,9 +586,11 @@ The server MUST NOT carry in an archive whether a plugin's connector is paused, 
 
 ### `archive/restore-connector-mapping`
 
-When `POST /restore` reads a `connector_mapping` line naming a plugin that the archive or the instance holds, the server MUST store the mapping only where the instance holds no saved mapping for that plugin, counting it in `connector_mappings_added`, and count one it keeps in `connector_mappings_skipped`.
+When `POST /restore` reads a `connector_mapping` line naming a plugin that the archive or the instance holds, the server MUST store the mapping only where the instance holds no saved mapping for that plugin and did not already hold a version of the plugin with no connector, counting it in `connector_mappings_added`, and count one it leaves out in `connector_mappings_skipped`.
 
-**Tests:** `compliance/connector-mapping.test.ts › keeps the mapping through an export and a restore, restores a version 2 archive, and refuses a mapping line to a key without connectors.manage`.
+**Reason:** the instance keeps its own version of a plugin it holds (`archive/restore-plugins`), and one version may bring no connector where another does.
+
+**Tests:** `compliance/connector-mapping.test.ts › keeps the mapping through an export and a restore, restores a version 2 archive, and refuses a mapping line to a key without connectors.manage`, `compliance/restore-definitions.test.ts › leaves out the mapping of a plugin whose version on the instance has no connector`.
 
 ### `archive/restore-connector-rewrites`
 
@@ -608,17 +610,25 @@ When `POST /restore` stores a `connector_mapping` line whose `kinds` holds an en
 
 ### `archive/restore-connector-mapping-refused`
 
-If `POST /restore` reads a `connector_mapping` line naming a plugin neither the archive nor the instance holds or whose bundle holds no connector, with a `version` that is not a whole number from 1, with `kinds` that `PUT /plugins/{name}/connector/mapping` would refuse for its shape (`plugins/mapping-shape`), other than an entry or member that `archive/restore-connector-mapping-current` leaves out, or, in an archive from version 4, with `former_targets` that is not an object of lists of type ids or `rewrites` that is not a list each holding a `version` from 0, a list of `kinds` and a `requested_at` time in the form the server writes, then the server MUST answer `400 validation_error` with `details.entry` `instance.ndjson.gz` and `details.line` the line's number, and restore nothing of the archive.
+If `POST /restore` reads a `connector_mapping` line naming a plugin neither the archive nor the instance holds or that the archive brings with no connector, with a `version` that is not a whole number from 1, with `kinds` that `PUT /plugins/{name}/connector/mapping` would refuse for its shape (`plugins/mapping-shape`), other than an entry or member that `archive/restore-connector-mapping-current` leaves out, or, in an archive from version 4, with `former_targets` that is not an object of lists of type ids or `rewrites` that is not a list each holding a `version` from 0, a list of `kinds` and a `requested_at` time in the form the server writes, then the server MUST answer `400 validation_error` with `details.entry` `instance.ndjson.gz` and `details.line` the line's number, and restore nothing of the archive.
 
 **Tests:** `compliance/connector-mapping.test.ts › keeps the mapping through an export and a restore, restores a version 2 archive, and refuses a mapping line to a key without connectors.manage`, `compliance/connector-mapping.test.ts › refuses a version 4 mapping line that leaves out its former targets or rewrites, naming its line, and restores a version 3 line without them`.
 
 ### `archive/restore-connector-mapping-judged`
 
-If `POST /restore` would store a `connector_mapping` line whose `kinds` `PUT /plugins/{name}/connector/mapping` would refuse from the restoring caller, judged against the types as the restore leaves them, then the server MUST answer `400 validation_error` with `details.entry` `instance.ndjson.gz`, `details.line` the line's number, `details.plugin` and `details.errors` naming each fault as a save names it, and restore nothing of the archive.
+If `POST /restore` would store a `connector_mapping` line with an enabled kind whose `target_type` is a `system` type or one the restoring caller may not write, or whose `owner_items` is `true` while its `target_type` is one of the connector's own types, then the server MUST answer `400 validation_error` with `details.entry` `instance.ndjson.gz`, `details.line` the line's number, `details.plugin` and `details.errors` naming each fault as a save names it, and restore nothing of the archive.
 
-**Reason:** a restored mapping gives the connector's key the same reach a saved one does (`plugins/reach-target-own-source`, and `plugins/reach-owner-write` for `owner_items`), so it passes the same judgment.
+**Reason:** a restored mapping gives the connector's key the same reach a saved one does (`plugins/reach-target-own-source`, and `plugins/reach-owner-write` for `owner_items`), so what decides that reach passes the same judgment.
 
-**Tests:** `compliance/connector-mapping.test.ts › refuses a restore whose mapping the types as restored would refuse, naming its line, and restores nothing`, `compliance/connector-reach-owner.test.ts › keeps the choice through an export and a restore, refusing a line the save would refuse and leaving it out of a kind no longer two-way`.
+**Tests:** `compliance/connector-mapping.test.ts › refuses a restore whose mapping reaches a type the save would refuse, naming its line, and restores nothing`, `compliance/connector-reach-owner.test.ts › keeps the choice through an export and a restore, refusing a line the save would refuse and leaving it out of a kind no longer two-way`.
+
+### `archive/restore-connector-mapping-outgrown`
+
+When `POST /restore` reads a `connector_mapping` line whose kind no longer fits its types, such as one that leaves out a field its target now requires, names a field or a status word its types no longer declare, or maps onto a type nothing registers, the server MUST store the mapping as the archive holds it.
+
+**Reason:** a type changes after a mapping onto it is saved, and nothing then asks the owner to save the mapping again. The mapping stands on the instance that wrote the archive, so it must restore. The next save judges it (`plugins/mapping-required-field`).
+
+**Tests:** `compliance/restore-definitions.test.ts › restores a mapping whose target gained a required field or was deleted since it was saved`.
 
 ### `archive/restore-connector-mapping-permission`
 
@@ -1268,19 +1278,27 @@ If `POST /restore` reads an archive at version 2 or later with a `type` line who
 
 ### `archive/restore-plugin-line`
 
-If `POST /restore` reads a `plugin` line whose `bundle` `POST /plugins` would refuse for its shape or for the definition of a type or an edge type it holds, whose `name` or `version` differs from its bundle's, whose `edge_types` is not a list naming each edge type of its bundle and each name once, whose `edge_types` names an empty string, a string that is not an edge type id or an edge type Marfa ships, whose `installed_at` or `updated_at` is not a time in the form the server writes, whose `installed_by` is neither `null` nor a sign-in's `kind` (`browser`, `app`, `key` or `local`), `id` and `name`, or whose `fingerprint` is not a SHA-256 in lowercase hexadecimal, then the server MUST answer `400 validation_error` naming the line and keep no record of the archive.
+If `POST /restore` reads a `plugin` line that holds no `bundle` object, whose `name` is not a plugin's name or `version` not a release version, whose `name` or `version` differs from its bundle's, whose `edge_types` is not a list naming each edge type of its bundle and each name once, whose `edge_types` names an empty string or a string that is not an edge type id, whose `installed_at` or `updated_at` is not a time in the form the server writes, whose `installed_by` is neither `null` nor a sign-in's `kind` (`browser`, `app`, `key` or `local`), `id` and `name`, or whose `fingerprint` is not a SHA-256 in lowercase hexadecimal, then the server MUST answer `400 validation_error` naming the line and keep no record of the archive.
 
-**Reason:** a restored record is answered by `GET /plugins/{name}`, so it holds only what that answer's schema allows. A plugin may have brought an edge type the owner has since deleted, so `edge_types` is history and need not name an edge type the instance holds now, but no plugin can have brought a name that is no edge type id or one Marfa ships.
+**Reason:** a restored record is answered by `GET /plugins/{name}`, so it holds only what that answer's schema allows. A plugin may have brought an edge type that the owner has since deleted or that Marfa now ships, so `edge_types` is history.
 
-**Tests:** `compliance/plugins.test.ts › refuses a plugin line whose times, installer, edge types, fingerprint or bundle definitions are not ones the server writes or installs`.
+**Tests:** `compliance/plugins.test.ts › refuses a plugin line whose times, installer, edge types, fingerprint or bundle are not ones the server writes`.
+
+### `archive/restore-plugin-bundle`
+
+If `POST /restore` reads a `plugin` line for a plugin that the instance has no record of, and its bundle holds no list of `types` or of `edge_types` whose every entry names its `id`, holds a type that `plugins/install-reserved-root` refuses, or holds a `connector` that the server cannot read, whose `source` or `edge_types` installing would refuse, or a kind of which names a `type` that is not the bundle's own or that the instance holds from anything but that plugin, then the server MUST answer `400 validation_error` with `details.entry` `instance.ndjson.gz`, `details.line` the line's number, `details.name` the plugin and `details.errors` naming each fault, and restore nothing of the archive.
+
+**Reason:** a connector's source, its kinds' types and its edge types decide what its key may write, so a restore holds them to what an install does and is not a way around it. No other rule of installing holds a restore (`archive/restore-plugin-history`).
+
+**Tests:** `compliance/restore-definitions.test.ts › refuses a plugin line whose connector would write more than an install lets it, naming each fault`.
 
 ### `archive/restore-plugin-history`
 
-When `POST /restore` reads a `plugin` line whose `bundle` is well formed, the server MUST keep the install record whether or not the instance or the archive holds a parent that a type of the bundle names.
+When `POST /restore` reads a `plugin` line whose bundle breaks only a rule of installing that `archive/restore-plugin-bundle` does not name, or names as a type's parent one that neither the instance nor the archive holds, the server MUST keep the install record as the line holds it.
 
-**Reason:** a stored bundle is history. The owner may delete a plugin's types and the types they name as parents, and the export that follows must restore as it was written, so a restore judges each definition of the bundle on its own and never against what the instance holds now.
+**Reason:** a stored bundle is history. A release may add a rule after the plugin was installed, such as a name it reserves (`types/field-shadows-item`), and the owner may delete a plugin's types and the types they name as parents. The export that follows must restore as it was written.
 
-**Tests:** `compliance/plugins.test.ts › restores an export taken after the owner deleted the types a plugin's stored bundle names as parents`.
+**Tests:** `compliance/plugins.test.ts › restores an export taken after the owner deleted the types a plugin's stored bundle names as parents`, `compliance/restore-definitions.test.ts › keeps the record of a plugin whose bundle an install now refuses, on a new instance and on the one that wrote it`.
 
 ### `archive/restore-plugin-type-root`
 

@@ -504,7 +504,7 @@ pub fn apply_row(
     Ok(done)
 }
 
-/// `restoring` names an archived item and, where the instance kept its own definition of one of the archive's types, the types as the archive holds them.
+// `restoring` names an archived item and, where the instance kept its own definition of one of the archive's types, the types as the archive holds them.
 pub(super) fn refuse_undeclared(
     caller: &Caller,
     catalog: &Catalog,

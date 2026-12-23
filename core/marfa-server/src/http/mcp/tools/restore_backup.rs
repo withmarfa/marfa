@@ -189,7 +189,6 @@ fn body(
     Ok(body)
 }
 
-/// Cuts each list of names to what an answer holds, counting what it leaves out.
 fn fit(answer: &mut Map<String, Value>) {
     for (key, room) in [
         ("missing_files", ROOM),

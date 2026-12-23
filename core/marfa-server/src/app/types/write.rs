@@ -761,7 +761,6 @@ pub struct Archived {
 pub struct Restoring {
     fresh: Vec<(String, Obj, Origin, Option<Value>)>,
     pub skipped: usize,
-    /// Each archived type the instance holds with another definition, which stays.
     pub kept: Vec<String>,
 }
 
@@ -795,8 +794,7 @@ fn reserved(id: &str, why: String) -> Refusal {
     )
 }
 
-/// Judges registrations together so a type can refer to one that appears later in the archive.
-/// Judges only that a new type reads and breaks no access rule: a registration rule would refuse the backup of an instance that held the type before the rule.
+// No registration rule belongs here: it would refuse the backup of an instance that held the type before the rule.
 pub fn plan_restored(catalog: &Catalog, archived: &[Archived]) -> Result<Restoring> {
     let mut plan = Restoring {
         fresh: Vec::new(),
@@ -856,7 +854,6 @@ pub fn plan_restored(catalog: &Catalog, archived: &[Archived]) -> Result<Restori
     Ok(plan)
 }
 
-/// The types as the archive holds them, over those `catalog` holds.
 pub fn archived_rules(catalog: &Catalog, archived: &[Archived]) -> Rules {
     let definitions: Vec<Obj> = archived
         .iter()
@@ -1011,23 +1008,6 @@ fn early_install_refusal(definition: &Obj, id: &str) -> Result<()> {
         Some(_) => Err(invalid_id("/id").with_detail("type_id", id)),
         None => Ok(()),
     }
-}
-
-pub fn judge_bundle_types(base: &Registry, definitions: &[Obj]) -> Result<()> {
-    let registry = with_set_stored(base, definitions);
-    for definition in definitions {
-        let id = text_of(definition, "id").unwrap_or_default();
-        check_id(id, "/id")?;
-        early_install_refusal(definition, id)?;
-        if let Some(parent) = text_of(definition, "parent")
-            && let Some(fault) = parent_chain_fault(&registry, id, parent, 0)
-        {
-            return Err(Refusal::validation(fault).with_detail("type_id", id));
-        }
-        validate_type(&Value::Object(definition.clone()), &registry)
-            .map_err(|issues| schema_refusal(issues).with_detail("type_id", id))?;
-    }
-    Ok(())
 }
 
 pub fn plan_install(

@@ -305,12 +305,7 @@ fn judge(
     )?;
     caller.require_connector_restore(&connected, &named, &registrations.mapped())?;
     let before = catalog::current(&app.catalog_handle(), tx, Snapshot::Pending)?;
-    let definitions: Vec<Obj> = registrations
-        .types
-        .iter()
-        .filter_map(|held| held.definition.as_object().cloned())
-        .collect();
-    plugins::judge_restored(&before, &definitions, &registrations.plugins)?;
+    plugins::judge_restored(tx, &before, &registrations.plugins)?;
     let (types_plan, edges_plan) =
         plan_registered(&before, &registrations.types, &registrations.edge_types)?;
     caller.require_restored_vendors(tx, types_plan.ids())?;

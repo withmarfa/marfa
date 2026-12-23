@@ -331,7 +331,7 @@ impl Commit {
         let (tx, registrations) = (unit.tx(), &self.archive.registrations);
         let named = sources::restore(tx, &unit.at, &registrations.sources)?;
         let (plugins_recorded, plugins_skipped) =
-            plugins::restore(tx, &registrations.plugins, &unit.at, catalog)?;
+            plugins::restore(tx, &registrations.plugins, &unit.at)?;
         let plugins_added = plugins_recorded.len();
         let connector_secrets_to_set = connector_settings::restore(
             tx,
@@ -342,6 +342,7 @@ impl Commit {
         let (mappings_added, mappings_skipped) = crate::app::mapping::restore(
             tx,
             &registrations.mappings,
+            &plugins_recorded,
             &unit.at,
             &unit.caller,
             &catalog.rules,
