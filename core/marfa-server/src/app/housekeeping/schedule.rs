@@ -253,12 +253,21 @@ pub fn bring_forward(tx: &Transaction<'_>, name: &str, at: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn bring_forward_failed(tx: &Transaction<'_>, name: &str, at: &str) -> Result<()> {
+pub fn bring_forward_idle(tx: &Transaction<'_>, name: &str, at: &str) -> Result<()> {
     tx.prepare_cached(
         "UPDATE housekeeping_jobs SET next_run_at = MIN(next_run_at, ?2) \
-         WHERE name = ?1 AND last_outcome = 'failed' AND running_since IS NULL",
+         WHERE name = ?1 AND running_since IS NULL",
     )?
     .execute(params![name, at])?;
+    Ok(())
+}
+
+pub fn forget_failure(tx: &Transaction<'_>, name: &str) -> Result<()> {
+    tx.prepare_cached(
+        "UPDATE housekeeping_jobs SET last_outcome = NULL, last_error = NULL \
+         WHERE name = ?1 AND last_outcome = 'failed'",
+    )?
+    .execute([name])?;
     Ok(())
 }
 
@@ -329,7 +338,7 @@ mod tests {
     const NOW: i64 = 1_800_000_000_000;
 
     #[test]
-    fn a_failed_job_brought_forward_while_it_runs_is_not_due_again_once_it_succeeds() {
+    fn an_idle_job_brought_forward_while_it_runs_is_not_due_again_once_it_ends() {
         let mut db = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrate::make_all(&db).unwrap();
         let tx = db.transaction().unwrap();
@@ -352,15 +361,15 @@ mod tests {
         for outcome in ["failed", "succeeded"] {
             // A run asked for by hand, ahead of its time.
             assert!(claim(&tx, "job", None, &at(NOW)).unwrap());
-            bring_forward_failed(&tx, "job", &at(NOW + 500)).unwrap();
+            bring_forward_idle(&tx, "job", &at(NOW + 500)).unwrap();
             end(NOW, outcome);
             assert_eq!(due(NOW + 2_000), [], "{outcome}");
         }
 
-        // The witness: at rest, the failed job is brought forward.
+        // The witness: at rest, the job is brought forward.
         assert!(claim(&tx, "job", None, &at(NOW + 2_000)).unwrap());
         end(NOW + 2_000, "failed");
-        bring_forward_failed(&tx, "job", &at(NOW + 4_000)).unwrap();
+        bring_forward_idle(&tx, "job", &at(NOW + 4_000)).unwrap();
         assert!(matches!(due(NOW + 4_000)[..], [Step::Claim { .. }]));
     }
 

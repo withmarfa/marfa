@@ -323,8 +323,12 @@ pub fn bring_forward(tx: &rusqlite::Transaction<'_>, name: &str, at: &str) -> Re
     schedule::bring_forward(tx, name, at)
 }
 
-pub fn bring_forward_failed(tx: &rusqlite::Transaction<'_>, name: &str, at: &str) -> Result<()> {
-    schedule::bring_forward_failed(tx, name, at)
+pub fn bring_forward_idle(tx: &rusqlite::Transaction<'_>, name: &str, at: &str) -> Result<()> {
+    schedule::bring_forward_idle(tx, name, at)
+}
+
+pub fn forget_failure(tx: &rusqlite::Transaction<'_>, name: &str) -> Result<()> {
+    schedule::forget_failure(tx, name)
 }
 
 /// Looks again now for a change no write to the job table shows: a published setting.

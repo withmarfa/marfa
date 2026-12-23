@@ -57,7 +57,7 @@ pub use room::{Room, bytes_in_words, copy_shortfall, folder_shortfall, room, sho
 use rows::Held;
 pub use rows::{
     CopyRecord, Damaged, DamagedKept, Lender, OrphanPage, Place as KeptPlace, StoreRecord,
-    archived_count, find as blob_record, held_in, kept_damaged, registered,
+    archived_count, find as blob_record, held_in, kept_damaged, last_beside_disk, registered,
 };
 pub use s3::ObjectStoreSettings;
 use s3::{Marker, S3, Unaddressable};
@@ -522,6 +522,15 @@ fn store_rows(disk: &Disk, attached: &Attached) -> StoreRows {
 }
 
 fn write_stores(tx: &rusqlite::Transaction<'_>, rows: &StoreRows, at: &str) -> Result<()> {
+    if let Some((id, _, _)) = rows.iter().find(|(_, kind, _)| *kind != "disk") {
+        match rows::last_beside_disk(tx)? {
+            Some((last, true)) if last == *id => {}
+            last => {
+                let another = last.is_some_and(|(last, _)| last != *id);
+                backups::store_taken(tx, another, at)?;
+            }
+        }
+    }
     for (id, kind, locator) in rows {
         rows::attach(tx, id, kind, locator, at)?;
     }
@@ -1376,6 +1385,7 @@ impl App {
     async fn record_stores(self: &Arc<App>, attached: &Attached) -> Result<Recorded> {
         self.faults.hold(HOLD_STORES_RECORD, None).await;
         let (app, wanted) = (self.clone(), attached.wanted.clone());
+        let usable = attached.trouble.is_none();
         let (rows, at) = (store_rows(&self.blobs.disk, attached), self.clock.stamp());
         let recorded = self
             .db
@@ -1386,6 +1396,9 @@ impl App {
                 }
                 let generation = app.settings.generation();
                 write_stores(tx, &rows, &at)?;
+                if usable {
+                    backups::run_a_failed_one_again(tx, &at)?;
+                }
                 if app.faults.fail(FAIL_STORES_RECORD, None) {
                     return Err(io_refusal());
                 }
@@ -1545,10 +1558,7 @@ impl App {
             }
             match &next.trouble {
                 Some(trouble) => tracing::error!("{trouble}"),
-                None => {
-                    tracing::info!("The store beside the disk follows the settings");
-                    backups::run_a_failed_job_again(self).await;
-                }
+                None => tracing::info!("The store beside the disk follows the settings"),
             }
             blobs.let_go_of(old).await;
         }

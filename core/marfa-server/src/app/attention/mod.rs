@@ -684,9 +684,12 @@ fn clocked(standing: Standing) -> Option<Concern> {
 }
 
 async fn jobs(app: &Arc<App>) -> Result<Vec<Concern>> {
+    // Read before the rows: taking the store clears them before it ends the opening.
+    let opening = app.destination_opening();
     Ok(housekeeping::failed(app)
         .await?
         .into_iter()
+        .filter(|(name, _)| !(opening && name == "backup"))
         .map(|(name, error)| Concern {
             kind: "job",
             failed_run: false,
