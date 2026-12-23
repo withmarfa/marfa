@@ -253,6 +253,15 @@ pub fn bring_forward(tx: &Transaction<'_>, name: &str, at: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn bring_forward_failed(tx: &Transaction<'_>, name: &str, at: &str) -> Result<()> {
+    tx.prepare_cached(
+        "UPDATE housekeeping_jobs SET next_run_at = MIN(next_run_at, ?2) \
+         WHERE name = ?1 AND last_outcome = 'failed'",
+    )?
+    .execute(params![name, at])?;
+    Ok(())
+}
+
 pub fn bring_forward_held(tx: &Transaction<'_>, name: &str, at: &str) -> Result<()> {
     tx.prepare_cached(
         "UPDATE housekeeping_jobs SET next_run_at = MIN(next_run_at, ?2) \

@@ -1122,6 +1122,14 @@ When macOS allows the server's access to the folder `backup_path` names after it
 
 **Tests:** `compliance/backup-folder.test.ts › says that macOS is asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed`.
 
+### `instance/backup-folder-taken-backs-up`
+
+When the server takes the backup folder into use after it started or went on without it and the last run of the `backup` job failed, the server MUST run the `backup` job again without waiting for `backup_interval_seconds`.
+
+**Reason:** a failed run is listed in attention until the job runs well, so the owner would otherwise read that macOS is asking for up to an interval after it was allowed.
+
+**Tests:** `compliance/backup-folder.test.ts › runs the scheduled backup that failed again once macOS allows the folder, without waiting for its interval`.
+
 ### `instance/backup-folder-access-refusal`
 
 If a backup run ends without a backup because macOS is asking about the server's access to the backup folder or refuses that access, then the server MUST answer it with `503 blob_store_unavailable` and a message that names macOS, the folder and what the owner does on the Mac the server runs on to allow the access.

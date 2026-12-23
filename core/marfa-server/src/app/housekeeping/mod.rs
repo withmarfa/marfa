@@ -323,6 +323,10 @@ pub fn bring_forward(tx: &rusqlite::Transaction<'_>, name: &str, at: &str) -> Re
     schedule::bring_forward(tx, name, at)
 }
 
+pub fn bring_forward_failed(tx: &rusqlite::Transaction<'_>, name: &str, at: &str) -> Result<()> {
+    schedule::bring_forward_failed(tx, name, at)
+}
+
 /// Looks again now for a change no write to the job table shows: a published setting.
 pub fn wake(app: &App) {
     app.housekeeping.wake.notify_one();

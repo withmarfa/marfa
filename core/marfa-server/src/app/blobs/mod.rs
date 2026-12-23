@@ -41,7 +41,7 @@ use super::faults::{
 };
 use super::refusal::{Code, Refusal, Result};
 use super::unit::Unit;
-use super::{housekeeping, provenance, stored};
+use super::{backups, housekeeping, provenance, stored};
 use crate::db::{Db, Write, io_refusal};
 use crate::failure::Failure;
 use crate::settings::registry::Snapshot as Settings;
@@ -1326,8 +1326,14 @@ impl App {
                 if !taken {
                     continue;
                 }
-                if let Err(refused) = app.follow_stores(Retry::Trouble).await {
-                    tracing::error!(%refused, "A backup folder that answered late was not taken");
+                match app.follow_stores(Retry::Trouble).await {
+                    Ok(()) if app.blobs.trouble().is_none() => {
+                        backups::run_a_failed_job_again(&app).await;
+                    }
+                    Ok(()) => {}
+                    Err(refused) => {
+                        tracing::error!(%refused, "A backup folder that answered late was not taken");
+                    }
                 }
                 late.drop_answered();
             }

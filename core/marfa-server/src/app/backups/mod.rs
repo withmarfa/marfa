@@ -577,6 +577,19 @@ async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<
     }
 }
 
+pub async fn run_a_failed_job_again(app: &Arc<App>) {
+    let at = app.clock.stamp();
+    let brought = app
+        .db
+        .write(Write::own(), move |tx| {
+            housekeeping::bring_forward_failed(tx, "backup", &at)
+        })
+        .await;
+    if let Err(error) = brought {
+        tracing::warn!(%error, "The backup job that failed was not brought forward");
+    }
+}
+
 async fn bring_replication_forward(app: &Arc<App>) {
     let at = app.clock.stamp();
     let brought = app

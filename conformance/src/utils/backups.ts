@@ -233,10 +233,12 @@ export async function backupConcerns(server: FreshServer): Promise<Concern[]> {
 export async function healthDetail(server: FreshServer): Promise<{
   status: string;
   backups: Record<string, unknown>;
+  housekeeping: { failed: { name: string }[] | null };
 }> {
   const answer = await clientsFor(server).operator.rawRequest<{
     status: string;
     backups: Record<string, unknown>;
+    housekeeping: { failed: { name: string }[] | null };
   }>("/health");
   if (answer.status !== 200) {
     throw new Error(`/health answered ${String(answer.status)}`);

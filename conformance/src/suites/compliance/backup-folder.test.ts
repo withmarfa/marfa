@@ -1121,6 +1121,45 @@ describe("a backup folder that lacks a file or its disk", () => {
     }
   });
 
+  it("runs the scheduled backup that failed again once macOS allows the folder, without waiting for its interval", async ({
+    signal,
+  }) => {
+    const root = tempFolder("marfa-backup-folder-macos-again-");
+    const answers = answersFile();
+    macOSAnswers(answers, `asking ${root}`);
+    const server = await bootFreshServer("backup-folder-macos-again", {
+      MARFA_OBJECT_STORE_BUCKET: "",
+      MARFA_BACKUP_PATH: root,
+      MARFA_BACKUP_INTERVAL_SECONDS: "3600",
+      MARFA_TEST_MACOS_ACCESS: answers,
+    });
+    const failedJobs = async () =>
+      (await healthDetail(server)).housekeeping.failed?.map((job) => job.name);
+    try {
+      await pollUntil(
+        "the backup job to fail",
+        async () =>
+          (await failedJobs())?.includes("backup") ? true : undefined,
+        signal,
+      );
+      expect((await healthDetail(server)).backups.last_backup_at).toBeNull();
+      macOSAnswers(answers);
+      await pollUntil(
+        "the backup job to put a backup",
+        async () => {
+          const { backups } = await healthDetail(server);
+          const failed = await failedJobs();
+          return backups.last_backup_at && !failed?.includes("backup")
+            ? true
+            : undefined;
+        },
+        signal,
+      );
+    } finally {
+      await server.stop();
+    }
+  });
+
   it("lists in attention a backup run by hand that failed, until a later one is put", async ({
     signal,
   }) => {
