@@ -278,6 +278,14 @@ If a download fails, its checksum does not match, its proof of origin does not p
 
 **Tests:** `compliance/updates-swap.test.ts › leaves the programs as they were when the download does not match the release's checksum`, `› leaves the programs as they were when a new program reports another release`, `› leaves the programs as they were when a new program will not run`, `› leaves the programs as they were when the new server refuses the database`, `› leaves the programs as they were when the new marfa will not run the install`, `› leaves the programs as they were when the download fails or the disk has too little room`, `› leaves the programs as they were when the proof of origin cannot be fetched`.
 
+### `updates/swap-stopped-unchanged`
+
+If the server is stopped before an update has begun to replace its programs, then the server MUST leave them as they were and report in the last update that the stop ended it.
+
+**Reason:** a person who stops the server while an update downloads has not asked for another release at the next start.
+
+**Tests:** `compliance/updates-swap.test.ts › leaves the programs as they were, and says why, when the server is stopped before it replaces them`.
+
 ### `updates/swap-hosts`
 
 When the server downloads a release's archive or checksum file, the server MUST fetch it only from `https://github.com/withmarfa/marfa/releases/download/v<version>/<name>`, where `<version>` is the release's and `<name>` is the file's.

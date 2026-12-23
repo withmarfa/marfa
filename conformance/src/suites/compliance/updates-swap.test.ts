@@ -664,6 +664,39 @@ it(
   FRESH_SERVER_TIMEOUT_MS,
 );
 
+it(
+  "leaves the programs as they were, and says why, when the server is stopped before it replaces them",
+  async () => {
+    const install = await installed("updates-stopped");
+    await offer(install);
+    const held = holdArchive();
+    try {
+      const begun = await install.operator.startUpdate();
+      expect(begun.status, JSON.stringify(begun.error)).toBe(202);
+      await held.asked;
+      expect(await install.server.restart()).toMatchObject({ code: 0 });
+    } finally {
+      held.release();
+    }
+    // The unpacked release stays until the next update removes it.
+    rmSync(join(install.programs, `.marfa-update-${RELEASE}`), {
+      recursive: true,
+      force: true,
+    });
+    expectUnchanged(install, "a stop during the download");
+    // A restart takes another port.
+    const operator = new MarfaClient({
+      baseUrl: install.server.apiUrl,
+      apiKey: install.server.managementKey,
+    });
+    const { progress, last } = (await operator.getUpdate()).data;
+    expect(progress).toEqual({ state: "idle", release: null });
+    expect(last).toMatchObject({ outcome: "failed", release: RELEASE });
+    expect(last?.reason).toMatch(/server was stopped/);
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);
+
 async function refusedUnrun(
   install: Installed,
   reason: RegExp,

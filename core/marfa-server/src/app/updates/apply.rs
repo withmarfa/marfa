@@ -364,8 +364,10 @@ pub(super) fn clear_staging(programs: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub type Reach<'a> = dyn Fn(&'static str) -> Result<(), String> + 'a;
+
 /// Blocks on file and network I/O.
-pub fn run(feed: &Feed, job: &Job, stage: &dyn Fn(&'static str)) -> Result<(), Stopped> {
+pub fn run(feed: &Feed, job: &Job, reach: &Reach<'_>) -> Result<(), Stopped> {
     let _claim = claim(job)?;
     clear_staging(&job.programs)?;
     let staging = job.programs.join(format!("{STAGING}{}", job.version));
@@ -378,8 +380,8 @@ pub fn run(feed: &Feed, job: &Job, stage: &dyn Fn(&'static str)) -> Result<(), S
                 job.version
             )
         })?;
-    let done = prepare(feed, job, &staging, stage).and_then(|schema| {
-        stage(SWAPPING);
+    let done = prepare(feed, job, &staging, reach).and_then(|schema| {
+        reach(SWAPPING)?;
         swap(&staging, job, schema)
     });
     let _ = fs::remove_dir_all(&staging);
@@ -390,7 +392,7 @@ fn prepare(
     feed: &Feed,
     job: &Job,
     staging: &Path,
-    stage: &dyn Fn(&'static str),
+    reach: &Reach<'_>,
 ) -> Result<Option<u32>, String> {
     let needed = job
         .archive
@@ -411,7 +413,7 @@ fn prepare(
             job.version
         ));
     }
-    stage(FETCHING);
+    reach(FETCHING)?;
     let archive = staging.join("archive.tar.gz");
     let sums_name = release::checksums_name(&job.version);
     let sums_at = address(feed, &job.version, &sums_name, &job.checksums)?;
@@ -441,7 +443,7 @@ fn prepare(
                 failed.words()
             )
         })?;
-    stage(CHECKING);
+    reach(CHECKING)?;
     let sums =
         String::from_utf8(sums).map_err(|_| "The release's checksums are not text.".to_string())?;
     if expected(&sums, &job.archive_name)? != downloaded {

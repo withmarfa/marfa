@@ -8,13 +8,26 @@ use marfa_rules::environment::SERVICE;
 
 use crate::autostart::{ROOT_ENV, text, xml};
 use crate::error::CliError;
+use crate::server::process::{self, Server};
+use crate::test_hooks;
 
 /// launchd starts an agent with almost no `PATH`, and Docker is in none of it.
 const PATH: &str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
 pub const ENGINE_WAIT: u64 = 600;
 
-const UNLOAD_WAIT: Duration = Duration::from_secs(10);
+const EXIT_TIME_OUT: u64 = 25;
+
+const UNLOAD_WAIT: Duration = Duration::from_secs(30);
+
+// At `ExitTimeOut` launchd kills only `marfa server run`; its server gets a SIGTERM and no SIGKILL (macOS 27.2).
+const _: () = assert!(crate::server::run::STOP_GRACE.as_secs() < EXIT_TIME_OUT);
+const _: () = assert!(EXIT_TIME_OUT < UNLOAD_WAIT.as_secs());
+
+/// An agent that an earlier release wrote names no `ExitTimeOut`, and launchd's own is shorter than a server's stop.
+const SERVER_END_WAIT: Duration = Duration::from_secs(15);
+
+const POLL: Duration = Duration::from_millis(100);
 
 pub fn label(name: &str) -> String {
     format!("so.marfa.server.{name}")
@@ -66,6 +79,12 @@ impl Agent {
             Job::Server => 10,
             Job::Container => 30,
         };
+        let exit = match self.job {
+            Job::Server => {
+                format!("\t<key>ExitTimeOut</key>\n\t<integer>{EXIT_TIME_OUT}</integer>\n")
+            }
+            Job::Container => String::new(),
+        };
         Ok(format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
@@ -92,7 +111,7 @@ impl Agent {
 \t</dict>
 \t<key>ThrottleInterval</key>
 \t<integer>{restart}</integer>
-\t<key>StandardOutPath</key>
+{exit}\t<key>StandardOutPath</key>
 \t<string>{log}</string>
 \t<key>StandardErrorPath</key>
 \t<string>{log}</string>
@@ -233,10 +252,75 @@ pub fn installed(name: &str, dir: &Path) -> Option<PathBuf> {
         .find(|path| path.exists())
 }
 
-fn bootout(name: &str, trace: bool) -> Result<(), CliError> {
-    if !loaded(name) {
-        return Ok(());
+// Ignored, not blocked or caught: a `launchctl` started meanwhile inherits an
+// ignored signal, and Ctrl-C reaches its whole process group.
+struct Held {
+    before: Vec<(libc::c_int, libc::sigaction)>,
+}
+
+impl Held {
+    fn signals() -> Held {
+        let mut before = Vec::new();
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            // SAFETY: both actions are initialized, and `SIG_IGN` runs no code.
+            unsafe {
+                let mut old: libc::sigaction = std::mem::zeroed();
+                let mut ignore: libc::sigaction = std::mem::zeroed();
+                ignore.sa_sigaction = libc::SIG_IGN;
+                libc::sigemptyset(&mut ignore.sa_mask);
+                if libc::sigaction(signal, &ignore, &mut old) == 0 {
+                    before.push((signal, old));
+                }
+            }
+        }
+        Held { before }
     }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        for (signal, old) in &self.before {
+            // SAFETY: `old` is the action `sigaction` handed back.
+            unsafe { libc::sigaction(*signal, old, std::ptr::null_mut()) };
+        }
+    }
+}
+
+fn bootout(name: &str, dir: &Path, trace: bool) -> Result<bool, CliError> {
+    let server = process::server_of(dir);
+    let was_loaded = loaded(name);
+    if was_loaded {
+        unload(name, trace)?;
+    }
+    await_end(server, dir)?;
+    Ok(was_loaded || server.is_some())
+}
+
+fn await_end(server: Option<Server>, dir: &Path) -> Result<(), CliError> {
+    let wait = test_hooks::server_end_wait(SERVER_END_WAIT);
+    let began = Instant::now();
+    let mut asked = None;
+    while let Some(left) = server
+        .filter(Server::runs)
+        .or_else(|| process::server_of(dir))
+    {
+        if began.elapsed() >= wait {
+            return Err(CliError::Install(format!(
+                "the server in {} is still running as process {id}, though its service is stopped and does not start it again. End it with `kill -KILL {id}`, then run this command again",
+                dir.display(),
+                id = left.id
+            )));
+        }
+        if asked != Some(left) {
+            left.ask_to_end(dir);
+            asked = Some(left);
+        }
+        std::thread::sleep(POLL);
+    }
+    Ok(())
+}
+
+fn unload(name: &str, trace: bool) -> Result<(), CliError> {
     if trace {
         crate::errln!("  $ launchctl bootout {}", target(name));
     }
@@ -257,7 +341,7 @@ fn bootout(name: &str, trace: bool) -> Result<(), CliError> {
                 label(name)
             )));
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(POLL);
     }
     Ok(())
 }
@@ -304,7 +388,8 @@ pub fn on(agent: &Agent, trace: bool) -> Result<bool, CliError> {
     if was_loaded && !changed && !moved {
         return Ok(false);
     }
-    bootout(&agent.name, trace)?;
+    let _held = Held::signals();
+    bootout(&agent.name, &agent.dir, trace)?;
     match std::fs::remove_file(&other) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -315,17 +400,13 @@ pub fn on(agent: &Agent, trace: bool) -> Result<bool, CliError> {
 }
 
 pub fn start(name: &str, dir: &Path, trace: bool) -> Result<(), CliError> {
-    if !loaded(name) {
-        let Some(path) = installed(name, dir) else {
-            return Err(CliError::Usage(format!(
-                "{} has no launchd agent: `marfa server install` writes it",
-                dir.display()
-            )));
-        };
-        return bootstrap(&path, name, trace);
-    }
+    // Looked for before the agent, which starts one of its own.
+    let server = process::server_of(dir);
     if running(name) {
         return Ok(());
+    }
+    if server.is_some() || !loaded(name) {
+        return restart(name, dir, trace);
     }
     if trace {
         crate::errln!("  $ launchctl kickstart {}", target(name));
@@ -346,34 +427,25 @@ pub fn at_login(name: &str) -> bool {
 }
 
 pub fn restart(name: &str, dir: &Path, trace: bool) -> Result<(), CliError> {
-    if !loaded(name) {
-        return start(name, dir, trace);
-    }
-    if trace {
-        crate::errln!("  $ launchctl kickstart -k {}", target(name));
-    }
-    let ran = run(&["kickstart", "-k", &target(name)])?;
-    if ran.status.success() {
-        return Ok(());
-    }
-    Err(CliError::Install(format!(
-        "`launchctl kickstart -k {}` failed: {}",
-        target(name),
-        said(&ran)
-    )))
+    let Some(path) = installed(name, dir) else {
+        return Err(CliError::Usage(format!(
+            "{} has no launchd agent: `marfa server install` writes it",
+            dir.display()
+        )));
+    };
+    let _held = Held::signals();
+    bootout(name, dir, trace)?;
+    bootstrap(&path, name, trace)
 }
 
 /// Stops the agent's process and unloads it. An agent that starts at login
 /// starts again then.
-pub fn stop(name: &str, trace: bool) -> Result<bool, CliError> {
-    let was = loaded(name);
-    bootout(name, trace)?;
-    Ok(was)
+pub fn stop(name: &str, dir: &Path, trace: bool) -> Result<bool, CliError> {
+    bootout(name, dir, trace)
 }
 
 pub fn off(name: &str, dir: &Path, trace: bool) -> Result<bool, CliError> {
-    let was_loaded = loaded(name);
-    bootout(name, trace)?;
+    let was_running = bootout(name, dir, trace)?;
     let mut removed = false;
     for path in [at_login_file(name)?, in_folder_file(name, dir)] {
         match std::fs::remove_file(&path) {
@@ -382,7 +454,7 @@ pub fn off(name: &str, dir: &Path, trace: bool) -> Result<bool, CliError> {
             Err(error) => return Err(error.into()),
         }
     }
-    Ok(removed || was_loaded)
+    Ok(removed || was_running)
 }
 
 #[cfg(test)]
@@ -411,6 +483,7 @@ mod tests {
             "<key>MARFA_SERVICE</key>\n\t\t<string>launchd</string>",
             "<string>/Users/x/Library/Logs/Marfa/marfa.launchd.log</string>",
             "/usr/local/bin",
+            "<key>ExitTimeOut</key>\n\t<integer>25</integer>",
         ] {
             assert!(plist.contains(part), "{part}\n{plist}");
         }

@@ -311,6 +311,7 @@ describe("type registration and listing", () => {
       "restored_at",
       "trashed_by_cascade",
       "trashed_with",
+      "trashed_by_server",
       "last_activity_at",
       "read_only",
       "read_only_reason",

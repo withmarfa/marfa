@@ -61,6 +61,7 @@ export function wireItem(options: WireItemOptions): Record<string, unknown> {
     last_activity_at: options.last_activity_at ?? options.updated_at ?? at,
     trashed_at: options.trashed_at ?? null,
     restored_at: options.restored_at ?? null,
+    ...(options.state === "trashed" ? { trashed_by_server: false } : {}),
     ...(options.read_only === null
       ? {}
       : { read_only: options.read_only ?? false }),

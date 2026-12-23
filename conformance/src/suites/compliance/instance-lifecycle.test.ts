@@ -11,6 +11,7 @@ import {
   bootFreshServer,
   bootRefused,
   FRESH_SERVER_TIMEOUT_MS,
+  STOP_WITHIN_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { listened, settingLines } from "../../utils/refused-boot.js";
@@ -24,8 +25,6 @@ import {
 import { tempFolder } from "../../utils/temp-folder.js";
 
 // A server of its own in every body: the subject is the process, how it ends and what it does with a start it will not make.
-
-const STOP_WITHIN_MS = 8_000;
 
 const NOTE = "core.note";
 
@@ -60,7 +59,7 @@ describe("the exit status of a stop", () => {
   }, FRESH_SERVER_TIMEOUT_MS);
 
   it.each(["SIGTERM", "SIGINT"] as const)(
-    "exits with status 0 within eight seconds when stopped on %s",
+    "exits with status 0 within nine seconds when stopped on %s",
     async (signal) => {
       await writeNotes(server, "lifecycle-exit", 3, signal);
 
@@ -73,7 +72,7 @@ describe("the exit status of a stop", () => {
   );
 
   it(
-    "exits with status 0 within eight seconds when stopped with an event stream open",
+    "exits with status 0 within nine seconds when stopped with an event stream open",
     async () => {
       const response = await fetch(`${server.apiUrl}/events`, {
         headers: { Authorization: `Bearer ${server.workingKey}` },

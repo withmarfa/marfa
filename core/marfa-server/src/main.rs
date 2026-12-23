@@ -10,6 +10,7 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::Parser;
 use marfa_server::app::updates;
@@ -19,6 +20,10 @@ use marfa_server::{log, run, telemetry};
 
 #[global_allocator]
 static ALLOCATOR: marfa_allocator::Allocator = marfa_allocator::Allocator;
+
+// Dropping the runtime instead would wait for every blocking thread, such as one reading a disk
+// that does not answer.
+const LEAVE_WITHIN: Duration = Duration::from_millis(300);
 
 /// The Marfa server. It is configured through its environment.
 #[derive(Parser)]
@@ -41,11 +46,13 @@ fn read_settings() -> Result<marfa_server::settings::Accepted, Failure> {
 
 fn start() -> Result<u8, Failure> {
     let accepted = read_settings()?;
-    tokio::runtime::Builder::new_multi_thread()
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .map_err(|error| Failure::start(format!("The runtime did not start: {error}")))?
-        .block_on(run::run(accepted))
+        .map_err(|error| Failure::start(format!("The runtime did not start: {error}")))?;
+    let ended = runtime.block_on(run::run(accepted));
+    runtime.shutdown_timeout(LEAVE_WITHIN);
+    ended
 }
 
 /// Status 78 says this build will not run on this server's settings or database.

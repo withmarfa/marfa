@@ -310,7 +310,7 @@ describe("a copy no server has been named for", () => {
             lines: { mystery: true, columns: { memo: { type: "string" } } },
           }),
         ],
-        "tables.lines.mystery",
+        "/tables/lines/mystery",
       ],
       [
         [
@@ -676,27 +676,27 @@ describe("a copy no server has been named for", () => {
     const refusals: [string, string, Record<string, unknown>][] = [
       [
         "guidance on an app type",
-        "guidance",
+        "/guidance",
         { id: "app.ticket.note", guidance: "Use it.", fields },
       ],
       [
         "guidance over 1,000 code points",
-        "guidance",
+        "/guidance",
         { id: "app.ticket.note", guidance: over(1001), fields },
       ],
       [
         "guidance that is not text",
-        "guidance",
+        "/guidance",
         { id: "app.ticket.note", guidance: 7, fields },
       ],
       [
         "a type description over 200 code points",
-        "description",
+        "/description",
         { id: "app.ticket.note", description: over(201), fields },
       ],
       [
         "a field description over 300 code points",
-        "fields.title.description",
+        "/fields/title/description",
         {
           id: "app.ticket.note",
           fields: { title: { type: "string", description: over(301) } },
@@ -704,7 +704,7 @@ describe("a copy no server has been named for", () => {
       ],
       [
         "a status word description over 120 code points",
-        "fields.stage.status_values.0.description",
+        "/fields/stage/status_values/0/description",
         {
           id: "app.ticket.note",
           fields: {
