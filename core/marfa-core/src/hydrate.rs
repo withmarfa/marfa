@@ -315,9 +315,7 @@ fn attempt(
                 store::restored::release_held_back(&tx)?;
                 store::restored::forget_receipts(&tx)?;
             } else if not_in_place == Some(HydrateRestart::HeadPastLog.as_str()) {
-                if store::restored::restore_held(&tx)? {
-                    store::fill_aside::promote(&tx)?;
-                } else {
+                if !store::restored::restore_held(&tx)? {
                     store::restored::hold_copy(&tx)?;
                 }
             } else if of_instance && (checked_reach.is_some() || of_reach) {

@@ -5,16 +5,17 @@ use std::collections::BTreeSet;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
+use super::covered::tag_targets;
 use super::queue::{untaken_create_for_edge, untaken_creates_for_item};
 use super::reads::{Unreadable, edge_by_id_with, edges_by_ids_with, items_by_ids_with};
 use super::restored::{
-    Receipt, before_fill, beneath_edges, beneath_items, edge_answer, in_folder, item_receipts,
-    kept, shown_floor, subject_name, subject_named, unseen_receipts,
+    before_fill, beneath_edges, beneath_items, edge_answer, in_folder, item_receipts, kept,
+    named_by, restore_held, shown_floor, subject_name, subject_named,
 };
 use super::stamps::{Stamp, beneath_edge, beneath_item};
 use super::time::now_millis;
 use crate::error::CoreError;
-use crate::model::{Edge, Item, Subject};
+use crate::model::{Draft, Edge, Item, QueuedWrite, Subject, WriteKind};
 use crate::reach::Readable;
 use crate::wire::{EventPayload, WireEdge, WireItem};
 
@@ -23,7 +24,7 @@ pub(crate) fn hold(conn: &Connection, other_reach: Option<&Readable>) -> Result<
     if in_folder(conn)? {
         return Ok(());
     }
-    before_fill(conn, &unseen_receipts(conn, i64::MAX)?)?;
+    before_fill(conn)?;
     take_later(conn)?;
     if let Some(reach) = other_reach {
         let_go_unread(conn, reach)?;
@@ -31,10 +32,10 @@ pub(crate) fn hold(conn: &Connection, other_reach: Option<&Readable>) -> Result<
     let named = |table: &str, subject: Subject, wanted: &str| -> Result<Vec<String>, CoreError> {
         Ok(conn
             .prepare(&format!(
-                "SELECT DISTINCT held.id FROM answer_receipts r JOIN {table} held ON held.id = r.id
-                  WHERE r.subject = ?2 AND {} AND {wanted}
-                    AND NOT EXISTS (SELECT 1 FROM fill_aside a WHERE a.subject = ?2 AND a.id = r.id)",
-                kept("r", 1)
+                "SELECT held.id FROM ({}) named JOIN {table} held ON held.id = named.id
+                  WHERE named.subject = ?2 AND {wanted}
+                    AND NOT EXISTS (SELECT 1 FROM fill_aside a WHERE a.subject = ?2 AND a.id = named.id)",
+                named_by(&kept("r", 1))
             ))?
             .query_map(
                 params![shown_floor(now_millis()), subject_name(subject)],
@@ -72,7 +73,7 @@ fn read_by(reach: &Readable, item_type: Option<&str>, edge_type: Option<&str>) -
         && edge_type.is_none_or(|held| reach.reads_edge_type(held))
 }
 
-pub(crate) fn promote(conn: &Connection) -> Result<(), CoreError> {
+pub(super) fn promote(conn: &Connection) -> Result<(), CoreError> {
     take_later(conn)?;
     for (subject, id, row) in rows(conn)? {
         let waits = match subject {
@@ -100,17 +101,27 @@ fn take_later(conn: &Connection) -> Result<(), CoreError> {
     for (subject, id, row) in rows(conn)? {
         match subject {
             Subject::Item => {
-                let own = item_receipts(conn, &id)?.pop();
-                if let Some(now) = copy_item(conn, &id)?
-                    && At::item(&now).replaces(&At::item(&serde_json::from_str(&row)?), own)
+                let Some(now) = copy_item(conn, &id)? else {
+                    continue;
+                };
+                let (at, aside) = (At::item(&now), At::item(&serde_json::from_str(&row)?));
+                if at.replaces(&aside)
+                    && (at.stamp.version == aside.stamp.version
+                        || item_receipts(conn, &id)?
+                            .iter()
+                            .any(|own| at.answers(own.content_answered())))
                 {
                     put_item(conn, &now)?;
                 }
             }
             Subject::Edge => {
-                let own = edge_answer(conn, &id)?;
-                if let Some(now) = copy_edge(conn, &id)?
-                    && At::edge(&now).replaces(&At::edge(&serde_json::from_str(&row)?), own)
+                let Some(now) = copy_edge(conn, &id)? else {
+                    continue;
+                };
+                let (at, aside) = (At::edge(&now), At::edge(&serde_json::from_str(&row)?));
+                if at.replaces(&aside)
+                    && (at.stamp.version == aside.stamp.version
+                        || edge_answer(conn, &id)?.is_some_and(|own| at.answers(own.answered())))
                 {
                     put_edge(conn, &now)?;
                 }
@@ -146,14 +157,16 @@ impl At {
         }
     }
 
-    fn replaces(&self, aside: &At, own: Option<Receipt>) -> bool {
-        let Some(print) = self.print.as_deref() else {
-            return false;
-        };
-        if self.stamp.version == aside.stamp.version && self.print == aside.print {
-            return self.stamp.later_than(&aside.stamp);
-        }
-        own.is_some_and(|own| own.answered() == Some((self.stamp.version, print)))
+    fn replaces(&self, aside: &At) -> bool {
+        self.stamp.later_than(&aside.stamp)
+            && (self.stamp.version > aside.stamp.version
+                || self.print.is_some() && self.print == aside.print)
+    }
+
+    fn answers(&self, own: Option<(i64, &str)>) -> bool {
+        own.is_some_and(|(version, print)| {
+            version == self.stamp.version && self.print.as_deref() == Some(print)
+        })
     }
 }
 
@@ -178,31 +191,23 @@ fn copy_edge(conn: &Connection, id: &str) -> Result<Option<Edge>, CoreError> {
 // The fill may never bring the row as answered, or may bring another writer's version over it.
 pub(super) fn take_answer(
     conn: &Connection,
+    write: &QueuedWrite,
     subject: Subject,
     id: &str,
     removal: bool,
     answered: Option<&Value>,
 ) -> Result<(), CoreError> {
-    if in_folder(conn)? || super::hydrated(conn)? {
+    if !filling(conn)? {
         return Ok(());
     }
     let row = answered.and_then(|answered| answered.get(subject_name(subject)));
     match (subject, row) {
-        (Subject::Item, Some(row)) => {
-            let tags = match aside_item(conn, id)? {
-                Some(aside) => aside.tags,
-                None => copy_item(conn, id)?.map_or(Vec::new(), |held| held.tags),
-            };
-            let item = serde_json::from_value::<WireItem>(row.clone())
-                .map_err(CoreError::from)
-                .and_then(|item| Item::from_wire(item, tags));
-            match item {
-                Ok(item) if !item.r#type.starts_with("system.") => put_item(conn, &item),
-                _ => Ok(()),
-            }
-        }
+        (Subject::Item, Some(row)) => match serde_json::from_value::<WireItem>(row.clone()) {
+            Ok(item) if !item.r#type.starts_with("system.") => take_item(conn, write, item),
+            _ => Ok(()),
+        },
         (Subject::Edge, Some(row)) => match serde_json::from_value::<WireEdge>(row.clone()) {
-            Ok(edge) => put_edge(conn, &Edge::from(edge)),
+            Ok(edge) => take_edge(conn, edge),
             Err(_) => Ok(()),
         },
         (Subject::Item, None) if removal => {
@@ -216,6 +221,88 @@ pub(super) fn take_answer(
         (Subject::Edge, None) if removal => let_go(conn, subject, id),
         _ => Ok(()),
     }
+}
+
+// Once a restore is found, an answer can be the restored server's.
+fn filling(conn: &Connection) -> Result<bool, CoreError> {
+    Ok(!in_folder(conn)? && !super::hydrated(conn)? && !restore_held(conn)?)
+}
+
+fn take_item(conn: &Connection, write: &QueuedWrite, wire: WireItem) -> Result<(), CoreError> {
+    let edges = wire.edges.clone();
+    let Ok(mut item) = Item::from_wire(wire, Vec::new()) else {
+        return Ok(());
+    };
+    match aside::<Item>(conn, Subject::Item, &item.id)? {
+        // A move of state answers with the content the server holds, which can be another writer's or from before a restore.
+        Some(mut aside)
+            if matches!(
+                write.kind,
+                WriteKind::RestoreItem | WriteKind::TransitionItem
+            ) =>
+        {
+            let at = |updated_at: &str| Stamp {
+                version: 0,
+                updated_at: updated_at.into(),
+            };
+            if !at(&aside.updated_at).later_than(&at(&item.updated_at)) {
+                aside.move_to(item.state, &item.updated_at);
+                aside.updated_at = item.updated_at;
+                put_item(conn, &aside)?;
+            }
+        }
+        Some(aside) => {
+            if At::item(&item).replaces(&At::item(&aside)) {
+                item.tags = aside.tags;
+                put_item(conn, &item)?;
+            }
+        }
+        None => {
+            item.tags = copy_item(conn, &item.id)?.map_or(Vec::new(), |held| held.tags);
+            put_item(conn, &item)?;
+        }
+    }
+    if write.kind == WriteKind::CreateItem {
+        let carried = Draft::from_payload(&write.body.to_string())?.edge_pairs();
+        for edge in edges
+            .into_iter()
+            .flatten()
+            .flat_map(|(_, block)| block.data)
+        {
+            if carried.contains(&(edge.edge_type.clone(), edge.to_id.clone())) {
+                take_edge(conn, edge)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn take_edge(conn: &Connection, edge: WireEdge) -> Result<(), CoreError> {
+    let edge = Edge::from(edge);
+    let aside: Option<Edge> = aside(conn, Subject::Edge, &edge.id)?;
+    if aside.is_none_or(|aside| At::edge(&edge).replaces(&At::edge(&aside))) {
+        put_edge(conn, &edge)?;
+    }
+    Ok(())
+}
+
+pub(super) fn take_tags(conn: &Connection, write: &QueuedWrite) -> Result<(), CoreError> {
+    let Some(id) = write.item_id.as_deref() else {
+        return Ok(());
+    };
+    if !filling(conn)? {
+        return Ok(());
+    }
+    let Some(mut item) = aside::<Item>(conn, Subject::Item, id)? else {
+        return Ok(());
+    };
+    let named = tag_targets(write);
+    item.tags
+        .retain(|tag| write.kind != WriteKind::ReplaceTags && !named.contains(tag));
+    if write.kind != WriteKind::RemoveTag {
+        item.tags.extend(named);
+    }
+    put_item(conn, &item)
 }
 
 pub(crate) fn let_go_removed(conn: &Connection, payload: &EventPayload) -> Result<(), CoreError> {
@@ -268,10 +355,14 @@ fn rows(conn: &Connection) -> Result<Vec<(Subject, String, String)>, CoreError> 
         .collect()
 }
 
-fn aside_item(conn: &Connection, id: &str) -> Result<Option<Item>, CoreError> {
+fn aside<T: serde::de::DeserializeOwned>(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+) -> Result<Option<T>, CoreError> {
     let row: Option<String> = conn
-        .prepare_cached("SELECT row FROM fill_aside WHERE subject = 'item' AND id = ?1")?
-        .query_row([id], |row| row.get(0))
+        .prepare_cached("SELECT row FROM fill_aside WHERE subject = ?1 AND id = ?2")?
+        .query_row(params![subject_name(subject), id], |row| row.get(0))
         .optional()?;
     Ok(row.map(|row| serde_json::from_str(&row)).transpose()?)
 }
@@ -381,30 +472,41 @@ mod tests {
     #[test]
     fn a_restore_keeps_the_row_set_aside_but_for_a_later_one_of_this_device() {
         let mine = item(2, "mine", BEFORE);
+        let (edit, archive) = (Some("update_item"), Some("transition_item"));
         let theirs = item(3, "theirs", AFTER);
         let older = item(1, "before", BEFORE);
         let later = item(3, "mine, later", AFTER);
         let tagged = item(2, "mine", AFTER);
         let untagged = item(2, "mine", "2026-02-01T00:00:00.000Z");
         for (brought, tags, own, expected) in [
-            (&theirs, &[][..], false, ("mine", &["kept"][..])),
-            (&older, &[], false, ("mine", &["kept"])),
-            (&later, &["kept"], true, ("mine, later", &["kept"])),
+            (&theirs, &[][..], None, ("mine", &["kept"][..])),
+            (&older, &[], None, ("mine", &["kept"])),
+            // An archive answers with the content the server holds.
+            (&theirs, &[], archive, ("mine", &["kept"])),
+            (&older, &[], archive, ("mine", &["kept"])),
+            (&later, &["kept"], edit, ("mine, later", &["kept"])),
             (
                 &tagged,
                 &["also", "kept"],
-                false,
+                None,
                 ("mine", &["also", "kept"]),
             ),
-            (&untagged, &[], false, ("mine", &["kept"])),
+            (&untagged, &[], None, ("mine", &["kept"])),
         ] {
             let conn = testing::conn();
             holds(&conn, &mine, &["kept"]);
             answered(&conn, "item", "a", 2, mine.fingerprint());
             hold(&conn, None).unwrap();
             holds(&conn, brought, tags);
-            if own {
-                answered(&conn, "item", "a", 3, brought.fingerprint());
+            if let Some(kind) = own {
+                let print = brought.fingerprint();
+                answered(&conn, "item", "a", brought.version, print);
+                conn.execute(
+                    "UPDATE answer_receipts SET kind = ?1, answered_at = answered_at + 9
+                      WHERE version = ?2",
+                    params![kind, brought.version],
+                )
+                .unwrap();
             }
             // A second fill adds to what the first set aside.
             hold(&conn, None).unwrap();
