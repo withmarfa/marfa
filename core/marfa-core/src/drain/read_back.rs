@@ -250,7 +250,12 @@ pub(super) struct ReachChange {
     )>,
     pub(super) follow_up: bool,
     pub(super) deferred: usize,
+    /// Set once the pass is not the drain's first.
     pub(super) later: bool,
+    /// The pass ended with the queue part sent, to send the creates it held.
+    pub(super) cut_short: bool,
+    /// The pass holds no create back for one after it.
+    pub(super) closing: bool,
     /// The writes a pass came to and left with no verdict, which a later one
     /// neither sends again nor lets a write behind them past.
     pub(super) unanswered: HashSet<String>,

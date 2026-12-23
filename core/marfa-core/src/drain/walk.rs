@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use super::address::{Readiness, held_back, readiness};
 use super::classify::put_verdict;
@@ -10,6 +11,10 @@ use super::{judged, pages, rows};
 use crate::Result;
 use crate::model::{BlockedReason, QueuedWrite, Verdict};
 use crate::store;
+
+// `queue-and-verdicts/page-sent-as-uploads-go`.
+const ROUND_UPLOADS: usize = 500;
+const ROUND: Duration = Duration::from_secs(5 * 60);
 
 // Where the walk goes when a write is not carried to its next step.
 pub(super) enum Flow {
@@ -51,6 +56,7 @@ pub(super) struct Walk<'a> {
     pub(super) suspect: Option<Suspect>,
     pub(super) tested: HashSet<String>,
     pub(super) cursor: usize,
+    pub(super) uploads: usize,
 }
 
 pub(super) fn send_waiting(pass: &mut Pass<'_>) -> Result<()> {
@@ -76,23 +82,31 @@ pub(super) fn send_waiting(pass: &mut Pass<'_>) -> Result<()> {
         suspect: None,
         tested: pass.reach.unanswered.clone(),
         cursor: 0,
+        uploads: 0,
     };
     let deferred = walk.send_pages(pass)?;
     pass.reach.deferred = deferred.len();
+    let began = crate::clock::now();
     loop {
         crate::catch_up::refuse_if_stopped(pass.stop)?;
         if pass.report.stopped.is_some() {
+            break;
+        }
+        if !deferred.is_empty() && walk.round_over(pass, began) {
+            pass.reach.cut_short = true;
             break;
         }
         if let Err(Flow::End) = walk.turn(pass)? {
             break;
         }
     }
-    pass.reach.unanswered = walk
-        .answers
-        .into_iter()
-        .filter(|(id, verdict)| verdict.is_none() && !deferred.contains(id))
-        .map(|(id, _)| id)
+    // The rest of the queue is the next pass's to send.
+    let reached = all[..walk.cursor].iter().map(|row| row.id.as_str());
+    pass.reach.unanswered = reached
+        .chain(walk.tested.iter().map(String::as_str))
+        .chain(walk.waiting.iter().map(String::as_str))
+        .filter(|id| matches!(walk.answers.get(*id), Some(None)) && !deferred.contains(*id))
+        .map(str::to_string)
         .collect();
     Ok(())
 }
@@ -102,7 +116,7 @@ impl Walk<'_> {
         if pass.report.unavailable.is_some() || pass.reach.changed() {
             return Ok(HashSet::new());
         }
-        let defer = !pass.reach.later;
+        let defer = !pass.reach.closing;
         let deferred = pages::send(
             pass,
             &mut pages::Standing {
@@ -116,6 +130,14 @@ impl Walk<'_> {
         self.tested.extend(deferred.iter().cloned());
         self.waiting.extend(deferred.iter().cloned());
         Ok(deferred)
+    }
+
+    // Only where the next pass is sure to run: what this one did not come to is
+    // counted there.
+    fn round_over(&self, pass: &Pass<'_>, began: Instant) -> bool {
+        let due = self.uploads >= ROUND_UPLOADS
+            || (self.uploads > 0 && crate::clock::now().saturating_duration_since(began) >= ROUND);
+        due && self.suspect.is_none() && pass.report.server_takes_writes() && !pass.reach.changed()
     }
 
     fn turn(&mut self, pass: &mut Pass<'_>) -> Step<()> {

@@ -160,11 +160,18 @@ fn drain_inner(core: &Core, stop: &AtomicBool) -> std::result::Result<DrainRepor
     // create held back for the answers it waits on, whose own answer can queue
     // one more. One write that failed for a reason of its own keeps no held
     // create for the next drain.
-    for _ in 0..2 {
-        let goes_on = (pass.follow_up && report.has_nothing_left())
-            || (pass.deferred > 0 && report.server_takes_writes());
-        if sent.is_err() || !goes_on || pass.changed() {
-            break;
+    //
+    // Each pass cut short was answered an upload, so those end with the uploads.
+    let mut closing = 0;
+    while sent.is_ok() && !pass.changed() {
+        if !std::mem::take(&mut pass.cut_short) {
+            let goes_on = (pass.follow_up && report.has_nothing_left())
+                || (pass.deferred > 0 && report.server_takes_writes());
+            if !goes_on || closing == 2 {
+                break;
+            }
+            closing += 1;
+            pass.closing = true;
         }
         pass.follow_up = false;
         pass.deferred = 0;

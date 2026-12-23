@@ -2141,6 +2141,66 @@ describe("a folder's first sync", () => {
     ).toHaveLength(60);
   });
 
+  it("has the items of its first five hundred uploads on the server when it is cut short at the next, and sends the rest in the next push", async () => {
+    for (const end of ["stop", "kill"] as const) {
+      folder = await folderHarness(`pages-folder-uploads-${end}`, {
+        settings: { query: { types: ["core.note", "core.file"] } },
+      });
+      const edges = new EdgeDoor();
+      const rows = scriptFolderWrites(folder, { edges });
+      for (let at = 0; at < 560; at += 1)
+        put(folder, `file-${String(at)}.bin`, `the bytes of ${String(at)}`);
+      let release = (): void => {};
+      const until = new Promise<void>((resolve) => (release = resolve));
+      let uploads = 0;
+      folder.server.answer("POST", "/blobs", (request) => {
+        uploads += 1;
+        const taken = writeAnswers.uploaded(
+          hashOf(request.raw),
+          request.headers["content-type"] ?? "",
+          request.raw.length,
+        );
+        return uploads === 501 ? { kind: "gated", until, then: taken } : taken;
+      });
+
+      const pushing = folder.folder.hold(["folders", "push", folder.dir]);
+      try {
+        await vi.waitFor(
+          () => {
+            expect(uploads, pushing.stderr).toBe(501);
+          },
+          { timeout: 60_000, interval: 25 },
+        );
+        if (end === "stop") pushing.interrupt();
+        else process.kill(pushing.pid(), "SIGKILL");
+        await pushing.exited();
+      } finally {
+        release();
+        await pushing.stop();
+      }
+
+      expect(rows.size, end).toBe(500);
+      expect(edges.edges.size, end).toBe(500);
+
+      const again = await folder.folder.push();
+
+      expect(again.ok, JSON.stringify(again)).toBe(true);
+      expect(rows.size, end).toBe(560);
+      expect(edges.edges.size, end).toBe(560);
+      // The one more is the upload whose answer never came.
+      expect(uploads, end).toBe(561);
+      expect(
+        folder.server.requests.filter(
+          (request) =>
+            request.method === "POST" && request.pathname === "/items",
+        ),
+        end,
+      ).toHaveLength(0);
+      await folder.stop();
+      folder = undefined;
+    }
+  }, 120_000);
+
   it("sends a file larger than a single request may carry on its own door, and the rest in pages", async () => {
     const large = "user.large_text";
     folder = await folderHarness("pages-folder-large", {
