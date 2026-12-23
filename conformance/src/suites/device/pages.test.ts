@@ -2061,6 +2061,40 @@ describe("files whose creates wait on their uploads", () => {
     expect(second.undelivered, JSON.stringify(second)).toBe(0);
   });
 
+  it("counts no create held for its upload as undelivered once the credential is refused, and pages them in the next drain", async () => {
+    const made = await start("pages-files-credential");
+    harness = made.harness;
+    const { door } = made;
+    const added = await add(harness, 120);
+    let uploads = 0;
+    harness.server.answer("POST", "/blobs", (request) => {
+      uploads += 1;
+      return uploads === 61
+        ? refusal(401, "invalid_token", "No such key")
+        : writeAnswers.uploaded(
+            hashOf(request.raw),
+            request.headers["content-type"] ?? "",
+            request.raw.length,
+          );
+    });
+
+    const first = await drain(harness);
+
+    expect(uploads).toBe(61);
+    // The upload the server refused the credential for is answered too.
+    expect(first.answered, JSON.stringify(first)).toBe(61);
+    expect(first.stopped).not.toBeNull();
+    expect(first.undelivered).toBe(0);
+    expect(paged(door, "items")).toEqual([]);
+
+    const second = await drain(harness);
+
+    expect(second.stopped, JSON.stringify(second)).toBeNull();
+    expect(second.undelivered).toBe(0);
+    expect(paged(door, "items").flat().sort()).toEqual(createsOf(added).sort());
+    expect(alone(door)).toEqual([]);
+  });
+
   it("pages the creates of files whose uploads a stop cut short in the next drain", async () => {
     const made = await start("pages-files-stopped");
     harness = made.harness;

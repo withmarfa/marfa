@@ -676,19 +676,19 @@ fn renamed() -> crate::model::Edit {
     edit
 }
 
+/// Takes the three files' links out of the queue, which name the files.
+fn unlinked(core: &Core) {
+    core.conn()
+        .unwrap()
+        .execute("DELETE FROM queue WHERE kind = 'create_edge'", [])
+        .unwrap();
+}
+
 #[test]
-fn a_create_waits_for_its_upload_unless_holding_it_lets_a_later_write_past_one_that_needs_it() {
+fn a_create_waits_for_its_upload_with_the_tags_and_links_behind_it() {
     let another = |core: &Core| core.queue().unwrap()[1].item_id.clone().unwrap();
     assert_eq!(files_in_order(|_, _, _| {}), [false; 3]);
-    // An edit of the file waits for its create wherever that goes.
-    assert_eq!(
-        files_in_order(|core, files, _| {
-            core.update_item(&files[1], &renamed()).unwrap();
-            core.add_tag(&files[1], "beta").unwrap();
-        }),
-        // Its link names it, and stays ahead of the edit.
-        [false, true, false]
-    );
+    // A link that a later write names, or a delete follows, keeps its place.
     assert_eq!(
         files_in_order(|core, _, link| {
             core.delete_edge(link.edge_id.as_deref().unwrap()).unwrap();
@@ -704,118 +704,91 @@ fn a_create_waits_for_its_upload_unless_holding_it_lets_a_later_write_past_one_t
 }
 
 #[test]
-fn a_create_stays_ahead_of_a_later_write_that_names_its_item_and_does_not_wait_for_it() {
-    let edited = |depends: bool| {
-        files_in_order(|core, files, link| {
-            let conn = core.conn().unwrap();
-            conn.execute("DELETE FROM queue WHERE id = ?1", [&link.id])
-                .unwrap();
-            drop(conn);
+fn a_create_stays_ahead_of_an_edit_and_of_an_item_made_with_a_link_to_it() {
+    assert_eq!(
+        files_in_order(|core, files, _| {
+            unlinked(core);
             core.update_item(&files[1], &renamed()).unwrap();
+        }),
+        [false, true, false]
+    );
+    assert_eq!(
+        files_in_order(|core, files, _| {
+            unlinked(core);
+            core.create_item(&Draft {
+                r#type: "core.note".into(),
+                edges: [("references".into(), vec![files[1].clone()])].into(),
+                ..Default::default()
+            })
+            .unwrap();
+        }),
+        [false, true, false]
+    );
+}
+
+/// The write waits on the create itself, or on a tag that waits on it.
+#[test]
+fn a_create_stays_ahead_of_every_kind_of_write_that_waits_on_it_but_a_tag_or_a_free_edge() {
+    for kind in WriteKind::ALL {
+        for behind_a_tag in [false, true] {
+            let in_order = files_in_order(|core, files, _| {
+                unlinked(core);
+                let all = core.queue().unwrap();
+                let create = all
+                    .iter()
+                    .find(|row| {
+                        row.kind == WriteKind::CreateItem && row.item_id.as_ref() == Some(&files[1])
+                    })
+                    .unwrap();
+                let other = all[1].item_id.as_deref().unwrap();
+                let tag = core.add_tag(other, "beta").unwrap();
+                let write = core.add_tag(other, "gamma").unwrap();
+                let waits = |id: &str, on: &str, kind: WriteKind| {
+                    core.conn()
+                        .unwrap()
+                        .execute(
+                            "UPDATE queue SET kind = ?2, depends_on = json_array(?3) WHERE id = ?1",
+                            [id, kind.as_str(), on],
+                        )
+                        .unwrap();
+                };
+                if behind_a_tag {
+                    waits(&tag.id, &create.id, WriteKind::AddTag);
+                    waits(&write.id, &tag.id, kind);
+                } else {
+                    waits(&write.id, &create.id, kind);
+                }
+            });
+            let held = matches!(kind, WriteKind::AddTag | WriteKind::CreateEdge);
+            assert_eq!(
+                in_order,
+                [false, !held, false],
+                "{kind:?}, behind a tag: {behind_a_tag}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_create_stays_ahead_of_a_later_write_that_names_its_item_and_does_not_wait_for_it() {
+    let tagged = |depends: bool| {
+        files_in_order(|core, files, _| {
+            unlinked(core);
+            let tag = core.add_tag(&files[1], "beta").unwrap();
             if !depends {
                 core.conn()
                     .unwrap()
                     .execute(
-                        "UPDATE queue SET depends_on = '[]' WHERE kind = 'update_item'",
-                        [],
+                        "UPDATE queue SET depends_on = '[]' WHERE id = ?1",
+                        [&tag.id],
                     )
                     .unwrap();
             }
         })
     };
-    // The witness: the same edit, waiting for the create.
-    assert_eq!(edited(true), [false; 3]);
-    assert_eq!(edited(false), [false, true, false]);
-}
-
-/// A move of a link, or another write behind which a delete is queued, is
-/// itself held where the create it waits for is.
-#[test]
-fn a_create_stays_ahead_of_a_delete_behind_a_write_that_waits_for_it() {
-    let behind = |deleted: bool| {
-        files_in_order(|core, files, _| {
-            core.conn()
-                .unwrap()
-                .execute("DELETE FROM queue WHERE kind = 'create_edge'", [])
-                .unwrap();
-            core.update_item(&files[1], &renamed()).unwrap();
-            if deleted {
-                let other = core.queue().unwrap()[1].item_id.clone().unwrap();
-                core.delete_item(&other).unwrap();
-            }
-        })
-    };
-    assert_eq!(behind(false), [false; 3]);
-    assert_eq!(behind(true), [false, true, false]);
-}
-
-/// A note made with links in its own body, to a file and to another note,
-/// goes ahead of a write that needs those links made, as they would be.
-#[test]
-fn a_create_stays_ahead_of_a_write_behind_the_edges_another_create_carries() {
-    for queued in [false, true] {
-        let after = |then: fn(&Core, &str)| {
-            files_in_order(|core, files, _| {
-                core.conn()
-                    .unwrap()
-                    .execute("DELETE FROM queue WHERE kind = 'create_edge'", [])
-                    .unwrap();
-                let end = if queued {
-                    core.queue().unwrap()[1].item_id.clone().unwrap()
-                } else {
-                    let old = "01a00000-0000-7000-8000-0000000000aa";
-                    let old = store::testing::note(old, "Old", "", "2026-01-01T00:00:00Z");
-                    let conn = core.conn().unwrap();
-                    store::upsert_item(&conn, &old, None, &Default::default()).unwrap();
-                    old.id
-                };
-                core.create_item(&Draft {
-                    r#type: "core.note".into(),
-                    properties: serde_json::json!({ "title": "Report", "body": "text" })
-                        .as_object()
-                        .unwrap()
-                        .clone(),
-                    edges: [("references".into(), vec![files[1].clone(), end.clone()])].into(),
-                    ..Default::default()
-                })
-                .unwrap();
-                then(core, &end);
-            })
-        };
-        // The witness: nothing behind it needs it sent first.
-        assert_eq!(after(|_, _| {}), [false; 3], "queued {queued}");
-        for (label, then) in [
-            (
-                "a delete",
-                (|core, end| {
-                    core.delete_item(end).unwrap();
-                }) as fn(&Core, &str),
-            ),
-            ("a move to the bin", |core, end| {
-                core.transition_item_from(end, ItemState::Trashed, None)
-                    .unwrap();
-            }),
-            ("the delete of an item it does not name", |core, _| {
-                let host = core.queue().unwrap()[0].item_id.clone().unwrap();
-                core.delete_item(&host).unwrap();
-            }),
-            ("a change of its type", |core, end| {
-                let held = store::items_by_ids(&core.conn().unwrap(), &[end.to_string()]).unwrap();
-                let retyped = crate::model::Edit {
-                    r#type: Some("core.task".into()),
-                    base_version: Some(held[0].version),
-                    ..Default::default()
-                };
-                core.update_item(end, &retyped).unwrap();
-            }),
-        ] {
-            assert_eq!(
-                after(then),
-                [false, true, false],
-                "{label}, queued {queued}"
-            );
-        }
-    }
+    // The witness: the same tag, waiting for the create.
+    assert_eq!(tagged(true), [false; 3]);
+    assert_eq!(tagged(false), [false, true, false]);
 }
 
 /// A read of the three edges from one host, whose first page of edges

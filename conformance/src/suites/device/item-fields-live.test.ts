@@ -657,6 +657,78 @@ it("sends an edit of an edge the create's answer cut off to the server's edge", 
   expect(served?.version).toBe(2);
 });
 
+it("sends a removal, an edit and a move of an edge a waiting create draws to the server's edge, on its own row or on one held under its source key", async () => {
+  for (const type of ["supersedes", "comments-on"])
+    for (const keyed of [false, true])
+      for (const change of ["remove", "edit", "move"] as const) {
+        const label = `${change} of ${type}, ${keyed ? "keyed" : "new"}`;
+        const target = (await make({})).id;
+        const elsewhere = (await make({})).id;
+        value(await device.catchUp());
+        const key = `drawn-${ctx.runId}-${randomUUID()}`;
+        // Made after the copy caught up, so the create's row is another's.
+        const held = keyed
+          ? (await make({ source: ctx.source, source_id: key })).id
+          : undefined;
+        const queued = value(
+          await device.create({
+            type: "core.note",
+            properties: { run: ctx.runId, body: label },
+            edges: { [type]: [target] },
+            ...(keyed ? { source: ctx.source, sourceId: key } : {}),
+          }),
+        );
+        const local = queued.item_id ?? "";
+        const id = held ?? local;
+        trackItem(ctx, id);
+        const [shown] = value(await device.edgesFrom(local));
+        expect(shown?.to_id).toBe(target);
+        const edge = shown?.id ?? "";
+        const version = shown?.version;
+        if (change === "remove") value(await device.deleteEdge(edge));
+        if (change === "edit")
+          value(
+            await device.updateEdge(edge, {
+              properties: { note: "edited" },
+              version,
+            }),
+          );
+        if (change === "move")
+          value(
+            await device.updateEdge(edge, {
+              properties: {},
+              to_id: elsewhere,
+              version,
+            }),
+          );
+
+        const drained = value(await device.drain());
+
+        expect(
+          drained.verdicts.map((verdict) => verdict.verdict),
+          `${label}: ${JSON.stringify(drained)}`,
+        ).toEqual(["accepted", "accepted"]);
+        const read = await client.listItemEdges(id, { edge_type: type });
+        expect(read.ok, JSON.stringify(read.error)).toBe(true);
+        const served = read.data.data.filter((row) => row.from_id === id);
+        expect(
+          served.map((row) => [row.to_id, row.version, row.properties]),
+          label,
+        ).toEqual(
+          {
+            remove: [],
+            edit: [[target, 2, { note: "edited" }]],
+            move: [[elsewhere, 2, {}]],
+          }[change],
+        );
+        const copy = value(await device.edgesFrom(id));
+        expect(
+          copy.map((row) => [row.id, row.to_id, row.version]),
+          label,
+        ).toEqual(served.map((row) => [row.id, row.to_id, row.version]));
+      }
+});
+
 it("refuses a waiting delete of an edge no read of the created item brings, without sending it", async () => {
   const target = (await make({})).id;
   const filtered = await client.createKey({

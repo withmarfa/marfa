@@ -40,13 +40,13 @@ function value<T>(outcome: Outcome<T>): T {
   return outcome.value;
 }
 
-/** An edge type whose edges lead to notes alone. */
+/** An edge type that gives a note one edge to it, and leads to notes alone. */
 async function toNotes(): Promise<string> {
   const id = `mock.cites.${newRunId()}`;
   const made = await client.registerEdgeType({
     id,
     label: "cites",
-    cardinality: "many-to-many",
+    cardinality: "one-to-many",
     from_type_constraints: [],
     to_type_constraints: ["core.note"],
     cascade_on_delete: "orphan",
@@ -63,46 +63,134 @@ function itemOf(write: QueuedWrite | undefined): string {
   return id;
 }
 
-const behind = [
-  async (device: CliDevice, id: string) => {
-    value(await device.deleteItem(id));
+async function inTheBin(id: string): Promise<void> {
+  const read = await client.getItem(id);
+  expect(read.error?.error.details, JSON.stringify(read)).toMatchObject({
+    trashed: true,
+  });
+}
+
+async function linksOf(id: string, type: string): Promise<string[]> {
+  const read = await client.listItemEdges(id, { edge_type: type });
+  expect(read.ok, JSON.stringify(read.error)).toBe(true);
+  return read.data.data
+    .filter((edge) => edge.from_id === id)
+    .map((edge) => edge.to_id);
+}
+
+/** The queue behind an item made with a link of the type `cites` to `end`. */
+interface Made {
+  device: CliDevice;
+  cites: string;
+  end: string;
+  /** A note the server and the copy hold, with no link. */
+  other: string;
+}
+
+interface Later {
+  name: string;
+  /** Whether the item is made under the source key of `other`. */
+  keyed?: boolean;
+  /** Whether the drain that lands the write ends as an expired copy (`queue-and-verdicts/edge-from-move-one-expiry`). */
+  expires?: boolean;
+  queue: (made: Made) => Promise<void>;
+  landed: (made: Made) => Promise<void>;
+}
+
+async function unlink({ device, end }: Made): Promise<void> {
+  const [link] = value(await device.edgesTo(end));
+  value(await device.deleteEdge(link?.id ?? ""));
+}
+
+const behind: Later[] = [
+  {
+    name: "a delete of the note",
+    queue: async ({ device, end }) => {
+      value(await device.deleteItem(end));
+    },
+    landed: async ({ end }) => {
+      await inTheBin(end);
+    },
   },
-  async (device: CliDevice, id: string) => {
-    value(await device.transitionItem(id, "trashed"));
+  {
+    name: "a move of the note to the bin",
+    queue: async ({ device, end }) => {
+      value(await device.transitionItem(end, "trashed"));
+    },
+    landed: async ({ end }) => {
+      await inTheBin(end);
+    },
   },
-  // A device refuses the new type while an edge it does not allow is held.
-  async (device: CliDevice, id: string) => {
-    const [link] = value(await device.edgesTo(id));
-    value(await device.deleteEdge(link?.id ?? ""));
-    const { version } = value(await device.get(id));
-    value(
-      await device.update(id, {
-        type: "core.bookmark",
-        version,
-        properties: { title: "Cited", url: "https://example.com/" },
-      }),
-    );
+  {
+    name: "a retype of the note",
+    expires: true,
+    queue: async (made) => {
+      // A device refuses the new type while an edge it does not allow is held.
+      await unlink(made);
+      const { device, end } = made;
+      const { version } = value(await device.get(end));
+      value(
+        await device.update(end, {
+          type: "core.bookmark",
+          version,
+          properties: { title: "Cited", url: "https://example.com/" },
+        }),
+      );
+    },
+    landed: async ({ end }) => {
+      const read = await client.getItem(end);
+      expect(read.data.item.type).toBe("core.bookmark");
+    },
+  },
+  {
+    name: "another item's link to the note, in place of the one the item was made with",
+    queue: async (made) => {
+      await unlink(made);
+      const { device, cites, end, other } = made;
+      value(
+        await device.createEdge({ source: other, target: end, type: cites }),
+      );
+    },
+    landed: async ({ cites, end, other }) => {
+      expect(await linksOf(other, cites)).toEqual([end]);
+    },
+  },
+  {
+    name: "a link from the row the item lands on",
+    keyed: true,
+    queue: async ({ device, end, other }) => {
+      value(
+        await device.createEdge({
+          source: other,
+          target: end,
+          type: "references",
+        }),
+      );
+    },
+    landed: async ({ end, other }) => {
+      expect(await linksOf(other, "references")).toContain(end);
+    },
   },
 ];
 
 /** Makes fifty files, then an item with links to the first and to a note, which the copy holds or was made offline too, then the later write. */
-async function landsAheadOf(
-  then: (device: CliDevice, id: string) => Promise<void>,
-  held: boolean,
-): Promise<void> {
+async function landsAheadOf(later: Later, held: boolean): Promise<void> {
   const cites = await toNotes();
-  let end = "";
-  if (held) {
+  const run = newRunId();
+  const onServer = async (title: string): Promise<string> => {
     const made = await client.createItem({
       type: "core.note",
       source: ctx.source,
+      source_id: `${title}-${run}`,
       tier: "library",
-      properties: { title: "Cited", body: "cited" },
+      properties: { title, body: title },
     });
     expect(made.ok, JSON.stringify(made.error)).toBe(true);
-    end = made.data.item.id;
-    trackItem(ctx, end);
-  }
+    trackItem(ctx, made.data.item.id);
+    return made.data.item.id;
+  };
+  const other = await onServer("Other");
+  let end = held ? await onServer("Cited") : "";
   const store = newStore("pages-live");
   stores.push(store);
   const device = new CliDevice({
@@ -117,7 +205,6 @@ async function landsAheadOf(
       "library",
     ),
   );
-  const run = newRunId();
   const files: string[] = [];
   for (let at = 0; at < 50; at += 1) {
     const queued = value(
@@ -128,34 +215,53 @@ async function landsAheadOf(
     );
     files.push(itemOf(queued.find((write) => write.kind === "create_item")));
   }
-  const note = (title: string, edges: Record<string, string[]> = {}) =>
-    device.create({
-      type: "core.note",
-      properties: { title, body: title },
-      edges,
-    });
-  if (!held) end = itemOf(value(await note("Cited")));
+  if (!held)
+    end = itemOf(
+      value(
+        await device.create({
+          type: "core.note",
+          properties: { title: "Cited", body: "Cited" },
+        }),
+      ),
+    );
   const report = itemOf(
-    value(await note("Report", { references: [files[0]!], [cites]: [end] })),
-  );
-  await then(device, end);
-
-  const drained = value(await device.drain());
-
-  expect(
-    drained.verdicts.filter(
-      (entry) => entry.kind === "create_item" && entry.verdict !== "accepted",
+    value(
+      await device.create({
+        type: "core.note",
+        properties: { title: "Report", body: "Report" },
+        edges: { references: [files[0]!], [cites]: [end] },
+        ...(later.keyed
+          ? { source: ctx.source, sourceId: `Other-${run}` }
+          : {}),
+      }),
     ),
+  );
+  const made = { device, cites, end, other };
+  await later.queue(made);
+
+  const drained = await device.drain();
+
+  if (later.expires)
+    expect(drained.ok ? "" : drained.refusal.code).toBe("copy_expired");
+  else {
+    const { undelivered, held } = value(drained);
+    expect(undelivered + held).toBe(0);
+  }
+  expect(
+    value(await device.queue()).filter((write) => write.verdict !== "accepted"),
+    later.name,
   ).toEqual([]);
-  expect(drained.undelivered + drained.held).toBe(0);
-  const landed = await client.getItem(report);
+  const landed = await client.getItem(later.keyed ? other : report);
   expect(landed.status, JSON.stringify(landed.error)).toBe(200);
+  expect(landed.data.item.properties.title).toBe("Report");
+  expect(await linksOf(landed.data.item.id, "references")).toContain(files[0]);
+  await later.landed(made);
 }
 
-it("lands an item made with links to a file waiting on its upload and to an older note, ahead of a delete, a move to the bin or a retype of the note", async () => {
-  for (const then of behind) await landsAheadOf(then, true);
+it("lands an item made with links to a file waiting on its upload and to an older note, and each kind of write queued behind it", async () => {
+  for (const later of behind) await landsAheadOf(later, true);
 });
 
-it("lands an item made with links to a file waiting on its upload and to a note made offline too, ahead of a delete, a move to the bin or a retype of the note", async () => {
-  for (const then of behind) await landsAheadOf(then, false);
+it("lands an item made with links to a file waiting on its upload and to a note made offline too, and each kind of write queued behind it", async () => {
+  for (const later of behind) await landsAheadOf(later, false);
 });

@@ -190,8 +190,11 @@ fn drain_inner(core: &Core, stop: &AtomicBool) -> std::result::Result<DrainRepor
         later.undelivered += report.undelivered;
         report.absorb(later);
     }
-    // Held back for a pass that did not run, they still wait.
-    report.undelivered += std::mem::take(&mut pass.deferred);
+    // Held back for a pass that did not run, they still wait. Those a refused
+    // credential parked are counted in `stopped`.
+    if report.stopped.is_none() {
+        report.undelivered += pass.deferred;
+    }
     let result = match sent {
         // A failed lookup can report an instance change without expiring the copy.
         Err(CoreError::CopyExpired { reason, server }) if reason == INSTANCE_CHANGED => {
