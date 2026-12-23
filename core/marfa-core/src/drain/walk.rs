@@ -8,7 +8,7 @@ use super::settle::{Settled, verdict_of};
 use super::stuck::{Suspect, Turn, leave_waiting, next_turn};
 use super::{judged, pages, rows};
 use crate::Result;
-use crate::model::{QueuedWrite, Verdict};
+use crate::model::{BlockedReason, QueuedWrite, Verdict};
 use crate::store;
 
 // Where the walk goes when a write is not carried to its next step.
@@ -64,13 +64,21 @@ pub(super) fn send_waiting(pass: &mut Pass<'_>) -> Result<()> {
             .map(|row| (row.id.clone(), row.verdict))
             .collect(),
         landing: store::pending_landings(&*pass.core.conn()?)?,
-        waiting: HashSet::new(),
+        // `unblock_self_clearing` leaves a later pass the writes the first met
+        // a refused credential with.
+        waiting: all
+            .iter()
+            .filter(|row| row.blocked_reason() == Some(BlockedReason::CredentialRefused))
+            .map(|row| row.id.clone())
+            .chain(pass.reach.unanswered.iter().cloned())
+            .collect(),
         lookups: Lookups::new(),
         suspect: None,
-        tested: HashSet::new(),
+        tested: pass.reach.unanswered.clone(),
         cursor: 0,
     };
-    walk.send_pages(pass)?;
+    let deferred = walk.send_pages(pass)?;
+    pass.reach.deferred = deferred.len();
     loop {
         crate::catch_up::refuse_if_stopped(pass.stop)?;
         if pass.report.stopped.is_some() {
@@ -80,13 +88,19 @@ pub(super) fn send_waiting(pass: &mut Pass<'_>) -> Result<()> {
             break;
         }
     }
+    pass.reach.unanswered = walk
+        .answers
+        .into_iter()
+        .filter(|(id, verdict)| verdict.is_none() && !deferred.contains(id))
+        .map(|(id, _)| id)
+        .collect();
     Ok(())
 }
 
 impl Walk<'_> {
-    fn send_pages(&mut self, pass: &mut Pass<'_>) -> Result<()> {
+    fn send_pages(&mut self, pass: &mut Pass<'_>) -> Result<HashSet<String>> {
         if pass.report.unavailable.is_some() || pass.reach.changed() {
-            return Ok(());
+            return Ok(HashSet::new());
         }
         let defer = !pass.reach.later;
         let deferred = pages::send(
@@ -99,9 +113,9 @@ impl Walk<'_> {
             },
             defer,
         )?;
-        pass.reach.deferred += deferred.len();
-        self.tested.extend(deferred);
-        Ok(())
+        self.tested.extend(deferred.iter().cloned());
+        self.waiting.extend(deferred.iter().cloned());
+        Ok(deferred)
     }
 
     fn turn(&mut self, pass: &mut Pass<'_>) -> Step<()> {

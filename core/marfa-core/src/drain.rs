@@ -156,13 +156,16 @@ fn drain_inner(core: &Core, stop: &AtomicBool) -> std::result::Result<DrainRepor
         &mut caught_up,
     ));
     // No host owes a drain for a write it was not told is waiting, so one an
-    // answer queued goes out in this drain, as a pass of its own, as does an
-    // edge create held back for the answers of its ends.
-    if sent.is_ok()
-        && (pass.follow_up || pass.deferred > 0)
-        && !pass.changed()
-        && report.has_nothing_left()
-    {
+    // answer queued goes out in this drain, as a pass of its own, as does a
+    // create held back for the answers it waits on, whose own answer can queue
+    // one more. One write that failed for a reason of its own keeps no held
+    // create for the next drain.
+    for _ in 0..2 {
+        let goes_on = (pass.follow_up && report.has_nothing_left())
+            || (pass.deferred > 0 && report.server_takes_writes());
+        if sent.is_err() || !goes_on || pass.changed() {
+            break;
+        }
         pass.follow_up = false;
         pass.deferred = 0;
         pass.later = true;
@@ -176,6 +179,8 @@ fn drain_inner(core: &Core, stop: &AtomicBool) -> std::result::Result<DrainRepor
             &mut later,
             &mut caught_up,
         ));
+        // A later pass leaves alone what an earlier one did not deliver.
+        later.undelivered += report.undelivered;
         report.absorb(later);
     }
     // Held back for a pass that did not run, they still wait.

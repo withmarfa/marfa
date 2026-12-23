@@ -1,6 +1,6 @@
 use std::sync::atomic::AtomicBool;
 
-use super::choosing::{Found, candidates, led, tag_of};
+use super::choosing::{Found, candidates, led, sent_in_order, tag_of};
 use super::reading::{Held, LISTING_PAGES, capture, found, read};
 use super::*;
 use crate::Core;
@@ -114,10 +114,7 @@ fn creates_queued_behind_a_write_that_is_not_a_create_go_in_a_page() {
         })
         .unwrap();
     }
-    server.on(
-        "/items/bulk",
-        vec![scripted::refusal(400, "invalid_request")],
-    );
+    server.on("/items/bulk", vec![scripted::refusal(403, "forbidden")]);
 
     let _ = core.drain();
 
@@ -545,7 +542,7 @@ fn held(total: usize, ready: usize, edited: &[usize]) -> (usize, usize) {
         deferrable,
     } = candidates(&core, Lane::Edges, &standing, Some(&led)).unwrap();
     assert_eq!(waiting.len(), ready);
-    let held = hold_back(&mut waiting, &deferrable, &led);
+    let held = hold_back(Lane::Edges, &mut waiting, &deferrable, &led);
     for edit in edited {
         let edge = edges[*edit].id.as_str();
         assert!(!held.contains(edge), "an edge with an edit behind it");
@@ -615,6 +612,141 @@ fn an_edge_is_led_by_a_later_write_that_names_it_or_an_end_and_not_by_a_sibling(
     // A delete leads every edge queued before it, whichever item it names.
     core.delete_item(&ends[2]).unwrap();
     assert_eq!(led_after(&core), vec![true, true, true]);
+}
+
+/// Three files with a tag each, linked from a note, after `then` queues more:
+/// which of their creates go on the walk in queue order.
+fn files_in_order(then: impl FnOnce(&Core, &[String], &QueuedWrite)) -> Vec<bool> {
+    let server = Scripted::start();
+    let (dir, core) = creating(&server, 2);
+    crate::stop_tests::holding_a_catalog(&core);
+    let host = core.queue().unwrap()[0].item_id.clone().unwrap();
+    let mut files = Vec::new();
+    let mut links = Vec::new();
+    for at in 0..3 {
+        let path = dir.path().join(format!("file-{at}.txt"));
+        std::fs::write(&path, format!("bytes {at}")).unwrap();
+        let added = core
+            .add_file(&path, &Default::default(), &["alpha".into()])
+            .unwrap();
+        let file = added.item.item_id.clone().unwrap();
+        links.push(
+            core.create_edge(&crate::model::EdgeDraft {
+                from_id: host.clone(),
+                to_id: file.clone(),
+                edge_type: "references".into(),
+                ..Default::default()
+            })
+            .unwrap(),
+        );
+        files.push(file);
+    }
+    then(&core, &files, &links[1]);
+    let all = store::queued_writes(&core.conn().unwrap()).unwrap();
+    let mut answers = all
+        .iter()
+        .map(|row| (row.id.clone(), row.verdict))
+        .collect();
+    let rows = all.iter().map(|row| (row.id.as_str(), row)).collect();
+    let landing = store::pending_landings(&core.conn().unwrap()).unwrap();
+    let in_order = sent_in_order(&Standing {
+        all: &all,
+        rows: &rows,
+        answers: &mut answers,
+        landing: &landing,
+    });
+    all.iter()
+        .filter(|row| {
+            row.kind == WriteKind::CreateItem
+                && row
+                    .item_id
+                    .as_ref()
+                    .is_some_and(|item| files.contains(item))
+        })
+        .map(|row| in_order.contains(row.id.as_str()))
+        .collect()
+}
+
+fn renamed() -> crate::model::Edit {
+    let mut edit = crate::model::Edit {
+        base_version: Some(0),
+        ..Default::default()
+    };
+    edit.properties.insert("title".into(), "Renamed".into());
+    edit
+}
+
+#[test]
+fn a_create_waits_for_its_upload_unless_holding_it_lets_a_later_write_past_one_that_needs_it() {
+    let another = |core: &Core| core.queue().unwrap()[1].item_id.clone().unwrap();
+    assert_eq!(files_in_order(|_, _, _| {}), [false; 3]);
+    // An edit of the file waits for its create wherever that goes.
+    assert_eq!(
+        files_in_order(|core, files, _| {
+            core.update_item(&files[1], &renamed()).unwrap();
+            core.add_tag(&files[1], "beta").unwrap();
+        }),
+        // Its link names it, and stays ahead of the edit.
+        [false, true, false]
+    );
+    assert_eq!(
+        files_in_order(|core, _, link| {
+            core.delete_edge(link.edge_id.as_deref().unwrap()).unwrap();
+        }),
+        [false, true, false]
+    );
+    assert_eq!(
+        files_in_order(|core, _, _| {
+            core.delete_item(&another(core)).unwrap();
+        }),
+        [true; 3]
+    );
+}
+
+#[test]
+fn a_create_stays_ahead_of_a_later_write_that_names_its_item_and_does_not_wait_for_it() {
+    let edited = |depends: bool| {
+        files_in_order(|core, files, link| {
+            let conn = core.conn().unwrap();
+            conn.execute("DELETE FROM queue WHERE id = ?1", [&link.id])
+                .unwrap();
+            drop(conn);
+            core.update_item(&files[1], &renamed()).unwrap();
+            if !depends {
+                core.conn()
+                    .unwrap()
+                    .execute(
+                        "UPDATE queue SET depends_on = '[]' WHERE kind = 'update_item'",
+                        [],
+                    )
+                    .unwrap();
+            }
+        })
+    };
+    // The witness: the same edit, waiting for the create.
+    assert_eq!(edited(true), [false; 3]);
+    assert_eq!(edited(false), [false, true, false]);
+}
+
+/// A move of a link, or another write behind which a delete is queued, is
+/// itself held where the create it waits for is.
+#[test]
+fn a_create_stays_ahead_of_a_delete_behind_a_write_that_waits_for_it() {
+    let behind = |deleted: bool| {
+        files_in_order(|core, files, _| {
+            core.conn()
+                .unwrap()
+                .execute("DELETE FROM queue WHERE kind = 'create_edge'", [])
+                .unwrap();
+            core.update_item(&files[1], &renamed()).unwrap();
+            if deleted {
+                let other = core.queue().unwrap()[1].item_id.clone().unwrap();
+                core.delete_item(&other).unwrap();
+            }
+        })
+    };
+    assert_eq!(behind(false), [false; 3]);
+    assert_eq!(behind(true), [false, true, false]);
 }
 
 /// A read of the three edges from one host, whose first page of edges

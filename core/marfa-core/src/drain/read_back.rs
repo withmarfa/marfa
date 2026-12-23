@@ -251,6 +251,9 @@ pub(super) struct ReachChange {
     pub(super) follow_up: bool,
     pub(super) deferred: usize,
     pub(super) later: bool,
+    /// The writes a pass came to and left with no verdict, which a later one
+    /// neither sends again nor lets a write behind them past.
+    pub(super) unanswered: HashSet<String>,
     pub(super) confirmation: Option<Arc<Confirmation>>,
 }
 
