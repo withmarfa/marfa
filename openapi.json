@@ -1802,16 +1802,17 @@
                   "failing",
                   "off"
                 ],
-                "description": "`ok`: on schedule, with the last backup whole. `incomplete`: files it names have no recorded copy. `failing`: a run failed or lost files, a store refuses copies, or a part is damaged, so overall `status` is at least `degraded`. `off`: none scheduled."
+                "description": "`ok`: on schedule, with the last backup whole. `incomplete`: files it names have no recorded copy. `failing`: a run failed or lost files, a store refuses copies, or a part is damaged, so overall `status` is at least `degraded`. `off`: none scheduled, or the destination is opening."
               },
               "reason": {
                 "type": "string",
                 "enum": [
                   "no_backup_destination",
                   "turned_off",
+                  "destination_opening",
                   "destination_unusable"
                 ],
-                "description": "Why backups are `off` or `failing`: `no_backup_destination` when no destination is set, `destination_unusable` when the one set can't be used, or `turned_off` when `backup_interval_seconds` is 0. `destination_unusable` wins if both apply."
+                "description": "Why backups are `off` or `failing`: `no_backup_destination` when none is set, `destination_opening` while Marfa opens the one just set, `destination_unusable` when it can't be used, or `turned_off` when `backup_interval_seconds` is 0, which the others win over."
               },
               "destination": {
                 "type": "string",
@@ -1892,7 +1893,7 @@
                   "refused",
                   null
                 ],
-                "description": "What macOS says about Marfa's access to the backup folder: `asking` while it waits for an answer, `refused`, or `null`. `store_error` says what to do. Present only for a caller that holds `instance.read`, and only when the destination is a folder."
+                "description": "Whether macOS keeps the backup folder from Marfa: `asking` when it may be asking, because the folder hasn't opened yet, `refused`, or `null`. `store_error` says what to do. Present only for a caller that holds `instance.read`, and only when the destination is a folder."
               },
               "damaged_parts": {
                 "type": [

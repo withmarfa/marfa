@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -10,21 +10,25 @@ import { macOSAnswers } from "../../utils/macos-answers.js";
 import { ON_MACOS } from "../../utils/platform.js";
 import { supervised, type Supervised } from "../../utils/supervised-install.js";
 import { tempFolder } from "../../utils/temp-folder.js";
+import { pollUntil } from "../../utils/wait.js";
 import { Cli, requireBinary } from "./harness.js";
 
 // The server reads what macOS answers from a file, and the CLI's wait of two minutes is shortened (`TARGET-INTERFACE.md`).
 
 const ASKING =
-  /macOS is asking whether Marfa can use the backup folder .*Allow/;
+  /The backup folder .* has not opened\. macOS may be asking whether Marfa can use it: .*Allow/;
 const REFUSED =
   /macOS does not let Marfa use the backup folder .*System Settings/;
 const WAITING = "Waiting up to two minutes";
 
 async function withAnswers<T>(
   label: string,
-  body: (cli: Cli, root: string, answer: (line: string) => void) => Promise<T>,
+  body: (
+    cli: Cli,
+    folder: () => string,
+    answer: (state: string, root?: string) => void,
+  ) => Promise<T>,
 ): Promise<T> {
-  const root = tempFolder("marfa-cli-macos-");
   const answers = join(tempFolder("marfa-cli-macos-answers-"), "answers");
   macOSAnswers(answers);
   const server = await bootFreshServer(label, {
@@ -39,8 +43,10 @@ async function withAnswers<T>(
       undefined,
       server.controlSocket,
     );
-    return await body(cli, root, (line) =>
-      macOSAnswers(answers, line === "" ? "" : `${line} ${root}`),
+    // macOS may be asking only about a folder the server has not listed, so each state takes one.
+    const folder = () => tempFolder("marfa-cli-macos-");
+    return await body(cli, folder, (state, root) =>
+      macOSAnswers(answers, root === undefined ? "" : `${state} ${root}`),
     );
   } finally {
     await server.stop();
@@ -55,9 +61,9 @@ describe("setting a backup folder macOS keeps from the server", () => {
   it(
     "says so at once, saves the setting and ends with 0 where there is no terminal",
     async () => {
-      await withAnswers("cli-macos-set", async (cli, root, answer) => {
+      await withAnswers("cli-macos-set", async (cli, folder, answer) => {
         // The witness: with nothing asked or refused, the same command says nothing.
-        const quiet = await cli.run(["config", "set", "backup_path", root]);
+        const quiet = await cli.run(["config", "set", "backup_path", folder()]);
         expect(quiet.code, quiet.stderr).toBe(0);
         expect(quiet.stderr).not.toContain("macOS");
 
@@ -65,9 +71,8 @@ describe("setting a backup folder macOS keeps from the server", () => {
           ["asking", ASKING],
           ["refused", REFUSED],
         ] as const) {
-          const none = await cli.run(["config", "unset", "backup_path"]);
-          expect(none.code, none.stderr).toBe(0);
-          answer(state);
+          const root = folder();
+          answer(state, root);
           const set = await cli.run(["config", "set", "backup_path", root]);
           expect(set.code, set.stderr).toBe(0);
           expect(set.stdout).toContain("set backup_path");
@@ -75,7 +80,6 @@ describe("setting a backup folder macOS keeps from the server", () => {
           expect(set.stderr).toContain(root);
           expect(set.stderr).not.toContain(WAITING);
           expect(await backupPath(cli)).toBe(root);
-          answer("");
         }
       });
     },
@@ -83,46 +87,45 @@ describe("setting a backup folder macOS keeps from the server", () => {
   );
 
   it(
-    "waits at a terminal and says how macOS's question ended, or that it stands when the wait or a person ends it",
+    "waits at a terminal and says how the wait ended, or that macOS may still be asking when the time or a person ends it",
     async () => {
-      await withAnswers("cli-macos-wait", async (cli, root, answer) => {
+      await withAnswers("cli-macos-wait", async (cli, folder, answer) => {
         const set = async (
-          onText: { when: string; run: () => void },
+          onText: { when: string; run: (root: string) => void },
           reply: { when: string; send: string } = { when: "[y/N]", send: "" },
           waitMs = "60000",
         ) => {
-          await cli.run(["config", "unset", "backup_path"]);
-          answer("asking");
+          const root = folder();
+          answer("asking", root);
           const ran = await cli
             .withEnv({ MARFA_TEST_MACOS_ANSWER_MS: waitMs })
             .runAtTerminal(["config", "set", "backup_path", root], reply.send, {
               prompt: reply.when,
               onText: (text) => {
-                if (text.includes(onText.when)) onText.run();
+                if (text.includes(onText.when)) onText.run(root);
               },
             });
           expect(ran.code, ran.stdout).toBe(0);
           expect(ran.stdout).toMatch(ASKING);
           expect(ran.stdout).toContain(WAITING);
           expect(await backupPath(cli)).toBe(root);
-          answer("");
           return ran.stdout;
         };
         const nothing = { when: WAITING, run: () => {} };
 
-        expect(await set({ when: WAITING, run: () => answer("") })).toContain(
-          "macOS allowed it: Marfa now uses the backup folder.",
-        );
         expect(
-          await set({ when: WAITING, run: () => answer("refused") }),
+          await set({ when: WAITING, run: (root) => answer("allowed", root) }),
+        ).toContain("Marfa now uses the backup folder.");
+        expect(
+          await set({ when: WAITING, run: (root) => answer("refused", root) }),
         ).toMatch(REFUSED);
         expect(await set(nothing, undefined, "1000")).toContain(
-          "macOS is still asking about the backup folder.",
+          "macOS may still be asking about the backup folder.",
         );
         const began = Date.now();
         expect(
           await set(nothing, { when: "press Control-C", send: "\u0003" }),
-        ).toContain("macOS is still asking about the backup folder.");
+        ).toContain("macOS may still be asking about the backup folder.");
         expect(Date.now() - began, "Control-C ended the wait").toBeLessThan(
           30_000,
         );
@@ -156,9 +159,9 @@ function server(
 
 describe("a native install whose backup folder macOS keeps from the server", () => {
   it(
-    "is said by server install, start and upgrade, which end with 0",
+    "is said by server install, start, restart and upgrade, which end with 0",
     ON_MACOS,
-    async () => {
+    async ({ signal }) => {
       const held = tempFolder("marfa-install-macos-");
       const answers = join(held, "answers");
       const root = join(held, "backups");
@@ -183,22 +186,45 @@ describe("a native install whose backup folder macOS keeps from the server", () 
           "--yes",
         ],
         ["start"],
+        ["restart"],
         ["upgrade"],
       ];
+      let running = install.service;
+      const started = join(install.home, "started");
+      // The stand-in for launchctl only notes a stop and a start, so launchd's part is played here.
+      const ended = async (command: string[]) => {
+        const run = server(install, command);
+        if (command[0] === "restart") {
+          await pollUntil(
+            "the stop",
+            async () => (existsSync(started) ? undefined : true),
+            signal,
+          );
+          running.signal("SIGTERM");
+          await running.exited;
+          await pollUntil(
+            "the start",
+            async () => (existsSync(started) ? true : undefined),
+            signal,
+          );
+          running = install.run();
+        }
+        return run;
+      };
       // The witness: with nothing asked, none of them speaks of macOS.
       for (const command of commands) {
-        const quiet = await server(install, command);
+        const quiet = await ended(command);
         expect(quiet.code, quiet.stderr).toBe(0);
         expect(quiet.stderr).not.toContain("macOS");
       }
 
-      install.service.signal("SIGTERM");
-      await install.service.exited;
+      running.signal("SIGTERM");
+      await running.exited;
       macOSAnswers(answers, `asking ${root}`);
-      install.run();
+      running = install.run();
       await install.healthy();
       for (const command of commands) {
-        const said = await server(install, command);
+        const said = await ended(command);
         expect(said.code, said.stderr).toBe(0);
         expect(said.stderr, command[0]).toMatch(ASKING);
         expect(said.stderr).not.toContain(WAITING);
@@ -262,14 +288,16 @@ describe("this machine's folders in attention", () => {
           {
             dir: "/Volumes/Disk/Asked",
             reason: "macos_asking",
-            title: "macOS is asking about access to a folder",
-            description: expect.stringContaining("/Volumes/Disk/Asked"),
+            title: "macOS may be asking about access to a folder",
+            description: expect.stringMatching(/Disk\/Asked.* on this Mac/),
           },
           {
             dir: "/Volumes/Disk/Refused",
             reason: "macos_refused",
             title: "macOS does not let Marfa use a folder",
-            description: expect.stringContaining("System Settings"),
+            description: expect.stringMatching(
+              /^macOS .*On this Mac, open Sys/,
+            ),
           },
         ]);
         const { stdout } = await cli.run(["attention"]);

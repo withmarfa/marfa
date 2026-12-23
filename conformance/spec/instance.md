@@ -90,7 +90,7 @@ While the object store or the backup folder does not take the copies that wait f
 
 ### `instance/attention-backup-store-title`
 
-While the object store or the backup folder does not take the copies that wait for it, when `GET /attention` completes its checks, the server MUST title the entry with the reference `store` `The backup folder is not there` while the disk of the backup folder is not there, `The backup folder is not answering` while a look at it does not answer and macOS is not asking about it, and, except where `instance/attention-backup-folder-held` or `instance/attention-backup-folder-access` names the title, otherwise `Files are waiting for their copy in the object store` or `Files are waiting for their copy in the backup folder`.
+While the object store or the backup folder does not take the copies that wait for it, when `GET /attention` completes its checks, the server MUST title the entry with the reference `store` `The backup folder is not there` while the disk of the backup folder is not there, `The backup folder is not answering` while a look at it does not answer, and, except where `instance/attention-backup-folder-held` or `instance/attention-backup-folder-access` names the title, otherwise `Files are waiting for their copy in the object store` or `Files are waiting for their copy in the backup folder`.
 
 **Reason:** a run that copied nothing because one file was refused is not a store that is gone, and the title says what is known.
 
@@ -98,9 +98,9 @@ While the object store or the backup folder does not take the copies that wait f
 
 ### `instance/attention-backup-folder-access`
 
-While macOS keeps the backup folder from the server, when `GET /attention` completes its checks, the server MUST title the entry with the reference `store` `macOS is asking about access to the backup folder` while it is asking and `macOS does not let Marfa use the backup folder` once it refuses.
+While `backups.folder_access` of `GET /health` is `asking` or `refused`, when `GET /attention` completes its checks, the server MUST title the entry with the reference `store` `macOS may be asking about access to the backup folder` for `asking` and `macOS does not let Marfa use the backup folder` for `refused`.
 
-**Tests:** `compliance/backup-folder.test.ts › says that macOS is asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed`.
+**Tests:** `compliance/backup-folder.test.ts › says that macOS may be asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed`.
 
 ### `instance/attention-backup-folder-held`
 
@@ -1120,23 +1120,23 @@ When the folder `backup_path` names answers after the server started without it,
 
 When macOS allows the server's access to the folder `backup_path` names after it refused that access, the server MUST take the folder into use with no write to `/config` and no restart.
 
-**Tests:** `compliance/backup-folder.test.ts › says that macOS is asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed`.
+**Tests:** `compliance/backup-folder.test.ts › says that macOS may be asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed`.
 
 ### `instance/backup-folder-taken-backs-up`
 
-When the server takes the backup folder into use after it started or went on without it and the last run of the `backup` job failed, the server MUST run the `backup` job again without waiting for `backup_interval_seconds`.
+When the server takes into use a backup folder or an object store it did not have in use before, because the folder or the store could not be used or the settings now name another, and the last run of the `backup` job failed, the server MUST run the `backup` job again without waiting for `backup_interval_seconds`.
 
-**Reason:** a failed run is listed in attention until the job runs well, so the owner would otherwise read that macOS is asking for up to an interval after it was allowed.
+**Reason:** a failed run is listed in attention until the job runs well, so the owner would otherwise read about a folder that was since allowed, or is no longer set, for up to an interval.
 
-**Tests:** `compliance/backup-folder.test.ts › runs the scheduled backup that failed again once macOS allows the folder, without waiting for its interval`.
+**Tests:** `compliance/backup-folder.test.ts › runs the scheduled backup that failed again once macOS allows the folder, without waiting for its interval`, `› says nothing of the backup folder set before while it opens the one set now, and then runs the backup that failed again`.
 
 ### `instance/backup-folder-access-refusal`
 
-If a backup run ends without a backup because macOS is asking about the server's access to the backup folder or refuses that access, then the server MUST answer it with `503 blob_store_unavailable` and a message that names macOS, the folder and what the owner does on the Mac the server runs on to allow the access.
+If a backup run ends without a backup while the server's first open of the backup folder waits where macOS asks before a program may use a folder, or because macOS refuses the server's access to it, then the server MUST answer it with `503 blob_store_unavailable` and a message that names macOS, the folder and what the owner does on the Mac the server runs on to allow the access.
 
 **Reason:** "Operation not permitted" and "did not answer in time" send the owner to the disk, which works.
 
-**Tests:** `compliance/backup-folder.test.ts › says that macOS is asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed`, `› says that macOS is asking about a backup folder in use, or refused it, when a look at it does not answer or a write to it fails`.
+**Tests:** `compliance/backup-folder.test.ts › says that macOS may be asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed`, `› says that macOS refused a backup folder in use, and that one which stops answering is slow`.
 
 ### `instance/backup-one-destination-refused`
 
@@ -1576,7 +1576,7 @@ Where neither `object_store_bucket` nor `backup_path` is set, the server MUST an
 
 Where a destination is set and `backup_interval_seconds` is 0, while a backup folder or an object store is in use as the destination and `instance/object-store-refused-unusable` does not hold, the server MUST answer `GET /health` with `backups.reason` `turned_off`.
 
-**Reason:** the reason stays while a failure or a damaged part makes `backups.status` `failing`, so an owner reads both. While no destination is in use, or the address rules refuse the one in use, the reason is `destination_unusable` wherever the server can say why (`instance/backup-health-unusable`, `instance/backup-folder-missing-unusable`, `instance/object-store-private-unusable`, `instance/object-store-refused-unusable`), since that is what the owner must fix first.
+**Reason:** the reason stays while a failure or a damaged part makes `backups.status` `failing`, so an owner reads both. While no destination is in use, or the address rules refuse the one in use, the reason is `destination_unusable` wherever the server can say why, or `destination_opening` (`instance/backup-health-opening`, `instance/backup-health-unusable`, `instance/backup-folder-missing-unusable`, `instance/object-store-private-unusable`, `instance/object-store-refused-unusable`), since that is what the owner must fix first.
 
 **Tests:** `compliance/backups.test.ts › takes no scheduled backup while backup_interval_seconds is 0, and leaves backup out of the housekeeping listing`, `compliance/backup-folder.test.ts › says a backup run by hand that failed as failing in health while scheduled backups are turned off, and off once one is put`, `› says a backup folder that takes no copies as failing in health while scheduled backups are turned off, and off once it takes them`, `compliance/store-address-refused.test.ts › keeps an object store it attached before attached while the address rules refuse it, says why in health, attention and the store list, purges nothing, and uses the store again once its host is public`.
 
@@ -1636,21 +1636,21 @@ While a look at the backup folder's disk does not answer, the server MUST answer
 
 **Reason:** a mount that hangs holds the look for as long as it likes, and the report that names it must not hang with it.
 
-**Tests:** `compliance/backup-folder.test.ts › answers health within three seconds and says the folder is not answering while a look at its mount hangs`.
+**Tests:** `compliance/backup-folder.test.ts › answers health within three seconds and says the folder is not answering while a look at its mount hangs`, `› says that a folder macOS allowed does not answer in time, not that macOS may be asking, while it is slow to open`, `› says that macOS refused a backup folder in use, and that one which stops answering is slow`.
 
 ### `instance/backup-health-folder-access`
 
-Where `backup_path` is set, when a request authorized by `instance.read` or local authority sends `GET /health`, the server MUST answer `backups.folder_access` as `asking` while an open of the backup folder waits because macOS is asking about the server's access to it, `refused` while macOS refuses that access, and `null` otherwise.
+Where `backup_path` is set, when a request authorized by `instance.read` or local authority sends `GET /health`, the server MUST answer `backups.folder_access` as `asking` while the first open of the backup folder since the server started has not returned and the folder is where macOS asks before a program may use it, `refused` while macOS refuses the server's access to it, and `null` otherwise.
 
-**Reason:** a program that has just set the folder waits for the answer, and it reads a code where a person reads `backups.store_error`.
+**Reason:** no program can read that macOS is asking, only that an open waits. Once one has returned, macOS has answered, so an open that waits after it waits for the disk.
 
-**Tests:** `compliance/backup-folder.test.ts › says that macOS is asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed`, `› says that macOS is asking about a backup folder in use, or refused it, when a look at it does not answer or a write to it fails`, `› answers a write of backup_path with a folder macOS is asking about, and says so in health`.
+**Tests:** `compliance/backup-folder.test.ts › says that macOS may be asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed`, `› says that macOS refused a backup folder in use, and that one which stops answering is slow`, `› says that a folder macOS allowed does not answer in time, not that macOS may be asking, while it is slow to open`, `› answers a write of backup_path with a folder macOS is asking about, and says so in health`.
 
 ### `instance/backup-health-folder-access-said`
 
-While macOS is asking about the server's access to the backup folder or refuses that access, when a request authorized by `instance.read` or local authority sends `GET /health`, the server MUST answer a `backups.store_error` that names macOS, the folder and what the owner does on the Mac the server runs on to allow the access.
+While `backups.folder_access` is `asking` or `refused`, when a request authorized by `instance.read` or local authority sends `GET /health`, the server MUST answer a `backups.store_error` that names macOS, the folder and what the owner does on the Mac the server runs on to allow the access.
 
-**Tests:** `compliance/backup-folder.test.ts › says that macOS is asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed`.
+**Tests:** `compliance/backup-folder.test.ts › says that macOS may be asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed`.
 
 ### `instance/backup-health-store-clears`
 
@@ -4243,6 +4243,20 @@ If the destination settings change while a backup runs, then the server MUST fin
 
 **Tests:** `compliance/destination-settings.test.ts › takes a backup folder set through /config without a restart, and finishes a backup that was running in the folder it began in`.
 
+### `instance/backup-health-opening`
+
+While the settings name a backup folder or an object store that the server has neither taken into use nor found it cannot use, the server MUST answer `GET /health` with `backups.status` `off`, `backups.reason` `destination_opening` and no `backups.store_error`.
+
+**Reason:** the store in use until then is not the one the owner has just set, so its fault would be read as the new one's.
+
+**Tests:** `compliance/backup-folder.test.ts › says nothing of the backup folder set before while it opens the one set now, and then runs the backup that failed again`.
+
+### `instance/attention-backup-opening`
+
+While `backups.reason` of `GET /health` is `destination_opening`, when `GET /attention` completes its checks, the server MUST NOT include an entry of kind `backup` for a fault of the backup folder or the object store the settings named before.
+
+**Tests:** `compliance/backup-folder.test.ts › says nothing of the backup folder set before while it opens the one set now, and then runs the backup that failed again`.
+
 ### `instance/backup-health-unusable`
 
 While the backup folder or the object store the settings name cannot be used, the server MUST answer `GET /health` with `backups.status` `failing`, `backups.reason` `destination_unusable` and `backups.store_error` saying why.
@@ -4503,7 +4517,7 @@ The environment variables below are read once, when the server starts. Each is n
 | `MARFA_TEST_TUNING`                 | None                                                 | Comma-separated `name=value` pairs                                 | Changes a timing or a batch size the server fixes: `interval.<job>` or `interval.*` in milliseconds (neither reaches `backup`, whose interval is the stored `backup_interval_seconds`, and `interval.backup` is refused), `housekeeping_poll_ms`, `write_wait_ms`, `upload_idle_ms`, `blob_read_idle_ms`, `inbound_idle_ms`, `connector_hold_ms` or `fingerprint_fill_pause_ms` (the pause between pages of the fingerprint fill, `0` by default) in milliseconds, or `enrichment_batch`, `blob_replicate_batch`, `blob_replicate_batch_bytes`, `blob_integrity_batch`, `blob_integrity_batch_bytes` or `fingerprint_fill_batch` (the versions a page of the fingerprint fill walks, `500` by default). Needs `MARFA_TEST_HOOKS`. |
 | `MARFA_TEST_NO_LOCKS`               | None                                                 | An absolute path                                                   | A folder under which every lock the server tries, except an update's lock beside the programs, fails as on a file system that takes no locks. Needs `MARFA_TEST_HOOKS`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `MARFA_TEST_NETWORK_SHARE`          | None                                                 | An absolute path                                                   | A folder the server finds, with everything under it, to be on a network file system. Needs `MARFA_TEST_HOOKS`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `MARFA_TEST_MACOS_ACCESS`           | None                                                 | An absolute path                                                   | A file whose lines, each `asking <folder>` or `refused <folder>`, say what macOS answers about access to that folder and everything in it. The server reads it again each time it opens a folder. Needs `MARFA_TEST_HOOKS`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `MARFA_TEST_MACOS_ACCESS`           | None                                                 | An absolute path                                                   | A file whose lines, each `asking <folder>`, `refused <folder>` or `allowed <folder>`, say what macOS answers about access to that folder and everything in it. The server reads it again each time it opens a folder. Needs `MARFA_TEST_HOOKS`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `MARFA_MAX_CONNECTIONS`             | `1024`                                               | Whole number, 1 to 1000000                                         | The most connections the public listener, with the tunnel listener while a link to Marfa Cloud is linking or linked, holds open at once. The server lowers it at start where the open-file limit leaves too little room ("Open connections").                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `MARFA_MAX_CONNECTIONS_PER_ADDRESS` | `256`                                                | Whole number, 1 to 1000000                                         | The most connections the public listener holds open for one caller address, where the listener does not believe a forwarded address. An IPv6 address counts with the rest of its /64. A value above `MARFA_MAX_CONNECTIONS` has no effect.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `MARFA_BLOB_PATH`                   | `./data/blobs`                                       | Any text                                                           | The folder of the disk store, where every upload lands.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |

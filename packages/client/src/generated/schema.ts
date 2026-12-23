@@ -4247,15 +4247,15 @@ export interface components {
             /** @description Whether Marfa backs itself up to its backup folder or object store, how the last backup went, and whether the place it backs up to is taking copies. */
             backups: {
                 /**
-                 * @description `ok`: on schedule, with the last backup whole. `incomplete`: files it names have no recorded copy. `failing`: a run failed or lost files, a store refuses copies, or a part is damaged, so overall `status` is at least `degraded`. `off`: none scheduled.
+                 * @description `ok`: on schedule, with the last backup whole. `incomplete`: files it names have no recorded copy. `failing`: a run failed or lost files, a store refuses copies, or a part is damaged, so overall `status` is at least `degraded`. `off`: none scheduled, or the destination is opening.
                  * @enum {string}
                  */
                 status: "ok" | "incomplete" | "failing" | "off";
                 /**
-                 * @description Why backups are `off` or `failing`: `no_backup_destination` when no destination is set, `destination_unusable` when the one set can't be used, or `turned_off` when `backup_interval_seconds` is 0. `destination_unusable` wins if both apply.
+                 * @description Why backups are `off` or `failing`: `no_backup_destination` when none is set, `destination_opening` while Marfa opens the one just set, `destination_unusable` when it can't be used, or `turned_off` when `backup_interval_seconds` is 0, which the others win over.
                  * @enum {string}
                  */
-                reason?: "no_backup_destination" | "turned_off" | "destination_unusable";
+                reason?: "no_backup_destination" | "turned_off" | "destination_opening" | "destination_unusable";
                 /**
                  * @description Where Marfa puts backups: `folder` for the backup folder `backup_path` names, `bucket` for the object store `object_store_bucket` names. Present only for a caller that holds `instance.read`, and only when the settings name one.
                  * @enum {string}
@@ -4298,7 +4298,7 @@ export interface components {
                 /** @description Why the object store or backup folder isn't taking copies, or `null` while it does. It covers a backup folder whose disk isn't there and a destination that can't be used. Present only for a caller that holds `instance.read`. */
                 store_error?: string | null;
                 /**
-                 * @description What macOS says about Marfa's access to the backup folder: `asking` while it waits for an answer, `refused`, or `null`. `store_error` says what to do. Present only for a caller that holds `instance.read`, and only when the destination is a folder.
+                 * @description Whether macOS keeps the backup folder from Marfa: `asking` when it may be asking, because the folder hasn't opened yet, `refused`, or `null`. `store_error` says what to do. Present only for a caller that holds `instance.read`, and only when the destination is a folder.
                  * @enum {string|null}
                  */
                 folder_access?: "asking" | "refused" | null;

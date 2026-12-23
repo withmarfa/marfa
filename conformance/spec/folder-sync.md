@@ -486,7 +486,7 @@ When `folders status` runs and no current entry in the record of folder watches 
 
 ### `folder-sync/directory-macos-withheld`
 
-If macOS refuses a folder command access to its directory, or is still asking about it after 30 seconds, then a device MUST refuse the command with the code `io` and a message that names macOS and the directory and says how to allow the access.
+If macOS refuses a folder command access to its directory, or the command's first open of a directory where macOS asks before a program may use it has not returned after 30 seconds, then a device MUST refuse the command with the code `io` and a message that names macOS and the directory and says how to allow the access.
 
 **Reason:** "Operation not permitted" says neither who refused nor what to do, and a command that waits on a question with no word looks hung.
 

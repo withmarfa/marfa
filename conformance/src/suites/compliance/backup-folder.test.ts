@@ -953,7 +953,7 @@ describe("a backup folder that lacks a file or its disk", () => {
     return answers;
   }
 
-  it("says that macOS is asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed", async ({
+  it("says that macOS may be asking about the backup folder, then that it refused it, and takes the folder by itself once it is allowed", async ({
     signal,
   }) => {
     const root = tempFolder("marfa-backup-folder-macos-");
@@ -986,8 +986,8 @@ describe("a backup folder that lacks a file or its disk", () => {
       const states = [
         [
           "asking",
-          "macOS is asking about access to the backup folder",
-          /^macOS is asking whether Marfa can use .* choose Allow /,
+          "macOS may be asking about access to the backup folder",
+          /^The backup folder .* has not opened\. macOS may be asking whether Marfa can use it: .* choose Allow /,
         ],
         [
           "refused",
@@ -1029,7 +1029,7 @@ describe("a backup folder that lacks a file or its disk", () => {
     }
   });
 
-  it("says that macOS is asking about a backup folder in use, or refused it, when a look at it does not answer or a write to it fails", async ({
+  it("says that macOS refused a backup folder in use, and that one which stops answering is slow", async ({
     signal,
   }) => {
     const root = tempFolder("marfa-backup-folder-macos-used-");
@@ -1042,12 +1042,12 @@ describe("a backup folder that lacks a file or its disk", () => {
     });
     try {
       await afterFirstScheduledBackup(server, signal);
-      const accessOnceHeld = async () => {
+      const saidOnceHeld = async () => {
         await server.setFault("hold:disk-probe");
         try {
           const { backups } = await healthDetail(server);
           expect(backups.status).toBe("failing");
-          return backups.folder_access;
+          return [backups.folder_access, backups.store_error];
         } finally {
           await server.clearFault();
         }
@@ -1067,15 +1067,144 @@ describe("a backup folder that lacks a file or its disk", () => {
         }
       };
       // The witness: the same look and the same write, with nothing asked or refused.
-      expect(await accessOnceHeld()).toBeNull();
+      const slow = [null, expect.stringContaining("did not answer in time")];
+      expect(await saidOnceHeld()).toEqual(slow);
       expect(await messageOfAFailedRun()).toMatch(/No space left on device/);
 
+      // Every open waits as one macOS asks about does, but the server has listed this folder.
       macOSAnswers(answers, `asking ${root}`);
-      expect(await accessOnceHeld()).toBe("asking");
+      expect(await saidOnceHeld()).toEqual(slow);
       macOSAnswers(answers, `refused ${root}`);
       expect(await messageOfAFailedRun()).toMatch(
         /^macOS does not let Marfa use the backup folder /,
       );
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("says that a folder macOS allowed does not answer in time, not that macOS may be asking, while it is slow to open", async ({
+    signal,
+  }) => {
+    const root = tempFolder("marfa-backup-folder-macos-slow-");
+    const answers = answersFile();
+    const server = await bootFreshServer("backup-folder-macos-slow", {
+      ...FOLDER_ONLY,
+      MARFA_BACKUP_PATH: root,
+      MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
+      MARFA_TEST_MACOS_ACCESS: answers,
+    });
+    try {
+      const id = await instanceIdOf(server);
+      const marker = join(root, "files", id, ".marfa-store");
+      const store = readFileSync(marker, "utf8");
+      const access = async () => (await healthDetail(server)).backups;
+      await server.restart({
+        whileStopped: () => macOSAnswers(answers, `asking ${root}`),
+      });
+      // The witness: the same place, in the same silence, before macOS has let the server list it.
+      expect(await access()).toMatchObject({ folder_access: "asking" });
+
+      await server.restart({
+        whileStopped: () => {
+          macOSAnswers(answers, `allowed ${root}`);
+          rmSync(marker);
+          // Opening a FIFO to read waits until something opens it to write.
+          execFileSync("mkfifo", [marker]);
+        },
+      });
+      expect(await access()).toMatchObject({
+        status: "failing",
+        folder_access: null,
+        store_error: expect.stringContaining("did not answer in time"),
+      });
+      const told = await backupConcerns(server);
+      expect(told[0]).toMatchObject({
+        reference: "store",
+        title: "The backup destination cannot be used",
+      });
+
+      const opened = openSync(
+        marker,
+        constants.O_WRONLY | constants.O_NONBLOCK,
+      );
+      rmSync(marker);
+      writeFileSync(marker, store);
+      writeFileSync(opened, store);
+      closeSync(opened);
+      await pollUntil(
+        "the folder to be taken",
+        async () => ((await access()).store_error === null ? true : undefined),
+        signal,
+      );
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("says nothing of the backup folder set before while it opens the one set now, and then runs the backup that failed again", async ({
+    signal,
+  }) => {
+    const parent = tempFolder("marfa-backup-folder-changed-");
+    const before = join(parent, "before");
+    const now = join(parent, "now");
+    mkdirSync(before);
+    mkdirSync(now);
+    const answers = answersFile();
+    macOSAnswers(answers, `refused ${before}`);
+    const server = await bootFreshServer("backup-folder-changed", {
+      MARFA_OBJECT_STORE_BUCKET: "",
+      MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
+      MARFA_TEST_MACOS_ACCESS: answers,
+    });
+    const name = async (folder: string) => {
+      const set = await clientsFor(server).local.patchConfig({
+        backup_path: folder,
+      });
+      expect(set.status, JSON.stringify(set.error)).toBe(200);
+    };
+    try {
+      await name(before);
+      const failed = await pollUntil(
+        "the scheduled backup to fail in the folder macOS refuses",
+        async () => {
+          const detail = await healthDetail(server);
+          return detail.housekeeping.failed?.some(
+            (job) => job.name === "backup",
+          )
+            ? detail.backups
+            : undefined;
+        },
+        signal,
+      );
+      // The witness: the folder named then has a fault that health and attention tell.
+      expect(failed).toMatchObject({ folder_access: "refused" });
+      expect(failed.store_error).toContain(before);
+      expect(await backupConcerns(server)).not.toEqual([]);
+
+      await server.setFault("hold:stores-record");
+      await name(now);
+      await server.waitForHold("hold:stores-record", signal);
+      const opening = await healthDetail(server);
+      expect(opening.backups).toMatchObject({
+        status: "off",
+        reason: "destination_opening",
+        folder_access: null,
+      });
+      expect(opening.backups).not.toHaveProperty("store_error");
+      expect(await backupConcerns(server)).toEqual([]);
+
+      await server.clearFault("hold:stores-record");
+      const taken = await pollUntil(
+        "a backup in the folder named now",
+        async () => {
+          const { backups } = await healthDetail(server);
+          return backups.last_backup_at ? backups : undefined;
+        },
+        signal,
+      );
+      expect(taken).toMatchObject({ folder_access: null, store_error: null });
+      expect(existsSync(join(now, "backup-parts"))).toBe(true);
     } finally {
       await server.stop();
     }
@@ -1113,7 +1242,7 @@ describe("a backup folder that lacks a file or its disk", () => {
           },
           signal,
         );
-      await says("asking", /^macOS is asking whether Marfa can use /);
+      await says("asking", /macOS may be asking whether Marfa can use it: /);
       macOSAnswers(answers);
       await says(null, null);
     } finally {

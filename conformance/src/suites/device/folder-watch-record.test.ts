@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -397,7 +398,7 @@ describe("the record of folder watches", () => {
       return status.value.watch_access;
     };
     for (const [state, reason, words] of [
-      ["asking", "macos_asking", /macOS is asking whether Marfa .*Allow/],
+      ["asking", "macos_asking", /macOS may be asking whether Marfa .*Allow/],
       ["refused", "macos_refused", /macOS does not let Marfa .*Settings/],
     ] as const) {
       macOSAnswers(answers, `${state} ${a.dir}`);
@@ -436,6 +437,69 @@ describe("the record of folder watches", () => {
       expect(sentTitles(a)).toEqual(["Beside", "Kept"]);
     }, WAIT);
     expect(await access()).toBeNull();
+  });
+
+  it("says whether macOS lists the watch as marfa, which decides the name to look for in System Settings", async () => {
+    const { a } = await twoFolders("record-macos-name");
+    const answers = join(dirname(recordPath(a)), "answers");
+    macOSAnswers(answers, `refused ${a.dir}`);
+    for (const [job, listed, name] of [
+      ["so.marfa.folder-watch", true, "turn on marfa."],
+      ["0", false, "turn on the app that asked for access."],
+    ] as const) {
+      const watch = hold(
+        a.folder.watchEvery({
+          MARFA_TEST_FAULT: `macos-access=${answers}`,
+          XPC_SERVICE_NAME: job,
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(entryOf(a, watch.pid(), a.dir)?.reason).toBe("macos_refused");
+      }, WAIT);
+      expect(processOf(a, watch.pid())).toMatchObject({
+        macos_lists_marfa: listed,
+      });
+      const status = await a.folder.status();
+      expect(status).toMatchObject({
+        value: {
+          watch_access: { description: expect.stringContaining(name) },
+        },
+      });
+      watch.interrupt();
+      await watch.exited();
+    }
+  });
+
+  it("records the folder of a watch of one directory as refused by macOS, not as missing, until macOS allows it", async () => {
+    const { a } = await twoFolders("record-macos-one");
+    const answers = join(dirname(recordPath(a)), "answers");
+    macOSAnswers(answers, `allowed ${a.dir}`);
+    const watch = await withFault(`macos-access=${answers}`, async () =>
+      hold(a.folder.watch()),
+    );
+    const recorded = (watching: boolean, reason: string | null) =>
+      vi.waitFor(() => {
+        expect(entryOf(a, watch.pid(), a.dir)).toMatchObject({
+          watching,
+          reason,
+        });
+      }, WAIT);
+    await recorded(true, null);
+    // The first is the witness: a directory the watch cannot read that macOS does not refuse.
+    for (const [state, reason] of [
+      ["allowed", "missing"],
+      ["refused", "macos_refused"],
+    ] as const) {
+      macOSAnswers(answers, `${state} ${a.dir}`);
+      chmodSync(a.dir, 0o000);
+      try {
+        await recorded(false, reason);
+      } finally {
+        chmodSync(a.dir, 0o700);
+      }
+      macOSAnswers(answers, `allowed ${a.dir}`);
+      await recorded(true, null);
+    }
   });
 
   it("ends at once on a stop while macOS asks about a folder", async () => {

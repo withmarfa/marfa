@@ -839,11 +839,12 @@ file system gives, which CI's disks cannot.
 
 `--env MARFA_TEST_MACOS_ACCESS=<file>`, an absolute path, boots the target with macOS's
 answers about access read from that file, on every system. Each line is
-`asking <folder>` or `refused <folder>`, for that folder and everything in it,
+`asking <folder>`, `refused <folder>` or `allowed <folder>`, for that folder and
+everything in it, which is then where macOS asks before a program may use a folder,
 and the target reads the file again each time it opens a folder, so a fixture
 changes or removes a line to answer for the owner. A folder under `asking` does
-not open while the line stands, and one under `refused` fails to open. It is
-refused unless the hooks are on.
+not open while the line stands, and one under `refused` fails to open. One
+under `allowed` opens. It is refused unless the hooks are on.
 
 ## The command line's time limits
 

@@ -1472,9 +1472,9 @@ While the directory of a folder that a watch of every folder lists cannot be fou
 
 ### `folder-setup/watch-record-macos-asking`
 
-While an open of a listed folder's directory waits because macOS is asking about the watch's access to it, a device MUST list the folder in the record of a watch of every folder with `watching` set to `false` and `reason` set to `macos_asking`.
+While the first open of a listed folder's directory since the watch started has not returned and the directory is where macOS asks before a program may use it, a device MUST list the folder in the record of a watch of every folder with `watching` set to `false` and `reason` set to `macos_asking`.
 
-**Reason:** A disk that does not respond looks the same to a program that only opens the directory, and only the person can answer macOS.
+**Reason:** no program can read that macOS is asking, only that an open waits, and only the person can answer macOS. Once one open has returned, macOS has answered, so one that waits after it waits for the disk.
 
 **Tests:** `device/folder-watch-record.test.ts › lists a folder macOS asks about or refuses with a reason of its own, says how to allow it, and watches it once it is allowed`, `device/folders-autostart.test.ts › says when it is turned on, and in its status, what macOS keeps from the watch`.
 
@@ -1483,6 +1483,22 @@ While an open of a listed folder's directory waits because macOS is asking about
 While macOS refuses the watch's access to a listed folder's directory, a device MUST list the folder in the record of a watch of every folder with `watching` set to `false` and `reason` set to `macos_refused`.
 
 **Tests:** `device/folder-watch-record.test.ts › lists a folder macOS asks about or refuses with a reason of its own, says how to allow it, and watches it once it is allowed`, `device/folders-autostart.test.ts › says when it is turned on, and in its status, what macOS keeps from the watch`.
+
+### `folder-setup/watch-record-macos-lists`
+
+When a watch writes its entry in the record, a device MUST set `macos_lists_marfa` to `true` where launchd started the watch as the job `so.marfa.folder-watch`, and to `false` otherwise.
+
+**Reason:** macOS lists a job under the program it runs, and a watch run in a terminal or another app under that app, so a person told of the wrong name finds no switch.
+
+**Tests:** `device/folder-watch-record.test.ts › says whether macOS lists the watch as marfa, which decides the name to look for in System Settings`.
+
+### `folder-setup/watch-record-one-macos-refused`
+
+While a watch of one directory that watched it is refused access to it by macOS, a device MUST list the folder in the record with `watching` set to `false` and `reason` set to `macos_refused`.
+
+**Reason:** the directory is there, so `missing` would send the person looking for it.
+
+**Tests:** `device/folder-watch-record.test.ts › records the folder of a watch of one directory as refused by macOS, not as missing, until macOS allows it`.
 
 ### `folder-setup/watch-macos-allowed`
 
@@ -2192,13 +2208,13 @@ When `folders autostart status` finds folders in the current entry whose `reason
 
 ### `folder-setup/autostart-status-macos`
 
-When `folders autostart status` finds a folder in the current entry whose `reason` is `macos_asking` or `macos_refused`, the CLI MUST say that macOS is asking about access to the folder or refuses it, and what the person does on that Mac to allow it.
+When `folders autostart status` finds a folder in the current entry whose `reason` is `macos_asking` or `macos_refused`, the CLI MUST say that macOS may be asking about access to the folder or refuses it, and what the person does on that Mac to allow it.
 
 **Tests:** `device/folders-autostart.test.ts › says when it is turned on, and in its status, what macOS keeps from the watch`.
 
 ### `folder-setup/autostart-on-macos`
 
-If the watch that `folders autostart on` started records a listed folder as `macos_asking` or `macos_refused` within ten seconds, then the CLI MUST say on standard error that macOS is asking about access to that folder or refuses it, and what the person does to allow it.
+If the watch that `folders autostart on` started records a listed folder as `macos_asking` or `macos_refused` within ten seconds, then the CLI MUST say on standard error that macOS may be asking about access to that folder or refuses it, and what the person does to allow it.
 
 **Reason:** the watch runs in the background, so only the command that starts it can tell the person at the terminal.
 

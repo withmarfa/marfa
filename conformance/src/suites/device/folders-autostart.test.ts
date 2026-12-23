@@ -1180,7 +1180,7 @@ exec /usr/bin/sandbox-exec -p '(version 1) (allow default) (deny process-exec (r
     parsed<Switched>(autostart(root, "off", { registry, env }));
 
     for (const [state, reason, words] of [
-      ["asking", "macos_asking", /macOS is asking whether Marfa .*Allow/],
+      ["asking", "macos_asking", /macOS may be asking whether Marfa .*Allow/],
       ["refused", "macos_refused", /macOS does not let Marfa .*Settings/],
     ] as const) {
       macOSAnswers(answers, `${state} ${harness.dir}`);

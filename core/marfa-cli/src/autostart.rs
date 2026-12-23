@@ -67,9 +67,10 @@ pub enum AutostartCommand {
     /// the keychain, for a machine where nobody signs in to unlock it. The
     /// agent holds the file's path and never what is in it.
     ///
-    /// When macOS asks about the watch's access to a folder, or refuses it, the
-    /// command says so and how to allow it. At a terminal it waits up to two
-    /// minutes for the answer, and Control-C ends the wait.
+    /// When macOS may be asking about the watch's access to a folder, or
+    /// refuses it, the command says so and how to allow it. At a terminal it
+    /// waits up to two minutes for the folder to open, and Control-C ends the
+    /// wait.
     On {
         /// A file that holds `MARFA_API_URL` and `MARFA_API_KEY` lines, which
         /// only you can read (mode 600) and which lies outside every folder.

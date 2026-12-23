@@ -28,9 +28,9 @@ pub enum ConfigCommand {
     /// kind: a number, `true` or `false`, a comma-separated list or text. A
     /// secret setting never takes its value as an argument: it is read from
     /// standard input, or asked for with no echo at a terminal. After
-    /// `backup_path`, it says whether macOS keeps the folder from the server,
-    /// and at a terminal it waits up to two minutes for the answer. Needs
-    /// `config.manage`.
+    /// `backup_path`, it says whether macOS refuses the server the folder or
+    /// may be asking about it, and at a terminal it waits up to two minutes for
+    /// the folder to open. Needs `config.manage`.
     Set(SetArgs),
     /// Remove one setting's stored value, so it takes its default. Needs
     /// `config.manage`.
