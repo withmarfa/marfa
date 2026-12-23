@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 29] = [
+const SHAPES: [&str; 30] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -885,6 +885,7 @@ const SHAPES: [&str; 29] = [
     "855c9e23c705550d",
     "2a9b3318c6ec6bf4",
     "76cfadcb6bfa732a",
+    "3b848280ddcba93c",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -2086,6 +2087,40 @@ fn a_folder_store_upgraded_from_schema_21_proves_the_line_an_items_one_binding_c
 }
 
 #[test]
+fn a_store_given_schema_29_has_its_shape_and_the_newest_once_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    let conn = open(&path).unwrap();
+    let made = shape_of(&conn);
+    conn.execute_batch(
+        "INSERT INTO queue (id, kind, item_id, row_table, payload, queued_at, idempotency_key)
+           VALUES ('undo', 'undo_rows', 'a', 'steps', '{\"batch\":\"undone\"}', '', 'k'),
+                  ('write', 'write_rows', 'a', 'steps', '{\"operations\":[]}', '', 'l');
+         INSERT INTO row_receipts (write_id, item_id, name, id, batch, at, removal, answered_at)
+           VALUES ('undo', 'a', 'steps', 'r', 'b2', '', 0, 1),
+                  ('write', 'a', 'steps', 'r', 'b1', '', 0, 1);",
+    )
+    .unwrap();
+    drop(conn);
+    crate::store::testing::as_schema_29(&path);
+    assert_eq!(
+        crate::folder::state::hash(shape_of(&Connection::open(&path).unwrap()).as_bytes()),
+        SHAPES[28]
+    );
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+    let undoes: Vec<Option<String>> = conn
+        .prepare("SELECT undoes FROM row_receipts ORDER BY write_id")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(undoes, [Some("undone".into()), None]);
+}
+
+#[test]
 fn a_store_given_schema_28_has_its_shape_and_sets_nothing_aside_once_upgraded() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.sqlite");
@@ -2108,7 +2143,9 @@ fn a_store_given_schema_28_has_its_shape_and_sets_nothing_aside_once_upgraded() 
     let conn = open(&path).unwrap();
     assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
     assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
-    assert_eq!(crate::store::count(&conn, "fill_aside").unwrap(), 0);
+    for aside in ["fill_aside", "aside_rows", "aside_tables"] {
+        assert_eq!(crate::store::count(&conn, aside).unwrap(), 0);
+    }
     let copies: Vec<(String, Option<String>)> = conn
         .prepare("SELECT write_id, conflicted_copy_id FROM answer_receipts ORDER BY write_id")
         .unwrap()

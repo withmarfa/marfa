@@ -327,10 +327,11 @@ fn attempt(
             } else if !store::restored::restore_held(&tx)? {
                 if store::restored::in_folder(&tx)? {
                     store::restored::release_held_back(&tx)?;
+                    crate::restored_rows::release(&tx)?;
                 } else {
                     store::restored::release_compared(&tx)?;
+                    crate::restored_rows::release_unproven(&tx)?;
                 }
-                crate::restored_rows::release(&tx)?;
             }
             if of_instance
                 && (other_reach.is_some() || of_reach)
