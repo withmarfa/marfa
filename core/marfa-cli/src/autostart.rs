@@ -41,7 +41,8 @@ pub enum AutostartCommand {
     /// credential and no server: each folder uses the server its copy came
     /// from and the credential the keychain keeps for it. Run again, it
     /// changes nothing unless the agent would differ, as one written by an
-    /// earlier build does. The watch runs at a lower CPU and I/O priority, so
+    /// earlier build does, or the copy of `marfa` that launchd starts is
+    /// missing or broken. The watch runs at a lower CPU and I/O priority, so
     /// it gives way to foreground work but keeps working when every core is
     /// busy. Once a new build is installed at the binary's path, as an
     /// upgrade does, the watch ends after the passes under way finish and the
