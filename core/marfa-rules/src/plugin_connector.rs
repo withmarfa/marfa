@@ -1,5 +1,6 @@
 //! The `connector` section of a plugin's bundle.
 
+use crate::pointer::token;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
@@ -173,7 +174,7 @@ impl Judge {
     fn unknown_keys(&mut self, object: &Obj, path: &str, known: &[&str]) {
         for key in object.keys().filter(|key| !known.contains(&key.as_str())) {
             self.faults.push(fault(
-                format!("{path}.{key}"),
+                format!("{path}/{}", token(key)),
                 "validation_error",
                 format!("A plugin's connector holds no {key} here"),
             ));
@@ -181,7 +182,7 @@ impl Judge {
     }
 
     fn missing(&mut self, path: String) {
-        let named = path.rsplit('.').next().unwrap_or_default().to_string();
+        let named = path.rsplit('/').next().unwrap_or_default().to_string();
         self.faults.push(fault(
             path,
             "missing_required_field",
@@ -194,7 +195,7 @@ impl Judge {
     }
 
     fn text<'a>(&mut self, object: &'a Obj, path: &str, key: &str, cap: usize) -> Option<&'a str> {
-        let at = format!("{path}.{key}");
+        let at = format!("{path}/{}", token(key));
         match object.get(key) {
             None => {
                 self.missing(at);
@@ -217,7 +218,7 @@ impl Judge {
         key: &str,
         words: &[&str],
     ) -> Option<&'a str> {
-        let at = format!("{path}.{key}");
+        let at = format!("{path}/{}", token(key));
         match object.get(key) {
             None => {
                 self.missing(at);
@@ -232,7 +233,7 @@ impl Judge {
     }
 
     fn identifier<'a>(&mut self, object: &'a Obj, path: &str, seen: &mut BTreeSet<&'a str>) {
-        let at = format!("{path}.name");
+        let at = format!("{path}/name");
         match object.get("name") {
             None => self.missing(at),
             Some(Value::String(name)) if is_identifier(name) => {
@@ -252,14 +253,14 @@ impl Judge {
     fn flag(&mut self, object: &Obj, path: &str, key: &str, required: bool) -> bool {
         match object.get(key) {
             None if required => {
-                self.missing(format!("{path}.{key}"));
+                self.missing(format!("{path}/{}", token(key)));
                 false
             }
             None => false,
             Some(Value::Bool(flag)) => *flag,
             Some(_) => {
                 self.wrong(
-                    format!("{path}.{key}"),
+                    format!("{path}/{}", token(key)),
                     format!("{key} must be true or false"),
                 );
                 false
@@ -273,14 +274,14 @@ impl Judge {
         path: &str,
         key: &str,
     ) -> Option<Vec<(String, &'a Obj)>> {
-        let at = format!("{path}.{key}");
+        let at = format!("{path}/{}", token(key));
         let Some(Value::Array(entries)) = object.get(key) else {
             self.wrong(at, format!("{key} must be an array"));
             return None;
         };
         let mut held = Vec::new();
         for (index, entry) in entries.iter().enumerate() {
-            let entry_path = format!("{at}.{index}");
+            let entry_path = format!("{at}/{}", token(index));
             match entry.as_object() {
                 Some(entry) => held.push((entry_path, entry)),
                 None => self.wrong(entry_path, format!("Each entry of {key} must be an object")),
@@ -290,32 +291,32 @@ impl Judge {
     }
 
     fn kinds(&mut self, section: &Obj, types: Option<&BTreeSet<&str>>) {
-        let path = "connector";
+        let path = "/connector";
         if !section.contains_key("kinds") {
-            self.missing(format!("{path}.kinds"));
+            self.missing(format!("{path}/kinds"));
             return;
         }
         let Some(kinds) = self.list(section, path, "kinds") else {
             return;
         };
         if kinds.is_empty() && section.get("kinds").is_some_and(Value::is_array) {
-            self.wrong(format!("{path}.kinds"), "kinds must name at least one kind");
+            self.wrong(format!("{path}/kinds"), "kinds must name at least one kind");
         }
         let mut seen = BTreeSet::new();
         for (at, kind) in kinds {
             self.unknown_keys(kind, &at, &KIND_KEYS);
             self.identifier(kind, &at, &mut seen);
             match kind.get("type") {
-                None => self.missing(format!("{at}.type")),
+                None => self.missing(format!("{at}/type")),
                 Some(Value::String(id)) => {
                     if types.is_some_and(|types| !types.contains(id.as_str())) {
                         self.wrong(
-                            format!("{at}.type"),
+                            format!("{at}/type"),
                             format!("{id} is not one of the plugin's own types"),
                         );
                     }
                 }
-                Some(_) => self.wrong(format!("{at}.type"), "type must be a type identifier"),
+                Some(_) => self.wrong(format!("{at}/type"), "type must be a type identifier"),
             }
             self.word(kind, &at, "direction", &DIRECTIONS);
             self.flag(kind, &at, "tags", false);
@@ -323,14 +324,14 @@ impl Judge {
             match (kind.get("default_mapping"), kind.get("type")) {
                 (None, _) => {}
                 (Some(held), _) if !held.is_object() => self.wrong(
-                    format!("{at}.default_mapping"),
+                    format!("{at}/default_mapping"),
                     "default_mapping must be an object",
                 ),
                 (Some(held), Some(Value::String(own_type))) => {
                     connector::read_default(
                         Some(held),
                         own_type,
-                        &format!("{at}.default_mapping"),
+                        &format!("{at}/default_mapping"),
                         &mut self.faults,
                     );
                 }
@@ -341,7 +342,7 @@ impl Judge {
 
     /// Each setting's name and whether it is secret, for the sign-in to name.
     fn settings<'a>(&mut self, section: &'a Obj) -> Vec<(&'a str, bool)> {
-        let path = "connector";
+        let path = "/connector";
         let mut declared = Vec::new();
         if !section.contains_key("settings") {
             return declared;
@@ -357,13 +358,13 @@ impl Judge {
             let kind = self.word(setting, &at, "kind", &SETTING_KINDS);
             let secret = self.flag(setting, &at, "secret", false);
             if secret && kind.is_some_and(|kind| kind != "text") {
-                self.wrong(format!("{at}.secret"), "A secret setting is text");
+                self.wrong(format!("{at}/secret"), "A secret setting is text");
             }
             self.flag(setting, &at, "required", true);
             let multiline = self.flag(setting, &at, "multiline", false);
             if multiline && kind.is_some_and(|kind| kind != "text") {
                 self.wrong(
-                    format!("{at}.multiline"),
+                    format!("{at}/multiline"),
                     "Only a text setting is multiline",
                 );
             }
@@ -386,7 +387,7 @@ impl Judge {
                             kind.unwrap_or("value")
                         )
                     };
-                    self.wrong(format!("{at}.default"), said);
+                    self.wrong(format!("{at}/default"), said);
                 }
             }
             if let Some(Value::String(name)) = setting.get("name") {
@@ -397,7 +398,7 @@ impl Judge {
     }
 
     fn choices<'a>(&mut self, setting: &'a Obj, at: &str, kind: Option<&str>) -> Vec<&'a str> {
-        let path = format!("{at}.choices");
+        let path = format!("{at}/choices");
         match (kind, setting.get("choices")) {
             (Some("choice"), None) => {
                 self.missing(path);
@@ -436,7 +437,7 @@ impl Judge {
         let Some(held) = section.get("sign_in") else {
             return;
         };
-        let at = "connector.sign_in".to_string();
+        let at = "/connector/sign_in".to_string();
         let Some(sign_in) = held.as_object() else {
             self.wrong(at, "sign_in must be an object");
             return;
@@ -445,19 +446,19 @@ impl Judge {
         self.word(sign_in, &at, "kind", &SIGN_IN_KINDS);
         self.word(sign_in, &at, "provider", &PROVIDERS);
         match sign_in.get("scopes") {
-            None => self.missing(format!("{at}.scopes")),
+            None => self.missing(format!("{at}/scopes")),
             Some(Value::Array(scopes))
                 if scopes
                     .iter()
                     .all(|scope| scope.as_str().is_some_and(|text| !text.trim().is_empty())) => {}
-            Some(_) => self.wrong(format!("{at}.scopes"), "scopes must list text"),
+            Some(_) => self.wrong(format!("{at}/scopes"), "scopes must list text"),
         }
         for (key, secret) in [
             ("client_id_setting", false),
             ("client_secret_setting", true),
             ("token_setting", true),
         ] {
-            let path = format!("{at}.{key}");
+            let path = format!("{at}/{}", token(key));
             match sign_in.get(key) {
                 None => self.missing(path),
                 Some(Value::String(name)) => match declared.iter().find(|(held, _)| held == name) {
@@ -478,7 +479,7 @@ impl Judge {
 
     /// `own` holds the bundle's own edge types by id; `None` leaves an unknown id unjudged.
     fn edge_types(&mut self, section: &Obj, own: Option<&BTreeMap<&str, &Obj>>) {
-        let at = "connector.edge_types";
+        let at = "/connector/edge_types";
         let Some(held) = section.get("edge_types") else {
             return;
         };
@@ -488,7 +489,7 @@ impl Judge {
         };
         let mut seen = BTreeSet::new();
         for (index, entry) in entries.iter().enumerate() {
-            let path = format!("{at}.{index}");
+            let path = format!("{at}/{}", token(index));
             let Some(id) = entry.as_str().filter(|id| edge_id(id)) else {
                 self.wrong(
                     path,
@@ -526,7 +527,7 @@ impl Judge {
     }
 
     fn header_name(&mut self, object: &Obj, path: &str, key: &str) {
-        let at = format!("{path}.{key}");
+        let at = format!("{path}/{}", token(key));
         match object.get(key) {
             None => self.missing(at),
             Some(Value::String(name)) if is_dropped_header(name) => self.wrong(
@@ -546,13 +547,13 @@ impl Judge {
     }
 
     fn events(&mut self, inbound: &Obj, section: &Obj) {
-        let path = "connector.inbound.events";
+        let path = "/connector/inbound/events";
         match inbound.get("events") {
             None => self.missing(path.into()),
             Some(Value::Object(events)) => {
                 let kinds = kind_names(section);
                 for (name, values) in events {
-                    let at = format!("{path}.{name}");
+                    let at = format!("{path}/{}", token(name));
                     if !kinds.contains(name.as_str()) {
                         self.wrong(
                             at.clone(),
@@ -567,7 +568,7 @@ impl Judge {
     }
 
     fn when_any(&mut self, inbound: &Obj) {
-        let path = "connector.inbound.when_any_kind";
+        let path = "/connector/inbound/when_any_kind";
         match inbound.get("when_any_kind") {
             None => self.missing(path.into()),
             Some(value) => self.event_values_allow_empty(value, path),
@@ -579,7 +580,7 @@ impl Judge {
     }
 
     fn unread(&mut self, inbound: &Obj) {
-        let path = "connector.inbound.unread";
+        let path = "/connector/inbound/unread";
         let Some(value) = inbound.get("unread") else {
             return;
         };
@@ -590,7 +591,7 @@ impl Judge {
                 && read.contains(event)
             {
                 self.wrong(
-                    format!("{path}.{index}"),
+                    format!("{path}/{}", token(index)),
                     format!("{event} is read by a kind or kept while any kind is on, so it cannot be unread"),
                 );
             }
@@ -608,7 +609,7 @@ impl Judge {
         }
         let mut seen = BTreeSet::new();
         for (index, entry) in listed.iter().enumerate() {
-            let at = format!("{path}.{index}");
+            let at = format!("{path}/{}", token(index));
             let Some(text) = entry.as_str() else {
                 self.wrong(
                     at,
@@ -628,7 +629,7 @@ impl Judge {
     }
 
     fn signature(&mut self, inbound: &Obj, settings: &[(&str, bool)]) {
-        let path = "connector.inbound.signature";
+        let path = "/connector/inbound/signature";
         let Some(held) = inbound.get("signature") else {
             self.missing(path.into());
             return;
@@ -642,24 +643,24 @@ impl Judge {
         self.word(signature, path, "algorithm", &HMAC_ALGORITHMS);
         self.word(signature, path, "encoding", &HMAC_ENCODINGS);
         match signature.get("prefix") {
-            None => self.missing(format!("{path}.prefix")),
+            None => self.missing(format!("{path}/prefix")),
             Some(Value::String(text)) if text.chars().count() <= PREFIX_CAP => {}
             Some(_) => self.wrong(
-                format!("{path}.prefix"),
+                format!("{path}/prefix"),
                 format!("prefix must be text of at most {PREFIX_CAP} characters"),
             ),
         }
         match signature.get("secret") {
-            None => self.missing(format!("{path}.secret")),
+            None => self.missing(format!("{path}/secret")),
             Some(Value::String(name))
                 if settings
                     .iter()
                     .any(|(setting, secret)| *setting == name && *secret) => {}
             Some(Value::String(_)) => self.wrong(
-                format!("{path}.secret"),
+                format!("{path}/secret"),
                 "secret must name one of the connector's secret settings",
             ),
-            Some(_) => self.wrong(format!("{path}.secret"), "secret must name a setting"),
+            Some(_) => self.wrong(format!("{path}/secret"), "secret must name a setting"),
         }
     }
 
@@ -668,11 +669,11 @@ impl Judge {
             return;
         };
         let Some(inbound) = held.as_object() else {
-            self.wrong("connector.inbound".into(), "inbound must be an object");
+            self.wrong("/connector/inbound".into(), "inbound must be an object");
             return;
         };
-        self.unknown_keys(inbound, "connector.inbound", &INBOUND_KEYS);
-        self.header_name(inbound, "connector.inbound", "event_header");
+        self.unknown_keys(inbound, "/connector/inbound", &INBOUND_KEYS);
+        self.header_name(inbound, "/connector/inbound", "event_header");
         self.events(inbound, section);
         self.when_any(inbound);
         self.unread(inbound);
@@ -686,14 +687,14 @@ impl Judge {
             && event.eq_ignore_ascii_case(signed)
         {
             self.wrong(
-                "connector.inbound.signature.header".into(),
+                "/connector/inbound/signature/header".into(),
                 "the signature header must differ from event_header",
             );
         }
     }
 
     fn runs(&mut self, section: &Obj) {
-        let at = "connector.runs".to_string();
+        let at = "/connector/runs".to_string();
         match section.get("runs") {
             None => self.missing(at),
             Some(Value::Object(runs)) => {
@@ -703,7 +704,7 @@ impl Judge {
                     && !held.as_i64().is_some_and(is_run_interval)
                 {
                     self.wrong(
-                        format!("{at}.every_minutes"),
+                        format!("{at}/every_minutes"),
                         format!(
                             "every_minutes must be a whole number from {RUN_EVERY_MINUTES_MIN} to {RUN_EVERY_MINUTES_MAX}"
                         ),
@@ -715,7 +716,7 @@ impl Judge {
     }
 
     fn code(&mut self, section: &Obj) {
-        let at = "connector.code";
+        let at = "/connector/code";
         let Some(held) = section.get("code") else {
             return;
         };
@@ -725,31 +726,31 @@ impl Judge {
         };
         self.unknown_keys(code, at, &CODE_KEYS);
         match code.get("url") {
-            None => self.missing(format!("{at}.url")),
+            None => self.missing(format!("{at}/url")),
             Some(Value::String(url)) if is_code_url(url) => {}
             Some(_) => self.wrong(
-                format!("{at}.url"),
+                format!("{at}/url"),
                 format!(
                     "url must be an absolute https address with a host and no user name or password, at most {CODE_URL_CAP} characters"
                 ),
             ),
         }
         match code.get("sha256") {
-            None => self.missing(format!("{at}.sha256")),
+            None => self.missing(format!("{at}/sha256")),
             Some(Value::String(digest)) if is_sha256(digest) => {}
             Some(_) => self.wrong(
-                format!("{at}.sha256"),
+                format!("{at}/sha256"),
                 "sha256 must be 64 lowercase hexadecimal characters",
             ),
         }
         match code.get("size") {
-            None => self.missing(format!("{at}.size")),
+            None => self.missing(format!("{at}/size")),
             Some(size)
                 if size
                     .as_u64()
                     .is_some_and(|size| (1..=CODE_SIZE_CAP).contains(&size)) => {}
             Some(_) => self.wrong(
-                format!("{at}.size"),
+                format!("{at}/size"),
                 format!("size must be a whole number of bytes from 1 to {CODE_SIZE_CAP}"),
             ),
         }
@@ -797,24 +798,24 @@ pub fn connector_faults(
     edge_types: Option<&BTreeMap<&str, &Obj>>,
 ) -> Vec<Problem> {
     let mut judge = Judge { faults: Vec::new() };
-    judge.unknown_keys(section, "connector", &SECTION_KEYS);
+    judge.unknown_keys(section, "/connector", &SECTION_KEYS);
     match section.get("source") {
-        None => judge.missing("connector.source".into()),
+        None => judge.missing("/connector/source".into()),
         Some(Value::String(source)) if is_source(source) => {}
         Some(_) => judge.wrong(
-            "connector.source".into(),
+            "/connector/source".into(),
             format!(
                 "source must be 1 to {SOURCE_CAP} characters with no space at either end, not . or .., and not start with {}",
                 RESERVED_SOURCE_PREFIXES.join(", ")
             ),
         ),
     }
-    judge.text(section, "connector", "source_name", LABEL_CAP);
+    judge.text(section, "/connector", "source_name", LABEL_CAP);
     if let Some(mark) = section.get("source_mark")
         && let Some(issue) = icon_issue(Some(mark), "source_mark")
     {
         judge.faults.push(fault(
-            "connector.source_mark",
+            "/connector/source_mark",
             "validation_error",
             issue.message(),
         ));
@@ -846,7 +847,7 @@ pub fn default_faults(
         let Some(default) = kind.get("default_mapping") else {
             continue;
         };
-        let at = format!("connector.kinds.{index}.default_mapping");
+        let at = format!("/connector/kinds/{}/default_mapping", token(index));
         if let Some((mut entry, fields)) =
             connector::read_default(Some(default), own_type, &at, &mut problems)
         {
@@ -1301,12 +1302,12 @@ mod tests {
             let expected: Vec<String> = if path.is_empty() {
                 Vec::new()
             } else {
-                vec![format!("connector.code.{path}")]
+                vec![format!("/connector/code/{path}")]
             };
             assert_eq!(paths(held.clone()), expected, "{code}");
         }
         held["code"] = json!("https://example.com/a.mjs");
-        assert_eq!(paths(held), ["connector.code"]);
+        assert_eq!(paths(held), ["/connector/code"]);
     }
 
     #[test]
@@ -1326,7 +1327,7 @@ mod tests {
         ]);
         assert_eq!(
             paths(held.clone()),
-            [1, 2, 3, 4, 5, 6, 7].map(|index| format!("connector.edge_types.{index}"))
+            [1, 2, 3, 4, 5, 6, 7].map(|index| format!("/connector/edge_types/{index}"))
         );
         let unjudged = connector_faults(&section(held.clone()), None, None);
         let unjudged: Vec<&str> = unjudged
@@ -1335,10 +1336,10 @@ mod tests {
             .collect();
         assert_eq!(
             unjudged,
-            [2, 3, 5, 6, 7].map(|index| format!("connector.edge_types.{index}"))
+            [2, 3, 5, 6, 7].map(|index| format!("/connector/edge_types/{index}"))
         );
         held["edge_types"] = json!("attached-to");
-        assert_eq!(paths(held.clone()), ["connector.edge_types"]);
+        assert_eq!(paths(held.clone()), ["/connector/edge_types"]);
         held["edge_types"] = json!(["attached-to", "rss.cites"]);
         assert_eq!(edge_types(&section(held)), ["attached-to", "rss.cites"]);
         assert!(edge_types(&section(base())).is_empty());
@@ -1379,11 +1380,11 @@ mod tests {
         assert_eq!(
             found,
             [
-                "connector.kinds.0.default_mapping.colour",
-                "connector.kinds.0.default_mapping.enabled",
-                "connector.kinds.0.default_mapping.favorite",
-                "connector.kinds.0.default_mapping.tags",
-                "connector.kinds.0.default_mapping.target_type",
+                "/connector/kinds/0/default_mapping/colour",
+                "/connector/kinds/0/default_mapping/enabled",
+                "/connector/kinds/0/default_mapping/favorite",
+                "/connector/kinds/0/default_mapping/tags",
+                "/connector/kinds/0/default_mapping/target_type",
             ]
         );
     }
@@ -1401,7 +1402,7 @@ mod tests {
         ]);
         assert_eq!(
             paths(odd),
-            ["connector.kinds.0.tags", "connector.kinds.0.favorite"]
+            ["/connector/kinds/0/tags", "/connector/kinds/0/favorite"]
         );
     }
 
@@ -1426,7 +1427,7 @@ mod tests {
         ] {
             let mut odd = base();
             odd["runs"]["every_minutes"] = held.clone();
-            assert_eq!(paths(odd), ["connector.runs.every_minutes"], "{held}");
+            assert_eq!(paths(odd), ["/connector/runs/every_minutes"], "{held}");
         }
     }
 
@@ -1452,18 +1453,18 @@ mod tests {
         ]);
         let found = paths(odd);
         for path in [
-            "connector.extra",
-            "connector.runs.where",
-            "connector.kinds.0.type",
-            "connector.kinds.1.name",
-            "connector.kinds.1.direction",
-            "connector.kinds.1.default_mapping",
+            "/connector/extra",
+            "/connector/runs/where",
+            "/connector/kinds/0/type",
+            "/connector/kinds/1/name",
+            "/connector/kinds/1/direction",
+            "/connector/kinds/1/default_mapping",
         ] {
             assert!(found.iter().any(|held| held == path), "{path}: {found:?}");
         }
         let mut empty = base();
         empty["kinds"] = json!([]);
-        assert_eq!(paths(empty), ["connector.kinds"]);
+        assert_eq!(paths(empty), ["/connector/kinds"]);
     }
 
     #[test]
@@ -1491,23 +1492,23 @@ mod tests {
         for (setting, path) in [
             (
                 json!({ "name": "a", "label": "A", "kind": "number", "default": "5", "required": false }),
-                "connector.settings.0.default",
+                "/connector/settings/0/default",
             ),
             (
                 json!({ "name": "a", "label": "A", "kind": "text", "secret": true, "default": "x", "required": false }),
-                "connector.settings.0.default",
+                "/connector/settings/0/default",
             ),
             (
                 json!({ "name": "a", "label": "A", "kind": "choice", "required": false }),
-                "connector.settings.0.choices",
+                "/connector/settings/0/choices",
             ),
             (
                 json!({ "name": "a", "label": "A", "kind": "text", "choices": ["x"], "required": false }),
-                "connector.settings.0.choices",
+                "/connector/settings/0/choices",
             ),
             (
                 json!({ "name": "A", "label": "A", "kind": "text", "required": false }),
-                "connector.settings.0.name",
+                "/connector/settings/0/name",
             ),
         ] {
             let mut held = base();
@@ -1530,8 +1531,8 @@ mod tests {
         assert_eq!(
             paths(held),
             [
-                "connector.sign_in.client_secret_setting",
-                "connector.sign_in.token_setting"
+                "/connector/sign_in/client_secret_setting",
+                "/connector/sign_in/token_setting"
             ]
         );
     }
@@ -1608,7 +1609,7 @@ mod tests {
             let expected: &[&str] = if kind == "text" {
                 &[]
             } else {
-                &["connector.settings.0.secret"]
+                &["/connector/settings/0/secret"]
             };
             assert_eq!(paths(held), expected, "{kind}");
         }
@@ -1624,32 +1625,32 @@ mod tests {
                 "number",
                 false,
                 json!(true),
-                Some("connector.settings.0.multiline"),
+                Some("/connector/settings/0/multiline"),
             ),
             (
                 "boolean",
                 false,
                 json!(true),
-                Some("connector.settings.0.multiline"),
+                Some("/connector/settings/0/multiline"),
             ),
             (
                 "choice",
                 false,
                 json!(true),
-                Some("connector.settings.0.multiline"),
+                Some("/connector/settings/0/multiline"),
             ),
             ("number", false, json!(false), None),
             (
                 "text",
                 false,
                 json!("yes"),
-                Some("connector.settings.0.multiline"),
+                Some("/connector/settings/0/multiline"),
             ),
             (
                 "text",
                 false,
                 json!(1),
-                Some("connector.settings.0.multiline"),
+                Some("/connector/settings/0/multiline"),
             ),
         ] {
             let mut held = base();
@@ -1738,7 +1739,7 @@ mod tests {
 
         let mut missing = signed();
         missing.as_object_mut().unwrap().remove("signature");
-        assert!(paths(with_secret(missing)).contains(&"connector.inbound.signature".to_string()));
+        assert!(paths(with_secret(missing)).contains(&"/connector/inbound/signature".to_string()));
 
         let mut odd = signed();
         odd["signature"]["algorithm"] = json!("md5");
@@ -1746,8 +1747,8 @@ mod tests {
         assert_eq!(
             paths(with_secret(odd)),
             [
-                "connector.inbound.nope",
-                "connector.inbound.signature.algorithm"
+                "/connector/inbound/nope",
+                "/connector/inbound/signature/algorithm"
             ]
         );
 
@@ -1758,8 +1759,8 @@ mod tests {
         assert_eq!(
             paths(refused.clone()),
             [
-                "connector.inbound.event_header",
-                "connector.inbound.signature.header"
+                "/connector/inbound/event_header",
+                "/connector/inbound/signature/header"
             ]
         );
         assert_eq!(inbound(&section(refused)), None);
@@ -1769,7 +1770,7 @@ mod tests {
         let refused = with_secret(same);
         assert_eq!(
             paths(refused.clone()),
-            ["connector.inbound.signature.header"]
+            ["/connector/inbound/signature/header"]
         );
         assert_eq!(inbound(&section(refused)), None);
 
@@ -1778,7 +1779,7 @@ mod tests {
         let refused = with_secret(unread);
         assert_eq!(
             paths(refused.clone()),
-            ["connector.inbound.unread.1", "connector.inbound.unread.2"]
+            ["/connector/inbound/unread/1", "/connector/inbound/unread/2"]
         );
         assert_eq!(inbound(&section(refused)), None);
         let mut apart = signed();
@@ -1798,8 +1799,8 @@ mod tests {
         assert_eq!(
             paths(with_secret(named)),
             [
-                "connector.inbound.events.other",
-                "connector.inbound.signature.secret"
+                "/connector/inbound/events/other",
+                "/connector/inbound/signature/secret"
             ]
         );
     }

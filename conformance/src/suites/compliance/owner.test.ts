@@ -333,7 +333,7 @@ describe("claiming the one owner", () => {
       expect(refused.status, JSON.stringify(username)).toBe(400);
       const { error } = await refused.json();
       expect(error.code).toBe("validation_error");
-      expect(error.details.errors[0].path).toBe("username");
+      expect(error.details.errors[0].path).toBe("/username");
     }
     const noUsername = await post("/owner", {
       password: OWNER.password,
@@ -346,7 +346,7 @@ describe("claiming the one owner", () => {
       code,
     });
     expect(badEmail.status).toBe(400);
-    expect((await badEmail.json()).error.details.errors[0].path).toBe("email");
+    expect((await badEmail.json()).error.details.errors[0].path).toBe("/email");
     expect((await local("/_control/setup/status")).body.claimed).toBe(false);
   });
 
@@ -372,7 +372,7 @@ describe("claiming the one owner", () => {
         const { error } = await refused.json();
         expect(error.code, where).toBe("validation_error");
         expect(error.details.errors, where).toEqual([
-          { path: "email", message },
+          { path: "/email", message },
         ]);
       }
       const socket = await local("/_control/setup/claim", { ...OWNER, email });
@@ -383,7 +383,7 @@ describe("claiming the one owner", () => {
       };
       expect(refusal.error.code, where).toBe("validation_error");
       expect(refusal.error.details.errors, where).toEqual([
-        { path: "email", message },
+        { path: "/email", message },
       ]);
     }
     expect((await local("/_control/setup/status")).body.claimed).toBe(false);

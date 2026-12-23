@@ -2,9 +2,9 @@
 
 use serde_json::{Map, Value};
 
-use crate::error::RuleError;
 use crate::fingerprint::{self, Digest};
 use crate::integers;
+use crate::pointer::pointer;
 
 pub const MAX_OPERATIONS: usize = 1000;
 /// The most bytes a row's values hold, written as JSON.
@@ -53,26 +53,22 @@ impl Refused {
     fn batch(message: impl Into<String>) -> Self {
         Refused {
             operation: None,
-            path: "operations".into(),
+            path: "/operations".into(),
             message: message.into(),
         }
     }
 
-    /// `member` is the part of operation `index` at fault, or empty for the operation.
+    /// `member` is the pointer, from operation `index`, to the part at fault: empty for the operation.
     pub fn at(index: usize, member: &str, message: impl Into<String>) -> Self {
         Refused {
             operation: Some(index),
-            path: if member.is_empty() {
-                format!("operations.{index}")
-            } else {
-                format!("operations.{index}.{member}")
-            },
+            path: format!("/operations/{index}{member}"),
             message: message.into(),
         }
     }
 
     pub fn sentence(&self) -> String {
-        format!("{}: {}", self.path, self.message)
+        format!("{}: {}", crate::pointer::dotted(&self.path), self.message)
     }
 }
 
@@ -80,14 +76,14 @@ fn row_id(index: usize, value: Option<&Value>, required: bool) -> Result<Option<
     match value {
         None if required => Err(Refused::at(
             index,
-            "id",
+            "/id",
             "This operation names the row by id.",
         )),
         None => Ok(None),
         Some(Value::String(id)) if crate::validation::id("id", id).is_ok() => Ok(Some(id.clone())),
         Some(_) => Err(Refused::at(
             index,
-            "id",
+            "/id",
             "A row id is a UUIDv7 in lowercase.",
         )),
     }
@@ -98,7 +94,7 @@ fn values_of(index: usize, value: Option<&Value>) -> Result<Map<String, Value>, 
         Some(Value::Object(values)) => Ok(values.clone()),
         _ => Err(Refused::at(
             index,
-            "values",
+            "/values",
             "values is an object keyed by column.",
         )),
     }
@@ -111,7 +107,7 @@ fn expect_of(index: usize, value: Option<&Value>) -> Result<Option<Map<String, V
         Some(Value::Object(expect)) => Ok(Some(expect.clone())),
         Some(_) => Err(Refused::at(
             index,
-            "expect",
+            "/expect",
             "expect is an object keyed by column.",
         )),
     }
@@ -131,7 +127,7 @@ fn read_of(index: usize, entry: &Map<String, Value>, put: bool) -> Result<Option
                     } else {
                         format!("version is a whole number from 1 to {MAX_VERSION}.")
                     };
-                    Refused::at(index, "version", message)
+                    Refused::at(index, "/version", message)
                 })?,
         ),
     };
@@ -140,7 +136,7 @@ fn read_of(index: usize, entry: &Map<String, Value>, put: bool) -> Result<Option
         Some(value) => Some(value.as_str().and_then(fingerprint::parse).ok_or_else(|| {
             Refused::at(
                 index,
-                "fingerprint",
+                "/fingerprint",
                 "fingerprint is the scheme number 1, a colon and 64 lowercase hexadecimal digits.",
             )
         })?),
@@ -148,7 +144,7 @@ fn read_of(index: usize, entry: &Map<String, Value>, put: bool) -> Result<Option
     match (version, fingerprint) {
         (None, Some(_)) | (Some(0), Some(_)) => Err(Refused::at(
             index,
-            "fingerprint",
+            "/fingerprint",
             "fingerprint names the content of a row version of 1 or more beside it.",
         )),
         (None, None) => Ok(None),
@@ -185,14 +181,14 @@ pub fn batch(sent: &[Value], most: usize) -> Result<Vec<Op>, Refused> {
             if let Some(unknown) = entry.keys().find(|key| !OP_MEMBERS.contains(&key.as_str())) {
                 return Err(Refused::at(
                     index,
-                    unknown,
+                    &pointer([unknown]),
                     "An operation names op, id, values, expect, version and fingerprint.",
                 ));
             }
             match entry.get("op").and_then(Value::as_str) {
                 Some("put") if entry.contains_key("expect") => Err(Refused::at(
                     index,
-                    "expect",
+                    "/expect",
                     "A put names no expect; a patch that names every column can.",
                 )),
                 Some("put") => Ok(Op::Put {
@@ -207,14 +203,14 @@ pub fn batch(sent: &[Value], most: usize) -> Result<Vec<Op>, Refused> {
                     read: read_of(index, entry, false)?,
                 }),
                 Some("delete") if entry.contains_key("values") => {
-                    Err(Refused::at(index, "values", "A delete sends no values."))
+                    Err(Refused::at(index, "/values", "A delete sends no values."))
                 }
                 Some("delete") => Ok(Op::Delete {
                     id: row_id(index, entry.get("id"), true)?.unwrap_or_default(),
                     expect: expect_of(index, entry.get("expect"))?,
                     read: read_of(index, entry, false)?,
                 }),
-                _ => Err(Refused::at(index, "op", "op is put, patch or delete.")),
+                _ => Err(Refused::at(index, "/op", "op is put, patch or delete.")),
             }
         })
         .collect()
@@ -223,20 +219,23 @@ pub fn batch(sent: &[Value], most: usize) -> Result<Vec<Op>, Refused> {
 /// The first whole number a float would change in an operation's `values` or `expect`, read as written in `text`, with the batch at `root`.
 pub fn refuse_inexact_text(text: &str, root: &[&str]) -> Result<(), Refused> {
     match integers::inexact_entry_under(text, root, "operations", &["values", "expect"]) {
-        Some((index, bag, error)) => Err(inexact(index, &bag, error)),
+        Some((index, bag, error)) => Err(match error.fields.into_iter().next() {
+            Some(field) => Refused {
+                operation: Some(index),
+                path: field.path,
+                message: field.message,
+            },
+            None => Refused::at(index, &pointer([bag]), error.message),
+        }),
         None => Ok(()),
     }
 }
 
 pub fn refuse_inexact_values(index: usize, values: &Map<String, Value>) -> Result<(), Refused> {
-    integers::refuse_in_value(values).map_err(|error| inexact(index, "values", error))
-}
-
-fn inexact(index: usize, bag: &str, error: RuleError) -> Refused {
-    match error.fields.into_iter().next() {
-        Some(field) => Refused::at(index, &format!("{bag}.{}", field.path), field.message),
-        None => Refused::at(index, bag, error.message),
-    }
+    integers::refuse_in_value(values).map_err(|error| match error.fields.into_iter().next() {
+        Some(field) => Refused::at(index, &format!("/values{}", field.path), field.message),
+        None => Refused::at(index, "/values", error.message),
+    })
 }
 
 pub const MAX_CHOSEN_COLUMNS: usize = crate::schema::MAX_COLUMNS_PER_TABLE;
@@ -281,7 +280,7 @@ pub fn refuse_wide(index: usize, values: &Map<String, Value>) -> Result<(), Refu
     if bytes > MAX_ROW_BYTES {
         return Err(Refused::at(
             index,
-            "values",
+            "/values",
             format!(
                 "A row holds at most {MAX_ROW_BYTES} bytes of values as JSON; this operation leaves {bytes}. Keep a long text in a file item and name that item in an item column of the row."
             ),
@@ -309,32 +308,32 @@ mod tests {
         assert!(matches!(&ops[2], Op::Delete { .. }));
         let many = json!(vec![json!({ "op": "delete", "id": ID }); 3]);
         for (sent, path) in [
-            (None, "operations"),
-            (Some(json!([])), "operations"),
-            (Some(many), "operations"),
-            (Some(json!(["put"])), "operations"),
-            (Some(json!([{ "op": "move" }])), "operations.0.op"),
+            (None, "/operations"),
+            (Some(json!([])), "/operations"),
+            (Some(many), "/operations"),
+            (Some(json!(["put"])), "/operations"),
+            (Some(json!([{ "op": "move" }])), "/operations/0/op"),
             (
                 Some(json!([{ "op": "patch", "values": {} }])),
-                "operations.0.id",
+                "/operations/0/id",
             ),
             (
                 Some(json!([{ "op": "put", "id": 7, "values": {} }])),
-                "operations.0.id",
+                "/operations/0/id",
             ),
-            (Some(json!([{ "op": "put" }])), "operations.0.values"),
+            (Some(json!([{ "op": "put" }])), "/operations/0/values"),
             (
                 Some(json!([{ "op": "put", "values": {}, "x": 1 }])),
-                "operations.0.x",
+                "/operations/0/x",
             ),
             (
                 Some(json!([{ "op": "delete", "id": ID, "values": {} }])),
-                "operations.0.values",
+                "/operations/0/values",
             ),
         ] {
             let refused = operations(sent.as_ref(), 2).unwrap_err();
             assert_eq!(refused.path, path, "{refused:?}");
-            assert_eq!(refused.operation.is_none(), path == "operations");
+            assert_eq!(refused.operation.is_none(), path == "/operations");
         }
     }
 
@@ -367,7 +366,7 @@ mod tests {
             json!([{ "op": "delete", "id": ID, "expect": ["a"] }]),
         ] {
             let refused = operations(Some(&sent), MAX_OPERATIONS).unwrap_err();
-            assert_eq!(refused.path, "operations.0.expect", "{sent}");
+            assert_eq!(refused.path, "/operations/0/expect", "{sent}");
         }
     }
 
@@ -434,7 +433,7 @@ mod tests {
             ),
         ] {
             let refused = operations(Some(&json!([sent])), MAX_OPERATIONS).unwrap_err();
-            assert_eq!(refused.path, format!("operations.0.{member}"), "{sent}");
+            assert_eq!(refused.path, format!("/operations/0/{member}"), "{sent}");
         }
     }
 
@@ -446,7 +445,7 @@ mod tests {
         refuse_wide(3, &values).unwrap();
         values.insert("a".into(), json!("x".repeat(MAX_ROW_BYTES - 7)));
         let refused = refuse_wide(3, &values).unwrap_err();
-        assert_eq!(refused.path, "operations.3.values");
+        assert_eq!(refused.path, "/operations/3/values");
         assert!(refused.message.contains("leaves 65537"), "{refused:?}");
         assert!(
             refused.message.contains("file item") && refused.message.contains("item column"),
@@ -478,11 +477,11 @@ mod tests {
         let batch = r#"{"operations":[{"op":"put","id":9007199254740993,"values":{"a":1}},{"op":"patch","values":{"a":{"b":[0,1500000000000000001]}}}]}"#;
         let refused = refuse_inexact_text(batch, &[]).unwrap_err();
         assert_eq!(refused.operation, Some(1));
-        assert_eq!(refused.path, "operations.1.values.a.b.1");
+        assert_eq!(refused.path, "/operations/1/values/a/b/1");
 
         let nested = format!(r#"{{"params":{{"arguments":{batch}}}}}"#);
         let refused = refuse_inexact_text(&nested, &["params", "arguments"]).unwrap_err();
-        assert_eq!(refused.path, "operations.1.values.a.b.1");
+        assert_eq!(refused.path, "/operations/1/values/a/b/1");
         assert!(refuse_inexact_text(&nested, &[]).is_ok());
 
         let kept = r#"{"operations":[{"op":"put","values":{"a":9007199254740992,"b":1.5,"c":"1500000000000000001"}}]}"#;
@@ -495,6 +494,6 @@ mod tests {
         values.insert("a".into(), json!([1_500_000_000_000_000_001_i64]));
         let refused = refuse_inexact_values(2, &values).unwrap_err();
         assert_eq!(refused.operation, Some(2));
-        assert_eq!(refused.path, "operations.2.values.a.0");
+        assert_eq!(refused.path, "/operations/2/values/a/0");
     }
 }

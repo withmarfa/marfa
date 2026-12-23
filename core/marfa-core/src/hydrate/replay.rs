@@ -53,14 +53,7 @@ pub(super) fn replayed(
             };
             let payload = crate::reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
             let kind = name.as_deref().unwrap_or(&payload.event_type);
-            let again = match judged(
-                checked,
-                Some(&mut opening),
-                kind,
-                id.as_deref(),
-                &payload,
-                &held,
-            )? {
+            let again = match judged(checked, &mut opening, kind, id.as_deref(), &payload, &held)? {
                 Err(went) => return Ok(Some(went)),
                 Ok(again) => again,
             };

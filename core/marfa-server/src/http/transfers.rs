@@ -15,7 +15,7 @@ use tower::ServiceExt;
 use super::answer::{Answer as Reply, json_answer};
 use super::body::{Bag, only_declared};
 use super::caller;
-use super::items::{Sent, invalid_field, keyed, text_of};
+use super::items::{Sent, invalid_field, keyed, member, text_of};
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
@@ -64,17 +64,25 @@ fn names(sent: &Map<String, Value>, field: &str) -> Result<BTreeMap<String, Stri
             .map(|(header, to)| match to {
                 Value::String(to) => Ok((header.clone(), to.clone())),
                 _ => Err(invalid_field(
-                    field,
+                    &member(field),
                     format!("{field} maps each file header to a string."),
                 )),
             })
             .collect(),
-        Some(_) => Err(invalid_field(field, format!("{field} must be an object."))),
+        Some(_) => Err(invalid_field(
+            &member(field),
+            format!("{field} must be an object."),
+        )),
     }
 }
 
 fn list(sent: &Map<String, Value>, field: &str) -> Result<Vec<String>> {
-    let refused = || invalid_field(field, format!("{field} must be a list of strings."));
+    let refused = || {
+        invalid_field(
+            &member(field),
+            format!("{field} must be a list of strings."),
+        )
+    };
     match sent.get(field) {
         None => Ok(Vec::new()),
         Some(Value::Array(entries)) => entries
@@ -89,7 +97,10 @@ fn flag(sent: &Map<String, Value>, field: &str) -> Result<bool> {
     match sent.get(field) {
         None => Ok(false),
         Some(Value::Bool(flag)) => Ok(*flag),
-        Some(_) => Err(invalid_field(field, format!("{field} must be a boolean."))),
+        Some(_) => Err(invalid_field(
+            &member(field),
+            format!("{field} must be a boolean."),
+        )),
     }
 }
 
@@ -141,14 +152,14 @@ pub(crate) fn ask_of(sent: &Map<String, Value>) -> Result<Ask> {
     let encoding = text_of(&sent, "encoding")?;
     if encoding.is_some() && matches!(file, File::Content { .. }) {
         return Err(invalid_field(
-            "encoding",
+            "/encoding",
             "Send encoding only with a blob. The text of content is UTF-8, so content and encoding cannot be sent together.",
         ));
     }
     let format = required(&sent, "format")?;
     if Format::from_name(&format).is_none() {
         return Err(invalid_field(
-            "format",
+            "/format",
             "format is csv, tsv, json, jsonl or xlsx.",
         ));
     }
@@ -157,20 +168,20 @@ pub(crate) fn ask_of(sent: &Map<String, Value>) -> Result<Ask> {
         .as_deref()
         .is_some_and(|word| word != "clear" && word != "keep")
     {
-        return Err(invalid_field("blanks", "blanks is clear or keep."));
+        return Err(invalid_field("/blanks", "blanks is clear or keep."));
     }
     let target = place_of(&sent)?;
     let links = list(&sent, "links")?;
     if !links.is_empty() && !matches!(target, Place::Items { .. }) {
         return Err(invalid_field(
-            "links",
+            "/links",
             "Only an import of items takes links.",
         ));
     }
     let kinds = names(&sent, "kinds")?;
     if !kinds.is_empty() && !matches!(target, Place::NewTable { .. }) {
         return Err(invalid_field(
-            "kinds",
+            "/kinds",
             "Only an import into a new table takes kinds.",
         ));
     }
@@ -198,14 +209,14 @@ pub(crate) fn pull_of(sent: &Map<String, Value>) -> Result<Pull> {
     let format = required(&sent, "format")?;
     if !["csv", "tsv", "json", "jsonl"].contains(&format.as_str()) {
         return Err(invalid_field(
-            "format",
+            "/format",
             "format is csv, tsv, json or jsonl. A workbook cannot be written.",
         ));
     }
     let guard_formulas = flag(&sent, "guard_formulas")?;
     if guard_formulas && !["csv", "tsv"].contains(&format.as_str()) {
         return Err(invalid_field(
-            "guard_formulas",
+            "/guard_formulas",
             "guard_formulas is for csv and tsv only; json and jsonl are written as they are.",
         ));
     }
@@ -222,7 +233,7 @@ pub(crate) fn pull_of(sent: &Map<String, Value>) -> Result<Pull> {
     }
     if one[1] && sent.contains_key("filter") {
         return Err(invalid_field(
-            "filter",
+            "/filter",
             "A view is exported as it is; filter is for a selection by type.",
         ));
     }
@@ -256,10 +267,14 @@ pub async fn start(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> R
         query::only(&uri, &[])?;
         let top = only_declared(body.object(Bag::Whole)?, &["import", "export"])?;
         let job = match (top.get("import"), top.get("export")) {
-            (Some(Value::Object(import)), None) => Job::Import(Box::new(ask_of(import)?)),
-            (None, Some(Value::Object(export))) => Job::Export(pull_of(export)?),
-            (Some(_), None) => return Err(invalid_field("import", "import must be an object.")),
-            (None, Some(_)) => return Err(invalid_field("export", "export must be an object.")),
+            (Some(Value::Object(import)), None) => Job::Import(Box::new(
+                ask_of(import).map_err(|refusal| refusal.within("/import"))?,
+            )),
+            (None, Some(Value::Object(export))) => {
+                Job::Export(pull_of(export).map_err(|refusal| refusal.within("/export"))?)
+            }
+            (Some(_), None) => return Err(invalid_field("/import", "import must be an object.")),
+            (None, Some(_)) => return Err(invalid_field("/export", "export must be an object.")),
             (Some(_), Some(_)) => {
                 return Err(Refusal::validation(
                     "Send an import or an export, not both.",

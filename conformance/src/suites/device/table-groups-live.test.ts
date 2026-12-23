@@ -469,7 +469,9 @@ describe("totals by group on a device", () => {
         expect(local.refusal.code, local.refusal.raw).toBe("validation");
         expect(local.refusal.server, local.refusal.raw).toBeNull();
         expect(local.refusal.raw).toContain("validation_error");
-        expect(local.refusal.raw).toContain(`): ${field}: `);
+        expect(local.refusal.raw).toContain(
+          `): /${field.replaceAll(".", "/")}: `,
+        );
       }
     }
   });

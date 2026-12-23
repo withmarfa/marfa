@@ -154,6 +154,6 @@ describe("the game type", () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
-    expect(JSON.stringify(refused.error)).toContain("platforms.1");
+    expect(JSON.stringify(refused.error)).toContain("/properties/platforms/1");
   });
 });

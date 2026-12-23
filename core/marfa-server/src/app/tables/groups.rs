@@ -147,7 +147,7 @@ pub(super) fn grouped(
         .as_deref()
         .map(|text| {
             sql::table_filter(text, |name| columns.contains_key(name))
-                .map_err(|error| invalid("filter", error.message))
+                .map_err(|error| invalid("/filter", error.message))
         })
         .transpose()?;
     let selected = selection(seq, filter.as_ref(), withholding, None)?;

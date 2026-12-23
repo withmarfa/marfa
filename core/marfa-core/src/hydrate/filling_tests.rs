@@ -408,6 +408,13 @@ fn a_copy_filling_up_reports_the_rows_its_listings_brought_apart_from_pins_and_t
                 vec![scripted::copy_marker("stream_cursor", "10")],
                 Then::End,
             ),
+            scripted::stream(
+                vec![
+                    scripted::copy_marker("stream_cursor", "10"),
+                    scripted::copy_marker("stream_live", "10"),
+                ],
+                Then::End,
+            ),
             Answer::WaitFor {
                 ready: std::sync::Arc::clone(&ready),
                 answer: Box::new(scripted::stream(
@@ -424,7 +431,7 @@ fn a_copy_filling_up_reports_the_rows_its_listings_brought_apart_from_pins_and_t
         let core = std::sync::Arc::clone(&core);
         std::thread::spawn(move || hydrate(&core))
     };
-    server.wait_for("/events", 2, std::time::Duration::from_secs(10));
+    server.wait_for("/events", 3, std::time::Duration::from_secs(10));
 
     let status = core.status().unwrap();
     assert_eq!(status.hydration, Hydration::InProgress);

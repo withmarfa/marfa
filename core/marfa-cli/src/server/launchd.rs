@@ -8,6 +8,7 @@ use marfa_rules::environment::SERVICE;
 
 use crate::autostart::{ROOT_ENV, text, xml};
 use crate::error::CliError;
+use crate::launcher;
 use crate::server::process::{self, Server};
 use crate::test_hooks;
 
@@ -16,12 +17,13 @@ const PATH: &str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sb
 
 pub const ENGINE_WAIT: u64 = 600;
 
-const EXIT_TIME_OUT: u64 = 25;
+pub const EXIT_TIME_OUT: u64 = 25;
 
-const UNLOAD_WAIT: Duration = Duration::from_secs(30);
+pub const UNLOAD_WAIT: Duration = Duration::from_secs(30);
 
-// At `ExitTimeOut` launchd kills only `marfa server run`; its server gets a SIGTERM and no SIGKILL (macOS 27.2).
-const _: () = assert!(crate::server::run::STOP_GRACE.as_secs() < EXIT_TIME_OUT);
+// At `ExitTimeOut` launchd kills only the launcher; what it started gets a SIGTERM and no SIGKILL (macOS 27.0).
+const _: () = assert!(crate::server::run::STOP_GRACE.as_secs() < launcher::GRACE.as_secs());
+const _: () = assert!(launcher::GRACE.as_secs() < EXIT_TIME_OUT);
 const _: () = assert!(EXIT_TIME_OUT < UNLOAD_WAIT.as_secs());
 
 /// An agent that an earlier release wrote names no `ExitTimeOut`, and launchd's own is shorter than a server's stop.
@@ -35,7 +37,10 @@ pub fn label(name: &str) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Job {
-    Server,
+    /// Started by the launcher at this path.
+    Server {
+        launcher: PathBuf,
+    },
     Container,
 }
 
@@ -64,11 +69,11 @@ impl Agent {
 
     pub fn plist(&self) -> Result<String, CliError> {
         let wait = ENGINE_WAIT.to_string();
-        let mut arguments = vec![text(&self.binary)?, "server"];
-        match self.job {
-            Job::Server => arguments.push("run"),
-            Job::Container => arguments.extend(["start", "--wait", &wait]),
-        }
+        let binary = text(&self.binary)?;
+        let mut arguments = match &self.job {
+            Job::Server { launcher } => vec![text(launcher)?, binary, "server", "run"],
+            Job::Container => vec![binary, "server", "start", "--wait", &wait],
+        };
         arguments.extend(["--dir", text(&self.dir)?]);
         let arguments = arguments
             .iter()
@@ -76,11 +81,11 @@ impl Agent {
             .collect::<String>();
         let log = xml(text(&self.stdout)?);
         let restart = match self.job {
-            Job::Server => 10,
+            Job::Server { .. } => 10,
             Job::Container => 30,
         };
         let exit = match self.job {
-            Job::Server => {
+            Job::Server { .. } => {
                 format!("\t<key>ExitTimeOut</key>\n\t<integer>{EXIT_TIME_OUT}</integer>\n")
             }
             Job::Container => String::new(),
@@ -205,6 +210,18 @@ fn target(name: &str) -> String {
     format!("{}/{}", domain(), label(name))
 }
 
+/// What launchd says of the agent `label`, or of every agent of this account.
+pub fn printed(label: Option<&str>) -> Option<String> {
+    let asked = match label {
+        Some(label) => format!("{}/{label}", domain()),
+        None => domain(),
+    };
+    let out = run(&["print", &asked]).ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 fn run(arguments: &[&str]) -> Result<std::process::Output, CliError> {
     launchctl(arguments)
         .output()
@@ -221,26 +238,19 @@ fn said(output: &std::process::Output) -> String {
 }
 
 pub fn loaded(name: &str) -> bool {
-    run(&["print", &target(name)]).is_ok_and(|out| out.status.success())
+    printed(Some(&label(name))).is_some()
 }
 
 pub fn running(name: &str) -> bool {
-    run(&["print", &target(name)])
-        .ok()
-        .filter(|out| out.status.success())
-        .is_some_and(|out| {
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .find_map(|line| line.trim().strip_prefix("state = "))
-                == Some("running")
-        })
+    printed(Some(&label(name))).is_some_and(|said| {
+        said.lines()
+            .find_map(|line| line.trim().strip_prefix("state = "))
+            == Some("running")
+    })
 }
 
 pub fn process_id(name: &str) -> Option<u32> {
-    let out = run(&["print", &target(name)])
-        .ok()
-        .filter(|out| out.status.success())?;
-    String::from_utf8_lossy(&out.stdout)
+    printed(Some(&label(name)))?
         .lines()
         .find_map(|line| line.trim().strip_prefix("pid = "))
         .and_then(|pid| pid.trim().parse().ok())
@@ -366,6 +376,11 @@ fn bootstrap(path: &Path, name: &str, trace: bool) -> Result<(), CliError> {
 pub fn on(agent: &Agent, trace: bool) -> Result<bool, CliError> {
     let path = file(agent)?;
     let plist = agent.plist()?;
+    let ready = match &agent.job {
+        Job::Server { launcher } => Some(launcher::ready(launcher, &label(&agent.name))?),
+        Job::Container => None,
+    };
+    let replaced = ready.as_ref().is_some_and(|ready| ready.replaced);
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
@@ -385,7 +400,7 @@ pub fn on(agent: &Agent, trace: bool) -> Result<bool, CliError> {
         crate::server::files::Perms::READABLE,
     )?;
     let was_loaded = loaded(&agent.name);
-    if was_loaded && !changed && !moved {
+    if was_loaded && !changed && !moved && !replaced {
         return Ok(false);
     }
     let _held = Held::signals();
@@ -438,6 +453,19 @@ pub fn restart(name: &str, dir: &Path, trace: bool) -> Result<(), CliError> {
     bootstrap(&path, name, trace)
 }
 
+/// Ends the running process of an agent and starts it again.
+pub fn kickstart(label: &str) -> Result<(), CliError> {
+    let target = format!("{}/{label}", domain());
+    let ran = run(&["kickstart", "-k", &target])?;
+    if ran.status.success() {
+        return Ok(());
+    }
+    Err(CliError::Install(format!(
+        "`launchctl kickstart -k {target}` failed: {}",
+        said(&ran)
+    )))
+}
+
 /// Stops the agent's process and unloads it. An agent that starts at login
 /// starts again then.
 pub fn stop(name: &str, dir: &Path, trace: bool) -> Result<bool, CliError> {
@@ -454,12 +482,19 @@ pub fn off(name: &str, dir: &Path, trace: bool) -> Result<bool, CliError> {
             Err(error) => return Err(error.into()),
         }
     }
+    launcher::remove_unless_used();
     Ok(removed || was_running)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn started() -> Job {
+        Job::Server {
+            launcher: "/Users/x/Library/Application Support/Marfa/marfa".into(),
+        }
+    }
 
     fn agent(job: Job) -> Agent {
         Agent {
@@ -474,10 +509,10 @@ mod tests {
 
     #[test]
     fn the_server_agent_runs_the_server_and_restarts_only_a_failure() {
-        let plist = agent(Job::Server).plist().unwrap();
+        let plist = agent(started()).plist().unwrap();
         for part in [
             "<string>so.marfa.server.marfa</string>",
-            "<string>/opt/homebrew/bin/marfa</string>\n\t\t<string>server</string>\n\t\t<string>run</string>\n\t\t<string>--dir</string>\n\t\t<string>/Users/x/Services/apis/marfa</string>",
+            "<string>/Users/x/Library/Application Support/Marfa/marfa</string>\n\t\t<string>/opt/homebrew/bin/marfa</string>\n\t\t<string>server</string>\n\t\t<string>run</string>\n\t\t<string>--dir</string>\n\t\t<string>/Users/x/Services/apis/marfa</string>",
             "<key>RunAtLoad</key>\n\t<true/>",
             "<key>SuccessfulExit</key>\n\t\t<false/>",
             "<key>MARFA_SERVICE</key>\n\t\t<string>launchd</string>",
@@ -503,7 +538,7 @@ mod tests {
 
     #[test]
     fn neither_the_agent_nor_its_path_can_carry_a_secret() {
-        for job in [Job::Server, Job::Container] {
+        for job in [started(), Job::Container] {
             let plist = agent(job).plist().unwrap();
             assert!(!plist.contains("SECRET") && !plist.contains("SALT"));
         }
@@ -511,7 +546,7 @@ mod tests {
 
     #[test]
     fn a_path_with_markup_is_escaped() {
-        let mut odd = agent(Job::Server);
+        let mut odd = agent(started());
         odd.dir = "/Users/x/a&b <c>".into();
         let plist = odd.plist().unwrap();
         assert!(plist.contains("/Users/x/a&amp;b &lt;c&gt;"), "{plist}");

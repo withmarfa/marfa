@@ -1,5 +1,6 @@
 //! A plugin connector's section and the owner's mapping of what each of its kinds brings.
 
+use crate::pointer::token;
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
@@ -298,13 +299,7 @@ fn read_entry(
     declared: Declared,
     problems: &mut Vec<Problem>,
 ) -> Option<Entry> {
-    let path = |member: &str| {
-        if at.is_empty() {
-            member.to_string()
-        } else {
-            format!("{at}.{member}")
-        }
-    };
+    let path = |member: &str| format!("{at}{member}");
     let Some(held) = value.as_object() else {
         problems.push(problem(at, "Must be an object."));
         return None;
@@ -325,7 +320,7 @@ fn read_entry(
                 && members.contains(&member.as_str());
             let one_way = member == "owner_items" && members.contains(&member.as_str());
             problems.push(problem(
-                &path(member),
+                &path(&format!("/{}", token(member))),
                 if one_way {
                     "Is set only on a kind whose direction is both."
                 } else if named_by_mapping {
@@ -347,17 +342,17 @@ fn read_entry(
     match held.get("enabled") {
         None => {}
         Some(Value::Bool(enabled)) => entry.enabled = *enabled,
-        Some(_) => problems.push(problem(&path("enabled"), "Must be true or false.")),
+        Some(_) => problems.push(problem(&path("/enabled"), "Must be true or false.")),
     }
     match held.get("target_type") {
         None => {}
         Some(Value::String(target)) => entry.target_type = target.clone(),
-        Some(_) => problems.push(problem(&path("target_type"), "Must be a type identifier.")),
+        Some(_) => problems.push(problem(&path("/target_type"), "Must be a type identifier.")),
     }
     match held.get("tier").map(Value::as_str) {
         None => {}
         Some(Some(tier)) if TIERS.contains(&tier) => entry.tier = tier.to_string(),
-        Some(_) => problems.push(problem(&path("tier"), "Must be feed or library.")),
+        Some(_) => problems.push(problem(&path("/tier"), "Must be feed or library.")),
     }
     match held.get("status_overrides") {
         None => {}
@@ -369,7 +364,7 @@ fn read_entry(
                         read.insert(word.clone(), to.to_string());
                     }
                     None => problems.push(problem(
-                        &path(&format!("status_overrides.{word}")),
+                        &path(&format!("/status_overrides/{}", token(word))),
                         "Must be a status word.",
                     )),
                 }
@@ -377,7 +372,7 @@ fn read_entry(
             entry.status_overrides = read;
         }
         Some(_) => problems.push(problem(
-            &path("status_overrides"),
+            &path("/status_overrides"),
             "Must be an object of status words.",
         )),
     }
@@ -386,7 +381,7 @@ fn read_entry(
         Some(value) => match Tags::of(value) {
             Some(tags) => entry.tags = Some(tags),
             None => problems.push(problem(
-                &path("tags"),
+                &path("/tags"),
                 "Must be marfa, none, or an object holding field as text.",
             )),
         },
@@ -394,12 +389,12 @@ fn read_entry(
     match held.get("favorite") {
         None => {}
         Some(Value::Bool(favorite)) => entry.favorite = Some(*favorite),
-        Some(_) => problems.push(problem(&path("favorite"), "Must be true or false.")),
+        Some(_) => problems.push(problem(&path("/favorite"), "Must be true or false.")),
     }
     match held.get("owner_items") {
         None => {}
         Some(Value::Bool(owner_items)) => entry.owner_items = Some(*owner_items),
-        Some(_) => problems.push(problem(&path("owner_items"), "Must be true or false.")),
+        Some(_) => problems.push(problem(&path("/owner_items"), "Must be true or false.")),
     }
     match held.get("fields") {
         None => {}
@@ -411,14 +406,14 @@ fn read_entry(
                         read.insert(name.clone(), field);
                     }
                     None => problems.push(problem(
-                        &path(&format!("fields.{name}")),
+                        &path(&format!("/fields/{}", token(name))),
                         "Must be an object holding exactly one of from, fixed or template.",
                     )),
                 }
             }
             entry.fields = read;
         }
-        Some(_) => problems.push(problem(&path("fields"), "Must be an object.")),
+        Some(_) => problems.push(problem(&path("/fields"), "Must be an object.")),
     }
     (problems.len() == before).then_some(entry)
 }
@@ -486,13 +481,16 @@ pub fn read_body(
     };
     for member in held.keys() {
         if member != "version" && member != "kinds" {
-            problems.push(problem(member, "Is not a member of a mapping."));
+            problems.push(problem(
+                &format!("/{}", token(member)),
+                "Is not a member of a mapping.",
+            ));
         }
     }
     let version = held.get("version").and_then(Value::as_i64);
     if version.is_none_or(|version| version < 0) {
         problems.push(problem(
-            "version",
+            "/version",
             "Must be the version of the mapping read.",
         ));
     }
@@ -500,14 +498,14 @@ pub fn read_body(
     let named = match held.get("kinds") {
         Some(Value::Object(named)) => named,
         _ => {
-            problems.push(problem("kinds", "Must be an object keyed by kind."));
+            problems.push(problem("/kinds", "Must be an object keyed by kind."));
             &empty
         }
     };
     for name in named.keys() {
         if connector.kind(name).is_none() {
             problems.push(problem(
-                &format!("kinds.{name}"),
+                &format!("/kinds/{}", token(name)),
                 "Is not a kind this connector brings.",
             ));
         }
@@ -522,7 +520,7 @@ pub fn read_body(
                 default,
                 kind,
                 catalog,
-                &format!("kinds.{}", kind.name),
+                &format!("/kinds/{}", token(&kind.name)),
                 &mut problems,
             ),
         };
@@ -625,7 +623,7 @@ pub fn judge(
     let mut problems = Vec::new();
     for kind in &connector.kinds {
         if let Some(entry) = kinds.get(&kind.name).filter(|entry| entry.enabled) {
-            let at = format!("kinds.{}", kind.name);
+            let at = format!("/kinds/{}", token(&kind.name));
             judge_entry(
                 &kind.own_type,
                 entry,
@@ -644,7 +642,7 @@ pub fn judge(
 fn judge_owner_items(connector: &Connector, entry: &Entry, at: &str, problems: &mut Vec<Problem>) {
     if entry.owner_items == Some(true) && connector.owns(&entry.target_type) {
         problems.push(problem(
-            &format!("{at}.owner_items"),
+            &format!("{at}/owner_items"),
             "Is set only where the target type is none of the connector's own types.",
         ));
     }
@@ -693,7 +691,7 @@ pub(crate) fn judge_entry(
     let reserved = target.split('.').next() == Some("system");
     if reserved || !catalog.known(target) || !may_write(target) {
         problems.push(problem(
-            &format!("{at}.target_type"),
+            &format!("{at}/target_type"),
             "Must be a registered type you may write, outside system.",
         ));
         return;
@@ -701,7 +699,7 @@ pub(crate) fn judge_entry(
     let own = catalog.resolved(own_type).unwrap_or_default();
     let fields = catalog.resolved(target).unwrap_or_default();
     for (name, field) in &entry.fields {
-        let path = format!("{at}.fields.{name}");
+        let path = format!("{at}/fields/{}", token(name));
         let Some(definition) = fields.get(name) else {
             problems.push(problem(
                 &path,
@@ -711,19 +709,19 @@ pub(crate) fn judge_entry(
         };
         match field {
             Field::From(from) if !own.contains_key(from) => problems.push(problem(
-                &format!("{path}.from"),
+                &format!("{path}/from"),
                 format!("{own_type} declares no field {from}."),
             )),
             Field::Fixed(value) => {
                 let mut single = Map::new();
                 single.insert(name.clone(), value.clone());
                 if let Err(refused) = catalog.validate_properties(target, &single, false) {
-                    problems.push(problem(&format!("{path}.fixed"), refused.message));
+                    problems.push(problem(&format!("{path}/fixed"), refused.message));
                 }
             }
             Field::Template(_) if field_type(definition) != Some(TEXT_FIELD) => {
                 problems.push(problem(
-                    &format!("{path}.template"),
+                    &format!("{path}/template"),
                     "A template fills only a field of type string.",
                 ));
             }
@@ -741,13 +739,13 @@ pub(crate) fn judge_entry(
         });
         if !holds_text_list {
             problems.push(problem(
-                &format!("{at}.tags.field"),
+                &format!("{at}/tags/field"),
                 format!("{target} declares no list of text named {name}."),
             ));
         }
         if entry.fields.contains_key(name) {
             problems.push(problem(
-                &format!("{at}.fields.{name}"),
+                &format!("{at}/fields/{}", token(name)),
                 "Is filled by tags; a field has one writer.",
             ));
         }
@@ -762,12 +760,13 @@ pub(crate) fn judge_entry(
             };
         if required
             && !filled
-            && !problems
-                .iter()
-                .any(|held| held.path.starts_with(&format!("{at}.fields.{name}")))
+            && !problems.iter().any(|held| {
+                held.path
+                    .starts_with(&format!("{at}/fields/{}", token(name)))
+            })
         {
             problems.push(problem(
-                &format!("{at}.fields.{name}"),
+                &format!("{at}/fields/{}", token(name)),
                 format!("{target} requires {name}; give it a field or a fixed value."),
             ));
         }
@@ -782,7 +781,7 @@ pub(crate) fn judge_entry(
         };
         if !declares(&own_status, word) || !declares(&target_status, to) {
             problems.push(problem(
-                &format!("{at}.status_overrides.{word}"),
+                &format!("{at}/status_overrides/{}", token(word)),
                 format!(
                     "Maps a status word of {own_type} to one of {target}; one of them declares no such word."
                 ),
@@ -860,7 +859,7 @@ mod tests {
         paths.sort_unstable();
         assert_eq!(
             paths,
-            ["kinds.ghost", "kinds.issue.fields.a", "kinds.issue.tier"]
+            ["/kinds/ghost", "/kinds/issue/fields/a", "/kinds/issue/tier"]
         );
     }
 
@@ -969,12 +968,12 @@ mod tests {
         assert_eq!(
             bad,
             [
-                "kinds.mark.tags",
-                "kinds.mark.tags",
-                "kinds.mark.tags",
-                "kinds.mark.tags",
-                "kinds.mark.tags",
-                "kinds.mark.favorite",
+                "/kinds/mark/tags",
+                "/kinds/mark/tags",
+                "/kinds/mark/tags",
+                "/kinds/mark/tags",
+                "/kinds/mark/tags",
+                "/kinds/mark/favorite",
             ]
         );
     }
@@ -1058,7 +1057,7 @@ mod tests {
             Some(true)
         );
         let refused = read(json!({ "page": { "owner_items": false } })).unwrap_err();
-        assert_eq!(refused[0].path, "kinds.page.owner_items");
+        assert_eq!(refused[0].path, "/kinds/page/owner_items");
 
         let one_way = connector_of(
             json!({ "connector": { "source": "trk", "kinds": [
@@ -1079,8 +1078,8 @@ mod tests {
         );
 
         let mut problems = Vec::new();
-        judge_owner_items(&tagging(), &saved["mark"], "kinds.mark", &mut problems);
-        assert_eq!(problems[0].path, "kinds.mark.owner_items");
+        judge_owner_items(&tagging(), &saved["mark"], "/kinds/mark", &mut problems);
+        assert_eq!(problems[0].path, "/kinds/mark/owner_items");
     }
 
     #[test]
@@ -1097,7 +1096,7 @@ mod tests {
         .unwrap_err();
         let mut paths: Vec<&str> = faults.iter().map(|fault| fault.path.as_str()).collect();
         paths.sort_unstable();
-        assert_eq!(paths, ["kinds.page.favorite", "kinds.plain.tags"]);
+        assert_eq!(paths, ["/kinds/page/favorite", "/kinds/plain/tags"]);
     }
 
     #[test]

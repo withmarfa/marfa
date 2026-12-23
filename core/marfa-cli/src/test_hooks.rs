@@ -35,6 +35,10 @@ mod injected {
         milliseconds("MARFA_TEST_STOP_GRACE_MS", otherwise)
     }
 
+    pub fn launcher_grace(otherwise: Duration) -> Duration {
+        milliseconds("MARFA_TEST_LAUNCHER_GRACE_MS", otherwise)
+    }
+
     pub fn server_end_wait(otherwise: Duration) -> Duration {
         milliseconds("MARFA_TEST_SERVER_END_MS", otherwise)
     }
@@ -101,6 +105,10 @@ mod absent {
     }
 
     pub fn stop_grace(otherwise: Duration) -> Duration {
+        otherwise
+    }
+
+    pub fn launcher_grace(otherwise: Duration) -> Duration {
         otherwise
     }
 

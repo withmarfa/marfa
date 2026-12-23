@@ -103,7 +103,7 @@ pub async fn get(app: &App, id: String) -> Result<Value> {
 pub async fn normalize(app: &App, mut body: Obj) -> Result<Value> {
     body.remove(CREATABLE);
     if let Some(id) = body.get("id").and_then(Value::as_str) {
-        check_id(id, "id")?;
+        check_id(id, "/id")?;
     }
     let cache = app.catalog_handle();
     app.db

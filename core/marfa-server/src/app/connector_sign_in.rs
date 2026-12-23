@@ -230,7 +230,7 @@ fn return_to_refused(origin: &str, app: bool) -> Refusal {
     .with_detail(
         "errors",
         vec![json!({
-            "path": "return_to",
+            "path": "/return_to",
             "message": format!(
                 "return_to takes text of 1 to {RETURN_TO_CAP} characters naming a path, or an address on {origin}{also}"
             ),

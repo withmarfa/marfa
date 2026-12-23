@@ -291,14 +291,14 @@ describe("changing the password", () => {
     const refusals: [Record<string, string>, string | undefined][] = [
       [
         { current_password: TEST_OWNER.password, new_password: "short" },
-        "new_password",
+        "/new_password",
       ],
       [
         {
           current_password: TEST_OWNER.password,
           new_password: "x".repeat(129),
         },
-        "new_password",
+        "/new_password",
       ],
       [{ current_password: "", new_password: NEW_PASSWORD }, undefined],
       [{ new_password: NEW_PASSWORD }, undefined],

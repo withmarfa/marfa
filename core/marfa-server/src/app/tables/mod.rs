@@ -14,6 +14,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use marfa_rules::fingerprint::Digest;
 use marfa_rules::number;
+use marfa_rules::pointer::token;
 use marfa_rules::rows;
 use marfa_rules::schema::Registry;
 use marfa_rules::validation;
@@ -568,7 +569,7 @@ impl Batch<'_, '_> {
         {
             Some(column) => Err(refused_at(
                 index,
-                &format!("expect.{column}"),
+                &format!("/expect/{}", token(column)),
                 "The table declares no such column.",
             )),
             None => Ok(()),
@@ -586,10 +587,10 @@ impl Batch<'_, '_> {
             match error.fields.first() {
                 Some(field) => refused_at(
                     index,
-                    &format!("values.{}", field.path),
+                    &format!("/values{}", field.path),
                     field.message.clone(),
                 ),
-                None => refused_at(index, "values", error.message),
+                None => refused_at(index, "/values", error.message),
             }
         })
     }
@@ -622,7 +623,7 @@ impl Batch<'_, '_> {
             let Some((type_id, source)) = found else {
                 return Err(refused_at(
                     index,
-                    &format!("values.{column}"),
+                    &format!("/values/{}", token(column)),
                     "No item this key may read, outside the bin, has this id.",
                 ));
             };
@@ -641,7 +642,7 @@ impl Batch<'_, '_> {
             if !admitted {
                 return Err(refused_at(
                     index,
-                    &format!("values.{column}"),
+                    &format!("/values/{}", token(column)),
                     format!("The column does not take an item of type \"{type_id}\"."),
                 ));
             }

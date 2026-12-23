@@ -9,7 +9,7 @@ use super::items::{Named, Sent, check_item_id, invalid_field, keyed};
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
-use crate::app::refusal::Result;
+use crate::app::refusal::{Refusal, Result};
 use crate::app::tables::{self, Page};
 
 const BATCH_FIELDS: [&str; 1] = ["operations"];
@@ -135,7 +135,9 @@ pub async fn groups(
     query::only(&uri, &[])?;
     let sent = body.object(&GROUP_FIELDS).await?;
     check_item_id(&id)?;
-    let answer = tables::groups(&app, &caller, id, table, sent).await?;
+    let answer = tables::groups(&app, &caller, id, table, sent)
+        .await
+        .map_err(Refusal::in_body)?;
     Ok(text_answer(StatusCode::OK, answer))
 }
 

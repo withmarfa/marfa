@@ -781,7 +781,7 @@ describe("a type move that names the dry run it was agreed from", () => {
     expect(named(refused)).toEqual([`${held.folder} query.types`]);
     expect(refused[0]?.error).toMatchObject({
       code: "validation_error",
-      details: { errors: [{ path: "defaults.type" }] },
+      details: { errors: [{ path: "/defaults/type" }] },
     });
     expect((await settingsOf(held.view)).query).toEqual({
       types: [held.types.contract],
@@ -862,7 +862,7 @@ describe("a type move that names the dry run it was agreed from", () => {
       expect(named(refused)).toEqual([`${held.folder} query.types`]);
       expect(refused[0]?.error).toMatchObject({
         code: "validation_error",
-        details: { errors: [{ path: "defaults.type" }] },
+        details: { errors: [{ path: "/defaults/type" }] },
       });
       expect((await settingsOf(held.view)).query).toEqual({
         types: [held.types.contract],

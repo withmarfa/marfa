@@ -206,10 +206,7 @@ impl Refusal {
     }
 
     pub fn invalid_at(path: &str, message: &str) -> Refusal {
-        Refusal::validation(message.to_string()).with_detail(
-            "errors",
-            serde_json::json!([{ "path": path, "message": message }]),
-        )
+        Refusal::validation(message.to_string()).with_error(path, message)
     }
 
     /// A fault nothing foresaw. `context` goes to the log and nowhere else.
@@ -290,6 +287,47 @@ impl Refusal {
             .get_or_insert_default()
             .insert(name.to_string(), value.into());
         self
+    }
+
+    pub fn with_error(self, path: &str, message: &str) -> Refusal {
+        self.with_detail(
+            "errors",
+            serde_json::json!([{ "path": path, "message": message }]),
+        )
+    }
+
+    pub fn repointed(mut self, to: impl Fn(&str) -> String) -> Refusal {
+        for entry in self
+            .details
+            .as_mut()
+            .and_then(|details| details.get_mut("errors"))
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(path) = entry.get("path").and_then(Value::as_str) {
+                entry["path"] = Value::from(to(path));
+            }
+        }
+        self
+    }
+
+    /// A check a query parameter and a body member share names either bare; this one was sent in a body.
+    pub fn in_body(self) -> Refusal {
+        self.repointed(|path| match path.starts_with('/') {
+            true => path.to_string(),
+            false => marfa_rules::pointer::pointer([path]),
+        })
+    }
+
+    pub fn within(self, parent: &str) -> Refusal {
+        let mut refusal = self.repointed(|path| format!("{parent}{path}"));
+        if let Some(details) = refusal.details.as_mut()
+            && let Some(Value::String(field)) = details.get_mut("field")
+        {
+            *field = format!("{}.{field}", marfa_rules::pointer::dotted(parent));
+        }
+        refusal
     }
 
     /// Never reaches the envelope.

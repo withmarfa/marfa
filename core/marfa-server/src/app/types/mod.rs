@@ -9,11 +9,11 @@ pub use read::{get, list, normalize};
 use write::not_found;
 pub use write::{Merge, change, clear_icon, delete, register, replace, set_icon};
 
-use marfa_rules::grammar;
 use marfa_rules::schema::{
     ChainFault, Issue, Obj, Registry, SchemaVerdict, ancestor_guidance, chain, invalid_id_message,
     plural_of,
 };
+use marfa_rules::{grammar, pointer};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -44,20 +44,20 @@ pub fn missing_field(field: &str) -> Refusal {
         .with_detail("field", field)
 }
 
-pub fn check_id(id: &str, field: &str) -> Result<()> {
+pub fn check_id(id: &str, path: &str) -> Result<()> {
     let taken = grammar::type_id(id)
         .map_err(|error| Refusal::internal(&format!("the type grammar did not read: {error}")))?;
     if taken {
         return Ok(());
     }
-    Err(invalid_id(field))
+    Err(invalid_id(path))
 }
 
-fn invalid_id(field: &str) -> Refusal {
+fn invalid_id(path: &str) -> Refusal {
     let message = invalid_id_message();
     Refusal::validation(message.clone())
-        .with_detail("field", field)
-        .with_detail("errors", json!([{ "path": field, "message": message }]))
+        .with_detail("field", pointer::dotted(path))
+        .with_detail("errors", json!([{ "path": path, "message": message }]))
 }
 
 fn unreadable_refusal(type_id: &str) -> Refusal {

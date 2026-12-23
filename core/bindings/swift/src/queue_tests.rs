@@ -45,7 +45,7 @@ fn every_outcome_crosses_with_what_it_carries() {
     let refusal = marfa_core::Refusal::read(
         "type_not_permitted",
         Some(
-            r#"{"error":{"code":"type_not_permitted","message":"no","details":{"trashed":true,"errors":[{"field":"title","message":"long"}],"grant":{"kind":"extension","name":"acme","level":"read"}}}}"#,
+            r#"{"error":{"code":"type_not_permitted","message":"no","details":{"trashed":true,"errors":[{"path":"/properties/title","message":"long"}],"grant":{"kind":"extension","name":"acme","level":"read"}}}}"#,
         ),
     );
     assert_eq!(
@@ -57,7 +57,7 @@ fn every_outcome_crosses_with_what_it_carries() {
                     code: Some("type_not_permitted".into()),
                     message: Some("no".into()),
                     fields: vec![FieldRefusal {
-                        field: "title".into(),
+                        field: "/properties/title".into(),
                         message: "long".into()
                     }],
                     trashed: true,
@@ -273,5 +273,27 @@ fn a_queued_writes_answer_crosses_as_the_value_it_holds() {
     assert_eq!(
         queued_with(None).body,
         parsed(r#"{"properties":{"title":"t"}}"#)
+    );
+}
+
+#[test]
+fn a_validation_refusal_crosses_with_the_path_it_names() {
+    let refusal = marfa_core::Refusal::read(
+        "validation_error",
+        Some(
+            r#"{"error":{"code":"validation_error","message":"bad","details":{"field":"occurred_at","errors":[{"path":"occurred_at","message":"not a timestamp"}]}}}"#,
+        ),
+    );
+    let (Some(Verdict::Refused { refusal }), false) =
+        crossed(Some(marfa_core::Outcome::Refused(refusal)))
+    else {
+        panic!("the refusal did not cross");
+    };
+    assert_eq!(
+        refusal.fields,
+        vec![FieldRefusal {
+            field: "occurred_at".into(),
+            message: "not a timestamp".into()
+        }]
     );
 }

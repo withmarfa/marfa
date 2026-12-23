@@ -57,8 +57,8 @@ function columnsOf(item: { properties: Record<string, unknown> }): unknown {
 
 function errorFields(res: ApiResponse<unknown>): string[] {
   const details = res.error?.error.details as
-    { errors?: { field: string }[] } | undefined;
-  return (details?.errors ?? []).map((e) => e.field).sort();
+    { errors?: { path: string }[] } | undefined;
+  return (details?.errors ?? []).map((e) => e.path).sort();
 }
 
 const EVERY_KIND: Columns = {
@@ -124,7 +124,9 @@ describe("a table a person keeps", () => {
     // The witness: a new item is refused the list.
     const refusedNew = await create({ a: listed });
     expect(refusedNew.status).toBe(400);
-    expect(errorFields(refusedNew)).toEqual(["columns.a.enum_values"]);
+    expect(errorFields(refusedNew)).toEqual([
+      "/properties/columns/a/enum_values",
+    ]);
 
     const type = `user.own-columns-held-${ctx.runId}`;
     const registered = await client.registerType({
@@ -161,7 +163,7 @@ describe("a table a person keeps", () => {
       [
         "a column added with a list",
         { a: listed, b: { type: "number" }, c: listed },
-        ["columns.c.enum_values"],
+        ["/properties/columns/c/enum_values"],
       ],
       [
         "a column whose list changes",
@@ -169,12 +171,12 @@ describe("a table a person keeps", () => {
           a: { type: "string", enum_values: ["a", "b"] },
           b: { type: "number" },
         },
-        ["columns.a.enum_values"],
+        ["/properties/columns/a/enum_values"],
       ],
       [
         "a column whose kind changes",
         { a: { type: "number", enum_values: ["a"] }, b: { type: "number" } },
-        ["columns.a.enum_values"],
+        ["/properties/columns/a/enum_values"],
       ],
     ] as const) {
       const refused = await change(client, id, {
@@ -199,87 +201,91 @@ describe("a table a person keeps", () => {
     const over = await create(wide(65));
     expect(over.status).toBe(400);
     expect(over.error?.error.code).toBe("invalid_properties");
-    expect(errorFields(over)).toEqual(["columns"]);
+    expect(errorFields(over)).toEqual(["/properties/columns"]);
   });
 
   const REFUSED: [string, Columns, string[]][] = [
     [
       "a column kind that does not exist",
       { a: { type: "money" } },
-      ["columns.a.type"],
+      ["/properties/columns/a/type"],
     ],
-    ["a list column", { a: { type: "array" } }, ["columns.a.type"]],
-    ["a column with no kind", { a: {} }, ["columns.a.type"]],
-    ["a column that is not an object", { a: "string" }, ["columns.a"]],
+    ["a list column", { a: { type: "array" } }, ["/properties/columns/a/type"]],
+    ["a column with no kind", { a: {} }, ["/properties/columns/a/type"]],
+    [
+      "a column that is not an object",
+      { a: "string" },
+      ["/properties/columns/a"],
+    ],
     [
       "an unread key",
       { a: { type: "number", addsUp: "sum" } },
-      ["columns.a.addsUp"],
+      ["/properties/columns/a/addsUp"],
     ],
     [
       "a column name that breaks the grammar",
       { Bad: { type: "string" } },
-      ["columns.Bad"],
+      ["/properties/columns/Bad"],
     ],
     [
       "a column name that starts with a digit",
       { "1a": { type: "string" } },
-      ["columns.1a"],
+      ["/properties/columns/1a"],
     ],
     [
       "an enum with no words",
       { a: { type: "enum" } },
-      ["columns.a.enum_values"],
+      ["/properties/columns/a/enum_values"],
     ],
     [
       "a minimum above a maximum",
       { a: { type: "integer", minimum: 5, maximum: 1 } },
-      ["columns.a.minimum"],
+      ["/properties/columns/a/minimum"],
     ],
     [
       "a required that is not a boolean",
       { a: { type: "string", required: "yes" } },
-      ["columns.a.required"],
+      ["/properties/columns/a/required"],
     ],
     [
       "an adds_up that is not a way to add up",
       { a: { type: "number", adds_up: "median" } },
-      ["columns.a.adds_up"],
+      ["/properties/columns/a/adds_up"],
     ],
     [
       "a sum of text",
       { a: { type: "string", adds_up: "sum" } },
-      ["columns.a.adds_up"],
+      ["/properties/columns/a/adds_up"],
     ],
     [
       "searchable on a number",
       { a: { type: "number", searchable: true } },
-      ["columns.a.searchable"],
+      ["/properties/columns/a/searchable"],
     ],
     [
       "an item column naming a type nothing registers",
       { a: { type: "item", type_constraints: ["user.absent-type"] } },
-      ["columns.a.type_constraints"],
+      ["/properties/columns/a/type_constraints"],
     ],
     [
       "an item column naming no type",
       { a: { type: "item", type_constraints: [] } },
-      ["columns.a.type_constraints"],
+      ["/properties/columns/a/type_constraints"],
     ],
     [
       "type_constraints on a column that is not an item",
       { a: { type: "string", type_constraints: ["core.note"] } },
-      ["columns.a.type_constraints"],
+      ["/properties/columns/a/type_constraints"],
     ],
     [
       "a value rule on an item column",
       { a: { type: "item", max_length: 5 } },
-      ["columns.a.max_length"],
+      ["/properties/columns/a/max_length"],
     ],
     [
       "two faults in two columns",
       { a: { type: "money" }, b: { type: "number", adds_up: "median" } },
-      ["columns.a.type", "columns.b.adds_up"],
+      ["/properties/columns/a/type", "/properties/columns/b/adds_up"],
     ],
   ];
 
@@ -320,13 +326,13 @@ describe("a table a person keeps", () => {
     });
     expect(missing.status).toBe(400);
     expect(missing.error?.error.code).toBe("invalid_properties");
-    expect(errorFields(missing)).toEqual(["columns"]);
+    expect(errorFields(missing)).toEqual(["/properties/columns"]);
 
     for (const columns of [{}, null, [], "text", 5]) {
       const res = await create(columns);
       expect(res.status, JSON.stringify(columns)).toBe(400);
       expect(res.error?.error.code).toBe("invalid_properties");
-      expect(errorFields(res)).toEqual(["columns"]);
+      expect(errorFields(res)).toEqual(["/properties/columns"]);
     }
 
     const id = await made({ a: { type: "string" } });
@@ -335,11 +341,11 @@ describe("a table a person keeps", () => {
     });
     expect(cleared.status).toBe(400);
     expect(cleared.error?.error.code).toBe("invalid_properties");
-    expect(errorFields(cleared)).toEqual(["columns"]);
+    expect(errorFields(cleared)).toEqual(["/properties/columns"]);
     for (const columns of [{}, null, "text"]) {
       const res = await change(client, id, { properties: { columns } });
       expect(res.status, JSON.stringify(columns)).toBe(400);
-      expect(errorFields(res)).toEqual(["columns"]);
+      expect(errorFields(res)).toEqual(["/properties/columns"]);
     }
     expect(columnsOf((await client.getItem(id)).data.item)).toEqual({
       a: { type: "string" },
@@ -361,7 +367,7 @@ describe("a table a person keeps", () => {
     });
     expect(res.status, JSON.stringify(res.data)).toBe(400);
     expect(res.error?.error.code).toBe("invalid_properties");
-    expect(errorFields(res)).toEqual(["columns.a.type"]);
+    expect(errorFields(res)).toEqual(["/properties/columns/a/type"]);
     expect((await client.getItem(note.data.item.id)).data.item.type).toBe(
       "core.note",
     );

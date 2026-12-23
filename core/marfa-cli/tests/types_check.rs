@@ -158,7 +158,7 @@ fn a_redefined_inherited_field_is_refused() {
         task("string"),
         task("integer"),
         "user.t.json",
-        "fields.title.type",
+        "/fields/title/type",
         "inheritance_violation",
         "inherited from \"core.task\"",
     );
@@ -175,7 +175,7 @@ fn a_bad_status_group_is_refused() {
         status("not_started"),
         status("underway"),
         "user.s.json",
-        "fields.stage.status_values.0.group",
+        "/fields/stage/status_values/0/group",
         "invalid_schema",
         "underway",
     );
@@ -188,7 +188,7 @@ fn two_thumbnail_fields_are_refused() {
         fields("string"),
         fields("thumbnail"),
         "user.p.json",
-        "fields.banner",
+        "/fields/banner",
         "invalid_schema",
         "at most one thumbnail",
     );
@@ -214,7 +214,7 @@ fn a_loosened_minimum_is_refused() {
     assert!(
         found
             .iter()
-            .any(|problem| problem["path"] == "fields.count.minimum"
+            .any(|problem| problem["path"] == "/fields/count/minimum"
                 && problem["code"] == "inheritance_violation"),
         "{found:?}"
     );
@@ -228,7 +228,7 @@ fn an_unknown_field_type_is_refused() {
         kind("string"),
         kind("colour"),
         "user.k.json",
-        "fields.x.type",
+        "/fields/x/type",
         "invalid_schema",
         "colour",
     );
@@ -241,7 +241,7 @@ fn an_enum_with_no_values_is_refused() {
         field(json!({ "type": "enum", "enum_values": ["a"] })),
         field(json!({ "type": "enum" })),
         "user.e.json",
-        "fields.x.enum_values",
+        "/fields/x/enum_values",
         "invalid_schema",
         "enum_values",
     );
@@ -258,7 +258,7 @@ fn an_unknown_key_is_refused() {
         body(("description", json!("What it is"))),
         body(("colour", json!("red"))),
         "user.u.json",
-        "colour",
+        "/colour",
         "invalid_schema",
         "colour",
     );
@@ -280,7 +280,7 @@ fn a_reserved_root_is_refused() {
         let found = problems(&verdict, &file);
         assert_eq!(found.len(), 1, "{id}: {found:?}");
         assert_eq!(found[0]["code"], code);
-        assert_eq!(found[0]["path"], "id");
+        assert_eq!(found[0]["path"], "/id");
         assert!(
             found[0]["message"].as_str().unwrap().contains(said),
             "{found:?}"
@@ -317,7 +317,7 @@ fn a_missing_parent_gets_the_servers_answer_and_the_folder_says_why() {
         body("core.note"),
         body("user.gone"),
         "user.o.json",
-        "parent",
+        "/parent",
         "validation_error",
         "Parent type \"user.gone\" not found",
     );
@@ -345,7 +345,7 @@ fn a_missing_parent_does_not_hide_the_fault_the_server_names() {
     let found = problems(&verdict, "user.o.json");
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0]["code"], "invalid_schema");
-    assert_eq!(found[0]["path"], "fields.x.enum_values");
+    assert_eq!(found[0]["path"], "/fields/x/enum_values");
     assert!(context(&verdict, "user.o.json").contains("user.gone"));
 }
 
@@ -432,7 +432,10 @@ fn a_table_column_is_judged_after_the_type_it_names_and_refused_where_it_is_abse
         let found = problems(&verdict, file);
         assert_eq!(found.len(), 1, "{file}: {found:?}");
         assert_eq!(found[0]["code"], "invalid_schema");
-        assert_eq!(found[0]["path"], "tables.rows.columns.who.type_constraints");
+        assert_eq!(
+            found[0]["path"],
+            "/tables/rows/columns/who/type_constraints"
+        );
     }
     assert!(context(&verdict, "user.col-a.json").contains("loop"));
 }
@@ -664,7 +667,7 @@ fn the_markdown_file_beside_a_definition_is_judged_as_its_guidance() {
     assert_eq!(ran.code, 1, "{}", ran.stdout);
     let found = problems(&verdict, "user.note.json");
     assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0]["path"], "guidance");
+    assert_eq!(found[0]["path"], "/guidance");
     assert_eq!(found[0]["code"], "invalid_schema");
 
     std::fs::write(folder.path().join("user.note.md"), "Use it.").unwrap();
@@ -706,7 +709,7 @@ fn a_markdown_link_is_followed_and_a_dangling_one_or_a_folder_is_unreadable() {
     std::os::unix::fs::symlink(elsewhere.path().join("text.md"), &link).unwrap();
     let (ran, verdict) = check_json(folder.path());
     assert_eq!(ran.code, 1, "{}", ran.stdout);
-    assert_eq!(problems(&verdict, "user.note.json")[0]["path"], "guidance");
+    assert_eq!(problems(&verdict, "user.note.json")[0]["path"], "/guidance");
     assert_eq!(
         problems(&verdict, "user.note.json")[0]["code"],
         "invalid_schema"

@@ -298,6 +298,14 @@ async fn a_digest_lends_only_where_its_writer_uploaded_it_or_could_read_it() {
     assert_eq!(marfa.of_item(task), vec![item(&hash, false)]);
 }
 
+fn names_the_blob_ref(details: &Value) {
+    assert_eq!(details["field"], "blob_ref", "{details}");
+    let errors = details["errors"].as_array().expect("entries");
+    assert_eq!(errors.len(), 1, "{details}");
+    assert_eq!(errors[0]["path"], "/properties/blob_ref", "{details}");
+    assert!(errors[0]["message"].is_string(), "{details}");
+}
+
 #[tokio::test]
 async fn a_file_naming_bytes_its_writer_never_proved_is_refused_alike_and_leaves_nothing() {
     let marfa = Instance::start().await;
@@ -317,6 +325,7 @@ async fn a_file_naming_bytes_its_writer_never_proved_is_refused_alike_and_leaves
         .await;
     assert_eq!(refused.status, StatusCode::NOT_FOUND, "{}", refused.text);
     assert_eq!(refused.code(), "blob_not_found");
+    names_the_blob_ref(&refused.json()["error"]["details"]);
     assert_eq!(refused.text, unknown.text);
     assert_eq!((marfa.items(), marfa.references()), (items, references));
 
@@ -513,6 +522,9 @@ async fn a_bulk_page_refuses_the_one_entry_and_an_atomic_page_stores_none_of_it(
     let page = json!({ "atomic": true, "items": entries.clone() });
     let refused = marfa.call(&writer, Method::POST, "/items/bulk", page).await;
     assert!(refused.status.is_client_error(), "{}", refused.text);
+    let rolled_back = refused.json()["error"]["details"].clone();
+    assert_eq!(rolled_back["index"], 1, "{rolled_back}");
+    names_the_blob_ref(&rolled_back["details"]);
     assert_eq!((marfa.items(), marfa.references()), (0, 0));
 
     let page = json!({ "atomic": false, "items": entries });
@@ -522,6 +534,7 @@ async fn a_bulk_page_refuses_the_one_entry_and_an_atomic_page_stores_none_of_it(
     assert_eq!(results[0]["outcome"], "created", "{results}");
     assert_eq!(results[1]["outcome"], "errored", "{results}");
     assert_eq!(results[1]["error"]["code"], "blob_not_found", "{results}");
+    names_the_blob_ref(&results[1]["error"]["details"]);
     assert_eq!(results[2]["outcome"], "created", "{results}");
     assert_eq!(marfa.items(), 2);
     assert_eq!(

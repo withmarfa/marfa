@@ -2961,7 +2961,7 @@ describe("every command holds the server to the contract", () => {
               error: {
                 code: "validation_error",
                 message: "refused by its own rules",
-                details: { errors: [{ path: "defaults.type" }] },
+                details: { errors: [{ path: "/defaults/type" }] },
               },
             },
           ],
@@ -2982,7 +2982,7 @@ describe("every command holds the server to the contract", () => {
     ]);
     expect(outcome.code, outcome.stdout).not.toBe(0);
     expect(outcome.stdout).toContain(
-      "folder refused-folder query.types, validation_error: refused by its own rules (at defaults.type)",
+      "folder refused-folder query.types, validation_error: refused by its own rules (at /defaults/type)",
     );
     expect(outcome.stderr).toContain(
       "1 setting the dry run showed couldn't be changed",

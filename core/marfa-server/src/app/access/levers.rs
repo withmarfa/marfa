@@ -49,8 +49,9 @@ impl Levers {
     }
 
     pub fn from_body_at(value: &Value, at: &str) -> Result<Levers> {
-        let refused = |path: &str| {
-            let message = format!("{path} is not a valid lever setting.");
+        let refused = |name: &str| {
+            let message = format!("{name} is not a valid lever setting.");
+            let path = format!("/{}", name.replace('.', "/"));
             Refusal::validation(message.clone())
                 .with_detail("errors", json!([{ "path": path, "message": message }]))
         };

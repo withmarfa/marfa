@@ -9,9 +9,11 @@ use marfa_core::folder::{MISSING, Registry, WatchRecord, access_said, macos_asks
 use serde::{Deserialize, Serialize};
 
 use crate::error::CliError;
+use crate::launcher;
 use crate::macos_access::{self, Found};
 use crate::output;
 use crate::remote::Named;
+use crate::server::{launchd, process};
 
 pub const LABEL: &str = "so.marfa.folder-watch";
 
@@ -32,8 +34,6 @@ const NICE: u8 = 10;
 
 const IO_PRIORITY: u8 = 7;
 
-const UNLOAD_WAIT: Duration = Duration::from_secs(10);
-
 #[derive(Debug, Subcommand)]
 pub enum AutostartCommand {
     /// Sync every folder from login, and start now: writes a launchd agent on
@@ -42,11 +42,12 @@ pub enum AutostartCommand {
     /// credential and no server: each folder uses the server its copy came
     /// from and the credential the keychain keeps for it. Run again, it
     /// changes nothing unless the agent would differ, as one written by an
-    /// earlier build does. The watch runs at a lower CPU and I/O priority, so
-    /// it gives way to foreground work but keeps working when every core is
-    /// busy. Once a new build is installed at the binary's path, as an
-    /// upgrade does, the watch ends after the passes under way finish and the
-    /// service manager starts the new build.
+    /// earlier build does, or the copy of `marfa` that launchd starts is
+    /// missing or broken. The watch runs at a lower CPU priority, and on Linux
+    /// at a lower I/O priority too, so it gives way to foreground work but
+    /// keeps working when every core is busy. Once a new build is installed at
+    /// the binary's path, as an upgrade does, the watch ends after the passes
+    /// under way finish and the service manager starts the new build.
     ///
     /// The watch writes to its log, `folder-watch.log` beside the folder
     /// registry. An error it makes before it opens the log goes, on macOS, to
@@ -215,19 +216,18 @@ impl Agent {
         Ok(arguments)
     }
 
-    fn render(&self, manager: Manager) -> Result<String, CliError> {
+    fn render(&self, manager: Manager, launcher: &Path) -> Result<String, CliError> {
         match manager {
-            Manager::Launchd => self.plist(),
+            Manager::Launchd => self.plist(launcher),
             Manager::Systemd => self.unit(),
         }
     }
 
     /// Avoid `Background` process-wide throttling: it can starve the watch's
     /// utility-QoS threads when every core is busy.
-    fn plist(&self) -> Result<String, CliError> {
-        let arguments = self
-            .arguments()?
-            .iter()
+    fn plist(&self, launcher: &Path) -> Result<String, CliError> {
+        let arguments = std::iter::once(text(launcher)?)
+            .chain(self.arguments()?)
             .map(|argument| format!("\t\t<string>{}</string>\n", xml(argument)))
             .collect::<String>();
         Ok(format!(
@@ -258,13 +258,14 @@ impl Agent {
 \t</dict>
 \t<key>ThrottleInterval</key>
 \t<integer>{RESTART_SECONDS}</integer>
+\t<key>ExitTimeOut</key>
+\t<integer>{exit}</integer>
 \t<key>Nice</key>
 \t<integer>{NICE}</integer>
-\t<key>LowPriorityIO</key>
-\t<true/>
 </dict>
 </plist>
 ",
+            exit = launchd::EXIT_TIME_OUT,
             registry_env = marfa_core::folder::REGISTRY_ENV,
             registry = xml(text(&self.registry)?),
             telemetry = match &self.telemetry_file {
@@ -324,7 +325,7 @@ WantedBy=default.target
     fn read(manager: Manager, written: &str) -> Option<Agent> {
         let (mut arguments, registry, telemetry_file) = match manager {
             Manager::Launchd => (
-                plist_strings(after(written, "<key>ProgramArguments</key>")?, "</array>")?,
+                launcher::program_of(written)?,
                 // A string never holds a bare `<`, so the key is found only as one.
                 plist_strings(
                     after(
@@ -390,9 +391,9 @@ WantedBy=default.target
     }
 }
 
-fn outdated(manager: Manager, written: &str) -> bool {
+fn outdated(manager: Manager, launcher: &Path, written: &str) -> bool {
     Agent::read(manager, written)
-        .and_then(|agent| agent.render(manager).ok())
+        .and_then(|agent| agent.render(manager, launcher).ok())
         .is_some_and(|wanted| wanted != written)
 }
 
@@ -520,6 +521,7 @@ struct Place {
     manager: Manager,
     file: PathBuf,
     tool: PathBuf,
+    launcher: PathBuf,
 }
 
 impl Place {
@@ -583,6 +585,7 @@ impl Place {
             manager,
             file,
             tool,
+            launcher: launcher::path(&home),
         })
     }
 
@@ -642,7 +645,10 @@ impl Place {
                     .ran(&["print", &Place::target()])
                     .map_err(|error| error.to_string())?;
                 match ran.status.code() {
-                    Some(0) => Ok(launchd_state(&String::from_utf8_lossy(&ran.stdout))),
+                    Some(0) => Ok(launchd_state(
+                        &String::from_utf8_lossy(&ran.stdout),
+                        &self.launcher,
+                    )),
                     // launchctl's own word for a service it does not hold.
                     Some(113) => Ok(State::default()),
                     _ => Err(format!(
@@ -678,7 +684,7 @@ impl Place {
     fn bootout(&self) -> Result<(), CliError> {
         self.must(&["bootout", &Place::target()])?;
         let started = Instant::now();
-        while started.elapsed() < UNLOAD_WAIT {
+        while started.elapsed() < launchd::UNLOAD_WAIT {
             if self.state().is_ok_and(|state| !state.loaded) {
                 return Ok(());
             }
@@ -686,7 +692,7 @@ impl Place {
         }
         Err(CliError::Io(std::io::Error::other(format!(
             "launchd still holds {LABEL} {} seconds after it was unloaded",
-            UNLOAD_WAIT.as_secs()
+            launchd::UNLOAD_WAIT.as_secs()
         ))))
     }
 }
@@ -713,7 +719,12 @@ fn resume(
         return Ok(false);
     }
     match place.manager {
-        Manager::Launchd => place.must(&["kickstart", "-k", &Place::target()])?,
+        Manager::Launchd => {
+            let _ready = launcher::starts(&place.launcher, &written)
+                .then(|| launcher::ready(&place.launcher, LABEL))
+                .transpose()?;
+            place.must(&["kickstart", "-k", &Place::target()])?;
+        }
         Manager::Systemd => place.must(&["restart", UNIT])?,
     }
     Ok(true)
@@ -757,7 +768,7 @@ struct State {
 }
 
 /// `launchctl print`'s first `state`, `pid` and `last exit code` lines are the service's own.
-fn launchd_state(printed: &str) -> State {
+fn launchd_state(printed: &str, launcher: &Path) -> State {
     let value = |key: &str| {
         printed.lines().find_map(|line| {
             line.trim()
@@ -772,7 +783,14 @@ fn launchd_state(printed: &str) -> State {
         running,
         pid: value("pid")
             .and_then(|pid| pid.parse().ok())
-            .filter(|_| running),
+            .filter(|_| running)
+            .and_then(|pid| {
+                if value("program").map(Path::new) == Some(launcher) {
+                    process::child_of(pid)
+                } else {
+                    Some(pid)
+                }
+            }),
         last_exit: value("last exit code")
             .and_then(|code| code.split(':').next()?.trim().parse().ok()),
         enabled: None,
@@ -934,7 +952,7 @@ fn on(place: &Place, key_file: Option<&Path>, json: bool) -> Result<(), CliError
         Some(_) => Ok(()),
         None => remove(&telemetry_path),
     };
-    let wanted = agent.render(place.manager)?;
+    let wanted = agent.render(place.manager, &place.launcher)?;
     let changed = read_file(&place.file)?.as_deref() != Some(wanted.as_str())
         || !telemetry_file_is(&telemetry_path, carried.content.as_deref())?;
     let state = place
@@ -944,6 +962,10 @@ fn on(place: &Place, key_file: Option<&Path>, json: bool) -> Result<(), CliError
         Manager::Launchd => {
             let loaded = state.loaded;
             agent.make_launchd_log()?;
+            let ready = launcher::ready(&place.launcher, LABEL)?;
+            // Also where the launcher was replaced and the watch could not be let go of.
+            let left_behind = |pid| process::began_before(pid, &place.launcher);
+            let changed = changed || ready.replaced || state.pid.is_some_and(left_behind);
             // Let go of the old agent before the file changes, so a failure
             // leaves the file differing and the next `on` tries again.
             if changed {
@@ -1113,6 +1135,9 @@ fn off(place: &Place, json: bool) -> Result<(), CliError> {
         }
     }
     settings_removed?;
+    if place.manager == Manager::Launchd {
+        launcher::remove_unless_used();
+    }
     let stopped = stopping.map_err(|error| {
         CliError::Io(std::io::Error::other(format!(
             "{}could not stop {}: {error}; the watch may run until it ends or you sign out",
@@ -1431,7 +1456,7 @@ fn status(place: &Place, json: bool) -> Result<(), CliError> {
         manager_error,
         outdated: installed
             .as_deref()
-            .is_some_and(|written| outdated(place.manager, written)),
+            .is_some_and(|written| outdated(place.manager, &place.launcher, written)),
         binary,
         log: agent.as_ref().map(|agent| agent.log.clone()),
         launchd_log: installed
@@ -1606,6 +1631,10 @@ fn describe_status(place: &Place, report: &Status) -> String {
 mod tests {
     use super::*;
 
+    fn launcher() -> &'static Path {
+        Path::new("/home/x/Library/Application Support/Marfa/marfa")
+    }
+
     #[test]
     fn the_telemetry_file_is_current_only_when_text_mode_owner_and_type_are_right() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -1656,13 +1685,19 @@ mod tests {
             ),
         )
         .unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let starts = launcher::path(dir);
+        std::fs::create_dir_all(starts.parent().unwrap()).unwrap();
+        std::fs::write(&starts, "#!/bin/sh\nexec \"$@\"\n").unwrap();
+        for program in [&tool, &starts] {
+            std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         let file = dir.join("agent");
         (
             Place {
                 manager,
                 file,
                 tool,
+                launcher: starts,
             },
             asked,
         )
@@ -1681,7 +1716,13 @@ mod tests {
                 "{manager:?} was asked with nothing installed"
             );
             // Installed and held, listing a folder of that server: restarted.
-            std::fs::write(&place.file, agent("/bin/marfa").render(manager).unwrap()).unwrap();
+            std::fs::write(
+                &place.file,
+                agent("/bin/marfa")
+                    .render(manager, &place.launcher)
+                    .unwrap(),
+            )
+            .unwrap();
             assert!(resume(&place, "https://one.test", here).unwrap());
             let asked_of = std::fs::read_to_string(&asked).unwrap();
             let restart = match manager {
@@ -1701,12 +1742,18 @@ mod tests {
             key_file: Some("/home/me/watch.env".into()),
             ..agent("/bin/marfa")
         };
-        std::fs::write(&place.file, keyed.render(Manager::Launchd).unwrap()).unwrap();
+        std::fs::write(
+            &place.file,
+            keyed.render(Manager::Launchd, &place.launcher).unwrap(),
+        )
+        .unwrap();
         // An agent with a key file never reads the keychain.
         assert!(!resume(&place, "https://one.test", here).unwrap());
         std::fs::write(
             &place.file,
-            agent("/bin/marfa").render(Manager::Launchd).unwrap(),
+            agent("/bin/marfa")
+                .render(Manager::Launchd, &place.launcher)
+                .unwrap(),
         )
         .unwrap();
         // No listed folder follows the server the credential is for.
@@ -1717,7 +1764,9 @@ mod tests {
         let (place, asked) = asked_manager(temp.path(), Manager::Launchd, false);
         std::fs::write(
             &place.file,
-            agent("/bin/marfa").render(Manager::Launchd).unwrap(),
+            agent("/bin/marfa")
+                .render(Manager::Launchd, &place.launcher)
+                .unwrap(),
         )
         .unwrap();
         assert!(!resume(&place, "https://one.test", here).unwrap());
@@ -1740,13 +1789,13 @@ mod tests {
         for manager in [Manager::Launchd, Manager::Systemd] {
             let mut carrying = agent("/bin/marfa");
             carrying.telemetry_file = Some("/data/marfa/folder-watch.env".into());
-            let written = carrying.render(manager).unwrap();
+            let written = carrying.render(manager, launcher()).unwrap();
             assert!(written.contains("MARFA_TELEMETRY_FILE"));
             assert!(written.contains("/data/marfa/folder-watch.env"));
             assert_eq!(Agent::read(manager, &written), Some(carrying));
-            assert!(!outdated(manager, &written));
+            assert!(!outdated(manager, launcher(), &written));
             // Witness: with none carried the agent names no file.
-            let bare = agent("/bin/marfa").render(manager).unwrap();
+            let bare = agent("/bin/marfa").render(manager, launcher()).unwrap();
             assert!(!bare.contains("MARFA_TELEMETRY_FILE"));
             assert_eq!(Agent::read(manager, &bare), Some(agent("/bin/marfa")));
         }
@@ -1782,7 +1831,7 @@ mod tests {
 
     #[test]
     fn the_launchd_agent_runs_the_watch_of_every_folder_and_restarts_only_a_failure() {
-        let plist = agent("/bin/marfa").plist().unwrap();
+        let plist = agent("/bin/marfa").plist(launcher()).unwrap();
         assert!(plist.contains("<key>Label</key>\n\t<string>so.marfa.folder-watch</string>"));
         assert!(plist.contains(
             "\t\t<string>/bin/marfa</string>\n\t\t<string>folders</string>\n\t\t<string>watch</string>\n\t\t<string>--exit-on-new-build</string>\n\t\t<string>--log</string>\n\t\t<string>/data/marfa/folder-watch.log</string>\n\t</array>"
@@ -1796,8 +1845,26 @@ mod tests {
     }
 
     #[test]
+    fn the_launchd_agent_starts_the_launcher_and_is_read_back_as_the_program_it_starts() {
+        let agent = agent("/bin/marfa");
+        let plist = agent.plist(launcher()).unwrap();
+        assert!(plist.contains(
+            "<array>\n\t\t<string>/home/x/Library/Application Support/Marfa/marfa</string>\n\t\t<string>/bin/marfa</string>\n\t\t<string>folders</string>"
+        ));
+        assert!(plist.contains("\t<key>ExitTimeOut</key>\n\t<integer>25</integer>\n"));
+        assert_eq!(Agent::read(Manager::Launchd, &plist), Some(agent.clone()));
+        // An agent of an earlier release names the program alone.
+        let earlier = plist.replace(
+            "\t\t<string>/home/x/Library/Application Support/Marfa/marfa</string>\n",
+            "",
+        );
+        assert_eq!(Agent::read(Manager::Launchd, &earlier), Some(agent));
+        assert!(outdated(Manager::Launchd, launcher(), &earlier));
+    }
+
+    #[test]
     fn the_launchd_agent_names_a_file_beside_the_log_for_the_output_the_log_does_not_hold() {
-        let plist = agent("/bin/marfa").plist().unwrap();
+        let plist = agent("/bin/marfa").plist(launcher()).unwrap();
         for key in ["StandardOutPath", "StandardErrorPath"] {
             assert!(plist.contains(&format!(
                 "<key>{key}</key>\n\t<string>/data/marfa/folder-watch.launchd.log</string>"
@@ -1811,7 +1878,7 @@ mod tests {
 
     #[test]
     fn the_output_file_an_installed_agent_names_is_read_from_its_property_list() {
-        let plist = agent("/bin/marfa").plist().unwrap();
+        let plist = agent("/bin/marfa").plist(launcher()).unwrap();
         assert_eq!(
             launchd_log_of(&plist),
             Some(PathBuf::from("/data/marfa/folder-watch.launchd.log"))
@@ -1862,10 +1929,10 @@ mod tests {
     }
 
     #[test]
-    fn the_launchd_agent_lowers_the_watch_cpu_and_io_priority_and_is_not_background_work() {
-        let plist = agent("/bin/marfa").plist().unwrap();
+    fn the_launchd_agent_lowers_the_watch_cpu_priority_alone_and_is_not_background_work() {
+        let plist = agent("/bin/marfa").plist(launcher()).unwrap();
         assert!(plist.contains("\t<key>Nice</key>\n\t<integer>10</integer>\n"));
-        assert!(plist.contains("\t<key>LowPriorityIO</key>\n\t<true/>\n"));
+        assert!(!plist.contains("LowPriorityIO"));
         assert!(!plist.contains("ProcessType"));
     }
 
@@ -1890,8 +1957,7 @@ mod tests {
 
     #[test]
     fn an_agent_from_an_earlier_build_is_one_to_replace() {
-        const LAUNCHD_PRIORITY: &str =
-            "\t<key>Nice</key>\n\t<integer>10</integer>\n\t<key>LowPriorityIO</key>\n\t<true/>\n";
+        const LAUNCHD_PRIORITY: &str = "\t<key>Nice</key>\n\t<integer>10</integer>\n";
         for (manager, without, instead) in [
             (Manager::Launchd, LAUNCHD_PRIORITY, ""),
             (
@@ -1900,12 +1966,17 @@ mod tests {
                 "\t<key>ProcessType</key>\n\t<string>Background</string>\n",
             ),
             (
+                Manager::Launchd,
+                LAUNCHD_PRIORITY,
+                "\t<key>Nice</key>\n\t<integer>10</integer>\n\t<key>LowPriorityIO</key>\n\t<true/>\n",
+            ),
+            (
                 Manager::Systemd,
                 "Nice=10\nIOSchedulingClass=best-effort\nIOSchedulingPriority=7\n",
                 "",
             ),
         ] {
-            let current = agent("/bin/marfa").render(manager).unwrap();
+            let current = agent("/bin/marfa").render(manager, launcher()).unwrap();
             assert!(current.contains(without), "{manager:?}");
             let earlier = current.replace(without, instead);
             assert_ne!(earlier, current, "{manager:?}");
@@ -1915,11 +1986,11 @@ mod tests {
                 Some(agent("/bin/marfa")),
                 "{manager:?}"
             );
-            assert!(outdated(manager, &earlier), "{manager:?}");
+            assert!(outdated(manager, launcher(), &earlier), "{manager:?}");
             // Witness: the agent `on` writes now is not.
-            assert!(!outdated(manager, &current), "{manager:?}");
+            assert!(!outdated(manager, launcher(), &current), "{manager:?}");
         }
-        assert!(!outdated(Manager::Launchd, "something else"));
+        assert!(!outdated(Manager::Launchd, launcher(), "something else"));
     }
 
     #[test]
@@ -1932,7 +2003,7 @@ mod tests {
                     ..agent("/bin/marfa")
                 },
             ] {
-                let current = keyed.render(manager).unwrap();
+                let current = keyed.render(manager, launcher()).unwrap();
                 let flag = match manager {
                     Manager::Launchd => "\t\t<string>--exit-on-new-build</string>\n",
                     Manager::Systemd => " \"--exit-on-new-build\"",
@@ -1940,8 +2011,8 @@ mod tests {
                 assert!(current.contains(flag), "{manager:?}");
                 let earlier = current.replace(flag, "");
                 assert_eq!(Agent::read(manager, &earlier), Some(keyed.clone()));
-                assert!(outdated(manager, &earlier), "{manager:?}");
-                assert!(!outdated(manager, &current), "{manager:?}");
+                assert!(outdated(manager, launcher(), &earlier), "{manager:?}");
+                assert!(!outdated(manager, launcher(), &current), "{manager:?}");
             }
         }
     }
@@ -1949,7 +2020,7 @@ mod tests {
     #[test]
     fn neither_file_holds_a_credential_or_a_server() {
         for manager in [Manager::Launchd, Manager::Systemd] {
-            let written = agent("/bin/marfa").render(manager).unwrap();
+            let written = agent("/bin/marfa").render(manager, launcher()).unwrap();
             for name in [
                 "MARFA_API_KEY",
                 "MARFA_API_URL",
@@ -1970,7 +2041,7 @@ mod tests {
             key_file: Some("/home/me/.config/marfa/watch.env".into()),
             ..agent("/bin/marfa")
         };
-        let plist = keyed.plist().unwrap();
+        let plist = keyed.plist(launcher()).unwrap();
         assert!(plist.contains(
             "\t\t<string>watch</string>\n\t\t<string>--key-file</string>\n\t\t<string>/home/me/.config/marfa/watch.env</string>\n\t\t<string>--exit-on-new-build</string>\n\t\t<string>--log</string>"
         ));
@@ -1981,7 +2052,7 @@ mod tests {
             )
         );
         for manager in [Manager::Launchd, Manager::Systemd] {
-            let written = keyed.render(manager).unwrap();
+            let written = keyed.render(manager, launcher()).unwrap();
             for name in [
                 "MARFA_API_KEY",
                 "MARFA_API_URL",
@@ -1999,7 +2070,7 @@ mod tests {
             // The witness: an agent with none is another agent.
             assert_ne!(
                 written,
-                agent("/bin/marfa").render(manager).unwrap(),
+                agent("/bin/marfa").render(manager, launcher()).unwrap(),
                 "{manager:?}"
             );
         }
@@ -2009,7 +2080,7 @@ mod tests {
     fn untidy_paths_are_read_back_as_written() {
         let untidy = "/Apps & Tools/<marfa> \"100%\" $HOME\\bin/marfa";
         for manager in [Manager::Launchd, Manager::Systemd] {
-            let written = agent(untidy).render(manager).unwrap();
+            let written = agent(untidy).render(manager, launcher()).unwrap();
             assert_eq!(
                 Agent::read(manager, &written),
                 Some(agent(untidy)),
@@ -2028,9 +2099,13 @@ mod tests {
 
     #[test]
     fn a_path_with_a_control_character_is_refused() {
-        let error = agent("/bin/mar\nfa").render(Manager::Systemd).unwrap_err();
+        let error = agent("/bin/mar\nfa")
+            .render(Manager::Systemd, launcher())
+            .unwrap_err();
         assert!(matches!(error, CliError::Invalid(_)), "{error}");
-        let error = agent("/bin/mar\tfa").render(Manager::Launchd).unwrap_err();
+        let error = agent("/bin/mar\tfa")
+            .render(Manager::Launchd, launcher())
+            .unwrap_err();
         assert!(matches!(error, CliError::Invalid(_)), "{error}");
     }
 
@@ -2050,7 +2125,7 @@ mod tests {
     fn launchctl_print_says_whether_the_watch_runs() {
         let printed = "gui/501/so.marfa.folder-watch = {\n\tactive count = 1\n\tpath = /x.plist\n\ttype = LaunchAgent\n\tstate = running\n\n\tprogram = /bin/marfa\n\tpid = 4821\n\tlast exit code = 2\n\tendpoints = {\n\t\tstate = active\n\t}\n}\n";
         assert_eq!(
-            launchd_state(printed),
+            launchd_state(printed, launcher()),
             State {
                 loaded: true,
                 running: true,
@@ -2060,9 +2135,24 @@ mod tests {
                 reload: None,
             }
         );
+        // The launcher's own process is never given as the watch's.
+        let launched = printed
+            .replace("/bin/marfa", launcher().to_str().unwrap())
+            .replace("4821", &std::process::id().to_string());
+        assert_eq!(launchd_state(&launched, launcher()).pid, None);
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let launched = launchd_state(&launched, launcher()).pid;
+        child.kill().unwrap();
+        child.wait().unwrap();
+        if cfg!(target_os = "macos") {
+            assert_eq!(launched, Some(child.id()));
+        }
         let waiting = "gui/501/so.marfa.folder-watch = {\n\tstate = not running\n\tlast exit code = 78: EX_CONFIG\n}\n";
         assert_eq!(
-            launchd_state(waiting),
+            launchd_state(waiting, launcher()),
             State {
                 loaded: true,
                 running: false,

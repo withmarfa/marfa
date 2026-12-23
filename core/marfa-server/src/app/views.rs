@@ -1,5 +1,6 @@
 use marfa_rules::catalog::STATUS_GROUPS;
 use marfa_rules::folder::is_hidden;
+use marfa_rules::pointer::token;
 use marfa_rules::query::{EVERY_TYPE, StateFault, check_states};
 use marfa_rules::{filter, validation};
 use serde_json::{Map, Value, json};
@@ -105,12 +106,12 @@ fn is_edge_field(field: &str, catalog: &Catalog) -> bool {
 
 pub(crate) fn check_title(value: &Value) -> Result<()> {
     let Some(title) = value.as_str() else {
-        return Err(at("title", "title must be a string."));
+        return Err(at("/title", "title must be a string."));
     };
     let length = title.chars().count();
     if length == 0 || length > MAX_TITLE {
         return Err(at(
-            "title",
+            "/title",
             format!("title holds 1 to {MAX_TITLE} characters."),
         ));
     }
@@ -119,16 +120,16 @@ pub(crate) fn check_title(value: &Value) -> Result<()> {
 
 fn check_types(value: &Value, catalog: &Catalog, every_type: bool) -> Result<()> {
     let Some(types) = value.as_array() else {
-        return Err(at("query.types", "query.types must be a list."));
+        return Err(at("/query/types", "query.types must be a list."));
     };
     if types.len() > MAX_TYPES {
         return Err(at(
-            "query.types",
+            "/query/types",
             format!("query.types holds at most {MAX_TYPES} types."),
         ));
     }
     for (index, entry) in types.iter().enumerate() {
-        let path = format!("query.types.{index}");
+        let path = format!("/query/types/{index}");
         let Some(type_id) = entry.as_str() else {
             return Err(at(&path, "A type is a string."));
         };
@@ -153,7 +154,7 @@ fn check_types(value: &Value, catalog: &Catalog, every_type: bool) -> Result<()>
 
 pub(crate) fn check_query(value: &Value, catalog: &Catalog, folder: bool) -> Result<()> {
     let Some(query) = value.as_object() else {
-        return Err(at("query", "query must be an object."));
+        return Err(at("/query", "query must be an object."));
     };
     if let Some(types) = query.get("types") {
         check_types(types, catalog, folder)?;
@@ -161,20 +162,20 @@ pub(crate) fn check_query(value: &Value, catalog: &Catalog, folder: bool) -> Res
     if let Some(tier) = query.get("tier")
         && !tier.as_str().is_some_and(|tier| TIERS.contains(&tier))
     {
-        return Err(at("query.tier", "query.tier is library, feed or all."));
+        return Err(at("/query/tier", "query.tier is library, feed or all."));
     }
     if let Some(states) = query.get("state") {
         let Some(states) = states.as_array() else {
-            return Err(at("query.state", "query.state is a list of states."));
+            return Err(at("/query/state", "query.state is a list of states."));
         };
         let named: Vec<&str> = states
             .iter()
             .map(|state| state.as_str().unwrap_or_default())
             .collect();
         check_states(&named).map_err(|fault| match fault {
-            StateFault::Empty => at("query.state", "query.state is a list of states."),
+            StateFault::Empty => at("/query/state", "query.state is a list of states."),
             StateFault::Unknown(index) => at(
-                &format!("query.state.{index}"),
+                &format!("/query/state/{index}"),
                 "A query lists the active and archived states.",
             ),
         })?;
@@ -182,11 +183,11 @@ pub(crate) fn check_query(value: &Value, catalog: &Catalog, folder: bool) -> Res
     if let Some(text) = query.get("filter") {
         let Some(text) = text.as_str() else {
             return Err(at(
-                "query.filter",
+                "/query/filter",
                 "query.filter must be a filter expression as text, such as properties.status eq \"open\".",
             ));
         };
-        filter::parse(text).map_err(|error| at("query.filter", error.message))?;
+        filter::parse(text).map_err(|error| at("/query/filter", error.message))?;
     }
     if let Some(beneath) = query.get("beneath") {
         let named = beneath.as_str().filter(|named| !named.is_empty());
@@ -196,11 +197,11 @@ pub(crate) fn check_query(value: &Value, catalog: &Catalog, folder: bool) -> Res
             Some(id) if validation::id("query.beneath", id).is_ok() => {}
             _ if folder => {
                 return Err(at(
-                    "query.beneath",
+                    "/query/beneath",
                     "query.beneath must be an item ID or the path of a file inside the folder.",
                 ));
             }
-            _ => return Err(at("query.beneath", "query.beneath must be an item ID.")),
+            _ => return Err(at("/query/beneath", "query.beneath must be an item ID.")),
         }
     }
     Ok(())
@@ -208,17 +209,17 @@ pub(crate) fn check_query(value: &Value, catalog: &Catalog, folder: bool) -> Res
 
 fn check_sort(value: &Value) -> Result<()> {
     let Some(keys) = value.as_array() else {
-        return Err(at("sort", "sort must be a list."));
+        return Err(at("/sort", "sort must be a list."));
     };
     if keys.len() > MAX_SORT_KEYS {
         return Err(at(
-            "sort",
+            "/sort",
             format!("sort holds at most {MAX_SORT_KEYS} keys."),
         ));
     }
     for (index, key) in keys.iter().enumerate() {
         let Some(key) = key.as_object() else {
-            return Err(at(&format!("sort.{index}"), "A sort key is an object."));
+            return Err(at(&format!("/sort/{index}"), "A sort key is an object."));
         };
         if !key
             .get("by")
@@ -226,7 +227,7 @@ fn check_sort(value: &Value) -> Result<()> {
             .is_some_and(is_sort_field)
         {
             return Err(at(
-                &format!("sort.{index}.by"),
+                &format!("/sort/{index}/by"),
                 "A view sorts by an own field, last_activity_at or properties.<name>.",
             ));
         }
@@ -235,7 +236,7 @@ fn check_sort(value: &Value) -> Result<()> {
             Some("asc" | "desc")
         ) {
             return Err(at(
-                &format!("sort.{index}.direction"),
+                &format!("/sort/{index}/direction"),
                 "direction is asc or desc.",
             ));
         }
@@ -249,11 +250,14 @@ fn check_scalars(group: &Map<String, Value>, name: &str) -> Result<()> {
     };
     let path = format!("group.{name}");
     let Some(values) = value.as_array() else {
-        return Err(at(&path, format!("{path} must be a list.")));
+        return Err(at(
+            &format!("/group/{name}"),
+            format!("{path} must be a list."),
+        ));
     };
     if values.len() > MAX_GROUP_VALUES {
         return Err(at(
-            &path,
+            &format!("/group/{name}"),
             format!("{path} holds at most {MAX_GROUP_VALUES} values."),
         ));
     }
@@ -261,7 +265,10 @@ fn check_scalars(group: &Map<String, Value>, name: &str) -> Result<()> {
         .iter()
         .position(|value| value.is_array() || value.is_object())
     {
-        return Err(at(&format!("{path}.{index}"), "A group value is a scalar."));
+        return Err(at(
+            &format!("/group/{name}/{index}"),
+            "A group value is a scalar.",
+        ));
     }
     Ok(())
 }
@@ -302,7 +309,7 @@ fn check_closed(group: &Map<String, Value>, name: &str, closed: Closed) -> Resul
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice);
     match values.iter().position(|value| !closed.takes(value)) {
-        Some(index) => Err(at(&format!("group.{name}.{index}"), closed.message())),
+        Some(index) => Err(at(&format!("/group/{name}/{index}"), closed.message())),
         None => Ok(()),
     }
 }
@@ -313,33 +320,33 @@ fn check_bucket(bucket: &Value, by: &str, catalog: &Catalog) -> Result<Option<Cl
         .filter(|bucket| *bucket == PRESENCE || DATE_BUCKETS.contains(bucket))
     else {
         return Err(at(
-            "group.bucket",
+            "/group/bucket",
             "group.bucket is day, week, month, year or presence.",
         ));
     };
     if bucket == PRESENCE {
         if by != "tags" && !is_property(by) && !is_edge_field(by, catalog) {
             return Err(at(
-                "group.bucket",
+                "/group/bucket",
                 "A presence bucket groups tags, a property or an edge type.",
             ));
         }
         return Ok(Some(Closed::Presence));
     }
     if !DATE_FIELDS.contains(&by) && !is_property(by) {
-        return Err(at("group.bucket", "A date bucket groups a date field."));
+        return Err(at("/group/bucket", "A date bucket groups a date field."));
     }
     Ok(None)
 }
 
 fn check_group(value: &Value, catalog: &Catalog) -> Result<()> {
     let Some(group) = value.as_object() else {
-        return Err(at("group", "group must be an object."));
+        return Err(at("/group", "group must be an object."));
     };
     let by = group.get("by").and_then(Value::as_str).unwrap_or_default();
     if !is_group_field(by) && !GROUP_ONLY.contains(&by) && !is_edge_field(by, catalog) {
         return Err(at(
-            "group.by",
+            "/group/by",
             "A view groups by an own field, status_group, properties.<name>, or a registered edge type.",
         ));
     }
@@ -377,7 +384,10 @@ pub fn check(settings: &Map<String, Value>, catalog: &Catalog) -> Result<()> {
 
 pub fn refuse_null(settings: &Map<String, Value>) -> Result<()> {
     match settings.iter().find(|(_, value)| value.is_null()) {
-        Some((name, _)) => Err(at(name, format!("{name} cannot be null."))),
+        Some((name, _)) => Err(at(
+            &format!("/{}", token(name)),
+            format!("{name} cannot be null."),
+        )),
         None => Ok(()),
     }
 }

@@ -55,7 +55,7 @@ pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>)
     caller.require(Permission::ItemsPurge)?;
     let type_id = text(&arguments, "type");
     if let Some(type_id) = &type_id {
-        check_id(type_id, "type")?;
+        check_id(type_id, "/type")?;
     }
     let q = text(&arguments, "q").unwrap_or_default();
     let cursor = text(&arguments, "cursor");

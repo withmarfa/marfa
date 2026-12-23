@@ -8,8 +8,8 @@ use serde_json::{Map, Value};
 use super::answer::Answer;
 use super::body::{Bag, ReadBody, only_declared};
 use super::items::{
-    Sent, declared_type, fingerprint_of, inline_of, invalid_field, keyed, properties_of,
-    read_only_reason_of, strings_of, tags_of, text_of, time_of, version_of,
+    Sent, declared_type, fingerprint_of, inline_of, invalid_field, keyed, member, missing_member,
+    properties_of, read_only_reason_of, strings_of, tags_of, text_of, tier_of, time_of, version_of,
 };
 use super::query;
 use crate::app::App;
@@ -17,7 +17,6 @@ use crate::app::access::Caller;
 use crate::app::items::bulk::{self, Asked, Entry, rollback};
 use crate::app::items::write::{Put, ruled};
 use crate::app::refusal::{Refusal, Result};
-use crate::app::types::missing_field;
 
 const PAGE_FIELDS: [&str; 5] = ["mode", "atomic", "retype", "enable_fanout", "items"];
 const ENTRY_FIELDS: [&str; 16] = [
@@ -44,7 +43,10 @@ fn flag_of(sent: &Map<String, Value>, field: &str) -> Result<Option<bool>> {
     match sent.get(field) {
         None => Ok(None),
         Some(Value::Bool(flag)) => Ok(Some(*flag)),
-        Some(_) => Err(invalid_field(field, format!("{field} must be a boolean."))),
+        Some(_) => Err(invalid_field(
+            &member(field),
+            format!("{field} must be a boolean."),
+        )),
     }
 }
 
@@ -73,7 +75,7 @@ fn judge_text(entry: &Map<String, Value>) -> Result<()> {
 
 fn entry_of(mut sent: Map<String, Value>, create_only: bool) -> Result<Entry> {
     let Some(type_id) = declared_type(&sent)? else {
-        return Err(missing_field("type"));
+        return Err(missing_member("type"));
     };
     let properties = properties_of(&mut sent)?;
     let id = text_of(&sent, "id")?;
@@ -85,7 +87,7 @@ fn entry_of(mut sent: Map<String, Value>, create_only: bool) -> Result<Entry> {
         Some("replace") => true,
         Some(_) => {
             return Err(invalid_field(
-                "properties_mode",
+                "/properties_mode",
                 "properties_mode is merge or replace.",
             ));
         }
@@ -102,11 +104,11 @@ fn entry_of(mut sent: Map<String, Value>, create_only: bool) -> Result<Entry> {
             create_only,
             version: version_of(&sent)?,
             fingerprint: fingerprint_of(&sent, "fingerprint", "version")?,
-            tier: text_of(&sent, "tier")?,
+            tier: tier_of(&sent)?,
             tags: sent.get("tags").map(tags_of).transpose()?,
             read_tags: sent
                 .get("read_tags")
-                .map(|read| strings_of(read, "read_tags"))
+                .map(|read| strings_of(read, "/read_tags"))
                 .transpose()?,
             edges: inline_of(&sent)?,
             read_only_reason: read_only_reason_of(&sent)?,
@@ -132,15 +134,15 @@ pub(super) fn asked_from(
     let mode = match text_of(&sent, "mode")?.as_deref() {
         None | Some("upsert") => "upsert",
         Some("create_only") => "create_only",
-        Some(_) => return Err(invalid_field("mode", "mode is upsert or create_only.")),
+        Some(_) => return Err(invalid_field("/mode", "mode is upsert or create_only.")),
     };
     let atomic = flag_of(&sent, "atomic")?.unwrap_or(true);
     let retype = flag_of(&sent, "retype")?.unwrap_or(false);
     let fanout = flag_of(&sent, "enable_fanout")?.unwrap_or(false);
     let items = match sent.remove("items") {
-        None => return Err(missing_field("items")),
+        None => return Err(missing_member("items")),
         Some(Value::Array(items)) => items,
-        Some(_) => return Err(invalid_field("items", "items must be a list.")),
+        Some(_) => return Err(invalid_field("/items", "items must be a list.")),
     };
     if items.len() > MAX_ENTRIES {
         return Err(
@@ -158,8 +160,10 @@ pub(super) fn asked_from(
     {
         return Err(rollback(index, refusal));
     }
-    for entry in declared.iter().flatten() {
-        judge_text(entry)?;
+    for (index, entry) in declared.iter().enumerate() {
+        if let Ok(entry) = entry {
+            judge_text(entry).map_err(|refusal| refusal.within(&format!("/items/{index}")))?;
+        }
     }
     let create_only = mode == "create_only";
     Ok(Asked {

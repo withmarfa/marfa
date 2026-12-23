@@ -70,7 +70,7 @@ describe("type identifier validation on item creation", () => {
     // pass if the grammar gate went and the body were refused elsewhere.
     const errors = r.error?.error.details?.errors as
       { path: string }[] | undefined;
-    expect(errors?.[0]?.path).toBe("type");
+    expect(errors?.[0]?.path).toBe("/type");
   });
 
   it("rejects uppercase characters in type identifier (Core.Bookmark)", async () => {
@@ -83,7 +83,7 @@ describe("type identifier validation on item creation", () => {
     expect(r.error?.error.code).toBe("validation_error");
     const errors = r.error?.error.details?.errors as
       { path: string }[] | undefined;
-    expect(errors?.[0]?.path).toBe("type");
+    expect(errors?.[0]?.path).toBe("/type");
   });
 
   it("accepts underscores in type identifier segments (eval.custom_type)", async () => {
@@ -126,7 +126,7 @@ describe("type identifier validation on item creation", () => {
     expect(r.error?.error.code).toBe("validation_error");
     const errors = r.error?.error.details?.errors as
       { path: string }[] | undefined;
-    expect(errors?.[0]?.path).toBe("type");
+    expect(errors?.[0]?.path).toBe("/type");
   });
 
   it("refuses a segment that does not start with a letter, an empty segment and a trailing dot", async () => {
@@ -150,7 +150,7 @@ describe("type identifier validation on item creation", () => {
       expect(r.error?.error.code, type).toBe("validation_error");
       const errors = r.error?.error.details?.errors as
         { path: string }[] | undefined;
-      expect(errors?.[0]?.path, type).toBe("type");
+      expect(errors?.[0]?.path, type).toBe("/type");
     }
   });
 });

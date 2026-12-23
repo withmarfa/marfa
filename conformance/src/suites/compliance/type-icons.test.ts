@@ -120,7 +120,7 @@ describe("a type's icon", () => {
       });
       expect(posted.status, `POST /types with ${bad}`).toBe(400);
       expect(posted.error?.error.code).toBe("invalid_schema");
-      expect(JSON.stringify(posted.error)).toContain("display_hints.icon");
+      expect(JSON.stringify(posted.error)).toContain("/display_hints/icon");
 
       const replaced = await client.replaceType(id, {
         id,
@@ -129,7 +129,7 @@ describe("a type's icon", () => {
       });
       expect(replaced.status, `PUT /types/{id} with ${bad}`).toBe(400);
       expect(replaced.error?.error.code).toBe("invalid_schema");
-      expect(JSON.stringify(replaced.error)).toContain("display_hints.icon");
+      expect(JSON.stringify(replaced.error)).toContain("/display_hints/icon");
 
       const normalized = await client.rawRequest("/types/normalize", {
         method: "POST",
@@ -140,7 +140,7 @@ describe("a type's icon", () => {
         },
       });
       expect(normalized.status, `POST /types/normalize with ${bad}`).toBe(400);
-      expect(JSON.stringify(normalized.error)).toContain("display_hints.icon");
+      expect(JSON.stringify(normalized.error)).toContain("/display_hints/icon");
     }
     expect(await iconOf(id)).toBe("lucide:star");
   });
@@ -378,7 +378,7 @@ describe("the owner's icon for a type", () => {
       expect(refused.status, JSON.stringify(bad)).toBe(400);
       expect(refused.error?.error.code).toBe("invalid_schema");
       expect(JSON.stringify(refused.error?.error.details)).toContain(
-        '"field":"icon"',
+        '"path":"/icon"',
       );
     }
     for (const bad of [7, null]) {

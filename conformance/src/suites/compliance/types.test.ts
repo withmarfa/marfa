@@ -247,7 +247,7 @@ describe("type registration and listing", () => {
     // pass if the grammar gate went and the body were refused elsewhere.
     const errors = r.error?.error.details?.errors as
       { path: string }[] | undefined;
-    expect(errors?.[0]?.path).toBe("id");
+    expect(errors?.[0]?.path).toBe("/id");
   });
 
   it("rejects type registration without fields", async () => {
@@ -265,8 +265,8 @@ describe("type registration and listing", () => {
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("invalid_schema");
     const errors = r.error?.error.details?.errors as
-      { field: string }[] | undefined;
-    expect(errors?.map((e) => e.field)).toContain("id");
+      { path: string }[] | undefined;
+    expect(errors?.map((e) => e.path)).toContain("/id");
 
     // The witness: the same fields with an id register.
     const registered = await client.registerType({
@@ -325,11 +325,11 @@ describe("type registration and listing", () => {
       expect(r.status, name).toBe(400);
       expect(r.error?.error.code, name).toBe("property_shadows_field");
       const errors = r.error?.error.details?.errors as
-        { field: string }[] | undefined;
+        { path: string }[] | undefined;
       expect(
-        errors?.map((e) => e.field),
+        errors?.map((e) => e.path),
         name,
-      ).toEqual([`fields.${name}`]);
+      ).toEqual([`/fields/${name}`]);
       expect((await client.getType(id)).status, name).toBe(404);
 
       // The witness: the same type with the field under another name
@@ -408,8 +408,8 @@ describe("type registration and listing", () => {
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("invalid_schema");
     const errors = r.error?.error.details?.errors as
-      { field: string }[] | undefined;
-    expect(errors?.some((e) => e.field === "fields.count.format")).toBe(true);
+      { path: string }[] | undefined;
+    expect(errors?.some((e) => e.path === "/fields/count/format")).toBe(true);
   });
 
   it("stores email and date formats on a string as their own types", async () => {
@@ -445,9 +445,9 @@ describe("type registration and listing", () => {
       expect(refused.status, name).toBe(400);
       expect(refused.error?.error.code, name).toBe("invalid_schema");
       const errors = refused.error?.error.details?.errors as
-        { field: string }[] | undefined;
+        { path: string }[] | undefined;
       expect(
-        errors?.some((e) => e.field === "fields.seen.format"),
+        errors?.some((e) => e.path === "/fields/seen/format"),
         name,
       ).toBe(true);
     }
@@ -481,8 +481,8 @@ describe("type registration and listing", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     const errors = refused.error?.error.details?.errors as
-      { field: string }[] | undefined;
-    expect(errors?.map((e) => e.field)).toContain("fields.covers.format");
+      { path: string }[] | undefined;
+    expect(errors?.map((e) => e.path)).toContain("/fields/covers/format");
     expect((await client.getType(refusedId)).status).toBe(404);
 
     // The witness: the same list takes a format that names a type a list may
@@ -537,11 +537,11 @@ describe("type registration and listing", () => {
         expect(refused.status, label).toBe(400);
         expect(refused.error?.error.code, label).toBe("invalid_schema");
         const errors = refused.error?.error.details?.errors as
-          { field: string }[] | undefined;
+          { path: string }[] | undefined;
         expect(
-          errors?.map((e) => e.field),
+          errors?.map((e) => e.path),
           label,
-        ).toContain("fields.code.format");
+        ).toContain("/fields/code/format");
       }
     }
     expect((await client.getType(refusedId)).status).toBe(404);
@@ -624,8 +624,8 @@ describe("type registration and listing", () => {
     expect(refused.status, JSON.stringify(refused.error)).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     const named = refused.error?.error.details?.errors as
-      { field: string }[] | undefined;
-    expect(named?.map((e) => e.field)).toEqual(["compatible_with"]);
+      { path: string }[] | undefined;
+    expect(named?.map((e) => e.path)).toEqual(["/compatible_with"]);
     expect((await client.getType(id)).status).toBe(404);
 
     // The witness: the same body without the key registers, and a replacement with it is refused.
@@ -637,8 +637,8 @@ describe("type registration and listing", () => {
     expect(replaced.status, JSON.stringify(replaced.error)).toBe(400);
     expect(replaced.error?.error.code).toBe("invalid_schema");
     const again = replaced.error?.error.details?.errors as
-      { field: string }[] | undefined;
-    expect(again?.map((e) => e.field)).toEqual(["compatible_with"]);
+      { path: string }[] | undefined;
+    expect(again?.map((e) => e.path)).toEqual(["/compatible_with"]);
   });
 
   it("refuses a key the type schema does not define, at the top level, in a field and in a block, naming each path", async () => {
@@ -652,7 +652,7 @@ describe("type registration and listing", () => {
       {
         what: "a top-level key",
         bad: { fields, requird: ["title"] },
-        paths: ["requird"],
+        paths: ["/requird"],
         mended: { fields, required: ["title"] },
       },
       {
@@ -668,15 +668,15 @@ describe("type registration and listing", () => {
           },
         },
         paths: [
-          "fields.serves.exclusiveMinimum",
-          "fields.serves.exclusiveMaximum",
+          "/fields/serves/exclusiveMinimum",
+          "/fields/serves/exclusiveMaximum",
         ],
         mended: { fields },
       },
       {
         what: "a rule of a string field under its old camelCase name",
         bad: { fields: { title: { type: "string", maxLength: 10 } } },
-        paths: ["fields.title.maxLength"],
+        paths: ["/fields/title/maxLength"],
         mended: { fields: { title: { type: "string", max_length: 10 } } },
       },
       {
@@ -689,10 +689,10 @@ describe("type registration and listing", () => {
           retention_policy: { feed_days: 30, library_days: 5 },
         },
         paths: [
-          "display_hints.subtitle",
-          "version_policy.keep_forever",
-          "merge_policy.fallback",
-          "retention_policy.library_days",
+          "/display_hints/subtitle",
+          "/version_policy/keep_forever",
+          "/merge_policy/fallback",
+          "/retention_policy/library_days",
         ],
         mended: {
           fields,
@@ -709,9 +709,9 @@ describe("type registration and listing", () => {
       expect(refused.status, what).toBe(400);
       expect(refused.error?.error.code, what).toBe("invalid_schema");
       const errors = refused.error?.error.details?.errors as
-        { field: string }[] | undefined;
+        { path: string }[] | undefined;
       expect(
-        errors?.map((e) => e.field),
+        errors?.map((e) => e.path),
         what,
       ).toEqual(paths);
       expect((await client.getType(id)).status, what).toBe(404);
@@ -738,10 +738,10 @@ describe("type registration and listing", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     const errors = refused.error?.error.details?.errors as
-      { field: string }[] | undefined;
-    expect(errors?.map((e) => e.field)).toEqual([
-      "lable",
-      "fields.serves.exclusiveMinimum",
+      { path: string }[] | undefined;
+    expect(errors?.map((e) => e.path)).toEqual([
+      "/lable",
+      "/fields/serves/exclusiveMinimum",
     ]);
     expect((await client.getType(id)).data.fields).toEqual({
       serves: { ...fields.serves, label: "Serves" },

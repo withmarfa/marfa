@@ -714,7 +714,7 @@ describe("marfa_write_rows", () => {
       expect(door.status, label).toBe(400);
       expect(door.error?.error.details, label).toMatchObject({
         field: "operations",
-        errors: [expect.objectContaining({ path: "operations" })],
+        errors: [expect.objectContaining({ path: "/operations" })],
       });
       const refused = toolError(
         await callTool(mcp, "marfa_write_rows", {
@@ -1035,7 +1035,7 @@ describe("a whole number in a row that a 64-bit float would change, through marf
     expect(
       (door.error?.error.details as { errors: { path: string }[] }).errors[0]
         ?.path,
-    ).toBe("operations.0.expect.amount");
+    ).toBe("/operations/0/expect/amount");
     const refused = await callAsText(item, operations);
     expect(refused.isError).toBe(true);
     expect(refused.body.error?.code).toBe(door.error?.error.code);

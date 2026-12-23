@@ -30,8 +30,8 @@ impl Early {
 
     pub fn path(self) -> &'static str {
         match self {
-            Early::NoFields => "fields",
-            Early::InvalidId | Early::Reserved(_) | Early::Installed => "id",
+            Early::NoFields => "/fields",
+            Early::InvalidId | Early::Reserved(_) | Early::Installed => "/id",
         }
     }
 
@@ -135,7 +135,7 @@ mod tests {
         for id in ["common.ticket", "common.ticket.spike"] {
             let early = refused(id).unwrap_or_else(|| panic!("{id} was not refused"));
             assert_eq!(early.code(), "forbidden");
-            assert_eq!(early.path(), "id");
+            assert_eq!(early.path(), "/id");
             assert_eq!(early.namespace(), Some("common"));
             assert!(early.message().contains("marfa plugins install"));
         }

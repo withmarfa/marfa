@@ -522,7 +522,7 @@ If the server refuses a batch the device had not sent before, or answers a batch
 
 ### `queue-and-verdicts/rows-refused-numbering`
 
-When a device refuses a write under `queue-and-verdicts/rows-refused-operation`, a device MUST number the refused operation by its place in that write in every `operations.<n>` the server's refusal carries for it: in each `details.errors` path and in the message the server built from that path.
+When a device refuses a write under `queue-and-verdicts/rows-refused-operation`, a device MUST number the refused operation by its place in that write wherever the server's refusal carries it for that operation: as `/operations/<n>` in each `details.errors` path and as `operations.<n>` in the message the server built from that path.
 
 **Reason:** the write holds the operations the person made, not the batch the device joined it to. An app shows the refusal, and a path or a message that names an operation the write does not have points the person at the wrong one. A path or a message that does not name the refused operation is not the device's to change.
 
@@ -1338,7 +1338,7 @@ When a read after an answer or a refusal finds no item or edge, and something wr
 
 ### `queue-and-verdicts/refusal-parts`
 
-When a device reports a refusal, whether the server refused a write or blocked it `credential_refused` with an answer, a device MUST read into it the server's `code` and `message`, each entry of `details.errors` naming a `field` with its `message`, and the missing grant in `details.grant` as a `kind`, a `name` and a `level`.
+When a device reports a refusal, whether the server refused a write or blocked it `credential_refused` with an answer, a device MUST read into it the server's `code` and `message`, each entry of `details.errors` naming a `path` with its `message`, and the missing grant in `details.grant` as a `kind`, a `name` and a `level`.
 
 **Reason:** read once, by the device, so every app does not decode the server's text its own way to say which property was wrong.
 

@@ -17,7 +17,7 @@ afterAll(async () => {
 });
 
 type Fields = Record<string, FieldDefinition>;
-type Errors = { field: string; code?: string }[] | undefined;
+type Errors = { path: string; code?: string }[] | undefined;
 
 const nextId = () => `user.rules-${ctx.runId}-${String(++sequence)}`;
 
@@ -58,25 +58,25 @@ describe("a range, a currency and a list of entries in a type", () => {
     {
       what: "a range on a string",
       bad: { x: { type: "string", minimum: 1 } },
-      named: "fields.x.minimum",
+      named: "/fields/x/minimum",
       mended: { x: { type: "number", minimum: 1 } },
     },
     {
       what: "a minimum above the maximum",
       bad: { x: { type: "integer", minimum: 5, maximum: 1 } },
-      named: "fields.x",
+      named: "/fields/x",
       mended: { x: { type: "integer", minimum: 1, maximum: 5 } },
     },
     {
       what: "a bound that is not a whole number on an integer",
       bad: { x: { type: "integer", maximum: 2.5 } },
-      named: "fields.x.maximum",
+      named: "/fields/x/maximum",
       mended: { x: { type: "number", maximum: 2.5 } },
     },
     {
       what: "a bound that is not a number",
       bad: { x: { type: "number", minimum: "1" as never } },
-      named: "fields.x.minimum",
+      named: "/fields/x/minimum",
       mended: { x: { type: "number", minimum: 1 } },
     },
     {
@@ -88,7 +88,7 @@ describe("a range, a currency and a list of entries in a type", () => {
           items_fields: { m: { type: "string", maximum: 3 } },
         },
       },
-      named: "fields.x.items_fields.m.maximum",
+      named: "/fields/x/items_fields/m/maximum",
       mended: {
         x: {
           type: "array",
@@ -100,13 +100,13 @@ describe("a range, a currency and a list of entries in a type", () => {
     {
       what: "a currency format on a number",
       bad: { x: { type: "number", format: "currency" } },
-      named: "fields.x.format",
+      named: "/fields/x/format",
       mended: { x: { type: "string", format: "currency" } },
     },
     {
       what: "a max_length on a currency field",
       bad: { x: { type: "string", format: "currency", max_length: 2 } },
-      named: "fields.x.max_length",
+      named: "/fields/x/max_length",
       mended: { x: { type: "string", format: "currency" } },
     },
     {
@@ -120,7 +120,7 @@ describe("a range, a currency and a list of entries in a type", () => {
           },
         },
       },
-      named: "fields.x.items_fields.m.max_length",
+      named: "/fields/x/items_fields/m/max_length",
       mended: {
         x: {
           type: "array",
@@ -132,7 +132,7 @@ describe("a range, a currency and a list of entries in a type", () => {
     {
       what: "items_fields on a string",
       bad: { x: { type: "string", items_fields: CONTACTS.items_fields } },
-      named: "fields.x.items_fields",
+      named: "/fields/x/items_fields",
       mended: { x: CONTACTS },
     },
     {
@@ -144,13 +144,13 @@ describe("a range, a currency and a list of entries in a type", () => {
           items_fields: CONTACTS.items_fields,
         },
       },
-      named: "fields.x.items_fields",
+      named: "/fields/x/items_fields",
       mended: { x: CONTACTS },
     },
     {
       what: "items_fields with no member",
       bad: { x: { type: "array", items_type: "object", items_fields: {} } },
-      named: "fields.x.items_fields",
+      named: "/fields/x/items_fields",
       mended: { x: CONTACTS },
     },
     ...(["array", "object", "status", "thumbnail"] as const).map((kind) => ({
@@ -162,7 +162,7 @@ describe("a range, a currency and a list of entries in a type", () => {
           items_fields: { m: { type: kind } },
         },
       } as Fields,
-      named: "fields.x.items_fields.m",
+      named: "/fields/x/items_fields/m",
       mended: {
         x: {
           type: "array",
@@ -180,7 +180,7 @@ describe("a range, a currency and a list of entries in a type", () => {
           items_fields: { m: { type: "string", searchable: false } },
         },
       },
-      named: "fields.x.items_fields.m.searchable",
+      named: "/fields/x/items_fields/m/searchable",
       mended: {
         x: {
           type: "array",
@@ -200,7 +200,7 @@ describe("a range, a currency and a list of entries in a type", () => {
       expect(refused.error?.error.code, what).toBe("invalid_schema");
       expect(
         errorsOf(refused)?.some(
-          (e) => e.field === named || e.field.startsWith(`${named}.`),
+          (e) => e.path === named || e.path.startsWith(`${named}/`),
         ),
         `${what}: ${JSON.stringify(errorsOf(refused))}`,
       ).toBe(true);
@@ -227,7 +227,7 @@ describe("a range, a currency and a list of entries in a type", () => {
     expect(refused.error?.error.code).toBe("invalid_schema");
     expect(
       errorsOf(refused)?.some(
-        (e) => e.field === "display_hints.name_from_body",
+        (e) => e.path === "/display_hints/name_from_body",
       ),
       JSON.stringify(errorsOf(refused)),
     ).toBe(true);
@@ -272,7 +272,7 @@ describe("a value in a field with a range, a currency or entries", () => {
   }
 
   const fieldsOf = (response: { error?: { error: { details?: unknown } } }) =>
-    errorsOf(response)?.map((e) => e.field);
+    errorsOf(response)?.map((e) => e.path);
 
   it("takes a value at each bound and refuses one past it", async () => {
     for (const properties of [
@@ -291,7 +291,7 @@ describe("a value in a field with a range, a currency or entries", () => {
       const refused = await create({ [field]: value });
       expect(refused.status, `${field} ${String(value)}`).toBe(400);
       expect(refused.error?.error.code).toBe("invalid_properties");
-      expect(fieldsOf(refused)).toContain(field);
+      expect(fieldsOf(refused)).toContain(`/properties/${field}`);
     }
   });
 
@@ -303,7 +303,7 @@ describe("a value in a field with a range, a currency or entries", () => {
       properties: { score: 9 },
     });
     expect(refused.status).toBe(400);
-    expect(fieldsOf(refused)).toContain("score");
+    expect(fieldsOf(refused)).toContain("/properties/score");
     expect((await client.getItem(made.data.item.id)).data.item.version).toBe(
       made.data.item.version,
     );
@@ -326,8 +326,8 @@ describe("a value in a field with a range, a currency or entries", () => {
     expect(
       (
         bulk.data.results[1]?.error?.details as { errors?: Errors } | undefined
-      )?.errors?.map((e) => e.field),
-    ).toContain("score");
+      )?.errors?.map((e) => e.path),
+    ).toContain("/properties/score");
 
     const id = nextId();
     expect(
@@ -354,7 +354,10 @@ describe("a value in a field with a range, a currency or entries", () => {
     // The witness: a create holding the same values is refused.
     const fresh = await create({ n: 9, code: "gbp" }, id);
     expect(fresh.status).toBe(400);
-    expect(fieldsOf(fresh)?.sort()).toEqual(["code", "n"]);
+    expect(fieldsOf(fresh)?.sort()).toEqual([
+      "/properties/code",
+      "/properties/n",
+    ]);
 
     const left = await client.updateItem(old.data.item.id, {
       version: old.data.item.version,
@@ -372,13 +375,16 @@ describe("a value in a field with a range, a currency or entries", () => {
       properties: { n: 8, code: "usd", other: "z" },
     });
     expect(changed.status).toBe(400);
-    expect(fieldsOf(changed)?.sort()).toEqual(["code", "n"]);
+    expect(fieldsOf(changed)?.sort()).toEqual([
+      "/properties/code",
+      "/properties/n",
+    ]);
     const onlyRange = await client.updateItem(old.data.item.id, {
       version: sentBack.data.item.version,
       properties: { n: 8 },
     });
     expect(onlyRange.status).toBe(400);
-    expect(fieldsOf(onlyRange)).toEqual(["n"]);
+    expect(fieldsOf(onlyRange)).toEqual(["/properties/n"]);
     const fixed = await client.updateItem(old.data.item.id, {
       version: sentBack.data.item.version,
       properties: { n: 5, code: "GBP" },
@@ -398,7 +404,7 @@ describe("a value in a field with a range, a currency or entries", () => {
       const refused = await create({ code });
       expect(refused.status).toBe(400);
       expect(refused.error?.error.code).toBe("invalid_properties");
-      expect(fieldsOf(refused)).toContain("code");
+      expect(fieldsOf(refused)).toContain("/properties/code");
     },
   );
 
@@ -416,27 +422,43 @@ describe("a value in a field with a range, a currency or entries", () => {
   });
 
   const ENTRY_REFUSED: [string, unknown, string][] = [
-    ["an undeclared member", { value: "b@example.test", x: 1 }, "contacts.1.x"],
-    ["a missing required member", { label: "home" }, "contacts.1.value"],
-    ["a member of the wrong kind", { value: 5 }, "contacts.1.value"],
-    ["a member the kind refuses", { value: "no" }, "contacts.1.value"],
+    [
+      "an undeclared member",
+      { value: "b@example.test", x: 1 },
+      "/properties/contacts/1/x",
+    ],
+    [
+      "a missing required member",
+      { label: "home" },
+      "/properties/contacts/1/value",
+    ],
+    [
+      "a member of the wrong kind",
+      { value: 5 },
+      "/properties/contacts/1/value",
+    ],
+    [
+      "a member the kind refuses",
+      { value: "no" },
+      "/properties/contacts/1/value",
+    ],
     [
       "a member over its max_length",
       { value: "b@example.test", label: "x".repeat(11) },
-      "contacts.1.label",
+      "/properties/contacts/1/label",
     ],
     [
       "a member past its range",
       { value: "b@example.test", rank: 6 },
-      "contacts.1.rank",
+      "/properties/contacts/1/rank",
     ],
     [
       "a null member",
       { value: "b@example.test", label: null },
-      "contacts.1.label",
+      "/properties/contacts/1/label",
     ],
-    ["an entry with no member", {}, "contacts.1"],
-    ["an entry that is not an object", "text", "contacts.1"],
+    ["an entry with no member", {}, "/properties/contacts/1"],
+    ["an entry that is not an object", "text", "/properties/contacts/1"],
   ];
 
   it.each(ENTRY_REFUSED)(
@@ -465,10 +487,10 @@ describe("a value in a field with a range, a currency or entries", () => {
     );
     expect(refused.status, JSON.stringify(refused.error)).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
-    expect(fieldsOf(refused)).toContain("contacts.0.__proto__");
+    expect(fieldsOf(refused)).toContain("/properties/contacts/0/__proto__");
     const alone = await send('{"__proto__":1}');
     expect(alone.status).toBe(400);
-    expect(fieldsOf(alone)).toContain("contacts.0.__proto__");
+    expect(fieldsOf(alone)).toContain("/properties/contacts/0/__proto__");
     // The witness: the same entry without the member is taken.
     const taken = await send('{"value":"a@example.test"}');
     expect(taken.status, JSON.stringify(taken.error)).toBe(201);
@@ -485,7 +507,7 @@ describe("a value in a field with a range, a currency or entries", () => {
       properties: { contacts: [{ value: "a@example.test" }, { label: "x" }] },
     });
     expect(refused.status).toBe(400);
-    expect(fieldsOf(refused)).toContain("contacts.1.value");
+    expect(fieldsOf(refused)).toContain("/properties/contacts/1/value");
 
     const bulk = await client.bulkItems({
       mode: "create_only",
@@ -505,8 +527,8 @@ describe("a value in a field with a range, a currency or entries", () => {
     expect(
       (
         bulk.data.results[0]?.error?.details as { errors?: Errors } | undefined
-      )?.errors?.map((e) => e.field),
-    ).toContain("contacts.1.value");
+      )?.errors?.map((e) => e.path),
+    ).toContain("/properties/contacts/1/value");
 
     const id = nextId();
     expect(
@@ -536,7 +558,7 @@ describe("a value in a field with a range, a currency or entries", () => {
     // The witness: a create holding the same entry is refused.
     const fresh = await create({ list: [{ anything: 1 }] }, id);
     expect(fresh.status).toBe(400);
-    expect(fieldsOf(fresh)).toContain("list.0.anything");
+    expect(fieldsOf(fresh)).toContain("/properties/list/0/anything");
 
     const left = await client.updateItem(old.data.item.id, {
       version: old.data.item.version,
@@ -554,7 +576,7 @@ describe("a value in a field with a range, a currency or entries", () => {
       properties: { list: [{ anything: 2 }], other: "z" },
     });
     expect(changed.status).toBe(400);
-    expect(fieldsOf(changed)).toContain("list.0.anything");
+    expect(fieldsOf(changed)).toContain("/properties/list/0/anything");
     const fixed = await client.updateItem(old.data.item.id, {
       version: sentBack.data.item.version,
       properties: { list: [{ value: "a" }] },
@@ -764,7 +786,9 @@ describe("a conflicted copy is judged as a create of its type", () => {
     const refused = await collide("n", 7, "not a number");
     expect(refused.stale.status, JSON.stringify(refused.stale.data)).toBe(400);
     expect(refused.stale.error?.error.code).toBe("invalid_properties");
-    expect(errorsOf(refused.stale)?.map((e) => e.field)).toContain("n");
+    expect(errorsOf(refused.stale)?.map((e) => e.path)).toContain(
+      "/properties/n",
+    );
     expect(await listed(), "a copy was written").toEqual(refused.before);
     const kept = await client.getItem(refused.id);
     expect(kept.data.item.version).toBe(refused.moved.version);
@@ -895,7 +919,9 @@ describe("a string whose format is a kind of its own", () => {
       properties: { list: [{ m: "not a url" }] },
     });
     expect(refused.status).toBe(400);
-    expect(errorsOf(refused)?.map((e) => e.field)).toContain("list.0.m");
+    expect(errorsOf(refused)?.map((e) => e.path)).toContain(
+      "/properties/list/0/m",
+    );
   });
 
   it("is refused as a member where the kind is one an entry does not take", async () => {
@@ -905,9 +931,9 @@ describe("a string whose format is a kind of its own", () => {
     });
     expect(refused.status).toBe(400);
     expect(
-      errorsOf(refused)?.map((e) => e.field),
+      errorsOf(refused)?.map((e) => e.path),
       JSON.stringify(refused.error),
-    ).toContain("fields.list.items_fields.m.type");
+    ).toContain("/fields/list/items_fields/m/type");
     // The witness: as a field of its own, the same definition registers.
     const taken = await client.registerType({
       id: nextId(),
@@ -952,10 +978,10 @@ describe("a child and a claim of compatibility", () => {
     ).toBe(201);
 
     for (const [what, score, named] of [
-      ["a lower minimum", { minimum: 0, maximum: 5 }, "fields.score.minimum"],
-      ["a higher maximum", { minimum: 1, maximum: 6 }, "fields.score.maximum"],
-      ["no minimum", { maximum: 5 }, "fields.score.minimum"],
-      ["no range", {}, "fields.score.minimum"],
+      ["a lower minimum", { minimum: 0, maximum: 5 }, "/fields/score/minimum"],
+      ["a higher maximum", { minimum: 1, maximum: 6 }, "/fields/score/maximum"],
+      ["no minimum", { maximum: 5 }, "/fields/score/minimum"],
+      ["no range", {}, "/fields/score/minimum"],
     ] as const) {
       const refused = await child(
         { score: { type: "integer", ...score } },
@@ -964,7 +990,7 @@ describe("a child and a claim of compatibility", () => {
       expect(refused.status, what).toBe(400);
       expect(refused.error?.error.code, what).toBe("inheritance_violation");
       expect(
-        errorsOf(refused)?.map((e) => e.field),
+        errorsOf(refused)?.map((e) => e.path),
         what,
       ).toContain(named);
     }
@@ -994,8 +1020,8 @@ describe("a child and a claim of compatibility", () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("inheritance_violation");
-    expect(errorsOf(refused)?.map((e) => e.field)).toContain(
-      "fields.n.minimum",
+    expect(errorsOf(refused)?.map((e) => e.path)).toContain(
+      "/fields/n/minimum",
     );
 
     // The witness: a parent range the child already sits inside is taken.
@@ -1048,9 +1074,9 @@ describe("a child and a claim of compatibility", () => {
       expect(refused.status, what).toBe(400);
       expect(refused.error?.error.code, what).toBe("inheritance_violation");
       expect(
-        errorsOf(refused)?.map((e) => e.field),
+        errorsOf(refused)?.map((e) => e.path),
         what,
-      ).toContain("fields.contacts.items_fields");
+      ).toContain("/fields/contacts/items_fields");
     }
   });
 });

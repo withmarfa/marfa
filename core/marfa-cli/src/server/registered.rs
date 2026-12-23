@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use crate::autostart::{after, line_value, plist_strings, unquoted};
+use crate::autostart::{line_value, unquoted};
+use crate::launcher;
 use crate::server::launchd;
 use crate::server::systemd::{self, Scope};
 
@@ -30,10 +31,7 @@ fn install_of(arguments: &[String]) -> Option<Install> {
 }
 
 fn from_plist(text: &str) -> Option<Install> {
-    install_of(&plist_strings(
-        after(text, "<key>ProgramArguments</key>")?,
-        "</array>",
-    )?)
+    install_of(&launcher::program_of(text)?)
 }
 
 fn from_unit(text: &str) -> Option<Install> {
@@ -114,7 +112,9 @@ mod tests {
         let dir = PathBuf::from("/srv/it's <here> & there/marfa");
         let agent = Agent {
             name: "work".into(),
-            job: Job::Server,
+            job: Job::Server {
+                launcher: launcher::path(Path::new("/srv/home")),
+            },
             binary: PathBuf::from("/usr/local/bin/marfa"),
             dir: dir.clone(),
             stdout: PathBuf::from("/tmp/out.log"),

@@ -246,7 +246,7 @@ mod tests {
         assert!(
             issues
                 .iter()
-                .any(|issue| issue.field.starts_with("fields.title"))
+                .any(|issue| issue.field.starts_with("/fields/title"))
         );
     }
 

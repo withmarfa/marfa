@@ -15,7 +15,7 @@ const HEAD_READ_TIMEOUT: Duration = Duration::from_secs(15);
 /// What a frame of a log read says before it is taken: `Err` ends the read with what it found, and `Ok(true)` is an event at or before the cursor.
 pub(super) fn judged(
     sent: bool,
-    opening: Option<&mut crate::restored::Opening>,
+    opening: &mut crate::restored::Opening,
     kind: &str,
     id: Option<&str>,
     payload: &EventPayload,
@@ -24,14 +24,12 @@ pub(super) fn judged(
     if kind == "stream_cursor" && sent && payload.resume_checked.is_none() {
         return Err(crate::catch_up::resume_unchecked());
     }
-    let again = match opening.map(|opening| opening.heard(kind, id, payload)) {
-        Some(crate::restored::Heard::Went(_)) => return Ok(Err(HydrateRestart::HeadPastLog)),
-        Some(crate::restored::Heard::Unchecked) => {
-            return Err(crate::catch_up::resume_unchecked());
-        }
-        Some(crate::restored::Heard::AgedOut) => return Ok(Err(HydrateRestart::HeadAgedOut)),
-        Some(crate::restored::Heard::Again) => true,
-        Some(crate::restored::Heard::Take) | None => false,
+    let again = match opening.heard(kind, id, payload) {
+        crate::restored::Heard::Went(_) => return Ok(Err(HydrateRestart::HeadPastLog)),
+        crate::restored::Heard::Unchecked => return Err(crate::catch_up::resume_unchecked()),
+        crate::restored::Heard::AgedOut => return Ok(Err(HydrateRestart::HeadAgedOut)),
+        crate::restored::Heard::Again => true,
+        crate::restored::Heard::Take => false,
     };
     if let Some(reason) = crate::catch_up::diverged(kind, payload, held) {
         return Ok(Err(
@@ -60,19 +58,18 @@ pub(super) fn refused<T>(opened: Result<T>) -> Result<std::result::Result<T, Hyd
     }
 }
 
-/// Reads the log from `from`, sending `fingerprint` for the event at it, as far as the first event after its cursor, for the copy holding `head`, comparing `anchor`'s event where one is given.
+/// Reads the log as far as the first event after what `opening` compares, for the copy holding `cursor`.
 pub(super) fn log_held(
     http: &Http,
-    from: &str,
-    fingerprint: Option<&str>,
-    head: &str,
-    mut anchor: Option<&mut crate::restored::Opening>,
+    opening: &mut crate::restored::Opening,
+    cursor: &str,
     stop: &AtomicBool,
 ) -> Result<Option<HydrateRestart>> {
+    let (from, fingerprint) = (opening.from(), opening.fingerprint().map(str::to_string));
     let mut renewed = false;
     for _ in 0..HEAD_ATTEMPTS {
         crate::catch_up::refuse_if_stopped(stop)?;
-        let (asked, sent) = (from.to_string(), fingerprint.map(str::to_string));
+        let (asked, sent) = (from.clone(), fingerprint.clone());
         // `reach/copy-reach-refused`.
         let reader = match refused(crate::catch_up::ask_unless_stopped(
             stop,
@@ -97,11 +94,11 @@ pub(super) fn log_held(
                     let kind = name.as_deref().unwrap_or(&payload.event_type);
                     if let Err(went) = judged(
                         fingerprint.is_some(),
-                        anchor.as_deref_mut(),
+                        opening,
                         kind,
                         id.as_deref(),
                         &payload,
-                        head,
+                        cursor,
                     )? {
                         return Ok(Some(went));
                     }

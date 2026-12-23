@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 28] = [
+const SHAPES: [&str; 29] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -884,6 +884,7 @@ const SHAPES: [&str; 28] = [
     "3e621663d1bf9cc6",
     "855c9e23c705550d",
     "2a9b3318c6ec6bf4",
+    "76cfadcb6bfa732a",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -2081,6 +2082,46 @@ fn a_folder_store_upgraded_from_schema_21_proves_the_line_an_items_one_binding_c
         crate::folder::shown::shown(&fresh, "n").unwrap(),
         None,
         "a store made at this schema keeps no record of an item no pull wrote"
+    );
+}
+
+#[test]
+fn a_store_given_schema_28_has_its_shape_and_sets_nothing_aside_once_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    let made = shape_of(&open(&dir.path().join("made.sqlite")).unwrap());
+    built_copy(&path);
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO queue (id, kind, item_id, payload, queued_at, verdict, conflicted_copy_id, idempotency_key)
+               VALUES ('held', 'update_item', 'a', '{}', '', 'conflicted', 'copy', 'k');
+             INSERT INTO answer_receipts (write_id, subject, id, removal, answered_at)
+               VALUES ('held', 'item', 'a', 0, 1), ('cleared', 'item', 'a', 0, 1);",
+        )
+        .unwrap();
+    crate::store::testing::as_schema_28(&path);
+    assert_eq!(
+        crate::folder::state::hash(shape_of(&Connection::open(&path).unwrap()).as_bytes()),
+        SHAPES[27]
+    );
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+    assert_eq!(crate::store::count(&conn, "fill_aside").unwrap(), 0);
+    let copies: Vec<(String, Option<String>)> = conn
+        .prepare("SELECT write_id, conflicted_copy_id FROM answer_receipts ORDER BY write_id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        copies,
+        [
+            ("cleared".into(), None),
+            ("held".into(), Some("copy".into()))
+        ]
     );
 }
 

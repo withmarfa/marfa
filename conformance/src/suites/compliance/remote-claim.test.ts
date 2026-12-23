@@ -502,7 +502,7 @@ describe("the setup code", () => {
           };
           expect(error.code).toBe("validation_error");
           expect(error.details.errors).toEqual([
-            { path: "email", message: "Enter a valid email address." },
+            { path: "/email", message: "Enter a valid email address." },
           ]);
         } else {
           await refused.body?.cancel();

@@ -1033,3 +1033,54 @@ fn headers_that_clean_to_one_name_are_named_apart_in_linear_time() {
         ]
     );
 }
+
+#[test]
+fn an_inexact_number_in_a_cell_is_refused_under_its_column_in_items_and_in_rows() {
+    let Value::Object(fields) = json!({
+        "title": { "type": "string", "label": "Title" },
+        "count": { "type": "integer", "label": "Count" },
+        "extra": { "type": "object", "label": "Extra" },
+        "sizes": { "type": "array", "label": "Sizes", "items": { "type": "number" } },
+    }) else {
+        unreachable!()
+    };
+    let items = Target::Items {
+        type_id: "book".into(),
+        fields: fields.clone(),
+    };
+    let rows = Target::Rows {
+        item: CELLAR.into(),
+        table: "books".into(),
+        columns: fields,
+    };
+    let text = "Title,Count,Extra,Sizes\n\
+        a,9007199254740993,,\n\
+        b,,\"{\"\"n\"\": 9007199254740993}\",\n\
+        c,,\"{\"\"a/b~c\"\": {\"\"title\"\": [1, 9007199254740993]}}\",\n\
+        d,,,\"[1, 9007199254740993]\"\n\
+        e,1,\"{\"\"n\"\": 1}\",[1]\n";
+    for target in [items, rows] {
+        let import = plan(text, target, shelf_options("Title")).unwrap();
+        let named: Vec<Vec<(Option<&str>, Option<&str>)>> = import
+            .records
+            .iter()
+            .map(|record| {
+                record
+                    .reasons
+                    .iter()
+                    .map(|reason| (reason.header.as_deref(), reason.column.as_deref()))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            named,
+            [
+                vec![(Some("Count"), Some("count"))],
+                vec![(Some("Extra"), Some("extra"))],
+                vec![(Some("Extra"), Some("extra"))],
+                vec![(Some("Sizes"), Some("sizes"))],
+                vec![],
+            ]
+        );
+    }
+}

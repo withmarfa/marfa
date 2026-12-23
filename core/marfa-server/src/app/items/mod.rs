@@ -92,7 +92,11 @@ fn check_links(catalog: &Catalog, type_id: &str, keys: Option<&Keys>) -> Result<
             "Type \"{type_id}\" names no link_field, so its rows hold no links"
         ))
         .with_detail("field", "links")
-        .with_detail("type", type_id));
+        .with_detail("type", type_id)
+        .with_error(
+            "/links",
+            "The type names no link_field, so its items hold no links.",
+        ));
     }
     Ok(())
 }

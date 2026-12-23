@@ -7,7 +7,7 @@ use super::{Definition, item_id, parsed, text, texts};
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::base::Base;
-use crate::app::edges::write::{Named, Op};
+use crate::app::edges::write::{Named, Op, named_at};
 use crate::app::items::write::{self, Change, Settle};
 use crate::app::items::{self, Detail, Door, state_moved};
 use crate::app::refusal::{Code, Refusal};
@@ -421,9 +421,15 @@ pub async fn run(
 
     let edge_steps = add_edges
         .iter()
-        .map(|edge| ("add_edge", edge))
-        .chain(remove_edges.iter().map(|edge| ("remove_edge", edge)));
-    for (act, edge) in edge_steps {
+        .enumerate()
+        .map(|(index, edge)| ("add_edge", index, edge))
+        .chain(
+            remove_edges
+                .iter()
+                .enumerate()
+                .map(|(index, edge)| ("remove_edge", index, edge)),
+        );
+    for (act, index, edge) in edge_steps {
         let named = Named {
             item_id: id.clone(),
             other_id: edge.to_id.clone(),
@@ -435,9 +441,12 @@ pub async fn run(
         } else {
             Op::Unlink(named)
         };
+        let at = named_at(format!("/{act}s/{index}"));
         crate::app::edges::write::run(app, caller, None, op)
             .await
-            .map_err(|refusal| stop_at(format!("{act} {}", edge.edge_type), &applied, refusal))?;
+            .map_err(|refusal| {
+                stop_at(format!("{act} {}", edge.edge_type), &applied, at(refusal))
+            })?;
         applied.push(format!("{act} {} {}", edge.edge_type, edge.to_id));
     }
 
@@ -459,8 +468,10 @@ pub async fn run(
     }
 
     if !add_tags.is_empty() {
+        let at_argument =
+            |refusal: Refusal| refusal.repointed(|path| path.replacen("/tags", "/add_tags", 1));
         let tags = tags_of(&json!(add_tags))
-            .map_err(|refusal| stop_at("add_tags".into(), &applied, refusal))?;
+            .map_err(|refusal| stop_at("add_tags".into(), &applied, at_argument(refusal)))?;
         let change = Change::AddTags {
             id: id.clone(),
             tags,
@@ -468,7 +479,7 @@ pub async fn run(
         };
         write::run(app, caller, None, change)
             .await
-            .map_err(|refusal| stop_at("add_tags".into(), &applied, refusal))?;
+            .map_err(|refusal| stop_at("add_tags".into(), &applied, at_argument(refusal)))?;
         applied.push("add_tags".into());
     }
     for tag in remove_tags {

@@ -645,7 +645,7 @@ impl Rows {
                     .filter(|id| marfa_rules::grammar::type_id(id).unwrap_or(false))
                     .ok_or_else(|| {
                         damaged_schema("The archive carries a type icon with an invalid type identifier.")
-                            .with_detail("errors", json!([{ "path": "type_icon.type_id", "message": "Not a type identifier." }]))
+                            .with_detail("errors", json!([{ "path": "/type_icon/type_id", "message": "Not a type identifier." }]))
                     })?;
                 let icon = body
                     .get("icon")
@@ -656,7 +656,7 @@ impl Rows {
                         ))
                         .with_detail(
                             "errors",
-                            json!([{ "path": "type_icon.icon", "message": "Not a string." }]),
+                            json!([{ "path": "/type_icon/icon", "message": "Not a string." }]),
                         )
                     })?;
                 if !self.icon_types.insert(type_id.to_string()) {
@@ -664,7 +664,7 @@ impl Rows {
                         "The archive carries more than one icon for {type_id}."
                     )));
                 }
-                let drawn = icon_issue(Some(icon), "type_icon.icon")
+                let drawn = icon_issue(Some(icon), "/type_icon/icon")
                     .is_none()
                     .then(|| icon.as_str().unwrap_or_default().to_string());
                 registrations.icons.push((type_id.to_string(), drawn));
@@ -1408,15 +1408,18 @@ fn manifest(bytes: &[u8]) -> Result<Manifest> {
         .with_detail("entry", MANIFEST)
         .with_detail(
             "errors",
-            json!([{ "path": "version", "message": "Must be a whole number from 1." }]),
+            json!([{ "path": "/version", "message": "Must be a whole number from 1." }]),
         )),
     }
 }
 
 fn manifest_fields(held: &Map<String, Value>, version: u64) -> Result<Manifest> {
     let mut errors = Vec::new();
-    let mut wrong =
-        |path: String, message: &str| errors.push(json!({ "path": path, "message": message }));
+    let mut named: Vec<String> = Vec::new();
+    let mut wrong = |name: String, message: &str| {
+        errors.push(json!({ "path": format!("/{name}"), "message": message }));
+        named.push(name);
+    };
     if !held.get("written_by").is_some_and(Value::is_string) {
         wrong("written_by".into(), "Must be a string.");
     }
@@ -1464,10 +1467,6 @@ fn manifest_fields(held: &Map<String, Value>, version: u64) -> Result<Manifest> 
         Some(_) => wrong("unreadable".into(), "Must be a list of strings."),
     }
     if !errors.is_empty() {
-        let named: Vec<String> = errors
-            .iter()
-            .filter_map(|error| error["path"].as_str().map(str::to_string))
-            .collect();
         return Err(invalid(format!(
             "{MANIFEST} is missing or mistypes {}.",
             named.join(", ")
@@ -1526,7 +1525,7 @@ mod tests {
         for version in ["0", "1.5", "\"1\"", "null"] {
             let text = format!(r#"{{"format":"marfa-archive","version":{version}}}"#);
             let refused = manifest(text.as_bytes()).unwrap_err();
-            assert_eq!(refused.details.unwrap()["errors"][0]["path"], "version");
+            assert_eq!(refused.details.unwrap()["errors"][0]["path"], "/version");
         }
     }
 

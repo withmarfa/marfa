@@ -371,7 +371,7 @@ describe("a row written by the version its writer read", () => {
       expect(answered.error?.error.code).toBe("validation_error");
       expect(
         (answered.error?.error.details?.errors as { path: string }[])[0]!.path,
-      ).toBe("operations.0.fingerprint");
+      ).toBe("/operations/0/fingerprint");
     }
     expect(await values(item, id)).toEqual({ amount: 1 });
   });

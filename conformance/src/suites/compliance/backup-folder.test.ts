@@ -2061,7 +2061,7 @@ describe("where backups may go", () => {
         await local.patchConfig({ object_store_bucket: "a-bucket" }),
       );
       expect(errors.map((error) => error.path)).toEqual([
-        "object_store_bucket",
+        "/object_store_bucket",
       ]);
       expect(errors[0]!.message).toContain("backup_path");
 
@@ -2096,7 +2096,7 @@ describe("where backups may go", () => {
         expect(
           errors.map((error) => error.path),
           path,
-        ).toEqual(["backup_path"]);
+        ).toEqual(["/backup_path"]);
         expect(errors[0]!.message, path).toContain(says);
         expect(existsSync(path), path).toBe(false);
       }
@@ -2136,7 +2136,7 @@ describe("where backups may go", () => {
           backup_path: join(blobs, "backups"),
         });
         expect(refusedPaths(plain).map((error) => error.path)).toEqual([
-          "backup_path",
+          "/backup_path",
         ]);
         const set = await local.patchConfig({ backup_path: path });
         expect(set.status, JSON.stringify(set.error)).toBe(200);
@@ -2155,7 +2155,7 @@ describe("where backups may go", () => {
       const errors = refusedPaths(
         await local.patchConfig({ backup_path: path }),
       );
-      expect(errors.map((error) => error.path)).toEqual(["backup_path"]);
+      expect(errors.map((error) => error.path)).toEqual(["/backup_path"]);
     } finally {
       await server.stop();
       rmSync(outside, { recursive: true, force: true });
