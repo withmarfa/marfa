@@ -184,16 +184,22 @@ describe("a server restored behind work the stream had shown this device, while 
     async () => {
       for (const during of [false, true]) {
         const w = await world(`restored-conflicted-copy-${String(during)}`);
-        const { id, version } = await note(w.client(), "before the backup");
+        const made = await w.client().createItem({
+          type: "core.note",
+          tier: "library",
+          properties: { title: "edited twice", body: "before the backup" },
+        });
+        expect(made.ok, JSON.stringify(made.error)).toBe(true);
+        const { id, version } = made.data.item;
         value(await w.device.catchUp());
         const image = await w.image();
         const theirs = await w
           .client()
-          .updateItem(id, { version, properties: { title: "their words" } });
+          .updateItem(id, { version, properties: { body: "their words" } });
         expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
         value(
           await w.device.update(id, {
-            properties: { title: "my words" },
+            properties: { body: "my words" },
             version,
           }),
         );
@@ -201,7 +207,7 @@ describe("a server restored behind work the stream had shown this device, while 
         value(await w.device.catchUp());
         const copy =
           value(await w.device.list()).find(
-            (item) => item.properties.title === "my words",
+            (item) => item.properties.body === "my words",
           )?.id ?? "";
         expect(copy, "the server made no conflicted copy").not.toBe("");
         const [derived] = value(await w.device.edgesFrom(copy));
@@ -217,7 +223,9 @@ describe("a server restored behind work the stream had shown this device, while 
         ]);
         value(await w.device.release({ reason: "server_restored" }));
         value(await w.device.drain());
-        expect(await title(w.client(), copy)).toBe("my words");
+        expect((await w.client().getItem(copy)).data.item.properties.body).toBe(
+          "my words",
+        );
         expect((await w.client().getEdge(derived?.id ?? "")).status).toBe(200);
       }
     },

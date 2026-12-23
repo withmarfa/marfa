@@ -9,11 +9,10 @@ use super::covered::tag_targets;
 use super::queue::{untaken_create_for_edge, untaken_creates_for_item};
 use super::reads::{Unreadable, edge_by_id_with, edges_by_ids_with, items_by_ids_with};
 use super::restored::{
-    before_fill, beneath_edges, beneath_items, edge_answer, in_folder, item_receipts, kept,
-    named_by, restore_held, shown_floor, subject_name, subject_named,
+    before_fill, beneath_edges, beneath_items, edge_answer, in_folder, item_receipts, named_kept,
+    restore_held, subject_name, subject_named,
 };
 use super::stamps::{Stamp, beneath_edge, beneath_item};
-use super::time::now_millis;
 use crate::error::CoreError;
 use crate::model::{Draft, Edge, Item, QueuedWrite, Subject, WriteKind};
 use crate::reach::Readable;
@@ -29,35 +28,29 @@ pub(crate) fn hold(conn: &Connection, other_reach: Option<&Readable>) -> Result<
     if let Some(reach) = other_reach {
         let_go_unread(conn, reach)?;
     }
-    let named = |table: &str, subject: Subject, wanted: &str| -> Result<Vec<String>, CoreError> {
-        Ok(conn
-            .prepare(&format!(
-                "SELECT held.id FROM ({}) named JOIN {table} held ON held.id = named.id
-                  WHERE named.subject = ?2 AND {wanted}
-                    AND NOT EXISTS (SELECT 1 FROM fill_aside a WHERE a.subject = ?2 AND a.id = named.id)",
-                named_by(&kept("r", 1))
-            ))?
-            .query_map(
-                params![shown_floor(now_millis()), subject_name(subject)],
-                |row| row.get(0),
-            )?
-            .collect::<Result<_, _>>()?)
-    };
+    let mut held = conn.prepare("SELECT 1 FROM fill_aside WHERE subject = ?1 AND id = ?2")?;
+    let (mut items, mut edge_ids) = (Vec::new(), Vec::new());
+    for (subject, id) in named_kept(conn)? {
+        if !held.exists(params![subject_name(subject), id])? {
+            match subject {
+                Subject::Item => items.push(id),
+                Subject::Edge => edge_ids.push(id),
+            }
+        }
+    }
     let reads = |item_type: Option<&str>, edge_type: Option<&str>| {
         other_reach.is_none_or(|reach| read_by(reach, item_type, edge_type))
     };
     // A row that does not read must not stop the fill that replaces it.
     let mut unreadable = Unreadable::Keep(Default::default());
-    let items = named("items", Subject::Item, "held.type NOT LIKE 'system.%'")?;
     beneath_items(conn, &items, &mut unreadable, |item| {
-        if reads(Some(&item.r#type), None) {
+        if !item.r#type.starts_with("system.") && reads(Some(&item.r#type), None) {
             put_item(conn, &item)?;
         }
         Ok(())
     })?;
-    let named_edges = named("edges", Subject::Edge, "true")?;
     let mut edges = Vec::new();
-    for edge in edges_by_ids_with(conn, &named_edges, &mut unreadable)? {
+    for edge in edges_by_ids_with(conn, &edge_ids, &mut unreadable)? {
         let from_type = item_type(conn, &edge.from_id)?;
         if unreadable.why(&edge.id).is_none() && reads(from_type.as_deref(), Some(&edge.edge_type))
         {
@@ -433,8 +426,9 @@ fn item_type(conn: &Connection, id: &str) -> Result<Option<String>, CoreError> {
 #[cfg(test)]
 mod tests {
     use super::super::restored::{
-        held_bytes, held_item, hold_copy, release_compared, release_held_back,
+        held_bytes, held_item, hold_copy, release_compared, release_held_back, shown_floor,
     };
+    use super::super::time::now_millis;
     use super::super::{clear_slice, meta_set, testing, upsert_edge, upsert_item};
     use super::*;
 

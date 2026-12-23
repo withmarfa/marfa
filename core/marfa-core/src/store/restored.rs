@@ -1021,21 +1021,46 @@ pub(crate) fn any_unseen(conn: &Connection) -> Result<bool, CoreError> {
     Ok(rows.is_some() || !unseen_receipts(conn, i64::MAX)?.is_empty())
 }
 
-/// `device/shown-set-aside`: the `subject` and `id` of what the answers of the receipts `r` in `which` name.
-pub(super) fn named_by(which: &str) -> String {
-    // `CROSS JOIN` keeps SQLite from walking every edge, and a version 0 is an edge shown before the server gave it an ID.
-    format!(
-        "SELECT r.subject AS subject, r.id AS id FROM answer_receipts r WHERE {which}
-         UNION SELECT 'item', r.conflicted_copy_id FROM answer_receipts r
-          WHERE r.conflicted_copy_id IS NOT NULL AND {which}
-         UNION SELECT 'edge', e.id FROM answer_receipts r
-          CROSS JOIN edges e ON e.from_id = r.conflicted_copy_id OR e.to_id = r.conflicted_copy_id
-          WHERE r.conflicted_copy_id IS NOT NULL AND {which}
-         UNION SELECT 'edge', e.id FROM answer_receipts r CROSS JOIN edges e ON e.from_id = r.id
-          WHERE r.kind = 'create_item' AND e.version > 0 AND {which}
-            AND EXISTS (SELECT 1 FROM json_each(r.body, '$.edges.\"' || e.edge_type || '\"')
-                         WHERE value = e.to_id)"
-    )
+/// What the answers of the receipts `r` in `which` name (`device/shown-set-aside`).
+fn named(
+    conn: &Connection,
+    which: &str,
+    bound: impl rusqlite::Params,
+) -> Result<HashSet<(Subject, String)>, CoreError> {
+    let mut named = HashSet::new();
+    let mut of_copy = conn.prepare("SELECT id FROM edges WHERE from_id = ?1 OR to_id = ?1")?;
+    // Version 0 is an edge shown before the server gave it an ID.
+    let mut carried = conn.prepare(
+        "SELECT id FROM edges
+          WHERE from_id = ?1 AND version > 0
+            AND EXISTS (SELECT 1 FROM answer_receipts r, json_each(r.body, '$.edges.\"' || edge_type || '\"') target
+                         WHERE r.write_id = ?2 AND target.value = to_id)",
+    )?;
+    let mut receipts = conn.prepare(&format!(
+        "SELECT r.subject, r.id, r.kind = 'create_item', r.conflicted_copy_id, r.write_id
+           FROM answer_receipts r WHERE {which}"
+    ))?;
+    let mut rows = receipts.query(bound)?;
+    while let Some(row) = rows.next()? {
+        let (id, write): (String, String) = (row.get(1)?, row.get(4)?);
+        if row.get::<_, Option<bool>>(2)? == Some(true) {
+            for edge in carried.query_map([&id, &write], |row| row.get(0))? {
+                named.insert((Subject::Edge, edge?));
+            }
+        }
+        if let Some(copy) = row.get::<_, Option<String>>(3)? {
+            for edge in of_copy.query_map([&copy], |row| row.get(0))? {
+                named.insert((Subject::Edge, edge?));
+            }
+            named.insert((Subject::Item, copy));
+        }
+        named.insert((subject_named(&row.get::<_, String>(0)?)?, id));
+    }
+    Ok(named)
+}
+
+pub(super) fn named_kept(conn: &Connection) -> Result<HashSet<(Subject, String)>, CoreError> {
+    named(conn, &kept("r", 1), [shown_floor(now_millis())])
 }
 
 /// The item types and edge types of the items and edges the kept receipts name, of what a fill set aside, and of the items whose rows an unseen receipt names.
@@ -1043,22 +1068,28 @@ pub(crate) fn receipt_types(
     conn: &Connection,
 ) -> Result<(BTreeSet<String>, BTreeSet<String>), CoreError> {
     let (mut types, mut edge_types) = super::fill_aside::types(conn)?;
-    let named: Vec<(Option<String>, Option<String>)> = conn
-        .prepare_cached(&format!(
-            "SELECT items.type, NULL FROM row_receipts r
-               JOIN items ON items.id = r.item_id WHERE r.seen = 0
-             UNION SELECT items.type, NULL FROM ({0}) named
-               JOIN items ON items.id = named.id WHERE named.subject = 'item'
-             UNION SELECT items.type, edges.edge_type FROM ({0}) named
-               JOIN edges ON edges.id = named.id LEFT JOIN items ON items.id = edges.from_id
-              WHERE named.subject = 'edge'",
-            named_by(&kept("r", 1))
-        ))?
-        .query_map([shown_floor(now_millis())], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?
-        .collect::<Result<_, _>>()?;
-    for (item_type, edge_type) in named {
+    types.extend(
+        conn.prepare(
+            "SELECT DISTINCT items.type FROM row_receipts r
+               JOIN items ON items.id = r.item_id WHERE r.seen = 0",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?,
+    );
+    let mut item = conn.prepare("SELECT type, NULL FROM items WHERE id = ?1")?;
+    let mut edge = conn.prepare(
+        "SELECT items.type, edges.edge_type FROM edges
+           LEFT JOIN items ON items.id = edges.from_id WHERE edges.id = ?1",
+    )?;
+    for (subject, id) in named_kept(conn)? {
+        let of = match subject {
+            Subject::Item => &mut item,
+            Subject::Edge => &mut edge,
+        };
+        let held: Option<(Option<String>, Option<String>)> = of
+            .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()?;
+        let (item_type, edge_type) = held.unwrap_or_default();
         types.extend(item_type);
         edge_types.extend(edge_type);
     }
@@ -1529,29 +1560,18 @@ pub(crate) fn hold_unseen(
         return hold_states(conn);
     }
     before_fill(conn)?;
-    let mut named = Vec::new();
-    for (subject, id) in unseen_named(conn)? {
+    let mut readable = Vec::new();
+    for (subject, id) in named(conn, "r.seen = 0", [])? {
         if match other_reach {
             Some(reach) => still_read(conn, reach, subject, &id)?,
             None => true,
         } {
-            named.push((subject, id));
+            readable.push((subject, id));
         }
     }
-    hold_named(conn, &named)?;
+    hold_named(conn, &readable)?;
     crate::restored_rows::hold_unseen(conn, other_reach)?;
     super::meta_set(conn, META_CHECKING, "true")
-}
-
-fn unseen_named(conn: &Connection) -> Result<Vec<(Subject, String)>, CoreError> {
-    let named: Vec<(String, String)> = conn
-        .prepare_cached(&named_by("r.seen = 0"))?
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<Result<_, _>>()?;
-    named
-        .into_iter()
-        .map(|(subject, id)| Ok((subject_named(&subject)?, id)))
-        .collect()
 }
 
 // What judges the rows set aside, taken before the fill replaces it.
