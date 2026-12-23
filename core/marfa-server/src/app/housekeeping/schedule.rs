@@ -256,7 +256,7 @@ pub fn bring_forward(tx: &Transaction<'_>, name: &str, at: &str) -> Result<()> {
 pub fn bring_forward_failed(tx: &Transaction<'_>, name: &str, at: &str) -> Result<()> {
     tx.prepare_cached(
         "UPDATE housekeeping_jobs SET next_run_at = MIN(next_run_at, ?2) \
-         WHERE name = ?1 AND last_outcome = 'failed'",
+         WHERE name = ?1 AND last_outcome = 'failed' AND running_since IS NULL",
     )?
     .execute(params![name, at])?;
     Ok(())
@@ -327,6 +327,42 @@ mod tests {
     }
 
     const NOW: i64 = 1_800_000_000_000;
+
+    #[test]
+    fn a_failed_job_brought_forward_while_it_runs_is_not_due_again_once_it_succeeds() {
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&db).unwrap();
+        let tx = db.transaction().unwrap();
+        let due = |now| plan(&rows(&tx).unwrap(), &[JOB], now);
+        let end = |from: i64, outcome| {
+            let finished = Finish {
+                name: "job",
+                started_at: &at(from),
+                finished_at: &at(from + 1_000),
+                interval_ms: 60_000,
+                again: false,
+                outcome,
+                error: None,
+                result: None,
+                keep_result: false,
+            };
+            finish(&tx, &finished).unwrap();
+        };
+        apply(&tx, &plan(&[], &[JOB], NOW), None).unwrap();
+        for outcome in ["failed", "succeeded"] {
+            // A run asked for by hand, ahead of its time.
+            assert!(claim(&tx, "job", None, &at(NOW)).unwrap());
+            bring_forward_failed(&tx, "job", &at(NOW + 500)).unwrap();
+            end(NOW, outcome);
+            assert_eq!(due(NOW + 2_000), [], "{outcome}");
+        }
+
+        // The witness: at rest, the failed job is brought forward.
+        assert!(claim(&tx, "job", None, &at(NOW + 2_000)).unwrap());
+        end(NOW + 2_000, "failed");
+        bring_forward_failed(&tx, "job", &at(NOW + 4_000)).unwrap();
+        assert!(matches!(due(NOW + 4_000)[..], [Step::Claim { .. }]));
+    }
 
     #[test]
     fn a_wake_during_a_claimed_run_survives_its_finish() {
