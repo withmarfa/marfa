@@ -23,7 +23,7 @@ import { cliEnv, runBounded, type Ran } from "./processes.js";
 
 export const DEFAULT_NOTES = 10_000;
 /** An attachment's bytes take a request of their own, so the count of requests shows at once when the rest of its writes stop sharing theirs. More would leave the first sync no room under its ceiling. */
-const NOTES_PER_ATTACHMENT = 50;
+const NOTES_PER_ATTACHMENT = 100;
 const FIRST_SYNC_LIMIT_MS = 20 * 60_000;
 const FOLDER_SOURCE = "scale-folder";
 
