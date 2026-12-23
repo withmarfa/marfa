@@ -1222,7 +1222,7 @@ describe("an interrupted hydration", () => {
     async function pinned(label: string, gate: () => boolean) {
       const started = await startHarness(label);
       const { server, device } = started;
-      const replay = { log: false, held: false };
+      const replay = { log: false, compared: false, held: false };
       server.copyAnswer("GET", "/items/pinned", () =>
         replay.log
           ? refusal(404, "item_not_found", "none")
@@ -1250,7 +1250,11 @@ describe("an interrupted hydration", () => {
         replay: (cursor) => {
           if (!replay.log) return copyReplay(cursor, []);
           if (cursor === "11") return copyReplay("12", log.slice(1));
-          if (!gate()) return copyReplay("12", log);
+          // The hydration compares the whole copy's cursor before it replays.
+          if (!gate() || !replay.compared) {
+            replay.compared = true;
+            return copyReplay("12", log);
+          }
           replay.held = true;
           return {
             kind: "sse",
@@ -1283,12 +1287,14 @@ describe("an interrupted hydration", () => {
       await vi.waitFor(
         () => {
           const requests = server.requests.slice(requestsBefore);
-          const replayed = requests.findIndex(
-            (request) =>
-              request.pathname === "/events" &&
-              request.headers["last-event-id"] === "10",
+          const fromHead = requests.flatMap((request, at) =>
+            request.pathname === "/events" &&
+            request.headers["last-event-id"] === "10"
+              ? [at]
+              : [],
           );
-          expect(replayed, hydrating.stderr).toBeGreaterThan(-1);
+          expect(fromHead, hydrating.stderr).toHaveLength(2);
+          const [, replayed] = fromHead;
           expect(
             requests
               .slice(replayed)

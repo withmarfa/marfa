@@ -706,7 +706,12 @@ describe("a call that waits for an app's table fill", () => {
         if (call === "catch-up") {
           events.set(copyReplay("10", []), HELD);
         } else {
-          events.set(copyHeadRead("10"), copyReplay("10", []), HELD);
+          events.set(
+            copyHeadRead("10"),
+            copyReplay("10", []),
+            copyReplay("10", []),
+            HELD,
+          );
         }
         const answered =
           call === "catch-up"
