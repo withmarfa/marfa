@@ -1157,37 +1157,32 @@ fn tune(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// The pages the log may hold during a hydration. At the default, each
-/// checkpoint writes the same pages again.
-const HYDRATION_LOG_PAGES: i64 = 32_768;
+// SQLite's default for `wal_autocheckpoint`.
+const LOG_PAGES: i64 = 1000;
 
-pub(crate) fn lengthen_log_interval(conn: &Connection) -> Result<i64, CoreError> {
-    let kept: i64 = conn.query_row("PRAGMA wal_autocheckpoint", [], |row| row.get(0))?;
-    conn.execute_batch(&format!(
-        "PRAGMA wal_autocheckpoint = {HYDRATION_LOG_PAGES}"
-    ))?;
-    Ok(kept)
+// The pages the log may hold while a caller writes much: 32 MiB, which a nearly full disk still has room for beside the store. At the default, each checkpoint writes the same pages again, and flushes the disk's own cache each time.
+const LONG_LOG_PAGES: i64 = 8_192;
+
+pub(crate) fn lengthen_log_interval(conn: &Connection) -> Result<(), CoreError> {
+    set_log_interval(conn, LONG_LOG_PAGES)
 }
 
-/// Gives back the interval `kept` and empties the log into the store without waiting on a reader that holds it. Emptying the log only saves its size, so
-/// a failure there is a warning and never the caller's.
-pub(crate) fn restore_log_interval(conn: &Connection, kept: i64) -> Result<(), CoreError> {
-    conn.execute_batch(&format!("PRAGMA wal_autocheckpoint = {kept}"))?;
-    #[allow(
-        clippy::redundant_closure_call,
-        reason = "the early return exists only with debug assertions"
-    )]
-    let emptied = (|| {
+// Gives back the default interval and empties a log longer than that allows, without waiting on a reader that holds it. On Apple platforms that also moves what the log held from the drive's cache to the drive. A write about to be sent never relies on it (`Core::flush_before_sending`), so a failure is a warning and never the caller's.
+pub(crate) fn restore_log_interval(conn: &Connection) {
+    let restored = set_log_interval(conn, LOG_PAGES).and_then(|()| {
         #[cfg(debug_assertions)]
-        if crate::fault::fails(|| "hydration-checkpoint") {
-            return Err(CoreError::Store("hydration-checkpoint".into()));
+        if crate::fault::fails(|| "log-checkpoint") {
+            return Err(CoreError::Store("log-checkpoint".into()));
         }
-        crate::reclaim::without_waiting(conn, || crate::reclaim::checkpointed(conn))
-    })();
-    if let Err(error) = &emptied {
+        crate::reclaim::empty_log_past(conn, LOG_PAGES)
+    });
+    if let Err(error) = &restored {
         crate::telemetry::unemptied!(error);
     }
-    Ok(())
+}
+
+fn set_log_interval(conn: &Connection, pages: i64) -> Result<(), CoreError> {
+    Ok(conn.execute_batch(&format!("PRAGMA wal_autocheckpoint = {pages}"))?)
 }
 
 /// Every write to an indexed table in a transaction keeps a statement journal, which SQLite moves past 64 KiB to a temporary file where each later statement writes its pages again.

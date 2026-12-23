@@ -622,52 +622,51 @@ pub(super) fn settle_success(
         ..Settled::plain(None, None, row.refusals)
     };
     let owed = recorded(core, || {
-        let mut conn = core.conn()?;
-        let tx = conn.transaction()?;
-        same_attempt(&tx, row)?;
-        let mut owed = store::owed_of(&tx, row)?;
-        if let (Some(owed), Some(item)) = (&mut owed, &item) {
-            owed.id = item.item.id.clone();
-        }
-        if let (Some(owed), Some(edge)) = (&mut owed, &edge) {
-            owed.id = edge.edge.id.clone();
-        }
-        // A receipt kept from an earlier pass holds the verdict and says how
-        // the answer it settles on reads.
-        let kept = store::meta_get(&tx, &receipt_key(&row.id))?.is_some();
-        #[cfg(debug_assertions)]
-        crate::fault::gate("gate-drain-receipt");
-        if !kept {
-            if !settled.replayed {
-                store::readmit_attempt(&tx, &row.idempotency_key)?;
+        store::with_journals_in_memory(&mut *core.conn()?, |tx| {
+            same_attempt(tx, row)?;
+            let mut owed = store::owed_of(tx, row)?;
+            if let (Some(owed), Some(item)) = (&mut owed, &item) {
+                owed.id = item.item.id.clone();
             }
-            store::record_verdict(
-                &tx,
-                &row.id,
-                &store::Answered {
-                    verdict,
-                    reason: None,
-                    answer: Some(&answer.body),
-                    conflicted_copy_id: conflicted_copy_id.as_deref(),
-                },
-            )?;
-        }
-        if let Some(owed) = &owed {
-            store::owe_read_back(&tx, owed)?;
+            if let (Some(owed), Some(edge)) = (&mut owed, &edge) {
+                owed.id = edge.edge.id.clone();
+            }
+            // A receipt kept from an earlier pass holds the verdict and says how
+            // the answer it settles on reads.
+            let kept = store::meta_get(tx, &receipt_key(&row.id))?.is_some();
+            #[cfg(debug_assertions)]
+            crate::fault::gate("gate-drain-receipt");
             if !kept {
-                store::meta_set(
-                    &tx,
-                    &receipt_key(&row.id),
-                    match shape {
-                        Shape::Item => "item",
-                        Shape::Edge => "edge",
-                        _ => "plain",
+                if !settled.replayed {
+                    store::readmit_attempt(tx, &row.idempotency_key)?;
+                }
+                store::record_verdict(
+                    tx,
+                    &row.id,
+                    &store::Answered {
+                        verdict,
+                        reason: None,
+                        answer: Some(&answer.body),
+                        conflicted_copy_id: conflicted_copy_id.as_deref(),
                     },
                 )?;
             }
-        }
-        tx.commit()?;
-        Ok(owed)
+            if let Some(owed) = &owed {
+                store::owe_read_back(tx, owed)?;
+                if !kept {
+                    store::meta_set(
+                        tx,
+                        &receipt_key(&row.id),
+                        match shape {
+                            Shape::Item => "item",
+                            Shape::Edge => "edge",
+                            _ => "plain",
+                        },
+                    )?;
+                }
+            }
+            Ok(owed)
+        })
     })?;
     let Some(owed) = owed else {
         return Ok(settled);
@@ -688,41 +687,40 @@ pub(super) fn settle_success(
         Err(error) => return Err(error),
     };
     let follows = recorded(core, || {
-        let mut conn = core.conn()?;
-        let tx = conn.transaction()?;
-        same_attempt(&tx, row)?;
-        check_read_back(&tx, &read)?;
-        restore_settled_overlay(&tx, row, &read)?;
-        let follows = match &item {
-            Some(parsed) => land_item_answer(&tx, row, verdict, parsed, made, &read)?,
-            None => {
-                if let Some(parsed) = &edge {
-                    move_edits_behind(
-                        &tx,
-                        row,
-                        verdict,
-                        parsed.acknowledged,
-                        &parsed.edge.id,
-                        &AnsweredAt {
-                            version: parsed.edge.version,
-                            item: None,
-                            made,
-                            print: Some(parsed.edge.fingerprint()),
-                        },
-                    )?;
+        store::with_journals_in_memory(&mut *core.conn()?, |tx| {
+            same_attempt(tx, row)?;
+            check_read_back(tx, &read)?;
+            restore_settled_overlay(tx, row, &read)?;
+            let follows = match &item {
+                Some(parsed) => land_item_answer(tx, row, verdict, parsed, made, &read)?,
+                None => {
+                    if let Some(parsed) = &edge {
+                        move_edits_behind(
+                            tx,
+                            row,
+                            verdict,
+                            parsed.acknowledged,
+                            &parsed.edge.id,
+                            &AnsweredAt {
+                                version: parsed.edge.version,
+                                item: None,
+                                made,
+                                print: Some(parsed.edge.fingerprint()),
+                            },
+                        )?;
+                    }
+                    apply_read_back_unchecked(tx, &read)?;
+                    false
                 }
-                apply_read_back_unchecked(&tx, &read)?;
-                false
+            };
+            // Everything the receipt settles is settled; an unread answer leaves
+            // only the read owed, for the pass after the copy is built again.
+            if !matches!(read, ReadBack::Unread) {
+                store::settle_read_back(tx, owed.subject, &owed.id)?;
             }
-        };
-        // Everything the receipt settles is settled; an unread answer leaves
-        // only the read owed, for the pass after the copy is built again.
-        if !matches!(read, ReadBack::Unread) {
-            store::settle_read_back(&tx, owed.subject, &owed.id)?;
-        }
-        store::meta_delete(&tx, &receipt_key(&row.id))?;
-        tx.commit()?;
-        Ok(follows)
+            store::meta_delete(tx, &receipt_key(&row.id))?;
+            Ok(follows)
+        })
     })?;
     pass.follow_up |= follows;
     if row.kind == WriteKind::CreateItem

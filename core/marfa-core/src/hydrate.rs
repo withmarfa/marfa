@@ -406,7 +406,7 @@ fn attempt(
             store::refilling(&conn)?,
         )
     };
-    let kept_interval = store::lengthen_log_interval(&*core.conn()?)?;
+    let _log = core.long_log()?;
     let result = (|| {
         let catalog = {
             let conn = core.conn()?;
@@ -732,11 +732,5 @@ fn attempt(
             unreplaced_types: declared.unreplaced.clone(),
         })))
     })();
-    let settled = core
-        .conn()
-        .and_then(|conn| store::restore_log_interval(&conn, kept_interval));
-    let attempt =
-        result.map_err(|error| context.failed(core, error).unwrap_or_else(|error| error))?;
-    settled?;
-    Ok(attempt)
+    result.map_err(|error| context.failed(core, error).unwrap_or_else(|error| error))
 }

@@ -169,6 +169,15 @@ impl Folder {
         document: &Document,
         edge_types: &EdgeTypes,
     ) -> Result<Option<Value>> {
+        Self::form_in(&*self.core.conn()?, item_id, document, edge_types)
+    }
+
+    pub(super) fn form_in(
+        conn: &rusqlite::Connection,
+        item_id: &str,
+        document: &Document,
+        edge_types: &EdgeTypes,
+    ) -> Result<Option<Value>> {
         let takes = edge_types.get(PLACEMENT_EDGE).is_some_and(|placement| {
             placement
                 .properties
@@ -178,7 +187,7 @@ impl Folder {
         if !takes || document.frontmatter_text().is_none() {
             return Ok(None);
         }
-        let Some(item) = self.core.get(item_id)? else {
+        let Some(item) = crate::store::item_by_id(conn, item_id)? else {
             return Ok(None);
         };
         Ok(Form::of(document, |key, value| {

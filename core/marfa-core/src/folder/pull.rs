@@ -388,6 +388,7 @@ impl Folder {
 
     fn pull_writing(&self, mut selection: Option<&mut Selection>) -> Result<PullReport> {
         self.refuse_while_waiting()?;
+        let _log = self.core.long_log()?;
         let mut earlier = PullReport::default();
         let mut attempts = 1;
         let mut relinking = true;

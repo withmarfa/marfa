@@ -772,3 +772,24 @@ fn a_listing_the_server_refuses_leaves_the_edges_it_did_not_bring_to_the_walk() 
         read_listing(|_| vec![scripted::certified(scripted::refusal(503, "unavailable"))]);
     assert!(failing.held.is_err());
 }
+
+#[test]
+fn a_write_given_a_new_key_is_flushed_again_before_it_is_sent() {
+    let server = Scripted::start();
+    let (_dir, core) = creating(&server, 1);
+    server.on("/items", vec![scripted::refusal(500, "internal")]);
+    let flushes = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counted = flushes.clone();
+    crate::drain::TEST_AFTER_FLUSH.set(Some(Box::new(move || counted.set(counted.get() + 1))));
+    for expected in [1, 1] {
+        core.drain().unwrap();
+        assert_eq!(flushes.get(), expected);
+    }
+    let write = core.queue().unwrap().remove(0);
+    crate::row_writes::spend_key(&core.conn().unwrap(), &write.id).unwrap();
+    core.drain().unwrap();
+    assert_eq!(flushes.get(), 2);
+    let sent = server.seen("/items");
+    assert_eq!(sent.len(), 3);
+    assert_ne!(sent[1].idempotency_key, sent[2].idempotency_key);
+}

@@ -380,6 +380,7 @@ pub(crate) fn catch_up(
 ) -> Result<CatchUpReport> {
     refuse_if_stopped(stop)?;
     start(core)?;
+    let _log = core.long_log()?;
     let served = refuse_an_old_server(http, stop)?;
     let tables_before = store::last_table_change(&*core.conn()?)?;
     let context = Context::capture(&*core.conn()?)?;

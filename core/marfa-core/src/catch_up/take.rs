@@ -127,110 +127,113 @@ pub(super) fn take(
         crate::fault::gate("gate-rows-event");
     }
     crate::busy::retrying(&core.conn, stop, || {
-        let mut conn = core.conn()?;
-        let tx = conn.transaction()?;
-        operation.check(&tx)?;
-        let position = reach::cursor(id).ok_or_else(reach::invalid)?;
-        if let Some(rows) = &payload.rows {
-            let moved = store::move_last_activity(&tx, &rows.item.id, &rows.last_activity_at)?;
-            let applied = crate::tables::apply(&tx, rows, read_rows.as_ref())?;
-            store::restored::receipts_seen(&tx, kind, payload)?;
-            let behind = leave_skipped && !moved.held && applied == crate::tables::Applied::Nothing;
-            if !behind {
-                store::set_cursor(&tx, id, payload.event_fingerprint.as_deref())?;
-                store::restored::set_anchor(&tx, id, &store::restored::event_print(kind, payload))?;
+        store::with_journals_in_memory(&mut *core.conn()?, |tx| {
+            operation.check(tx)?;
+            let position = reach::cursor(id).ok_or_else(reach::invalid)?;
+            if let Some(rows) = &payload.rows {
+                let moved = store::move_last_activity(tx, &rows.item.id, &rows.last_activity_at)?;
+                let applied = crate::tables::apply(tx, rows, read_rows.as_ref())?;
+                store::restored::receipts_seen(tx, kind, payload)?;
+                let behind =
+                    leave_skipped && !moved.held && applied == crate::tables::Applied::Nothing;
+                if !behind {
+                    store::set_cursor(tx, id, payload.event_fingerprint.as_deref())?;
+                    store::restored::set_anchor(
+                        tx,
+                        id,
+                        &store::restored::event_print(kind, payload),
+                    )?;
+                }
+                return Ok(Taken {
+                    change: (moved.shown || applied == crate::tables::Applied::Changed)
+                        .then(|| rows_changed(rows.item.id.clone())),
+                    rows: Vec::new(),
+                    behind,
+                });
             }
-            tx.commit()?;
-            return Ok(Taken {
-                change: (moved.shown || applied == crate::tables::Applied::Changed)
-                    .then(|| rows_changed(rows.item.id.clone())),
-                rows: Vec::new(),
-                behind,
-            });
-        }
-        // Read before this event marks the row listed or removes it: `device/restored-purge-replayed`.
-        let removes = store::restored::removes_row(kind);
-        let restore_found = removes && store::restored::restore_held(&tx)?;
-        let life = store::restored::life_before(&tx, kind, payload)?;
-        let release = removes
-            && !restore_found
-            && context.building()
-            && crate::restored::brought_as_set_aside(&tx, payload)?;
-        // Judged outside the transaction, and again once taken.
-        let outside = entering.outside
-            && match &payload.item {
-                Some(item) => !store::item_held(&tx, &item.id)? && !store::pinned(&tx, &item.id)?,
-                None => false,
+            // Read before this event marks the row listed or removes it: `device/restored-purge-replayed`.
+            let removes = store::restored::removes_row(kind);
+            let restore_found = removes && store::restored::restore_held(tx)?;
+            let life = store::restored::life_before(tx, kind, payload)?;
+            let release = removes
+                && !restore_found
+                && context.building()
+                && crate::restored::brought_as_set_aside(tx, payload)?;
+            // Judged outside the transaction, and again once taken.
+            let outside = entering.outside
+                && match &payload.item {
+                    Some(item) => !store::item_held(tx, &item.id)? && !store::pinned(tx, &item.id)?,
+                    None => false,
+                };
+            if ITEM_CHANGES.contains(&kind) || kind == "item.purged" {
+                payload.listed.ok_or_else(reach::invalid)?;
+                let item = payload.item.as_ref().ok_or_else(reach::invalid)?;
+                if outside {
+                    reach::forget_listed(tx, &item.id)?;
+                } else if kind == "item.purged" {
+                    reach::set_listed(tx, &item.id, payload.listed == Some(true))?;
+                }
+            }
+            if !outside {
+                store::restored::hold_before_taking(tx, payload)?;
+            }
+            let at = At {
+                instance: &operation.instance,
+                position,
             };
-        if ITEM_CHANGES.contains(&kind) || kind == "item.purged" {
-            payload.listed.ok_or_else(reach::invalid)?;
-            let item = payload.item.as_ref().ok_or_else(reach::invalid)?;
-            if outside {
-                reach::forget_listed(&tx, &item.id)?;
-            } else if kind == "item.purged" {
-                reach::set_listed(&tx, &item.id, payload.listed == Some(true))?;
+            let applied = !outside
+                && apply(
+                    tx,
+                    catalog,
+                    slice,
+                    kind,
+                    payload,
+                    entering.tags.as_deref(),
+                    Some(&at),
+                )?;
+            if applied {
+                for edge in &entering.edges {
+                    store::take_server_edge(tx, edge)?;
+                }
             }
-        }
-        if !outside {
-            store::restored::hold_before_taking(&tx, payload)?;
-        }
-        let at = At {
-            instance: &operation.instance,
-            position,
-        };
-        let applied = !outside
-            && apply(
-                &tx,
-                catalog,
-                slice,
-                kind,
-                payload,
-                entering.tags.as_deref(),
-                Some(&at),
-            )?;
-        if applied {
-            for edge in &entering.edges {
-                store::take_server_edge(&tx, edge)?;
+            if let Some(item) = &payload.item {
+                crate::tables::reconcile_item(tx, &item.id)?;
             }
-        }
-        if let Some(item) = &payload.item {
-            crate::tables::reconcile_item(&tx, &item.id)?;
-        }
-        let reread = match &reread {
-            Some(reread) => crate::tables::take_reread(&tx, reread)?,
-            None => Vec::new(),
-        };
-        // A purge on a restored server's log says nothing of what this device wrote before the restore.
-        if !restore_found {
-            store::restored::receipts_seen_in(&tx, kind, payload, life.as_deref())?;
-        }
-        if removes {
-            store::fill_aside::let_go_removed(&tx, payload)?;
-        }
-        if release {
-            // The fill brought the row as set aside, so a later version was made over it.
-            store::restored::release_purged(&tx, kind, payload, true)?;
-        }
-        // The last id applied, never the highest seen: where an event is not
-        // applied, a high-water mark would step over it forever.
-        let behind = leave_skipped && !applied && reread.is_empty();
-        if !behind {
-            store::set_cursor(&tx, id, payload.event_fingerprint.as_deref())?;
-            store::restored::set_anchor(&tx, id, &store::restored::event_print(kind, payload))?;
-        }
-        tx.commit()?;
-        Ok(Taken {
-            behind,
-            change: applied.then(|| Change {
-                event: ChangeEvent::Applied(kind.to_string()),
-                item_id: payload.item.as_ref().map(|item| item.id.clone()),
-                edge_id: payload.edge.as_ref().map(|edge| edge.id.clone()),
-                cursor: id.to_string(),
-            }),
-            rows: reread
-                .into_iter()
-                .map(|(item, _)| rows_changed(item))
-                .collect(),
+            let reread = match &reread {
+                Some(reread) => crate::tables::take_reread(tx, reread)?,
+                None => Vec::new(),
+            };
+            // A purge on a restored server's log says nothing of what this device wrote before the restore.
+            if !restore_found {
+                store::restored::receipts_seen_in(tx, kind, payload, life.as_deref())?;
+            }
+            if removes {
+                store::fill_aside::let_go_removed(tx, payload)?;
+            }
+            if release {
+                // The fill brought the row as set aside, so a later version was made over it.
+                store::restored::release_purged(tx, kind, payload, true)?;
+            }
+            // The last id applied, never the highest seen: where an event is not
+            // applied, a high-water mark would step over it forever.
+            let behind = leave_skipped && !applied && reread.is_empty();
+            if !behind {
+                store::set_cursor(tx, id, payload.event_fingerprint.as_deref())?;
+                store::restored::set_anchor(tx, id, &store::restored::event_print(kind, payload))?;
+            }
+            Ok(Taken {
+                behind,
+                change: applied.then(|| Change {
+                    event: ChangeEvent::Applied(kind.to_string()),
+                    item_id: payload.item.as_ref().map(|item| item.id.clone()),
+                    edge_id: payload.edge.as_ref().map(|edge| edge.id.clone()),
+                    cursor: id.to_string(),
+                }),
+                rows: reread
+                    .into_iter()
+                    .map(|(item, _)| rows_changed(item))
+                    .collect(),
+            })
         })
     })
 }

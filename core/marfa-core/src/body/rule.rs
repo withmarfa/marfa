@@ -3158,6 +3158,7 @@ mod tests {
                 ..Default::default()
             },
             crate::Body::Folder,
+            |_, _| Ok(()),
         )
         .unwrap();
         assert!(edge_writes(&core).is_empty());

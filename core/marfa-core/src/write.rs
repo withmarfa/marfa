@@ -703,7 +703,7 @@ impl Core {
     /// own, after it.
     pub fn create_item(&self, draft: &Draft) -> Result<QueuedWrite> {
         self.lock.refuse_unless_writer()?;
-        self.noting_limit_refusal(self.write_create(draft, Body::Read))
+        self.noting_limit_refusal(self.write_create(draft, Body::Read, |_, _| Ok(())))
     }
 
     /// What the edit changes of the item's body's links and embeds is
@@ -754,29 +754,43 @@ impl Core {
         Ok(queued)
     }
 
-    pub(crate) fn write_create(&self, draft: &Draft, body: Body) -> Result<QueuedWrite> {
+    // `write` in one transaction with its statement journals in memory. It runs under `conn`, so it reads and writes through `tx` alone.
+    pub(crate) fn queueing<T>(
+        &self,
+        write: impl FnOnce(&rusqlite::Transaction) -> Result<T>,
+    ) -> Result<T> {
         self.lock.refuse_unless_writer()?;
-        let mut conn = self.conn()?;
-        let completeness = store::refuse_unless_writable(&conn)?;
-        let tx = conn.transaction()?;
-        let catalog = crate::catalog::load(&tx)?;
-        let queued = queue_create(&tx, &catalog, draft, &[], self.credential().as_deref())?;
-        if body == Body::Read
-            && let Some(item) = queued
-                .item_id
-                .as_deref()
-                .map(|id| store::item_by_id(&tx, id))
-                .transpose()?
-                .flatten()
-        {
-            if completeness == Completeness::Complete {
-                body::rule::derive(&tx, &catalog, "", &item, &queued.id)?;
-            } else {
-                body::rule::derive_on_answer(&tx, &item.id, "", &queued.id)?;
+        store::with_journals_in_memory(&mut *self.conn()?, write)
+    }
+
+    // `then` runs in the create's transaction, so what it writes lands with the create or not at all.
+    pub(crate) fn write_create(
+        &self,
+        draft: &Draft,
+        body: Body,
+        then: impl FnOnce(&Connection, &QueuedWrite) -> Result<()>,
+    ) -> Result<QueuedWrite> {
+        self.queueing(|tx| {
+            let completeness = store::refuse_unless_writable(tx)?;
+            let catalog = crate::catalog::load(tx)?;
+            let queued = queue_create(tx, &catalog, draft, &[], self.credential().as_deref())?;
+            if body == Body::Read
+                && let Some(item) = queued
+                    .item_id
+                    .as_deref()
+                    .map(|id| store::item_by_id(tx, id))
+                    .transpose()?
+                    .flatten()
+            {
+                if completeness == Completeness::Complete {
+                    body::rule::derive(tx, &catalog, "", &item, &queued.id)?;
+                } else {
+                    body::rule::derive_on_answer(tx, &item.id, "", &queued.id)?;
+                }
             }
-        }
-        tx.commit()?;
-        Ok(queued)
+            then(tx, &queued)?;
+            Ok(queued)
+        })
     }
 
     /// Destroys a row in the bin on the server at once and takes it, its edges and its pin out of the copy once the server accepts it. Never queued. Sent at `version`, or else the version the copy holds.
