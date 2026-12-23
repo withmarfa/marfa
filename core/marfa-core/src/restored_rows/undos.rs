@@ -65,13 +65,14 @@ pub(super) fn stands(
                 known.insert(batch, (before, left.clone()));
                 left
             }
-            Some(undone) => match (known.get(&undone), now) {
+            Some(undone) => match (known.get_mut(&undone), now) {
                 (Some((before, after)), Some(now)) if after.stands_as(&now) => {
                     // Another writer's change can lie between the two.
-                    let back = match before {
+                    let back = match &*before {
                         Some(before) if before.holds_same(&left) => before.clone(),
                         _ => left,
                     };
+                    *before = Some(back.clone());
                     known.insert(batch, (Some(now), back.clone()));
                     back
                 }

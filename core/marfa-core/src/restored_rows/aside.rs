@@ -192,19 +192,6 @@ pub(super) fn take_answer(
     Ok(())
 }
 
-/// Whether a row is set aside that the undo's answer does not replace.
-pub(super) fn outlasts(
-    conn: &Connection,
-    write: &QueuedWrite,
-    item: &str,
-    table: &str,
-    id: &str,
-) -> Result<bool> {
-    Ok(write.kind == WriteKind::UndoRows
-        && aside(conn, item, table, id)?.is_some()
-        && !undos::stands(conn, write, item, table, id)?)
-}
-
 fn aside(conn: &Connection, item: &str, table: &str, id: &str) -> Result<Option<RowText>> {
     Ok(conn
         .query_row_cached(
@@ -290,6 +277,14 @@ pub(crate) fn promote(conn: &Connection) -> Result<()> {
             answered("a", 1)
         ),
         [shown],
+    )?;
+    // An undo that removed the row and left it set aside may be a restored server's, so the row outlasts the removal.
+    conn.execute(
+        "UPDATE held_outcomes SET op = 'put', patch = NULL
+          WHERE op = 'delete' AND EXISTS (SELECT 1 FROM aside_rows a
+            WHERE a.item_id = held_outcomes.item_id AND a.name = held_outcomes.name
+              AND a.id = held_outcomes.id)",
+        [],
     )?;
     forget(conn)
 }

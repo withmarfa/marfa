@@ -136,10 +136,6 @@ pub(crate) fn keep_receipts(
     )?;
     for (id, (effect, fingerprint)) in effects(write, results) {
         let removal = effect == Effect::Delete;
-        // A kept removal would be the row's final outcome, and the row set aside lost.
-        if removal && aside::outlasts(conn, write, item, table, &id)? {
-            continue;
-        }
         for replaced in [
             "INSERT OR REPLACE INTO row_receipts_past
                (item_id, name, id, batch, removal, answered_at, fingerprint, ord, undoes)

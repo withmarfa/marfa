@@ -822,8 +822,8 @@ fn left_by_undo(value: Option<&str>) -> Value {
     json!({"id": R, "outcome": "replaced", "version": 2, "fingerprint": print, "values": values})
 }
 
-/// Undoes the batch of the event `undone` at event `cursor`, which leaves the row at `value`, and takes the event.
-fn undo(copy: &Copy, cursor: &str, undone: &str, value: Option<&str>) {
+/// Undoes the batch of the event `undone` and records the answer, which leaves the row at `value`, showing no event of it.
+fn undone(copy: &Copy, cursor: &str, undone: &str, value: Option<&str>) {
     copy.core.undo_rows("n1", STEPS, &batch(undone)).unwrap();
     copy.server.on(
         &format!("/items/n1/tables/steps/batches/{}/undo", batch(undone)),
@@ -835,6 +835,11 @@ fn undo(copy: &Copy, cursor: &str, undone: &str, value: Option<&str>) {
         }))],
     );
     copy.core.drain().unwrap();
+}
+
+/// As [`undone`], at event `cursor`, and takes that event.
+fn undo(copy: &Copy, cursor: &str, batch_of: &str, value: Option<&str>) {
+    undone(copy, cursor, batch_of, value);
     let row = match value {
         Some(value) => json!({"id": R, "values": {"a": value}, "version": 2}),
         None => json!({"id": R, "deleted": true}),
@@ -908,6 +913,78 @@ fn undos_and_redos_newest_first_keep_what_a_table_never_dropped_keeps() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn a_batch_undone_and_redone_twice_keeps_what_a_table_never_dropped_keeps() {
+    for table in ["never dropped", "whole", "owed"] {
+        for restored in RESTORED {
+            let copy = holding(Some("before"));
+            shown(&copy, &put("mine"));
+            if table != "never dropped" {
+                dropped(&copy, "a failed read");
+            }
+            match table {
+                "whole" => {
+                    lists(&copy, Some("mine"));
+                    filled(&copy);
+                }
+                "owed" => tables_fail(&copy),
+                _ => {}
+            }
+            copy.server.on("/events", vec![stream(vec![], "11", false)]);
+            for (cursor, batch_of, value) in [
+                ("12", "11", "before"),
+                ("13", "12", "mine"),
+                ("14", "11", "before"),
+                ("15", "12", "mine"),
+            ] {
+                undo(&copy, cursor, batch_of, Some(value));
+            }
+            assert_eq!(
+                recovered(&copy, restored),
+                [put("mine")],
+                "{table}, restored to {restored:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_undo_that_removes_a_row_set_aside_keeps_nothing_without_a_restore() {
+    for (how, restored, expected) in [
+        ("an expiry", false, vec![]),
+        ("a hydration", false, vec![]),
+        // The witness, and the limit: no kept answer shows the row as the other client's batch left it.
+        ("a hydration", true, vec![put("before")]),
+    ] {
+        let copy = holding(Some("before"));
+        shown(&copy, &put("mine"));
+        dropped(&copy, "a failed read");
+        lists(&copy, Some("mine"));
+        filled(&copy);
+        copy.server.on("/events", vec![stream(vec![], "11", false)]);
+        undone(&copy, "12", "11", Some("before"));
+        // The batch that made the row is another client's.
+        undone(&copy, "13", "9", None);
+        let kept = if restored {
+            recovered(&copy, Some("mine"))
+        } else {
+            if how == "an expiry" {
+                dropped(&copy, how);
+            }
+            lists(&copy, None);
+            copy.server.on(
+                "/events",
+                vec![head("13"), replay(vec![], "13"), replay(vec![], "13")],
+            );
+            hydrate(&copy.core).unwrap();
+            filled(&copy);
+            assert_eq!(state(&copy.core).as_deref(), Some("whole"));
+            kept(&copy.core)
+        };
+        assert_eq!(kept, expected, "{how}, restored: {restored}");
     }
 }
 

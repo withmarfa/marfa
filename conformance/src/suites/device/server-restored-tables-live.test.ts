@@ -181,6 +181,46 @@ describe("a server restored behind table rows the stream had shown this device, 
   );
 
   it(
+    "keeps nothing of a row whose batches this device undid, another client's included, before the copy filled again from a server never restored",
+    async () => {
+      const w = await world("rows-undone-to-none");
+      const [row, other] = [uuidv7(), uuidv7()];
+      const { type, items } = await steps(w.client(), "rows-undone-to-none", [
+        [put(other, 2)],
+      ]);
+      const item = items[0] ?? "";
+      const theirs = await w.client().writeRows(item, "steps", {
+        operations: [put(row, 1)],
+      });
+      expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+      if (!theirs.ok) return;
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.holdTable(type, "steps"));
+      value(await w.device.catchUp());
+      const { id } = value(
+        await w.device.writeRows(item, "steps", [put(row, 20)]),
+      );
+      expect(value(await w.device.drain()).answered).toBe(1);
+      const mine = await batchOf(w.device, id);
+      value(await w.device.catchUp());
+
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.fillTables());
+      for (const batch of [mine, theirs.data.batch ?? ""]) {
+        value(await w.device.undoRows(item, "steps", batch));
+        expect((await sent(w.device)).answered).toBe(1);
+      }
+      expect(await serverSteps(w.client(), item)).toEqual({ [other]: 2 });
+
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.fillTables());
+      expect(await keptBlocked(w.device)).toEqual([]);
+      expect(await copySteps(w.device, item)).toEqual({ [other]: 2 });
+    },
+    TIMEOUT,
+  );
+
+  it(
     "keeps nothing of a row another client changed or deleted, or whose item it purged, before the table filled again from a server never restored",
     async () => {
       const w = await world("rows-changed-while-owed");
