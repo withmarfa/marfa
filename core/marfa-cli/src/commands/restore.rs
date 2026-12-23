@@ -96,7 +96,7 @@ fn notes(answer: &serde_json::Value) -> Vec<String> {
     let skipped = texts(answer, "enforcement_skipped");
     if !skipped.is_empty() {
         notes.push(format!(
-            "Kept this instance's own enforcement settings instead of the archive's: {}.",
+            "Left these enforcement settings as this instance has them: {}.",
             skipped.join(", ")
         ));
     }
@@ -184,7 +184,7 @@ mod tests {
                 "Restored the archive's settings: heartbeat_enabled, trash_retention_days.",
                 "Stored heartbeat_enabled, which sends nothing until its receiver is set.",
                 "Restored the archive's enforcement settings: source_filter.",
-                "Kept this instance's own enforcement settings instead of the archive's: strict_mode, source_allowlist.",
+                "Left these enforcement settings as this instance has them: strict_mode, source_allowlist.",
                 "No key or app may create items of these types under a source the allow-list names: core.note, core.task",
                 "Previous instance line.",
                 "Sign-in line.",

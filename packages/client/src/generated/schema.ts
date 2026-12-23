@@ -4358,7 +4358,7 @@ export interface components {
         };
         /** @description A page of trashed item summaries. */
         TrashPage: components["schemas"]["TrashSummaryPage"] & {
-            /** @description How many days after deletion an item becomes eligible for automatic expiry; zero disables expiry. */
+            /** @description How many days an item stays in the trash before it becomes eligible for automatic expiry; zero disables expiry. */
             retention_days: number;
         };
         /** @description A trashed item’s summary and recorded deletion identity. */

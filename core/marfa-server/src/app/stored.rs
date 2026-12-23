@@ -69,7 +69,6 @@ fn write_row(tx: &Transaction<'_>, key: &str, value: Option<&str>, at: &str) -> 
     Ok(())
 }
 
-// What was cleared at `exported_at` or later, or at any time where that is not known.
 fn cleared_since(tx: &Transaction<'_>, exported_at: Option<&str>) -> Result<HashSet<String>> {
     Ok(tx
         .prepare("SELECT name FROM cleared_settings WHERE ?1 IS NULL OR cleared_at >= ?1")?

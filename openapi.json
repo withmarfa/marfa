@@ -2078,7 +2078,7 @@
             "properties": {
               "retention_days": {
                 "type": "integer",
-                "description": "How many days after deletion an item becomes eligible for automatic expiry; zero disables expiry."
+                "description": "How many days an item stays in the trash before it becomes eligible for automatic expiry; zero disables expiry."
               }
             },
             "required": [

@@ -462,7 +462,7 @@ When the server judges whether a restore would store a setting under `archive/re
 
 ### `archive/restore-settings-permission-none`
 
-When an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `config.manage`, sends that restore for an archive whose every setting the instance already stores, has cleared since the archive was made (`archive/restore-settings-cleared`) or does not have, the server MUST restore the archive as it would for a token that also holds `config.manage`.
+When an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `config.manage`, sends that restore for an archive that holds only settings the instance already stores, settings it has cleared since the archive was made (`archive/restore-settings-cleared`) and settings this server does not know, the server MUST restore the archive as it would for a token that also holds `config.manage`.
 
 **Reason:** such an archive stores no setting, so `archive/restore-settings-permission` does not hold it back.
 
