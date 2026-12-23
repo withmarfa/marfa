@@ -191,12 +191,9 @@ fn items_named(row: &QueuedWrite) -> impl Iterator<Item = &str> {
 }
 
 /// The item creates that go on the walk in queue order. A write that depends
-/// on a create waits for it wherever it goes, so a create is one of these
-/// only where a write names its item without depending on it, or where
-/// holding one that depends on it would let a write behind that one reach
-/// the server first: an edge create of `led`, an edit of an edge, which can
-/// clear the way for another edge, or any write but a tag with a delete or a
-/// move into the bin behind it.
+/// on a create waits for it anywhere, so one is kept in order only where a
+/// later write names its item without waiting for it, or where holding a
+/// write that waits for it could let a later one past that needs it.
 pub(super) fn sent_in_order<'a>(standing: &Standing<'a, '_>) -> HashSet<&'a str> {
     let led = led(standing);
     let mut in_order: HashSet<&str> = HashSet::new();
@@ -220,6 +217,7 @@ pub(super) fn sent_in_order<'a>(standing: &Standing<'a, '_>) -> HashSet<&'a str>
                         .iter()
                         .any(|write| !write.depends_on.contains(&row.id))
                 }),
+            // It can clear the way for another edge between the ends it moves from.
             WriteKind::UpdateEdge => true,
             WriteKind::AddTag => false,
             _ => bins,
