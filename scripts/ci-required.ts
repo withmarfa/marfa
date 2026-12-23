@@ -475,6 +475,10 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
   [/^core\/marfa-core\/src\//, [...DEVICE_LINUX, "core"]],
   // The freshness jobs write the catalog and the digest from its rules.
   [
+    /^core\/marfa-rules\/src\/folder_access\.rs$/,
+    [...RUST, "types-freshness", "clients-freshness"],
+  ],
+  [
     /^core\/marfa-rules\/src\//,
     [...RUST_LINUX, "core", "types-freshness", "clients-freshness"],
   ],
