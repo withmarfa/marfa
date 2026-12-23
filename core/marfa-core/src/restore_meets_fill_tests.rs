@@ -957,7 +957,15 @@ fn an_edge_a_create_carried_is_kept_with_the_item() {
         let core = written(&server);
         let (write, made, edge) = linked_create(&core);
         let id = write.item_id.clone().unwrap();
-        gone(&server, &[&format!("/items/{id}"), "/edges/inline"]);
+        let shown = crate::model::projected_edge_id(&id, "core.related", TARGET);
+        gone(
+            &server,
+            &[
+                &format!("/items/{id}"),
+                "/edges/inline",
+                &format!("/edges/{shown}"),
+            ],
+        );
         server.on(
             &format!("/items/{TARGET}"),
             vec![answer(&row(TARGET, 1, "target"))],
