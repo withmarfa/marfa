@@ -148,7 +148,7 @@ pub fn judge(
     touched: &[&str],
     start: &Fixed,
     sign_in: Option<Address>,
-) -> Vec<Breach> {
+) -> Vec<(&'static Together, Breach)> {
     let judged = Judged {
         before,
         after,
@@ -159,7 +159,11 @@ pub fn judge(
     TOGETHER
         .iter()
         .filter(|rule| rule.keys.iter().any(|key| judged.names(key)))
-        .flat_map(|rule| (rule.judge)(&judged))
+        .flat_map(|rule| {
+            (rule.judge)(&judged)
+                .into_iter()
+                .map(move |breach| (rule, breach))
+        })
         .collect()
 }
 
@@ -179,7 +183,7 @@ pub fn seed_lines(seeds: &super::registry::Seeds, start: &Fixed) -> Vec<String> 
     let sign_in = known.then(|| Addresses::of(start, after.clone(), None).sign_in());
     judge(&before, &after, &touched, start, sign_in)
         .into_iter()
-        .filter_map(|breach| {
+        .filter_map(|(_, breach)| {
             let entry = registry::entry(breach.key)?;
             let words = registry::ENTRIES
                 .iter()

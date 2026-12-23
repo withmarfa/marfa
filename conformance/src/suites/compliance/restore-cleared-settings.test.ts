@@ -18,7 +18,6 @@ import { tempFolder } from "../../utils/temp-folder.js";
 
 // The fixtures change instance settings and need their own backup folder.
 let origin: FreshServer;
-let fresh: FreshServer;
 let local: MarfaClient;
 const backups = tempFolder("marfa-restore-cleared-");
 
@@ -41,15 +40,13 @@ beforeAll(async () => {
     MARFA_BACKUP_PATH: backups,
     MARFA_BACKUP_INTERVAL_SECONDS: "0",
   });
-  fresh = await bootFreshServer("restore-cleared-fresh");
   ({ local } = clientsFor(origin));
-}, 2 * FRESH_SERVER_TIMEOUT_MS);
+}, FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
   await origin?.stop();
-  await fresh?.stop();
   rmSync(backups, { recursive: true, force: true });
-}, 2 * FRESH_SERVER_TIMEOUT_MS);
+}, FRESH_SERVER_TIMEOUT_MS);
 
 async function configure(body: Record<string, unknown>): Promise<void> {
   const set = await local.patchConfig(body);
@@ -103,6 +100,7 @@ const LEFT_CLEARED = {
   secrets_to_set: [],
   enforcement_added: [],
   enforcement_skipped: ["strict_mode"],
+  settings_kept: ["trash_retention_days", SECRET, "strict_mode"],
 };
 const TAKEN = {
   settings_added: 1,
@@ -111,35 +109,51 @@ const TAKEN = {
   secrets_to_set: [SECRET],
   enforcement_added: ["strict_mode"],
   enforcement_skipped: [],
+  settings_kept: [],
 };
 
 describe("a restore over settings the instance cleared", () => {
-  it("leaves a setting, a secret and an enforcement setting cleared since the backup cleared, where an instance that never had them takes each", async () => {
-    await configure(CHOSEN);
-    const ran = await local.runBackup();
-    expect(ran.status, JSON.stringify(ran.error)).toBe(200);
-    const exported = await (await everythingClient(origin)).exportArchive();
-    expect(exported.status).toBe(200);
-    await configure(CLEARED);
+  it(
+    "leaves a setting, a secret and an enforcement setting cleared since the backup cleared, where an instance that never had them takes each",
+    { timeout: 2 * FRESH_SERVER_TIMEOUT_MS },
+    async () => {
+      await configure(CHOSEN);
+      const ran = await local.runBackup();
+      expect(ran.status, JSON.stringify(ran.error)).toBe(200);
+      const exported = await (await everythingClient(origin)).exportArchive();
+      expect(exported.status).toBe(200);
+      await configure(CLEARED);
 
-    const { instance_id, name } = ran.data.backup;
-    const own = await local.restoreBackup(instance_id, name);
-    expect(own.status, JSON.stringify(own.error)).toBe(200);
-    expect(own.data).toMatchObject(LEFT_CLEARED);
-    expect(await configured(local)).toEqual(NOTHING_CHOSEN);
+      const { instance_id, name } = ran.data.backup;
+      const own = await local.restoreBackup(instance_id, name);
+      expect(own.status, JSON.stringify(own.error)).toBe(200);
+      expect(own.data).toMatchObject(LEFT_CLEARED);
+      expect(await configured(local)).toEqual(NOTHING_CHOSEN);
 
-    const other = clientsFor(fresh).local;
-    expect(await restored(other, exported.data)).toMatchObject(TAKEN);
-    expect(await configured(other)).toMatchObject({
-      days: 45,
-      enforcement: STRICT,
-    });
-    const audited = await other.listAudit({ action: "restore_archive" });
-    expect(audited.status, JSON.stringify(audited.error)).toBe(200);
-    expect(audited.data.data[0]!.details).toMatchObject({
-      settings_stored: ["trash_retention_days"],
-    });
-  });
+      const fresh = await bootFreshServer("restore-cleared-fresh");
+      try {
+        const other = clientsFor(fresh).local;
+        expect(await restored(other, exported.data)).toMatchObject(TAKEN);
+        expect(await configured(other)).toMatchObject({
+          days: 45,
+          enforcement: STRICT,
+        });
+        for (const [on, { settings_stored, settings_kept }] of [
+          [local, LEFT_CLEARED],
+          [other, TAKEN],
+        ] as const) {
+          const audited = await on.listAudit({ action: "restore_archive" });
+          expect(audited.status, JSON.stringify(audited.error)).toBe(200);
+          expect(audited.data.data[0]!.details).toMatchObject({
+            settings_stored,
+            settings_kept,
+          });
+        }
+      } finally {
+        await fresh.stop();
+      }
+    },
+  );
 
   it("stores a setting cleared before the archive was made", async () => {
     await configure(CHOSEN);

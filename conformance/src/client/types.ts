@@ -965,6 +965,7 @@ export interface RestoreArchiveResponse {
   settings_added: number;
   settings_stored: string[];
   settings_skipped: number;
+  settings_kept: string[];
   settings_dropped: string[];
   connector_states_added: number;
   connector_states_skipped: number;

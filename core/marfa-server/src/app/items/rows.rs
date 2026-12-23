@@ -1167,6 +1167,10 @@ fn holders_sql(reach: &Reach, limit: i64) -> Sql {
     sql
 }
 
+pub(crate) fn any(tx: &Transaction<'_>) -> Result<bool> {
+    Ok(tx.query_row("SELECT EXISTS (SELECT 1 FROM items)", [], |row| row.get(0))?)
+}
+
 pub(super) fn count_of_type(tx: &Transaction<'_>, type_id: &str) -> Result<i64> {
     Ok(tx.query_row(
         "SELECT COUNT(*) FROM items WHERE type = ?1",

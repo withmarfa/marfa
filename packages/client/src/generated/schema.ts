@@ -53011,6 +53011,7 @@ export interface operations {
                      *       "settings_added": 0,
                      *       "settings_stored": [],
                      *       "settings_skipped": 0,
+                     *       "settings_kept": [],
                      *       "settings_dropped": [],
                      *       "settings_without_receiver": [],
                      *       "enforcement_added": [],
@@ -53102,10 +53103,12 @@ export interface operations {
                         plugins_skipped: number;
                         /** @description How many settings Marfa stored. `settings_stored` names them. */
                         settings_added: number;
-                        /** @description The settings Marfa stored from the archive, each one the instance neither stored nor cleared since the archive was made. */
+                        /** @description The settings Marfa stored from the archive. */
                         settings_stored: string[];
-                        /** @description How many settings Marfa skipped because the instance already stores them or cleared them since the archive was made. */
+                        /** @description How many of the archive's settings Marfa left as this instance has them. `settings_kept` names each one whose value differs. */
                         settings_skipped: number;
+                        /** @description The archive's settings and enforcement settings that Marfa didn't store and that this instance has another value of. The instance already stores the setting, cleared it since the archive was made, holds items and keeps more by its own value, or can't use the archive's value with its other settings. Also names each secret the instance cleared since. */
+                        settings_kept: string[];
                         /** @description The names of the settings the archive carried that this instance does not have. Marfa left them out and stored nothing for them. */
                         settings_dropped: string[];
                         /** @description The reporting switches Marfa stored as on that send nothing, because no receiver is set: `heartbeat_enabled` and `error_reporting_enabled`. */
@@ -53828,6 +53831,7 @@ export interface operations {
                      *       "settings_added": 0,
                      *       "settings_stored": [],
                      *       "settings_skipped": 0,
+                     *       "settings_kept": [],
                      *       "settings_dropped": [],
                      *       "settings_without_receiver": [],
                      *       "enforcement_added": [],
@@ -53913,10 +53917,12 @@ export interface operations {
                         plugins_skipped: number;
                         /** @description How many settings Marfa stored. `settings_stored` names them. */
                         settings_added: number;
-                        /** @description The settings Marfa stored from the archive, each one the instance neither stored nor cleared since the archive was made. */
+                        /** @description The settings Marfa stored from the archive. */
                         settings_stored: string[];
-                        /** @description How many settings Marfa skipped because the instance already stores them or cleared them since the archive was made. */
+                        /** @description How many of the archive's settings Marfa left as this instance has them. `settings_kept` names each one whose value differs. */
                         settings_skipped: number;
+                        /** @description The archive's settings and enforcement settings that Marfa didn't store and that this instance has another value of. The instance already stores the setting, cleared it since the archive was made, holds items and keeps more by its own value, or can't use the archive's value with its other settings. Also names each secret the instance cleared since. */
+                        settings_kept: string[];
                         /** @description The names of the settings the archive carried that this instance does not have. Marfa left them out and stored nothing for them. */
                         settings_dropped: string[];
                         /** @description The reporting switches Marfa stored as on that send nothing, because no receiver is set: `heartbeat_enabled` and `error_reporting_enabled`. */

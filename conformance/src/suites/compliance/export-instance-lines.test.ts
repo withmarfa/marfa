@@ -1,4 +1,12 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import {
   connectorOn,
   type RegisteredConnector,
@@ -211,6 +219,10 @@ describe("the instance lines of an archive", () => {
         })
       ).status,
     ).toBe(200);
+    // A second run of this test finds the setting its first run restored.
+    expect(
+      (await operator.patchConfig({ row_log_retention_days: null })).status,
+    ).toBe(200);
     const archive = await (
       await everythingClient(server)
     ).exportArchive({ state: "any" });
@@ -276,12 +288,23 @@ describe("the instance lines of an archive", () => {
     expect(JSON.stringify(agreed.data)).toContain('"etag":"c"');
     expect(JSON.stringify(agreed.data)).not.toContain('"etag":"a"');
   });
+});
 
-  it("refuses settings the instance cannot hold together, answering as /config does, and stores none", async () => {
-    const owner = new MarfaClient({
-      baseUrl: server.apiUrl,
-      controlSocket: server.controlSocket,
-    });
+// Each needs an instance that holds no items and stores none of the settings yet.
+describe("the setting lines of an archive, on a new instance", () => {
+  let fresh: FreshServer;
+  let owner: MarfaClient;
+
+  beforeEach(async () => {
+    fresh = await bootFreshServer("export-instance-lines-new", DISK_ONLY);
+    owner = clientsFor(fresh).local;
+  }, FRESH_SERVER_TIMEOUT_MS);
+
+  afterEach(async () => {
+    await fresh.stop();
+  }, FRESH_SERVER_TIMEOUT_MS);
+
+  it("refuses settings that cannot be used together, answering as /config does, and stores none", async () => {
     const withSettings = (settings: Record<string, unknown>) =>
       editLineFile(itemsArchive([]), "instance", (text) =>
         Object.entries(settings).reduce(
@@ -291,7 +314,7 @@ describe("the instance lines of an archive", () => {
         ),
       );
     for (const settings of [{ version_daily_snapshot_days: 7 }]) {
-      const configured = await operator.patchConfig(settings);
+      const configured = await owner.patchConfig(settings);
       // The witness: /config refuses the same settings on this instance.
       expect(configured.status, JSON.stringify(configured.data)).toBe(400);
       const refused = await owner.restoreArchive(withSettings(settings));
@@ -300,7 +323,7 @@ describe("the instance lines of an archive", () => {
       expect(refused.error?.error.details?.errors).toEqual(
         configured.error?.error.details?.errors,
       );
-      const config = (await operator.getConfig()).data as unknown as Record<
+      const config = (await owner.getConfig()).data as unknown as Record<
         string,
         unknown
       >;
@@ -321,12 +344,8 @@ describe("the instance lines of an archive", () => {
   });
 
   it("refuses an archive that carries one setting twice, and stores neither value", async () => {
-    const owner = new MarfaClient({
-      baseUrl: server.apiUrl,
-      controlSocket: server.controlSocket,
-    });
     const key = "revoked_grant_retention_days";
-    const before = (await operator.getConfig()).data as unknown as Record<
+    const before = (await owner.getConfig()).data as unknown as Record<
       string,
       unknown
     >;
@@ -345,7 +364,7 @@ describe("the instance lines of an archive", () => {
     expect(refused.status, JSON.stringify(refused.data)).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
     expect(refused.error?.error.message).toContain(key);
-    const after = (await operator.getConfig()).data as unknown as Record<
+    const after = (await owner.getConfig()).data as unknown as Record<
       string,
       unknown
     >;
@@ -358,13 +377,9 @@ describe("the instance lines of an archive", () => {
   });
 
   it("leaves out a setting the instance does not have, names it, and restores the rest", async () => {
-    const owner = new MarfaClient({
-      baseUrl: server.apiUrl,
-      controlSocket: server.controlSocket,
-    });
     const known = "grant_inactivity_days";
     const gone = ["audit_cleanup_interval_ms", "no_such_setting"];
-    const before = (await operator.getConfig()).data as unknown as Record<
+    const before = (await owner.getConfig()).data as unknown as Record<
       string,
       unknown
     >;
@@ -383,7 +398,7 @@ describe("the instance lines of an archive", () => {
     expect([...restored.data.settings_dropped].sort()).toEqual(
       [...gone].sort(),
     );
-    const after = (await operator.getConfig()).data as unknown as Record<
+    const after = (await owner.getConfig()).data as unknown as Record<
       string,
       unknown
     >;

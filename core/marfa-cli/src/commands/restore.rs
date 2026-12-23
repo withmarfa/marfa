@@ -93,11 +93,11 @@ fn notes(answer: &serde_json::Value) -> Vec<String> {
             added.join(", ")
         ));
     }
-    let skipped = texts(answer, "enforcement_skipped");
-    if !skipped.is_empty() {
+    let kept = texts(answer, "settings_kept");
+    if !kept.is_empty() {
         notes.push(format!(
-            "Left these enforcement settings as this instance has them: {}.",
-            skipped.join(", ")
+            "Left these settings as this instance has them, not as the archive does: {}.",
+            kept.join(", ")
         ));
     }
     notes.extend(super::config::writerless(answer));
@@ -166,6 +166,7 @@ mod tests {
             "settings_without_receiver": ["heartbeat_enabled"],
             "enforcement_added": ["source_filter"],
             "enforcement_skipped": ["strict_mode", "source_allowlist"],
+            "settings_kept": ["row_log_retention_days", "strict_mode"],
             "types_without_writer": ["core.note", "core.task"],
             "previous_instance": {
                 "instance_id": "0190a1b2-0000-7000-8000-000000000001",
@@ -184,14 +185,14 @@ mod tests {
                 "Restored the archive's settings: heartbeat_enabled, trash_retention_days.",
                 "Stored heartbeat_enabled, which sends nothing until its receiver is set.",
                 "Restored the archive's enforcement settings: source_filter.",
-                "Left these enforcement settings as this instance has them: strict_mode, source_allowlist.",
+                "Left these settings as this instance has them, not as the archive does: row_log_retention_days, strict_mode.",
                 "No key or app may create items of these types under a source the allow-list names: core.note, core.task",
                 "Previous instance line.",
                 "Sign-in line.",
                 "Endpoints line.",
             ]
         );
-        assert!(notes(&json!({ "enforcement_added": [], "enforcement_skipped": [] })).is_empty());
+        assert!(notes(&json!({ "enforcement_added": [], "settings_kept": [] })).is_empty());
     }
 
     #[test]

@@ -5,10 +5,11 @@ use std::sync::Arc;
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::access::Levers;
+use super::clock::Clock;
 use super::config::ENFORCEMENT_ROW;
 use super::faults::FAIL_SETTINGS_RELOAD;
 use super::refusal::{Refusal, Result};
-use super::{App, provenance};
+use super::{App, items, provenance};
 use crate::db::Write;
 use crate::settings::registry::{self, Kind, Reading, Seeds, Setting};
 use crate::settings::report_unreadable;
@@ -27,7 +28,7 @@ pub fn rows(tx: &Transaction<'_>) -> Result<Vec<(String, String)>> {
 }
 
 // The names a row's clear is remembered under: the setting's own, or one for each enforcement
-// setting the row holds. An enforcement row that does not read may hold any of them.
+// setting the row holds, and none where it does not read, since what it held is not known.
 fn names_in(key: &str, row: Option<&str>) -> Vec<String> {
     let Some(row) = row else {
         return Vec::new();
@@ -35,10 +36,11 @@ fn names_in(key: &str, row: Option<&str>) -> Vec<String> {
     if key != ENFORCEMENT_ROW {
         return vec![key.to_string()];
     }
-    match Levers::from_row(row) {
-        Some(levers) => levers.names().map(enforcement_name).collect(),
-        None => Levers::every_name().map(enforcement_name).collect(),
-    }
+    Levers::from_row(row)
+        .iter()
+        .flat_map(Levers::names)
+        .map(enforcement_name)
+        .collect()
 }
 
 fn enforcement_name(lever: &str) -> String {
@@ -103,6 +105,12 @@ pub fn setting<T: Kind>(tx: &Transaction<'_>, seeds: &Seeds, setting: Setting<T>
 
 /// An unreadable row refuses, since a fallback could delete what the stored value keeps.
 pub fn deciding<T: Kind>(tx: &Transaction<'_>, seeds: &Seeds, setting: Setting<T>) -> Result<T> {
+    if setting.entry.keeps.is_none() {
+        return Err(Refusal::internal(&format!(
+            "{} decides what is deleted and does not say what it keeps",
+            setting.entry.key
+        )));
+    }
     let row = get(tx, setting.entry.key)?;
     match setting.resolve(seeds, row.as_deref()) {
         (_, Reading::Unreadable) => Err(Refusal::internal(&format!(
@@ -130,9 +138,10 @@ fn row_of(change: Change) -> Result<(String, Option<String>)> {
 
 pub type Rows = [(String, Option<String>)];
 
-pub fn write_rows(tx: &Transaction<'_>, rows: &Rows, at: &str) -> Result<()> {
+pub fn write_rows(tx: &Transaction<'_>, rows: &Rows, clock: &Clock) -> Result<()> {
+    let at = clock.latest();
     rows.iter()
-        .try_for_each(|(key, text)| write_row(tx, key, text.as_deref(), at))
+        .try_for_each(|(key, text)| write_row(tx, key, text.as_deref(), &at))
 }
 
 pub struct Staged {
@@ -223,7 +232,7 @@ pub async fn change(app: &Arc<App>, write: Write, changes: Vec<Change>) -> Resul
         let staged = doing
             .db
             .write(write, move |tx| {
-                write_rows(tx, &changes, &writing.clock.stamp())?;
+                write_rows(tx, &changes, &writing.clock)?;
                 stage(tx, &writing).map(Some)
             })
             .await?;
@@ -291,6 +300,8 @@ const SET_AGAIN: &str = "set-again";
 pub struct Restored {
     pub stored: Vec<String>,
     pub skipped: usize,
+    // The archived settings the instance has another value of, or none.
+    pub kept: Vec<String>,
     pub without_receiver: Vec<&'static str>,
     pub secrets_to_set: Vec<String>,
 }
@@ -306,6 +317,40 @@ struct Plan {
     added: Vec<(String, String)>,
     set_again: Vec<String>,
     secrets_to_set: Vec<String>,
+    secrets_cleared: Vec<String>,
+}
+
+fn with(rows: &[(String, String)], added: &[(String, String)]) -> Vec<(String, String)> {
+    [rows, added].concat()
+}
+
+fn names(rows: &[(String, String)]) -> Vec<&str> {
+    rows.iter().map(|(key, _)| key.as_str()).collect()
+}
+
+// Leaves settings that break a rule only among themselves, so that the write refuses them.
+fn leave_out_what_does_not_fit(
+    app: &App,
+    before: &[(String, String)],
+    archived: &[(String, String)],
+    added: &mut Vec<(String, String)>,
+) {
+    loop {
+        let taken = names(added);
+        let left_out = |key: &&str| names(archived).contains(key) && !taken.contains(key);
+        let held = names(before);
+        let Some((rule, _)) = super::config::breaches(app, before, &with(before, added), &taken)
+            .into_iter()
+            .find(|(rule, _)| {
+                rule.keys
+                    .iter()
+                    .any(|key| held.contains(key) || left_out(key))
+            })
+        else {
+            return;
+        };
+        added.retain(|(key, _)| !rule.keys.contains(&key.as_str()));
+    }
 }
 
 fn plan(
@@ -321,11 +366,16 @@ fn plan(
     let readable = app.settings.candidate(&before);
     let mut set_again = Vec::new();
     let mut secrets_to_set = Vec::new();
+    let mut secrets_cleared = Vec::new();
     for key in secrets {
         let Some(entry) = registry::entry(key) else {
             continue;
         };
-        if readable.secret_set(entry) || cleared.contains(key) {
+        if readable.secret_set(entry) {
+            continue;
+        }
+        if cleared.contains(key) {
+            secrets_cleared.push(key.clone());
             continue;
         }
         if !held(key) {
@@ -333,16 +383,24 @@ fn plan(
         }
         secrets_to_set.push(key.clone());
     }
-    let added = archived
+    let mut added: Vec<(String, String)> = archived
         .iter()
         .filter(|(key, _)| !held(key) && !cleared.contains(key))
         .cloned()
         .collect();
+    if items::any(tx)? {
+        let proposed = app.settings.candidate(&with(&before, &added));
+        added.retain(|(key, _)| {
+            registry::entry(key).is_none_or(|entry| proposed.keeps(entry) >= readable.keeps(entry))
+        });
+    }
+    leave_out_what_does_not_fit(app, &before, archived, &mut added);
     Ok(Plan {
         before,
         added,
         set_again,
         secrets_to_set,
+        secrets_cleared,
     })
 }
 
@@ -382,14 +440,12 @@ pub fn restore(
         added,
         set_again,
         secrets_to_set,
+        secrets_cleared,
     } = plan(tx, app, archived, secrets, exported_at)?;
     for key in &set_again {
         write_row(tx, key, Some(SET_AGAIN), at)?;
     }
-    let mut after = before.clone();
-    after.extend(added.iter().cloned());
-    let touched: Vec<&str> = added.iter().map(|(key, _)| key.as_str()).collect();
-    super::config::judge_together(app, &before, &after, &touched)?;
+    super::config::judge_together(app, &before, &with(&before, &added), &names(&added))?;
     for (key, text) in &added {
         write_row(tx, key, Some(text), at)?;
     }
@@ -406,8 +462,15 @@ pub fn restore(
             && crate::settings::together::lacks_receiver(&now, switch)
     })
     .collect();
+    let kept = archived
+        .iter()
+        .filter(|(key, text)| registry::entry(key).is_some_and(|entry| !now.has(entry, text)))
+        .map(|(key, _)| key.clone())
+        .chain(secrets_cleared)
+        .collect();
     Ok(Restored {
         skipped: archived.len() - added.len(),
+        kept,
         stored: added.into_iter().map(|(key, _)| key).collect(),
         without_receiver,
         secrets_to_set,
@@ -418,6 +481,8 @@ pub fn restore(
 pub struct RestoredLevers {
     pub added: Vec<String>,
     pub skipped: Vec<String>,
+    // Those skipped that the instance has another value of, or none.
+    pub kept: Vec<String>,
     /// The types and sources of the source allow-list, where the restore stored it.
     pub allowlist: Option<(Vec<String>, Vec<String>)>,
 }
@@ -436,10 +501,11 @@ fn plan_levers(
                 _ => return Err(Refusal::internal("stored levers read as no object")),
             },
             None => {
-                let skipped = archived.keys().cloned().collect();
+                let skipped: Vec<String> = archived.keys().cloned().collect();
                 return Ok((
                     None,
                     RestoredLevers {
+                        kept: skipped.clone(),
                         skipped,
                         ..RestoredLevers::default()
                     },
@@ -452,6 +518,9 @@ fn plan_levers(
     for (name, setting) in archived {
         if held.contains_key(name) || cleared.contains(&enforcement_name(name)) {
             restored.skipped.push(name.clone());
+            if held.get(name) != Some(setting) {
+                restored.kept.push(name.clone());
+            }
         } else {
             held.insert(name.clone(), setting.clone());
             restored.added.push(name.clone());
@@ -487,7 +556,7 @@ mod tests {
     use super::*;
     use crate::app::refusal::Code;
     use crate::settings::registry::{
-        ENTRIES, MCP_FETCH_TIMEOUT_SECONDS, RATE_LIMIT_ENABLED, Value,
+        ENTRIES, MCP_FETCH_TIMEOUT_SECONDS, RATE_LIMIT_ENABLED, VERSION_MAX_VERSIONS, Value,
     };
 
     const AT: &str = "2026-01-01T00:00:00.000Z";
@@ -536,21 +605,18 @@ mod tests {
     fn a_deciding_row_that_does_not_read_refuses_and_an_absent_one_takes_its_seed() {
         let mut conn = table();
         let tx = conn.transaction().unwrap();
-        let seeded = Seeds::from([(MCP_FETCH_TIMEOUT_SECONDS.entry.key, Value::Whole(5))]);
-        assert_eq!(
-            deciding(&tx, &seeded, MCP_FETCH_TIMEOUT_SECONDS).unwrap(),
-            5
-        );
-        write_row(&tx, "mcp_fetch_timeout_seconds", Some(""), AT).unwrap();
-        assert_eq!(
-            deciding(&tx, &seeded, MCP_FETCH_TIMEOUT_SECONDS).unwrap(),
-            5
-        );
-        for broken in ["soon", "-1", "0", "3601"] {
-            write_row(&tx, "mcp_fetch_timeout_seconds", Some(broken), AT).unwrap();
-            let refused = deciding(&tx, &seeded, MCP_FETCH_TIMEOUT_SECONDS).unwrap_err();
+        let key = VERSION_MAX_VERSIONS.entry.key;
+        let seeded = Seeds::from([(key, Value::Whole(5))]);
+        assert_eq!(deciding(&tx, &seeded, VERSION_MAX_VERSIONS).unwrap(), 5);
+        write_row(&tx, key, Some(""), AT).unwrap();
+        assert_eq!(deciding(&tx, &seeded, VERSION_MAX_VERSIONS).unwrap(), 5);
+        for broken in ["soon", "-1", "0", "1000001"] {
+            write_row(&tx, key, Some(broken), AT).unwrap();
+            let refused = deciding(&tx, &seeded, VERSION_MAX_VERSIONS).unwrap_err();
             assert_eq!(refused.code, Code::InternalError, "{broken}");
         }
+        let undeclared = deciding(&tx, &seeded, MCP_FETCH_TIMEOUT_SECONDS).unwrap_err();
+        assert_eq!(undeclared.code, Code::InternalError);
     }
 
     #[test]
@@ -608,11 +674,17 @@ mod tests {
         assert!(levers.is_none());
         assert_eq!(planned.skipped, ["strict_mode"]);
 
-        put(&tx, ENFORCEMENT_ROW, "not levers", AT).unwrap();
+        tx.execute("UPDATE settings SET value = 'not levers'", [])
+            .unwrap();
         let (levers, planned) = plan_levers(&tx, archived, None).unwrap();
         assert!(levers.is_none());
         assert_eq!(planned.skipped, ["strict_mode"]);
 
+        write_row(&tx, ENFORCEMENT_ROW, None, AT).unwrap();
+        let (levers, _) = plan_levers(&tx, archived, Some(AT)).unwrap();
+        assert!(levers.is_some());
+
+        restore_enforcement(&tx, archived, None, AT).unwrap();
         write_row(&tx, ENFORCEMENT_ROW, None, AT).unwrap();
         let (levers, planned) = plan_levers(&tx, archived, Some(AT)).unwrap();
         assert!(levers.is_none());

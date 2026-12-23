@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -3669,20 +3670,38 @@ async fn a_schema_40_database_upgrades_through_41_leaving_purgeable_nothing_anot
 #[tokio::test]
 async fn a_schema_45_database_upgrades_through_47_keeping_each_binned_item_from_when_it_went_there()
 {
+    for trusted_at in ["2026-01-03T00:00:00.000Z", "2999-01-01T00:00:00.000Z"] {
+        let before = jiff::Timestamp::now().to_string();
+        let kept_from = binned_through_schema_47(trusted_at).await;
+        assert_eq!(kept_from["binned"], "2026-01-02T00:00:00.000Z");
+        // With no recorded time, from the upgrade or, on a machine set back, the trusted time.
+        let unrecorded = &kept_from["unrecorded"];
+        if trusted_at > before.as_str() {
+            assert_eq!(unrecorded, trusted_at);
+        } else {
+            assert!(unrecorded.as_str() >= &before[..19], "{unrecorded}");
+            assert_eq!(unrecorded.len(), trusted_at.len());
+        }
+    }
+}
+
+async fn binned_through_schema_47(trusted_at: &str) -> HashMap<String, String> {
     let place = folder();
     db_open(&options(&place.file, &MIGRATIONS[..45]), Arc::default())
         .map_err(|f| f.message)
         .unwrap()
         .close()
         .await;
-    let trashed_at = "2026-01-02T00:00:00.000Z";
     Connection::open(&place.file)
         .unwrap()
         .execute_batch(&format!(
             "INSERT INTO items (id, type, state, tier, source, version, schema_version, \
              occurred_at, created_at, updated_at, trashed_at, last_activity_at, properties) \
              VALUES ('binned', 'core.note', 'trashed', 'library', 's', 1, 0, 'a', 'a', 'a', \
-             '{trashed_at}', 'a', jsonb('{{}}')); \
+             '2026-01-02T00:00:00.000Z', 'a', jsonb('{{}}')), \
+             ('unrecorded', 'core.note', 'trashed', 'library', 's', 1, 0, 'a', 'a', 'a', \
+             NULL, 'a', jsonb('{{}}')); \
+             INSERT OR REPLACE INTO clock_trust (id, trusted_at) VALUES (1, '{trusted_at}'); \
              INSERT INTO settings (key, value) VALUES ('trash_retention_days', '7');"
         ))
         .unwrap();
@@ -3695,19 +3714,19 @@ async fn a_schema_45_database_upgrades_through_47_keeping_each_binned_item_from_
 
     assert_eq!(version_of(&place.file), 47);
     let conn = Connection::open(&place.file).unwrap();
-    let kept_from: String = conn
-        .query_row(
-            "SELECT COALESCE(retained_from, trashed_at) FROM items INDEXED BY items_bin_age \
-             WHERE state = 'trashed'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(kept_from, trashed_at);
     let cleared: i64 = conn
         .query_row("SELECT count(*) FROM cleared_settings", [], |row| {
             row.get(0)
         })
         .unwrap();
     assert_eq!(cleared, 0);
+    conn.prepare(
+        "SELECT id, COALESCE(retained_from, trashed_at) FROM items INDEXED BY items_bin_age \
+         WHERE state = 'trashed'",
+    )
+    .unwrap()
+    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+    .unwrap()
+    .collect::<rusqlite::Result<_>>()
+    .unwrap()
 }

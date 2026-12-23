@@ -138,6 +138,7 @@ describe("what a restore says", () => {
     expect(again.status, JSON.stringify(again.error)).toBe(200);
     expect(again.data.enforcement_added).toEqual([]);
     expect(again.data.enforcement_skipped).toEqual(ALL_LEVERS);
+    expect(again.data.settings_kept).toEqual([]);
 
     const own = { types: ["core.task"] };
     const partial = await targetOperator.patchConfig({
@@ -153,6 +154,7 @@ describe("what a restore says", () => {
       "source_filter",
     ]);
     expect(merged.data.enforcement_skipped).toEqual(["strict_mode"]);
+    expect(merged.data.settings_kept).toEqual(["strict_mode"]);
     const after = (await targetOperator.getConfig()).data as unknown as Record<
       string,
       unknown

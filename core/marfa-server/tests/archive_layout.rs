@@ -1693,3 +1693,246 @@ async fn a_setting_chosen_again_after_its_clear_comes_back_from_an_archive_newer
         assert_eq!(kept["settings_skipped"], 1);
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restore_while_the_clock_is_behind_keeps_its_items_and_a_clear_after_a_clock_ahead_stays()
+{
+    let instance = Instance::still().await;
+    let wanted = instance.binned("wanted").await;
+    let archive = instance.everything().await;
+    instance.act(&wanted, "purge").await;
+    instance.forward_days(5);
+    let due = instance.days_on(60);
+    instance.app.clock.jump(-90 * DAY_MS as i64).unwrap();
+    assert_eq!(instance.restored(&archive).await["imported"], 1);
+    instance.app.clock.jump(90 * DAY_MS as i64).unwrap();
+    assert_eq!(
+        instance.in_bin(&wanted).await["eligible_for_deletion_at"],
+        due
+    );
+    instance.run("trash-purge").await;
+    assert!(instance.holds(&wanted));
+
+    instance
+        .configure(json!({ "mcp_fetch_timeout_seconds": 30 }))
+        .await;
+    instance.app.clock.jump(3 * DAY_MS as i64).unwrap();
+    let ahead = instance.everything().await;
+    instance.app.clock.jump(-3 * DAY_MS as i64).unwrap();
+    instance.forward_days(1);
+    instance
+        .configure(json!({ "mcp_fetch_timeout_seconds": null }))
+        .await;
+    let restored = instance.restored(&ahead).await;
+    assert_eq!(restored["settings_stored"], json!([]));
+    assert_eq!(
+        restored["settings_kept"],
+        json!(["mcp_fetch_timeout_seconds"])
+    );
+}
+
+// Each setting that decides what is deleted, with a value that keeps more and one that keeps less.
+fn keeping() -> [(&'static str, Value, Value); 14] {
+    [
+        ("audit_retention_days", json!(365), json!(1)),
+        ("blob_cleanup_enabled", json!(false), json!(true)),
+        ("blob_cleanup_grace_seconds", json!(90_000), json!(0)),
+        ("blob_min_copies", json!(2), json!(1)),
+        ("event_log_retention_days", json!(0), json!(500)),
+        ("grant_inactivity_days", json!(0), json!(30)),
+        ("inbound_handled_retention_days", json!(0), json!(7)),
+        ("inbound_pending_retention_days", json!(60), json!(1)),
+        ("revoked_grant_retention_days", json!(0), json!(30)),
+        ("row_log_retention_days", json!(90), json!(1)),
+        ("trash_retention_days", json!(365), json!(1)),
+        ("unapproved_app_retention_hours", json!(0), json!(1)),
+        ("version_max_versions", json!(600), json!(100)),
+        ("version_recent_days", json!(40), json!(0)),
+    ]
+}
+
+fn sorted(names: &Value) -> Vec<&str> {
+    let mut names: Vec<&str> = names
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restore_shortens_nothing_an_instance_that_holds_items_keeps() {
+    let settings = |shorter: bool| -> Value {
+        keeping()
+            .into_iter()
+            .map(|(key, more, less)| (key.to_string(), if shorter { less } else { more }))
+            .collect::<Map<_, _>>()
+            .into()
+    };
+    let origin = Instance::still().await;
+    origin.configure(settings(true)).await;
+    let shorter = origin.everything().await;
+    origin.configure(settings(false)).await;
+    let longer = origin.everything().await;
+    let names: Vec<&str> = keeping().iter().map(|(key, ..)| *key).collect();
+
+    let seeds: Vec<(String, String)> = keeping()
+        .iter()
+        .map(|(key, more, _)| (format!("MARFA_{}", key.to_uppercase()), more.to_string()))
+        .collect();
+    let seeds: Vec<(&str, &str)> = seeds
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let folder = TempDir::new().unwrap();
+    let seeded = Instance::start(folder.path(), &seeds).await;
+    let binned = seeded.binned("here already").await;
+    let restored = seeded.restored(&shorter).await;
+    assert_eq!(restored["settings_stored"], json!([]));
+    assert_eq!(sorted(&restored["settings_kept"]), names);
+    seeded.forward_days(2);
+    seeded.run("trash-purge").await;
+    assert!(seeded.holds(&binned));
+    let audited: String = seeded.read(
+        "SELECT json_extract(details, '$.settings_kept') FROM audit_log WHERE action = ?1",
+        "restore_archive",
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&audited).unwrap(),
+        restored["settings_kept"]
+    );
+
+    // The witness: an instance that holds no items takes them all.
+    let fresh = Instance::start(folder.path(), &seeds).await;
+    let restored = fresh.restored(&shorter).await;
+    assert_eq!(sorted(&restored["settings_stored"]), names);
+    assert_eq!(restored["settings_kept"], json!([]));
+
+    let holding = Instance::still().await;
+    holding.note("here already").await;
+    let restored = holding.restored(&longer).await;
+    assert_eq!(sorted(&restored["settings_stored"]), names);
+    assert_eq!(restored["settings_kept"], json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shorter_retention_stays_out_whichever_way_the_instance_came_to_keep_longer() {
+    let instance = Instance::still().await;
+    instance
+        .configure(json!({ "trash_retention_days": 1 }))
+        .await;
+    let older = instance.everything().await;
+    let copy = TempDir::new().unwrap();
+    let file = copy.path().join("marfa.db");
+    instance.sql("VACUUM INTO ?1", file.to_str().unwrap());
+    instance.forward_days(1);
+    instance
+        .configure(json!({ "trash_retention_days": null }))
+        .await;
+    let id = instance.binned("binned since").await;
+
+    // A new instance that took a newer archive first has no clear of its own.
+    let moved = Instance::still().await;
+    moved.forward_days(1);
+    let newer = instance.everything().await;
+    assert_eq!(moved.restored(&newer).await["imported"], 1);
+    // A clear made before the server kept a record of it.
+    instance.sql("DELETE FROM cleared_settings WHERE name <> ?1", "");
+    for held in [&instance, &moved] {
+        let restored = held.restored(&older).await;
+        assert_eq!(restored["settings_stored"], json!([]));
+        assert_eq!(restored["settings_kept"], json!(["trash_retention_days"]));
+        held.forward_days(2);
+        held.run("trash-purge").await;
+        assert!(held.holds(&id));
+    }
+
+    // An older copy of the database that holds items takes a period chosen since only where it is
+    // the longer one.
+    let older = Instance::over(copy, TempDir::new().unwrap().path(), &[]).await;
+    older.app.clock.pause(true);
+    older
+        .configure(json!({ "trash_retention_days": null }))
+        .await;
+    older.note("in the copy").await;
+    for (chosen, stored, kept) in [
+        (30, json!([]), json!(["trash_retention_days"])),
+        (60, json!(["trash_retention_days"]), json!([])),
+    ] {
+        instance.forward_days(1);
+        instance
+            .configure(json!({ "trash_retention_days": chosen }))
+            .await;
+        let restored = older.restored(&instance.everything().await).await;
+        assert_eq!(restored["settings_stored"], stored, "{chosen}");
+        assert_eq!(restored["settings_kept"], kept, "{chosen}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn archived_windows_that_do_not_fit_what_the_instance_holds_stay_out_and_the_rest_restores() {
+    let origin = Instance::still().await;
+    let wanted = origin.note("wanted back").await;
+    origin
+        .configure(json!({
+            WINDOWS[0]: 100, WINDOWS[1]: 400, WINDOWS[2]: 500, "heartbeat_enabled": false,
+        }))
+        .await;
+    let archive = origin.everything().await;
+
+    // One of the three cleared here, or held here.
+    for cleared in [true, false] {
+        let here = Instance::still().await;
+        here.forward_days(1);
+        here.configure(json!({ WINDOWS[2]: 300 })).await;
+        if cleared {
+            here.configure(json!({ WINDOWS[2]: null })).await;
+        }
+        let restored = here.restored(&archive).await;
+        assert!(here.holds(&wanted));
+        assert_eq!(restored["settings_stored"], json!(["heartbeat_enabled"]));
+        assert_eq!(sorted(&restored["settings_kept"]), {
+            let mut windows = WINDOWS;
+            windows.sort_unstable();
+            windows
+        });
+        assert_eq!(here.configured(WINDOWS[0]).await, Value::Null);
+    }
+
+    // The witness: where nothing of the three is held, windows the archive holds out of order refuse it.
+    let mut held = entries(&archive);
+    let at = at(&held, "instance.ndjson.gz");
+    let mut changed = lines(&held[at].1);
+    let recent = changed
+        .iter_mut()
+        .find(|line| line["setting"]["key"] == WINDOWS[0]);
+    recent.unwrap()["setting"]["value"] = json!(450);
+    held[at].1 = gzip(&changed);
+    let refused = Instance::still().await.restore(tar(&held)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(
+        refused.body["error"]["details"]["errors"][0]["path"],
+        "/version_daily_snapshot_days"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn enforcement_settings_cleared_because_they_did_not_read_come_back_from_a_backup() {
+    let instance = Instance::still().await;
+    let strict = json!({ "strict_mode": { "types": ["core.task"] } });
+    instance.configure(json!({ "enforcement": strict })).await;
+    let archive = instance.everything().await;
+    let damage = "UPDATE settings SET value = '{ not levers' WHERE key = ?1";
+    instance.sql(damage, "enforcement");
+    let kept = instance.restored(&archive).await;
+    assert_eq!(kept["enforcement_added"], json!([]));
+    assert_eq!(kept["settings_kept"], json!(["strict_mode"]));
+
+    instance.configure(json!({ "enforcement": null })).await;
+    let restored = instance.restored(&archive).await;
+    assert_eq!(restored["enforcement_added"], json!(["strict_mode"]));
+    assert_eq!(restored["settings_kept"], json!([]));
+    assert_eq!(instance.configured("enforcement").await, strict);
+}

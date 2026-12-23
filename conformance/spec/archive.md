@@ -354,7 +354,7 @@ When `POST /restore` reads an `enforcement` line, the server MUST store each of 
 
 ### `archive/restore-settings`
 
-When `POST /restore` reads a `setting` line, the server MUST store that setting only where the instance has none stored and has not cleared it since the archive was made (`archive/restore-settings-cleared`), and replace no setting the instance has.
+When `POST /restore` reads a `setting` line, the server MUST store that setting only where the instance has none stored, has not cleared it since the archive was made (`archive/restore-settings-cleared`), would keep no less by it (`archive/restore-settings-shorter`) and can use it with the settings it holds (`archive/restore-settings-unfitting`), and replace no setting the instance has.
 
 **Reason:** a setting chosen here since the export is newer than the archive's, and clearing one is such a choice.
 
@@ -362,9 +362,9 @@ When `POST /restore` reads a `setting` line, the server MUST store that setting 
 
 ### `archive/restore-settings-cleared`
 
-When `POST /restore` reads a setting, a secret setting or an enforcement setting that the instance cleared at or after the archive's `created_at` and has not set since, the server MUST leave it cleared.
+When `POST /restore` reads a setting, a secret setting or an enforcement setting that the instance cleared at or after the archive's `created_at` and has not set since, other than enforcement settings that did not read when they were cleared, the server MUST leave it cleared.
 
-**Reason:** a cleared setting that came back would undo the owner's later choice, and a shorter retention would have the next cleanup delete items in the bin or versions that the owner had chosen to keep.
+**Reason:** a cleared setting that came back would undo the owner's later choice, and a shorter retention would have the next cleanup delete items in the bin or versions that the owner had chosen to keep. Nothing says which settings an enforcement block that did not read held, so clearing it is no choice against the archive's, which may be the only copy.
 
 **Tests:** `compliance/restore-cleared-settings.test.ts › leaves a setting, a secret and an enforcement setting cleared since the backup cleared, where an instance that never had them takes each`.
 
@@ -384,6 +384,22 @@ If the `manifest.json` of an archive carries no `created_at` that reads as an in
 
 **Tests:** `compliance/restore-cleared-settings.test.ts › leaves a cleared setting cleared when the archive does not say when it was made`.
 
+### `archive/restore-settings-shorter`
+
+If the value that a `setting` line of an archive holds for `audit_retention_days`, `blob_cleanup_enabled`, `blob_cleanup_grace_seconds`, `blob_min_copies`, `event_log_retention_days`, `grant_inactivity_days`, `inbound_handled_retention_days`, `inbound_pending_retention_days`, `revoked_grant_retention_days`, `row_log_retention_days`, `trash_retention_days`, `unapproved_app_retention_hours`, `version_daily_snapshot_days`, `version_max_versions`, `version_recent_days` or `version_weekly_snapshot_days` keeps less than the value in force on an instance that holds an item, live or not, then the server MUST NOT store that setting when `POST /restore` reads it.
+
+**Reason:** these settings decide what a cleanup deletes for good, and an owner restores to get something back. Values are compared by what they keep, not by their size: a `0` that keeps everything is the longest, and the version windows keep every version where all three are `0`.
+
+**Tests:** `compliance/restore-kept-settings.test.ts › stores no period shorter than the one an instance that holds items keeps, and names it, where an instance that holds none takes it`.
+
+### `archive/restore-settings-shorter-no-items`
+
+When `POST /restore` reads a `setting` line on an instance that holds no item, the server MUST NOT leave the setting out for keeping less than the value in force.
+
+**Reason:** a new instance has nothing to lose to the period, and the owner chose it for the items the archive holds.
+
+**Tests:** `compliance/restore-kept-settings.test.ts › stores no period shorter than the one an instance that holds items keeps, and names it, where an instance that holds none takes it`.
+
 ### `archive/restore-settings-named`
 
 When `POST /restore` succeeds, the server MUST name in `settings_stored` the key of each setting it stored from a `setting` line that holds a value.
@@ -392,19 +408,35 @@ When `POST /restore` succeeds, the server MUST name in `settings_stored` the key
 
 **Tests:** `compliance/restore-cleared-settings.test.ts › leaves a setting, a secret and an enforcement setting cleared since the backup cleared, where an instance that never had them takes each`.
 
+### `archive/restore-settings-kept`
+
+When `POST /restore` succeeds, the server MUST name in `settings_kept` each setting and enforcement setting of the archive that it did not store and whose archived value is not the one the instance has, stored or default, and each secret setting of the archive that it left cleared.
+
+**Reason:** a restore can leave a setting out for several reasons, and the owner needs to know which ones to look at, whatever the reason. A stored value that does not read is not the archive's, so its setting is named too. A setting the instance already has as the archive holds it needs no look.
+
+**Tests:** `compliance/restore-kept-settings.test.ts › stores no period shorter than the one an instance that holds items keeps, and names it, where an instance that holds none takes it`, `compliance/restore-kept-settings.test.ts › leaves out the version windows that cannot be used with one the instance holds, names them, and restores the rest`, `compliance/restore-cleared-settings.test.ts › leaves a setting, a secret and an enforcement setting cleared since the backup cleared, where an instance that never had them takes each`, `compliance/restore-says.test.ts › restores each enforcement setting an instance lacks, an empty block included, keeps each it has, and does not carry the name`.
+
 ### `archive/restore-settings-audited`
 
-When `POST /restore` succeeds, the server MUST carry `settings_stored` in the `details` of the restore's audit entry.
+When `POST /restore` succeeds, the server MUST carry `settings_stored` and `settings_kept` in the `details` of the restore's audit entry.
 
 **Tests:** `compliance/restore-cleared-settings.test.ts › leaves a setting, a secret and an enforcement setting cleared since the backup cleared, where an instance that never had them takes each`.
 
 ### `archive/restore-settings-together`
 
-If the settings that `POST /restore` would store, judged with the instance's own, break a rule that `/config` applies across settings (`instance/live-policy-validation`), then the server MUST refuse the archive with the `400 validation_error` and `details.errors` that `/config` answers for them, and store nothing.
+If the settings that `POST /restore` would store break a rule that `/config` applies across settings (`instance/live-policy-validation`), and the instance stores no setting of that rule and the restore leaves out none of the archive's, then the server MUST refuse the archive with the `400 validation_error` and `details.errors` that `/config` answers for them, and store nothing.
 
-**Reason:** a restore is not a way to hold settings that the configuration door would refuse, such as version windows out of order.
+**Reason:** the archive's own settings are then at fault, and a restore is not a way to hold settings that the configuration door would refuse, such as version windows out of order.
 
-**Tests:** `compliance/export-instance-lines.test.ts › refuses settings the instance cannot hold together, answering as /config does, and stores none`.
+**Tests:** `compliance/export-instance-lines.test.ts › refuses settings that cannot be used together, answering as /config does, and stores none`.
+
+### `archive/restore-settings-unfitting`
+
+If the settings that `POST /restore` would store break a rule that `/config` applies across settings (`instance/live-policy-validation`), and the instance stores a setting of that rule or the restore leaves out one of the archive's, then the server MUST store none of the archive's settings of that rule and restore the rest of the archive.
+
+**Reason:** what the instance holds is no reason to refuse the owner their items, and part of a set that was chosen together, such as two of three version windows, is a choice nobody made.
+
+**Tests:** `compliance/restore-kept-settings.test.ts › leaves out the version windows that cannot be used with one the instance holds, names them, and restores the rest`.
 
 ### `archive/restore-reporting-without-receiver`
 
@@ -442,7 +474,7 @@ If the `instance.ndjson.gz` of an archive carries a `setting` line for `sign_in_
 
 If an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `config.manage`, sends that restore for an archive that would store a setting, a secret to set again or an enforcement setting, then the server MUST answer `403 forbidden` with `details.required_scope` `config.manage` and `details.settings` naming each setting the archive would store, with `enforcement` for the enforcement settings.
 
-**Reason:** adding a setting requires the same permission as changing it at `/config`. A setting that stays cleared (`archive/restore-settings-cleared`) is not stored, so the instance's own backup asks for no permission over one cleared since it was taken. A token without `backups.manage` is refused first (`keys-and-oauth/step-up-permission-first`), and one whose sign-in is not recent is challenged first (`keys-and-oauth/step-up-challenge`).
+**Reason:** adding a setting requires the same permission as changing it at `/config`. A setting that the restore leaves out is not stored, so the instance's own backup asks for no permission over one cleared since it was taken (`archive/restore-settings-cleared`). A token without `backups.manage` is refused first (`keys-and-oauth/step-up-permission-first`), and one whose sign-in is not recent is challenged first (`keys-and-oauth/step-up-challenge`).
 
 **Tests:** `compliance/restore-settings-permission.test.ts › refuses an app without config.manage an archive that would store a setting, writing no item, file or setting, where the same archive without it restores`, `› refuses an app without config.manage an archive whose only instance line is an enforcement setting, which an app holding it restores`, `› refuses an app without config.manage an archive naming a secret the instance would ask to be set again, which an app holding it restores`, `› holds a backup restore to the same rule: it restores while the instance stores the backup's settings or cleared them since, and needs config.manage for one it never had`.
 
@@ -462,9 +494,9 @@ When the server judges whether a restore would store a setting under `archive/re
 
 ### `archive/restore-settings-permission-none`
 
-When an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `config.manage`, sends that restore for an archive that holds only settings the instance already stores, settings it has cleared since the archive was made (`archive/restore-settings-cleared`) and settings this server does not know, the server MUST restore the archive as it would for a token that also holds `config.manage`.
+When an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `config.manage`, sends that restore for an archive that would store no setting, no secret to set again and no enforcement setting, the server MUST restore the archive as it would for a token that also holds `config.manage`.
 
-**Reason:** such an archive stores no setting, so `archive/restore-settings-permission` does not hold it back.
+**Reason:** each setting such an archive holds is one the instance stores, one the restore leaves out (`archive/restore-settings`) or one this server does not know, so `archive/restore-settings-permission` does not hold it back.
 
 **Tests:** `compliance/restore-settings-permission.test.ts › refuses an app without config.manage an archive that would store a setting, writing no item, file or setting, where the same archive without it restores`, `› restores for an app without config.manage an archive whose every setting the instance already stores, and changes none`, `› restores for an app without config.manage an archive whose only setting this server does not have, and names it as dropped`, `› holds a backup restore to the same rule: it restores while the instance stores the backup's settings or cleared them since, and needs config.manage for one it never had`.
 
@@ -844,7 +876,7 @@ When a caller the operation admits sends `POST /restore` with an archive that `G
 
 ### `archive/restore-counts`
 
-When `POST /restore` succeeds, the server MUST carry the counts `imported`, `duplicates`, `edges_imported`, `edges_skipped`, `edges_skipped_reasons`, `blobs_imported`, `types_registered`, `types_skipped`, `edge_types_registered`, `edge_types_skipped`, `type_icons_added`, `type_icons_skipped`, `type_icons_skipped_reasons`, `sources_added`, `sources_skipped`, `sources_skipped_reasons`, `settings_added`, `settings_skipped`, `settings_dropped`, `secrets_to_set`, `connector_secrets_to_set`, `connector_states_added`, `connector_states_skipped`, `connector_agreements_added`, `connector_agreements_skipped`, `app_vendors_added`, `app_vendors_skipped`, `connector_mappings_added`, `connector_mappings_skipped`, `rows_imported` and `rows_skipped`, each for the kind of thing it counts, the list `settings_stored`, naming the settings `settings_added` counts, and the lists `enforcement_added` and `enforcement_skipped`, each naming the enforcement settings it counts.
+When `POST /restore` succeeds, the server MUST carry the counts `imported`, `duplicates`, `edges_imported`, `edges_skipped`, `edges_skipped_reasons`, `blobs_imported`, `types_registered`, `types_skipped`, `edge_types_registered`, `edge_types_skipped`, `type_icons_added`, `type_icons_skipped`, `type_icons_skipped_reasons`, `sources_added`, `sources_skipped`, `sources_skipped_reasons`, `settings_added`, `settings_skipped`, `settings_dropped`, `secrets_to_set`, `connector_secrets_to_set`, `connector_states_added`, `connector_states_skipped`, `connector_agreements_added`, `connector_agreements_skipped`, `app_vendors_added`, `app_vendors_skipped`, `connector_mappings_added`, `connector_mappings_skipped`, `rows_imported` and `rows_skipped`, each for the kind of thing it counts, the list `settings_stored`, naming the settings `settings_added` counts, the list `settings_kept` (`archive/restore-settings-kept`), and the lists `enforcement_added` and `enforcement_skipped`, each naming the enforcement settings it counts.
 
 **Tests:** `compliance/restore-archive.test.ts › answers the restore result fields on the first restore and on a repeat`.
 

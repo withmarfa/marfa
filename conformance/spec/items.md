@@ -4094,7 +4094,7 @@ If an item the batch selected was already removed, whether with its host earlier
 
 ### `items/owner-trash-eligibility`
 
-When retention is positive, the server MUST return a trash summary's `eligible_for_deletion_at` as `trashed_at` plus that many days, or as the time of the restore plus that many days for an item an archive restored to the bin.
+When retention is positive, the server MUST return a trash summary's `eligible_for_deletion_at` as `trashed_at` plus that many days, or, for an item an archive restored to the bin, as a time no earlier than that many days after the restore.
 
 **Reason:** this is eligibility for a later sweep, not an exact deletion promise, and it is the time the sweep itself counts from (`items/trash-archive-retention`).
 

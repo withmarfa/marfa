@@ -45,7 +45,7 @@ pub(crate) use read::{
     Reader, listed, listed_rows, readable_tags, reading, reading_background, reading_under,
     walked_of_types,
 };
-pub(crate) use rows::fill_fingerprints;
+pub(crate) use rows::{any, fill_fingerprints};
 pub(crate) use write::settle_late_part;
 
 pub(crate) fn version_of(tx: &Connection, id: &str) -> Result<Option<i64>> {

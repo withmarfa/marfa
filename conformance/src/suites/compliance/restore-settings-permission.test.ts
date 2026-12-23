@@ -145,7 +145,7 @@ describe("a restore's settings and config.manage", () => {
   it("refuses an app without config.manage an archive that would store a setting, writing no item, file or setting, where the same archive without it restores", async () => {
     const app = await signedInNow(backupsOnlyApp, BACKUPS_ONLY);
     expect((await config()).trash_retention_days).toBeUndefined();
-    const held = archiveWith([setting("trash_retention_days", 45)]);
+    const held = archiveWith([setting("trash_retention_days", 90)]);
 
     const refused = await app.restoreArchive(held.archive);
     expectSettingsRefused(refused, ["trash_retention_days"]);
@@ -163,7 +163,7 @@ describe("a restore's settings and config.manage", () => {
     await setConfig({ trash_retention_days: 30 });
     try {
       const app = await signedInNow(backupsOnlyApp, BACKUPS_ONLY);
-      const held = archiveWith([setting("trash_retention_days", 45)]);
+      const held = archiveWith([setting("trash_retention_days", 90)]);
       const restored = await app.restoreArchive(held.archive);
       expect(restored.status, JSON.stringify(restored.error)).toBe(200);
       expect(restored.data.settings_added).toBe(0);
@@ -178,12 +178,12 @@ describe("a restore's settings and config.manage", () => {
   it("stores an archive's settings for an app that holds config.manage as well", async () => {
     try {
       const app = await signedInNow(bothApp, BOTH);
-      const held = archiveWith([setting("trash_retention_days", 45)]);
+      const held = archiveWith([setting("trash_retention_days", 90)]);
       const restored = await app.restoreArchive(held.archive);
       expect(restored.status, JSON.stringify(restored.error)).toBe(200);
       expect(restored.data.settings_added).toBe(1);
       await expectWritten(held.id, held.hash);
-      expect((await config()).trash_retention_days).toBe(45);
+      expect((await config()).trash_retention_days).toBe(90);
     } finally {
       await setConfig({ trash_retention_days: null });
     }
@@ -268,11 +268,11 @@ describe("a restore's settings and config.manage", () => {
   it("judges a restore's settings after every write accepted before it began, and places no file when it refuses", async ({
     signal,
   }) => {
-    await setConfig({ trash_retention_days: 45 });
+    await setConfig({ trash_retention_days: 90 });
     const app = await signedInNow(backupsOnlyApp, BACKUPS_ONLY);
     // Made later than the clear below, so the restore would store the setting.
     const held = archiveWith(
-      [setting("trash_retention_days", 45)],
+      [setting("trash_retention_days", 90)],
       new Date(Date.now() + 3_600_000).toISOString(),
     );
 
@@ -311,7 +311,7 @@ describe("a restore's settings and config.manage", () => {
       restoring = app.restoreArchive(held.archive);
       await server.waitForHold("hold:restore:settings", signal);
       expect(landed).toBe(false);
-      expect((await config()).trash_retention_days).toBe(45);
+      expect((await config()).trash_retention_days).toBe(90);
       await server.clearFault("hold:restore:settings");
     } finally {
       await server.clearFault("hold:restore:settings");
@@ -338,7 +338,7 @@ describe("a restore's settings and config.manage", () => {
   });
 
   it("holds a backup restore to the same rule: it restores while the instance stores the backup's settings or cleared them since, and needs config.manage for one it never had", async () => {
-    await setConfig({ trash_retention_days: 45 });
+    await setConfig({ trash_retention_days: 90 });
     const note = await working.createItem({
       type: "core.note",
       properties: { title: `restore settings ${randomUUID()}` },

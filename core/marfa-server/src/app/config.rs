@@ -23,7 +23,7 @@ use crate::settings::registry::{
     OBJECT_STORE_SECRET_ACCESS_KEY, SIGN_IN_ADDRESS,
 };
 use crate::settings::sealed::Sealer;
-use crate::settings::together::{self, Breach};
+use crate::settings::together::{self, Breach, Together};
 
 pub const ENFORCEMENT_ROW: &str = "enforcement";
 pub const ENFORCEMENT_REVISION: &str = "enforcement_revision";
@@ -681,16 +681,25 @@ pub fn standing(tx: &Transaction<'_>, own: Option<&Levers>) -> Result<Standing> 
     })
 }
 
+pub fn breaches(
+    app: &App,
+    before: &[(String, String)],
+    after: &[(String, String)],
+    touched: &[&str],
+) -> Vec<(&'static Together, Breach)> {
+    let before = app.settings.candidate(before);
+    let after = Arc::new(app.settings.candidate(after));
+    let sign_in = app.addresses_in(after.clone()).sign_in();
+    together::judge(&before, &after, touched, &app.settings.start, Some(sign_in))
+}
+
 pub fn judge_together(
     app: &App,
     before: &[(String, String)],
     after: &[(String, String)],
     touched: &[&str],
 ) -> Result<()> {
-    let before = app.settings.candidate(before);
-    let after = Arc::new(app.settings.candidate(after));
-    let sign_in = app.addresses_in(after.clone()).sign_in();
-    let breaches = together::judge(&before, &after, touched, &app.settings.start, Some(sign_in));
+    let breaches = breaches(app, before, after, touched);
     if breaches.is_empty() {
         return Ok(());
     }
@@ -699,7 +708,7 @@ pub fn judge_together(
             "errors",
             breaches
                 .into_iter()
-                .map(|Breach { key, message }| json!({ "path": format!("/{key}"), "message": message }))
+                .map(|(_, Breach { key, message })| json!({ "path": format!("/{key}"), "message": message }))
                 .collect::<Vec<_>>(),
         ),
     )
@@ -899,7 +908,7 @@ where
                     ));
                 }
                 let change = plan.sign_in_change(&writing, &moved);
-                stored::write_rows(tx, &plan.ops, &unit.at)?;
+                stored::write_rows(tx, &plan.ops, &writing.clock)?;
                 if moved.sign_in_moves {
                     session::end_every(tx, &unit.at, &unit.caller)?;
                     oauth::store::end_every_sign_in(tx, unit.instant)?;
@@ -995,7 +1004,7 @@ pub async fn adopt_sign_in_address(
                 plan.judge(&writing)?;
                 let moved = plan.addresses_at(&writing, tx)?;
                 let change = plan.sign_in_change(&writing, &moved);
-                stored::write_rows(tx, &plan.ops, &unit.at)?;
+                stored::write_rows(tx, &plan.ops, &writing.clock)?;
                 if moved.sign_in_moves {
                     session::end_every(tx, &unit.at, &unit.caller)?;
                 }
