@@ -778,6 +778,14 @@ When the server writes an archive export, the server MUST NOT include `marfa.sec
 
 **Tests:** `compliance/hook-free-server.test.ts › leaves marfa.secrets out of an export, whether the file was generated or the secrets came from the environment`.
 
+### `archive/archive-no-server-mark`
+
+When the server writes an archive, the server MUST NOT write `trashed_by_server` on a line of `items.ndjson.gz`.
+
+**Reason:** the line's `trashed_by` already says whether a mover is recorded, and a restore reads the mark from it (`items/restore-server-mark`), so no line can hold a mark and a mover that disagree.
+
+**Tests:** `compliance/trashed-by-server.test.ts › keeps the mark through an archive, from the mover each line records and never from a mark a line names`.
+
 ### `archive/archive-no-fingerprint`
 
 When the server writes an archive, the server MUST NOT write a `fingerprint` on a line of `items.ndjson.gz`, `versions.ndjson.gz`, `edges.ndjson.gz` or `rows.ndjson.gz`.
