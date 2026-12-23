@@ -1134,7 +1134,7 @@ Where the copy still holds the bytes of a taken upload that a write waits on, wh
 
 **Reason:** a stalled write can outlive its upload's orphan grace (`stores/orphan-upload-kept`), and a credential that neither sent the bytes nor may read them gets the same answer (`blobs/proof-file-refused`). Sending the bytes again can cure either refusal without changing the write's key (`items/idempotency-unproven-file-not-kept`); the one-resend limit prevents a loop, and `device/file-trim-keeps-queued` protects the local copy.
 
-**Tests:** `device/upload-again-live.test.ts › sends a file's bytes again once the server has purged them, and the file item lands`.
+**Tests:** `device/upload-again-live.test.ts › sends a file's bytes again once the server has purged them, and the file item lands`, `device/pages.test.ts › sends the bytes of a file the server no longer holds again, then its create, in the drain that paged it`.
 
 ## What a drain reports
 
