@@ -190,14 +190,31 @@ fn items_named(row: &QueuedWrite) -> impl Iterator<Item = &str> {
         .flatten()
 }
 
+/// The items the edges a create carries in its own body lead to.
+fn linked(create: &QueuedWrite) -> impl Iterator<Item = &str> {
+    create
+        .body
+        .get("edges")
+        .and_then(serde_json::Value::as_object)
+        .into_iter()
+        .flat_map(|edges| edges.values())
+        .filter_map(serde_json::Value::as_array)
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+}
+
 /// The item creates that go on the walk in queue order. A write that depends
 /// on a create waits for it anywhere, so one is kept in order only where a
 /// later write names its item without waiting for it, or where holding a
 /// write that waits for it could let a later one past that needs it.
+///
+/// An edge a create carries in its own body is judged as `led` judges one
+/// with a create of its own.
 pub(super) fn sent_in_order<'a>(standing: &Standing<'a, '_>) -> HashSet<&'a str> {
     let led = led(standing);
     let mut in_order: HashSet<&str> = HashSet::new();
     let mut naming: HashMap<&str, Vec<&QueuedWrite>> = HashMap::new();
+    let mut written: HashSet<&str> = HashSet::new();
     let mut bins = false;
     for row in standing
         .all
@@ -208,15 +225,18 @@ pub(super) fn sent_in_order<'a>(standing: &Standing<'a, '_>) -> HashSet<&'a str>
         let id = row.id.as_str();
         let leads = match row.kind {
             WriteKind::CreateEdge => led.contains(id),
-            WriteKind::CreateItem => row
-                .item_id
-                .as_deref()
-                .and_then(|item| naming.get(item))
-                .is_some_and(|later| {
-                    later
-                        .iter()
-                        .any(|write| !write.depends_on.contains(&row.id))
-                }),
+            WriteKind::CreateItem => {
+                linked(row).any(|end| bins || written.contains(end))
+                    || row
+                        .item_id
+                        .as_deref()
+                        .and_then(|item| naming.get(item))
+                        .is_some_and(|later| {
+                            later
+                                .iter()
+                                .any(|write| !write.depends_on.contains(&row.id))
+                        })
+            }
             // It can clear the way for another edge between the ends it moves from.
             WriteKind::UpdateEdge => true,
             WriteKind::AddTag => false,
@@ -229,6 +249,9 @@ pub(super) fn sent_in_order<'a>(standing: &Standing<'a, '_>) -> HashSet<&'a str>
             in_order.extend(row.depends_on.iter().map(String::as_str));
         }
         bins |= bins_an_item(row);
+        if row.kind != WriteKind::CreateEdge {
+            written.extend(items_named(row));
+        }
         for item in items_named(row) {
             naming.entry(item).or_default().push(row);
         }

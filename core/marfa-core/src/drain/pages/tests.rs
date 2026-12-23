@@ -749,6 +749,75 @@ fn a_create_stays_ahead_of_a_delete_behind_a_write_that_waits_for_it() {
     assert_eq!(behind(true), [false, true, false]);
 }
 
+/// A note made with links in its own body, to a file and to another note,
+/// goes ahead of a write that needs those links made, as they would be.
+#[test]
+fn a_create_stays_ahead_of_a_write_behind_the_edges_another_create_carries() {
+    for queued in [false, true] {
+        let after = |then: fn(&Core, &str)| {
+            files_in_order(|core, files, _| {
+                core.conn()
+                    .unwrap()
+                    .execute("DELETE FROM queue WHERE kind = 'create_edge'", [])
+                    .unwrap();
+                let end = if queued {
+                    core.queue().unwrap()[1].item_id.clone().unwrap()
+                } else {
+                    let old = "01a00000-0000-7000-8000-0000000000aa";
+                    let old = store::testing::note(old, "Old", "", "2026-01-01T00:00:00Z");
+                    let conn = core.conn().unwrap();
+                    store::upsert_item(&conn, &old, None, &Default::default()).unwrap();
+                    old.id
+                };
+                core.create_item(&Draft {
+                    r#type: "core.note".into(),
+                    properties: serde_json::json!({ "title": "Report", "body": "text" })
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                    edges: [("references".into(), vec![files[1].clone(), end.clone()])].into(),
+                    ..Default::default()
+                })
+                .unwrap();
+                then(core, &end);
+            })
+        };
+        // The witness: nothing behind it needs it sent first.
+        assert_eq!(after(|_, _| {}), [false; 3], "queued {queued}");
+        for (label, then) in [
+            (
+                "a delete",
+                (|core, end| {
+                    core.delete_item(end).unwrap();
+                }) as fn(&Core, &str),
+            ),
+            ("a move to the bin", |core, end| {
+                core.transition_item_from(end, ItemState::Trashed, None)
+                    .unwrap();
+            }),
+            ("the delete of an item it does not name", |core, _| {
+                let host = core.queue().unwrap()[0].item_id.clone().unwrap();
+                core.delete_item(&host).unwrap();
+            }),
+            ("a change of its type", |core, end| {
+                let held = store::items_by_ids(&core.conn().unwrap(), &[end.to_string()]).unwrap();
+                let retyped = crate::model::Edit {
+                    r#type: Some("core.task".into()),
+                    base_version: Some(held[0].version),
+                    ..Default::default()
+                };
+                core.update_item(end, &retyped).unwrap();
+            }),
+        ] {
+            assert_eq!(
+                after(then),
+                [false, true, false],
+                "{label}, queued {queued}"
+            );
+        }
+    }
+}
+
 /// A read of the three edges from one host, whose first page of edges
 /// holds the first and names a cursor, with `listing` the answers to the
 /// reads of the rest.
