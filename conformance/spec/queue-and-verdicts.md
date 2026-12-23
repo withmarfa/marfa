@@ -362,7 +362,7 @@ When the server answers a page `400` or `413` naming its contract and `details.e
 
 When the server answers a page `400` or `413` naming its contract and names no entry, a device MUST send each half of the page that holds more than one write as a page of its own in the same drain.
 
-**Reason:** a file whose frontmatter nests 61 levels is within the server's limit of 64 on its own door and past it in a page, which adds two, and the refusal does not say which entry it is. Halved until that entry is alone, a page of 1,000 costs some twenty requests, where each write on its own door would cost two. A half may hold fewer than the 50 that `queue-and-verdicts/create-pages` asks of a page.
+**Reason:** a file whose frontmatter nests 61 levels is within the server's limit of 64 on its own door and past it in a page, which adds two, and the refusal does not say which entry it is. Halved until that entry is alone, a page of 1,000 costs up to 40 requests with its reads, where 1,000 writes on their own doors would cost 2,000. A half may hold fewer than the 50 that `queue-and-verdicts/create-pages` asks of a page.
 
 **Tests:** `device/pages.test.ts › halves a page refused with no entry named until the entry it is refused for goes alone, and pages the rest and the edges`, `cli/first-sync-requests.test.ts › pages a first sync past a file whose frontmatter nests as deep as only a request of its own may`.
 
