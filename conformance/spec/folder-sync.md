@@ -842,7 +842,7 @@ When the server's rate limit leaves the work of `folders push`, `folders pull`, 
 
 **Reason:** a first sync can need more requests than one window allows, and a person or a script should not have to run the command again to finish it. The sync itself does not wait (`folder-sync/push-rate-limit-no-wait`), so the wait is the command's.
 
-**Tests:** `cli/folder-rate-limit.test.ts › waits and carries on until one push of notes and attachments has sent every file`, `› brings every file to a second directory in its first push or pull`, `› writes back every file a canceled removal took, waiting for their bytes`.
+**Tests:** `cli/folder-rate-limit.test.ts › waits and carries on until one push of notes and attachments has sent every file`, `› brings every file to a second directory in its first push or pull`, `› reads the whole folder for the plan that adding a second directory shows, waiting for the rest`, `› writes back every held file a person keeps, waiting for their bytes`, `› writes back every file a canceled removal took, waiting for their bytes`.
 
 ### `folder-sync/command-rate-limit-says`
 
@@ -863,6 +863,14 @@ While the CLI waits under `folder-sync/command-rate-limit-waits`, the CLI MUST l
 When a folder command that waited under `folder-sync/command-rate-limit-waits` ends, the CLI MUST print one report that counts what the command did before and after each wait.
 
 **Tests:** `cli/folder-rate-limit.test.ts › waits and carries on until one push of notes and attachments has sent every file`, `› brings every file to a second directory in its first push or pull`, `› lets the folder go while it waits, so a pause takes it and ends the push`.
+
+### `folder-sync/command-rate-limit-told-once`
+
+When a folder command that waited under `folder-sync/command-rate-limit-waits` ends, the CLI MUST name in its report each file the command kept for a person under `folder-files/write-kept-reported` before a wait.
+
+**Reason:** the device says it in one run and in none after, so a report of the last run alone would never tell the person where their file is.
+
+**Tests:** `device/folders-contract-extra-c.test.ts › still reports a second save it kept in a pull that a rate limit then ended, once the command has waited and finished`.
 
 ### `folder-sync/command-rate-limit-finished`
 

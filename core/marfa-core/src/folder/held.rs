@@ -42,6 +42,8 @@ pub struct Settled {
     pub written_back: Vec<String>,
     /// Kept files the pull did not write again, each with why.
     pub not_written_back: Vec<Flagged>,
+    /// Person's files the pull that writes kept files again moved aside, each with why and where it is.
+    pub flagged: Vec<Flagged>,
     /// The limit that ended the pull which writes kept files again.
     #[serde(skip)]
     pub limited: Option<super::Limited>,
@@ -222,6 +224,7 @@ impl Folder {
         }
         let pull = self.pull_putting_back()?;
         settled.limited = pull.limited;
+        settled.flagged = pull.told_once();
         for (path, item_id) in marked {
             if self.settle_put_back(path, item_id)? {
                 settled.written_back.push(path.clone());

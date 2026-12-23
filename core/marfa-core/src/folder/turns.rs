@@ -1,10 +1,12 @@
 //! A command that waits out the server's limit runs its work again after each wait. These say what one turn met, and add the turns up into one report.
 
+use std::collections::HashSet;
+
 use serde::Serialize;
 
 use super::{
-    CaughtPull, CaughtUp, Drained, FirstSync, Folder, PullReport, Restored, ScanReport, SendReport,
-    SettingsFileReport, Settled, SyncReport, Synced,
+    CaughtPull, CaughtUp, Drained, FirstSync, Flagged, Folder, PullReport, Restored, ScanReport,
+    SendReport, SettingsFileReport, Settled, SyncReport, Synced,
 };
 use crate::error::CoreError;
 use crate::model::HydrateReport;
@@ -121,7 +123,8 @@ impl Turn for SyncReport {
         self.rebuilt = self.rebuilt.take().or(earlier.rebuilt);
         self.beneath = self.beneath.take().or(earlier.beneath);
         self.settings.absorb(&earlier.settings);
-        self.scan.follow(earlier.scan);
+        // The pull tells every hold again.
+        self.scan.follow(earlier.scan, &HashSet::new());
         self.drain.follow(earlier.drain);
         follow_caught(&mut self.catch_up, earlier.catch_up);
         match (&mut self.pull, earlier.pull) {
@@ -145,7 +148,7 @@ impl Turn for SendReport {
         self.hydrated = self.hydrated.take().or(earlier.hydrated);
         self.rebuilt = self.rebuilt.take().or(earlier.rebuilt);
         self.settings.absorb(&earlier.settings);
-        self.scan.follow(earlier.scan);
+        self.scan.follow(earlier.scan, &self.standing);
         self.drain.follow(earlier.drain);
     }
 }
@@ -212,13 +215,30 @@ impl Turn for Settled {
     fn absorb(&mut self, later: Self) {
         self.written_back.extend(later.written_back);
         self.not_written_back = later.not_written_back;
+        self.flagged.extend(later.flagged);
         self.limited = later.limited;
     }
 }
 
+impl Flagged {
+    /// Whether the flag tells what a pass did, which no later pass says again, rather than how the file stands.
+    fn told_once(&self) -> bool {
+        matches!(self.flag, "kept" | "behind")
+    }
+}
+
+pub(super) fn tell_first(flagged: &mut Vec<Flagged>, earlier: Vec<Flagged>) {
+    flagged.retain(|file| {
+        !earlier
+            .iter()
+            .any(|told| told.path == file.path && told.flag == file.flag)
+    });
+    flagged.splice(0..0, earlier);
+}
+
 impl ScanReport {
-    // A file the earlier scan queued is unchanged or waiting in this one, so those two counts stay the earlier's.
-    fn follow(&mut self, earlier: ScanReport) {
+    // A file the earlier scan queued is unchanged or waiting in this one, so those two counts stay the earlier's. `standing` names the files that are held still, which a scan tells only when it reads them.
+    fn follow(&mut self, mut earlier: ScanReport, standing: &HashSet<String>) {
         self.created += earlier.created;
         self.updated += earlier.updated;
         self.renamed += earlier.renamed;
@@ -228,6 +248,18 @@ impl ScanReport {
         self.unchanged = earlier.unchanged;
         self.waiting = earlier.waiting;
         self.trashed.splice(0..0, earlier.trashed);
+        earlier.flagged.retain(|file| {
+            file.told_once()
+                || standing.contains(&file.path)
+                    && !self.flagged.iter().any(|now| now.path == file.path)
+        });
+        tell_first(&mut self.flagged, earlier.flagged);
+        tell_first(&mut self.warnings, earlier.warnings);
+        self.embeds.retain(|embed| !earlier.embeds.contains(embed));
+        self.embeds.splice(0..0, earlier.embeds);
+        if !self.lookup_answered {
+            self.lookup_refused = self.lookup_refused.take().or(earlier.lookup_refused);
+        }
     }
 }
 
@@ -251,7 +283,7 @@ impl Drained {
     fn follow(&mut self, mut earlier: Drained) {
         let wait = self.report.retry_after_seconds;
         let judging = std::mem::take(&mut self.judging);
-        let told: std::collections::HashSet<&str> = self
+        let told: HashSet<&str> = self
             .report
             .verdicts
             .iter()
@@ -279,6 +311,12 @@ impl Drained {
 }
 
 impl PullReport {
+    /// What the pull says of a file and no later one says again: where it kept a person's file.
+    pub fn told_once(&self) -> Vec<Flagged> {
+        let told = self.flagged.iter().filter(|file| file.told_once());
+        told.cloned().collect()
+    }
+
     fn follow(&mut self, earlier: &PullReport) {
         self.unchanged = self
             .unchanged
@@ -302,6 +340,14 @@ fn follow_caught(
             caught.skipped += earlier.skipped;
             caught.read_only_held += earlier.read_only_held;
             caught.catalog_changed |= earlier.catalog_changed;
+            caught.tables.whole += earlier.tables.whole;
+            caught.tables.pages += earlier.tables.pages;
+            caught.tables.rows += earlier.tables.rows;
+            for table in earlier.changed_tables {
+                if !caught.changed_tables.contains(&table) {
+                    caught.changed_tables.push(table);
+                }
+            }
         }
         (none, earlier) => *none = none.take().or(earlier),
     }
@@ -338,6 +384,23 @@ mod tests {
             merged_fields: Vec::new(),
             conflicts: Vec::new(),
         }
+    }
+
+    fn flag(path: &str, flag: &'static str, reason: &str) -> Flagged {
+        Flagged {
+            path: path.into(),
+            flag,
+            reason: reason.into(),
+            item: None,
+            over_limit: false,
+        }
+    }
+
+    fn flags(flagged: &[Flagged]) -> Vec<(&str, &str, &str)> {
+        flagged
+            .iter()
+            .map(|file| (file.path.as_str(), file.flag, file.reason.as_str()))
+            .collect()
     }
 
     fn turn(answered: &[&str], scan: ScanReport, pull: PullReport) -> SyncReport {
@@ -433,6 +496,85 @@ mod tests {
         assert!(first.catch_up.is_ok());
         let pull = first.pull.unwrap();
         assert_eq!((pull.written, pull.absent, pull.unchanged), (6, 0, 5));
+    }
+
+    #[test]
+    fn a_notice_told_once_stays_in_the_report_and_one_of_how_a_file_stands_is_the_last_turn_s() {
+        let first = turn(
+            &[],
+            ScanReport {
+                flagged: vec![
+                    flag("Old.md", "behind", "a tag not added"),
+                    flag("Moved.md", "kept", "moved aside"),
+                    flag("Later.md", "waiting", "a removal waits"),
+                ],
+                warnings: vec![flag("Big.md", "size", "near the limit")],
+                embeds: vec![flag("Host.md", "embed", "a path outside")],
+                lookup_refused: Some("no title lookup".into()),
+                ..ScanReport::default()
+            },
+            PullReport {
+                flagged: vec![
+                    flag("Two (2).md", "kept", "a second save"),
+                    flag("image.png", "absent", "the limit"),
+                ],
+                ..PullReport::default()
+            },
+        );
+        let second = turn(
+            &[],
+            ScanReport {
+                // A scan names every file still under a kept name, without the reason the first told.
+                flagged: vec![flag("Moved.md", "kept", "left from before")],
+                embeds: vec![flag("Host.md", "embed", "a path outside")],
+                ..ScanReport::default()
+            },
+            PullReport::default(),
+        );
+        let mut report = first;
+        report.absorb(second);
+
+        assert_eq!(
+            flags(&report.scan.flagged),
+            [
+                ("Old.md", "behind", "a tag not added"),
+                ("Moved.md", "kept", "moved aside")
+            ]
+        );
+        assert_eq!(report.scan.warnings.len(), 1);
+        assert_eq!(report.scan.embeds.len(), 1);
+        assert!(report.scan.lookup_refused.is_some());
+        assert_eq!(
+            flags(&report.pull.unwrap().flagged),
+            [("Two (2).md", "kept", "a second save")]
+        );
+    }
+
+    #[test]
+    fn a_send_only_report_keeps_the_flag_of_a_file_still_held_and_lets_go_of_one_that_is_not() {
+        let sent = |flagged, standing: &[&str]| SendReport {
+            hydrated: None,
+            settings: SettingsFileReport::default(),
+            scan: ScanReport {
+                flagged,
+                ..ScanReport::default()
+            },
+            drain: turn(&[], ScanReport::default(), PullReport::default()).drain,
+            rebuilt: None,
+            standing: standing.iter().map(|path| path.to_string()).collect(),
+        };
+        let mut report = sent(
+            vec![
+                flag("Refused.md", "refused", "a tag too long"),
+                flag("Waits.md", "refused", "a name matches no item"),
+            ],
+            &["Refused.md", "Waits.md"],
+        );
+        report.absorb(sent(Vec::new(), &["Refused.md"]));
+        assert_eq!(
+            flags(&report.scan.flagged),
+            [("Refused.md", "refused", "a tag too long")]
+        );
     }
 
     #[test]

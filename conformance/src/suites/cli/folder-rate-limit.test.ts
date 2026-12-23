@@ -17,6 +17,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { ownerKey } from "../../utils/plugin-connector.js";
+import { pastTheGrace } from "../../utils/core-waits.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { pollUntil } from "../../utils/wait.js";
 import { Cli, once, releaseHeld, requireBinary, unique } from "./harness.js";
@@ -72,41 +73,65 @@ async function keyed(source: string): Promise<Cli> {
 /** A directory with a registry of its own, as on another machine. */
 interface Place {
   dir: string;
+  registry: string;
   cli: Cli;
 }
 
-async function follow(cli: Cli, folder: string, name: string): Promise<Place> {
+function place(cli: Cli, name: string): Place {
   const dir = join(root, name, "files");
   mkdirSync(dir, { recursive: true });
-  const here = cli.withEnv({
-    MARFA_FOLDER_REGISTRY: join(root, name, "folders.json"),
-  });
-  await here.json(["folders", "add", dir, "--folder", folder, "--yes"]);
-  return { dir, cli: here };
+  const registry = join(root, name, "folders.json");
+  return {
+    dir,
+    registry,
+    cli: cli.withEnv({ MARFA_FOLDER_REGISTRY: registry }),
+  };
 }
 
-async function folderOf(cli: Cli, source: string): Promise<string> {
+async function follow(cli: Cli, folder: string, name: string): Promise<Place> {
+  const here = place(cli, name);
+  await here.cli.json([
+    "folders",
+    "add",
+    here.dir,
+    "--folder",
+    folder,
+    "--yes",
+  ]);
+  return here;
+}
+
+async function folderOf(
+  cli: Cli,
+  source: string,
+  settings: Record<string, unknown> = {},
+): Promise<string> {
   const { item } = await cli.json<{ item: { id: string } }>([
     "folders",
     "create",
-    "--title",
-    source,
-    "--query",
+    "--body",
     JSON.stringify({
-      types: ["core.note", "core.file"],
-      filter: `source eq "${source}"`,
+      title: source,
+      query: {
+        types: ["core.note", "core.file"],
+        filter: `source eq "${source}"`,
+      },
+      defaults: { type: "core.note" },
+      ...settings,
     }),
-    "--defaults",
-    JSON.stringify({ type: "core.note" }),
   ]);
   return item.id;
 }
 
-async function placed(name: string): Promise<{ name: string; place: Place }> {
+async function placed(
+  name: string,
+  settings: Record<string, unknown> = {},
+): Promise<{ name: string; place: Place }> {
   await unlimited();
   const source = unique(name);
   const cli = await keyed(source);
-  const place = await follow(cli, await folderOf(cli, source), source);
+  const folder = await folderOf(cli, source, settings);
+  const place = await follow(cli, folder, source);
   return { name: source, place };
 }
 
@@ -295,6 +320,97 @@ describe("a folder command the server limits", () => {
         expect(attachmentsIn(second.dir)).toEqual(sent);
         expect(notesIn(second.dir)).toBe(NOTES);
       }
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "reads the whole folder for the plan that adding a second directory shows, waiting for the rest",
+    async () => {
+      await unlimited();
+      const name = unique("add");
+      const cli = await keyed(name);
+      const folder = await folderOf(cli, name);
+      const first = await follow(cli, folder, `${name}-first`);
+      fill(first.dir, name);
+      await first.cli.json(["folders", "push", first.dir]);
+      const second = place(cli, `${name}-second`);
+      writeFileSync(join(second.dir, "Mine.md"), "---\ntitle: Mine\n---\nx\n");
+      // Enough for the reads an add starts with, and too few for all its pages.
+      await limited(16, 4);
+
+      const added = await second.cli.run([
+        "--json",
+        "folders",
+        "add",
+        second.dir,
+        "--folder",
+        folder,
+      ]);
+
+      expect(added.code, added.stderr).toBe(0);
+      expect(waits(added.stderr).length, added.stderr).toBeGreaterThan(0);
+      expect(JSON.parse(added.stdout)).toMatchObject({
+        first_sync: {
+          waiting: true,
+          write: ATTACHMENTS + NOTES,
+          send: 1,
+          unread: null,
+        },
+      });
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "writes back every held file a person keeps, waiting for their bytes",
+    async () => {
+      const { name, place } = await placed("held", {
+        // So that so many missing files are held one by one, not as one large removal.
+        removal_threshold: { files: 1_000, fraction: 1 },
+      });
+      fill(place.dir, name, { notes: 0 });
+      await place.cli.json(["folders", "push", place.dir]);
+      const sent = attachmentsIn(place.dir);
+      // An unreadable list of folders holds each missing file rather than send its delete.
+      const registry = readFileSync(place.registry);
+      writeFileSync(place.registry, "");
+      for (const path of sent.keys()) rmSync(join(place.dir, path));
+      await place.cli.run(["folders", "push", place.dir]);
+      await pastTheGrace();
+      await place.cli.run(["folders", "push", place.dir]);
+      writeFileSync(place.registry, registry);
+      const { held } = await place.cli.json<{ held: unknown[] }>([
+        "folders",
+        "held",
+        place.dir,
+      ]);
+      expect(held).toHaveLength(ATTACHMENTS);
+      rmSync(join(place.dir, ".marfa", "core.sqlite.blobs"), {
+        recursive: true,
+        force: true,
+      });
+      await limited();
+
+      const kept = await place.cli.run([
+        "--json",
+        "folders",
+        "held",
+        place.dir,
+        "--keep",
+        ...sent.keys(),
+        "--write-back",
+      ]);
+
+      expect(kept.code, kept.stderr).toBe(0);
+      expect(waits(kept.stderr).length, kept.stderr).toBeGreaterThan(0);
+      const report = JSON.parse(kept.stdout) as {
+        written_back: string[];
+        not_written_back: unknown[];
+      };
+      expect(report.not_written_back).toEqual([]);
+      expect(report.written_back.sort()).toEqual([...sent.keys()].sort());
+      expect(attachmentsIn(place.dir)).toEqual(sent);
     },
     FRESH_SERVER_TIMEOUT_MS,
   );

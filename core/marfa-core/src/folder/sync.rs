@@ -54,6 +54,8 @@ pub struct SendReport {
     pub drain: Drained,
     /// As for `SyncReport`.
     pub rebuilt: Option<HydrateReport>,
+    /// The files held or with a refused change when the run ended.
+    pub(super) standing: HashSet<String>,
 }
 
 impl Folder {
@@ -167,12 +169,17 @@ impl Folder {
             Ok(drained) => drained,
             Err(error) => self.unchecked(&error)?,
         };
+        let standing = state::bound_held_or_refused(&*self.core.conn()?)?
+            .into_iter()
+            .map(|bound| bound.path)
+            .collect();
         Ok(SendReport {
             hydrated,
             settings,
             scan,
             drain,
             rebuilt,
+            standing,
         })
     }
 

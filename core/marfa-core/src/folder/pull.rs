@@ -186,6 +186,7 @@ enum NotWritten {
 }
 
 impl PullReport {
+    /// Adds what an earlier pull of the same work did, and what it alone tells.
     pub(super) fn add_writes(&mut self, other: &PullReport) {
         self.written += other.written;
         self.rewritten += other.rewritten;
@@ -197,6 +198,7 @@ impl PullReport {
         self.purged += other.purged;
         self.relinked += other.relinked;
         self.unrelinked += other.unrelinked;
+        super::turns::tell_first(&mut self.flagged, other.told_once());
     }
 
     fn not_written(&mut self, why: NotWritten, item: &str, path: &str, reason: impl Into<String>) {

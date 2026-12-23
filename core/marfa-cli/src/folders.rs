@@ -841,10 +841,12 @@ fn run_command(
                             .collect::<String>()
                     ),
                 };
-                format!(
+                let mut lines = vec![format!(
                     "{} file(s) written back; {} item(s) restored, sent at the next push{unwritten}",
                     restored.put_back, restored.restored
-                )
+                )];
+                lines.extend(flagged_lines(&restored.pull.told_once()));
+                lines.join("\n")
             })
             .and_then(|()| ended(stopped))
         }
@@ -930,6 +932,7 @@ fn run_command(
                 scan: scanned,
                 drain: drained,
                 rebuilt,
+                ..
             } = sent;
             exit = limited_exit(output::drain_exit(&drained.report), limited);
             output::report(
@@ -1413,6 +1416,7 @@ fn held_files(
                         Settled {
                             written_back: rest.written,
                             not_written_back: rest.left,
+                            flagged: rest.pull.told_once(),
                             limited: rest.pull.limited,
                             ..Settled::default()
                         }
@@ -1435,6 +1439,7 @@ fn held_files(
             "kept": done.kept,
             "written_back": done.written_back,
             "not_written_back": done.not_written_back,
+            "flagged": done.flagged,
             "not_settled": done.not_settled,
             "declined": !agreed,
         }),
@@ -1480,6 +1485,7 @@ fn held_files(
                     printable(&file.reason)
                 )
             }));
+            lines.extend(flagged_lines(&done.flagged));
             lines.extend(done.not_settled.iter().map(|file| {
                 format!(
                     "{}: not settled, {}",
