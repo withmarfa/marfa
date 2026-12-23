@@ -77,7 +77,7 @@ pub(super) fn hold(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> 
 }
 
 /// Before `ids` of a table are replaced by a read of them.
-pub(super) fn hold_replaced(
+pub(crate) fn hold_replaced(
     conn: &Connection,
     item: &str,
     table: &str,
@@ -192,7 +192,12 @@ pub(super) fn take_answer(
     Ok(())
 }
 
-fn aside(conn: &Connection, item: &str, table: &str, id: &str) -> Result<Option<RowText>> {
+pub(super) fn aside(
+    conn: &Connection,
+    item: &str,
+    table: &str,
+    id: &str,
+) -> Result<Option<RowText>> {
     Ok(conn
         .query_row_cached(
             "SELECT body, withheld, updated_at FROM aside_rows

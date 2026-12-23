@@ -25,6 +25,8 @@ mod follow_telling_tests;
 #[cfg(test)]
 mod instance_tests;
 #[cfg(test)]
+mod set_aside_tests;
+#[cfg(test)]
 mod skipped_tests;
 #[cfg(test)]
 mod synced_tests;

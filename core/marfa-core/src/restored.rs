@@ -28,6 +28,8 @@ pub(crate) struct Opening {
     /// When the stream was asked for, on the store's clock: a receipt
     /// answered before it is one the stream had the chance to show.
     opened: i64,
+    /// The copy's, when the stream was asked for.
+    generation: u64,
     /// The tables set aside that were whole when the stream was asked for.
     whole: Vec<crate::restored_rows::aside::Whole>,
     /// The log holds the event at the cursor, or the last the copy took.
@@ -72,6 +74,7 @@ impl Opening {
             false => None,
         };
         Ok(Self {
+            generation: crate::reach::generation(conn)?,
             whole: crate::restored_rows::aside::whole(conn)?,
             ..Self::compared(cursor, fingerprint, anchor)?
         })
@@ -91,6 +94,7 @@ impl Opening {
             settled: anchor.is_none(),
             anchor,
             opened: store::now_millis(),
+            generation: 0,
             whole: Vec::new(),
             proven: false,
             checked: false,
@@ -105,6 +109,7 @@ impl Opening {
             anchor: None,
             settled: true,
             opened: 0,
+            generation: 0,
             whole: Vec::new(),
             proven: false,
             checked: true,
@@ -226,7 +231,13 @@ pub(crate) fn went_back(
     crate::busy::retrying(&core.conn, stop, || {
         let mut conn = core.conn()?;
         let tx = conn.transaction()?;
+        // What a hydration begun since the stream opened set aside waits for its comparison.
+        if crate::reach::generation(&tx)? != opening.generation {
+            return Ok(());
+        }
         crate::restored_rows::aside::let_go_proven(&tx, &opening.whole)?;
+        crate::restored_rows::let_go_shown(&tx, None)?;
+        store::restored::let_go_shown(&tx)?;
         Ok(tx.commit()?)
     })
 }
@@ -2060,6 +2071,7 @@ mod tests {
             anchor: Some((anchor, print.into())),
             settled: false,
             opened: 0,
+            generation: 0,
             whole: Vec::new(),
             proven: false,
             checked: false,

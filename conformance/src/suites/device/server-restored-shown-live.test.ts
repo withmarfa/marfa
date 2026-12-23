@@ -1,0 +1,469 @@
+import { DatabaseSync } from "node:sqlite";
+import { v7 as uuidv7 } from "uuid";
+import { describe, expect, it } from "vitest";
+import { advanceClock } from "../../../scripts/marfa-server.js";
+import { DAY_MS, runJob } from "../../utils/moved-clock.js";
+import {
+  copySteps,
+  expired,
+  made,
+  note,
+  put,
+  queue,
+  sent,
+  serverSteps,
+  steps,
+  TIMEOUT,
+  title,
+  value,
+  world,
+  type World,
+} from "./server-restored.shared.js";
+
+async function edit(w: World, id: string, to: string): Promise<void> {
+  const held = value(await w.device.get(id));
+  value(
+    await w.device.update(id, {
+      properties: { title: to },
+      version: held.version,
+    }),
+  );
+}
+
+async function shownEdit(w: World, id: string, to: string): Promise<void> {
+  await edit(w, id, to);
+  await sent(w.device);
+  value(await w.device.catchUp());
+}
+
+/** What waits in the queue, with the title or the weight each write carries. */
+async function waiting(w: World): Promise<unknown[]> {
+  return (await queue(w.device)).map((write) => {
+    const { properties } = write.body as {
+      properties?: { title?: unknown; weight?: unknown };
+    };
+    return [
+      write.kind,
+      write.verdict,
+      write.reason,
+      properties?.title ?? properties?.weight,
+    ];
+  });
+}
+
+async function hydratedAfterRestore(w: World): Promise<void> {
+  expect(expired(await w.device.catchUp())).toBe("copy_expired");
+  value(await w.device.hydrate(["core.note"], "library"));
+}
+
+/** `each edit caught up` is the witness: its catch-ups set nothing aside. */
+const STARTS = [
+  "each edit caught up",
+  "two edits sent before a catch-up",
+  "an edit merged over another client's change",
+  "an item made and edited before a catch-up",
+] as const;
+
+const FOLLOWED =
+  "an edit merged over another client's change, taken by a held stream";
+
+/** An item at version 3, titled `third`, whose every write from this device the stream has shown. */
+async function begun(
+  w: World,
+  how: (typeof STARTS)[number] | typeof FOLLOWED,
+): Promise<{ id: string; early: string }> {
+  if (how === "an item made and edited before a catch-up") {
+    const early = await w.image();
+    const id = await made(w.device, "first");
+    await edit(w, id, "second");
+    await shownEdit(w, id, "third");
+    return { id, early };
+  }
+  const { id } = await note(w.client(), "first");
+  value(await w.device.catchUp());
+  const early = await w.image();
+  if (how.startsWith("an edit merged")) {
+    const theirs = await w.client().updateItem(id, {
+      version: 1,
+      properties: { body: "theirs" },
+    } as never);
+    expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+  } else if (how === "each edit caught up") {
+    await shownEdit(w, id, "second");
+  } else {
+    await edit(w, id, "second");
+  }
+  if (how === FOLLOWED) {
+    await edit(w, id, "third");
+    await sent(w.device);
+    value(await w.device.follow(3));
+  } else {
+    await shownEdit(w, id, "third");
+  }
+  expect(value(await w.device.get(id)).version).toBe(3);
+  return { id, early };
+}
+
+describe("a row a catch-up set aside for a write the server has since shown", () => {
+  it.each([...STARTS, FOLLOWED] as const)(
+    "keeps the newest edit after a restore to a backup taken later than %s",
+    async (how) => {
+      const w = await world("shown-later");
+      const { id } = await begun(w, how);
+      await shownEdit(w, id, "fourth");
+      const image = await w.image();
+      await shownEdit(w, id, "the newest");
+
+      await w.restore(image);
+      expect(await title(w.client(), id)).toBe("fourth");
+      await hydratedAfterRestore(w);
+
+      expect(await waiting(w)).toEqual([
+        ["update_item", "blocked", "server_restored", "the newest"],
+      ]);
+      expect(value(await w.device.get(id)).properties.title).toBe("the newest");
+    },
+    TIMEOUT,
+  );
+
+  it.each(STARTS)(
+    "keeps the newest edit after a restore to a backup taken earlier than %s",
+    async (how) => {
+      const w = await world("shown-earlier");
+      const { id, early } = await begun(w, how);
+      await shownEdit(w, id, "the newest");
+
+      await w.restore(early);
+      await hydratedAfterRestore(w);
+
+      expect(await waiting(w)).toEqual([
+        [
+          how.startsWith("an item made") ? "create_item" : "update_item",
+          "blocked",
+          "server_restored",
+          "the newest",
+        ],
+      ]);
+      expect(value(await w.device.get(id)).properties.title).toBe("the newest");
+    },
+    TIMEOUT,
+  );
+
+  it.each(STARTS)(
+    "queues nothing of an item another client purged after %s, with no restore",
+    async (how) => {
+      const w = await world("shown-purged");
+      const { id } = await begun(w, how);
+      expect((await w.client().deleteItem(id)).ok).toBe(true);
+      const purged = await w.client().purgeItem(id);
+      expect(purged.ok, JSON.stringify(purged.error)).toBe(true);
+      value(await w.device.catchUp());
+
+      value(await w.device.hydrate(["core.note", "core.task"], "library"));
+
+      expect(await waiting(w)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it.each(STARTS)(
+    "shows the current version and queues nothing once the server thins the history after %s, with no restore",
+    async (how) => {
+      const w = await world("shown-thinned");
+      const { id } = await begun(w, how);
+      for (const to of ["fourth", "fifth", "the newest"])
+        await shownEdit(w, id, to);
+      await advanceClock(w.original.stateDir, 40 * DAY_MS);
+      await runJob(w.original, "version-thinning", AbortSignal.timeout(30_000));
+      const kept = await w.client().getVersions(id);
+      expect(kept.data.data.map((one) => one.version)).not.toContain(3);
+
+      value(await w.device.hydrate(["core.note", "core.task"], "library"));
+
+      expect(await waiting(w)).toEqual([]);
+      expect(value(await w.device.get(id)).properties.title).toBe("the newest");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps the newest weight of an edge moved twice before a catch-up, and nothing of one another client then deleted",
+    async () => {
+      const w = await world("shown-edge");
+      const from = await note(w.client(), "from");
+      const edges: string[] = [];
+      for (const target of ["kept", "deleted"]) {
+        const to = await note(w.client(), target);
+        const linked = await w.client().createEdge({
+          from_id: from.id,
+          to_id: to.id,
+          edge_type: "references",
+          properties: { weight: 1 },
+        });
+        expect(linked.ok, JSON.stringify(linked.error)).toBe(true);
+        edges.push(linked.data.edge.id);
+      }
+      const [kept, deleted] = edges as [string, string];
+      value(await w.device.catchUp());
+      const weigh = async (id: string, weight: number): Promise<void> => {
+        const { version } = value(await w.device.edge(id));
+        value(
+          await w.device.updateEdge(id, { properties: { weight }, version }),
+        );
+      };
+      for (const id of [kept, deleted])
+        for (const weight of [2, 3]) await weigh(id, weight);
+      await sent(w.device);
+      value(await w.device.catchUp());
+
+      expect((await w.client().deleteEdge(deleted)).ok).toBe(true);
+      value(await w.device.catchUp());
+      value(await w.device.hydrate(["core.note", "core.task"], "library"));
+      expect(await waiting(w)).toEqual([]);
+
+      const caughtUp = async (weight: number): Promise<void> => {
+        await weigh(kept, weight);
+        await sent(w.device);
+        value(await w.device.catchUp());
+      };
+      for (const weight of [4, 5]) await weigh(kept, weight);
+      await sent(w.device);
+      value(await w.device.catchUp());
+      await caughtUp(6);
+      const image = await w.image();
+      await caughtUp(7);
+      await w.restore(image);
+      await hydratedAfterRestore(w);
+      expect(await waiting(w)).toEqual([
+        ["update_edge", "blocked", "server_restored", 7],
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps an edit no event showed, where the catch-up that lets go of another item's row finds the restore",
+    async () => {
+      const w = await world("shown-unshown");
+      const { id } = await note(w.client(), "first");
+      const other = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      const theirs = await w.client().updateItem(id, {
+        version: 1,
+        properties: { body: "theirs" },
+      } as never);
+      expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+      await edit(w, id, "in the backup");
+      for (const to of ["second", "third"]) await edit(w, other.id, to);
+      await sent(w.device);
+      const image = await w.image();
+      await edit(w, id, "since the backup");
+      await sent(w.device);
+
+      await w.restore(image);
+      await hydratedAfterRestore(w);
+
+      expect(await waiting(w)).toEqual([
+        ["update_item", "blocked", "server_restored", "since the backup"],
+      ]);
+      expect(value(await w.device.get(id)).properties.title).toBe(
+        "since the backup",
+      );
+      expect(value(await w.device.get(other.id)).properties.title).toBe(
+        "third",
+      );
+    },
+    TIMEOUT,
+  );
+});
+
+interface Refused {
+  type: string;
+  item: string;
+  image: string;
+  edited: string;
+  changed: string;
+}
+
+/** One offline session: edits a row, retitles the item, then deletes a row another client changed, and what `behind` queues after. */
+async function deleteRefused(
+  w: World,
+  label: string,
+  behind: (item: string, edited: string) => Promise<void> = async () => {},
+): Promise<Refused> {
+  const [edited, changed] = [uuidv7(), uuidv7()] as [string, string];
+  const { type, items } = await steps(w.client(), label, [
+    [put(edited, 1), put(changed, 2)],
+  ]);
+  const item = items[0] ?? "";
+  value(await w.device.hydrate([type], "library"));
+  value(await w.device.holdTable(type, "steps"));
+  value(await w.device.catchUp());
+  const image = await w.image();
+  await patched(w, item, edited, 10);
+  await edit(w, item, "Renamed");
+  value(
+    await w.device.writeRows(item, "steps", [{ op: "delete", id: changed }]),
+  );
+  await behind(item, edited);
+  await theirs(w, item, changed, 20);
+  const report = value(await w.device.drain());
+  expect(
+    report.verdicts
+      .filter((one) => one.verdict === "refused")
+      .map((one) => [one.kind, one.reason]),
+  ).toEqual([["write_rows", "row_changed"]]);
+  return { type, item, image, edited, changed };
+}
+
+async function patched(
+  w: World,
+  item: string,
+  id: string,
+  count: number,
+): Promise<void> {
+  value(
+    await w.device.writeRows(item, "steps", [
+      { op: "patch", id, values: { count } },
+    ]),
+  );
+}
+
+async function theirs(
+  w: World,
+  item: string,
+  id: string,
+  count: number,
+): Promise<void> {
+  const written = await w.client().writeRows(item, "steps", {
+    operations: [{ op: "patch", id, values: { count } }],
+  } as never);
+  expect(written.ok, JSON.stringify(written.error)).toBe(true);
+}
+
+async function blocked(w: World): Promise<unknown[]> {
+  return (await queue(w.device))
+    .filter((write) => write.verdict === "blocked")
+    .map((write) => [write.kind, write.reason]);
+}
+
+describe("a table one of whose rows a refused delete had the device read again", () => {
+  it(
+    "sends a row write queued behind the refused delete, and a later one at the next drain",
+    async () => {
+      const w = await world("refused-behind");
+      const { item, edited, changed } = await deleteRefused(
+        w,
+        "refused-behind",
+        (item, edited) => patched(w, item, edited, 11),
+      );
+      expect(await serverSteps(w.client(), item)).toEqual({
+        [edited]: 11,
+        [changed]: 20,
+      });
+
+      value(await w.device.catchUp());
+      await patched(w, item, edited, 12);
+      value(await w.device.drain());
+
+      expect(await blocked(w)).toEqual([]);
+      expect(await serverSteps(w.client(), item)).toEqual({
+        [edited]: 12,
+        [changed]: 20,
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "queues nothing at a hydration after another client changed the row this device wrote, with no restore",
+    async () => {
+      const w = await world("refused-hydrated");
+      const { type, item, edited, changed } = await deleteRefused(
+        w,
+        "refused-hydrated",
+      );
+      value(await w.device.catchUp());
+      await theirs(w, item, edited, 50);
+
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.fillTables());
+
+      expect(await blocked(w)).toEqual([]);
+      expect(await copySteps(w.device, item)).toEqual({
+        [edited]: 50,
+        [changed]: 20,
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps the row this device wrote where the server is restored before an event shows the write",
+    async () => {
+      const w = await world("refused-restored");
+      const { type, item, image, edited } = await deleteRefused(
+        w,
+        "refused-restored",
+      );
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.fillTables());
+
+      expect(await blocked(w)).toContainEqual([
+        "write_rows",
+        "server_restored",
+      ]);
+      expect((await copySteps(w.device, item))[edited]).toBe(10);
+      expect((await serverSteps(w.client(), item))[edited]).toBe(1);
+    },
+    TIMEOUT,
+  );
+});
+
+it(
+  "lets go of a row and a table an earlier release left set aside at the next catch-up, and sends the row write they held",
+  async () => {
+    const w = await world("shown-left");
+    const { id } = await note(w.client(), "first");
+    const row = uuidv7();
+    const { type, items } = await steps(w.client(), "shown-left", [
+      [put(row, 1)],
+    ]);
+    const item = items[0] ?? "";
+    value(await w.device.hydrate(["core.note", type], "library"));
+    value(await w.device.holdTable(type, "steps"));
+    value(await w.device.catchUp());
+    const early = value(await w.device.get(id));
+    await shownEdit(w, id, "second");
+    const db = new DatabaseSync(w.device.store);
+    try {
+      db.prepare(
+        "INSERT INTO held_back (subject, id, row) VALUES ('item', ?, ?)",
+      ).run(id, JSON.stringify(early));
+      db.prepare(
+        "INSERT INTO held_tables (item_id, name, restored) VALUES (?, 'steps', 0)",
+      ).run(item);
+    } finally {
+      db.close();
+    }
+    await patched(w, item, row, 2);
+    value(await w.device.drain());
+    // The witness: the table left set aside holds the write.
+    expect(await blocked(w)).toEqual([["write_rows", "awaiting_dependency"]]);
+
+    value(await w.device.catchUp());
+    value(await w.device.drain());
+
+    expect(await serverSteps(w.client(), item)).toEqual({ [row]: 2 });
+    expect(await blocked(w)).toEqual([]);
+    expect((await w.client().deleteItem(id)).ok).toBe(true);
+    expect((await w.client().purgeItem(id)).ok).toBe(true);
+    value(await w.device.catchUp());
+    value(await w.device.hydrate(["core.note", "core.task", type], "library"));
+    expect(await blocked(w)).toEqual([]);
+  },
+  TIMEOUT,
+);

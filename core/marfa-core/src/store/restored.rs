@@ -1132,6 +1132,29 @@ pub(crate) fn receipt_confirmed(conn: &Connection, receipt: &Receipt) -> Result<
     Ok(())
 }
 
+/// `device/set-aside-let-go`: whether a write of this device that no event has shown gave the row content.
+const UNSHOWN: &str = "EXISTS (SELECT 1 FROM answer_receipts r
+  WHERE r.subject = held_back.subject AND r.id = held_back.id AND r.seen = 0 AND r.removal = 0)";
+
+pub(crate) fn let_go_shown(conn: &Connection) -> Result<(), CoreError> {
+    conn.prepare_cached(&format!("DELETE FROM held_back WHERE NOT {UNSHOWN}"))?
+        .execute([])?;
+    Ok(())
+}
+
+pub(crate) fn let_go_shown_by(conn: &Connection, payload: &EventPayload) -> Result<(), CoreError> {
+    let (subject, id) = match (&payload.item, &payload.edge) {
+        (Some(item), _) => (Subject::Item, &item.id),
+        (None, Some(edge)) => (Subject::Edge, &edge.id),
+        (None, None) => return Ok(()),
+    };
+    conn.prepare_cached(&format!(
+        "DELETE FROM held_back WHERE subject = ?1 AND id = ?2 AND NOT {UNSHOWN}"
+    ))?
+    .execute(params![subject_name(subject), id])?;
+    Ok(())
+}
+
 /// Sets aside the row an event is about to replace where the copy holds what the server answered this device's unconfirmed write with and the event does not, so the check at the stream's head compares the person's write, not the event's.
 pub(crate) fn hold_before_taking(
     conn: &Connection,
@@ -1294,6 +1317,9 @@ fn hold_states(conn: &Connection) -> Result<(), CoreError> {
     if super::meta_get(conn, META_HELD_AT)?.is_some() {
         return Ok(());
     }
+    // Left by a catch-up. What a fill sets aside waits for its comparison, whatever its replay shows.
+    let_go_shown(conn)?;
+    crate::restored_rows::let_go_shown(conn, None)?;
     super::meta_set(conn, META_HELD_AT, &now_millis().to_string())?;
     let trashed = conn
         .prepare_cached(&format!(
@@ -1704,23 +1730,13 @@ fn hold_named(conn: &Connection, named: &[(Subject, String)]) -> Result<(), Core
 
 fn hold_items(conn: &Connection, ids: &[String]) -> Result<(), CoreError> {
     beneath_items(conn, ids, &mut super::reads::Unreadable::Refuse, |item| {
-        hold(
-            conn,
-            Subject::Item,
-            &item.id,
-            &serde_json::to_string(&item)?,
-        )
+        hold(conn, (Subject::Item, &item.id), &item, RowAt::of_item)
     })
 }
 
 fn hold_edges(conn: &Connection, edges: Vec<(String, String, String)>) -> Result<(), CoreError> {
     beneath_edges(conn, edges, |edge| {
-        hold(
-            conn,
-            Subject::Edge,
-            &edge.id,
-            &serde_json::to_string(&edge)?,
-        )
+        hold(conn, (Subject::Edge, &edge.id), &edge, RowAt::of_edge)
     })
 }
 
@@ -1778,10 +1794,61 @@ pub(crate) fn held_bytes(conn: &Connection) -> Result<Vec<String>, CoreError> {
         .collect::<Result<_, _>>()?)
 }
 
-fn hold(conn: &Connection, subject: Subject, id: &str, row: &str) -> Result<(), CoreError> {
-    conn.prepare_cached("INSERT OR IGNORE INTO held_back (subject, id, row) VALUES (?1, ?2, ?3)")?
-        .execute(params![subject_name(subject), id, row])?;
+// The first set-aside wins, except over what this device's later writes made of it.
+fn hold<T: serde::Serialize + serde::de::DeserializeOwned>(
+    conn: &Connection,
+    (subject, id): (Subject, &str),
+    row: &T,
+    at: impl Fn(&T) -> RowAt,
+) -> Result<(), CoreError> {
+    let text = serde_json::to_string(row)?;
+    let added = conn
+        .prepare_cached("INSERT OR IGNORE INTO held_back (subject, id, row) VALUES (?1, ?2, ?3)")?
+        .execute(params![subject_name(subject), id, text])?;
+    if added == 0
+        && let Some(held) = held_row::<T>(conn, subject, id)?
+        && made_from(conn, (subject, id), &at(row), &at(&held))?
+    {
+        conn.prepare_cached("UPDATE held_back SET row = ?3 WHERE subject = ?1 AND id = ?2")?
+            .execute(params![subject_name(subject), id, text])?;
+    }
     Ok(())
+}
+
+/// Whether this device's answered writes lead from `held` to `now`, each made from the outcome of the one before (`device/receipt-keeps-base`).
+fn made_from(
+    conn: &Connection,
+    (subject, id): (Subject, &str),
+    now: &RowAt,
+    held: &RowAt,
+) -> Result<bool, CoreError> {
+    if now.version <= held.version {
+        return Ok(false);
+    }
+    let receipts = receipts_where(
+        conn,
+        "WHERE subject = ?1 AND id = ?2 AND removal = 0",
+        params![subject_name(subject), id],
+    )?;
+    let mut reached = (now.version, now.fingerprint.as_deref());
+    while reached.0 > held.version {
+        let base = receipts
+            .iter()
+            .find(|receipt| {
+                receipt
+                    .content_answered()
+                    .is_some_and(|(version, print)| reached == (version, Some(print)))
+            })
+            .map(|receipt| &receipt.base);
+        reached = match base {
+            Some(Base::Proven {
+                version,
+                fingerprint,
+            }) if *version < reached.0 => (*version, Some(fingerprint)),
+            _ => return Ok(false),
+        };
+    }
+    Ok(reached == (held.version, held.fingerprint.as_deref()))
 }
 
 fn holds_back(conn: &Connection) -> Result<bool, CoreError> {
@@ -2444,13 +2511,7 @@ mod tests {
         item.created_at = life.into();
         item.tier = Some("library".into());
         let item = Item::from_wire(item, Vec::new()).unwrap();
-        hold(
-            &conn,
-            Subject::Item,
-            "a",
-            &serde_json::to_string(&item).unwrap(),
-        )
-        .unwrap();
+        hold(&conn, (Subject::Item, "a"), &item, RowAt::of_item).unwrap();
         let wire = testing::wire_edge("e", "a", "b", "parent-of");
         let edge = Edge {
             id: wire.id.clone(),
@@ -2462,13 +2523,7 @@ mod tests {
             created_at: wire.created_at.clone(),
             updated_at: wire.updated_at.clone(),
         };
-        hold(
-            &conn,
-            Subject::Edge,
-            "e",
-            &serde_json::to_string(&edge).unwrap(),
-        )
-        .unwrap();
+        hold(&conn, (Subject::Edge, "e"), &edge, RowAt::of_edge).unwrap();
         let edge_deleted = |version: i64, created_at: &str| EventPayload {
             event_type: "edge.deleted".into(),
             edge: Some(crate::wire::WireEdge {
@@ -2524,13 +2579,7 @@ mod tests {
         );
         assert_eq!(held_ids(&conn), Vec::<(String, String)>::new());
 
-        hold(
-            &conn,
-            Subject::Item,
-            "a",
-            &serde_json::to_string(&item).unwrap(),
-        )
-        .unwrap();
+        hold(&conn, (Subject::Item, "a"), &item, RowAt::of_item).unwrap();
         let later_version = purge_of("a", 4, life, later);
         assert!(!release_purged(&conn, "item.purged", &later_version, false).unwrap());
         assert_eq!(held_ids(&conn), vec![("item".into(), "a".into())]);

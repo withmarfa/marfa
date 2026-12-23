@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::AtomicBool;
 
 use marfa_rules::number;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde_json::{Map, Value};
 
 use crate::http::Http;
@@ -660,14 +660,35 @@ fn mark(conn: &Connection, item: &str, table: &str, restored: bool) -> Result<()
     Ok(())
 }
 
-fn hold_row(conn: &Connection, item: &str, table: &str, id: &str) -> Result<()> {
-    if let Some((body, withheld, updated_at)) = row_writes::answered(conn, item, table, id)? {
-        conn.prepare_cached(
-            "INSERT OR IGNORE INTO held_rows (item_id, name, id, body, withheld, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        )?
-        .execute(params![item, table, id, body, withheld, updated_at])?;
+fn unmark(conn: &Connection, item: &str, table: &str) -> Result<()> {
+    for from in ["held_rows", "held_outcomes", "held_tables"] {
+        conn.prepare_cached(&format!(
+            "DELETE FROM {from} WHERE item_id = ?1 AND name = ?2"
+        ))?
+        .execute(params![item, table])?;
     }
+    Ok(())
+}
+
+fn hold_row(conn: &Connection, item: &str, table: &str, id: &str) -> Result<()> {
+    match row_writes::answered(conn, item, table, id)? {
+        Some(row) => hold_text(conn, item, table, id, row),
+        None => Ok(()),
+    }
+}
+
+fn hold_text(
+    conn: &Connection,
+    item: &str,
+    table: &str,
+    id: &str,
+    (body, withheld, updated_at): row_writes::RowText,
+) -> Result<()> {
+    conn.prepare_cached(
+        "INSERT OR IGNORE INTO held_rows (item_id, name, id, body, withheld, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?
+    .execute(params![item, table, id, body, withheld, updated_at])?;
     Ok(())
 }
 
@@ -744,24 +765,35 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Lets go of each table, or the one `only` names, marked with no restore found that no fill will compare: the copy never dropped its rows, and an event or a read has shown each write to it (`device/set-aside-let-go`).
+pub(crate) fn let_go_shown(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> {
+    let named = match only {
+        Some(_) => "h.item_id = ?1 AND h.name = ?2 AND",
+        None => "",
+    };
+    let shown: Vec<(String, String)> = conn
+        .prepare_cached(&format!(
+            "SELECT h.item_id, h.name FROM held_tables h
+               JOIN item_tables t ON t.item_id = h.item_id AND t.name = h.name
+              WHERE {named} h.restored = 0 AND t.state = 'whole'
+                AND NOT EXISTS (SELECT 1 FROM row_receipts r
+                                 WHERE r.item_id = h.item_id AND r.name = h.name AND r.seen = 0)"
+        ))?
+        .query_map(
+            params_from_iter(only.into_iter().flat_map(|(item, table)| [item, table])),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    for (item, table) in shown {
+        unmark(conn, &item, &table)?;
+    }
+    Ok(())
+}
+
 /// Keeps what the server may have lost of the rows a clear of the copy, or of the table `only` names, would take (`device/restored-checked-before-clear`, `device/shown-rows-set-aside`).
 pub(crate) fn hold_named(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> {
+    let_go_shown(conn, only)?;
     aside::hold(conn, only)?;
-    hold_compared(conn, only)
-}
-
-/// [`hold_named`], before a read replaces only `ids`.
-pub(crate) fn hold_replaced(
-    conn: &Connection,
-    item: &str,
-    table: &str,
-    ids: &[String],
-) -> Result<()> {
-    aside::hold_replaced(conn, item, table, ids)?;
-    hold_compared(conn, Some((item, table)))
-}
-
-fn hold_compared(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> {
     let mut named: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     let mut query = conn.prepare_cached(
         "SELECT DISTINCT item_id, name, CASE removal WHEN 0 THEN id END FROM row_receipts
@@ -782,7 +814,11 @@ fn hold_compared(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> {
         mark(conn, &item, &table, false)?;
         hold_outcomes(conn, &item, &table, true)?;
         for id in put.iter().filter(|_| rows) {
-            hold_row(conn, &item, &table, id)?;
+            // A read of the row can have replaced it in the copy since it was set aside.
+            match aside::aside(conn, &item, &table, id)? {
+                Some(row) => hold_text(conn, &item, &table, id, row)?,
+                None => hold_row(conn, &item, &table, id)?,
+            }
         }
     }
     Ok(())
@@ -830,12 +866,7 @@ fn let_go_unread(conn: &Connection, reach: &crate::reach::Readable) -> Result<()
         if reach.reads_type(&item_type) {
             continue;
         }
-        for from in ["held_rows", "held_outcomes", "held_tables"] {
-            conn.execute(
-                &format!("DELETE FROM {from} WHERE item_id = ?1 AND name = ?2"),
-                params![item, table],
-            )?;
-        }
+        unmark(conn, &item, &table)?;
     }
     Ok(())
 }
@@ -1081,15 +1112,7 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str) -> Result<()
             }
         }
     }
-    for statement in [
-        "DELETE FROM held_rows WHERE item_id = ?1 AND name = ?2",
-        "DELETE FROM held_outcomes WHERE item_id = ?1 AND name = ?2",
-        "DELETE FROM held_tables WHERE item_id = ?1 AND name = ?2",
-    ] {
-        conn.prepare_cached(statement)?
-            .execute(params![item, table])?;
-    }
-    Ok(())
+    unmark(conn, item, table)
 }
 
 #[cfg(test)]
@@ -1565,6 +1588,60 @@ mod tests {
         conn.execute("UPDATE items SET state = 'trashed'", [])
             .unwrap();
         assert!(!holds(&conn), "an item in the bin has no rows to compare");
+    }
+
+    #[test]
+    fn a_marked_table_is_let_go_only_whole_with_no_restore_found_and_every_write_shown() {
+        for (state, restored, shown, left) in [
+            ("whole", false, true, false),
+            ("whole", false, false, true),
+            ("whole", true, true, true),
+            ("filling", false, true, true),
+            ("owed", false, true, true),
+        ] {
+            let conn = copy();
+            row(&conn, "a", 1, TEN);
+            row(&conn, "b", 1, TEN);
+            receipt(&conn, "a", TEN, false, false);
+            hold_unseen(&conn, None).unwrap();
+            mark(&conn, "item", "steps", restored).unwrap();
+            // A second write to the table that waits for its own event.
+            receipt(&conn, "b", TEN, false, shown);
+            conn.execute("UPDATE row_receipts SET seen = 1 WHERE id = 'a'", [])
+                .unwrap();
+            conn.execute("UPDATE item_tables SET state = ?1", [state])
+                .unwrap();
+            let_go_shown(&conn, None).unwrap();
+            for from in ["held_tables", "held_rows", "held_outcomes"] {
+                assert_eq!(
+                    store::count(&conn, from).unwrap(),
+                    u64::from(left),
+                    "{from}, {state}, a restore found: {restored}, all shown: {shown}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_table_left_marked_is_not_compared_after_an_expiry_or_a_hydration_that_finds_no_restore() {
+        type Clears = fn(&Connection) -> Result<()>;
+        let expiry: Clears = crate::reach::expire;
+        let hydration: Clears = |conn| store::restored::hold_unseen(conn, None);
+        for (how, clears) in [("an expiry", expiry), ("a hydration", hydration)] {
+            // The witness: the table of a write no event has shown is compared.
+            for (shown, compared) in [(true, 0), (false, 1)] {
+                let conn = copy();
+                row(&conn, "a", 1, TEN);
+                receipt(&conn, "a", TEN, false, shown);
+                mark(&conn, "item", "steps", false).unwrap();
+                clears(&conn).unwrap();
+                assert_eq!(
+                    store::count(&conn, "held_tables").unwrap(),
+                    compared,
+                    "{how}, shown: {shown}"
+                );
+            }
+        }
     }
 
     #[test]
