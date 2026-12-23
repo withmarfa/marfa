@@ -2622,11 +2622,11 @@ If the read `device/create-edges-read-rest` describes fails because the server c
 
 ### `device/edge-write-waits-projected`
 
-While a device owes the read `device/create-edges-read-rest` describes for an edge it answers under an id it made, a device MUST hold an edit or delete of that edge in the queue unsent, and send it to the id of the server's edge once the read brings that edge.
+While a create that names `edges` waits for its answer, or a device owes the read `device/create-edges-read-rest` describes, for an edge the device answers under an id it made, a device MUST hold an edit, a move or a delete of that edge in the queue unsent, and send it to the id of the server's edge once the answer or the read brings that edge.
 
-**Reason:** the server refuses a write to an id it never gave (`edges/create-invalid-id`), so a write sent before the read would be refused for an edge the server holds. Only the owed read can bring that id, so a write to an edge no read is owed for is not held.
+**Reason:** the server refuses a write to an id it never gave (`edges/create-invalid-id`), so a write sent under the device's own id would be refused for an edge the server holds. Only the create's answer or the owed read can bring the server's id, so a write to an edge that neither is awaited for is not held.
 
-**Tests:** `device/item-fields-live.test.ts › sends a delete of an edge the create's answer cut off to the server's edge`, `device/item-fields-live.test.ts › sends an edit of an edge the create's answer cut off to the server's edge`.
+**Tests:** `device/item-fields-live.test.ts › sends a delete of an edge the create's answer cut off to the server's edge`, `device/item-fields-live.test.ts › sends an edit of an edge the create's answer cut off to the server's edge`, `device/item-fields-live.test.ts › sends a removal, an edit and a move of an edge a waiting create draws to the server's edge, on its own row or on one held under its source key`.
 
 ### `device/create-edges-unread-refused`
 

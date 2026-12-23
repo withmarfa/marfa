@@ -1915,7 +1915,10 @@ describe("every command holds the server to the contract", () => {
         expect(socket.asked, label).toEqual(["GET /attention"]);
         if (contract === BUILT_FOR) {
           expect(outcome.code, label).toBe(0);
-          expect(JSON.parse(outcome.stdout), label).toEqual(body);
+          expect(JSON.parse(outcome.stdout), label).toEqual({
+            ...body,
+            this_machine: [],
+          });
         } else {
           expect(outcome.code, label).toBe(1);
           expect(codeOf(outcome.stderr), label).toBe("contract_mismatch");

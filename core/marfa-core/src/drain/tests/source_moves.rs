@@ -792,7 +792,10 @@ fn a_shown_edge_leaves_only_where_the_answer_shows_the_servers_in_its_place() {
         ids
     };
     let server_edge = |target: &str| crate::wire::WireEdge {
-        id: format!("0190a000-0000-7000-8000-00000000000{}", target.len()),
+        id: format!(
+            "0190a000-0000-7000-8000-0000000000{:02x}",
+            target.as_bytes()[0]
+        ),
         from_id: "made".into(),
         to_id: target.into(),
         edge_type: "references".into(),
@@ -817,45 +820,33 @@ fn a_shown_edge_leaves_only_where_the_answer_shows_the_servers_in_its_place() {
             store::upsert_edge(&conn, &edge).unwrap();
         }
     };
-    // An acknowledged repeat, a source filter's empty answer and a page
-    // naming another pair leave both shown.
+    // An acknowledged repeat, a source filter's empty answer and a page that is
+    // not the last leave both shown.
     for edges in [
         None,
         Some(serde_json::json!({})),
         Some(page(&["other"], true)),
+        Some(page(&["one"], true)),
     ] {
         draw();
         assert_eq!(shown(&conn), ["one", "two"]);
         drop_projected_edges(&conn, &create, "made", Some(&answered(edges.clone()))).unwrap();
         assert_eq!(shown(&conn), ["one", "two"], "{edges:?}");
     }
-    // A page naming one pair takes that one only, and the read that
-    // brings the other's server edge takes the other.
+    // A whole page takes every pair it does not name, and the server's edge
+    // takes the place of the one shown for it.
     drop_projected_edges(
         &conn,
         &create,
         "made",
-        Some(&answered(Some(page(&["one"], true)))),
+        Some(&answered(Some(page(&["one"], false)))),
     )
     .unwrap();
-    assert_eq!(shown(&conn), ["two"]);
-    assert!(store::take_server_edge(&conn, &server_edge("two")).unwrap());
+    assert_eq!(shown(&conn), ["one"]);
+    assert!(store::take_server_edge(&conn, &server_edge("one")).unwrap());
+    let held = store::edges_from(&conn, "made").unwrap();
     assert_eq!(
-        store::edges_from(&conn, "made")
-            .unwrap()
-            .into_iter()
-            .map(|edge| edge.version)
-            .collect::<Vec<_>>(),
-        [1]
+        held.iter().map(|edge| &edge.id).collect::<Vec<_>>(),
+        [&server_edge("one").id]
     );
-    // A whole page takes every pair it does not name.
-    draw();
-    drop_projected_edges(
-        &conn,
-        &create,
-        "made",
-        Some(&answered(Some(page(&[], false)))),
-    )
-    .unwrap();
-    assert_eq!(shown(&conn), ["two"]);
 }

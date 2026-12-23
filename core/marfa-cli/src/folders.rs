@@ -19,6 +19,7 @@ use crate::interrupt;
 use crate::keyfile;
 use crate::limits::{Opening, waited_out};
 use crate::logfile;
+use crate::macos_access;
 use crate::new_build;
 use crate::output::{self, Printer, printable};
 use crate::remote::{Named, Remote, Session, renewing};
@@ -689,12 +690,14 @@ fn run_command(
                 .map(marfa_core::folder::instance_changed_said);
             let other = new_build::other_build_watching(&dir);
             let usage = new_build::usage_watching(&dir);
+            let access = macos_access::kept_at(&dir);
             output::report(
                 &FolderStatus {
                     report: &report,
                     watch_other_build: other.as_ref(),
                     watch_stopped: stopped.as_deref(),
                     watch_usage: usage.as_ref(),
+                    watch_access: access.as_ref(),
                 },
                 json,
                 || {
@@ -705,6 +708,12 @@ fn run_command(
                         .into_iter()
                         .chain(stopped.clone())
                         .chain(usage.as_ref().map(new_build::WatchUsage::describe))
+                        .chain(access.as_ref().map(|access| {
+                            format!(
+                                "the watch does not sync this folder: {}",
+                                printable(&access.description)
+                            )
+                        }))
                     {
                         text.push('\n');
                         text.push_str(&line);
@@ -2463,6 +2472,7 @@ struct FolderStatus<'a> {
     watch_other_build: Option<&'a new_build::OtherBuild>,
     watch_stopped: Option<&'a str>,
     watch_usage: Option<&'a new_build::WatchUsage>,
+    watch_access: Option<&'a macos_access::Kept>,
 }
 
 fn removed_said(dir: &Path, folder: &str, unsent: &marfa_core::folder::UnsentChanges) -> String {

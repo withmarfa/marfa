@@ -9,9 +9,10 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
-use marfa_server::app::App;
+use marfa_server::app::access::Caller;
 use marfa_server::app::backups;
 use marfa_server::app::blobs::Retry;
+use marfa_server::app::{App, housekeeping};
 use marfa_server::http::control;
 use marfa_server::settings::{Environment, Settings};
 use serde_json::{Value, json};
@@ -48,7 +49,16 @@ impl Instance {
     }
 
     async fn start_with(interval: &str) -> Arc<Instance> {
-        let dir = TempDir::new().unwrap();
+        Instance::open(TempDir::new().unwrap(), interval).await
+    }
+
+    async fn restarted(self: Arc<Self>, interval: &str) -> Arc<Instance> {
+        self.app.close().await;
+        let Instance { _dir: dir, .. } = Arc::into_inner(self).unwrap();
+        Instance::open(dir, interval).await
+    }
+
+    async fn open(dir: TempDir, interval: &str) -> Arc<Instance> {
         let database = dir.path().join("marfa.db");
         let blobs = dir.path().join("blobs");
         let socket = dir.path().join("s.sock");
@@ -123,6 +133,53 @@ impl Instance {
         assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
         assert_eq!(taken.body["outcome"], "put", "{}", taken.body);
         taken.body["backup"]["name"].as_str().unwrap().to_string()
+    }
+
+    async fn fails_by_hand(&self) {
+        let failed = self.run(Operation::Take).await;
+        assert_eq!(failed.code(), "blob_store_unavailable", "{}", failed.body);
+    }
+
+    async fn health(&self) -> Value {
+        self.send(Method::GET, "/health", None).await.body
+    }
+
+    /// Everything health and attention say of a backup run that failed.
+    async fn failures_told(&self) -> Vec<String> {
+        let health = self.health().await;
+        let attention = self.send(Method::GET, "/attention", None).await.body;
+        let mut told = Vec::new();
+        if health["backups"]["failures"] != 0 || !health["backups"]["last_error"].is_null() {
+            told.push(health["backups"].to_string());
+        }
+        let failed = health["housekeeping"]["failed"].as_array().unwrap();
+        told.extend((failed.iter().filter(|job| job["name"] == "backup")).map(ToString::to_string));
+        let entries = attention["data"].as_array().unwrap();
+        told.extend(
+            entries
+                .iter()
+                .filter(|entry| {
+                    entry["reference"] == "run"
+                        || (entry["kind"] == "job" && entry["reference"] == "backup")
+                })
+                .map(ToString::to_string),
+        );
+        told
+    }
+
+    /// Ends once the scheduler has run the backup job for the first time.
+    async fn first_scheduled_backup(&self) {
+        housekeeping::start(&self.app);
+        until("the first scheduled backup", async || {
+            let jobs = self.send(Method::GET, "/housekeeping", None).await.body;
+            let jobs = jobs["data"].as_array().unwrap();
+            jobs.iter().any(|job| {
+                job["name"] == "backup"
+                    && job["last_outcome"] == "succeeded"
+                    && job["running_since"].is_null()
+            })
+        })
+        .await;
     }
 
     async fn settle(&self) {
@@ -218,6 +275,56 @@ fn backups_of(folder: &Path, instance: &str) -> usize {
     fs::read_dir(folder.join("backups").join(instance))
         .map(|entries| entries.count())
         .unwrap_or(0)
+}
+
+async fn until(what: &str, mut met: impl AsyncFnMut() -> bool) {
+    for _ in 0..500 {
+        if met().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("waited too long for {what}");
+}
+
+/// A destination and how to break it: a folder is moved away, an object store refuses backups.
+enum Place<'a> {
+    Folder(PathBuf),
+    Bucket(&'a FakeS3, &'static str),
+}
+
+impl Place<'_> {
+    fn settings(&self) -> Value {
+        match self {
+            Place::Folder(folder) => json!({ "backup_path": folder, "object_store_bucket": "" }),
+            Place::Bucket(s3, prefix) => {
+                let mut settings = bucket(s3, prefix);
+                settings["backup_path"] = "".into();
+                settings
+            }
+        }
+    }
+
+    fn break_it(&self) {
+        match self {
+            Place::Folder(folder) => fs::rename(folder, folder.with_extension("away")).unwrap(),
+            Place::Bucket(s3, prefix) => s3.refuse_writes(&format!("/{BUCKET}/{prefix}/backups/")),
+        }
+    }
+
+    fn mend(&self) {
+        match self {
+            Place::Folder(folder) => fs::rename(folder.with_extension("away"), folder).unwrap(),
+            Place::Bucket(s3, _) => s3.allow_writes(),
+        }
+    }
+
+    fn backups(&self, instance: &str) -> usize {
+        match self {
+            Place::Folder(folder) => backups_of(folder, instance),
+            Place::Bucket(s3, prefix) => backups_in(s3, prefix).len(),
+        }
+    }
 }
 
 async fn name_while_attaching(
@@ -694,6 +801,275 @@ async fn health_reports_a_named_store_not_in_use_as_unusable_and_never_as_anothe
     assert_eq!(backups["reason"], "destination_unusable", "{}", health.body);
     assert!(backups["store_error"].is_string(), "{}", health.body);
     assert_eq!(backups["destination"], "bucket", "{}", health.body);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_folder_just_named_is_not_said_to_have_the_fault_of_the_one_before_it() {
+    let instance = Instance::start_with("86400").await;
+    let parent = TempDir::new().unwrap();
+    let (gone, next) = (parent.path().join("gone"), folder_in(&parent, "next"));
+    instance.name(json!({ "backup_path": gone })).await;
+    instance.settle().await;
+    // The witness: while the settings name it, health says why it cannot be used.
+    let health = instance.send(Method::GET, "/health", None).await;
+    let error = &health.body["backups"]["store_error"];
+    assert!(error.as_str().unwrap().contains("gone"), "{}", health.body);
+    housekeeping::start(&instance.app);
+    let run = || housekeeping::run_now(&instance.app, &Caller::Server, "backup");
+    // The first pass of the scheduler enters the job, which nothing can run before.
+    let failed = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match run().await {
+                Ok(ended) => break ended,
+                Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        }
+    });
+    assert_eq!(failed.await.unwrap().outcome, "failed");
+
+    instance.app.faults.set("hold:stores-record", None).unwrap();
+    instance.name(json!({ "backup_path": next })).await;
+    instance.reached("hold:stores-record").await;
+    let health = instance.send(Method::GET, "/health", None).await;
+    let attention = instance.send(Method::GET, "/attention", None).await;
+    let backups = &health.body["backups"];
+    assert_eq!(backups["status"], "off", "{}", health.body);
+    assert_eq!(backups["reason"], "destination_opening", "{}", health.body);
+    for silent in ["store_error", "folder_access"] {
+        assert!(backups[silent].is_null(), "{silent}: {}", health.body);
+    }
+    let listed = attention.body["data"].as_array().unwrap();
+    assert!(
+        listed
+            .iter()
+            .all(|entry| entry["kind"] != "backup" && entry["reference"] != "backup"),
+        "{}",
+        attention.body
+    );
+
+    instance.app.faults.clear(Some("hold:stores-record"));
+    instance.settle().await;
+    until("a backup in the folder taken", async || {
+        backups_of(&next, &instance.app.instance_id) == 1
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_backup_by_hand_that_failed_in_the_store_before_is_not_told_and_one_runs_in_the_next() {
+    let s3 = FakeS3::start().await;
+    let parent = TempDir::new().unwrap();
+    let folder = |name| Place::Folder(folder_in(&parent, name));
+    for (before, next) in [
+        (folder("first"), folder("second")),
+        (folder("third"), Place::Bucket(&s3, "first")),
+        (Place::Bucket(&s3, "second"), folder("fourth")),
+    ] {
+        let instance = Instance::start_with("3600").await;
+        instance.name(before.settings()).await;
+        instance.settle().await;
+        instance.first_scheduled_backup().await;
+        before.break_it();
+        instance.fails_by_hand().await;
+        // The witness: it is told while its store is the one named.
+        assert!(!instance.failures_told().await.is_empty());
+
+        instance.app.faults.set("hold:backup:put", None).unwrap();
+        instance.name(next.settings()).await;
+        instance.settle().await;
+        // Held in the next store, so the run has ended nothing yet.
+        instance.reached("hold:backup:put").await;
+        assert_eq!(instance.failures_told().await, Vec::<String>::new());
+        instance.app.faults.clear(Some("hold:backup:put"));
+        until("a backup in the next store", async || {
+            next.backups(&instance.app.instance_id) == 1
+        })
+        .await;
+        assert_eq!(instance.failures_told().await, Vec::<String>::new());
+        before.mend();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_scheduled_backup_that_failed_in_the_store_before_is_not_told_while_one_runs_in_the_next()
+{
+    let parent = TempDir::new().unwrap();
+    let before = Place::Folder(folder_in(&parent, "before"));
+    let next = Place::Folder(folder_in(&parent, "next"));
+    let instance = Instance::start_with("3600").await;
+    instance.name(before.settings()).await;
+    instance.settle().await;
+    instance.app.faults.set("hold:backup:put", None).unwrap();
+    housekeeping::start(&instance.app);
+    instance.reached("hold:backup:put").await;
+    before.break_it();
+    instance.app.faults.clear(Some("hold:backup:put"));
+    until("the scheduled backup to fail", async || {
+        let failed = instance.health().await["housekeeping"]["failed"].to_string();
+        failed.contains("before")
+    })
+    .await;
+
+    instance.app.faults.set("hold:backup:put", None).unwrap();
+    instance.name(next.settings()).await;
+    instance.settle().await;
+    instance.reached("hold:backup:put").await;
+    assert_eq!(instance.failures_told().await, Vec::<String>::new());
+    instance.app.faults.clear(Some("hold:backup:put"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn with_scheduled_backups_off_the_next_store_is_told_as_one_with_no_backup_yet() {
+    let parent = TempDir::new().unwrap();
+    let before = Place::Folder(folder_in(&parent, "before"));
+    let next = Place::Folder(folder_in(&parent, "next"));
+    let instance = Instance::start_with("0").await;
+    housekeeping::start(&instance.app);
+    instance.name(before.settings()).await;
+    instance.settle().await;
+    before.break_it();
+    instance.fails_by_hand().await;
+    assert_eq!(instance.health().await["backups"]["status"], "failing");
+
+    // Back again to the store before, whose failure is not told anew.
+    for named in [&next, &before] {
+        if let Place::Folder(folder) = named
+            && !folder.exists()
+        {
+            named.mend();
+        }
+        instance.name(named.settings()).await;
+        instance.settle().await;
+        let health = instance.health().await;
+        assert_eq!(health["backups"]["status"], "off", "{health}");
+        assert_eq!(health["backups"]["reason"], "turned_off", "{health}");
+        assert!(health["backups"]["last_backup"].is_null(), "{health}");
+        assert_eq!(instance.failures_told().await, Vec::<String>::new());
+        assert_eq!(named.backups(&instance.app.instance_id), 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failure_stands_when_the_same_store_is_taken_again_until_a_backup_runs_there() {
+    for interval in ["0", "3600"] {
+        let parent = TempDir::new().unwrap();
+        let store = Place::Folder(folder_in(&parent, "store"));
+        let instance = Instance::start_with(interval).await;
+        instance.name(store.settings()).await;
+        instance.settle().await;
+        if interval == "3600" {
+            instance.first_scheduled_backup().await;
+        }
+        store.break_it();
+        instance.fails_by_hand().await;
+        let never = json!({ "backup_path": parent.path().join("never") });
+        instance.name(never).await;
+        instance.settle().await;
+        if interval == "3600" {
+            // The job's failure is of the folder never taken, not of the store.
+            let ran = housekeeping::run_now(&instance.app, &Caller::Server, "backup").await;
+            assert_eq!(ran.unwrap().outcome, "failed");
+        }
+        store.mend();
+        instance.app.faults.set("hold:backup:put", None).unwrap();
+        instance.name(store.settings()).await;
+        instance.settle().await;
+        assert_eq!(instance.failures_told().await.len(), 2, "{interval}");
+        if interval == "3600" {
+            instance.reached("hold:backup:put").await;
+        }
+        instance.app.faults.clear(Some("hold:backup:put"));
+        if interval == "0" {
+            instance.took().await;
+        }
+        until("the failure to clear", async || {
+            instance.failures_told().await.is_empty()
+        })
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_before_the_next_store_is_recorded_forgets_the_failure_and_backs_up_there() {
+    let parent = TempDir::new().unwrap();
+    let before = Place::Folder(folder_in(&parent, "before"));
+    let next = Place::Folder(folder_in(&parent, "next"));
+    let instance = Instance::start_with("3600").await;
+    instance.name(before.settings()).await;
+    instance.settle().await;
+    instance.took().await;
+    before.break_it();
+    instance.fails_by_hand().await;
+
+    let instance = instance.restarted("3600").await;
+    // The witness: a restart alone forgets nothing.
+    assert_eq!(instance.failures_told().await.len(), 1);
+    instance.app.faults.set("fail:stores-record", None).unwrap();
+    instance.name(next.settings()).await;
+    instance.failed_on("fail:stores-record").await;
+
+    let instance = instance.restarted("3600").await;
+    assert_eq!(instance.failures_told().await, Vec::<String>::new());
+    housekeeping::start(&instance.app);
+    until("a backup in the next store", async || {
+        next.backups(&instance.app.instance_id) == 1
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_backup_that_fails_in_the_store_before_once_the_next_is_taken_is_not_told_of_the_next() {
+    let parent = TempDir::new().unwrap();
+    let before = Place::Folder(folder_in(&parent, "before"));
+    let next = Place::Folder(folder_in(&parent, "next"));
+    let instance = Instance::start_with("3600").await;
+    instance.name(before.settings()).await;
+    instance.settle().await;
+    instance.first_scheduled_backup().await;
+
+    instance.app.faults.set("hold:backup:put", None).unwrap();
+    let taking = tokio::spawn({
+        let instance = instance.clone();
+        async move { instance.run(Operation::Take).await }
+    });
+    instance.reached("hold:backup:put").await;
+    instance.name(next.settings()).await;
+    instance.settle().await;
+    before.break_it();
+    instance.app.faults.clear(Some("hold:backup:put"));
+    let failed = taking.await.unwrap();
+    assert_eq!(failed.code(), "blob_store_unavailable", "{}", failed.body);
+    assert_eq!(instance.failures_told().await, Vec::<String>::new());
+    until("a backup in the next store", async || {
+        next.backups(&instance.app.instance_id) == 1
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_scheduled_backup_that_fails_before_the_next_store_is_in_use_runs_again_there() {
+    let parent = TempDir::new().unwrap();
+    let before = Place::Folder(folder_in(&parent, "before"));
+    let next = Place::Folder(folder_in(&parent, "next"));
+    let instance = Instance::start_with("3600").await;
+    instance.name(before.settings()).await;
+    instance.settle().await;
+    instance.app.faults.set("hold:backup:put", None).unwrap();
+    housekeeping::start(&instance.app);
+    instance.reached("hold:backup:put").await;
+    instance.app.faults.set("hold:stores-swap", None).unwrap();
+    instance.name(next.settings()).await;
+    instance.reached("hold:stores-swap").await;
+    before.break_it();
+    instance.app.faults.clear(Some("hold:backup:put"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(instance.failures_told().await, Vec::<String>::new());
+    instance.app.faults.clear(Some("hold:stores-swap"));
+    until("a backup in the next store", async || {
+        assert_eq!(instance.failures_told().await, Vec::<String>::new());
+        next.backups(&instance.app.instance_id) == 1
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

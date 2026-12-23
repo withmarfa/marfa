@@ -754,6 +754,7 @@ pub fn install(args: InstallArgs, out: &Printer) -> Result<(), CliError> {
     // The install succeeded, so the warning is no longer owed. A marker that
     // cannot be removed only repeats it.
     let _ = std::fs::remove_file(&marker);
+    super::lifecycle::tell_macos_access(&folder, out);
     Ok(())
 }
 

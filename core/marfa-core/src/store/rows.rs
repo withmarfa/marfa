@@ -9,7 +9,9 @@ use super::reads::edge_ends;
 use super::stamps::{beneath_row, drop_beneath, keep_beneath_item, settle_read_back};
 use super::verdicts::{Answered, payload_of, record_verdict};
 use crate::error::CoreError;
-use crate::model::{BlockedReason, ItemState, QueuedWrite, Subject, Verdict, WriteKind};
+use crate::model::{
+    BlockedReason, ItemState, QueuedWrite, Subject, Verdict, WriteKind, projected_edge_id,
+};
 use crate::wire::{WireEdge, WireItem};
 use marfa_rules::catalog::Indexing;
 use marfa_rules::number;
@@ -196,7 +198,7 @@ pub fn adopt_answered_id(conn: &Connection, local: &str, answered: &str) -> Resu
     }
     let before = attachments_before(conn, &[local, answered])?;
     crate::folder::state::adopt_record(conn, local, answered)?;
-    rename_shown_edges(conn, local, answered)?;
+    redraw_edges_of_creates(conn, local, answered)?;
     crate::folder::shown::adopt(conn, local, answered)?;
     conn.execute_cached(
         "DELETE FROM items_fts WHERE rowid IN (SELECT seq FROM items WHERE id = ?1)",
@@ -284,77 +286,64 @@ pub fn adopt_answered_id(conn: &Connection, local: &str, answered: &str) -> Resu
             )?;
         }
     }
-    let creates = read_writes(
-        conn,
-        "WHERE kind = ?1 AND sent = 0 AND (verdict IS NULL OR verdict IN ('blocked', 'dead', 'refused'))",
-        [WriteKind::CreateItem.as_str()],
-    )?;
-    for row in creates {
-        let mut body: Value = serde_json::from_str(&payload_of(conn, &row.id)?)?;
-        let mut moved = false;
-        if let Some(edges) = body.get_mut("edges").and_then(Value::as_object_mut) {
-            for target in edges.values_mut().filter_map(Value::as_array_mut).flatten() {
-                if target.as_str() == Some(local) {
-                    *target = Value::String(answered.to_string());
-                    moved = true;
-                }
-            }
-        }
-        if moved {
-            conn.execute_cached(
-                "UPDATE queue SET payload = ?2 WHERE id = ?1",
-                params![row.id, body.to_string()],
-            )?;
-        }
-    }
     attachments_changed(conn, &[local, answered], before)
 }
 
-fn rename_shown_edges(conn: &Connection, local: &str, answered: &str) -> Result<(), CoreError> {
-    let mut shown = conn.prepare(
-        "SELECT id, from_id, to_id, edge_type FROM edges
-          WHERE version = 0 AND (from_id = ?1 OR to_id = ?1)",
-    )?;
-    let ends: Vec<(String, String, String, String)> = shown
-        .query_map([local], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })?
-        .collect::<Result<_, _>>()?;
-    let moved = |end: &str| if end == local { answered } else { end }.to_string();
-    for (id, source, target, edge_type) in ends {
-        if id != crate::model::projected_edge_id(&source, &edge_type, &target) {
-            continue;
-        }
-        let Some(edge) = edge_ends(conn, &id)? else {
-            continue;
-        };
-        let mut wire = edge.as_wire();
-        wire.from_id = moved(&source);
-        wire.to_id = moved(&target);
-        wire.id = crate::model::projected_edge_id(&wire.from_id, &edge_type, &wire.to_id);
-        forget_edge(conn, &id)?;
-        upsert_edge(conn, &wire)?;
-        readdress_edge_writes(conn, &id, &wire.id, false)?;
-    }
-    let deletes = read_writes(
+/// Draws the edges other creates carry to `answered`, and gives each edge shown
+/// for a create the id its ends make now. The ends are read from the create: a
+/// waiting write can have moved the edge the copy shows, or removed it.
+fn redraw_edges_of_creates(
+    conn: &Connection,
+    local: &str,
+    answered: &str,
+) -> Result<(), CoreError> {
+    let creates = read_writes(
         conn,
-        "WHERE kind = ?1 AND sent = 0 AND (item_id = ?2 OR to_id = ?2)",
-        [WriteKind::DeleteEdge.as_str(), local],
+        "WHERE kind = ?1 AND (item_id = ?2 OR (sent = 0
+         AND (verdict IS NULL OR verdict IN ('blocked', 'dead', 'refused'))))",
+        [WriteKind::CreateItem.as_str(), local],
     )?;
-    for row in deletes {
-        let (Some(id), Some(source), Some(target), Some(edge_type)) = (
-            row.edge_id.as_deref(),
-            row.item_id.as_deref(),
-            row.to_id.as_deref(),
-            row.body.get("edge_type").and_then(Value::as_str),
-        ) else {
+    let adopted = |end: &str| if end == local { answered } else { end }.to_string();
+    for create in creates {
+        let Some(source) = create.item_id.as_deref() else {
             continue;
         };
-        if id != crate::model::projected_edge_id(source, edge_type, target) {
+        let mut body: Value = serde_json::from_str(&payload_of(conn, &create.id)?)?;
+        let Some(edges) = body.get_mut("edges").and_then(Value::as_object_mut) else {
             continue;
+        };
+        let mut redrawn = false;
+        for (edge_type, targets) in edges {
+            for end in targets.as_array_mut().into_iter().flatten() {
+                let Some(target) = end.as_str().map(str::to_string) else {
+                    continue;
+                };
+                if source != local && target != local {
+                    continue;
+                }
+                let shown = projected_edge_id(source, edge_type, &target);
+                let renamed = projected_edge_id(&adopted(source), edge_type, &adopted(&target));
+                if let Some(edge) = edge_ends(conn, &shown)? {
+                    let mut wire = edge.as_wire();
+                    wire.from_id = adopted(&wire.from_id);
+                    wire.to_id = adopted(&wire.to_id);
+                    wire.id = renamed.clone();
+                    forget_edge(conn, &shown)?;
+                    upsert_edge(conn, &wire)?;
+                }
+                readdress_edge_writes(conn, &shown, &renamed, false)?;
+                if target == local {
+                    *end = Value::String(answered.to_string());
+                    redrawn = true;
+                }
+            }
         }
-        let renamed = crate::model::projected_edge_id(&moved(source), edge_type, &moved(target));
-        readdress_edge_writes(conn, id, &renamed, false)?;
+        if redrawn {
+            conn.execute_cached(
+                "UPDATE queue SET payload = ?2 WHERE id = ?1",
+                params![create.id, body.to_string()],
+            )?;
+        }
     }
     Ok(())
 }

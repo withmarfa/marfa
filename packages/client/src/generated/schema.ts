@@ -4167,6 +4167,7 @@ export interface components {
          *         "copies_waiting": 0,
          *         "last_backup_files_waiting": 0,
          *         "store_error": null,
+         *         "folder_access": null,
          *         "damaged_parts": 0,
          *         "archived_files": 0,
          *         "archived_backups": []
@@ -4251,10 +4252,10 @@ export interface components {
                  */
                 status: "ok" | "incomplete" | "failing" | "off";
                 /**
-                 * @description Why backups are `off` or `failing`: `no_backup_destination` when no destination is set, `destination_unusable` when the one set can't be used, or `turned_off` when `backup_interval_seconds` is 0. `destination_unusable` wins if both apply.
+                 * @description Why backups are `off` or `failing`: `no_backup_destination` when none is set, `destination_opening` while Marfa opens a new one, `destination_unusable` when it can't be used, or `turned_off` when only a `backup_interval_seconds` of 0 stops them.
                  * @enum {string}
                  */
-                reason?: "no_backup_destination" | "turned_off" | "destination_unusable";
+                reason?: "no_backup_destination" | "turned_off" | "destination_opening" | "destination_unusable";
                 /**
                  * @description Where Marfa puts backups: `folder` for the backup folder `backup_path` names, `bucket` for the object store `object_store_bucket` names. Present only for a caller that holds `instance.read`, and only when the settings name one.
                  * @enum {string}
@@ -4296,6 +4297,11 @@ export interface components {
                 last_backup_files_waiting?: number | null;
                 /** @description Why the object store or backup folder isn't taking copies, or `null` while it does. It covers a backup folder whose disk isn't there and a destination that can't be used. Present only for a caller that holds `instance.read`. */
                 store_error?: string | null;
+                /**
+                 * @description Whether macOS keeps the backup folder from Marfa: `asking` when it may be asking, as the folder hasn't opened yet, `refused`, or `null`. `store_error` says what to do. Present only for a folder, to a caller that holds `instance.read`.
+                 * @enum {string|null}
+                 */
+                folder_access?: "asking" | "refused" | null;
                 /**
                  * @description How many parts a check found altered or, in a backup folder, unreadable, and not since stored again or found whole, or `null` when unknown. Present only for a caller that holds `instance.read`, and only when a destination is set.
                  * @example 0
@@ -6658,7 +6664,7 @@ export interface components {
              * @example 2026-10-05T14:12:08.000Z
              */
             last_finished_at: string | null;
-            /** @description How the last run ended, or `null` if none has finished. */
+            /** @description How the last run ended, or `null` if none has finished. For `backup`, a failure is also `null` once the server takes another backup folder or object store. */
             last_outcome: components["schemas"]["HousekeepingOutcome"] | null;
             /** @description The error the last run hit, or `null` if it had none. */
             last_error: string | null;

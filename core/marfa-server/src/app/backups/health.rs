@@ -2,13 +2,14 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use marfa_rules::folder_access::Access;
 use serde_json::Value;
 
 use super::destination::{Destination, claim_waits, folder_not_there};
 use super::records::{archived_backups, files_waiting, state};
 use super::{REPLICATION, stock};
 use crate::app::App;
-use crate::app::blobs::folder::Folder;
+use crate::app::blobs::folder::{self as backup_folder, Folder};
 use crate::app::blobs::upkeep::said_by_address;
 use crate::app::blobs::{self, Wanted};
 use crate::app::faults::HOLD_DISK_PROBE;
@@ -21,6 +22,7 @@ enum Look {
     Gone,
     Held(String),
     Waits(String),
+    Refused(String),
 }
 
 /// What a look at the folder finds. A refusal that is `ResourceBusy` is another server's lock,
@@ -50,8 +52,27 @@ pub enum StoreFault {
     FolderHeld,
     FolderWaits,
     FolderSilent,
+    FolderAsking,
+    FolderRefused,
     Refused,
     Unusable,
+}
+
+impl StoreFault {
+    fn of(access: Access) -> StoreFault {
+        match access {
+            Access::Asking => StoreFault::FolderAsking,
+            Access::Refused => StoreFault::FolderRefused,
+        }
+    }
+
+    fn folder_access(self) -> Option<&'static str> {
+        match self {
+            StoreFault::FolderAsking => Some("asking"),
+            StoreFault::FolderRefused => Some("refused"),
+            _ => None,
+        }
+    }
 }
 
 pub struct BackupHealth {
@@ -81,6 +102,7 @@ fn store_trouble(
             }
             Some(Some(Look::Held(error))) => return Some((StoreFault::FolderHeld, error)),
             Some(Some(Look::Waits(error))) => return Some((StoreFault::FolderWaits, error)),
+            Some(Some(Look::Refused(error))) => return Some((StoreFault::FolderRefused, error)),
             Some(None) => {
                 let error = format!(
                     "The backup folder {} did not answer in time.",
@@ -96,6 +118,17 @@ fn store_trouble(
 
 impl App {
     async fn folder_there(&self, folder: &Arc<Folder>) -> Option<Look> {
+        let root = folder.root().to_path_buf();
+        let answered = self.folder_looked_at(folder).await;
+        if matches!(answered, None | Some(Look::Gone))
+            && let Some(refused) = backup_folder::refused(&root).await
+        {
+            return Some(Look::Refused(refused.message));
+        }
+        answered
+    }
+
+    async fn folder_looked_at(&self, folder: &Arc<Folder>) -> Option<Look> {
         let looking = self.backups.looking.clone();
         if looking.swap(true, Ordering::AcqRel) {
             return None;
@@ -116,7 +149,6 @@ impl App {
 
     pub async fn backup_health(&self) -> BackupHealth {
         let mut health = serde_json::Map::new();
-        // While a follow is still running, the store in use is reported until it ends.
         let named = self.named_destination().ok();
         let kind = named.as_ref().and_then(Wanted::destination_kind);
         let named_destination = kind.is_some();
@@ -127,9 +159,10 @@ impl App {
             .as_ref()
             .map(|wanted| match self.blobs.stores_in_use(wanted) {
                 Ok(attached) => Ok(attached),
-                Err(unsettled) if !self.blobs.settled() => Err(unsettled.message),
-                Err(_) => Ok(self.blobs.attachment()),
+                Err(_) if self.blobs.settled() => Err(None),
+                Err(unsettled) => Err(Some(unsettled.message.to_string())),
             });
+        let opening = matches!(attachment, Some(Err(None)));
         let destination = match &attachment {
             Some(Ok(attached)) => Destination::of(attached),
             _ => None,
@@ -202,14 +235,16 @@ impl App {
             store_trouble(destination, looked, refused)
         });
         let unusable = match (&destination, &attachment) {
-            (None, Some(Ok(attached))) => attached.trouble().map(str::to_string),
-            (None, Some(Err(unsettled))) => Some(unsettled.to_string()),
+            (None, Some(Ok(attached))) => attached.trouble().map(|(access, trouble)| {
+                (access.map_or(StoreFault::Unusable, StoreFault::of), trouble)
+            }),
+            (None, Some(Err(Some(unsettled)))) => Some((StoreFault::Unusable, unsettled.clone())),
             _ => None,
         };
         let refused = refusal.is_some();
         let trouble = refusal
-            .or(unusable)
             .map(|error| (StoreFault::Unusable, error))
+            .or(unusable)
             .or(trouble);
         let fault = trouble.as_ref().map(|(fault, _)| *fault);
         let store_error = trouble.map(|(_, error)| error);
@@ -233,7 +268,12 @@ impl App {
                 "failing"
             }
             (None, ..) => {
-                health.insert("reason".into(), "no_backup_destination".into());
+                let reason = if opening {
+                    "destination_opening"
+                } else {
+                    "no_backup_destination"
+                };
+                health.insert("reason".into(), reason.into());
                 "off"
             }
             (Some(_), _, _, Some(_)) => "failing",
@@ -244,6 +284,10 @@ impl App {
             (Some(_), false, false, None) => "ok",
         };
         health.insert("status".into(), status.into());
+        if kind == Some("folder") {
+            let access = fault.and_then(StoreFault::folder_access);
+            health.insert("folder_access".into(), access.into());
+        }
         if let Some(state) = state {
             health.insert("last_backup".into(), state.last_backup.into());
             health.insert("last_backup_at".into(), state.last_backup_at.into());
@@ -276,7 +320,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::app::blobs::folder as backup_folder;
     use crate::app::blobs::upkeep::object_store_said;
 
     #[test]

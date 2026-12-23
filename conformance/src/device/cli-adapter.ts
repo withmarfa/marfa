@@ -1330,6 +1330,12 @@ export interface StatusReport {
   unwatched: number;
   fingerprints_withheld: boolean;
   watch_stopped?: string | null;
+  watch_access?: {
+    dir: string;
+    reason: string;
+    title: string;
+    description: string;
+  } | null;
   first_sync?: {
     plan: { write: number; send: number; beside: number; left: number } | null;
   };

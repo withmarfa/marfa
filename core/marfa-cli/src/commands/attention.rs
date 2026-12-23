@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 use crate::error::CliError;
+use crate::macos_access::{self, Kept};
 use crate::output::{Printer, printable};
 use crate::remote::Remote;
 use crate::remote::request::Request;
@@ -10,8 +11,13 @@ pub fn request() -> Request {
 }
 
 pub fn run(remote: &Remote, out: &Printer) -> Result<(), CliError> {
-    let answer = remote.json(&request())?;
-    out.report(&answer, describe)
+    let mut answer = remote.json(&request())?;
+    let here = macos_access::kept_from_the_watch();
+    let text = describe_all(&answer, &here);
+    if let Some(answer) = answer.as_object_mut() {
+        answer.insert("this_machine".into(), serde_json::to_value(&here)?);
+    }
+    out.report(&answer, |_| text)
 }
 
 fn text<'a>(concern: &'a Value, field: &str) -> &'a str {
@@ -19,6 +25,29 @@ fn text<'a>(concern: &'a Value, field: &str) -> &'a str {
         .get(field)
         .and_then(Value::as_str)
         .unwrap_or_default()
+}
+
+fn describe_all(answer: &Value, here: &[Kept]) -> String {
+    if here.is_empty() {
+        return describe(answer);
+    }
+    let asked = match answer["data"].as_array() {
+        Some(data) if !data.is_empty() => describe(answer),
+        _ => "nothing on the server needs attention".to_string(),
+    };
+    let here = here
+        .iter()
+        .map(|kept| {
+            format!(
+                "folder  {}\n  {}\n  {}",
+                kept.title,
+                printable(&kept.description),
+                printable(&kept.dir)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    format!("{asked}\n\non this machine, from its folder watch:\n\n{here}")
 }
 
 fn describe(answer: &Value) -> String {
@@ -62,6 +91,24 @@ mod tests {
             describe(&answer),
             "key  Backup expires soon\n  It expires soon.\n  k1\n\n\
              job  audit-cleanup failed\n  The last run failed.\n  audit-cleanup"
+        );
+    }
+
+    #[test]
+    fn a_folder_macos_keeps_from_this_machines_watch_stands_apart_from_the_servers_answer() {
+        let kept = Kept {
+            dir: "/Volumes/Disk/Notes".into(),
+            reason: "macos_refused".into(),
+            title: "macOS does not let Marfa use a folder",
+            description: "Turn it on.".into(),
+        };
+        let nothing = json!({ "data": [] });
+        assert_eq!(describe_all(&nothing, &[]), "nothing needs attention");
+        assert_eq!(
+            describe_all(&nothing, std::slice::from_ref(&kept)),
+            "nothing on the server needs attention\n\n\
+             on this machine, from its folder watch:\n\n\
+             folder  macOS does not let Marfa use a folder\n  Turn it on.\n  /Volumes/Disk/Notes"
         );
     }
 

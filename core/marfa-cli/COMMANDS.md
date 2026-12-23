@@ -2963,7 +2963,7 @@ marfa config update [OPTIONS]
 
 ### marfa config set
 
-Change one setting by name. The value is sent as the setting's own kind: a number, `true` or `false`, a comma-separated list or text. A secret setting never takes its value as an argument: it is read from standard input, or asked for with no echo at a terminal. Needs `config.manage`.
+Change one setting by name. The value is sent as the setting's own kind: a number, `true` or `false`, a comma-separated list or text. A secret setting never takes its value as an argument: it is read from standard input, or asked for with no echo at a terminal. After `backup_path`, it says whether macOS refuses the server the folder or may be asking about it, and at a terminal it waits up to two minutes for the folder to open. Needs `config.manage`.
 
 ```text
 marfa config set [OPTIONS] <NAME> [VALUE]
@@ -3408,7 +3408,7 @@ marfa events [OPTIONS]
 
 ## attention
 
-What needs the owner's attention: a degraded component, a failed job, a connector or folder with a problem, a key about to expire, and any check that could not answer. Requires `instance.read`.
+What needs the owner's attention: a degraded component, a failed job, a connector or folder with a problem, a key about to expire, and any check that could not answer. It also names this machine's folders that macOS refuses the folder watch or may be asking about, which the server does not know, under `this_machine` in the JSON. Requires `instance.read`.
 
 ### marfa attention
 
@@ -5753,6 +5753,8 @@ The watch writes to its log, `folder-watch.log` beside the folder registry. An e
 The watch reports as a command run from this shell does: the telemetry settings set here (`OTEL_SDK_DISABLED` and the `OTEL_*` settings that `marfa` reads) are written to `folder-watch.env` beside the folder registry, a file only you can read, and the agent names that file and holds none of them. Run again, it makes the file match the settings set then, and removes it where none is. It says which settings it carried, by name.
 
 With `--key-file` the agent runs the watch with that file in place of the keychain, for a machine where nobody signs in to unlock it. The agent holds the file's path and never what is in it.
+
+When macOS may be asking about the watch's access to a folder, or refuses it, the command says so and how to allow it. At a terminal it waits up to two minutes for the folder to open, and Control-C ends the wait.
 
 ```text
 marfa folders autostart on [OPTIONS]

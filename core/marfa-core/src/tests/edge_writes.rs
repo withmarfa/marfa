@@ -539,6 +539,61 @@ fn an_edge_move_waits_on_its_new_end_and_follows_that_create_to_its_answered_id(
     );
 }
 
+/// The writes that wait on an edge shown for a create, whichever of its ends
+/// lands on another row, and wherever a move ahead of them left it.
+#[test]
+fn a_write_to_an_edge_a_create_carries_follows_both_ends_to_their_answered_ids() {
+    let core = movable_link();
+    let note = |title: &str, edges: &[(&str, &str)]| {
+        core.create_item(&Draft {
+            r#type: "core.note".into(),
+            properties: serde_json::json!({ "title": title })
+                .as_object()
+                .unwrap()
+                .clone(),
+            edges: edges
+                .iter()
+                .map(|(edge_type, to)| (edge_type.to_string(), vec![to.to_string()]))
+                .collect(),
+            ..Default::default()
+        })
+        .unwrap()
+        .item_id
+        .unwrap()
+    };
+    let end = note("end", &[]);
+    let other = note("other", &[]);
+    let from = note("from", &[("supersedes", &end)]);
+    let shown = core.edges_from(&from).unwrap()[0].id.clone();
+    let moved = core
+        .update_edge(
+            &shown,
+            &EdgeEdit {
+                base_version: Some(0),
+                ..moving(Some(&other), None)
+            },
+        )
+        .unwrap()
+        .unwrap();
+    let removed = core.delete_edge(&shown).unwrap();
+
+    let conn = core.conn().unwrap();
+    for (local, answered) in [
+        (&end, "answered-end"),
+        (&from, "answered-from"),
+        (&other, "answered-other"),
+    ] {
+        store::adopt_answered_id(&conn, local, answered).unwrap();
+    }
+    let id = model::projected_edge_id("answered-from", "supersedes", "answered-end");
+    for write in [&moved, &removed] {
+        let row = store::queued_write(&conn, &write.id).unwrap().unwrap();
+        assert_eq!(row.edge_id.as_deref(), Some(id.as_str()), "{}", row.kind);
+    }
+    let row = store::queued_write(&conn, &moved.id).unwrap().unwrap();
+    assert_eq!(row.body["from_id"], "answered-other");
+}
+
 #[test]
 fn an_edge_move_onto_a_create_that_lands_on_a_held_row_goes_to_that_row() {
     let core = movable_link();

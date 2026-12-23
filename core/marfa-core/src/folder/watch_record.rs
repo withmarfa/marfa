@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use marfa_rules::folder_access::Program;
 use serde::{Deserialize, Serialize};
 
 use super::Folder;
@@ -53,6 +54,9 @@ struct Process {
     /// The version of the build running the watch; `None` in an entry written before the field.
     #[serde(default)]
     build_version: Option<String>,
+    /// Whether macOS lists this process as `marfa`, and not as the app that started it.
+    #[serde(default)]
+    macos_lists_marfa: bool,
     started_at: String,
     heartbeat_at: String,
     heartbeat_interval_seconds: u64,
@@ -341,7 +345,7 @@ impl WatchRecord {
         })
     }
 
-    /// Keeps the record of one folder's watch, as `folders watch DIR` does: a folder let go to a command is recorded as not watched with the reason `handed_over`, one whose directory went away with `missing`, one whose server now answers as another instance with `instance_changed`, and one whose server was rolled back with `server_restored`.
+    /// Keeps the record of one folder's watch, as `folders watch DIR` does: a folder let go to a command is recorded as not watched with the reason `handed_over`, one whose directory went away with `missing`, or with [`super::MACOS_REFUSED`] where macOS refuses it, one whose server now answers as another instance with `instance_changed`, and one whose server was rolled back with `server_restored`.
     pub fn watch_folder<E>(
         &self,
         folder: &Folder,
@@ -360,7 +364,13 @@ impl WatchRecord {
         });
         match &watched {
             Ok(WatchEnd::HandedOver) => self.unwatched(dir, Some(super::HANDED_OVER)),
-            Ok(WatchEnd::Gone) => self.unwatched(dir, Some(super::MISSING)),
+            Ok(WatchEnd::Gone) => {
+                let withheld = super::access::unwatched(dir);
+                let reason = withheld
+                    .as_ref()
+                    .map_or(super::MISSING, |found| &found.code);
+                self.unwatched(dir, Some(reason));
+            }
             Err(WatchError::AddAgain { why, .. }) => self.unwatched(dir, Some(why.code())),
             _ => {}
         }
@@ -507,6 +517,7 @@ impl WatchRecord {
         Process {
             pid: self.pid,
             build_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            macos_lists_marfa: Program::running() == Program::Marfa,
             started_at: self.started_at.clone(),
             heartbeat_at: String::new(),
             heartbeat_interval_seconds: self.heartbeat.as_secs().max(1),
@@ -945,6 +956,7 @@ mod tests {
                 Process {
                     pid: 30,
                     build_version: None,
+                    macos_lists_marfa: false,
                     started_at: "2020-01-01T00:00:00.000Z".into(),
                     heartbeat_at: "2020-01-01T00:00:00.000Z".into(),
                     heartbeat_interval_seconds: 5,
@@ -955,6 +967,7 @@ mod tests {
                 Process {
                     pid: 31,
                     build_version: None,
+                    macos_lists_marfa: false,
                     started_at: store::now_iso(),
                     heartbeat_at: store::now_iso(),
                     heartbeat_interval_seconds: 5,
@@ -965,6 +978,7 @@ mod tests {
                 Process {
                     pid: 32,
                     build_version: None,
+                    macos_lists_marfa: false,
                     started_at: store::now_iso(),
                     heartbeat_at: "2999-01-01T00:00:00.000Z".into(),
                     heartbeat_interval_seconds: 5,
@@ -975,6 +989,7 @@ mod tests {
                 Process {
                     pid: 11,
                     build_version: None,
+                    macos_lists_marfa: false,
                     started_at: "2020-01-01T00:00:00.000Z".into(),
                     heartbeat_at: store::now_iso(),
                     heartbeat_interval_seconds: 5,

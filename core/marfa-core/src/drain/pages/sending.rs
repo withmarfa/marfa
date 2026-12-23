@@ -23,11 +23,13 @@ use crate::error::CoreError;
 use crate::http::Answer;
 use crate::http::INSTANCE_CHANGED;
 use crate::model::QueuedWrite;
+use crate::model::Refusal;
 use crate::model::Verdict;
 use crate::store;
 use crate::telemetry;
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::collections::HashSet;
 
 #[derive(Deserialize)]
 struct PageAnswer {
@@ -42,16 +44,24 @@ struct PageResult {
     id: Option<String>,
 }
 
-/// Sends one page and settles what it created. `false` where the server
-/// answered the page with no answer for its entries that is about them, so
-/// the rest of the pass goes on the walk, or refused its credential and
-/// parked the queue.
+pub(super) enum Sent {
+    /// Answered entry by entry, with what it created settled.
+    Taken,
+    /// Refused whole with nothing written, and each of its writes unsent
+    /// again. `named` holds the writes of the entries the refusal names.
+    Refused { named: HashSet<String> },
+    /// The server cannot take writes, refused the credential, or gave no
+    /// answer for the entries, so what is left goes on the walk.
+    Ended,
+}
+
+/// Sends one page and settles what it created.
 pub(super) fn send_page(
     pass: &mut Pass<'_>,
     standing: &mut Standing<'_, '_>,
     lane: Lane,
     page: &[&Candidate<'_>],
-) -> Result<bool> {
+) -> Result<Sent> {
     // Checked and marked sent in one transaction: a write changed since the
     // pass read the queue is left to the walk, which reads it again.
     let (core, http, generation, stop) = (pass.core, pass.http, pass.generation, pass.stop);
@@ -102,7 +112,7 @@ pub(super) fn send_page(
     };
     let carrying = || tagged.values().flatten();
     if sent.is_empty() {
-        return Ok(true);
+        return Ok(Sent::Taken);
     }
     let body = serde_json::json!({
         lane.entries(): payloads,
@@ -183,19 +193,26 @@ pub(super) fn send_page(
             pass.report.unavailable =
                 unavailable(&answer).or_else(|| answer.as_ref().err().map(CoreError::to_string));
             pass.report.limited = limited_by_server(&answer);
-            return Ok(true);
+            return Ok(Sent::Ended);
         }
         // A write sent on its own door would meet the same refusal, under a
         // key that then keeps it out of every later page.
         Classified::BlockQueue(_) => {
             let refusal = answer.as_ref().ok().map(crate::http::Answer::server_answer);
             park_for_credential(core, pass.report, refusal)?;
-            return Ok(false);
+            return Ok(Sent::Ended);
         }
-        _ => return Ok(false),
+        _ => {
+            return Ok(match answer {
+                Ok(answer) if refused_whole(&answer) => Sent::Refused {
+                    named: named(lane, &sent, &answer),
+                },
+                _ => Sent::Ended,
+            });
+        }
     }
     let Some(created) = created(lane, &sent, answer.as_ref().ok()) else {
-        return Ok(false);
+        return Ok(Sent::Ended);
     };
     // A stop ends the drain after the creates it left owed have their tags
     // settled, so the next drain sends neither on its own door.
@@ -211,7 +228,11 @@ pub(super) fn send_page(
         }
     }
     settled?;
-    Ok(true)
+    Ok(if pass.report.unavailable.is_some() {
+        Sent::Ended
+    } else {
+        Sent::Taken
+    })
 }
 
 /// The tag writes of a create as they stand now, up to the first that has
@@ -295,18 +316,38 @@ fn settle_carried(
 }
 
 /// Whether the server wrote nothing of the page, so its writes go out again
-/// as a first attempt: it limited the request, or refused its credential
-/// (`items/write-race-key-revoked`) and the device kept that refusal or
-/// could not renew the credential, a sign-out included.
+/// as a first attempt: it limited the request, refused the page whole, or
+/// refused its credential (`items/write-race-key-revoked`) and the device
+/// kept that refusal or could not renew the credential, a sign-out included.
 fn not_taken(answer: &std::result::Result<Answer, CoreError>) -> bool {
     rate_limited(answer)
         || match answer {
-            Ok(answer) => answer.status == 401,
+            Ok(answer) => answer.status == 401 || refused_whole(answer),
             Err(error) => matches!(
                 error,
                 CoreError::RenewalFailed(_) | CoreError::SignedOut { .. }
             ),
         }
+}
+
+/// Any other refusal, or one naming no contract, does not prove that the
+/// server wrote nothing of the page.
+fn refused_whole(answer: &Answer) -> bool {
+    answer.contract_named && matches!(answer.status, 400 | 413)
+}
+
+/// The writes whose entries the refusal of a page names, by a pointer such as `/items/1/tags/0`.
+fn named(lane: Lane, sent: &[QueuedWrite], answer: &Answer) -> HashSet<String> {
+    Refusal::read(&answer.code, Some(&answer.body))
+        .fields
+        .iter()
+        .filter_map(|refused| {
+            let mut pointer = refused.field.split('/').skip(1);
+            let lists = pointer.next()? == lane.entries();
+            let at: usize = pointer.next()?.parse().ok()?;
+            sent.get(at).filter(|_| lists).map(|row| row.id.clone())
+        })
+        .collect()
 }
 
 /// The writes the page created under the ids they minted, each with the

@@ -34,7 +34,7 @@ When the process that queued a write ends before the write is answered, a device
 
 When a drain sends more than one queued write, a device MUST send them in the order they were queued.
 
-**Reason:** a write held for a write ahead of it is not sent in that drain, so a later write that waits on nothing goes before it. Creates sent in a page are the other exception: a page goes before the writes it does not carry, so a write queued ahead of a create that a page takes is sent after it (`queue-and-verdicts/create-pages`). The create of an edge held for the answers of its ends goes in a page in the same drain, after them: so after a write queued behind it that neither names it, follows it nor waits on it, nor names either end, nor deletes or trashes any item, and ahead of any write that does (`queue-and-verdicts/page-waits-for-its-ends`).
+**Reason:** a write held for a write ahead of it is not sent in that drain, so a later write that waits on nothing goes before it. Creates sent in a page are the other exception: a page goes before the writes it does not carry, so a write queued ahead of a create that a page takes is sent after it (`queue-and-verdicts/create-pages`). The create of an edge held for the answers of its ends goes in a page in the same drain, after them: so after a write queued behind it that neither names it, follows it nor waits on it, nor names either end, nor deletes or trashes any item, nor makes an item under a source key with edges of its type, and ahead of any write that does (`queue-and-verdicts/page-waits-for-its-ends`). So does the create of an item held for its upload, ahead of any write that waits on it (`queue-and-verdicts/page-waits-for-its-uploads`).
 
 **Tests:** `device/queue.test.ts › sends queued writes in the order they were queued`, `› drains in order on reconnect`.
 
@@ -266,17 +266,49 @@ A first sync of a folder, or an import, queues thousands of creates. Sent one at
 
 When a drain finds 50 or more item creates, or 50 or more edge creates, each never sent, ready to send, held behind no earlier write to the same item or edge, with no environmental failure since it was queued or last answered, with a body that names the id it was queued with and holds only keys a page entry takes, and no larger than the lower of 1048576 bytes and the server's limit, a device MUST send them through `POST /items/bulk` or `POST /edges/bulk` with `mode: "create_only"`, `atomic: false` and `enable_fanout: true`, each entry naming the id it was queued with.
 
-**Reason:** a page entry naming an id the server holds is skipped rather than written again (`items/bulk-create-only-id`, `edges/bulk-repeat-id`), as a single create naming it is answered as a repeat (`items/create-repeat`, `edges/id-repeat`), so a page needs no idempotency key; `enable_fanout` gives each entry the effects a single create has (`items/single-write-fanout`). Fewer than 50 go on their own doors, where a page saves too little to be worth its own path. Every other create goes on its own door too: one sent before is answered only under its key (`queue-and-verdicts/page-never-sent`); one waiting on an answer, or held behind a write to the same item, cannot go yet (an edge waiting only on answers this drain has yet to make goes in a page after them: `queue-and-verdicts/page-waits-for-its-ends`); one that met an environmental failure goes where its own door's retry says; a page settles an entry only by the id it names, and its entry takes fewer keys than a single create; and a page has a cap of its own, 16 MiB by default (`items/bulk-body-cap`), so a create the server would refuse on its own door `413 request_too_large` must meet that answer there and not succeed in a page. A page does not wait for the writes ahead of its creates: a create's id is new, an edge to an item in the bin is refused when it is queued (`queue-and-verdicts/edge-end-in-bin-refused`), a create waiting on a write is held for it, and an entry the server refuses only because a write ahead of it is not yet sent, such as a delete that would clear a duplicate edge or a restore of its end, goes on its own door after that write in the same drain (`queue-and-verdicts/page-entry-alone`). A device holds every create in a page to 1048576 bytes, the default, and to the limit the root names where that is lower (`queue-and-verdicts/request-over-limit-page`).
+**Reason:** a page entry naming an id the server holds is skipped rather than written again (`items/bulk-create-only-id`, `edges/bulk-repeat-id`), as a single create naming it is answered as a repeat (`items/create-repeat`, `edges/id-repeat`), so a page needs no idempotency key; `enable_fanout` gives each entry the effects a single create has (`items/single-write-fanout`). Fewer than 50 go on their own doors, where a page saves too little to be worth its own path. Every other create goes on its own door too: one sent before is answered only under its key (`queue-and-verdicts/page-never-sent`); one waiting on an answer, or held behind a write to the same item, cannot go yet (an item waiting only on its uploads, or an edge waiting only on answers this drain has yet to make, goes in a page after them: `queue-and-verdicts/page-waits-for-its-uploads`, `queue-and-verdicts/page-waits-for-its-ends`); one that met an environmental failure goes where its own door's retry says; a page settles an entry only by the id it names, and its entry takes fewer keys than a single create; and a page has a cap of its own, 16 MiB by default (`items/bulk-body-cap`), so a create the server would refuse on its own door `413 request_too_large` must meet that answer there and not succeed in a page. A page does not wait for the writes ahead of its creates: a create's id is new, an edge to an item in the bin is refused when it is queued (`queue-and-verdicts/edge-end-in-bin-refused`), a create waiting on a write is held for it, and an entry the server refuses only because a write ahead of it is not yet sent, such as a delete that would clear a duplicate edge or a restore of its end, goes on its own door after that write in the same drain (`queue-and-verdicts/page-entry-alone`). A device holds every create in a page to 1048576 bytes, the default, and to the limit the root names where that is lower (`queue-and-verdicts/request-over-limit-page`).
 
 **Tests:** `device/pages.test.ts › sends the creates that wait in pages, edges after both their ends, and reads them back a hundred at a time`, `› sends fewer than fifty creates of a kind on their own doors`, `› sends creates in a page past a write queued before them that is not a create`, `› sends the delete of an edge removed before the drain after the page that creates it, and pages the rest`, `› pages no edge whose end the page it went in did not create`, `› sends its files and their placements in pages, in one push`, `› sends a file larger than a single request may carry on its own door, and the rest in pages`, `cli/first-sync-pages.test.ts › pushes a first sync of hundreds of tagged files in one push, within the request limit`.
 
 ### `queue-and-verdicts/page-waits-for-its-ends`
 
-When a drain finds 50 or more edge creates that would go in a page but for waiting on writes the drain has not answered yet, or that are ready and not yet sent, and that have no write queued after them that names them, follows them, waits on them, names either of their ends, or deletes or trashes any item, a device MUST send them through `POST /edges/bulk` in the same drain, after the writes they wait for are answered.
+When a drain with no move of an edge's from item and no change of an item's type to send finds 50 or more edge creates that would go in a page but for waiting on writes the drain has not answered yet, or that are ready and not yet sent, and that have no write queued after them that names them, follows them, waits on them, names either of their ends, deletes or trashes any item, or makes an item under a source key with edges of their type, a device MUST send them through `POST /edges/bulk` in the same drain, after the writes they wait for are answered.
 
-**Reason:** an edge from or to an item whose create goes on its own door, such as a note created in a state a page entry cannot carry, waits for that create. Left to its own door, each such edge is a write and a read back against the server's request limit, so a first sync of linked notes would send every link alone. An edge with a write behind it that names it or an end, such as an edit of the edge or the delete of an end, goes in queue order, so that write never reaches the server first: the server refuses an edge to an end already deleted (`edges/create-end-in-bin`). So does an edge with a delete, or a move into the bin, of any item behind it, even one that names neither end: that write takes into the bin every item a cascading edge reaches from the item, at every depth (`items/trash-cascade`), which may be an end. The create of another edge between other ends names neither, so the links of one note page together. Where fewer than 50 would go in a page after the answers, a page saves too little, and each goes in queue order on its own door (`queue-and-verdicts/queue-sends-in-order`).
+**Reason:** an edge from or to an item whose create goes on its own door, such as a note created in a state a page entry cannot carry, waits for that create. Left to its own door, each such edge is a write and a read back against the server's request limit, so a first sync of linked notes would send every link alone. An edge with a write behind it that names it or an end, such as an edit of the edge or the delete of an end, goes in queue order, so that write never reaches the server first: the server refuses an edge to an end already deleted (`edges/create-end-in-bin`). So does an edge with a delete, or a move into the bin, of any item behind it, even one that names neither end: that write takes into the bin every item a cascading edge reaches from the item, at every depth (`items/trash-cascade`), which may be an end. So does an edge with the create of an item under a source key behind it that names edges of its type: that create can land on the row the edge is from, whose edges of those types it replaces. The create of another edge between other ends names neither, so the links of one note page together. Where fewer than 50 would go in a page after the answers, a page saves too little, and each goes in queue order on its own door (`queue-and-verdicts/queue-sends-in-order`). A move of an edge's from item or a change of a type leaves the copy expired at the end of its drain (`queue-and-verdicts/edge-from-move-one-expiry`), and creates held back past one would wait for the next drain, so a drain with one to send holds none back.
 
-**Tests:** `device/pages.test.ts › sends the edges of creates it sent on their own doors in pages, once those creates are answered, in the same drain`, `› sends an edge with an edit queued behind it on its own door, ahead of the edit, and pages the rest`, `› sends the delete of an end queued after its links after those links, and creates every link`, `› sends the delete of an item no link names after every link, as the delete takes an end into the bin with it`, `› sends the edges of a deferred page whose answer was lost again one at a time, under each write's key, and writes none twice`.
+**Tests:** `device/pages.test.ts › sends the edges of creates it sent on their own doors in pages, once those creates are answered, in the same drain`, `› sends an edge with an edit queued behind it on its own door, ahead of the edit, and pages the rest`, `› sends the delete of an end queued after its links after those links, and creates every link`, `› sends the delete of an item no link names after every link, as the delete takes an end into the bin with it`, `› sends the edges of a deferred page whose answer was lost again one at a time, under each write's key, and writes none twice`, `device/pages-live.test.ts › lands an item made with links to a file waiting on its upload and to an older note, and each kind of write queued behind it`.
+
+### `queue-and-verdicts/page-waits-for-its-uploads`
+
+When a drain with no move of an edge's from item and no change of an item's type to send finds 50 or more item creates that would go in a page but for waiting on uploads the drain has not answered yet, that no write queued after them names without waiting on them, and that nothing waits on, directly or through another write, but added tags and creates of edges that `queue-and-verdicts/page-waits-for-its-ends` does not keep in queue order, a device MUST send them through `POST /items/bulk` in the same drain, after the uploads they wait for are answered.
+
+**Reason:** the bytes of each file go in a request of their own, so a create sent as soon as its upload is answered would go alone, and its read back too: three requests against the server's request limit for each attachment of a first sync, where the upload is the only one that needs to be. A first sync queues tags and edges behind its files, and those wait for the create wherever it goes. Any other write held back with a create could reach the server after one queued behind it that needs it done first, as an item made with an edge to a file and to a note would go after the delete of the note, and be refused. So a create that such a write waits on goes in queue order, whatever is queued behind that write (`queue-and-verdicts/queue-sends-in-order`).
+
+**Tests:** `device/pages.test.ts › sends the creates of files in a page after their uploads, with their tags and edges, in the same drain`, `› sends the creates of files on their own doors, ahead of the delete queued behind their edges`, `device/pages-live.test.ts › lands an item made with links to a file waiting on its upload and to an older note, and each kind of write queued behind it`, `› lands an item made with links to a file waiting on its upload and to a note made offline too, and each kind of write queued behind it`, `device/pages.test.ts › pages the creates of files whose uploads a limit cut short once the next drain has sent the rest`, `› pages the creates of files whose uploads a stop cut short in the next drain`, `cli/first-sync-requests.test.ts › sends one request for each attachment of a first sync, and its creates and placements in pages`.
+
+### `queue-and-verdicts/page-sent-as-uploads-go`
+
+While a drain holds item creates for the uploads they wait on, when the server has taken 500 uploads since the drain began or last sent creates it held, or has taken one or more and five minutes have passed since then, a device MUST send the held creates whose uploads are taken: in pages, ahead of the next upload, where 50 or more are ready, and each at its place in the queue where fewer are.
+
+**Reason:** the uploads of a large folder can take hours. Until the creates go, the owner's other devices show none of its files, and where the device does not come back, the server holds bytes that no item names, which it clears (`stores/orphan-purges-after-grace`). A page for every 500 uploads adds a few requests to them. On a slow line fewer than 50 creates can be ready after five minutes, and those go on their own doors (`queue-and-verdicts/create-pages`), so one queued behind uploads still to be sent goes after them.
+
+**Tests:** `device/binding-folders-uploads.test.ts › sends the creates of the files uploaded so far, and their placements, once five minutes have passed, and then the other uploads`, `› counts every write a limit left after the creates of the first uploads were sent, and sends each once in the next push`, `device/pages.test.ts › has the items of its first five hundred uploads on the server when it is cut short at the next, and sends the rest in the next push`, `cli/first-sync-requests.test.ts › has the items and placements of a first sync's first five hundred attachments on the server before it uploads the rest`.
+
+### `queue-and-verdicts/page-held-past-a-failure`
+
+While a drain holds creates for the answers they wait on, if a write fails without the server being unavailable, limiting requests or refusing the credential, then a device MUST send the held creates whose answers came in the same drain.
+
+**Reason:** one file whose bytes cannot be read says nothing of the others, and would otherwise keep every other attachment of a first sync from the server until it is mended.
+
+**Tests:** `device/pages.test.ts › pages the other files' creates when the bytes of one cannot be read, and tries those bytes once in the drain`, `› refuses the create of a file whose upload is refused, and pages the others`.
+
+### `queue-and-verdicts/page-held-sends-once`
+
+When a drain sends the creates it held for the answers they wait on, a device MUST NOT send again a write that failed, or that was blocked `credential_refused`, earlier in that drain.
+
+**Reason:** nothing has changed since that would answer it otherwise, and an upload sent again carries all its bytes. The next drain sends it (`queue-and-verdicts/blocked-retried-itself`).
+
+**Tests:** `device/pages.test.ts › uploads no file twice in a drain where the credential may not`, `› pages the other files' creates when the bytes of one cannot be read, and tries those bytes once in the drain`, `device/binding-folders-uploads.test.ts › tries once in the drain the bytes of a file it cannot read, and pages the others as their uploads go`.
 
 ### `queue-and-verdicts/page-carries-tags`
 
@@ -304,11 +336,11 @@ When a page answers an entry with anything but `created` under the id it was que
 
 ### `queue-and-verdicts/page-never-sent`
 
-A device MUST NOT put in a page a write it has sent before.
+A device MUST NOT put in a page a write it has sent before, other than one that the answer to its page left unsent (`queue-and-verdicts/page-refused-whole`, `queue-and-verdicts/page-limited`, `queue-and-verdicts/page-not-authorized`).
 
 **Reason:** a write sent and not answered may have landed, and only its own door, under its idempotency key, answers it from the server's record (`queue-and-verdicts/key-kept-on-retry`). A page carries no idempotency key, so the server keeps no answer for it: a page whose answer was lost is answered, write by write, on the server's state when each is sent again, not on an answer kept from the first attempt.
 
-**Tests:** `device/pages.test.ts › sends a page whose answer was lost again one write at a time, under each write's key`.
+**Tests:** `device/pages.test.ts › sends a page whose answer was lost again one write at a time, under each write's key`, `› sends the part whose answer was lost again one write at a time, and the parts not sent in a page`.
 
 ### `queue-and-verdicts/page-entry-alone`
 
@@ -317,6 +349,46 @@ When a page answers an entry with anything but `created` under the id it was que
 **Reason:** the page's answer for one entry is not a verdict on the write; its own door gives the answer every other write gets, including a replay of a write an earlier page took.
 
 **Tests:** `device/pages.test.ts › sends an entry the page does not create under its own id on its own door, under its key, in the same drain`, `› sends an edge entry the page does not create on its own door, under its key, and settles the rest of the page`.
+
+### `queue-and-verdicts/page-refused-whole`
+
+When the server answers a page `400` or `413` naming its contract, a device MUST leave every write in the page unanswered, uncounted and unsent.
+
+**Reason:** the server judges a page's form, its size, how deep it nests and the names in it before it writes any entry, so such an answer proves that it wrote none, and the writes can go in a page again. Any other refusal, an answer naming no contract and an answer that never came prove no such thing (`queue-and-verdicts/page-never-sent`).
+
+**Tests:** `device/pages.test.ts › leaves every write of a refused page unsent when a part of it is limited or refused for its credential, so they go in a page again`, `› sends the parts of a refused page a stop or the end of the process left unsent in a page by the next drain`.
+
+### `queue-and-verdicts/page-refused-named`
+
+When the server answers a page `400` or `413` naming its contract and `details.errors` names entries of the page by their `path`, a device MUST send the page's other writes in a page again in the same drain, where more than one is left.
+
+**Reason:** the entry the refusal names goes on its own door, where the server judges it alone, and the others are not refused for it.
+
+**Tests:** `device/pages.test.ts › sends an entry the refusal names on its own door, and the rest of the page in a page again, with its tags`.
+
+### `queue-and-verdicts/page-refused-halved`
+
+When the server answers a page `400` or `413` naming its contract and names no entry, a device MUST send each half of the page that holds more than one write as a page of its own in the same drain.
+
+**Reason:** a file whose frontmatter nests 61 levels is within the server's limit of 64 on its own door and past it in a page, which adds two, and the refusal does not say which entry it is. Halved until that entry is alone, a page of 1,000 costs up to 40 requests with its reads, where 1,000 writes on their own doors would cost 2,000. A half may hold fewer than the 50 that `queue-and-verdicts/create-pages` asks of a page.
+
+**Tests:** `device/pages.test.ts › halves a page refused with no entry named until the entry it is refused for goes alone, and pages the rest and the edges`, `cli/first-sync-requests.test.ts › pages a first sync past a file whose frontmatter nests as deep as only a request of its own may`.
+
+### `queue-and-verdicts/page-refused-bound`
+
+When the refusals of a page and its parts by `400` or `413` come to ten more than the parts of it the server took, a device MUST send the writes of it still unsent on their own doors.
+
+**Reason:** a part the server takes costs, with its read and one refusal, no more than its writes would alone, so a page never costs more than ten requests over sending each of its writes on its own door, whatever the server refuses. Three entries it is refused for, wherever they are, are found before that.
+
+**Tests:** `device/pages.test.ts › sends the rest of a page on its own doors after ten refusals with nothing taken, and goes on with the next page and the edges`.
+
+### `queue-and-verdicts/page-refused-goes-on`
+
+When the server answers a page `400` or `413` naming its contract, a device MUST send the creates that wait in its other pages, and the edges after them, in pages as `queue-and-verdicts/create-pages` says.
+
+**Reason:** a refusal of one page says nothing of the next. Were paging to end there, every note, tag and link left of a first sync would go alone, most with a read back, and one file would multiply its requests by ten or more.
+
+**Tests:** `device/pages.test.ts › sends the rest of a page on its own doors after ten refusals with nothing taken, and goes on with the next page and the edges`, `› sends an entry the refusal names on its own door, and the rest of the page in a page again, with its tags`.
 
 ### `queue-and-verdicts/page-limited`
 
@@ -1070,7 +1142,7 @@ Where the copy still holds the bytes of a taken upload that a write waits on, wh
 
 **Reason:** a stalled write can outlive its upload's orphan grace (`stores/orphan-upload-kept`), and a credential that neither sent the bytes nor may read them gets the same answer (`blobs/proof-file-refused`). Sending the bytes again can cure either refusal without changing the write's key (`items/idempotency-unproven-file-not-kept`); the one-resend limit prevents a loop, and `device/file-trim-keeps-queued` protects the local copy.
 
-**Tests:** `device/upload-again-live.test.ts › sends a file's bytes again once the server has purged them, and the file item lands`.
+**Tests:** `device/upload-again-live.test.ts › sends a file's bytes again once the server has purged them, and the file item lands`, `device/pages.test.ts › sends the bytes of a file the server no longer holds again, then its create, in the drain that paged it`.
 
 ## What a drain reports
 
@@ -1146,7 +1218,7 @@ A device MUST count each write a drain comes to in exactly one of `answered`, `h
 
 **Reason:** the writes a refused credential parks are counted in the sentence `stopped` gives (`queue-and-verdicts/credential-stop-said`). An upload whose bytes could not be opened is counted `undelivered` only, though the drain may give it a verdict: the count says what the pass did with the write, and the pass sent nothing.
 
-**Tests:** `device/classification.test.ts › counts the writes it settled without sending apart from those the server answered`, `› ends the pass at the first write the server cannot take, leaving the rest untried and uncounted`.
+**Tests:** `device/classification.test.ts › counts the writes it settled without sending apart from those the server answered`, `› ends the pass at the first write the server cannot take, leaving the rest untried and uncounted`, `device/pages.test.ts › counts no create held for its upload as undelivered once the credential is refused, and pages them in the next drain`.
 
 ### `queue-and-verdicts/report-unavailable`
 

@@ -1,3 +1,4 @@
+mod access;
 mod answered;
 mod away;
 pub(crate) mod bases;
@@ -47,6 +48,7 @@ mod unmatched;
 mod unsent;
 mod usage;
 mod walk;
+pub use access::{MACOS_ASKING, MACOS_REFUSED, access_said, access_title, macos_asks_about};
 pub use beneath::BeneathReport;
 pub use drain::Drained;
 pub(crate) use drain::{hold_unproven_edit, untake_latest_save};
@@ -394,6 +396,7 @@ impl Folder {
         renew: Option<crate::http::Renew>,
     ) -> Result<Folder> {
         let server = server.ok_or(CoreError::NoServer)?;
+        access::allowed(root.as_ref())?;
         let root = registry::named(root.as_ref())?;
         let mut made = made::Made::default();
         let added = Folder::admit(root, folder, server, renew, &mut made);
@@ -1167,6 +1170,7 @@ fn read_file(file: &std::fs::File) -> std::io::Result<Vec<u8>> {
 }
 
 fn reached(dir: &Path) -> Result<PathBuf> {
+    access::allowed(dir)?;
     match registry::reach(dir)? {
         registry::Reached::Listed(entry) => match registry::linked_listing(&entry.dir) {
             Some(refused) => Err(refused),
@@ -1240,6 +1244,8 @@ impl Folder {
                     "{} cannot be found, so nothing in the folder is read or written; restore the original directory and state to resume",
                     path.display()
                 )
+            } else if let Some(withheld) = access::unwatched(&self.root) {
+                withheld.message
             } else {
                 format!(
                     "{} cannot be checked ({error}), so nothing in the folder is read or written; check access and restore the original directory and state to resume",

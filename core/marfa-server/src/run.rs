@@ -163,10 +163,13 @@ async fn keep_release(database: PathBuf) {
 
 pub async fn run(accepted: Accepted) -> Result<u8, Failure> {
     let fixed = accepted.fixed();
-    // Before the first lock is taken.
+    // Before the first lock is taken and the first folder is opened.
     #[cfg(feature = "test-hooks")]
     if fixed.test_hooks {
         crate::folder_lock::stated::set(fixed.no_locks.as_deref(), fixed.network_share.as_deref());
+        if let Some(answers) = &fixed.macos_access {
+            marfa_rules::folder_access::stated::set(answers);
+        }
     }
     let (database, blob_path) = (fixed.database.clone(), fixed.blob_path.clone());
     // Before the claim, so a second server on these files is refused for them, not the socket.

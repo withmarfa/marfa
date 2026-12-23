@@ -426,11 +426,19 @@ pub(crate) fn hold_record_unread(conn: &Connection, ids: &[String]) -> Result<us
 
 pub fn unblock_self_clearing(conn: &Connection) -> Result<usize, CoreError> {
     let [credential_refused, awaiting] = SELF_CLEARING;
+    Ok(unblock(conn, credential_refused)? + unblock(conn, awaiting)?)
+}
+
+pub fn unblock_awaiting(conn: &Connection) -> Result<usize, CoreError> {
+    unblock(conn, crate::model::AWAITING_DEPENDENCY)
+}
+
+fn unblock(conn: &Connection, reason: &str) -> Result<usize, CoreError> {
     Ok(conn.execute_cached(
         "UPDATE queue SET verdict = NULL, reason = NULL, answered_at = NULL,
                 answered_after_seq = NULL
-          WHERE verdict = ?1 AND reason IN (?2, ?3)",
-        params![Verdict::Blocked.as_str(), credential_refused, awaiting],
+          WHERE verdict = ?1 AND reason = ?2",
+        params![Verdict::Blocked.as_str(), reason],
     )?)
 }
 
