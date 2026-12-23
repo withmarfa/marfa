@@ -897,7 +897,7 @@ fn undos_and_redos_newest_first_keep_what_a_table_never_dropped_keeps() {
                 match (left, restored) {
                     (left, restored) if left == restored => assert!(expected.is_empty()),
                     (Some(left), _) => assert_eq!(expected, [put(left)]),
-                    (None, _) => assert_eq!(expected, [delete.clone()]),
+                    (None, _) => assert_eq!(expected, std::slice::from_ref(&delete)),
                 }
                 for (table, dropped_before_later) in [("whole", true), ("owed", false)] {
                     assert_eq!(
