@@ -68,7 +68,8 @@ impl Instance {
                 json!({
                     "label": "writer",
                     "source": format!("writer-{}", uuid::Uuid::now_v7()),
-                    "permissions": ["blobs.manage", "items.purge"],
+                    "permissions": ["blobs.manage", "items.purge", "schema.write"],
+                    "metadata_permissions": { "types": "write" },
                     "type_permissions": { "*": "write" },
                     "edge_permissions": { "*": "write" },
                 }),
@@ -1936,4 +1937,99 @@ async fn enforcement_settings_cleared_because_they_did_not_read_come_back_from_a
     assert_eq!(restored["enforcement_added"], json!(["strict_mode"]));
     assert_eq!(restored["settings_kept"], json!([]));
     assert_eq!(instance.configured("enforcement").await, strict);
+}
+
+impl Instance {
+    async fn wrote(&self, method: Method, path: &str, body: Value) -> Value {
+        let answered = self.keyed(method, path, body).await;
+        assert!(answered.status.is_success(), "{path}: {}", answered.body);
+        answered.body
+    }
+
+    async fn register(&self, id: &str, more: Value) {
+        let mut definition = json!({ "id": id, "fields": { "title": { "type": "string" } } });
+        let members = definition.as_object_mut().unwrap();
+        members.extend(more.as_object().unwrap().clone());
+        self.wrote(Method::POST, "/types", definition).await;
+    }
+
+    async fn typed(&self, type_id: &str, properties: Value) -> String {
+        let body = json!({ "type": type_id, "properties": properties });
+        let made = self.wrote(Method::POST, "/items", body).await;
+        made["item"]["id"].as_str().unwrap().to_string()
+    }
+
+    async fn definition(&self, id: &str) -> Value {
+        self.wrote(Method::GET, &format!("/types/{id}"), Value::Null)
+            .await
+    }
+
+    /// The database as an earlier release left it, which no request to this one can.
+    fn left_by_an_earlier_release(&self, statements: &str) {
+        let db = rusqlite::Connection::open(self.data.path().join("marfa.db")).unwrap();
+        db.execute_batch(statements).unwrap();
+        db.execute(
+            "UPDATE instance SET value = CAST(value AS INTEGER) + 1 WHERE key = 'catalog_generation'",
+            [],
+        )
+        .unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_type_whose_field_name_a_later_release_reserved_restores_with_its_items() {
+    let origin = Instance::still().await;
+    origin
+        .register(
+            "user.meter",
+            json!({ "fields": { "title": { "type": "string" }, "earlier": { "type": "string" } },
+                "description": "A meter." }),
+        )
+        .await;
+    let item = origin
+        .typed("user.meter", json!({ "title": "gas", "earlier": "mine" }))
+        .await;
+    origin.left_by_an_earlier_release(&format!(
+        "UPDATE types SET definition = replace(replace(definition, '\"earlier\"', '\"read_only\"'), 'A meter.', '{}'); \
+         UPDATE items SET properties = jsonb(replace(json(properties), '\"earlier\"', '\"read_only\"'));",
+        "m".repeat(5_000)
+    ));
+    let archive = origin.archive().await;
+    let held = origin.definition("user.meter").await;
+    assert_eq!(held["fields"]["read_only"]["type"], "string", "{held}");
+
+    let fresh = Instance::still().await;
+    let refused = fresh
+        .keyed(
+            Method::POST,
+            "/types",
+            json!({ "id": "user.meter", "fields": held["fields"] }),
+        )
+        .await;
+    assert_eq!(refused.body["error"]["code"], "property_shadows_field");
+    let restored = fresh.restored(&archive).await;
+    assert_eq!(restored["types_registered"], 1);
+    assert_eq!(restored["imported"], 1);
+    let read = fresh.definition("user.meter").await;
+    assert_eq!(read["fields"], held["fields"]);
+    assert_eq!(read["description"], held["description"]);
+
+    let version = fresh.item(&item).await["version"].clone();
+    let changed = fresh
+        .wrote(
+            Method::PATCH,
+            &format!("/items/{item}"),
+            json!({ "version": version, "properties": { "read_only": "still mine" } }),
+        )
+        .await;
+    assert_eq!(changed["item"]["read_only"], false, "{changed}");
+    assert_eq!(changed["item"]["properties"]["read_only"], "still mine");
+
+    let again = fresh.restored(&archive).await;
+    assert_eq!(again["types_skipped"], 1);
+    assert_eq!(again["duplicates"], 1);
+    assert_eq!(
+        fresh.definition("user.meter").await["fields"],
+        held["fields"]
+    );
 }

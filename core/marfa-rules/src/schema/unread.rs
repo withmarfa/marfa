@@ -177,6 +177,25 @@ pub(super) fn unread_column_keys(definition: &Obj, path: &str) -> Vec<Issue> {
     unread_of(definition, path, &COLUMN_KEYS, "a column definition", &[])
 }
 
+/// An archived edge type with only the keys Marfa reads, at the top level and in each property.
+pub fn read_edge_keys(input: &Obj) -> Obj {
+    let kept = |held: &Obj, read: &[&str]| -> Obj {
+        held.iter()
+            .filter(|(key, _)| read.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    };
+    let mut read = kept(input, &EDGE_KEYS);
+    if let Some(Value::Object(properties)) = read.get_mut("property_schema") {
+        for definition in properties.values_mut() {
+            if let Value::Object(held) = definition {
+                *held = kept(held, &EDGE_PROPERTY_KEYS);
+            }
+        }
+    }
+    read
+}
+
 pub fn unread_edge_keys(input: &Obj) -> Vec<Issue> {
     let mut issues = unread_of(input, "", &EDGE_KEYS, "an edge type schema", &[]);
     for (name, definition) in as_obj(input.get("property_schema")).into_iter().flatten() {

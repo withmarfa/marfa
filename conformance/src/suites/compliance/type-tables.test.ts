@@ -4,7 +4,6 @@ import type { ApiResponse, TestContext } from "../../client/types.js";
 import {
   archiveLines,
   editLineFile,
-  readLineFile,
 } from "../../utils/archive.js";
 import {
   bootFreshServer,
@@ -913,7 +912,7 @@ describe("tables reach the other doors", () => {
   );
 
   it(
-    "restores a type whose table names a type deleted with force, and refuses an empty type_constraints on restore",
+    "restores a type whose table names a type deleted with force",
     async () => {
       const source = await bootFreshServer("tables-gone-source");
       const destination = await bootFreshServer("tables-gone-destination");
@@ -948,22 +947,6 @@ describe("tables reach the other doors", () => {
             baseUrl: server.apiUrl,
             controlSocket: server.controlSocket,
           });
-        const emptied = editLineFile(exported.data, "instance", (text) =>
-          text.replace(
-            /"type_constraints":\["[^"]*"\]/,
-            '"type_constraints":[]',
-          ),
-        );
-        expect(readLineFile(emptied, "instance")).toContain(
-          '"type_constraints":[]',
-        );
-        const refused = await owner(destination).restoreArchive(emptied);
-        expect(refused.status, JSON.stringify(refused.data)).toBe(400);
-        expect(refused.error?.error.code).toBe("invalid_schema");
-        expect(errorFields(refused)).toEqual([
-          "/tables/lines/columns/link/type_constraints",
-        ]);
-
         const restored = await owner(destination).restoreArchive(exported.data);
         expect(restored.status, JSON.stringify(restored.error)).toBe(200);
         const worker = new MarfaClient({

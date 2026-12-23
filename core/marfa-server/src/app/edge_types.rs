@@ -1,7 +1,7 @@
 use marfa_rules::builtin;
 use marfa_rules::schema::{
     EdgeIssues, Issue, Judging, Obj, constraint_evolution_changes, edge_id, edge_type_from_request,
-    request_shape, unread_edge_keys,
+    read_edge_keys, request_shape, unread_edge_keys,
 };
 use rusqlite::params;
 use serde_json::Value;
@@ -326,18 +326,10 @@ pub fn plan_restored(catalog: &Catalog, archived: &[Obj]) -> Result<Restoring> {
                 format!("The archive carries {id}, a core edge type, which cannot be redefined"),
             ));
         }
-        let unread = unread_edge_keys(body);
-        if !unread.is_empty() {
-            return Err(refusal_of(EdgeIssues::Schema(unread)));
-        }
+        let body = &read_edge_keys(body);
         request_shape(body).map_err(refusal_of)?;
         if !edge_id(&id) {
             return Err(Refusal::validation("Invalid edge-type identifier"));
-        }
-        if body.contains_key("extends") || body.contains_key("evolve_constraints") {
-            return Err(Refusal::validation(
-                "A registered edge type does not support `extends` or `evolve_constraints`",
-            ));
         }
         let existing = catalog.edge_type(&id);
         let taken = |name: &str| {

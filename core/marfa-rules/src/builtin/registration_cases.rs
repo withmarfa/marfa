@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::catalog_file::{definitions, register_edges, register_types, shipped_sources};
 use crate::schema::{
     EdgeIssues, Issue, Judging, Obj, Registry, edge_type_from_request, labelled, request_shape,
-    unread_edge_keys, unread_keys, validate_type,
+    unread_edge_keys, unread_keys, validate_replacing_type, validate_restored_type, validate_type,
 };
 
 fn row(value: Value) -> Obj {
@@ -1172,6 +1172,37 @@ mod explanations {
                 .any(|i| i.code == Some("inheritance_violation")),
             "{reshape:?}"
         );
+    }
+}
+
+/// Loops over the constant, so the next name reserved is held to the same.
+#[test]
+fn a_name_reserved_later_is_refused_new_and_kept_where_a_type_already_holds_it() {
+    let base = registry_with(&[]);
+    for name in crate::builtin::RESERVED_FIELD_NAMES {
+        let declaring = json!({"id": "acme.earlier", "fields": {
+            "title": {"type": "string"}, name: {"type": "string", "label": "Mine"}}});
+        let shadows = |issues: Vec<Issue>| {
+            issues.len() == 1
+                && issues[0].code == Some("property_shadows_field")
+                && issues[0].field == format!("/fields/{name}")
+        };
+        assert!(shadows(refused(declaring.clone(), &base)), "{name}");
+
+        let held = validate_restored_type(&declaring, &base)
+            .unwrap_or_else(|issues| panic!("{name}: {issues:?}"));
+        assert_eq!(held["fields"][name], declaring["fields"][name], "{name}");
+
+        let registry = base.with(held.clone());
+        let mut changed = declaring.clone();
+        changed["fields"][name]["label"] = json!("Still mine");
+        changed["fields"]["extra"] = json!({"type": "string"});
+        let replaced = validate_replacing_type(&changed, &registry, &held);
+        assert!(replaced.is_ok(), "{name}: {replaced:?}");
+
+        let without = row(json!({"id": "acme.earlier", "fields": {"title": {"type": "string"}}}));
+        let added = validate_replacing_type(&declaring, &registry, &without);
+        assert!(shadows(added.unwrap_err()), "{name}");
     }
 }
 

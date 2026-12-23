@@ -1,9 +1,10 @@
 use marfa_rules::grammar;
 use marfa_rules::number::{keep_forms, same_object};
 use marfa_rules::schema::{
-    Early, Issue, OWN_TABLE_TYPE, Obj, Registry, descendant_depth, early_refusal, evolution_of,
-    icon_issue, labelled, parent_chain_fault, read_back_free, resolve, validate_replacing_type,
-    validate_restored_type, validate_type, with_set_stored,
+    Early, Issue, OWN_TABLE_TYPE, Obj, Registry, app_guidance_issue, as_restored, descendant_depth,
+    early_refusal, evolution_of, icon_issue, labelled, parent_chain_fault, read_back_free, resolve,
+    restored_chain_fault, validate_replacing_type, validate_restored_type, validate_type,
+    with_set_stored,
 };
 use std::collections::HashSet;
 
@@ -793,8 +794,16 @@ fn reserved(id: &str, why: String) -> Refusal {
 }
 
 /// Judges registrations together so a type can refer to one that appears later in the archive.
+/// Judges only that a new type reads and breaks no access rule: a registration rule would refuse the backup of an instance that held the type before the rule.
 pub fn plan_restored(catalog: &Catalog, archived: &[Archived]) -> Result<Restoring> {
-    let mut raw = Vec::new();
+    let mut plan = Restoring {
+        fresh: Vec::new(),
+        skipped: 0,
+        conflicts: Vec::new(),
+    };
+    let mut fresh = Vec::new();
+    // A held type that does not read is judged by nothing, and its archived definition stands in for it where a new type names it as parent.
+    let mut judged_with = Vec::new();
     for line in archived {
         let definition = line.definition.as_object().ok_or_else(|| {
             Refusal::new(Code::InvalidSchema, "An archived type is not an object")
@@ -807,46 +816,47 @@ pub fn plan_restored(catalog: &Catalog, archived: &[Archived]) -> Result<Restori
                 format!("a type in the reserved {root}.* namespace"),
             ));
         }
-        let mut definition = definition.clone();
-        // An archive written before the key was removed may still carry it.
-        definition.remove("compatible_with");
-        raw.push(definition);
+        let held = catalog.types.get(id);
+        if held.is_none() {
+            judged_with.push(definition.clone());
+        }
+        if !catalog.holds(id) {
+            fresh.push((line, definition));
+        } else if held.is_some_and(|held| same_when_restored(catalog, held, definition)) {
+            plan.skipped += 1;
+        } else {
+            plan.conflicts.push(id.to_string());
+        }
     }
-    let registry = with_set_stored(&catalog.types, &raw);
-    let mut plan = Restoring {
-        fresh: Vec::new(),
-        skipped: 0,
-        conflicts: Vec::new(),
-    };
-    for definition in &raw {
+    let registry = with_set_stored(&catalog.types, &judged_with);
+    for (_, definition) in &fresh {
         let id = text_of(definition, "id").unwrap_or_default();
-        if let Some(parent) = text_of(definition, "parent")
-            && let Some(fault) = parent_chain_fault(&registry, id, parent, 0)
+        if let Some(parent) = text_of(definition, "parent").filter(|parent| !parent.is_empty())
+            && let Some(fault) = restored_chain_fault(&registry, id, parent)
         {
-            return Err(Refusal::validation(fault));
+            return Err(Refusal::validation(fault).with_detail("type_id", id));
         }
     }
-    for (line, definition) in archived.iter().zip(&raw) {
-        let schema = validate_restored_type(&Value::Object(definition.clone()), &registry)
-            .map_err(schema_refusal)?;
-        let schema = labelled(schema);
-        let id = text_of(&schema, "id")
-            .ok_or_else(|| Refusal::internal("an archived type has no id"))?
-            .to_string();
-        if let Some(parent) = text_of(&schema, "parent")
-            && let Some(fault) = parent_chain_fault(&registry, &id, parent, 0)
-        {
-            return Err(Refusal::validation(fault));
+    for (line, definition) in fresh {
+        if let Some(issue) = app_guidance_issue(definition) {
+            return Err(schema_refusal(vec![issue]));
         }
-        match catalog.types.get(&id) {
-            Some(held) if catalog.holds(&id) && same_object(held, &schema) => plan.skipped += 1,
-            Some(_) if catalog.holds(&id) => plan.conflicts.push(id),
-            _ => plan
-                .fresh
-                .push((id, schema, line.origin.clone(), line.created_by.clone())),
-        }
+        let id = text_of(definition, "id").unwrap_or_default().to_string();
+        let schema = validate_restored_type(&line.definition, &registry)
+            .map_err(|issues| schema_refusal(issues).with_detail("type_id", id.as_str()))?;
+        plan.fresh.push((
+            id,
+            labelled(schema),
+            line.origin.clone(),
+            line.created_by.clone(),
+        ));
     }
     Ok(plan)
+}
+
+fn same_when_restored(catalog: &Catalog, held: &Obj, archived: &Obj) -> bool {
+    let restored = |definition| labelled(as_restored(definition, &catalog.types));
+    same_object(&restored(held), &restored(archived))
 }
 
 pub fn write_restored(

@@ -6,6 +6,7 @@ mod compat;
 mod edge;
 mod evolution;
 mod field;
+mod form;
 mod icons;
 mod order_key;
 mod registration;
@@ -19,6 +20,7 @@ use serde_json::{Map, Value, json};
 
 pub use chain::{
     CIRCULAR_INHERITANCE, MAX_REGISTRATION_CHAIN_DEPTH, descendant_depth, parent_chain_fault,
+    restored_chain_fault,
 };
 pub use check::{
     FileVerdict, FolderVerdict, GuidanceFileFault, Problem, TypeFile, check_plugin_type_files,
@@ -51,16 +53,10 @@ pub use tables::{
     with_set_stored, with_table_labels,
 };
 pub use type_def::{
-    declared_conflicts, text_issues, validate_replacing_type, validate_restored_type, validate_type,
+    app_guidance_issue, as_restored, declared_conflicts, text_issues, validate_replacing_type,
+    validate_restored_type, validate_type,
 };
-pub use unread::{unread_edge_keys, unread_keys};
-
-/// Restores keep text that predates the length limits.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Limits {
-    Enforced,
-    Stored,
-}
+pub use unread::{read_edge_keys, unread_edge_keys, unread_keys};
 
 pub(crate) fn length_issue(
     path: &str,

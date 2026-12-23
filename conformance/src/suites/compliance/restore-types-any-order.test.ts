@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
+import type { TypeSchema } from "../../client/types.js";
 import { editLineFile } from "../../utils/archive.js";
 import {
   bootFreshServer,
@@ -59,61 +60,8 @@ afterAll(async () => {
 });
 
 describe("type archives", () => {
-  it(
-    "restores a type of an older archive that carries compatible_with, without the key",
-    async () => {
-      const destination = await bootFreshServer("restore-order-older");
-      try {
-        const owner = new MarfaClient({
-          baseUrl: destination.apiUrl,
-          controlSocket: destination.controlSocket,
-        });
-        const worker = new MarfaClient({
-          baseUrl: destination.apiUrl,
-          apiKey: destination.workingKey,
-        });
-        const older = editLineFile(archive, "instance", (text) => {
-          const lines = text
-            .trim()
-            .split("\n")
-            .map((line) => {
-              const row = JSON.parse(line) as {
-                type?: { id: string; compatible_with?: string[] };
-              };
-              if (row.type?.id === child) row.type.compatible_with = [parent];
-              return JSON.stringify(row);
-            });
-          return lines.join("\n") + "\n";
-        });
-        const restored = await owner.restoreArchive(older);
-        expect(restored.status, JSON.stringify(restored.error)).toBe(200);
-        expect(restored.data).toMatchObject({
-          types_registered: 2,
-          imported: 2,
-        });
-        const read = await worker.getType(child);
-        expect(read.status).toBe(200);
-        expect(read.data).toMatchObject({ id: child, parent });
-        expect(read.data).not.toHaveProperty("compatible_with");
-      } finally {
-        await destination.stop();
-      }
-    },
-    FRESH_SERVER_TIMEOUT_MS,
-  );
-
-  it.each([
-    "missing parent",
-    "parent cycle",
-    "display hint",
-    "link field",
-    "merge field",
-    "inherited shape",
-    "inherited thumbnail",
-    "unknown required field",
-    "unread key",
-  ])(
-    "refuses an archive with %s without leaving registrations behind",
+  it.each(["missing parent", "parent cycle"])(
+    "refuses an archive with a %s without leaving registrations behind",
     async (fault) => {
       const destination = await bootFreshServer("restore-order-refusal");
       try {
@@ -131,54 +79,20 @@ describe("type archives", () => {
             .split("\n")
             .map((line) => {
               const row = JSON.parse(line) as {
-                type?: {
-                  id: string;
-                  fields: Record<string, unknown>;
-                  parent?: string;
-                  display_hints?: { title_field: string };
-                  link_field?: string;
-                  merge_policy?: { fields: Record<string, string> };
-                  required?: string[];
-                  unread_rule?: boolean;
-                };
+                type?: { id: string; parent?: string };
               };
               if (row.type === undefined) return line;
-              if (row.type.id === child) {
-                if (fault === "missing parent")
-                  row.type.parent = "user.absent_parent";
-                if (fault === "display hint")
-                  row.type.display_hints = { title_field: "absent" };
-                if (fault === "link field") row.type.link_field = "absent";
-                if (fault === "merge field")
-                  row.type.merge_policy = {
-                    fields: { absent: "last_writer_wins" },
-                  };
-                if (fault === "inherited shape")
-                  row.type.fields.title = { type: "integer", required: true };
-                if (fault === "inherited thumbnail")
-                  row.type.fields.preview = { type: "thumbnail" };
-                if (fault === "unknown required field")
-                  row.type.required = ["absent"];
-                if (fault === "unread key") row.type.unread_rule = true;
-              }
-              if (row.type.id === parent) {
-                if (fault === "parent cycle") row.type.parent = child;
-                if (fault === "inherited thumbnail")
-                  row.type.fields.cover = { type: "thumbnail" };
-              }
+              if (fault === "missing parent" && row.type.id === child)
+                row.type.parent = "user.absent_parent";
+              if (fault === "parent cycle" && row.type.id === parent)
+                row.type.parent = child;
               return JSON.stringify(row);
             });
           return lines.join("\n") + "\n";
         });
         const refused = await owner.restoreArchive(broken);
         expect(refused.status, JSON.stringify(refused.error)).toBe(400);
-        expect(refused.error?.error.code).toBe(
-          fault === "missing parent" || fault === "parent cycle"
-            ? "validation_error"
-            : fault === "inherited shape"
-              ? "inheritance_violation"
-              : "invalid_schema",
-        );
+        expect(refused.error?.error.code).toBe("validation_error");
         for (const type of allTypes)
           expect((await worker.getType(type)).status).toBe(404);
         for (const id of ids)
@@ -188,6 +102,77 @@ describe("type archives", () => {
         expect(restored.data).toMatchObject({
           types_registered: 2,
           imported: 2,
+        });
+      } finally {
+        await destination.stop();
+      }
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it.each([
+    ["display hint", { display_hints: { title_field: "absent" } }],
+    ["link field", { link_field: "absent" }],
+    [
+      "merge policy",
+      { merge_policy: { fields: { absent: "last_writer_wins" } } },
+    ],
+    [
+      "field's inherited shape",
+      { fields: { title: { type: "integer", required: true } } },
+    ],
+    [
+      "second thumbnail",
+      { fields: { a: { type: "thumbnail" }, b: { type: "thumbnail" } } },
+    ],
+  ])(
+    "restores an archive whose type a registration would refuse for its %s",
+    async (_, change) => {
+      const destination = await bootFreshServer("restore-order-earlier");
+      try {
+        const owner = new MarfaClient({
+          baseUrl: destination.apiUrl,
+          controlSocket: destination.controlSocket,
+        });
+        const worker = new MarfaClient({
+          baseUrl: destination.apiUrl,
+          apiKey: destination.workingKey,
+        });
+        const refusing = await worker.registerType({ id: parent, ...shape });
+        expect(refusing.status, JSON.stringify(refusing.error)).toBe(201);
+        const refused = await worker.registerType({
+          id: child,
+          parent,
+          fields: {},
+          ...change,
+        } as TypeSchema);
+        expect(refused.status, JSON.stringify(refused.data)).toBe(400);
+
+        const earlier = editLineFile(archive, "instance", (text) =>
+          text
+            .trim()
+            .split("\n")
+            .map((line) => {
+              const row = JSON.parse(line) as { type?: { id: string } };
+              if (row.type?.id === child) Object.assign(row.type, change);
+              return `${JSON.stringify(row)}\n`;
+            })
+            .join(""),
+        );
+        const restored = await owner.restoreArchive(earlier);
+        expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+        expect(restored.data).toMatchObject({
+          types_registered: 1,
+          types_skipped: 1,
+          imported: 2,
+        });
+        const listed = await worker.listTypes();
+        expect(
+          listed.data.data.find((type) => type.id === child),
+        ).toMatchObject(change);
+        expect((await worker.getType(child)).status).toBe(200);
+        expect((await worker.getItem(ids[1]!)).data.item.properties).toEqual({
+          title: child,
         });
       } finally {
         await destination.stop();

@@ -230,7 +230,7 @@ When `POST /restore` reads a `type_icon` line, the server MUST set that icon for
 
 If a `type_icon` line of an archive names an icon that `types/icon-name` refuses, then the server MUST skip that line, set no icon for the type, and count it in `type_icons_skipped` and under `unknown_icon` in `type_icons_skipped_reasons`; an icon skipped because the instance has an owner icon for the type is counted under `already_set`.
 
-**Reason:** an archive made by a build that pins other sets or versions holds a well-formed line this instance cannot draw, and one such line must not keep an owner from restoring everything else, as an edge a restore cannot place is skipped and counted instead of refusing the archive (`archive/restore-edge-skips`). The rule covers `type_icon` lines only: an archived type definition is held to the same check as a registered one, so a definition whose `display_hints.icon` `types/icon-name` refuses, a bare name among them, refuses the archive. Until the first public release an archive is read only by the build that wrote it, so no archive from before icons were Iconify IDs is expected to restore.
+**Reason:** an archive made by a build that pins other sets or versions holds a well-formed line this instance cannot draw, and one such line must not keep an owner from restoring everything else, as an edge a restore cannot place is skipped and counted instead of refusing the archive (`archive/restore-edge-skips`). The rule covers `type_icon` lines only: a type definition whose `display_hints.icon` `types/icon-name` refuses is stored as the archive holds it (`archive/restore-definition-earlier`).
 
 **Tests:** `compliance/type-icons.test.ts › skips and counts an icon outside the pinned sets, and refuses a line that names no type or no icon string, writing nothing`.
 
@@ -1058,13 +1058,21 @@ When an otherwise valid archive carries a set of registrations accepted through 
 
 **Tests:** `compliance/restore-types-any-order.test.ts › round-trips accepted registrations into an empty store (reversed: %s)`, `compliance/type-tables.test.ts › restores a subtype whose type line restates a table of its parent (reversed: %s)`.
 
-### `archive/restore-type-compatible-with-dropped`
+### `archive/restore-definition-earlier`
 
-When an archive registers a type whose definition carries `compatible_with`, the server MUST restore the type without that key.
+When an archive registers a type that the instance does not hold, whose definition has the form `archive/restore-definition-form` asks and which `POST /types` would refuse for a rule of its fields, tables, texts, hints, policies or parent's fields, the server MUST register the type.
 
-**Reason:** an archive written by a release through 0.0.89, still version 1, may hold a key Marfa no longer reads, and refusing it as an unread key (`archive/restore-type-unknown-key`) would keep an owner from restoring a backup the server itself wrote.
+**Reason:** an instance keeps a type it registered before a release added the rule, such as a field with a name that `types/field-shadows-item` now reserves, and its backup must restore. A registration rule holds a new write, never a restore.
 
-**Tests:** `compliance/restore-types-any-order.test.ts › restores a type of an older archive that carries compatible_with, without the key`.
+**Tests:** `compliance/restore-definitions.test.ts › registers a type that breaks a registration rule as the archive holds it: %s`, `compliance/restore-types-any-order.test.ts › restores an archive whose type a registration would refuse for its %s`.
+
+### `archive/restore-definition-form`
+
+If an archive registers a type that the instance does not hold, whose definition has a member that is not of the JSON type or not one of the words that `TypeDefinition` in `openapi.json` gives it, lacks a member that `TypeDefinition` requires other than `version`, or names a table or a column that `tables/name-grammar` refuses, then the server MUST answer `400 invalid_schema` with `details.errors` naming each.
+
+**Reason:** a client reads the list of types as one answer, so one type it cannot decode would cost it every type. No server stores a definition without this form, so only a damaged archive holds one.
+
+**Tests:** `compliance/restore-definitions.test.ts › refuses a type no client could read, naming what is wrong, and registers nothing`.
 
 ### `archive/restore-type-guidance`
 
@@ -1146,11 +1154,11 @@ If an archive carries a core edge type, then the server MUST answer `409 conflic
 
 ### `archive/restore-type-unknown-key`
 
-If an archive registers a type with a key `types/unknown-key` refuses, except `compatible_with` as specified by `archive/restore-type-compatible-with-dropped`, or an edge type with a key `edges/types-register-unknown-key` refuses, then the server MUST answer `400 invalid_schema` with `details.errors` naming the path of each such key.
+When an archive registers a type with a key `types/unknown-key` refuses, or an edge type with a key `edges/types-register-unknown-key` refuses, the server MUST register it without that key.
 
-**Reason:** an archive is held to what the registration doors take, so a registration they would refuse cannot come in by restore.
+**Reason:** a release may stop reading a key that an earlier one stored, and the backup of an instance that holds it must restore. Marfa reads nothing from the key, so leaving it out changes nothing the type does.
 
-**Tests:** `compliance/restore-archive.test.ts › refuses a type and an edge type that carry one, naming its path, and restores the same archive without it`.
+**Tests:** `compliance/restore-archive.test.ts › registers a type and an edge type that carry one without it`.
 
 ### `archive/restore-nothing`
 

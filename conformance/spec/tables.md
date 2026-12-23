@@ -438,9 +438,9 @@ When `POST /restore` reads a `type` line that declares tables, the server MUST r
 
 When `POST /restore` reads a `type` line that declares a table with a column whose `type_constraints` names a type that is not registered once the archive's own types are, the server MUST register the type with the table as the archive holds it.
 
-**Reason:** a forced delete keeps the columns that name the deleted type (`tables/delete-constrained`), so an export carries them, and a backup that its own instance cannot restore is no backup. An empty list, a value that is not a list and an entry that is not a type identifier stay refused (`tables/item-unregistered`).
+**Reason:** a forced delete keeps the columns that name the deleted type (`tables/delete-constrained`), so an export carries them, and a backup that its own instance cannot restore is no backup.
 
-**Tests:** `compliance/type-tables.test.ts › restores a type whose table names a type deleted with force, and refuses an empty type_constraints on restore`.
+**Tests:** `compliance/type-tables.test.ts › restores a type whose table names a type deleted with force`.
 
 ### `tables/own-restore-columns`
 

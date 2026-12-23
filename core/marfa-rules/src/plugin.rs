@@ -984,7 +984,13 @@ pub fn narrowings(stored: &Obj, next: &Obj) -> Vec<Narrowing> {
             })
             .collect()
     };
-    members_narrowings("fields", &unrequired(stored), &unrequired(next), &mut out);
+    let mut before = unrequired(stored);
+    let after = unrequired(next);
+    // A new install refuses a reserved name, so the maker must be able to drop one.
+    before.retain(|name, _| {
+        after.contains_key(name) || !crate::builtin::RESERVED_FIELD_NAMES.contains(&name.as_str())
+    });
+    members_narrowings("fields", &before, &after, &mut out);
     let was_required = required_names(stored);
     for name in required_names(next) {
         if !was_required.contains(&name) {
@@ -1332,6 +1338,32 @@ mod tests {
             .map(|held| held.path)
             .collect();
         assert_eq!(paths, ["fields.kind", "fields.reporter"]);
+    }
+
+    #[test]
+    fn a_newer_version_may_drop_a_field_of_a_reserved_name_and_not_retype_it() {
+        let with = |field: Value| {
+            obj(
+                json!({ "id": "common.ticket", "required": ["read_only"], "fields": {
+                "read_only": field, "rows": { "type": "array", "items_type": "object",
+                    "items_fields": { "read_only": { "type": "string" } } } } }),
+            )
+        };
+        let stored = with(json!({ "type": "string" }));
+        let mut next = stored.clone();
+        next.remove("required");
+        next["fields"].as_object_mut().unwrap().remove("read_only");
+        assert!(narrowings(&stored, &next).is_empty());
+        next["fields"]["rows"]["items_fields"] = json!({ "other": { "type": "string" } });
+        assert_eq!(
+            paths(&stored, &next),
+            ["fields.rows.items_fields.read_only"],
+            "a member of an entry is no item field"
+        );
+        assert_eq!(
+            paths(&stored, &with(json!({ "type": "integer" }))),
+            ["fields.read_only"]
+        );
     }
 
     fn paths(stored: &Obj, next: &Obj) -> Vec<String> {

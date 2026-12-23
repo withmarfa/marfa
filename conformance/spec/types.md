@@ -154,11 +154,19 @@ If `POST /types` names `fields` and no `id`, then the server MUST answer `400 in
 
 ### `types/field-shadows-item`
 
-If a type declares a field named `id`, `type`, `state`, `tier`, `properties`, `created_at`, `updated_at`, `occurred_at`, `source`, `source_id`, `version`, `schema_version`, `app_url`, `web_url`, `capture_latitude`, `capture_longitude`, `trashed_at`, `restored_at`, `trashed_by_cascade`, `trashed_with`, `trashed_by_server`, `last_activity_at`, `read_only` or `read_only_reason`, then the server MUST answer `400 property_shadows_field` naming each such field.
+If `POST /types` or `PUT /types/{id}` declares a field that the stored type does not, named `id`, `type`, `state`, `tier`, `properties`, `created_at`, `updated_at`, `occurred_at`, `source`, `source_id`, `version`, `schema_version`, `app_url`, `web_url`, `capture_latitude`, `capture_longitude`, `trashed_at`, `restored_at`, `trashed_by_cascade`, `trashed_with`, `trashed_by_server`, `last_activity_at`, `read_only` or `read_only_reason`, then the server MUST answer `400 property_shadows_field` naming each such field.
 
-**Reason:** an item would carry two values under one key, with nothing to say which is authoritative.
+**Reason:** an item would carry two values under one key, with nothing to say which is authoritative. A type stored before its name was reserved keeps the field (`types/replace-reserved-name-held`, `archive/restore-definition-earlier`), and `items/property-named-as-own-field` says where each value is read.
 
 **Tests:** `compliance/types.test.ts › rejects type registration whose property name shadows a first-class Item field`, `› refuses each field named like one every item has`, `› refuses a replacement whose property name shadows a first-class Item field, as registration does`.
+
+### `types/replace-reserved-name-held`
+
+When `PUT /types/{id}` declares a field whose name `types/field-shadows-item` lists and which the stored type already declares, the server MUST NOT refuse the replacement for that name.
+
+**Reason:** a release may reserve a name that a type already uses, and its owner must still be able to change the rest of the type.
+
+**Tests:** `compliance/restore-definitions.test.ts › takes a replacement that keeps a field of a reserved name, and refuses one that adds another`.
 
 ### `types/refused-unchanged`
 

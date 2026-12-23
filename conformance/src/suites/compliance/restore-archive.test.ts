@@ -1747,76 +1747,65 @@ describe("a restore sent under text/plain", () => {
 });
 
 describe("a restore of a registration carrying a key the schema does not define", () => {
-  it("refuses a type and an edge type that carry one, naming its path, and restores the same archive without it", async () => {
-    const lines = (key: Record<string, unknown>, ids: [string, string]) => [
-      {
-        type: {
-          id: ids[0],
-          label: "Unread",
-          version: 1,
-          fields: { serves: { type: "integer", ...key } },
-        },
-      },
-      {
-        edge_type: {
-          id: ids[1],
-          label: "Test edge type",
-          cardinality: "many-to-many",
-          property_schema: { rank: { type: "number", ...key } },
-        },
-      },
-    ];
-    const archive = (key: Record<string, unknown>, ids: [string, string]) =>
+  it("registers a type and an edge type that carry one without it", async () => {
+    const ids = {
+      type: `user.restoreunread${ctx.runId}`,
+      edgeType: `restoreunread.${ctx.runId}`,
+    };
+    trackType(ctx, ids.type);
+    trackEdgeType(ctx, ids.edgeType);
+    const type = (key: Record<string, unknown>) => ({
+      id: ids.type,
+      label: "Unread",
+      version: 1,
+      fields: { serves: { type: "integer", ...key } },
+      version_policy: { recent_days: 3, ...key },
+      ...key,
+    });
+    const edge = (key: Record<string, unknown>) => ({
+      id: ids.edgeType,
+      label: "Test edge type",
+      cardinality: "many-to-many",
+      property_schema: { rank: { type: "number", ...key } },
+      ...key,
+    });
+    const archive = (key: Record<string, unknown>) =>
       withLines(
         itemsArchive([]),
         "instance",
-        lines(key, ids)
+        [{ type: type(key) }, { edge_type: edge(key) }]
           .map((line) => `${JSON.stringify(line)}\n`)
           .join(""),
       );
+    const key = { earlier_rule: 1 };
+    expect((await client.registerType(type(key) as never)).status).toBe(400);
+    expect((await client.registerEdgeType(edge(key) as never)).status).toBe(
+      400,
+    );
 
-    const refusedIds: [string, string] = [
-      `user.restoreunread${ctx.runId}`,
-      `restoreunread.${ctx.runId}`,
-    ];
-    for (const [what, path] of [
-      ["type", "/fields/serves/exclusiveMinimum"],
-      ["edge type", "/property_schema/rank/exclusiveMinimum"],
-    ] as const) {
-      const refused = await owner.restoreArchive(
-        withLines(
-          itemsArchive([]),
-          "instance",
-          `${JSON.stringify(
-            lines({ exclusiveMinimum: 1 }, refusedIds)[what === "type" ? 0 : 1],
-          )}\n`,
-        ),
-      );
-      expect(refused.status, `${what}: ${JSON.stringify(refused.error)}`).toBe(
-        400,
-      );
-      expect(refused.error?.error.code, what).toBe("invalid_schema");
-      expect(
-        (refused.error?.error.details?.errors as { path: string }[]).map(
-          (error) => error.path,
-        ),
-        what,
-      ).toEqual([path]);
-    }
-    expect((await client.getType(refusedIds[0])).status).toBe(404);
-
-    // The witness: the same two registrations without the key restore.
-    const mendedIds: [string, string] = [
-      `user.restoremended${ctx.runId}`,
-      `restoremended.${ctx.runId}`,
-    ];
-    trackType(ctx, mendedIds[0]);
-    trackEdgeType(ctx, mendedIds[1]);
-    const restored = await owner.restoreArchive(archive({}, mendedIds));
-    expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
+    const restored = await owner.restoreArchive(archive(key));
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
     expect(restored.data).toMatchObject({
       types_registered: 1,
       edge_types_registered: 1,
+    });
+    const read = (await client.listTypes()).data.data.find(
+      (held) => held.id === ids.type,
+    );
+    expect(read).toMatchObject({
+      fields: { serves: { type: "integer" } },
+      version_policy: { recent_days: 3 },
+    });
+    const edges = (await client.listEdgeTypes()).data.data;
+    const readEdge = edges.find((held) => held.id === ids.edgeType);
+    expect(readEdge?.property_schema).toEqual({ rank: { type: "number" } });
+    expect(JSON.stringify([read, readEdge])).not.toContain("earlier_rule");
+
+    // Restored without the key, the two are the ones the instance holds.
+    const again = await owner.restoreArchive(archive({}));
+    expect(again.data).toMatchObject({
+      types_skipped: 1,
+      edge_types_skipped: 1,
     });
   });
 });
