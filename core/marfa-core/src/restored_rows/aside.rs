@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use rusqlite::{Connection, OptionalExtension, Params, ToSql, params, params_from_iter};
 use serde_json::Value;
 
-use super::{earlier, hold_outcomes, mark};
+use super::{earlier, hold_outcomes, mark, undos};
 use crate::model::{QueuedWrite, WriteKind};
 use crate::reach::Readable;
 use crate::row_writes::{self, Op, RowText};
@@ -164,7 +164,7 @@ pub(super) fn take_answer(
                 continue;
             };
             let takes = match aside(conn, item, table, id)? {
-                Some(_) => undoes_last(conn, write, item, table, id)?,
+                Some(_) => undos::stands(conn, write, item, table, id)?,
                 None => not_whole,
             };
             if !takes {
@@ -192,24 +192,17 @@ pub(super) fn take_answer(
     Ok(())
 }
 
-/// A server refuses to undo a batch another has since changed a row of, but one restored to before this device's last write gives back an older row.
-fn undoes_last(
+/// Whether a row is set aside that the undo's answer does not replace.
+pub(super) fn outlasts(
     conn: &Connection,
-    undo: &QueuedWrite,
+    write: &QueuedWrite,
     item: &str,
     table: &str,
     id: &str,
 ) -> Result<bool> {
-    let last: Option<String> = conn
-        .query_row_cached(
-            "SELECT batch FROM row_receipts
-              WHERE item_id = ?1 AND name = ?2 AND id = ?3 AND write_id <> ?4
-              ORDER BY ord DESC, answered_at DESC LIMIT 1",
-            params![item, table, id, undo.id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(last.is_some() && last.as_deref() == undo.body.get("batch").and_then(Value::as_str))
+    Ok(write.kind == WriteKind::UndoRows
+        && aside(conn, item, table, id)?.is_some()
+        && !undos::stands(conn, write, item, table, id)?)
 }
 
 fn aside(conn: &Connection, item: &str, table: &str, id: &str) -> Result<Option<RowText>> {
@@ -378,6 +371,9 @@ pub(crate) fn whole(conn: &Connection) -> Result<Vec<Whole>> {
 
 /// `device/shown-rows-let-go`, for a stream that compared the copy's cursor with the log and reached the head with nothing lost: each table still whole, and not dropped and filled again since the stream opened, was read before any restore.
 pub(crate) fn let_go_proven(conn: &Connection, opened: &[Whole]) -> Result<()> {
+    if store::count(conn, "aside_tables")? == 0 {
+        return Ok(());
+    }
     for (item, table, stamp) in opened {
         conn.execute_cached(
             "DELETE FROM aside_tables
@@ -387,5 +383,7 @@ pub(crate) fn let_go_proven(conn: &Connection, opened: &[Whole]) -> Result<()> {
             params![item, table, stamp],
         )?;
     }
+    // A hydration leaves a table with no state until this gives it one.
+    tables::reconcile_all(conn)?;
     let_go_unheld(conn)
 }

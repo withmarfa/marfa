@@ -194,6 +194,12 @@ fn drop_table(conn: &Connection, item: &str, table: &str) -> Result<()> {
     Ok(())
 }
 
+/// The server answers a table gone where it purged the item, and where it was restored to before the item was made.
+fn drop_gone(conn: &Connection, item: &str, table: &str) -> Result<()> {
+    crate::restored_rows::hold_named(conn, Some((item, table)))?;
+    drop_table(conn, item, table)
+}
+
 pub(crate) fn owe_table(conn: &Connection, item: &str, table: &str) -> Result<()> {
     crate::restored_rows::hold_named(conn, Some((item, table)))?;
     empty_rows(conn, item, table)?;
@@ -814,7 +820,7 @@ fn advance(
             Ok(())
         })
     };
-    let gone = || write(&|tx| drop_table(tx, item, table));
+    let gone = || write(&|tx| drop_gone(tx, item, table));
     if state == OWED && !crate::store::untaken_creates_for_item(&*core.conn()?, item)?.is_empty() {
         let moved = crate::busy::transaction(core, context, stop, |tx| {
             if !still(tx)? {
@@ -1247,7 +1253,7 @@ pub(crate) fn take_reread(conn: &Connection, reread: &Reread) -> Result<Vec<(Str
     let mut changed: Vec<(String, String)> = Vec::new();
     for (item, table) in &reread.gone {
         if holds_rows(conn, item, table)? {
-            drop_table(conn, item, table)?;
+            drop_gone(conn, item, table)?;
             changed.push((item.clone(), table.clone()));
         }
     }
@@ -1383,7 +1389,7 @@ pub(crate) fn apply(conn: &Connection, event: &RowsEvent, read: Option<&Named>) 
     }
     let read = match read {
         Some(Named::Gone) => {
-            drop_table(conn, item, table)?;
+            drop_gone(conn, item, table)?;
             return Ok(Applied::Changed);
         }
         Some(Named::Failed) => {

@@ -230,12 +230,31 @@ CREATE TABLE IF NOT EXISTS row_receipts (
   -- the server answered it in.
   patch TEXT,
   ord INTEGER NOT NULL DEFAULT 0,
+  -- The batch an undo undid. A write names its own where its undo found the row
+  -- as it was before the write.
+  undoes TEXT,
   PRIMARY KEY (write_id, id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS row_receipts_batch ON row_receipts (batch);
 CREATE INDEX IF NOT EXISTS row_receipts_row ON row_receipts (item_id, name, id);
 CREATE INDEX IF NOT EXISTS row_receipts_unseen ON row_receipts (seen, answered_at);
 CREATE INDEX IF NOT EXISTS row_receipts_answered ON row_receipts (answered_at);
+
+-- The receipts a later one of the other kind replaced, which only the judging
+-- of an undo reads.
+CREATE TABLE IF NOT EXISTS row_receipts_past (
+  item_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  id TEXT NOT NULL,
+  batch TEXT NOT NULL,
+  removal INTEGER NOT NULL,
+  answered_at INTEGER NOT NULL,
+  fingerprint TEXT,
+  ord INTEGER NOT NULL,
+  undoes TEXT,
+  PRIMARY KEY (item_id, name, id, ord)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS row_receipts_past_answered ON row_receipts_past (answered_at);
 
 CREATE TABLE IF NOT EXISTS held_rows (
   item_id TEXT NOT NULL,

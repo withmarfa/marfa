@@ -15,6 +15,7 @@ use crate::wire::RowsEvent;
 use crate::{Core, CoreError, Result};
 
 pub(crate) mod aside;
+mod undos;
 
 pub(crate) fn batch_seen(conn: &Connection, batch: &str) -> Result<bool> {
     Ok(conn
@@ -125,6 +126,9 @@ pub(crate) fn keep_receipts(
         not_kept("row_receipts", 1)
     ))?
     .execute([shown_floor(now)])?;
+    conn.prepare_cached("DELETE FROM row_receipts_past WHERE answered_at < ?1")?
+        .execute([shown_floor(now)])?;
+    let undoes = undos::undone_batch(write);
     let ord: i64 = conn.query_row_cached(
         "SELECT COALESCE(MAX(ord), 0) + 1 FROM row_receipts",
         [],
@@ -132,21 +136,34 @@ pub(crate) fn keep_receipts(
     )?;
     for (id, (effect, fingerprint)) in effects(write, results) {
         let removal = effect == Effect::Delete;
-        conn.prepare_cached(
-            "DELETE FROM row_receipts
-              WHERE item_id = ?1 AND name = ?2 AND id = ?3 AND removal = ?4 AND write_id <> ?5",
-        )?
-        .execute(params![item, table, id, !removal, write.id])?;
+        // A kept removal would be the row's final outcome, and the row set aside lost.
+        if removal && aside::outlasts(conn, write, item, table, &id)? {
+            continue;
+        }
+        for replaced in [
+            "INSERT OR REPLACE INTO row_receipts_past
+               (item_id, name, id, batch, removal, answered_at, fingerprint, ord, undoes)
+             SELECT item_id, name, id, batch, removal, answered_at, fingerprint, ord, undoes
+               FROM row_receipts",
+            "DELETE FROM row_receipts",
+        ] {
+            conn.prepare_cached(&format!(
+                "{replaced}
+                  WHERE item_id = ?1 AND name = ?2 AND id = ?3 AND removal = ?4 AND write_id <> ?5"
+            ))?
+            .execute(params![item, table, id, !removal, write.id])?;
+        }
         let (_, patch) = effect.stored();
         conn.prepare_cached(
             "INSERT INTO row_receipts
                (write_id, item_id, name, id, batch, at, removal, answered_at, seen, fingerprint,
-                patch, ord)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                patch, ord, undoes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT (write_id, id) DO UPDATE SET
                batch = excluded.batch, at = excluded.at, removal = excluded.removal,
                answered_at = excluded.answered_at, seen = excluded.seen,
-               fingerprint = excluded.fingerprint, patch = excluded.patch, ord = excluded.ord",
+               fingerprint = excluded.fingerprint, patch = excluded.patch, ord = excluded.ord,
+               undoes = excluded.undoes",
         )?
         .execute(params![
             write.id,
@@ -160,7 +177,8 @@ pub(crate) fn keep_receipts(
             seen,
             fingerprint,
             patch,
-            ord
+            ord,
+            undoes
         ])?;
     }
     conn.prepare_cached("UPDATE rows_laid SET at = ?2 WHERE batch = ?1")?
@@ -346,6 +364,7 @@ pub(crate) fn fold(
     if marked != Some(true) {
         aside::take_answer(conn, write, (item, table), at, results)?;
     }
+    undos::found_unchanged(conn, write, item, table, results)?;
     if marked.is_none() {
         return Ok(());
     }
@@ -569,10 +588,12 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
         );
         let conn = core.conn()?;
         let Some(read) = crate::restored::heard(read)? else {
-            conn.prepare_cached(
-                "DELETE FROM row_receipts WHERE item_id = ?1 AND name = ?2 AND answered_at < ?3",
-            )?
-            .execute(params![item, table, before])?;
+            for from in ["row_receipts", "row_receipts_past"] {
+                conn.prepare_cached(&format!(
+                    "DELETE FROM {from} WHERE item_id = ?1 AND name = ?2 AND answered_at < ?3"
+                ))?
+                .execute(params![item, table, before])?;
+            }
             continue;
         };
         let gone = !read;
@@ -606,7 +627,7 @@ pub(crate) fn forget_changes(conn: &Connection) -> Result<()> {
 }
 
 pub(crate) fn forget(conn: &Connection) -> Result<()> {
-    conn.execute("DELETE FROM row_receipts", [])?;
+    conn.execute_batch("DELETE FROM row_receipts; DELETE FROM row_receipts_past;")?;
     aside::forget(conn)?;
     release(conn)
 }

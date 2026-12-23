@@ -56,6 +56,23 @@ CREATE TABLE aside_tables (
   stamp INTEGER NOT NULL,
   PRIMARY KEY (item_id, name)
 ) WITHOUT ROWID;
+ALTER TABLE row_receipts ADD COLUMN undoes TEXT;
+UPDATE row_receipts SET undoes =
+  (SELECT CASE WHEN json_valid(q.payload) THEN json_extract(q.payload, '$.batch') END
+     FROM queue q WHERE q.id = row_receipts.write_id AND q.kind = 'undo_rows');
+CREATE TABLE row_receipts_past (
+  item_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  id TEXT NOT NULL,
+  batch TEXT NOT NULL,
+  removal INTEGER NOT NULL,
+  answered_at INTEGER NOT NULL,
+  fingerprint TEXT,
+  ord INTEGER NOT NULL,
+  undoes TEXT,
+  PRIMARY KEY (item_id, name, id, ord)
+) WITHOUT ROWID;
+CREATE INDEX row_receipts_past_answered ON row_receipts_past (answered_at);
 ";
 
 const FILL_ASIDE: &str = "

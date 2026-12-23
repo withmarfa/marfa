@@ -2,8 +2,8 @@ use std::sync::atomic::AtomicBool;
 
 use serde_json::{Value, json};
 
-use crate::hydrate_refill_tests::{head, page, replay};
-use crate::scripted::{self, Answer};
+use crate::hydrate_refill_tests::page;
+use crate::scripted::{self, Answer, Then};
 use crate::table_fill_waits_tests::{Copy, LEDGER, ROWS, STEPS, copy, slice};
 use crate::{BlockedReason, Core, SliceTier, store};
 
@@ -15,6 +15,39 @@ const LATER: &str = "2026-11-19T11:00:00.000Z";
 
 /// What the restored server holds of the row: none, or the one from before this device's write.
 const RESTORED: [Option<&str>; 2] = [Some("before"), None];
+
+fn printed(cursor: &str) -> String {
+    format!("{cursor:0>32}")
+}
+
+/// A `stream_cursor` that says whether the server compared the copy's cursor with its log.
+fn opened(cursor: &str, compared: bool) -> String {
+    scripted::copy_marker("stream_cursor", cursor).replace(
+        "\"cursor_fingerprint\":null,",
+        &format!(
+            "\"cursor_fingerprint\":\"{}\",\"resume_checked\":{compared},",
+            printed(cursor)
+        ),
+    )
+}
+
+fn stream(events: Vec<String>, live: &str, compared: bool) -> Answer {
+    let mut frames = vec![opened(live, compared)];
+    frames.extend(events);
+    frames.push(
+        scripted::copy_marker("stream_live", live)
+            .replace("null", &format!("\"{}\"", printed(live))),
+    );
+    scripted::stream(frames, Then::End)
+}
+
+fn replay(events: Vec<String>, live: &str) -> Answer {
+    stream(events, live, true)
+}
+
+fn head(cursor: &str) -> Answer {
+    scripted::stream(vec![opened(cursor, false)], Then::End)
+}
 
 fn answer(body: Value) -> Answer {
     scripted::certified(scripted::json(200, &body.to_string()))
@@ -73,6 +106,7 @@ fn changed(cursor: &str, batch: &str, at: &str, row: Value) -> String {
         "batch": batch,
         "last_activity_at": at,
         "rows": [row],
+        "event_fingerprint": printed(cursor),
     });
     scripted::event(cursor, "rows.changed", &payload.to_string())
 }
@@ -389,6 +423,12 @@ fn caught_up(copy: &Copy, frames: Vec<String>, live: &str) {
     copy.core.catch_up().unwrap();
 }
 
+/// [`caught_up`], from a log that no longer holds the last event the copy took, which lets nothing go.
+fn caught_up_uncompared(copy: &Copy, frames: Vec<String>, live: &str) {
+    copy.server.on("/events", vec![stream(frames, live, false)]);
+    copy.core.catch_up().unwrap();
+}
+
 fn own_put() -> String {
     own("11", &put("mine"), TEN)
 }
@@ -447,7 +487,7 @@ fn another_client_s_later_change_keeps_nothing_without_a_restore() {
             } else {
                 lists(&copy, lists_then);
             }
-            caught_up(&copy, vec![event.clone()], "12");
+            caught_up_uncompared(&copy, vec![event.clone()], "12");
             if case == "a change made before this device's" {
                 // The page a fill reads after the restore can bring the row back.
                 assert_eq!(aside(&copy.core), ["mine"]);
@@ -480,7 +520,7 @@ fn rows_set_aside_are_let_go_only_once_a_stream_proves_the_log_their_table_was_f
         "filled after the stream opened"
     );
 
-    caught_up(&copy, vec![], "11");
+    caught_up_uncompared(&copy, vec![own_put()], "11");
     assert_eq!(aside(&copy.core), ["mine"], "the stream compared nothing");
 
     let conn = copy.core.conn().unwrap();
@@ -502,6 +542,110 @@ fn rows_set_aside_are_let_go_only_once_a_stream_proves_the_log_their_table_was_f
         store::count(&copy.core.conn().unwrap(), "aside_tables").unwrap(),
         0
     );
+}
+
+#[test]
+fn a_catch_up_between_a_hydration_and_its_table_s_fill_keeps_the_rows_set_aside() {
+    // The witness: the same catch-up over a table a fill has already owed.
+    for how in ["a fill whose table failed", "a fill whose table waits"] {
+        for restored in RESTORED {
+            let copy = holding(Some("before"));
+            shown(&copy, &put("mine"));
+            dropped(&copy, how);
+            caught_up(&copy, vec![], "11");
+            assert_eq!(state(&copy.core).as_deref(), Some("owed"));
+            assert_eq!(aside(&copy.core), ["mine"], "{how}");
+            assert_eq!(
+                recovered(&copy, restored),
+                [put("mine")],
+                "{how}, restored to {restored:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_table_the_server_answers_gone_has_its_rows_set_aside() {
+    let unnamed = json!({
+        "event_type": "rows.changed",
+        "item": {"id": "n1"},
+        "table": STEPS,
+        "batch": batch("99"),
+        "last_activity_at": LATER,
+        "rows": [{"id": R}],
+        "values_included": false,
+        "event_fingerprint": printed("12"),
+    });
+    let unnamed = scripted::event("12", "rows.changed", &unnamed.to_string());
+    let purged = |id: &str| {
+        let mut purge: Value =
+            serde_json::from_str(&scripted::item_payload("item.purged", id, LEDGER, 1)).unwrap();
+        purge["listed"] = false.into();
+        purge["event_fingerprint"] = printed("12").into();
+        scripted::event("12", "item.purged", &purge.to_string())
+    };
+    let gone = || {
+        vec![scripted::certified(scripted::refusal(
+            404,
+            "item_not_found",
+        ))]
+    };
+    for (case, event) in [
+        ("a read of the row an event names", Some(unnamed)),
+        (
+            "a read of the rows that name a purged item",
+            Some(purged("n2")),
+        ),
+        ("the fill of a table that still holds its rows", None),
+    ] {
+        for (then, expected) in [
+            ("restored", vec![put("mine")]),
+            ("purged", vec![]),
+            ("filled again", vec![]),
+        ] {
+            let copy = holding(Some("before"));
+            shown(&copy, &put("mine"));
+            copy.server.on(TABLES, gone());
+            copy.server.on(ROWS, gone());
+            let conn = copy.core.conn().unwrap();
+            conn.execute(
+                "INSERT INTO row_refs (item_id, name, row_id, target) VALUES ('n1', 'steps', ?1, 'n2')",
+                [R],
+            )
+            .unwrap();
+            match &event {
+                Some(event) => {
+                    drop(conn);
+                    caught_up(&copy, vec![event.clone()], "12");
+                }
+                None => {
+                    conn.execute("UPDATE item_tables SET state = 'owed'", [])
+                        .unwrap();
+                    drop(conn);
+                    filled(&copy);
+                }
+            }
+            assert_eq!(state(&copy.core), None, "{case}");
+            assert_eq!(aside(&copy.core), ["mine"], "{case}");
+            match then {
+                "restored" => {
+                    assert_eq!(recovered(&copy, Some("before")), expected, "{case}, {then}");
+                }
+                "purged" => {
+                    caught_up(&copy, vec![purged("n1").replace("id: 12", "id: 13")], "13");
+                    assert_eq!(aside(&copy.core), [] as [&str; 0], "{case}, {then}");
+                    assert_eq!(kept(&copy.core), expected, "{case}, {then}");
+                }
+                _ => {
+                    lists(&copy, Some("mine"));
+                    filled(&copy);
+                    caught_up(&copy, vec![], "12");
+                    assert_eq!(aside(&copy.core), [] as [&str; 0], "{case}, {then}");
+                    assert_eq!(kept(&copy.core), expected, "{case}, {then}");
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -668,40 +812,235 @@ fn a_restored_server_s_answer_to_a_write_in_flight_keeps_the_column_an_earlier_w
     }
 }
 
+/// An answer to an undo that left the row at `value`, or removed it.
+fn left_by_undo(value: Option<&str>) -> Value {
+    let Some(value) = value else {
+        return json!({"id": R, "outcome": "deleted", "version": null, "fingerprint": null, "values": null});
+    };
+    let values = json!({"a": value});
+    let print = crate::fingerprints::of_row(values.as_object().unwrap());
+    json!({"id": R, "outcome": "replaced", "version": 2, "fingerprint": print, "values": values})
+}
+
+/// Undoes the batch of the event `undone` at event `cursor`, which leaves the row at `value`, and takes the event.
+fn undo(copy: &Copy, cursor: &str, undone: &str, value: Option<&str>) {
+    copy.core.undo_rows("n1", STEPS, &batch(undone)).unwrap();
+    copy.server.on(
+        &format!("/items/n1/tables/steps/batches/{}/undo", batch(undone)),
+        vec![answer(json!({
+            "batch": batch(cursor),
+            "undoes": batch(undone),
+            "last_activity_at": LATER,
+            "results": [left_by_undo(value)],
+        }))],
+    );
+    copy.core.drain().unwrap();
+    let row = match value {
+        Some(value) => json!({"id": R, "values": {"a": value}, "version": 2}),
+        None => json!({"id": R, "deleted": true}),
+    };
+    let event = changed(cursor, &batch(cursor), LATER, row);
+    caught_up_uncompared(copy, vec![event], cursor);
+}
+
 #[test]
-fn an_undo_answered_while_the_table_is_owed_replaces_only_the_write_it_undoes() {
-    let last = batch("11");
-    for (undone, outcome, values, restored, expected) in [
-        (
-            &last,
-            "replaced",
-            Some("undone"),
-            Some("before"),
-            vec![put("undone")],
-        ),
-        (&last, "replaced", Some("undone"), None, vec![put("undone")]),
-        (&last, "deleted", None, None, vec![]),
-        // Only a server restored to before the last write undoes an earlier one.
-        (
-            &batch("9"),
-            "replaced",
-            Some("before"),
-            Some("before"),
-            vec![put("mine")],
-        ),
+fn undos_and_redos_newest_first_keep_what_a_table_never_dropped_keeps() {
+    let delete = json!({"op": "delete", "id": R});
+    // The row before this device's first write of it, which an undo of that write leaves.
+    for first in [Some("before"), None] {
+        // Each undo or redo: its event, that of the batch it undoes, and the row it leaves.
+        let undos = [
+            ("13", "12", Some("mine")),
+            ("14", "11", first),
+            ("15", "14", Some("mine")),
+            ("16", "13", Some("later")),
+        ];
+        for done in 1..=undos.len() {
+            let left = undos[done - 1].2;
+            for restored in [Some("before"), Some("mine"), None] {
+                let after = |table: &str, dropped_before_later: bool| {
+                    let copy = holding(first);
+                    shown(&copy, &put("mine"));
+                    let drop_rows = |held: &str| {
+                        if table == "never dropped" {
+                            return;
+                        }
+                        dropped(&copy, "a failed read");
+                        if table == "whole" {
+                            lists(&copy, Some(held));
+                            filled(&copy);
+                            assert_eq!(state(&copy.core).as_deref(), Some("whole"));
+                        } else {
+                            tables_fail(&copy);
+                        }
+                    };
+                    if dropped_before_later {
+                        drop_rows("mine");
+                    }
+                    copy.server.on("/events", vec![stream(vec![], "11", false)]);
+                    sent(&copy, "12", &put("later"), LATER);
+                    let later = own("12", &put("later"), LATER);
+                    caught_up_uncompared(&copy, vec![later], "12");
+                    if !dropped_before_later {
+                        drop_rows("later");
+                    }
+                    for (cursor, undone, value) in &undos[..done] {
+                        undo(&copy, cursor, undone, *value);
+                    }
+                    let mut kept = recovered(&copy, restored);
+                    for op in &mut kept {
+                        op.as_object_mut().unwrap().remove("version");
+                    }
+                    kept
+                };
+                let expected = after("never dropped", false);
+                match (left, restored) {
+                    (left, restored) if left == restored => assert!(expected.is_empty()),
+                    (Some(left), _) => assert_eq!(expected, [put(left)]),
+                    (None, _) => assert_eq!(expected, [delete.clone()]),
+                }
+                for table in ["whole", "owed"] {
+                    for dropped_before_later in [true, false] {
+                        assert_eq!(
+                            after(table, dropped_before_later),
+                            expected,
+                            "{table}, from {first:?}, {done} undone, restored to {restored:?}, dropped before the later write: {dropped_before_later}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_undo_a_restored_server_answers_of_an_earlier_batch_keeps_the_later_row() {
+    for (undone, value, restored) in [
+        ("11", Some("before"), Some("before")),
+        ("11", None, None),
+        // A batch no kept answer names.
+        ("9", Some("before"), Some("before")),
+        ("9", None, None),
     ] {
         let copy = holding(Some("before"));
         shown(&copy, &put("mine"));
-        let undo = in_flight(&copy, copy.core.undo_rows("n1", STEPS, undone).unwrap());
+        copy.server.on("/events", vec![replay(vec![], "11")]);
+        sent(&copy, "12", &put("later"), LATER);
+        caught_up(&copy, vec![own("12", &put("later"), LATER)], "12");
+        let older = in_flight(
+            &copy,
+            copy.core.undo_rows("n1", STEPS, &batch(undone)).unwrap(),
+        );
         dropped(&copy, "a failed read");
-        let mut result = json!({"id": R, "outcome": outcome});
-        if let Some(value) = values {
-            let values = json!({"a": value});
-            result["fingerprint"] = crate::fingerprints::of_row(values.as_object().unwrap()).into();
-            result["values"] = values;
+        answered(&copy, &older, left_by_undo(value));
+        assert_eq!(aside(&copy.core), ["later"]);
+        assert_eq!(
+            recovered(&copy, restored),
+            [put("later")],
+            "{undone}, {value:?}"
+        );
+    }
+}
+
+#[test]
+fn an_undo_is_taken_where_the_row_stands_as_its_batch_left_it() {
+    enum Did {
+        Put(&'static str),
+        Undo(&'static str, Option<&'static str>),
+        Unchanged(&'static str),
+    }
+    use Did::{Put, Unchanged, Undo};
+    // Each batch with what it did, and the row set aside after the last.
+    for (case, batches, left) in [
+        (
+            "writes sent together",
+            vec![
+                ("a", Put("mine")),
+                ("b", Put("one")),
+                ("b", Put("later")),
+                ("c", Undo("b", Some("mine"))),
+                ("d", Undo("a", Some("before"))),
+            ],
+            "before",
+        ),
+        (
+            "a batch that left the row as it found it",
+            vec![
+                ("a", Put("mine")),
+                ("b", Put("other")),
+                ("b", Put("mine")),
+                ("-", Unchanged("b")),
+                ("c", Undo("a", Some("before"))),
+            ],
+            "before",
+        ),
+        (
+            "the witness, with that batch not undone",
+            vec![
+                ("a", Put("mine")),
+                ("b", Put("other")),
+                ("b", Put("mine")),
+                ("c", Undo("a", Some("before"))),
+            ],
+            "mine",
+        ),
+        (
+            "another client's change between two writes, put back",
+            vec![
+                ("a", Put("mine")),
+                ("b", Put("later")),
+                ("c", Undo("b", Some("theirs"))),
+                ("d", Undo("a", Some("before"))),
+            ],
+            "theirs",
+        ),
+        (
+            "a redo of an undo that was not taken",
+            vec![
+                ("a", Put("mine")),
+                ("b", Undo("older", Some("before"))),
+                ("c", Undo("b", Some("oldest"))),
+            ],
+            "mine",
+        ),
+    ] {
+        let copy = holding(Some("before"));
+        shown(&copy, &put("start"));
+        dropped(&copy, "a failed read");
+        let conn = copy.core.conn().unwrap();
+        for (seq, (batch, did)) in batches.iter().enumerate() {
+            let (kind, body, result) = match did {
+                Put(value) => {
+                    let mut result = left_by_undo(Some(value));
+                    result.as_object_mut().unwrap().remove("values");
+                    ("write_rows", json!({"operations": [put(value)]}), result)
+                }
+                Undo(undone, value) => {
+                    ("undo_rows", json!({"batch": undone}), left_by_undo(*value))
+                }
+                Unchanged(undone) => (
+                    "undo_rows",
+                    json!({"batch": undone}),
+                    json!({"id": R, "outcome": "unchanged"}),
+                ),
+            };
+            let id = format!("w{seq}");
+            conn.execute(
+                "INSERT INTO queue (id, kind, item_id, row_table, idempotency_key, payload, sent, queued_at)
+                 VALUES (?1, ?2, 'n1', 'steps', ?1, ?3, 1, 'at')",
+                [&id, kind, &body.to_string()],
+            )
+            .unwrap();
+            let write = store::queued_write(&conn, &id).unwrap().unwrap();
+            let results = [result];
+            if !matches!(did, Unchanged(_)) {
+                crate::restored_rows::keep_receipts(&conn, &write, batch, LATER, &results, true)
+                    .unwrap();
+            }
+            crate::restored_rows::fold(&conn, &write, Some(LATER), &results).unwrap();
         }
-        answered(&copy, &undo, result);
-        assert_eq!(recovered(&copy, restored), expected, "{undone}, {outcome}");
+        drop(conn);
+        assert_eq!(aside(&copy.core), [left], "{case}");
     }
 }
 

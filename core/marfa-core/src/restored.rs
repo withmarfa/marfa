@@ -140,7 +140,7 @@ impl Opening {
             if payload.resume_checked.is_none() {
                 return Heard::Unchecked;
             }
-            self.proven = true;
+            self.proven = payload.resume_checked == Some(true);
         }
         let Some((anchor, print)) = &self.anchor else {
             return match id.and_then(crate::reach::cursor) {
