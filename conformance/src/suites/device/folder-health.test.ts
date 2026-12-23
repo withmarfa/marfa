@@ -18,6 +18,7 @@ import {
 
 import { join } from "node:path";
 import {
+  answers,
   SCRIPTED_INSTANCE,
   copyItemEvent,
   copyLiveReplay,
@@ -631,18 +632,16 @@ it("reports unavailable, and not credential_refused, for a read the server answe
 });
 
 it.each([
-  [429, "rate_limited"],
-  [500, "internal_error"],
-  [503, "unavailable"],
+  // Names a short wait, which the push makes twice before it gives up.
+  [429, answers.rateLimited(1)],
+  [500, refusal(500, "internal_error", "try again")],
+  [503, refusal(503, "unavailable", "try again")],
 ] as const)(
   "reports unavailable while the server answers a read %s",
-  async (status, code) => {
+  async (status, failure) => {
     let failing = false;
     harness = await folderHarness(`health-answers-${String(status)}`, {
-      events: [
-        () =>
-          failing ? refusal(status, code, "try again") : copyReplay("1", []),
-      ],
+      events: [() => (failing ? failure : copyReplay("1", []))],
     });
     scriptFolderWrites(harness);
     expect((await harness.folder.push()).ok).toBe(true);
