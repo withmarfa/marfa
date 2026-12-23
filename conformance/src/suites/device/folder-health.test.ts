@@ -631,12 +631,14 @@ it("reports unavailable, and not credential_refused, for a read the server answe
   ]);
 });
 
-it.each([
+const FAILED_READS = [
   // Names a short wait, which the push makes twice before it gives up.
   [429, answers.rateLimited(1)],
   [500, refusal(500, "internal_error", "try again")],
   [503, refusal(503, "unavailable", "try again")],
-] as const)(
+] as const;
+
+it.each(FAILED_READS)(
   "reports unavailable while the server answers a read %s",
   async (status, failure) => {
     let failing = false;
