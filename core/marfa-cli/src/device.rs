@@ -997,7 +997,10 @@ pub struct CreateArgs {
     /// Edges to make with it, as a JSON object of edge type to a list of the
     /// ids of the items they point to. Queued and sent as one write with the item: if the server
     /// refuses any, it makes none of them and the item stays in the queue as
-    /// refused.
+    /// refused. Where `--source-id` names an item the server holds, each list
+    /// replaces the item's edges of its type. The server refuses the item
+    /// with `version_conflict` instead of deleting an edge that the working
+    /// copy did not show when the item was queued.
     #[arg(long, value_name = "JSON")]
     pub edges: Option<String>,
     /// The source to stamp it with.

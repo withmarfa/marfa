@@ -3170,6 +3170,46 @@ If the server answers the lookup of a create's natural key `401` naming its cont
 
 **Tests:** `device/queue.test.ts › parks the queue when the lookup of a create's natural key refuses the credential`.
 
+### `queue-and-verdicts/keyed-create-edges-lookup`
+
+When a device first sends a create that carries a `source_id` and names `edges`, a device MUST first ask `POST /items/lookup` with `include: ["edges"]` for the item that holds the natural key.
+
+**Reason:** the server replaces the edges of each type such a create names (`items/update-inline-edges-all`), so the device asks which edges stand, whether or not the create names a tier and whether or not the copy holds the item. The keys of several such creates of one type and source are asked together, in requests of at most 100 keys and 256 KiB, since each answer carries up to 50 edges of each type. A create never sent is asked about again in a later drain. No page carries such a create (`queue-and-verdicts/create-pages`), so a first sync of them sends one request more for each hundred.
+
+**Tests:** `device/create-edges-read-live.test.ts › deletes no edge the copy did not show with a create by natural key, and refuses the create`, `› takes a create by natural key that names every edge its item holds, with or without another, whether or not the copy holds the item`.
+
+### `queue-and-verdicts/keyed-create-names-edges`
+
+When a device first sends a create that carries a `source_id` and names `edges`, a device MUST name under `read_edges`, for each edge type the create names, exactly the item's edges of that type that the create names again, or that the copy showed the item with, under the same properties, when the create was queued, each by the `id` and `version` the server gives it.
+
+**Reason:** the server refuses the create `409 version_conflict` where the item holds any other edge of the type (`edges/inline-read-upsert-stale`), one drawn after the lookup among them, so no edge the person never saw is deleted, and the refused create stays in the queue (`queue-and-verdicts/landed-refused`). An edge the copy held beneath one of this device's own waiting writes counts as shown. An edge that another writer has changed since is not the one the copy showed. A create that names every edge the item holds deletes none, so it is taken though the copy never held the item. Once the copy shows the other edges, the same create made again replaces them.
+
+**Tests:** `device/create-edges-read-live.test.ts › deletes no edge the copy did not show with a create by natural key, and refuses the create`, `› takes a create by natural key that names every edge its item holds, with or without another, whether or not the copy holds the item`, `› removes an edge the copy showed when a create by natural key left it out`, `› deletes no edge another writer changed since the copy showed it with a create by natural key`, `› keeps the edges of the device that drained first where two save one natural key offline with different edges`, `› takes a create by natural key behind this device's own writes to the edges it replaces`, `› reads every edge of an item that holds more than one page of them before it sends a create by its natural key`, `› replaces the edges of an item with a create by its natural key made again once the copy shows them`, `› sends a create by natural key whose answer was lost again as it first went, and it is taken`.
+
+### `queue-and-verdicts/keyed-create-edges-unread`
+
+If the server refuses the lookup `queue-and-verdicts/keyed-create-edges-lookup` describes with a status no retry clears, or the source of a create naming none cannot be learned, then a device MUST name an empty list under `read_edges` for each edge type the create names.
+
+**Reason:** the device cannot say which edges the item holds. The server makes a new item from the create as from any other (`edges/inline-read-create-match`), and refuses one that would replace an edge.
+
+**Tests:** `device/queue.test.ts › names no edge as read in a create that names edges where a lookup cannot say which its item holds`.
+
+### `queue-and-verdicts/keyed-create-edges-landed`
+
+If the server refuses `409 version_conflict` a create that names `read_edges` and was sent before without an answer, and a read of the item its natural key names finds all that the create sent, then a device MUST give the create the verdict `accepted`.
+
+**Reason:** the server keeps the answer under an `Idempotency-Key` only for a time (`items/idempotency-expired`). After that, the create meets the edges its own first send drew.
+
+**Tests:** `device/create-edges-read-live.test.ts › accepts a create by natural key sent again once the server keeps no answer under its key, where the item holds what the create sent, and refuses one another writer overtook`.
+
+### `queue-and-verdicts/keyed-create-edges-released`
+
+When a caller releases a create that names `read_edges` and is blocked `conflict_unresolved`, a device MUST send it naming under `read_edges` the edges `queue-and-verdicts/keyed-create-names-edges` gives for what the copy shows at the release.
+
+**Reason:** a create that names the `id` of the item its natural key holds is blocked rather than refused. The person who releases it decides on the edges the copy shows them then.
+
+**Tests:** `device/create-edges-read-live.test.ts › judges a create blocked for the edges of the item it names by what the copy shows when it is released`.
+
 ### `queue-and-verdicts/create-outside-pinned`
 
 When a caller creates an item the copy's slice does not take, by its type, its tier or its slice's query, a device MUST pin it when it is queued.

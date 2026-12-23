@@ -855,6 +855,7 @@ pub struct Draft {
     pub capture_longitude: Option<f64>,
     /// Edge type to the ids of the items it points at.
     /// They are queued and sent with the create as one write: if the server refuses any, it makes none and the create stays in the queue as refused.
+    /// Where `source_id` names an item the server holds, each list replaces the item's edges of its type. An edge that the copy did not show when the create was queued is never deleted: the server refuses the create with `version_conflict`.
     #[uniffi(default)]
     pub edges: HashMap<String, Vec<String>>,
     /// The version this create is conditional on, where its natural key resolves a row the server holds.

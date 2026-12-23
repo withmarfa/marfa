@@ -2,17 +2,21 @@ use super::classify::{
     Classified, classify, failure_of, not_the_writes, print_unfilled, put_verdict, refine,
     refused_when_moved, tell,
 };
-use super::ends::ends_taking_an_answer;
+use super::ends::{Failed, ends_taking_an_answer, failed};
 use super::outgoing::Sent;
+use super::read_back::Unreadable;
+use super::resend::{self, Judged};
 use super::rows;
 use super::send::{Pass, answer_fault, park_for_credential};
-use super::settle::{Settled, committed, finish_counted, receipt_key, settle, verdict_of};
+use super::settle::{
+    Settled, committed, finish_counted, found_answer, receipt_key, settle, verdict_of,
+};
 use super::stuck::{Met, Suspect, Turn, count_failure, set_aside};
-use super::walk::{Flow, Going, Step, Walk};
+use super::walk::{Flow, Going, Step, Walk, step};
 use crate::http::Answer;
 use crate::model::{BlockedReason, QueuedWrite, Verdict, WriteKind};
 use crate::store;
-use crate::{Core, Result};
+use crate::{Core, Result, telemetry};
 
 impl Walk<'_> {
     pub(super) fn take(
@@ -23,6 +27,7 @@ impl Walk<'_> {
         turn: &Turn,
     ) -> Step<()> {
         let row = &going.row;
+        let sent = step!(self.landed_before(pass, going, sent)?);
         if let Ok(answer) = &sent.answer {
             pass.report.waited(answer.retry_after_seconds);
         }
@@ -154,6 +159,58 @@ impl Walk<'_> {
             ));
         }
         Ok(Ok(()))
+    }
+
+    // A create that names the edges it read, sent again once the server keeps no answer under its key, meets the edges its own first send made.
+    fn landed_before(&mut self, pass: &mut Pass<'_>, going: &Going, sent: Sent) -> Step<Sent> {
+        let stale = sent
+            .answer
+            .as_ref()
+            .is_ok_and(|answer| answer.status == 409 && answer.code == "version_conflict");
+        if !stale
+            || !sent.resent
+            || going.row.kind != WriteKind::CreateItem
+            || going.body.get("read_edges").is_none()
+        {
+            return Ok(Ok(sent));
+        }
+        // Read by its natural key, so that all the create sent is compared.
+        let mut keyed = going.body.clone();
+        if let Some(body) = keyed.as_object_mut() {
+            body.shift_remove("id");
+        }
+        let own = self.lookups.own.clone().flatten();
+        let judged = resend::judge(
+            pass.core,
+            pass.http,
+            pass.stop,
+            pass.reach,
+            &going.row,
+            &keyed,
+            own.as_deref(),
+        );
+        match judged {
+            Ok(Judged::Applied(Some(found))) => {
+                let (answer, shape) = found_answer(&going.row, sent.shape, Some(found));
+                Ok(Ok(Sent {
+                    answer: Ok(answer),
+                    shape,
+                    resent: true,
+                    applied: true,
+                }))
+            }
+            Ok(_) => Ok(Ok(sent)),
+            Err(error) => match failed(error) {
+                Failed::Fatal(error) => Err(error),
+                Failed::Unanswered(error) => {
+                    telemetry::degraded!(&error);
+                    pass.report.unavailable_for(Unreadable::by(&error));
+                    self.postpone(pass, &going.row.id);
+                    Ok(Err(Flow::Next))
+                }
+                Failed::Refused(_) => Ok(Ok(sent)),
+            },
+        }
     }
 
     fn go_again(&mut self, pass: &mut Pass<'_>, row: &QueuedWrite, settled: Settled, turn: &Turn) {

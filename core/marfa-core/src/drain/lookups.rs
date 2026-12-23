@@ -1,22 +1,27 @@
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 
+use super::create_edges;
 use super::ends::{Failed, failed};
 use crate::error::CoreError;
-use crate::http::Http;
+use crate::http::{Http, KeyHeld};
 use crate::model::{QueuedWrite, WriteKind};
 use crate::store;
+use crate::wire::WireEdge;
 use crate::{Core, Result};
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone)]
 enum Known {
-    Held,
+    // The item, where the lookup asked for its edges.
+    Held(Option<KeyHeld>),
     Unheld,
     Unknown,
 }
 
+type Key = (String, String, String);
+
 pub(super) struct Lookups {
-    keys: HashMap<(String, String, String), Known>,
+    keys: HashMap<Key, Known>,
     // `None` until learned; `Some(None)` where the server names none.
     pub(super) own: Option<Option<String>>,
 }
@@ -44,6 +49,28 @@ impl Lookups {
             });
         }
     }
+
+    pub(super) fn forget_edges_of(&mut self, edge: &QueuedWrite) {
+        let from = [
+            edge.item_id.as_deref(),
+            edge.body.get("from_id").and_then(serde_json::Value::as_str),
+        ];
+        self.keys.retain(|_, known| {
+            !matches!(known, Known::Held(Some(held)) if from.contains(&Some(held.id.as_str())))
+        });
+    }
+
+    fn known(&self, key: &Key, edges: bool) -> Option<&Known> {
+        self.keys
+            .get(key)
+            .filter(|known| !edges || !matches!(known, Known::Held(None)))
+    }
+}
+
+fn edges_named(body: &serde_json::Value) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    body.get("edges")?
+        .as_object()
+        .filter(|edges| !edges.is_empty())
 }
 
 // The body decided is saved before the send, so every retry under the write's key sends it again.
@@ -64,7 +91,7 @@ pub(super) fn payload_to_send(
     if row.kind != WriteKind::CreateItem {
         return Ok(Ok(payload));
     }
-    let mut body: serde_json::Value = serde_json::from_str(&payload)?;
+    let body: serde_json::Value = serde_json::from_str(&payload)?;
     let text = |key: &str| {
         body.get(key)
             .and_then(serde_json::Value::as_str)
@@ -79,41 +106,99 @@ pub(super) fn payload_to_send(
     {
         return Ok(Err(error));
     }
-    let tier = {
+    let chosen = {
         let conn = core.conn()?;
-        match store::chosen_tier(&conn, &row.id)? {
-            Some(tier) if store::unsent(&conn, &row.id)? => tier,
-            _ => return Ok(Ok(payload)),
+        if !store::unsent(&conn, &row.id)? {
+            return Ok(Ok(payload));
         }
+        store::chosen_tier(&conn, &row.id)?
     };
+    let named = edges_named(&body);
+    if chosen.is_none() && named.is_none() {
+        return Ok(Ok(payload));
+    }
     let known = match lookups.source(&body) {
         // The lookup's schema refuses an empty value.
         Some(source) if !source.is_empty() && !source_id.is_empty() => {
             let key = (r#type, source, source_id);
-            if !lookups.keys.contains_key(&key) {
-                let asked = keys_to_ask(core, all, &key, lookups)?;
-                if let Err(error) = ask(http, stop, &key.0, &key.1, &asked, &mut lookups.keys)? {
+            if lookups.known(&key, named.is_some()).is_none() {
+                let asked = keys_to_ask(core, all, &key, named.is_some(), lookups)?;
+                let asking = Asking {
+                    r#type: &key.0,
+                    source: &key.1,
+                    edges: named.is_some(),
+                };
+                if let Err(error) = ask(http, stop, &asking, &asked, &mut lookups.keys)? {
                     return Ok(Err(error));
                 }
             }
-            lookups.keys.get(&key).copied().unwrap_or(Known::Unknown)
+            lookups.keys.get(&key).cloned().unwrap_or(Known::Unknown)
         }
         _ => Known::Unknown,
     };
+    let served = match (&known, named) {
+        (Known::Held(Some(held)), Some(named)) => match whole_edges(http, stop, held, named)? {
+            Ok(served) => served,
+            Err(error) => return Ok(Err(error)),
+        },
+        _ => Vec::new(),
+    };
+    // Read again: the item's time can have been cleared from the body while the server was asked.
+    let mut conn = core.conn()?;
+    let tx = conn.transaction()?;
+    let payload = store::payload_of(&tx, &row.id)?;
+    let mut body: serde_json::Value = serde_json::from_str(&payload)?;
+    let read = edges_named(&body)
+        .map(|named| store::edges_read(&tx, &row.id, named, &served))
+        .transpose()?;
     let Some(object) = body.as_object_mut() else {
         return Ok(Ok(payload));
     };
-    if known == Known::Unheld {
-        object.insert("tier".into(), tier.as_str().into());
-    } else {
-        object.shift_remove("tier");
+    if let Some(tier) = chosen {
+        if matches!(known, Known::Unheld) {
+            object.insert("tier".into(), tier.as_str().into());
+        } else {
+            object.shift_remove("tier");
+        }
+    }
+    if let Some(read) = read {
+        object.insert("read_edges".into(), read);
     }
     let decided = body.to_string();
     if decided != payload {
-        store::set_unsent_payload(&*core.conn()?, &row.id, &decided)?;
+        store::set_unsent_payload(&tx, &row.id, &decided)?;
+        tx.commit()?;
         crate::row_writes::note_changed_in_place();
     }
     Ok(Ok(decided))
+}
+
+// A refused listing leaves edges out, and the server then refuses the create, which names fewer than it holds.
+fn whole_edges(
+    http: &Http,
+    stop: &AtomicBool,
+    held: &KeyHeld,
+    named: &serde_json::Map<String, serde_json::Value>,
+) -> Result<std::result::Result<Vec<WireEdge>, CoreError>> {
+    let mut served = Vec::new();
+    for (edge_type, block) in &held.edges {
+        if !named.contains_key(edge_type) {
+            continue;
+        }
+        served.extend(block.data.iter().cloned());
+        if block.next_cursor.is_none() {
+            continue;
+        }
+        match create_edges::listing(http, stop, &held.id, edge_type, block.next_cursor.clone()) {
+            Ok(rest) => served.extend(rest),
+            Err(error) => match failed(error) {
+                Failed::Fatal(error) => return Err(error),
+                Failed::Unanswered(error) => return Ok(Err(error)),
+                Failed::Refused(_) => {}
+            },
+        }
+    }
+    Ok(Ok(served))
 }
 
 // `device/write-names-fingerprint`: the fingerprint goes beside the version the body names, and is
@@ -175,21 +260,32 @@ fn own_source(
     Ok(Ok(()))
 }
 
+struct Asking<'a> {
+    r#type: &'a str,
+    source: &'a str,
+    edges: bool,
+}
+
 fn ask(
     http: &Http,
     stop: &AtomicBool,
-    r#type: &str,
-    source: &str,
+    asking: &Asking<'_>,
     asked: &[String],
-    keys: &mut HashMap<(String, String, String), Known>,
+    keys: &mut HashMap<Key, Known>,
 ) -> Result<std::result::Result<(), CoreError>> {
+    let (r#type, source) = (asking.r#type, asking.source);
+    let most = if asking.edges {
+        crate::http::LOOKUP_EDGES_LIMIT
+    } else {
+        crate::http::LOOKUP_LIMIT
+    };
     let mut start = 0;
     while start < asked.len() {
         let mut end = start;
         let mut bytes = serde_json::json!({ "type": r#type, "source": source, "source_ids": [] })
             .to_string()
             .len();
-        while end < asked.len() && end - start < crate::http::LOOKUP_LIMIT {
+        while end < asked.len() && end - start < most {
             let more = serde_json::Value::from(asked[end].as_str())
                 .to_string()
                 .len()
@@ -200,7 +296,7 @@ fn ask(
             bytes += more;
             end += 1;
         }
-        if let Err(error) = ask_batch(http, stop, r#type, source, &asked[start..end], keys)? {
+        if let Err(error) = ask_batch(http, stop, asking, &asked[start..end], keys)? {
             return Ok(Err(error));
         }
         start = end;
@@ -211,14 +307,14 @@ fn ask(
 fn ask_batch(
     http: &Http,
     stop: &AtomicBool,
-    r#type: &str,
-    source: &str,
+    asking: &Asking<'_>,
     batch: &[String],
-    keys: &mut HashMap<(String, String, String), Known>,
+    keys: &mut HashMap<Key, Known>,
 ) -> Result<std::result::Result<(), CoreError>> {
+    let (r#type, source, edges) = (asking.r#type, asking.source, asking.edges);
     let asked = (r#type.to_string(), source.to_string(), batch.to_vec());
-    let known = match crate::catch_up::ask_unless_stopped(stop, http, move |http| {
-        http.keys_held(&asked.0, &asked.1, &asked.2)
+    let mut known = match crate::catch_up::ask_unless_stopped(stop, http, move |http| {
+        http.keys_held(&asked.0, &asked.1, &asked.2, edges)
     }) {
         Ok(held) => Some(held),
         Err(error) => match failed(error) {
@@ -226,18 +322,20 @@ fn ask_batch(
             Failed::Unanswered(error) => return Ok(Err(error)),
             Failed::Refused(true) if batch.len() > 1 => {
                 let (first, second) = batch.split_at(batch.len() / 2);
-                if let Err(error) = ask_batch(http, stop, r#type, source, first, keys)? {
+                if let Err(error) = ask_batch(http, stop, asking, first, keys)? {
                     return Ok(Err(error));
                 }
-                return ask_batch(http, stop, r#type, source, second, keys);
+                return ask_batch(http, stop, asking, second, keys);
             }
             Failed::Refused(_) => None,
         },
     };
     for source_id in batch {
-        let answer = match &known {
-            Some(held) if held.contains(source_id) => Known::Held,
-            Some(_) => Known::Unheld,
+        let answer = match &mut known {
+            Some(held) => match held.remove(source_id) {
+                Some(item) => Known::Held(edges.then_some(item)),
+                None => Known::Unheld,
+            },
             None => Known::Unknown,
         };
         keys.insert((r#type.into(), source.into(), source_id.clone()), answer);
@@ -248,7 +346,8 @@ fn ask_batch(
 fn keys_to_ask(
     core: &Core,
     all: &[QueuedWrite],
-    key: &(String, String, String),
+    key: &Key,
+    edges: bool,
     lookups: &Lookups,
 ) -> Result<Vec<String>> {
     let (r#type, source, source_id) = key;
@@ -270,10 +369,11 @@ fn keys_to_ask(
             continue;
         };
         if asked.iter().any(|asked| asked == named)
+            || edges_named(&other.body).is_some() != edges
             || lookups
-                .keys
-                .contains_key(&(r#type.clone(), source.clone(), named.to_string()))
-            || store::chosen_tier(&conn, &other.id)?.is_none()
+                .known(&(r#type.clone(), source.clone(), named.to_string()), edges)
+                .is_some()
+            || (!edges && store::chosen_tier(&conn, &other.id)?.is_none())
             || !store::unsent(&conn, &other.id)?
         {
             continue;

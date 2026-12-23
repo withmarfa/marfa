@@ -619,6 +619,16 @@ pub fn release_tracking_instance_changes(
     {
         super::restored::copy_unproven_edit(conn, id)?;
     }
+    // Judged again by the edges the copy shows the person now.
+    if verdict == Some(Verdict::Blocked)
+        && reason.as_deref() == Some(BlockedReason::ConflictUnresolved.as_str())
+        && kind.parse::<WriteKind>()? == WriteKind::CreateItem
+        && let Some(write) = queued_write(conn, id)?
+        && write.body.get("read_edges").is_some()
+    {
+        super::record_shown_edges(conn, id, write.item_id.as_slice())?;
+        mark_unsent(conn, id)?;
+    }
     if fresh_key_on_release(verdict, reason.as_deref()) {
         crate::row_writes::spend_key(conn, &batch[0])?;
         forget_versions_named(conn, &batch[0])?;

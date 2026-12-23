@@ -17,6 +17,7 @@ mod reads;
 mod removing;
 pub(crate) mod restored;
 mod rows;
+mod shown_edges;
 mod stamps;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -45,6 +46,7 @@ pub(crate) use read_only::*;
 pub use reads::*;
 pub(crate) use removing::*;
 pub use rows::*;
+pub(crate) use shown_edges::*;
 pub use stamps::*;
 pub use time::*;
 pub(crate) use unproven::prove_queued;

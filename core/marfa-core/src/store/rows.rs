@@ -6,6 +6,7 @@ use super::marks::{item_held, pinned, purged_key, unpin};
 use super::meta::{META_SLICE_EDGE_TYPES, meta_get, meta_set};
 use super::queue::{edge_write_waits, read_writes, refollow, waiting_writes};
 use super::reads::edge_ends;
+use super::shown_edges::readdress_shown_edges;
 use super::stamps::{beneath_row, drop_beneath, keep_beneath_item, settle_read_back};
 use super::verdicts::{Answered, payload_of, record_verdict};
 use crate::error::CoreError;
@@ -308,6 +309,7 @@ fn redraw_edges_of_creates(
         let Some(source) = create.item_id.as_deref() else {
             continue;
         };
+        readdress_shown_edges(conn, &create.id, local, answered)?;
         let mut body: Value = serde_json::from_str(&payload_of(conn, &create.id)?)?;
         let Some(edges) = body.get_mut("edges").and_then(Value::as_object_mut) else {
             continue;
