@@ -10,6 +10,7 @@ mod lifecycle;
 mod logs;
 mod names;
 mod native;
+mod process;
 mod prompt;
 mod ran;
 mod registered;
@@ -117,6 +118,8 @@ pub enum ServerCommand {
     /// is down: it is what the login agent runs.
     Start(StartArgs),
     /// Stop the server, keeping the service, its data and its settings.
+    ///
+    /// It returns once the server has ended. A server that goes on running after that wait is an error that names its process ID.
     Stop(DirArgs),
     /// Stop the server and start it again, so that it reads `marfa.env`
     /// anew.

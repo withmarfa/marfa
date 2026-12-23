@@ -10,6 +10,7 @@ import { collectUntil, withStream } from "../../utils/stream.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
+  STOP_WITHIN_MS,
   stopFreshServers,
 } from "../../utils/fresh-server.js";
 
@@ -37,8 +38,6 @@ const WRITTEN = 16 * 1024 * 1024;
 /** The ping interval `events.md` states, and room beyond it. */
 const PING_MS = 30_000;
 const BODY = "x".repeat(90_000);
-/** What a container runtime allows a stop, less the room it needs to kill. */
-const STOP_BUDGET_MS = 8_000;
 
 async function stalledSubscriber(
   apiUrl: string,
@@ -231,7 +230,7 @@ describe("a reader that stops reading", () => {
         const stoppedAt = Date.now();
         fresh.signal("SIGTERM");
         expect(await fresh.exit()).toMatchObject({ code: 0, signal: null });
-        expect(Date.now() - stoppedAt).toBeLessThan(STOP_BUDGET_MS);
+        expect(Date.now() - stoppedAt).toBeLessThan(STOP_WITHIN_MS);
       } finally {
         socket.destroy();
       }

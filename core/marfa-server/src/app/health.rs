@@ -18,7 +18,7 @@ use super::refusal::{Code, Refusal};
 use super::restore_running;
 use crate::db::{Write, volume};
 
-const PROBE_WAIT: Duration = Duration::from_secs(2);
+pub(super) const PROBE_WAIT: Duration = Duration::from_secs(2);
 const WRITE_REUSE: Duration = Duration::from_secs(10);
 const DISK_DOWN_BELOW: u64 = 1024 * 1024;
 const DISK_DEGRADED_FLOOR: u64 = 64 * 1024 * 1024;

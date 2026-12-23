@@ -190,6 +190,17 @@ put_back() {
   echo "marfa-server will not start on the database (exit status 78); so the programs that last ran on this install were put back" >> "$2"
 }
 echo "$*" >> "$H/launchctl.log"
+# `interrupt` names a signal to send, as a terminal or a dropped session would,
+# to this process and to marfa once the agent is unloaded. A launchctl that was
+# ended by it never writes `survived`.
+interrupt_here() {
+  [ -e "$S/interrupt" ] || return 0
+  sig=$(cat "$S/interrupt")
+  [ "$1" = bootout ] && kill -"$sig" "$PPID"
+  kill -"$sig" $$
+  echo "$1" >> "$H/survived"
+  return 0
+}
 label=$(printf '%s' "$*" | sed -n 's/.*so\.marfa\.server\.\([a-z0-9_-]*\).*/\1/p')
 spawn() {
   [ -e "$H/loaded-$label" ] || return 0
@@ -228,12 +239,14 @@ case "$1" in
   bootstrap)
     [ -e "$H/bootstrap-fails" ] && { echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; }
     label=$(basename "$3" .plist | sed 's/^so\.marfa\.server\.//')
-    touch "$H/loaded-$label"; rm -f "$H/stopped-$label"; begin "$3" ;;
+    touch "$H/loaded-$label"; rm -f "$H/stopped-$label"; interrupt_here bootstrap; begin "$3" ;;
   kickstart)
-    [ "$2" = -k ] && [ -e "$H/restart-fails" ] && { echo "Could not kickstart service: 5: Input/output error" >&2; exit 5; }
-    if [ "$2" = -k ] && [ ! -e "$H/restart-ignored" ]; then rm -f "$S"/go-* "$H/pid-$label"; settled; fi
     rm -f "$H/stopped-$label"; f="$H/Library/LaunchAgents/so.marfa.server.$label.plist"; [ -e "$f" ] || f="$H/../install/so.marfa.server.$label.plist"; begin "$f" ;;
-  bootout) rm -f "$H/loaded-$label" "$H/pid-$label" "$S"/go-*; settled ;;
+  bootout)
+    [ -e "$H/restart-fails" ] && { echo "Boot-out failed: 5: Input/output error" >&2; exit 5; }
+    [ -e "$H/restart-ignored" ] || rm -f "$H/pid-$label"
+    rm -f "$H/loaded-$label" "$S"/go-*; settled
+    interrupt_here bootout ;;
 esac
 "#;
 
@@ -379,6 +392,11 @@ if [ -n "$FAKE_SERVER_UPGRADE" ]; then
 fi
 if [ -n "$FAKE_SERVER_SETTLES" ]; then rm -f "$MARFA_INSTALL_DIR/data/update/pending.json"; fi
 if [ -n "$FAKE_SERVER_SAYS" ]; then echo "$FAKE_SERVER_SAYS"; fi
+if [ -n "$FAKE_SERVER_DEAF" ]; then
+  trap '' TERM INT
+  touch "$FAKE_DOCKER_STATE/ready"
+  while :; do sleep 0.1; done
+fi
 if [ -n "$FAKE_SERVER_HANG" ]; then
   touch "$FAKE_DOCKER_STATE/ready"
   while :; do sleep 0.1; done
@@ -512,7 +530,7 @@ impl Rig {
         }
         let output = output_of(&mut command);
         (
-            output.status.code().unwrap(),
+            output.status.code().unwrap_or(-1),
             String::from_utf8_lossy(&output.stdout).into_owned(),
             String::from_utf8_lossy(&output.stderr).into_owned(),
         )
@@ -2562,7 +2580,7 @@ impl Rig {
 
     fn restarts(&self) -> usize {
         let word = if cfg!(target_os = "macos") {
-            "kickstart -k"
+            "bootout "
         } else {
             " restart "
         };
@@ -2660,6 +2678,7 @@ fn running_a_native_install_again_changes_nothing() {
             .lines()
             .skip(calls)
             .any(|line| line.contains("bootstrap")
+                || line.contains("bootout")
                 || line.contains("kickstart")
                 || line.contains("restart")),
         "the second run reloaded the service: {}",
@@ -2752,6 +2771,61 @@ fn a_native_run_that_finds_the_service_not_answering_on_its_port_restarts_it() {
     rig.native_installed(&["--access", "local"]);
     assert_eq!(rig.restarts(), restarts + 1, "{}", rig.manager_log());
     assert!(answers(rig.port));
+}
+
+#[cfg(target_os = "macos")]
+const HELD_SIGNALS: [&str; 3] = ["INT", "TERM", "HUP"];
+
+#[cfg(target_os = "macos")]
+fn survives_a_signal_between_unload_and_load(rig: &Rig, signal: &str, again: &[&str]) {
+    let survived = rig.home().join("survived");
+    fs::write(rig.state.join("interrupt"), signal).unwrap();
+    let (code, stdout, stderr) = rig.native(again);
+    fs::remove_file(rig.state.join("interrupt")).unwrap();
+    assert_eq!(code, 0, "{signal}: {stdout}\n{stderr}");
+    assert!(
+        rig.home().join("loaded-marfa").exists(),
+        "{signal} left the agent unloaded: {}",
+        rig.manager_log()
+    );
+    assert_eq!(
+        fs::read_to_string(survived).unwrap_or_default(),
+        "bootout\nbootstrap\n",
+        "{signal} ended a launchctl: {}",
+        rig.manager_log()
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn a_signal_between_the_unload_and_the_load_of_a_restart_leaves_the_agent_loaded() {
+    for signal in HELD_SIGNALS {
+        let rig = Rig::new(&format!("n-held-restart-{signal}"));
+        rig.native_installed(&["--access", "local"]);
+        fs::remove_file(rig.state.join(format!("go-{}", rig.port))).unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while answers(rig.port) && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        survives_a_signal_between_unload_and_load(&rig, signal, &["--access", "local"]);
+        assert!(answers(rig.port));
+    }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn a_signal_between_the_unload_and_the_load_of_a_changed_agent_leaves_it_loaded() {
+    for signal in HELD_SIGNALS {
+        let rig = Rig::new(&format!("n-held-on-{signal}"));
+        let address = ["--address", "https://marfa.example.com"];
+        rig.native_installed(&[&["--access", "proxy"], &address[..]].concat());
+        survives_a_signal_between_unload_and_load(
+            &rig,
+            signal,
+            &[&["--access", "cloudflare"], &address[..]].concat(),
+        );
+        assert!(answers(rig.port));
+    }
 }
 
 #[test]
@@ -3190,7 +3264,9 @@ fn a_native_server_stops_starts_and_upgrades_with_its_service() {
         !rig.manager_log()
             .lines()
             .skip(calls)
-            .any(|line| line.contains("kickstart") || line.contains("restart")),
+            .any(|line| line.contains("boot")
+                || line.contains("kickstart")
+                || line.contains("restart")),
         "an upgrade to the same release restarted the server: {}",
         rig.manager_log()
     );
@@ -4648,6 +4724,22 @@ fn a_stop_reaches_the_server_and_run_ends_with_what_it_ended_with() {
     assert_eq!(status.code(), Some(9));
 }
 
+#[test]
+fn a_server_that_outlives_the_grace_of_a_stop_is_killed_and_run_ends() {
+    let rig = Rig::new("r-deaf");
+    rig.native_installed(&["--access", "local"]);
+    let mut child = rig.run_server(&[
+        ("FAKE_SERVER_DEAF", "1"),
+        ("MARFA_TEST_STOP_GRACE_MS", "1000"),
+    ]);
+    wait_for(&rig.state.join("ready"));
+    signal(&child, "TERM");
+    let status = ended(&mut child, 20).expect("run waited for a server that ignores the stop");
+    assert!(gone(&rig.server_pid()), "the server outlived run");
+    assert_eq!(status.code(), Some(137));
+    assert!(rig.run_said().contains("was killed"), "{}", rig.run_said());
+}
+
 fn alive(pid: &str) -> bool {
     let output = Command::new("ps")
         .args(["-o", "stat=", "-p", pid])
@@ -6055,4 +6147,199 @@ fn only_the_run_that_holds_the_lock_tells_the_server_it_may_update_itself() {
     assert!(!marked(&env), "{env}");
     signal(&first, "TERM");
     ended(&mut first, 20).expect("run did not end");
+}
+
+/// A server that a stop of its service left running. The system shows the environment of no program of its own, such as the shell a stand-in script runs in, so this runs a copy of the test program, and with no arguments, as a server has none.
+#[cfg(target_os = "macos")]
+struct LeftRunning(std::process::Child);
+
+#[cfg(target_os = "macos")]
+const STANDS_IN: &std::ffi::CStr = c"MARFA_TEST_STANDS_IN";
+
+/// Runs before the test harness, which would run every test when it is given no arguments.
+#[cfg(target_os = "macos")]
+#[used]
+#[unsafe(link_section = "__DATA,__mod_init_func")]
+static STAND_IN: extern "C" fn() = {
+    extern "C" fn stand_in() {
+        // SAFETY: each call takes no pointer but one to a string or a byte that outlives it.
+        unsafe {
+            if libc::getenv(STANDS_IN.as_ptr()).is_null() {
+                return;
+            }
+            let mut byte = 0u8;
+            while libc::read(0, (&raw mut byte).cast(), 1) > 0 {}
+            libc::_exit(0);
+        }
+    }
+    stand_in
+};
+
+#[cfg(target_os = "macos")]
+impl LeftRunning {
+    fn of(rig: &Rig, install: &Path) -> LeftRunning {
+        LeftRunning::started(rig, install, false)
+    }
+
+    fn deaf(rig: &Rig, install: &Path) -> LeftRunning {
+        LeftRunning::started(rig, install, true)
+    }
+
+    fn started(rig: &Rig, install: &Path, deaf: bool) -> LeftRunning {
+        let folder = rig.root.join("left");
+        fs::create_dir_all(&folder).unwrap();
+        let program = folder.join("marfa-server");
+        if !program.exists() {
+            fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        }
+        let mut command = Command::new(program);
+        command
+            .env(STANDS_IN.to_str().unwrap(), "1")
+            .env("MARFA_INSTALL_DIR", install)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null());
+        if deaf {
+            // SAFETY: `signal` is async-signal-safe.
+            unsafe {
+                command.pre_exec(|| {
+                    libc::signal(libc::SIGTERM, libc::SIG_IGN);
+                    Ok(())
+                });
+            }
+        }
+        let _held = SOCKETS.lock().unwrap();
+        LeftRunning(command.spawn().unwrap())
+    }
+
+    fn id(&self) -> String {
+        self.0.id().to_string()
+    }
+
+    fn end(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for LeftRunning {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+#[cfg(target_os = "macos")]
+const SERVER_WAIT: (&str, &str) = ("MARFA_TEST_SERVER_END_MS", "500");
+
+#[cfg(target_os = "macos")]
+#[test]
+fn stop_returns_only_once_the_server_its_service_left_running_has_ended() {
+    let rig = Rig::new("l-ends");
+    rig.native_installed(&["--access", "local"]);
+    let mut left = LeftRunning::deaf(&rig, &rig.real_dir());
+    let id = left.id();
+    let ending = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        left.end();
+    });
+    let (code, stdout, stderr) = rig.marfa(&["stop"]);
+    assert!(!alive(&id), "stop returned before the server ended");
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    ending.join().unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn stop_asks_the_server_its_service_left_running_to_end_and_no_other_installs_server() {
+    let rig = Rig::new("l-asked");
+    rig.native_installed(&["--access", "local"]);
+    let left = LeftRunning::of(&rig, &rig.real_dir());
+    let other = LeftRunning::of(&rig, &rig.root.join("another"));
+    assert!(alive(&left.id()), "the witness");
+    let (code, stdout, stderr) = rig.marfa(&["stop"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(!alive(&left.id()));
+    assert!(alive(&other.id()));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn upgrade_starts_no_server_beside_one_that_goes_on_running() {
+    let wait = [(SERVER_WAIT.0, Path::new(SERVER_WAIT.1))];
+    let upgrade = ["upgrade", "--wait-seconds", "5"];
+    for ended in [false, true] {
+        let rig = Rig::new(&format!("l-upgrade-{ended}"));
+        rig.native_installed(&["--access", "local"]);
+        rig.on_an_earlier_release();
+        if ended {
+            fs::write(rig.home().join("stopped-marfa"), "").unwrap();
+        }
+        let mut left = LeftRunning::deaf(&rig, &rig.real_dir());
+        let calls = rig.manager_log().lines().count();
+        let (code, stdout, stderr) = rig.marfa_with(&upgrade, &wait);
+        assert_eq!(
+            code, 3,
+            "its agent's process ended: {ended}: {stdout}\n{stderr}"
+        );
+        assert!(
+            stderr.contains(&format!("still running as process {}", left.id())),
+            "{stderr}"
+        );
+        let moves = rig.service_moves_since(calls);
+        assert!(
+            moves.len() == 1 && moves[0].starts_with("bootout"),
+            "{moves:?}"
+        );
+        left.end();
+        let (code, stdout, stderr) = rig.marfa_with(&upgrade, &wait);
+        assert_eq!(code, 0, "{stdout}\n{stderr}");
+        assert!(
+            stdout.contains("Upgraded from 0.0.0-before to 0.0.0"),
+            "{stdout}"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn stop_names_a_server_that_goes_on_running_each_time_and_no_other_installs_server() {
+    let rig = Rig::new("l-stays");
+    rig.native_installed(&["--access", "local"]);
+    let mut left = LeftRunning::deaf(&rig, &rig.real_dir());
+    let other = LeftRunning::of(&rig, &rig.root.join("another"));
+    let wait = [(SERVER_WAIT.0, Path::new(SERVER_WAIT.1))];
+    for round in ["first", "second"] {
+        let (code, stdout, stderr) = rig.marfa_with(&["stop"], &wait);
+        assert_eq!(code, 3, "the {round} stop: {stdout}\n{stderr}");
+        assert!(
+            stderr.contains(&format!("still running as process {}", left.id())),
+            "the {round} stop: {stderr}"
+        );
+    }
+    left.end();
+    let (code, stdout, stderr) = rig.marfa_with(&["stop"], &wait);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(stdout.contains("was not running"), "{stdout}");
+    assert!(
+        alive(&other.id()),
+        "the witness: the other server still ran"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn uninstall_deletes_nothing_under_a_server_that_goes_on_running() {
+    let rig = Rig::new("l-uninstall");
+    rig.native_installed(&["--access", "local"]);
+    let mut left = LeftRunning::deaf(&rig, &rig.real_dir());
+    let wait = [(SERVER_WAIT.0, Path::new(SERVER_WAIT.1))];
+    let uninstall = ["uninstall", "--delete-data", "--yes"];
+    let (code, stdout, stderr) = rig.marfa_with(&uninstall, &wait);
+    assert_eq!(code, 3, "{stdout}\n{stderr}");
+    assert!(stderr.contains(&left.id()), "{stderr}");
+    assert!(rig.dir.join("data").exists() && rig.dir.join(".env").exists());
+    left.end();
+    let (code, stdout, stderr) = rig.marfa_with(&uninstall, &wait);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(!rig.dir.join("data").exists());
 }

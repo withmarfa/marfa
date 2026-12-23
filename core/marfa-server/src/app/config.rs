@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
@@ -739,24 +740,18 @@ async fn check_backup_path(app: &App, request: &Request) -> Result<()> {
     let Some(text) = request.backup_path() else {
         return Ok(());
     };
-    let (folder, kept) = (
-        std::path::PathBuf::from(text),
-        together::kept_folders(&app.settings.start),
-    );
-    let looked = tokio::task::spawn_blocking(move || {
-        let kept: Vec<(&str, &std::path::Path)> = kept
-            .iter()
-            .map(|(what, path)| (*what, path.as_path()))
-            .collect();
-        super::blobs::folder::outside(&folder, &kept)
-    });
-    match tokio::time::timeout(std::time::Duration::from_secs(5), looked).await {
-        Ok(Ok(Ok(()))) | Err(_) => Ok(()),
-        Ok(Ok(Err(failure))) => Err(invalid(vec![(
+    let folder = std::path::PathBuf::from(text);
+    let judged = app
+        .blobs
+        .judge_folder(folder, Duration::from_secs(5), app.faults.clone())
+        .await;
+    match judged {
+        // Opening the folder judges it again, so one that leads inside is still never used.
+        Some(Ok(())) | None => Ok(()),
+        Some(Err(failure)) => Err(invalid(vec![(
             BACKUP_PATH.entry.key.to_string(),
             failure.message,
         )])),
-        Ok(Err(_)) => Err(Refusal::internal("the backup folder could not be judged")),
     }
 }
 

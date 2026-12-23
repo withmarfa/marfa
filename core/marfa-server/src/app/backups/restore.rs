@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use super::Flagged;
-use super::destination::{Destination, Got, Stored, blocking};
+use super::destination::{Destination, Got, Stored, on_folder};
 use super::parts::{self, Checked, Manifest, Part};
 use super::stock;
 use super::wording::{counted, first_ten};
@@ -224,9 +224,8 @@ impl App {
     ) -> Result<(u64, Manifest)> {
         let read = destination
             .manifest(instance, name, self.blob_read_idle())
-            .await
-            .map_err(|error| destination.unreachable("reading the backup", &error))?;
-        match read {
+            .await;
+        match destination.told("reading the backup", read).await? {
             None => Err(destination.not_found(instance, name)),
             Some((_, Err(why))) => Err(Refusal::validation(format!(
                 "Nothing was restored: the manifest of the backup {name} from instance \
@@ -244,10 +243,10 @@ impl App {
         name: &str,
         manifest: &Manifest,
     ) -> Result<()> {
+        let stored = destination.parts_in(instance).await;
         let stored = destination
-            .parts_in(instance)
-            .await
-            .map_err(|error| destination.unreachable("listing the backup's parts", &error))?;
+            .told("listing the backup's parts", stored)
+            .await?;
         let own = instance == self.instance_id;
         let absent = absent_parts(&manifest.parts, &stored);
         if !absent.is_empty() {
@@ -304,21 +303,16 @@ impl App {
                 assembly.header(&run[0].entry, size).await?;
                 for part in run {
                     let named = parts::name_of(&part.sha256);
-                    let got = destination
-                        .get(Area::Parts, instance, &named, idle)
-                        .await
-                        .map_err(|error| {
-                            destination.unreachable("reading a part of the backup", &error)
-                        })?;
-                    let Some(Got { tag, mut bytes, .. }) = got else {
+                    let got = destination.get(Area::Parts, instance, &named, idle).await;
+                    let reading = "reading a part of the backup";
+                    let Some(Got { tag, mut bytes, .. }) = destination.told(reading, got).await?
+                    else {
                         return Err(parts_missing(name, vec![named]));
                     };
                     let mut checked = Checked::default();
                     let mut over = false;
                     while let Some(chunk) = bytes.next().await {
-                        let chunk = chunk.map_err(|error| {
-                            destination.unreachable("reading a part of the backup", &error)
-                        })?;
+                        let chunk = destination.told(reading, chunk).await?;
                         checked.update(&chunk);
                         if checked.size() > part.size_bytes {
                             over = true;
@@ -381,20 +375,19 @@ impl App {
         name: &str,
         manifest: &Manifest,
     ) -> Result<Vec<String>> {
-        let unreachable =
-            |error: std::io::Error| destination.unreachable("reading the backup's files", &error);
+        let reading = "reading the backup's files";
         let Some(part) = manifest.parts.iter().find(|part| part.entry == FILES) else {
             return Err(Refusal::internal("a read manifest names no files part"));
         };
         let named = parts::name_of(&part.sha256);
         let got = destination
             .get(Area::Parts, instance, &named, self.blob_read_idle())
-            .await
-            .map_err(unreachable)?;
-        let listed = match got {
-            Some(got) => parts::files_listed(part, got.bytes)
-                .await
-                .map_err(unreachable)?,
+            .await;
+        let listed = match destination.told(reading, got).await? {
+            Some(got) => {
+                let listed = parts::files_listed(part, got.bytes).await;
+                destination.told(reading, listed).await?
+            }
             None => None,
         };
         let Some(lines) = listed else {
@@ -442,13 +435,11 @@ impl App {
                 }
                 Readable::Nowhere => {}
             }
-            let (looked, instance, hash) =
-                (folder.clone(), instance.to_string(), named.hash.clone());
-            let size = blocking(move || looked.copy_size(&instance, &hash))
-                .await
-                .map_err(|error| {
-                    Destination::Folder(folder.clone()).unreachable("looking for the files", &error)
-                })?;
+            let (instance, hash) = (instance.to_string(), named.hash.clone());
+            let size = on_folder(folder, move |folder| folder.copy_size(&instance, &hash)).await;
+            let size = Destination::Folder(folder.clone())
+                .told("looking for the files", size)
+                .await?;
             match (size, named.size_bytes) {
                 (Some(found), Some(size)) if found != size => {}
                 (Some(_), _) => {

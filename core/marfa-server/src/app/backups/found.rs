@@ -173,15 +173,10 @@ fn hold(tx: &Transaction<'_>, seq: i64, files: &[Hash]) -> Result<()> {
 /// only then that its files are read, so an interrupted read is read again. A manifest that does
 /// not read names none.
 async fn read(app: &App, destination: &Destination, name: &str) -> Result<()> {
-    let unreachable = |error: std::io::Error| {
-        destination.unreachable("reading a backup this instance did not record", &error)
-    };
+    let reading = "reading a backup this instance did not record";
     let own = &app.instance_id;
-    let read = destination
-        .manifest(own, name, app.blobs.check())
-        .await
-        .map_err(unreachable)?;
-    let (files, referenced) = match read {
+    let read = destination.manifest(own, name, app.blobs.check()).await;
+    let (files, referenced) = match destination.told(reading, read).await? {
         None => return Ok(()),
         Some((_, Err(why))) => {
             tracing::warn!(backup = %name, %why, "A backup in this instance's folder does not read");
@@ -201,10 +196,12 @@ async fn read(app: &App, destination: &Destination, name: &str) -> Result<()> {
                     &parts::name_of(&part.sha256),
                     app.blobs.check(),
                 )
-                .await
-                .map_err(unreachable)?;
-            let named = match got {
-                Some(got) => files_named(part, got.bytes).await.map_err(unreachable)?,
+                .await;
+            let named = match destination.told(reading, got).await? {
+                Some(got) => {
+                    let named = files_named(part, got.bytes).await;
+                    destination.told(reading, named).await?
+                }
                 None => None,
             };
             let files = named.unwrap_or_else(|| {
@@ -286,10 +283,10 @@ pub async fn survey_folder(app: &App) -> Result<()> {
     let Some(destination) = Destination::of(&app.blobs.attachment()) else {
         return Ok(());
     };
+    let listed = destination.list_in(Area::Backups, &app.instance_id).await;
     let listed: Vec<String> = destination
-        .list_in(Area::Backups, &app.instance_id)
-        .await
-        .map_err(|error| destination.unreachable("listing this instance's backups", &error))?
+        .told("listing this instance's backups", listed)
+        .await?
         .into_iter()
         .map(|(name, _)| name)
         .collect();

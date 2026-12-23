@@ -68,7 +68,7 @@ pub mod whole;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 use tokio::sync::{Notify, watch};
@@ -319,6 +319,7 @@ impl App {
             .map_err(|refused| Failure::start(refused.to_string()))?;
         reindex::start(&app);
         fingerprint_fill::start(&app);
+        app.take_late_folders();
         Ok(app)
     }
 
@@ -331,8 +332,14 @@ impl App {
     }
 
     pub async fn close(&self) {
-        self.db.close().await;
-        self.blobs.let_go();
+        self.close_within(Duration::MAX).await;
+    }
+
+    /// Whether the database closed within `wait`. The folders of files are let go either way.
+    pub async fn close_within(&self, wait: Duration) -> bool {
+        let closed = tokio::time::timeout(wait, self.db.close()).await.is_ok();
+        self.blobs.let_go().await;
+        closed
     }
 
     pub(crate) fn catalog_handle(&self) -> Arc<ArcSwap<Catalog>> {
