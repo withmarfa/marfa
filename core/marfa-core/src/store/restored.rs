@@ -2987,6 +2987,37 @@ pub(crate) fn stream_unchecked(conn: &Connection) -> Result<bool, CoreError> {
     Ok(super::meta_get(conn, META_STREAM_UNCHECKED)?.is_some())
 }
 
+/// On the store's clock, when the last stream whose events were all taken to the head was asked for.
+const META_CAUGHT_UP: &str = "caught_up_at";
+
+pub(crate) fn caught_up(conn: &Connection, opened: i64) -> Result<(), CoreError> {
+    if in_folder(conn)? {
+        super::meta_set(conn, META_CAUGHT_UP, &opened.to_string())?;
+    }
+    Ok(())
+}
+
+/// `folder-setup/own-write-unread`: whether the copy holds an item behind the server's answer to this device's own write of it, with the read after that answer still owed and no catch-up completed since.
+pub(crate) fn behind_own_write(conn: &Connection) -> Result<bool, CoreError> {
+    let caught_up: i64 = super::meta_get(conn, META_CAUGHT_UP)?
+        .and_then(|opened| opened.parse().ok())
+        .unwrap_or(i64::MIN);
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (
+           SELECT 1 FROM read_backs AS owed
+             CROSS JOIN items ON items.id = owed.id
+             CROSS JOIN answer_receipts AS answer
+               ON answer.subject = 'item' AND answer.id = owed.id
+              AND answer.version > items.version AND answer.answered_at > ?1
+            WHERE owed.subject = 'item')",
+        [caught_up],
+        |row| row.get(0),
+    )?)
+}
+
+/// The reason a folder gives for writing no file while [`behind_own_write`].
+pub(crate) const OWN_WRITE_UNREAD: &str = "own_write_unread";
+
 /// `folder-setup/restored-stops`: in a folder's store, keeps the mark that stops the folder until `folders remove`, and answers the expiry that ends the operation. Elsewhere `None`, and device recovery runs.
 pub(crate) fn rolled_back(conn: &Connection) -> Result<Option<CoreError>, CoreError> {
     if !in_folder(conn)? {

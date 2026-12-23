@@ -138,6 +138,10 @@ impl Folder {
             held.iter()
                 .map(|bound| (bound.path.clone(), hold_of(bound))),
         );
+        if watched && self.behind_own_write()? {
+            judging.cut = true;
+            return Ok(queued);
+        }
         // Judged on what the server holds now, so a copy another directory or device made is found; a watch's stream keeps the copy current itself.
         if !watched {
             match self.core.catch_up() {
@@ -994,11 +998,7 @@ impl Folder {
             return Ok(false);
         };
         if known.version > item.version {
-            // Until that read, the copy stands behind this device's own answered write.
-            return Ok(!crate::store::owes_read_of_item(
-                &*self.core.conn()?,
-                &item.id,
-            )?);
+            return Ok(true);
         }
         // Only content the folder wrote from the copy is compared: an answer's fingerprint is the server's word, not the copy's.
         if known.version < item.version

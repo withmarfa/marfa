@@ -53,6 +53,7 @@ impl Folder {
         self.refuse_if_gone()?;
         self.refuse_while_stopped()?;
         self.refuse_while_waiting()?;
+        self.read_own_writes()?;
         let copy = crate::reach::Context::capture(&*self.core.conn()?)?;
         let settings = self.settings()?;
         let lists = settings.lists()?;
@@ -275,6 +276,7 @@ impl Folder {
         self.refuse_if_gone()?;
         self.refuse_while_stopped()?;
         self.refuse_while_waiting()?;
+        self.read_own_writes()?;
         let settings = self.settings()?;
         let (missing, pull) = {
             let conn = self.core.conn()?;

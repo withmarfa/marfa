@@ -157,7 +157,20 @@ impl Folder {
 
     fn send_only_observed(&self) -> Result<SendReport> {
         let hydrated = self.resume()?;
-        let _held = self.core.hold_sends(hydrated.is_some());
+        let caught_up = match self.read_own_writes() {
+            Err(error) if error.is_environmental() => {
+                return Ok(SendReport {
+                    hydrated,
+                    settings: SettingsFileReport::default(),
+                    scan: ScanReport::default(),
+                    drain: self.unchecked(&error)?,
+                    rebuilt: None,
+                    standing: HashSet::new(),
+                });
+            }
+            read => read?,
+        };
+        let _held = self.core.hold_sends(hydrated.is_some() || caught_up);
         let (settings, refused) = self.settings_checked()?;
         let scan = self.scan_keeping_files()?;
         let mut rebuilt = None;
@@ -195,7 +208,22 @@ impl Folder {
 
     fn sync_confirmed(&self) -> Result<SyncReport> {
         let hydrated = self.resume()?;
-        let _held = self.core.hold_sends(hydrated.is_some());
+        let caught_up = match self.read_own_writes() {
+            Err(error) if error.is_environmental() => {
+                return Ok(SyncReport {
+                    hydrated,
+                    settings: SettingsFileReport::default(),
+                    scan: ScanReport::default(),
+                    drain: self.unchecked(&error)?,
+                    beneath: None,
+                    rebuilt: None,
+                    catch_up: Err(error),
+                    pull: None,
+                });
+            }
+            read => read?,
+        };
+        let _held = self.core.hold_sends(hydrated.is_some() || caught_up);
         // First, so the rest of the sync works on the new settings.
         let (settings, refused) = self.settings_checked()?;
         // After the edit, so a person can mend a bad path in the settings file.
@@ -249,15 +277,21 @@ impl Folder {
             // A body rewritten for a retitled link was written at the version it was sent from, so the directory is brought to the copy once more.
             let relinked = pull.as_ref().is_some_and(|pulled| pulled.relinked > 0);
             if !rebuilt_before && rebuilt.is_some() || relinked {
-                let mut again = self.pull()?;
-                let places_again = places(&again);
-                if let Some(first) = &pull {
-                    again.add_writes(first);
+                match self.pull() {
+                    Ok(mut again) => {
+                        let places_again = places(&again);
+                        if let Some(first) = &pull {
+                            again.add_writes(first);
+                        }
+                        if sends_again(true, &drain.report) && places_again {
+                            drain.absorb(self.drain_rebuilding(&mut rebuilt)?);
+                        }
+                        pull = Some(again);
+                    }
+                    // The drain that owes the read says why.
+                    Err(error) if super::pull::unchecked_copy(&error) => {}
+                    Err(error) => return Err(error),
                 }
-                if sends_again(true, &drain.report) && places_again {
-                    drain.absorb(self.drain_rebuilding(&mut rebuilt)?);
-                }
-                pull = Some(again);
             }
         }
         Ok(SyncReport {

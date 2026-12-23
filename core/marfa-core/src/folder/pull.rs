@@ -9,6 +9,7 @@ use super::{
     line_of, name_of, names, path_of, placement, plainly_inside, read_file, stat_metadata, state,
     suited,
 };
+use crate::store::restored::{CHECKS_PENDING, OWN_WRITE_UNREAD};
 
 pub(super) type Basis<'a> = (&'a Catalog, &'a EdgeTypes, &'a Names);
 
@@ -38,7 +39,7 @@ fn refuse_unless_held(conn: &rusqlite::Connection, item_id: &str) -> Result<()> 
 }
 
 pub(super) fn unchecked_copy(error: &CoreError) -> bool {
-    matches!(error, CoreError::StreamIncomplete { reason, .. } if reason == UNCHECKED)
+    matches!(error, CoreError::StreamIncomplete { reason, .. } if reason == CHECKS_PENDING || reason == OWN_WRITE_UNREAD)
 }
 
 pub fn copy_changed(error: &CoreError) -> bool {
@@ -341,8 +342,6 @@ fn name_from_title(title: &str, extension: Option<&str>) -> String {
     }
 }
 
-pub(super) const UNCHECKED: &str = crate::store::restored::CHECKS_PENDING;
-
 impl Folder {
     fn title_path(
         &self,
@@ -496,10 +495,11 @@ impl Folder {
         }
         if crate::store::restored::stream_unchecked(&*self.core.conn()?)? {
             return Err(CoreError::StreamIncomplete {
-                reason: UNCHECKED.into(),
+                reason: CHECKS_PENDING.into(),
                 server: None,
             });
         }
+        self.refuse_while_unread()?;
         #[cfg(test)]
         super::test_support::READ_ITEMS.with(|read| read.set(read.get() + items.len()));
         let (bound_items, carried): (HashSet<String>, HashMap<String, state::Carried>) = {

@@ -251,3 +251,38 @@ fn a_file_is_held_again_when_its_hold_changes_after_judging_looked_at_it() {
     let again = held.folder.held_again(&judging).unwrap();
     assert_eq!(again.into_iter().collect::<Vec<_>>(), ["A.md"]);
 }
+
+#[test]
+fn a_watch_reads_and_writes_no_file_until_it_has_read_its_own_write_back() {
+    use super::test_support::{changed_elsewhere, queued_kinds, read};
+    use crate::hydrate_refill_tests::receipt;
+    let (dir, folder, server, mut passes) = watched_notes(&["A.md", "B.md"]);
+    let id = bound(&folder, "A.md").item_id;
+    changed_elsewhere(&folder, &id, "from elsewhere");
+    let version = folder.core.get(&id).unwrap().unwrap().version;
+    receipt(&folder.core, &id, version + 1, false, false);
+    folder
+        .core
+        .conn()
+        .unwrap()
+        .execute(
+            "INSERT INTO read_backs (subject, id) VALUES ('item', ?1)",
+            [&id],
+        )
+        .unwrap();
+    let edited = read(dir.path(), "B.md").unwrap() + "an edit\n";
+    std::fs::write(folder.root().join("B.md"), &edited).unwrap();
+    let before = read(dir.path(), "A.md");
+
+    server.on(&format!("/items/{id}"), vec![server_unavailable()]);
+    passes.run(&folder, false).unwrap();
+    assert!(passes.failing(), "the witness: the read is still owed");
+    assert_eq!(read(dir.path(), "A.md"), before);
+    assert_eq!(queued_kinds(&folder, WriteKind::UpdateItem), 0);
+
+    // As the stream brings its event.
+    changed_elsewhere(&folder, &id, "from elsewhere, and read back");
+    passes.run(&folder, false).unwrap();
+    assert_ne!(read(dir.path(), "A.md"), before);
+    assert_eq!(queued_kinds(&folder, WriteKind::UpdateItem), 1);
+}

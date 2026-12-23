@@ -115,6 +115,10 @@ impl Opening {
         self.settled
     }
 
+    pub(crate) fn opened(&self) -> i64 {
+        self.opened
+    }
+
     pub(crate) fn checked(&self) -> bool {
         self.checked
     }
@@ -193,16 +197,16 @@ const LOST_WRITE: &str = "the server no longer holds a write it took from this c
 pub(crate) enum LogRead {
     /// Each event was taken, so the cursor is past them all.
     Taken,
-    /// None was taken. `shown` holds the writes an event showed; `whole`, that every event past the cursor was read, or that the log no longer reaches back to it.
-    Looked { shown: HashSet<String>, whole: bool },
+    /// None was taken. `shown` holds the writes an event showed; `marks`, whether each write read alone is recorded as held, so that a check a limit ended has fewer to read the next time.
+    Looked { shown: HashSet<String>, marks: bool },
 }
 
 impl LogRead {
-    // A mark lasts, and a server can be put back later to between the cursor and a write the cursor has not passed, which only a later check of that write finds. A write no event past the cursor shows is no such write.
+    // A mark lasts, and only a later check of a write finds a server put back to between the cursor and that write. An event the log still holds past the cursor shows such a write, so none is marked unless the stream broke off before its event.
     fn marks(&self) -> bool {
         match self {
             LogRead::Taken => true,
-            LogRead::Looked { whole, .. } => *whole,
+            LogRead::Looked { marks, .. } => *marks,
         }
     }
 }
@@ -252,7 +256,13 @@ pub(crate) fn went_back(
     if crate::restored_rows::lost(core, http, stop, opening.opened, marks_rows)? {
         return Err(CoreError::expired(format!("{LOST_WRITE}, {RESTORED}")));
     }
-    store::restored::stream_checked(&*core.conn()?)?;
+    {
+        let conn = core.conn()?;
+        store::restored::stream_checked(&conn)?;
+        if matches!(read, LogRead::Taken) {
+            store::restored::caught_up(&conn, opening.opened)?;
+        }
+    }
     if !opening.proven {
         return Ok(());
     }

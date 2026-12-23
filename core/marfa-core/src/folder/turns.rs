@@ -245,8 +245,12 @@ impl ScanReport {
         self.deleted += earlier.deleted;
         self.moved_away += earlier.moved_away;
         self.requeued += earlier.requeued;
-        self.unchanged = earlier.unchanged;
-        self.waiting = earlier.waiting;
+        // `folder-setup/own-write-unread`: a turn that ends there has read no file.
+        let read = earlier.created + earlier.updated + earlier.unchanged + earlier.waiting > 0;
+        if read {
+            self.unchanged = earlier.unchanged;
+            self.waiting = earlier.waiting;
+        }
         self.trashed.splice(0..0, earlier.trashed);
         earlier.flagged.retain(|file| {
             file.told_once()
@@ -280,7 +284,7 @@ impl Drained {
             .or(self.judging.limited)
     }
 
-    fn follow(&mut self, mut earlier: Drained) {
+    pub(super) fn follow(&mut self, mut earlier: Drained) {
         let wait = self.report.retry_after_seconds;
         let judging = std::mem::take(&mut self.judging);
         let told: HashSet<&str> = self
@@ -496,6 +500,32 @@ mod tests {
         assert!(first.catch_up.is_ok());
         let pull = first.pull.unwrap();
         assert_eq!((pull.written, pull.absent, pull.unchanged), (6, 0, 5));
+    }
+
+    #[test]
+    fn a_turn_that_read_no_file_leaves_the_counts_of_files_to_the_next() {
+        let unread = || turn(&[], ScanReport::default(), PullReport::default());
+        let read = turn(
+            &["one"],
+            ScanReport {
+                created: 1,
+                unchanged: 5,
+                waiting: 2,
+                ..ScanReport::default()
+            },
+            PullReport::default(),
+        );
+        let mut report = unread();
+        report.absorb(read);
+        report.absorb(unread());
+        assert_eq!(
+            (
+                report.scan.created,
+                report.scan.unchanged,
+                report.scan.waiting
+            ),
+            (1, 5, 2)
+        );
     }
 
     #[test]

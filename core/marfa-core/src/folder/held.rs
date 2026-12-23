@@ -81,6 +81,7 @@ impl Folder {
     pub fn settle_held(&self, paths: &[String], settle: Settle) -> Result<Settled> {
         self.refuse_if_gone()?;
         self.refuse_while_stopped()?;
+        self.read_own_writes()?;
         let mut held: HashMap<String, Vec<String>> = HashMap::new();
         for file in self.held_files()? {
             held.entry(file.path).or_default().push(file.item);

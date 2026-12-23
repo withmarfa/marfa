@@ -437,73 +437,98 @@ pub(crate) fn restore_checked(core: &Core, http: &Http, stop: &AtomicBool) -> Re
 /// Past this many answered writes no event has shown, the check reads the events themselves in place of each written row.
 const ROWS_READ_ALONE: usize = 10;
 
+fn no_new_event(bound: Duration) -> CoreError {
+    CoreError::Network(format!(
+        "the event stream brought no new event in {IDLE_READS} openings of {} seconds each",
+        bound.as_secs()
+    ))
+}
+
 fn probe(core: &Core, http: &Http, cursor: &str, stop: &AtomicBool) -> Result<()> {
-    let mut opening = crate::restored::Opening::read(&*core.conn()?, cursor, true)?;
     let reads_events = store::restored::unseen_count(&*core.conn()?)? > ROWS_READ_ALONE;
-    let (mut shown, mut whole) = (HashSet::new(), false);
-    let frames = open(
-        http,
-        &opening.from(),
-        opening.fingerprint(),
-        whole_stream(core),
-    )?;
-    let (mut connected, mut head) = (false, false);
-    loop {
-        let wait = if connected {
-            HEAD_WAIT
-        } else {
-            FIRST_FRAME_WAIT
+    let bound = whole_stream(core);
+    let mut shown = HashSet::new();
+    let mut reached: Option<store::LogProgress> = None;
+    let mut idle_reads = 0;
+    let mut opening = 'openings: loop {
+        let mut opening = match &reached {
+            Some(reached) => {
+                let (from, fingerprint, anchor) = reached.reading();
+                crate::restored::Opening::compared(&from, fingerprint, anchor)?
+            }
+            None => crate::restored::Opening::read(&*core.conn()?, cursor, true)?,
         };
-        let frame = match next_frame(&frames, wait, stop)? {
-            Ok(Ok(frame)) => frame,
-            // The rows whose events did not come are read alone.
-            _ if head && opening.settled() => break,
-            Ok(Err(error)) => return Err(CoreError::Network(error.to_string())),
-            Err(_) => {
-                return Err(CoreError::Network(
-                    "the event stream ended before its head".into(),
-                ));
+        let frames = open(http, &opening.from(), opening.fingerprint(), bound)?;
+        let (mut connected, mut head, mut took) = (false, false, false);
+        loop {
+            let wait = if connected {
+                HEAD_WAIT
+            } else {
+                FIRST_FRAME_WAIT
+            };
+            let ended = match next_frame(&frames, wait, stop)? {
+                Ok(Ok(Frame::Event { id, name, data })) => {
+                    connected = true;
+                    let payload = reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
+                    let kind = name.as_deref().unwrap_or(&payload.event_type);
+                    match opening.heard(kind, id.as_deref(), &payload) {
+                        Heard::Went(reason) => return Err(CoreError::expired(reason)),
+                        Heard::Unchecked => return Err(resume_unchecked()),
+                        // The log no longer holds the anchor, which the catch-up's fill compares instead.
+                        Heard::AgedOut => break 'openings opening,
+                        Heard::Take if reads_events && id.is_some() => {
+                            let conn = core.conn()?;
+                            let life = store::restored::life_before(&conn, kind, &payload)?;
+                            let receipts =
+                                store::restored::shown_by(&conn, kind, &payload, life.as_deref())?;
+                            shown.extend(receipts.into_iter().map(|receipt| receipt.write_id));
+                            reached = id.map(|id| store::LogProgress::at(id, kind, &payload));
+                            took = true;
+                            continue;
+                        }
+                        Heard::Take | Heard::Again => {}
+                    }
+                    let from = reached.as_ref().map_or(cursor, |reached| &reached.cursor);
+                    if let Some(reason) = diverged(kind, &payload, from) {
+                        if divergence(&reason) == Some(crate::model::HydrateRestart::HeadPastLog) {
+                            return Err(CoreError::expired(reason));
+                        }
+                        break 'openings opening;
+                    }
+                    head |= kind == "stream_cursor";
+                    if kind == "stream_live" || (head && opening.settled() && !reads_events) {
+                        break 'openings opening;
+                    }
+                    continue;
+                }
+                Ok(Ok(Frame::Comment(_))) => {
+                    connected = true;
+                    continue;
+                }
+                Ok(Err(error)) => Some(error),
+                Err(_) => None,
+            };
+            idle_reads = if took { 0 } else { idle_reads + 1 };
+            if ended.as_ref().is_some_and(past_its_bound) {
+                if idle_reads == IDLE_READS {
+                    return Err(no_new_event(bound));
+                }
+            } else if !(head && opening.settled()) {
+                return Err(CoreError::Network(match ended {
+                    Some(error) => error.to_string(),
+                    None => "the event stream ended before its head".into(),
+                }));
+            } else if idle_reads > 0 {
+                // The rows whose events a broken stream did not bring are read alone.
+                break 'openings opening;
             }
-        };
-        let Frame::Event { id, name, data } = frame else {
-            connected = true;
-            continue;
-        };
-        connected = true;
-        let payload = reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
-        let kind = name.as_deref().unwrap_or(&payload.event_type);
-        match opening.heard(kind, id.as_deref(), &payload) {
-            Heard::Went(reason) => return Err(CoreError::expired(reason)),
-            Heard::Unchecked => return Err(resume_unchecked()),
-            // The log no longer holds the anchor, which the catch-up's fill compares instead.
-            Heard::AgedOut => {
-                whole = reads_events;
-                break;
-            }
-            Heard::Take if reads_events && id.is_some() => {
-                let conn = core.conn()?;
-                let life = store::restored::life_before(&conn, kind, &payload)?;
-                let receipts = store::restored::shown_by(&conn, kind, &payload, life.as_deref())?;
-                shown.extend(receipts.into_iter().map(|receipt| receipt.write_id));
-                continue;
-            }
-            Heard::Take | Heard::Again => {}
+            continue 'openings;
         }
-        if let Some(reason) = diverged(kind, &payload, cursor) {
-            if divergence(&reason) == Some(crate::model::HydrateRestart::HeadPastLog) {
-                return Err(CoreError::expired(reason));
-            }
-            whole = reads_events;
-            break;
-        }
-        head |= kind == "stream_cursor";
-        if kind == "stream_live" || (head && opening.settled() && !reads_events) {
-            whole = reads_events;
-            break;
-        }
-    }
-    drop(frames);
-    let read = LogRead::Looked { shown, whole };
+    };
+    let read = LogRead::Looked {
+        shown,
+        marks: reads_events,
+    };
     crate::restored::went_back(core, http, stop, &mut opening, &read)
 }
 
@@ -606,10 +631,7 @@ fn replay(
                     0
                 };
                 if idle_reads == IDLE_READS {
-                    return Err(CoreError::Network(format!(
-                        "the event stream brought no new event in {IDLE_READS} openings of {} seconds each",
-                        bound.as_secs()
-                    )));
+                    return Err(no_new_event(bound));
                 }
                 commit_cursor(core, context, behind, stop)?;
                 (opening, frames) = opened_again(core, context, http, &report.cursor, bound, stop)?;
@@ -786,7 +808,9 @@ fn replay(
     }
     // A fill compares what it set aside instead, and clears what any other
     // receipt names.
-    if !context.building() {
+    if context.building() {
+        store::restored::caught_up(&*core.conn()?, opening.opened())?;
+    } else {
         crate::restored::went_back(core, http, stop, &mut opening, &LogRead::Taken)?;
     }
     report.catalog_changed = *catalog_changed;

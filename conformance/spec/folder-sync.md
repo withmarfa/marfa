@@ -158,7 +158,7 @@ If a device syncs a folder it opened with no server while the folder's writes wa
 
 ### `folder-sync/no-server-pull`
 
-If a device syncs a folder it opened with no server while the folder's writes wait, then a device MUST write out the copy it holds.
+If a device syncs a folder it opened with no server while the folder's writes wait, then a device MUST write out the copy it holds, except while `folder-setup/own-write-unread` holds it back.
 
 **Tests:** `device/binding-folders-no-server.test.ts › syncs a folder with no server while a write waits: reports the write undelivered and writes out the copy it holds`.
 

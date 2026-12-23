@@ -90,7 +90,9 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use crate::http::{Method, Outgoing};
-    use crate::scripted::Scripted;
+    use crate::scripted::{
+        Answer, Scripted, Then, certified, copy_marker, event, item_payload, json, refusal, stream,
+    };
     use crate::{Core, CoreError, NEVER_STOPPED, Server};
 
     fn copy(server: &Scripted) -> Core {
@@ -138,69 +140,208 @@ mod tests {
         assert!(server.paths().contains(&"/items".to_string()));
     }
 
-    /// The rows each of two checks reads alone, on a copy with `written` answered writes, where the log shows an event of each but the first.
-    fn read_alone(written: usize) -> [Vec<String>; 2] {
+    /// A copy of `n00` on, `written` items each written by this device a second ago, with its cursor at 40 and no event of them taken.
+    fn written(server: &Scripted, written: usize) -> std::sync::Arc<Core> {
         use crate::hydrate_refill_tests::{put, receipt, row};
-        use crate::scripted::{Then, certified, copy_marker, event, item_payload, json, stream};
-        let server = Scripted::start();
-        let core = crate::stop_tests::copy(&server);
-        let ids: Vec<String> = (0..written).map(|at| format!("n{at:02}")).collect();
-        for id in &ids {
-            let row = row(id, 1, &[]);
+        let core = crate::stop_tests::copy(server);
+        for id in ids(written) {
+            let row = row(&id, 1, &[]);
             put(&core, std::slice::from_ref(&row));
-            receipt(&core, id, 1, false, false);
+            receipt(&core, &id, 1, false, false);
             server.on(
                 &format!("/items/{id}"),
                 vec![certified(json(200, &row.to_string()))],
             );
         }
-        {
-            let conn = core.conn().unwrap();
-            conn.execute(
-                "UPDATE answer_receipts SET answered_at = answered_at - 1000",
-                [],
-            )
-            .unwrap();
-            crate::store::set_cursor(&conn, "40", None).unwrap();
-        }
+        let conn = core.conn().unwrap();
+        conn.execute(
+            "UPDATE answer_receipts SET answered_at = answered_at - 1000",
+            [],
+        )
+        .unwrap();
+        crate::store::set_cursor(&conn, "40", None).unwrap();
+        drop(conn);
+        core
+    }
+
+    fn ids(count: usize) -> Vec<String> {
+        (0..count).map(|at| format!("n{at:02}")).collect()
+    }
+
+    /// The write of `n{at}` as the log shows it, at `40 + at`.
+    fn shown(at: usize) -> String {
+        event(
+            &(40 + at).to_string(),
+            "item.updated",
+            &item_payload("item.updated", &format!("n{at:02}"), "core.note", 1),
+        )
+    }
+
+    fn log(events: std::ops::Range<usize>, live: bool) -> Vec<String> {
         let mut frames = vec![copy_marker("stream_cursor", "60")];
-        frames.extend(ids[1..].iter().zip(41..).map(|(id, at)| {
-            event(
-                &at.to_string(),
-                "item.updated",
-                &item_payload("item.updated", id, "core.note", 1),
-            )
-        }));
-        frames.push(copy_marker("stream_live", "60"));
-        server.on(
-            "/events",
-            vec![stream(frames.clone(), Then::End), stream(frames, Then::End)],
-        );
-        let mut asked = 0;
-        [1, 2].map(|streams| {
-            let held = core.hold_sends(false);
-            core.cleared_to_send(&NEVER_STOPPED).unwrap();
-            drop(held);
-            assert_eq!(server.seen("/events").len(), streams);
-            let paths = server.paths();
-            let mut read: Vec<String> = paths[std::mem::replace(&mut asked, paths.len())..]
-                .iter()
-                .filter(|path| path.starts_with("/items/"))
-                .cloned()
-                .collect();
-            read.sort();
-            read
-        })
+        frames.extend(events.map(shown));
+        frames.extend(live.then(|| copy_marker("stream_live", "60")));
+        frames
+    }
+
+    fn lasting_past_its_bound(frames: Vec<String>) -> Answer {
+        stream(
+            frames,
+            Then::Hold {
+                keepalive: None,
+                lasting: None,
+            },
+        )
+    }
+
+    fn check(core: &Core) -> crate::Result<()> {
+        let _held = core.hold_sends(false);
+        core.cleared_to_send(&NEVER_STOPPED)
+    }
+
+    /// Checks the restore, and names the rows it read alone.
+    fn read_alone(server: &Scripted, core: &Core) -> (crate::Result<()>, Vec<String>) {
+        let before = server.paths().len();
+        let checked = check(core);
+        let mut read = server.paths().split_off(before);
+        read.retain(|path| path.starts_with("/items/"));
+        read.sort();
+        (checked, read)
     }
 
     #[test]
     fn a_check_of_many_answered_writes_reads_alone_only_the_row_no_event_shows_and_only_once() {
-        assert_eq!(read_alone(12), [vec!["/items/n00"], vec![]]);
+        let server = Scripted::start();
+        let core = written(&server, 12);
+        server.on("/events", vec![stream(log(1..12, true), Then::End)]);
+        assert_eq!(
+            read_alone(&server, &core),
+            (Ok(()), vec!["/items/n00".into()])
+        );
+        assert_eq!(read_alone(&server, &core), (Ok(()), vec![]));
+        assert_eq!(server.seen("/events").len(), 2);
     }
 
     #[test]
     fn a_check_of_a_few_answered_writes_reads_each_row_alone_every_time() {
-        let each = vec!["/items/n00", "/items/n01", "/items/n02"];
-        assert_eq!(read_alone(3), [each.clone(), each]);
+        let server = Scripted::start();
+        let core = written(&server, 3);
+        server.on("/events", vec![stream(log(1..3, true), Then::End)]);
+        for _ in 0..2 {
+            let (checked, read) = read_alone(&server, &core);
+            checked.unwrap();
+            assert_eq!(read, ["/items/n00", "/items/n01", "/items/n02"]);
+        }
+    }
+
+    fn bounded(core: &Core) {
+        core.watch.set_follow_pace(crate::catch_up::Pace {
+            whole_stream: std::time::Duration::from_millis(300),
+            ..crate::catch_up::PACE
+        });
+    }
+
+    #[test]
+    fn a_check_longer_than_one_opening_reads_on_from_the_last_event_it_read() {
+        let server = Scripted::start();
+        let core = written(&server, 12);
+        bounded(&core);
+        server.on(
+            "/events",
+            vec![
+                lasting_past_its_bound(log(1..5, false)),
+                lasting_past_its_bound(log(4..5, false)),
+                lasting_past_its_bound(log(4..9, false)),
+                stream(log(8..12, true), Then::End),
+            ],
+        );
+        assert_eq!(
+            read_alone(&server, &core),
+            (Ok(()), vec!["/items/n00".into()])
+        );
+        // Each from the event before the last read, which the check compares (`device/fingerprint-missing-resumes-before-last`).
+        let from: Vec<_> = server.seen("/events");
+        let from: Vec<_> = from
+            .iter()
+            .map(|seen| seen.last_event_id.as_deref())
+            .collect();
+        assert_eq!(from, [Some("40"), Some("43"), Some("43"), Some("47")]);
+    }
+
+    #[test]
+    fn a_check_finds_a_server_put_back_between_two_openings() {
+        let server = Scripted::start();
+        let core = written(&server, 12);
+        bounded(&core);
+        let mut other = log(5..12, true);
+        other.insert(
+            1,
+            event(
+                "44",
+                "item.updated",
+                &item_payload("item.updated", "another", "core.note", 1),
+            ),
+        );
+        server.on(
+            "/events",
+            vec![
+                lasting_past_its_bound(log(1..5, false)),
+                stream(other, Then::End),
+            ],
+        );
+        let (checked, read) = read_alone(&server, &core);
+        assert!(
+            matches!(checked, Err(CoreError::CopyExpired { .. })),
+            "{checked:?}"
+        );
+        assert_eq!(read, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_check_whose_openings_bring_nothing_new_ends_after_three_and_says_so() {
+        let server = Scripted::start();
+        let core = written(&server, 12);
+        bounded(&core);
+        server.on(
+            "/events",
+            vec![
+                lasting_past_its_bound(log(1..5, false)),
+                lasting_past_its_bound(log(4..5, false)),
+            ],
+        );
+        let (checked, read) = read_alone(&server, &core);
+        assert!(
+            matches!(&checked, Err(CoreError::Network(said)) if said.contains("no new event in 3 openings")),
+            "{checked:?}"
+        );
+        assert_eq!(read, Vec::<String>::new());
+        assert_eq!(server.seen("/events").len(), 4);
+    }
+
+    #[test]
+    fn a_check_a_limit_ends_among_the_rows_it_reads_alone_does_not_read_them_again() {
+        let server = Scripted::start();
+        let core = written(&server, 24);
+        // The log shows none of them, so each is read alone.
+        server.on("/events", vec![stream(log(0..0, true), Then::End)]);
+        let row = crate::hydrate_refill_tests::row("n09", 1, &[]).to_string();
+        server.on(
+            "/items/n09",
+            vec![
+                certified(refusal(429, "rate_limited")),
+                certified(json(200, &row)),
+            ],
+        );
+        let (checked, first) = read_alone(&server, &core);
+        assert!(checked.is_err_and(|error| error.is_limit_named()));
+        let (checked, second) = read_alone(&server, &core);
+        checked.unwrap();
+        assert_eq!(first.len() + second.len(), 25);
+        assert!(
+            first
+                .iter()
+                .filter(|read| second.contains(read))
+                .eq(["/items/n09"])
+        );
     }
 }

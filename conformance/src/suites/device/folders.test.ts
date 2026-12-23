@@ -3897,29 +3897,56 @@ describe("files and items", () => {
     ]);
   });
 
-  it("does not take a server for a restored one when a rate limit refuses the read of an item it just made", async () => {
-    harness = await folderHarness("push-read-back-limited");
-    let limited = 0;
+  /** Refuses the first read of an item once `limit` is called, and the event stream after it, as a limit on the key's requests does; the stream otherwise replays what the folder wrote. */
+  async function readsLimited(label: string) {
+    const edges = new EdgeDoor();
+    harness = await folderHarness(label);
+    let left: string[] = [];
+    let refused = 0;
+    const answered = (path: string, answer: Answer): Answer => {
+      if (left[0] !== path) return answer;
+      left.shift();
+      refused += 1;
+      return answers.rateLimited(1);
+    };
     scriptFolderWrites(harness, {
-      reading: (answer) => {
-        limited += 1;
-        return limited === 1 ? answers.rateLimited(1) : answer;
-      },
+      edges,
+      reading: (answer) => answered("item", answer),
     });
-    put(harness, "One.md", "---\ntitle: One\n---\nOne\n");
+    harness.server.copyAnswer("GET", "/events", () =>
+      answered(
+        "events",
+        copyLiveReplay(String(edges.events.length + 1), edges.events),
+      ),
+    );
+    return {
+      folder: harness,
+      limit: () => {
+        left = ["item", "events"];
+      },
+      refused: () => refused,
+    };
+  }
 
-    const pushed = await harness.folder.push();
+  it("does not take a server for a restored one when a rate limit refuses the read of an item it just made", async () => {
+    const { folder, limit, refused } = await readsLimited(
+      "push-read-back-limited",
+    );
+    limit();
+    put(folder, "One.md", "---\ntitle: One\n---\nOne\n");
+
+    const pushed = await folder.folder.push();
 
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
     if (!pushed.ok) return;
-    expect(limited, "no read of the item was limited").toBeGreaterThan(1);
+    expect(refused(), "the read of the item was not limited").toBe(2);
     expect([
       pushed.value.exit,
       pushed.value.scan.created,
       pushed.value.drain.undelivered,
       pushed.value.drain.retry_after_seconds,
     ]).toEqual([0, 1, 0, null]);
-    expect(sentTitles(harness)).toEqual(["One"]);
+    expect(sentTitles(folder)).toEqual(["One"]);
   });
 
   const inBody = (text: string) => text.replace("\nOne\n", "\nOne more\n");
@@ -3934,28 +3961,21 @@ describe("files and items", () => {
   it.each(EDITS)(
     "does not take a server for a restored one when a rate limit refuses the read of an item whose %s it just edited",
     async (_edited, edited) => {
-      harness = await folderHarness("push-edit-read-limited");
-      let limiting = false;
-      let limited = 0;
-      scriptFolderWrites(harness, {
-        reading: (answer) => {
-          if (!limiting) return answer;
-          limited += 1;
-          return limited === 1 ? answers.rateLimited(1) : answer;
-        },
-      });
-      put(harness, "One.md", "---\ntitle: One\n---\nOne\n");
-      expect((await harness.folder.push()).ok).toBe(true);
-      limiting = true;
-      const before = read(harness, "One.md");
-      put(harness, "One.md", edited(before));
-      expect(read(harness, "One.md")).not.toBe(before);
+      const { folder, limit, refused } = await readsLimited(
+        "push-edit-read-limited",
+      );
+      put(folder, "One.md", "---\ntitle: One\n---\nOne\n");
+      expect((await folder.folder.push()).ok).toBe(true);
+      limit();
+      const before = read(folder, "One.md");
+      put(folder, "One.md", edited(before));
+      expect(read(folder, "One.md")).not.toBe(before);
 
-      const pushed = await harness.folder.push();
+      const pushed = await folder.folder.push();
 
       expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
       if (!pushed.ok) return;
-      expect(limited, "no read of the item was limited").toBeGreaterThan(1);
+      expect(refused(), "the read of the item was not limited").toBe(2);
       expect([pushed.value.exit, pushed.value.drain.undelivered]).toEqual([
         0, 0,
       ]);

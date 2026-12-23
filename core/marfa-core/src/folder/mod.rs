@@ -1029,6 +1029,33 @@ impl Folder {
         }
     }
 
+    pub(super) fn behind_own_write(&self) -> Result<bool> {
+        crate::store::restored::behind_own_write(&*self.core.conn()?)
+    }
+
+    /// Catches up where the copy is behind a write of this folder that the server answered, and answers whether it did.
+    pub(super) fn read_own_writes(&self) -> Result<bool> {
+        if !self.behind_own_write()? {
+            return Ok(false);
+        }
+        match self.catch_up() {
+            Ok(_) => Ok(true),
+            Err(CoreError::NoServer) => self.refuse_while_unread().map(|()| false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// `folder-setup/own-write-unread`
+    fn refuse_while_unread(&self) -> Result<()> {
+        if self.behind_own_write()? {
+            return Err(CoreError::StreamIncomplete {
+                reason: crate::store::restored::OWN_WRITE_UNREAD.into(),
+                server: None,
+            });
+        }
+        Ok(())
+    }
+
     fn walked(&self, lists: &Lists) -> Walked {
         let mut walked = Walked::default();
         walk(&self.root, &self.root, &self.root_dir, lists, &mut walked);

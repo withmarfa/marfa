@@ -80,11 +80,7 @@ pub(super) fn replayed(
                     if crate::reach::cursor(&id).ok_or_else(crate::reach::invalid)? > head {
                         return Ok(None);
                     }
-                    let progress = LogProgress {
-                        cursor: id.clone(),
-                        fingerprint: payload.event_fingerprint.clone(),
-                        print: store::restored::event_print(kind, &payload),
-                    };
+                    let progress = LogProgress::at(id.clone(), kind, &payload);
                     crate::busy::retrying(&core.conn, stop, || {
                         let mut conn = core.conn()?;
                         let tx = conn.transaction()?;
