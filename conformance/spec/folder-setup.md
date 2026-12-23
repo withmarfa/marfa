@@ -1798,7 +1798,7 @@ While a process holds a folder, the CLI MUST refuse `folders watch` of that fold
 
 ## Folder syncing from login
 
-`folders autostart on`, `off` and `status` turn on, turn off and report syncing from login. On macOS the agent is a launchd property list named `so.marfa.folder-watch.plist` in `Library/LaunchAgents` under the home directory; on Linux it is a systemd user unit named `marfa-folder-watch.service` in `systemd/user` under the directory the XDG Base Directory Specification names for user configuration (`XDG_CONFIG_HOME`), or under `.config` in the home directory. Where `MARFA_AUTOSTART_ROOT` names a directory, that directory stands in for the home directory, and the CLI runs the `launchctl` or `systemctl` in its `bin` directory, so a fixture never reaches the person’s own service manager.
+`folders autostart on`, `off` and `status` turn on, turn off and report syncing from login. On macOS the agent is a launchd property list named `so.marfa.folder-watch.plist` in `Library/LaunchAgents` under the home directory; on Linux it is a systemd user unit named `marfa-folder-watch.service` in `systemd/user` under the directory the XDG Base Directory Specification names for user configuration (`XDG_CONFIG_HOME`), or under `.config` in the home directory. The launchd agent starts the watch by the copy of `marfa` that `cli/launchd-one-program` names. Where `MARFA_AUTOSTART_ROOT` names a directory, that directory stands in for the home directory, and the CLI runs the `launchctl` or `systemctl` in its `bin` directory, so a fixture never reaches the person’s own service manager.
 
 ### `folder-setup/autostart-launchd-agent`
 
@@ -2002,9 +2002,17 @@ When `folders autostart on` writes the agent, the CLI MUST set it to start the w
 
 ### `folder-setup/autostart-launchd-priority`
 
-Where the platform is macOS, when `folders autostart on` writes the agent, the CLI MUST set the agent’s `Nice` to 10 and its `LowPriorityIO` to true.
+Where the platform is macOS, when `folders autostart on` writes the agent, the CLI MUST set the agent’s `Nice` to 10.
 
-**Reason:** The watch lowers its CPU and I/O priority without privilege, as the systemd unit does under `folder-setup/autostart-systemd-priority`. Its threads also give way to foreground work through utility quality of service under `folder-setup/watch-utility-priority`.
+**Reason:** The watch lowers its CPU priority without privilege, as the systemd unit does under `folder-setup/autostart-systemd-priority`. Its threads also give way to foreground work through utility quality of service under `folder-setup/watch-utility-priority`.
+
+**Tests:** `device/folders-autostart.test.ts › writes an agent in the person's account that runs the watch of every folder by this binary's path, holding no credential, and starts it`.
+
+### `folder-setup/autostart-launchd-disk-priority`
+
+Where the platform is macOS, when `folders autostart on` writes the agent, the CLI MUST NOT set the agent’s `LowPriorityIO`.
+
+**Reason:** macOS holds that disk access back while another program uses the disk, so a person's edits could wait for minutes on a busy external disk.
 
 **Tests:** `device/folders-autostart.test.ts › writes an agent in the person's account that runs the watch of every folder by this binary's path, holding no credential, and starts it`.
 
@@ -2020,7 +2028,7 @@ Where the platform is macOS, when `folders autostart on` writes the agent, the C
 
 Where the platform is Linux, when `folders autostart on` writes the agent, the CLI MUST set the unit’s `Nice` to 10, its `IOSchedulingClass` to `best-effort` and its `IOSchedulingPriority` to 7.
 
-**Reason:** The watch lowers its CPU and I/O priority without privilege. The unit sets no `CPUWeight`, since a user manager does not always have the cpu controller delegated.
+**Reason:** The watch lowers its CPU and I/O priority without privilege. `best-effort` is the class every program has by default, and its lowest level gives the watch a smaller share of a busy disk without holding it back. The unit sets no `CPUWeight`, since a user manager does not always have the cpu controller delegated.
 
 **Tests:** `device/folders-autostart.test.ts › writes an agent in the person's account that runs the watch of every folder by this binary's path, holding no credential, and starts it`.
 

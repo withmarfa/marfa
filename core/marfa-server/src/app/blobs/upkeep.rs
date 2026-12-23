@@ -138,9 +138,7 @@ async fn copy_to(
                     .read(move |tx| room_taken(tx, &kept, &store_id, size))
                     .await?;
                 let short = match target {
-                    Store::Folder(folder) => {
-                        folder_shortfall(app, folder.root(), shared, taking).await
-                    }
+                    Store::Folder(folder) => folder_shortfall(app, folder, shared, taking).await,
                     _ => {
                         let reserve = app.settings.live().get(DISK_RESERVE_BYTES);
                         let (faults, root) = (app.faults.clone(), disk.root().to_path_buf());
@@ -539,9 +537,7 @@ async fn check(app: &App, store: &Store, copy: &rows::ToCheck) -> Checked {
                     Some(Lie::Damaged) | None => {}
                 }
                 let changed = lie == Some(Lie::Damaged);
-                tokio::task::spawn_blocking(move || disk.rehash(&hash, changed))
-                    .await
-                    .map_err(io::Error::other)?
+                disk.run(move |disk| disk.rehash(&hash, changed)).await
             };
             let deadline = store::write_deadline(blobs.check(), copy.size);
             match tokio::time::timeout(deadline, read).await {

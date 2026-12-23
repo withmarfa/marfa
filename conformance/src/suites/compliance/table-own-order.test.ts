@@ -115,8 +115,8 @@ async function names(id: string) {
 
 function errorFields(error: unknown): string[] {
   const details = (error as { error: { details?: unknown } }).error.details as
-    { errors?: { field: string }[] } | undefined;
-  return (details?.errors ?? []).map((e) => e.field).sort();
+    { errors?: { path: string }[] } | undefined;
+  return (details?.errors ?? []).map((e) => e.path).sort();
 }
 
 const ROWS = [
@@ -206,7 +206,7 @@ describe("the order of an item's own table", () => {
       const refused = await create({ order });
       expect(refused.status, JSON.stringify(order)).toBe(400);
       expect(refused.error?.error.code).toBe("invalid_properties");
-      expect(errorFields(refused.error)).toEqual(["order"]);
+      expect(errorFields(refused.error)).toEqual(["/properties/order"]);
     }
     expect(await count(), "a refused create left an item").toBe(held);
 
@@ -214,7 +214,7 @@ describe("the order of an item's own table", () => {
     const before = (await client.getItem(id)).data.item;
     const updated = await change(id, { order: "gone" });
     expect(updated.status, JSON.stringify(updated.data)).toBe(400);
-    expect(errorFields(updated.error)).toEqual(["order"]);
+    expect(errorFields(updated.error)).toEqual(["/properties/order"]);
     const after = (await client.getItem(id)).data.item;
     expect(after.properties).toEqual(before.properties);
     expect(after.version).toBe(before.version);
@@ -228,7 +228,7 @@ describe("the order of an item's own table", () => {
       const refused = await change(id, { columns });
       expect(refused.status, JSON.stringify(refused.data)).toBe(400);
       expect(refused.error?.error.code).toBe("invalid_properties");
-      expect(errorFields(refused.error)).toEqual(["order"]);
+      expect(errorFields(refused.error)).toEqual(["/properties/order"]);
     }
     const renamed = await change(id, { title: "Still ordered" });
     expect(renamed.status, JSON.stringify(renamed.error)).toBe(200);
@@ -318,7 +318,7 @@ describe("the order of an item's own table", () => {
     const refused = await client.replaceType(top, moved);
     expect(refused.status, JSON.stringify(refused.data)).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
-    expect(errorFields(refused.error)).toEqual(["parent"]);
+    expect(errorFields(refused.error)).toEqual(["/parent"]);
 
     const fixed = await change(held.data.item.id, { order: "rank" });
     expect(fixed.status, JSON.stringify(fixed.error)).toBe(200);
@@ -343,7 +343,7 @@ describe("the order of an item's own table", () => {
     for (const force of [false, true]) {
       const refused = await client.replaceType(top, moved, force);
       expect(refused.status, JSON.stringify(refused.data)).toBe(400);
-      expect(errorFields(refused.error)).toEqual(["parent"]);
+      expect(errorFields(refused.error)).toEqual(["/parent"]);
     }
     expect((await client.getType(top)).data.parent).not.toBe("core.table");
     expect(
@@ -365,7 +365,7 @@ describe("the order of an item's own table", () => {
       const refused = await client.replaceType(parent, dropped, force);
       expect(refused.status, JSON.stringify(refused.data)).toBe(400);
       expect(refused.error?.error.code).toBe("invalid_schema");
-      expect(errorFields(refused.error)).toEqual(["fields.order"]);
+      expect(errorFields(refused.error)).toEqual(["/fields/order"]);
     }
     expect((await client.getType(parent)).data.fields).toHaveProperty("order");
 

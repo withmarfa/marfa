@@ -316,9 +316,9 @@ fn field_errors(refusal: &Refusal) -> Option<SetupFieldErrors> {
     for error in errors {
         let message = error.get("message")?.as_str()?.to_owned();
         match error.get("path")?.as_str()? {
-            "name" => found.name = Some(message),
-            "username" => found.username = Some(message),
-            "password" => found.password = Some(message),
+            "/name" => found.name = Some(message),
+            "/username" => found.username = Some(message),
+            "/password" => found.password = Some(message),
             _ => return None,
         }
     }
@@ -429,7 +429,7 @@ mod tests {
     fn a_refusal_names_the_fields_it_found_wrong() {
         let refusal = Refusal::validation("Invalid owner details.").with_detail(
             "errors",
-            serde_json::json!([{ "path": "username", "message": "Use 1 to 64 letters." }]),
+            serde_json::json!([{ "path": "/username", "message": "Use 1 to 64 letters." }]),
         );
         let found = field_errors(&refusal).unwrap();
         assert_eq!(found.username.as_deref(), Some("Use 1 to 64 letters."));

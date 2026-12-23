@@ -64,7 +64,10 @@ pub(crate) fn scripted_copy(server: &Scripted, core: Core) -> Arc<Core> {
     server.on(
         "/events",
         vec![scripted::stream(
-            vec![scripted::copy_marker("stream_cursor", "10")],
+            vec![
+                scripted::copy_marker("stream_cursor", "10"),
+                scripted::copy_marker("stream_live", "10"),
+            ],
             Then::End,
         )],
     );

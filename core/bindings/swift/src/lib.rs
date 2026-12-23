@@ -758,7 +758,7 @@ pub struct Refusal {
     /// The code in the server's envelope, where the server refused it.
     pub code: Option<String>,
     pub message: Option<String>,
-    /// Each property the server would not take, and why.
+    /// Each fault the server named in `details.errors`, by its `path`, and why.
     pub fields: Vec<FieldRefusal>,
     /// The row the write named is in the bin, and can be restored.
     pub trashed: bool,

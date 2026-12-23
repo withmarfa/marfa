@@ -72,7 +72,7 @@ pub fn check_import(source: &str, type_id: &str) -> Result<()> {
 }
 
 fn source_invalid(message: String) -> Refusal {
-    let errors = json!([{ "path": "source", "message": message }]);
+    let errors = json!([{ "path": "/source", "message": message }]);
     Refusal::validation(message)
         .with_detail("field", "source")
         .with_detail("errors", errors)
@@ -162,7 +162,7 @@ fn mark(value: &Value) -> Result<Option<String>> {
         )
         .with_detail(
             "errors",
-            json!([{ "path": "mark", "message": "Not an icon ID from the pinned sets." }]),
+            json!([{ "path": "/mark", "message": "Not an icon ID from the pinned sets." }]),
         )),
     }
 }

@@ -1,6 +1,9 @@
 import {
+  closeSync,
+  constants,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -8,7 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -37,6 +40,7 @@ import { same } from "../../utils/drill.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
+  STOP_WITHIN_MS,
   stopFreshServers,
   type FreshServer,
 } from "../../utils/fresh-server.js";
@@ -881,6 +885,60 @@ describe("a backup folder that lacks a file or its disk", () => {
             signal,
           );
           expect(await attentionOf(server)).toEqual([]);
+        },
+        signal,
+      );
+    },
+  );
+
+  // The claims are bounds on time: a pass on the second try would pass a slow start or stop.
+  it(
+    "serves while its backup folder does not answer, stops in time, and takes the folder by itself once it answers",
+    { retry: 0 },
+    async ({ signal }) => {
+      await withFolder(
+        "backup-folder-silent",
+        async (server, root) => {
+          const area = join(root, "files", await instanceIdOf(server));
+          const marker = join(area, ".marfa-store");
+          const store = readFileSync(marker, "utf8");
+          let stalledAt = 0;
+          await server.restart({
+            whileStopped: () => {
+              rmSync(marker);
+              // Opening a FIFO to read waits until something opens it to write.
+              execFileSync("mkfifo", [marker]);
+              stalledAt = Date.now();
+            },
+          });
+          // The commands around the start take the rest of this time.
+          expect(Date.now() - stalledAt).toBeLessThan(20_000);
+          expect((await healthDetail(server)).backups.status).toBe("failing");
+
+          const stopped = await server.restart();
+          expect(stopped).toMatchObject({ code: 0, signal: null });
+          expect(stopped.ms).toBeLessThan(STOP_WITHIN_MS);
+          expect((await healthDetail(server)).backups.status).toBe("failing");
+
+          const answers = openSync(
+            marker,
+            constants.O_WRONLY | constants.O_NONBLOCK,
+          );
+          rmSync(marker);
+          writeFileSync(marker, store);
+          writeFileSync(answers, store);
+          closeSync(answers);
+          await pollUntil(
+            "the folder to be taken",
+            async () =>
+              (await healthDetail(server)).backups.store_error === null
+                ? true
+                : undefined,
+            signal,
+          );
+          await expect(lockHeldOn(area)).rejects.toThrow(
+            "the lock was not taken",
+          );
         },
         signal,
       );
@@ -1788,7 +1846,7 @@ describe("where backups may go", () => {
         await local.patchConfig({ object_store_bucket: "a-bucket" }),
       );
       expect(errors.map((error) => error.path)).toEqual([
-        "object_store_bucket",
+        "/object_store_bucket",
       ]);
       expect(errors[0]!.message).toContain("backup_path");
 
@@ -1823,7 +1881,7 @@ describe("where backups may go", () => {
         expect(
           errors.map((error) => error.path),
           path,
-        ).toEqual(["backup_path"]);
+        ).toEqual(["/backup_path"]);
         expect(errors[0]!.message, path).toContain(says);
         expect(existsSync(path), path).toBe(false);
       }
@@ -1835,6 +1893,54 @@ describe("where backups may go", () => {
       const taken = await local.patchConfig({ backup_path: `${outside}/` });
       expect(taken.status, JSON.stringify(taken.error)).toBe(200);
       expect((taken.data as Record<string, unknown>).backup_path).toBe(outside);
+    } finally {
+      await server.stop();
+      rmSync(outside, { recursive: true, force: true });
+      rmSync(blobs, { recursive: true, force: true });
+    }
+  });
+
+  it("accepts a backup folder that does not say in time where its links lead, and uses none that leads inside its blob folder", async ({
+    signal,
+  }) => {
+    const blobs = tempFolder("marfa-backup-blobs-");
+    const server = await bootFreshServer("backup-folder-unjudged", {
+      ...DISK,
+      MARFA_BLOB_PATH: blobs,
+    });
+    const outside = tempFolder("marfa-backup-outside-");
+    try {
+      const { local } = clientsFor(server);
+      const linked = join(outside, "into-the-blobs");
+      symlinkSync(blobs, linked);
+      const path = join(linked, "backups");
+      mkdirSync(path);
+      await server.setFault("hold:backup-folder-judge");
+      try {
+        const plain = await local.patchConfig({
+          backup_path: join(blobs, "backups"),
+        });
+        expect(refusedPaths(plain).map((error) => error.path)).toEqual([
+          "/backup_path",
+        ]);
+        const set = await local.patchConfig({ backup_path: path });
+        expect(set.status, JSON.stringify(set.error)).toBe(200);
+      } finally {
+        await server.clearFault();
+      }
+      const unusable = await pollUntil(
+        "the folder to be reported unusable",
+        async () => (await healthDetail(server)).backups.store_error,
+        signal,
+      );
+      expect(unusable).toContain("inside the blob folder");
+      expect(readdirSync(path)).toEqual([]);
+
+      // The witness: once its links are read, the same folder is refused.
+      const errors = refusedPaths(
+        await local.patchConfig({ backup_path: path }),
+      );
+      expect(errors.map((error) => error.path)).toEqual(["/backup_path"]);
     } finally {
       await server.stop();
       rmSync(outside, { recursive: true, force: true });

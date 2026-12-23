@@ -148,7 +148,7 @@ describe("the configuration door", () => {
     expect(elsewhere.error?.error.code).toBe("validation_error");
     const errors = elsewhere.error?.error.details?.errors as
       { path: string }[] | undefined;
-    expect(errors?.[0]?.path).toBe("instance_id");
+    expect(errors?.[0]?.path).toBe("/instance_id");
 
     const after = await client.getConfig();
     expect(after.data).toEqual(echoed);

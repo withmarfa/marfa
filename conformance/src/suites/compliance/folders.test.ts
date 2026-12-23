@@ -49,7 +49,7 @@ const REFUSED_BENEATH_PATHS = [
 ].map((beneath): [Record<string, unknown>, string, string] => [
   { query: { beneath } },
   "validation_error",
-  "query.beneath",
+  "/query/beneath",
 ]);
 
 async function keyWith(
@@ -347,162 +347,170 @@ describe("the folder door", () => {
   });
 
   it.each([
-    [{ query: { tier: "unknown" } }, "validation_error", "query.tier"],
+    [{ query: { tier: "unknown" } }, "validation_error", "/query/tier"],
     [
       { query: { types: ["core.no-such-type"] } },
       "unknown_type",
-      "query.types.0",
+      "/query/types/0",
     ],
-    [{ query: { types: ["Not A Type"] } }, "validation_error", "query.types.0"],
-    [{ query: { filter: "tags eq" } }, "validation_error", "query.filter"],
-    [{ query: { beneath: "not-an-id" } }, "validation_error", "query.beneath"],
+    [
+      { query: { types: ["Not A Type"] } },
+      "validation_error",
+      "/query/types/0",
+    ],
+    [{ query: { filter: "tags eq" } }, "validation_error", "/query/filter"],
+    [{ query: { beneath: "not-an-id" } }, "validation_error", "/query/beneath"],
     ...REFUSED_BENEATH_PATHS,
-    [{ query: { beneath: 7 } }, "validation_error", "query.beneath"],
-    [{ query: { beneath: "" } }, "validation_error", "query.beneath"],
-    [{ query: { state: ["trashed"] } }, "validation_error", "query.state.0"],
+    [{ query: { beneath: 7 } }, "validation_error", "/query/beneath"],
+    [{ query: { beneath: "" } }, "validation_error", "/query/beneath"],
+    [{ query: { state: ["trashed"] } }, "validation_error", "/query/state/0"],
     [
       { defaults: { type: "core.no-such-type" } },
       "unknown_type",
-      "defaults.type",
+      "/defaults/type",
     ],
-    [{ defaults: { type: "Not A Type" } }, "validation_error", "defaults.type"],
+    [
+      { defaults: { type: "Not A Type" } },
+      "validation_error",
+      "/defaults/type",
+    ],
     [
       { defaults: { edges: { "no-such-edge": [] } } },
       "validation_error",
-      "defaults.edges.no-such-edge",
+      "/defaults/edges/no-such-edge",
     ],
     [
       { defaults: { edges: { about: ["not-an-id"] } } },
       "validation_error",
-      "defaults.edges.about",
+      "/defaults/edges/about",
     ],
-    [{ include: [7] }, "validation_error", "include.0"],
-    [{ ignore: [""] }, "validation_error", "ignore.0"],
+    [{ include: [7] }, "validation_error", "/include/0"],
+    [{ ignore: [""] }, "validation_error", "/ignore/0"],
     [
       { first_placement: { "Not A Type": "Notes" } },
       "validation_error",
-      "first_placement.Not A Type",
+      "/first_placement/Not A Type",
     ],
     [
       { first_placement: { "core.note": "Notes/../../out" } },
       "validation_error",
-      "first_placement.core.note",
+      "/first_placement/core.note",
     ],
     [
       { first_placement: { "core.note": "Notes/../Tickets" } },
       "validation_error",
-      "first_placement.core.note",
+      "/first_placement/core.note",
     ],
     [
       { query: { filter: "backref[parent-of] exists" } },
       "validation_error",
-      "query.filter",
+      "/query/filter",
     ],
     [
       { first_placement: { "core.note": "/Notes" } },
       "validation_error",
-      "first_placement.core.note",
+      "/first_placement/core.note",
     ],
     [
       { first_placement: { "core.note": "C:/Notes" } },
       "validation_error",
-      "first_placement.core.note",
+      "/first_placement/core.note",
     ],
     [
       { first_placement: { "core.note": "Notes\\..\\..\\out" } },
       "validation_error",
-      "first_placement.core.note",
+      "/first_placement/core.note",
     ],
     [
       { first_placement: { "core.note": "Notes\0" } },
       "validation_error",
-      "first_placement.core.note",
+      "/first_placement/core.note",
     ],
     [
       { query: { types: ["system.folder"] } },
       "validation_error",
-      "query.types.0",
+      "/query/types/0",
     ],
     [
       { defaults: { type: "system.folder" } },
       "validation_error",
-      "defaults.type",
+      "/defaults/type",
     ],
     [
       { first_placement: { "system.folder": "Folders" } },
       "validation_error",
-      "first_placement.system.folder",
+      "/first_placement/system.folder",
     ],
     [
       { defaults: { edges: { "in-folder": [] } } },
       "validation_error",
-      "defaults.edges.in-folder",
+      "/defaults/edges/in-folder",
     ],
     [
       { removal_threshold: { fraction: 1.5 } },
       "validation_error",
-      "removal_threshold.fraction",
+      "/removal_threshold/fraction",
     ],
     [
       { removal_threshold: { files: -1 } },
       "validation_error",
-      "removal_threshold.files",
+      "/removal_threshold/files",
     ],
     [
       { removal_threshold: { files: 9007199254740992 } },
       "validation_error",
-      "removal_threshold.files",
+      "/removal_threshold/files",
     ],
     [
       { removal_threshold: { ceiling: -1 } },
       "validation_error",
-      "removal_threshold.ceiling",
+      "/removal_threshold/ceiling",
     ],
     [
       { removal_threshold: { ceiling: 2.5 } },
       "validation_error",
-      "removal_threshold.ceiling",
+      "/removal_threshold/ceiling",
     ],
     [
       { full_pass_interval_seconds: 59 },
       "validation_error",
-      "full_pass_interval_seconds",
+      "/full_pass_interval_seconds",
     ],
     [
       { full_pass_interval_seconds: 86_401 },
       "validation_error",
-      "full_pass_interval_seconds",
+      "/full_pass_interval_seconds",
     ],
     [
       { full_pass_interval_seconds: 600.5 },
       "validation_error",
-      "full_pass_interval_seconds",
+      "/full_pass_interval_seconds",
     ],
     [
       { addition_threshold: { fraction: 1.5 } },
       "validation_error",
-      "addition_threshold.fraction",
+      "/addition_threshold/fraction",
     ],
     [
       { addition_threshold: { files: -1 } },
       "validation_error",
-      "addition_threshold.files",
+      "/addition_threshold/files",
     ],
-    [{ outside_query: "keep" }, "validation_error", "outside_query"],
-    [{ outside_query: null }, "validation_error", "outside_query"],
+    [{ outside_query: "keep" }, "validation_error", "/outside_query"],
+    [{ outside_query: null }, "validation_error", "/outside_query"],
     [
       { query: { types: ["core.note"] }, defaults: { type: "core.task" } },
       "validation_error",
-      "defaults.type",
+      "/defaults/type",
     ],
-    [{ defaults: { tier: "feed" } }, "validation_error", "defaults.tier"],
+    [{ defaults: { tier: "feed" } }, "validation_error", "/defaults/tier"],
     [
       { query: { tier: "feed" }, defaults: { tier: "library" } },
       "validation_error",
-      "defaults.tier",
+      "/defaults/tier",
     ],
-    [{ include: ["{a,b"] }, "validation_error", "include"],
-    [{ ignore: ["[z-a]"] }, "validation_error", "ignore"],
+    [{ include: ["{a,b"] }, "validation_error", "/include"],
+    [{ ignore: ["[z-a]"] }, "validation_error", "/ignore"],
   ])(
     "refuses a malformed setting %j with %s naming %s, on a create and on a change",
     async (settings, code, path) => {
@@ -535,7 +543,7 @@ describe("the folder door", () => {
       expect(r.status).toBe(400);
       const refusal = r.error as unknown as Refusal;
       expect(refusal.error.code).toBe("validation_error");
-      expect(refusal.error.details?.errors?.[0]?.path).toBe("ignore");
+      expect(refusal.error.details?.errors?.[0]?.path).toBe("/ignore");
     }
   });
 
@@ -556,7 +564,7 @@ describe("the folder door", () => {
         expect(r.status).toBe(400);
         const refusal = r.error as unknown as Refusal;
         expect(refusal.error.code).toBe("validation_error");
-        expect(refusal.error.details?.errors?.[0]?.path).toBe(list);
+        expect(refusal.error.details?.errors?.[0]?.path).toBe(`/${list}`);
       }
     }
   });
@@ -598,11 +606,11 @@ describe("the folder door", () => {
         Object.fromEntries(
           Array.from({ length: 101 }, (_, i) => [`edge-${String(i)}`, []]),
         ),
-        "defaults.edges",
+        "/defaults/edges",
       ],
       [
         { "parent-of": Array.from({ length: 101 }, () => target) },
-        "defaults.edges.parent-of",
+        "/defaults/edges/parent-of",
       ],
     ] as const) {
       for (const r of [
@@ -647,7 +655,7 @@ describe("the folder door", () => {
       expect(r.status, JSON.stringify(change)).toBe(400);
       const refusal = r.error as unknown as Refusal;
       expect(refusal.error.code).toBe("validation_error");
-      expect(refusal.error.details?.errors?.[0]?.path).toBe("defaults.type");
+      expect(refusal.error.details?.errors?.[0]?.path).toBe("/defaults/type");
     }
     // The witness: both changed together leave the default inside the query.
     const both = await client.updateFolder(id, {

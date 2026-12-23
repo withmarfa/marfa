@@ -23,6 +23,7 @@ export interface MarfaItem {
   restored_at: string | null;
   trashed_by_cascade?: boolean;
   trashed_with?: string;
+  trashed_by_server?: boolean;
   edges?: Record<string, PaginatedResult<MarfaEdge>>;
 }
 

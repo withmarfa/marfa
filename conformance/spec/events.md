@@ -576,7 +576,7 @@ While `type` is set and `edges` is not `none`, the server MUST send every edge e
 
 ## What an event frame carries
 
-The cascade marks `trashed_by_cascade`, `trashed_with`, `restored_with` and `purged_with` are stated with the operations that set them, `items/cascade-mark` and the rules after it, `items/restored-with` and `items/purge-edges`.
+The cascade marks `trashed_by_cascade`, `trashed_with`, `restored_with` and `purged_with` are stated with the operations that set them, `items/cascade-mark` and the rules after it, `items/restored-with` and `items/purge-edges`. The mark `trashed_by_server`, which says whether an item in the bin records no mover, is stated with `items/server-mark` and the rules after it.
 
 ### `events/item-events`
 
@@ -1462,7 +1462,7 @@ When `type_filter` is a qualified wildcard such as `core.*` or an identifier no 
 
 ### `events/webhook-filter-refused`
 
-If `type_filter` is `*`, a malformed identifier or a comma-separated list, then the server MUST answer `400 validation_error` with `details.errors[].path` naming `type_filter`, on create and on update.
+If `type_filter` is `*`, a malformed identifier or a comma-separated list, then the server MUST answer `400 validation_error` with `details.errors[].path` naming `/type_filter`, on create and on update.
 
 **Tests:** `compliance/webhooks.test.ts › refuses a type_filter that is not one item pattern with validation_error naming type_filter, on create and on update`.
 
@@ -1796,9 +1796,9 @@ The server MUST give the `t` of `X-Marfa-Signature` as the time of the attempt.
 
 ### `events/delivery-marks`
 
-The server MUST carry in a delivery the cascade marks the stream frame carries, `trashed_by_cascade`, `trashed_with`, `restored_with` and `purged_with` among them.
+The server MUST carry in a delivery the marks the stream frame carries, `trashed_by_cascade`, `trashed_with`, `trashed_by_server`, `restored_with` and `purged_with` among them.
 
-**Tests:** `compliance/cascade-marks.test.ts › delivers the item.trashed of an item a cascade trashed with its mark, and the item trashed's own without one`, `compliance/webhook-delivery.test.ts › delivers the marks of a stream frame, naming another item only to an owner who may read its type`, `› sends no edge.deleted for an edge a purge took to an owner who may not read the purged item's type, and sends it for a type the owner reads`.
+**Tests:** `compliance/cascade-marks.test.ts › delivers the item.trashed of an item a cascade trashed with its mark, and the item trashed's own without one`, `compliance/trashed-by-server.test.ts › marks the item.trashed of an expired item, of its child and of its part, live, replayed and delivered to a webhook, and answers false on that of an item a key moved`, `compliance/webhook-delivery.test.ts › delivers the marks of a stream frame, naming another item only to an owner who may read its type`, `› sends no edge.deleted for an edge a purge took to an owner who may not read the purged item's type, and sends it for a type the owner reads`.
 
 ### `events/delivery-marks-named`
 

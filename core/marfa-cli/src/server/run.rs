@@ -3,7 +3,7 @@ use std::io::{ErrorKind, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
@@ -43,10 +43,11 @@ const TRIAL_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// An upgrade rewrites the database in one transaction, which takes many minutes on a large database on a slow disk.
 const UPGRADE_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 
-/// A server that outlived its `marfa server run` holds its files until it ends.
+/// The last `marfa server run` of the install, or a server that outlived it, holds its files until it ends.
 const LET_GO_WAIT: Duration = Duration::from_secs(30);
 
-const STOP_GRACE: Duration = Duration::from_secs(30);
+/// A server ends within nine seconds of a stop (`instance/stop-exits-in-time`), unless its disk holds it.
+pub const STOP_GRACE: Duration = Duration::from_secs(15);
 
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 
@@ -56,30 +57,52 @@ pub const OWN: &str = env!("CARGO_PKG_VERSION");
 
 static CHILD: AtomicI32 = AtomicI32::new(0);
 static STOP: AtomicBool = AtomicBool::new(false);
+static GRACE_SECONDS: AtomicU32 = AtomicU32::new(0);
+static KILLED: AtomicBool = AtomicBool::new(false);
+
+fn pass_on(signal: libc::c_int) -> bool {
+    let child = CHILD.load(Ordering::SeqCst);
+    // SAFETY: `kill` is async-signal-safe, and the ID is of a child not yet waited for.
+    child > 0 && unsafe { libc::kill(child, signal) } == 0
+}
 
 extern "C" fn forward(signal: libc::c_int) {
-    STOP.store(true, Ordering::SeqCst);
-    let child = CHILD.load(Ordering::SeqCst);
-    if child > 0 {
-        // SAFETY: `kill` is async-signal-safe.
-        unsafe { libc::kill(child, signal) };
+    let again = STOP.swap(true, Ordering::SeqCst);
+    pass_on(signal);
+    if !again {
+        // SAFETY: `alarm` is async-signal-safe.
+        unsafe { libc::alarm(GRACE_SECONDS.load(Ordering::SeqCst)) };
     }
+}
+
+extern "C" fn end_now(_signal: libc::c_int) {
+    if pass_on(libc::SIGKILL) {
+        KILLED.store(true, Ordering::SeqCst);
+    }
+}
+
+fn stop_grace() -> Duration {
+    Duration::from_secs(test_hooks::stop_grace(STOP_GRACE).as_secs().max(1))
 }
 
 fn forward_stops() {
-    // SAFETY: the handler only touches atomics and calls `kill`.
-    unsafe {
-        let mut action: libc::sigaction = std::mem::zeroed();
-        action.sa_sigaction = forward as extern "C" fn(libc::c_int) as libc::sighandler_t;
-        action.sa_flags = libc::SA_RESTART;
-        libc::sigemptyset(&mut action.sa_mask);
-        for signal in [libc::SIGTERM, libc::SIGINT] {
+    GRACE_SECONDS.store(stop_grace().as_secs() as u32, Ordering::SeqCst);
+    let on = |signal, handler: extern "C" fn(libc::c_int)| {
+        // SAFETY: each handler only touches atomics and calls `kill` and `alarm`.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = handler as libc::sighandler_t;
+            action.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut action.sa_mask);
             libc::sigaction(signal, &action, std::ptr::null_mut());
         }
-    }
+    };
+    on(libc::SIGALRM, end_now);
+    on(libc::SIGTERM, forward);
+    on(libc::SIGINT, forward);
 }
 
-/// macOS has no parent-death signal; there the service manager's clean-up of the process group stops the child.
+/// macOS has no parent-death signal; there launchd sends the process group a SIGTERM once this process ends, which a stuck server outlives (macOS 27.2).
 #[cfg(target_os = "linux")]
 fn die_with_the_parent(command: &mut Command) {
     let parent = std::process::id() as libc::pid_t;
@@ -101,6 +124,18 @@ fn die_with_the_parent(command: &mut Command) {
 
 #[cfg(not(target_os = "linux"))]
 fn die_with_the_parent(_command: &mut Command) {}
+
+/// What `held` last found, where it still finds something after the wait.
+fn still<T>(mut held: impl FnMut() -> Option<T>) -> Option<T> {
+    let began = Instant::now();
+    loop {
+        let found = held()?;
+        if began.elapsed() >= test_hooks::let_go_wait(LET_GO_WAIT) {
+            return Some(found);
+        }
+        std::thread::sleep(POLL);
+    }
+}
 
 fn spoken(limit: Duration) -> String {
     match limit.as_secs() {
@@ -296,7 +331,7 @@ struct Install {
     database: PathBuf,
     environment: Vec<(String, String)>,
     server_locks: Vec<PathBuf>,
-    /// Held while this process runs, so a second `marfa server run` of the install counts no start.
+    /// Held while this process runs, so a second `marfa server run` of the install starts no server.
     lock: Option<File>,
 }
 
@@ -352,15 +387,32 @@ impl Install {
     }
 
     fn still_held(&self) -> Option<&Path> {
-        let wait = test_hooks::let_go_wait(LET_GO_WAIT);
-        let began = Instant::now();
-        loop {
-            match self.server_locks.iter().find(|lock| held(lock)) {
-                None => return None,
-                Some(lock) if began.elapsed() >= wait => return Some(lock),
-                Some(_) => std::thread::sleep(POLL),
+        let held_now = || self.server_locks.iter().find(|lock| held(lock));
+        still(held_now).map(PathBuf::as_path)
+    }
+
+    fn supervise(&mut self, sink: &Sink) {
+        let Some(lock) = self.lock.take() else {
+            return;
+        };
+        let mut taken = false;
+        let beside = still(|| match lock.try_lock() {
+            Err(TryLockError::WouldBlock) => Some(()),
+            // The folder may be on a file system that has no locks.
+            Err(TryLockError::Error(_)) => None,
+            Ok(()) => {
+                taken = true;
+                None
             }
+        });
+        if beside.is_some() {
+            sink.say(&format!(
+                "Another `marfa server run` of this install still runs after {}, so this one starts no server and ends for the service to start it again.",
+                spoken(test_hooks::let_go_wait(LET_GO_WAIT))
+            ));
+            std::process::exit(RESTART);
         }
+        self.lock = taken.then_some(lock);
     }
 
     /// Counts this start before any program of the new release runs, so a start that hangs on its first word is counted too.
@@ -607,10 +659,6 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
                 ))
             })?),
         };
-        let lock = lock.filter(|lock| lock.try_lock().is_ok());
-        if lock.is_some() {
-            command.env(INSTALL_DIR, &folder.dir);
-        }
         install = Some(Install {
             dir: folder.dir.clone(),
             name: state.name.clone(),
@@ -640,7 +688,13 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
         })?;
         sink = Sink::File(Arc::new(Mutex::new(log)));
     }
+    if let Some(install) = &mut install {
+        install.supervise(&sink);
+    }
     let supervising = install.as_ref().filter(|install| install.lock.is_some());
+    if let Some(install) = supervising {
+        command.env(INSTALL_DIR, &install.dir);
+    }
     if let Some(Err(error)) = supervising.map(|install| install.record.unmark()) {
         sink.say(&format!(
             "How an earlier update ended is still not written to its record: {error}"
@@ -681,8 +735,9 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
     })?;
     CHILD.store(child.id() as i32, Ordering::SeqCst);
     if STOP.load(Ordering::SeqCst) {
-        // SAFETY: a signal to a process this one started.
-        unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+        pass_on(libc::SIGTERM);
+        // SAFETY: `alarm` takes a number and cannot fail. The stop's own may have gone off already.
+        unsafe { libc::alarm(GRACE_SECONDS.load(Ordering::SeqCst)) };
     }
     if let Sink::File(log) = &sink {
         if let Some(out) = child.stdout.take() {
@@ -696,10 +751,16 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
         Some((install, pending, _)) => on_trial(install, &sink, &mut child, pending)?,
         None => (serve(&mut child, &sink, keeping)?, None),
     };
+    CHILD.store(0, Ordering::SeqCst);
     for pump in pumps {
         let _ = pump.join();
     }
-    CHILD.store(0, Ordering::SeqCst);
+    if KILLED.load(Ordering::SeqCst) {
+        sink.say(&format!(
+            "{SERVER} did not end within {} of the stop, so it was killed.",
+            spoken(stop_grace())
+        ));
+    }
     // A start ended at the limit stays counted, whatever stop came after.
     let stopped = STOP.load(Ordering::SeqCst) && limit_ended.is_none();
     if let Some((install, pending, counted)) = &trial {

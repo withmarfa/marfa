@@ -217,10 +217,10 @@ describe("POST /edges refusals", () => {
       expect(
         (
           refused.error?.error.details as
-            { errors?: Array<{ field: string }> } | undefined
-        )?.errors?.map((error) => error.field),
+            { errors?: Array<{ path: string }> } | undefined
+        )?.errors?.map((error) => error.path),
         key,
-      ).toEqual([key]);
+      ).toEqual([`/${key}`]);
     }
     // The witness: the same registration under the new names is taken.
     const id = `mock.new-names.${ctx.runId}`;

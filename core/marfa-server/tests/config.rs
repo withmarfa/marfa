@@ -216,12 +216,12 @@ async fn a_clear_that_exposes_a_default_breaking_a_rule_is_refused_and_changes_n
 
     let order = instance.patch(json!({ "version_recent_days": 25 })).await;
     assert_eq!(order.code(), "validation_error");
-    assert_eq!(order.error_paths(), ["version_daily_snapshot_days"]);
+    assert_eq!(order.error_paths(), ["/version_daily_snapshot_days"]);
 
     let exposed = instance
         .patch(json!({ "version_daily_snapshot_days": null }))
         .await;
-    assert_eq!(exposed.error_paths(), ["version_weekly_snapshot_days"]);
+    assert_eq!(exposed.error_paths(), ["/version_weekly_snapshot_days"]);
     assert_eq!(instance.config().await, held);
 }
 
@@ -240,10 +240,10 @@ async fn reporting_is_turned_from_off_to_on_only_where_a_receiver_is_set() {
             StatusCode::OK
         );
         let refused = bare.patch(json!({ field: true })).await;
-        assert_eq!(refused.error_paths(), [field], "{field}");
+        assert_eq!(refused.error_paths(), [format!("/{field}")], "{field}");
         // Clearing the stored off exposes the default on, which turns reporting on.
         let cleared = bare.patch(json!({ field: null })).await;
-        assert_eq!(cleared.error_paths(), [field], "{field}");
+        assert_eq!(cleared.error_paths(), [format!("/{field}")], "{field}");
         assert_eq!(bare.config().await[field], false, "{field}");
     }
     let heard = Instance::start(&[]).await;
@@ -271,7 +271,7 @@ async fn a_value_of_the_wrong_kind_or_size_is_named_and_a_null_in_a_put_is_refus
             .call(Method::PUT, "/config", Some(json!({ field: value })))
             .await;
         assert_eq!(refused.code(), "validation_error", "{field}");
-        assert_eq!(refused.error_paths(), [field], "{field}");
+        assert_eq!(refused.error_paths(), [format!("/{field}")], "{field}");
     }
     let stale = instance
         .call(
@@ -280,7 +280,7 @@ async fn a_value_of_the_wrong_kind_or_size_is_named_and_a_null_in_a_put_is_refus
             Some(json!({ "instance_id": "someone-else" })),
         )
         .await;
-    assert_eq!(stale.error_paths(), ["instance_id"]);
+    assert_eq!(stale.error_paths(), ["/instance_id"]);
 }
 
 #[tokio::test]
@@ -533,7 +533,7 @@ async fn the_addresses_are_judged_against_the_sign_in_address_in_force_stored_or
     let elsewhere = json!({ "addresses": ["https://a.example"] });
     let refused = instance.patch(elsewhere).await;
     assert_eq!(refused.code(), "validation_error", "{}", refused.text);
-    assert_eq!(refused.error_paths(), ["addresses"]);
+    assert_eq!(refused.error_paths(), ["/addresses"]);
     assert_eq!(instance.row("addresses").await, None);
 
     // The witness: the same list with that address in it is stored.
@@ -560,7 +560,7 @@ async fn a_write_that_would_overwrite_an_unreadable_address_list_must_name_it() 
     ] {
         let refused = instance.call(method, "/config", Some(body)).await;
         assert_eq!(refused.code(), "validation_error", "{}", refused.text);
-        assert_eq!(refused.error_paths(), ["addresses"]);
+        assert_eq!(refused.error_paths(), ["/addresses"]);
     }
     let elsewhere = instance.patch(json!({ "name": "Kept" })).await;
     assert_eq!(elsewhere.status, StatusCode::OK, "{}", elsewhere.text);
@@ -585,7 +585,7 @@ async fn a_put_that_would_remove_unreadable_levers_must_name_them() {
     for body in [json!({}), json!({ "name": "Kept" })] {
         let refused = instance.call(Method::PUT, "/config", Some(body)).await;
         assert_eq!(refused.code(), "validation_error", "{}", refused.text);
-        assert_eq!(refused.error_paths(), ["enforcement"]);
+        assert_eq!(refused.error_paths(), ["/enforcement"]);
     }
     let elsewhere = instance.patch(json!({ "name": "Kept" })).await;
     assert_eq!(elsewhere.status, StatusCode::OK, "{}", elsewhere.text);

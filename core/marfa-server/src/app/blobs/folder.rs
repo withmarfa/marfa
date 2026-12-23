@@ -12,11 +12,10 @@ use uuid::Uuid;
 
 use super::disk::{self, Disk, Lent, Place};
 use super::hash::Hash;
-use super::rows;
 use super::store::ByteStream;
+use super::threads::Threads;
 use crate::app::faults::{FAIL_BACKUP_FOLDER_WRITE, Faults};
 use crate::app::fingerprint::Fingerprint;
-use crate::db::Db;
 use crate::failure::Failure;
 use crate::folder_lock;
 
@@ -185,8 +184,8 @@ fn add_place(print: &mut Fingerprint, path: &Path, empty: bool) -> io::Result<()
     Ok(())
 }
 
-fn started(error: impl std::fmt::Display) -> Failure {
-    Failure::start(error.to_string())
+pub fn area_in(root: &Path, instance: &str) -> PathBuf {
+    root.join(FILES).join(instance)
 }
 
 fn resolved(path: &Path) -> PathBuf {
@@ -267,97 +266,69 @@ fn settled_at_start(area: &Path, recorded: &str) -> (Option<Disk>, Option<String
 
 /// Refuses a folder inside one the instance keeps its data in, since it goes with the data.
 pub fn outside(root: &Path, data: &[(&str, &Path)]) -> Result<(), Failure> {
-    let folder = resolved(root);
-    for (what, dir) in data {
-        let dir = resolved(dir);
-        if folder.starts_with(&dir) {
-            return Err(Failure::start(format!(
-                "backup_path names {}, which is inside the {what} {}. A backup there is lost \
-                 with what it backs up: name a folder outside it, best on another disk.",
-                root.display(),
-                dir.display()
-            )));
-        }
-    }
-    Ok(())
+    let data: Vec<_> = data
+        .iter()
+        .map(|(what, dir)| (what, resolved(dir)))
+        .collect();
+    let inside = |folder: &Path| data.iter().find(|(_, dir)| folder.starts_with(dir));
+    // The path as written needs no answer from a disk that may never give one.
+    let Some((what, dir)) = inside(root).or_else(|| inside(&resolved(root))) else {
+        return Ok(());
+    };
+    Err(Failure::start(format!(
+        "backup_path names {}, which is inside the {what} {}. A backup there is lost with what it \
+         backs up: name a folder outside it, best on another disk.",
+        root.display(),
+        dir.display()
+    )))
 }
 
 impl Folder {
-    /// Takes the named folder, which must exist, making only `files/<instance id>/` inside it.
-    /// A folder whose files area went away since the server recorded it, such as a disk that
-    /// did not mount, is kept as it is, and each backup fails until it is back or the owner
-    /// adopts the folder there now.
-    pub async fn open(
-        db: &Db,
+    // Blocks. `found` is what a probe of the folder's files area answered. An area that went
+    // away since the server recorded it, such as a disk that did not mount, is never made anew.
+    pub fn open(
         root: &Path,
         instance: &str,
-        lent: &Arc<Lent>,
+        found: disk::Found,
+        recorded: Option<String>,
+        lent: &Lent,
     ) -> Result<Folder, Failure> {
-        let area = root.join(FILES).join(instance);
-        let probed = area.clone();
-        let (found, claim_key) = tokio::task::spawn_blocking(move || {
-            Disk::probe(&probed, Place::BackupFiles).map(|found| (found, resolved(&probed)))
-        })
-        .await
-        .map_err(started)??;
+        let area = area_in(root, instance);
+        let claim_key = resolved(&area);
         let mut kept = None;
-        let files = if found == disk::Found::Marked {
-            let (opened, lent) = (area.clone(), lent.clone());
-            tokio::task::spawn_blocking(move || match Disk::shared_from(&opened, &lent) {
-                Some(shared) => Ok(shared),
-                None => Disk::open(&opened, Place::BackupFiles, None),
-            })
-            .await
-            .map_err(started)??
-        } else {
-            let locator = area.display().to_string();
-            let recorded = db
-                .read(move |tx| rows::folder_at(tx, &locator))
-                .await
-                .map_err(started)?;
-            match recorded {
-                Some(id) => {
-                    let (settling, recorded) = (area.clone(), id.clone());
-                    let (promoted, left) =
-                        tokio::task::spawn_blocking(move || settled_at_start(&settling, &recorded))
-                            .await
-                            .map_err(started)?;
-                    kept = left;
-                    match promoted {
-                        Some(promoted) => promoted,
-                        None => {
-                            tracing::warn!(
-                                folder = %root.display(),
-                                "The backup folder is not there, or does not hold this instance's \
-                                 files; backups fail until its disk is mounted, or `marfa backups \
-                                 folder adopt` takes a disk that replaced it"
-                            );
-                            Disk::unmounted_beside(id, area, Place::BackupFiles, lent)
-                        }
-                    }
+        let files = match recorded {
+            _ if found == disk::Found::Marked => match Disk::shared_from(&area, lent) {
+                Some(shared) => shared,
+                None => Disk::open(&area, Place::BackupFiles, None)?,
+            },
+            Some(id) => {
+                let (promoted, left) = settled_at_start(&area, &id);
+                kept = left;
+                promoted.unwrap_or_else(|| {
+                    tracing::warn!(
+                        folder = %root.display(),
+                        "The backup folder is not there, or does not hold this instance's files; \
+                         backups fail until its disk is mounted, or `marfa backups folder adopt` \
+                         takes a disk that replaced it"
+                    );
+                    Disk::unmounted_beside(id, area, Place::BackupFiles, lent)
+                })
+            }
+            None => {
+                if !root.is_dir() {
+                    return Err(Failure::start(format!(
+                        "backup_path names {}, which does not exist. Create it, or mount the disk \
+                         it is on: the server makes only the folders inside it.",
+                        root.display()
+                    )));
                 }
-                None => {
-                    let (made, opened) = (root.to_path_buf(), area.clone());
-                    tokio::task::spawn_blocking(move || {
-                        if !made.is_dir() {
-                            return Err(Failure::start(format!(
-                                "backup_path names {}, which does not exist. Create it, or \
-                                 mount the disk it is on: the server makes only the folders \
-                                 inside it.",
-                                made.display()
-                            )));
-                        }
-                        make_inside(&made.join(FILES)).map_err(|error| {
-                            Failure::start(format!(
-                                "The backup folder {} took no files folder: {error}",
-                                made.display()
-                            ))
-                        })?;
-                        Disk::open(&opened, Place::BackupFiles, None)
-                    })
-                    .await
-                    .map_err(started)??
-                }
+                make_inside(&root.join(FILES)).map_err(|error| {
+                    Failure::start(format!(
+                        "The backup folder {} took no files folder: {error}",
+                        root.display()
+                    ))
+                })?;
+                Disk::open(&area, Place::BackupFiles, None)?
             }
         };
         Ok(Folder {
@@ -385,6 +356,14 @@ impl Folder {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    pub async fn run<T: Send + 'static>(
+        self: &Arc<Self>,
+        work: impl FnOnce(&Folder) -> io::Result<T> + Send + 'static,
+    ) -> io::Result<T> {
+        let (folder, threads) = (self.clone(), self.files().threads().clone());
+        threads.run(move || work(&folder)).await
     }
 
     pub fn let_go(&self) -> Vec<Weak<disk::Area>> {
@@ -427,7 +406,7 @@ impl Folder {
     }
 
     pub fn area(&self) -> PathBuf {
-        self.root.join(FILES).join(&self.instance)
+        area_in(&self.root, &self.instance)
     }
 
     pub fn holds_marker(&self, id: &str) -> Option<bool> {
@@ -910,6 +889,7 @@ impl Drop for Partial {
 }
 
 pub struct Written {
+    threads: Threads,
     partial: Partial,
     pub size: u64,
 }
@@ -917,11 +897,9 @@ pub struct Written {
 impl Written {
     /// Gives the file its name, so it is listed whole or not at all. Answers its size and stamp.
     pub async fn place(self) -> io::Result<(u64, String)> {
-        let Written { mut partial, size } = self;
-        let stamped = tokio::task::spawn_blocking(move || partial.place())
-            .await
-            .map_err(io::Error::other)??;
-        Ok((size, stamped))
+        let mut partial = self.partial;
+        let stamped = self.threads.run(move || partial.place()).await?;
+        Ok((self.size, stamped))
     }
 }
 
@@ -932,22 +910,25 @@ pub async fn write(
     mut bytes: ByteStream,
     faults: Arc<Faults>,
 ) -> io::Result<Written> {
-    let mut partial = tokio::task::spawn_blocking(move || folder.partial(area, &name))
-        .await
-        .map_err(io::Error::other)??;
+    let threads = folder.files().threads().clone();
+    let mut partial = threads.run(move || folder.partial(area, &name)).await?;
     let mut size = 0u64;
     let mut first = true;
     while let Some(chunk) = bytes.next().await {
         let chunk = chunk?;
         size += chunk.len() as u64;
-        partial = tokio::task::spawn_blocking(move || partial.append(&chunk).map(|()| partial))
-            .await
-            .map_err(io::Error::other)??;
+        partial = threads
+            .run(move || partial.append(&chunk).map(|()| partial))
+            .await?;
         if std::mem::take(&mut first) && faults.fail(FAIL_BACKUP_FOLDER_WRITE, None) {
             return Err(full());
         }
     }
-    Ok(Written { partial, size })
+    Ok(Written {
+        threads,
+        partial,
+        size,
+    })
 }
 
 fn full() -> io::Error {

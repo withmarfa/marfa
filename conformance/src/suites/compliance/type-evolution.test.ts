@@ -682,7 +682,7 @@ describe("a key whose type map reaches a type evolves it", () => {
       expect(refused.status, name).toBe(400);
       expect(refused.error?.error.code, name).toBe("invalid_properties");
       expect(refused.error?.error.details, name).toMatchObject({
-        errors: [{ field: name }],
+        errors: [{ path: `/properties/${name}` }],
       });
     }
     const brought = await write(item, { qty: 5, floor: 7 });
@@ -701,7 +701,7 @@ describe("a key whose type map reaches a type evolves it", () => {
     expect(refusedMove.status).toBe(400);
     expect(refusedMove.error?.error.code).toBe("invalid_properties");
     expect(refusedMove.error?.error.details).toMatchObject({
-      errors: [{ field: "note" }],
+      errors: [{ path: "/properties/note" }],
     });
     expect((await client.getItem(item)).data.item.type).toBe(id);
     const moved = await client.updateItem(item, {
@@ -715,7 +715,7 @@ describe("a key whose type map reaches a type evolves it", () => {
     const missing = await write(lacking, { title: "c" });
     expect(missing.status).toBe(400);
     expect(missing.error?.error.details).toMatchObject({
-      errors: [{ field: "owner" }],
+      errors: [{ path: "/properties/owner" }],
     });
     const given = await write(lacking, { owner: "o" });
     expect(given.status, JSON.stringify(given.error)).toBe(200);

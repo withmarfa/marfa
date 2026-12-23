@@ -120,7 +120,7 @@ fn interrupted_as(server: &Scripted, signed_in: bool) -> Arc<Core> {
             ])
             .collect(),
     );
-    server.on("/events", vec![head("10")]);
+    server.on("/events", vec![head("10"), replay(vec![], "10")]);
     server.on("/items/bulk-get", vec![bulk(&["pinned"])]);
     assert!(matches!(
         hydrate(&core, SliceTier::Library),
@@ -540,7 +540,12 @@ fn a_cursor_refused_from_the_first_page_is_not_resumed_again() {
     );
     server.on(
         "/events",
-        vec![head("10"), replay(vec![], "10"), head("10")],
+        vec![
+            head("10"),
+            replay(vec![], "10"),
+            head("10"),
+            replay(vec![], "10"),
+        ],
     );
 
     assert!(matches!(
@@ -831,7 +836,7 @@ fn a_hydration_stopped_on_a_later_page_of_an_edge_type_resumes_from_that_page() 
             scripted::refusal(503, "unavailable"),
         ],
     );
-    server.on("/events", vec![head("10")]);
+    server.on("/events", vec![head("10"), replay(vec![], "10")]);
     assert!(matches!(
         core.hydrate_until(&notes, SliceTier::Library, &cites, &AtomicBool::new(false)),
         Err(CoreError::Server { .. })
@@ -911,7 +916,7 @@ fn a_hydration_stopped_in_its_second_declared_type_resumes_in_that_type() {
             scripted::refusal(503, "unavailable"),
         ],
     );
-    server.on("/events", vec![head("10")]);
+    server.on("/events", vec![head("10"), replay(vec![], "10")]);
     assert!(matches!(
         core.hydrate_until(&types, SliceTier::Library, &[], &AtomicBool::new(false)),
         Err(CoreError::Server { .. })

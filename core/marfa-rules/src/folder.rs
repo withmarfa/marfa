@@ -2,6 +2,7 @@
 //! refuses the same settings before it stores them, and the device reads them
 //! with the same functions.
 
+use crate::pointer::token;
 use serde_json::{Map, Value};
 
 use crate::catalog::Catalog;
@@ -204,7 +205,7 @@ fn check_threshold(name: &str, threshold: Threshold) -> Result<(), Violation> {
             && !((0.0..=MOST_FILES).contains(&count) && count.fract() == 0.0)
         {
             return Err(Violation::invalid(
-                &format!("{name}.{key}"),
+                &format!("/{}/{}", token(name), token(key)),
                 format!("{name}.{key} is a whole number from 0 to 9007199254740991."),
             ));
         }
@@ -213,7 +214,7 @@ fn check_threshold(name: &str, threshold: Threshold) -> Result<(), Violation> {
         && !(0.0..=1.0).contains(&fraction)
     {
         return Err(Violation::invalid(
-            &format!("{name}.fraction"),
+            &format!("/{}/fraction", token(name)),
             format!("{name}.fraction is from 0 to 1."),
         ));
     }
@@ -235,11 +236,11 @@ fn holds_backref(expression: &FilterExpression) -> bool {
 
 fn check_filter(text: &str) -> Result<(), Violation> {
     let expression = FilterExpression::decode(text)
-        .map_err(|error| Violation::new("query.filter", Code::ValidationError, error.message))?;
+        .map_err(|error| Violation::new("/query/filter", Code::ValidationError, error.message))?;
     let backref = holds_backref(&expression);
     if backref {
         return Err(Violation::invalid(
-            "query.filter",
+            "/query/filter",
             "A folder's query cannot hold a backref condition: a folder on disk cannot follow one.",
         ));
     }
@@ -249,9 +250,10 @@ fn check_filter(text: &str) -> Result<(), Violation> {
 /// It compiles the lists, so a server runs it before its writer and not inside it.
 pub fn check_patterns(include: &[String], ignore: &[String]) -> Result<(), Violation> {
     pattern::check_text(include, ignore)
-        .map_err(|(path, message)| Violation::invalid(path, message))?;
-    for (path, lines) in [("include", include), ("ignore", ignore)] {
-        pattern::check_list(path, lines).map_err(|message| Violation::invalid(path, message))?;
+        .map_err(|(list, message)| Violation::invalid(&format!("/{list}"), message))?;
+    for (list, lines) in [("include", include), ("ignore", ignore)] {
+        pattern::check_list(list, lines)
+            .map_err(|message| Violation::invalid(&format!("/{list}"), message))?;
     }
     Ok(())
 }
@@ -267,11 +269,11 @@ pub fn check_settled(catalog: Option<&Catalog>, settings: &Settings) -> Result<(
     if let Some(states) = settings.state {
         check_states(states).map_err(|fault| match fault {
             StateFault::Empty => Violation::invalid(
-                "query.state",
+                "/query/state",
                 "query.state names no state, so the query would hold nothing.",
             ),
             StateFault::Unknown(index) => Violation::invalid(
-                &format!("query.state.{index}"),
+                &format!("/query/state/{}", token(index)),
                 format!(
                     "query.state names {:?}, and a folder holds active and archived items.",
                     states[index]
@@ -284,44 +286,44 @@ pub fn check_settled(catalog: Option<&Catalog>, settings: &Settings) -> Result<(
     }
     if let Some(Beneath::File(path)) = settings.beneath.map(Beneath::of) {
         check_beneath_file(path)
-            .map_err(|message| Violation::new("query.beneath", Code::ValidationError, message))?;
+            .map_err(|message| Violation::new("/query/beneath", Code::ValidationError, message))?;
     }
     validation::tags(settings.tags)
-        .map_err(|error| Violation::new("defaults.tags", error.code, error.message))?;
+        .map_err(|error| Violation::new("/defaults/tags", error.code, error.message))?;
     if let Some(properties) = settings.properties {
         validation::property_names(properties)
             .and_then(|()| integers::refuse_in_value(properties))
-            .map_err(|error| Violation::new("defaults.properties", error.code, error.message))?;
+            .map_err(|error| Violation::new("/defaults/properties", error.code, error.message))?;
     }
     for (type_id, directory) in settings.first_placement {
         check_placement(type_id, directory).map_err(|message| {
             Violation::new(
-                &format!("first_placement.{type_id}"),
+                &format!("/first_placement/{}", token(type_id)),
                 Code::ValidationError,
                 message,
             )
         })?;
     }
     pattern::check_text(settings.include, settings.ignore)
-        .map_err(|(path, message)| Violation::invalid(path, message))?;
+        .map_err(|(list, message)| Violation::invalid(&format!("/{list}"), message))?;
     check_threshold("removal_threshold", settings.removal)?;
     if let Some(seconds) = settings.full_pass_interval_seconds
         && !(FULL_PASS_SECONDS.contains(&seconds) && seconds.fract() == 0.0)
     {
         return Err(Violation::invalid(
-            "full_pass_interval_seconds",
+            "/full_pass_interval_seconds",
             "full_pass_interval_seconds is a whole number of seconds from 60 to 86400.",
         ));
     }
     check_threshold("addition_threshold", settings.addition)?;
     if let Some(catalog) = catalog {
         check_default_type(catalog, settings.types, settings.default_type)
-            .map_err(|message| Violation::invalid("defaults.type", message))?;
+            .map_err(|message| Violation::invalid("/defaults/type", message))?;
     }
     let held = settings.tier.unwrap_or("library");
     match settings.default_tier {
         Some(tier) if held != "all" && held != tier => Err(Violation::invalid(
-            "defaults.tier",
+            "/defaults/tier",
             format!(
                 "a new file would be made at the {tier} tier, and the query holds the {held} tier"
             ),
@@ -415,7 +417,7 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert_eq!(refused.path, "query.beneath");
+        assert_eq!(refused.path, "/query/beneath");
         let item = "01a00000-0000-7000-8000-000000000001";
         for held in [item, "Projects/Alpha.md"] {
             let settings = Settings {
@@ -429,7 +431,7 @@ mod tests {
     #[test]
     fn a_default_type_outside_the_query_is_refused() {
         let refused = judged(&["core.note"], Some("core.task")).unwrap_err();
-        assert_eq!(refused.path, "defaults.type");
+        assert_eq!(refused.path, "/defaults/type");
         assert!(refused.message.contains("core.task"), "{refused:?}");
         assert!(judged(&["core.note"], Some("core.note")).is_ok());
         assert!(judged(&["core.media"], Some("core.media.photo")).is_ok());
@@ -509,7 +511,7 @@ mod tests {
                 },
             )
             .unwrap_err();
-            assert_eq!(refused.path, "include", "{bad}");
+            assert_eq!(refused.path, "/include", "{bad}");
             assert!(refused.message.contains(bad), "{refused:?}");
             let refused = check(
                 Some(&catalog()),
@@ -519,7 +521,7 @@ mod tests {
                 },
             )
             .unwrap_err();
-            assert_eq!(refused.path, "ignore", "{bad}");
+            assert_eq!(refused.path, "/ignore", "{bad}");
         }
         let sound = lines(&["*.md", "{a,b}/", "!keep.md", "# a comment", "", "[abc"]);
         assert!(
@@ -550,10 +552,10 @@ mod tests {
     fn lists_that_compile_past_the_bound_are_refused() {
         let wild = vec!["?".repeat(500); 12];
         let refused = patterns(&wild, &[]).unwrap_err();
-        assert_eq!(refused.path, "include");
+        assert_eq!(refused.path, "/include");
         assert!(refused.message.contains("too long"), "{refused:?}");
         let refused = patterns(&[], &wild).unwrap_err();
-        assert_eq!(refused.path, "ignore");
+        assert_eq!(refused.path, "/ignore");
         let some = vec!["?".repeat(500)];
         assert!(patterns(&some, &some).is_ok());
     }
@@ -564,7 +566,7 @@ mod tests {
         let half = vec![line; 4];
         assert!(patterns(&half, &[]).is_ok());
         let refused = patterns(&half, &half).unwrap_err();
-        assert_eq!(refused.path, "ignore");
+        assert_eq!(refused.path, "/ignore");
         assert!(refused.message.contains("characters"), "{refused:?}");
     }
 
@@ -602,7 +604,7 @@ mod tests {
         };
         assert_eq!(
             judged(None, Some("feed")).unwrap_err().path,
-            "defaults.tier"
+            "/defaults/tier"
         );
         assert!(judged(Some("library"), Some("feed")).is_err());
         assert!(judged(Some("feed"), Some("library")).is_err());
@@ -669,7 +671,7 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert_eq!(refused.path, "query.state.1");
+        assert_eq!(refused.path, "/query/state/1");
         assert!(
             check(
                 None,
@@ -688,7 +690,7 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert_eq!(backref.path, "query.filter");
+        assert_eq!(backref.path, "/query/filter");
         assert!(backref.message.contains("backref"), "{backref:?}");
         let grouped = check(
             None,
@@ -700,7 +702,7 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert_eq!(grouped.path, "query.filter");
+        assert_eq!(grouped.path, "/query/filter");
         assert!(grouped.message.contains("backref"), "{grouped:?}");
         assert!(
             check(
@@ -723,6 +725,6 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert_eq!(refused.path, "defaults.properties");
+        assert_eq!(refused.path, "/defaults/properties");
     }
 }

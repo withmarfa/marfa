@@ -208,7 +208,7 @@ fn continues(
             continue;
         };
         let was = read
-            .pointer(&format!("/properties/{}", pointer_token(key)))
+            .pointer(&format!("/properties/{}", marfa_rules::pointer::token(key)))
             .unwrap_or(&null);
         if value == was {
             continue;
@@ -348,7 +348,7 @@ fn back_to(
 
 fn sent_value<'a>(body: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
     const CLEARED: serde_json::Value = serde_json::Value::Null;
-    body.pointer(&format!("/properties/{}", pointer_token(key)))
+    body.pointer(&format!("/properties/{}", marfa_rules::pointer::token(key)))
         .or_else(|| {
             store::cleared(body)
                 .any(|name| name == key)
@@ -399,7 +399,7 @@ fn against_its_own(
     let null = serde_json::Value::Null;
     let mut kept = 0;
     for field in &resolution.fields {
-        let token = pointer_token(field);
+        let token = marfa_rules::pointer::token(field);
         let Some(sent) = sent_value(&body, field) else {
             continue;
         };
@@ -413,10 +413,6 @@ fn against_its_own(
         }
     }
     Ok(kept > 0)
-}
-
-fn pointer_token(key: &str) -> String {
-    key.replace('~', "~0").replace('/', "~1")
 }
 
 pub(super) fn verdict_of(

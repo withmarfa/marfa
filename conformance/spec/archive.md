@@ -778,6 +778,14 @@ When the server writes an archive export, the server MUST NOT include `marfa.sec
 
 **Tests:** `compliance/hook-free-server.test.ts › leaves marfa.secrets out of an export, whether the file was generated or the secrets came from the environment`.
 
+### `archive/archive-no-server-mark`
+
+When the server writes an archive, the server MUST NOT write `trashed_by_server` on a line of `items.ndjson.gz`.
+
+**Reason:** the line's `trashed_by` already says whether a mover is recorded, and a restore reads the mark from it (`items/restore-server-mark`), so no line can hold a mark and a mover that disagree.
+
+**Tests:** `compliance/trashed-by-server.test.ts › keeps the mark through an archive, from the mover each line records and never from a mark a line names`.
+
 ### `archive/archive-no-fingerprint`
 
 When the server writes an archive, the server MUST NOT write a `fingerprint` on a line of `items.ndjson.gz`, `versions.ndjson.gz`, `edges.ndjson.gz` or `rows.ndjson.gz`.
@@ -998,7 +1006,7 @@ When local authority, or an app's access token that `keys-and-oauth/step-up-rece
 
 ### `archive/restore-type-guidance-app`
 
-If `POST /restore` reads a `type` line of an `app.*` type that carries non-empty `guidance`, then the server MUST answer `400 invalid_schema` with `details.errors` naming `guidance`.
+If `POST /restore` reads a `type` line of an `app.*` type that carries non-empty `guidance`, then the server MUST answer `400 invalid_schema` with `details.errors` naming `/guidance`.
 
 **Reason:** archives follow the same restriction on guidance as `types/guidance-app-refused`, and a restore judges every `type` line before it judges what the caller may set, so a caller without `schema.write` is answered `400`, not `403`.
 

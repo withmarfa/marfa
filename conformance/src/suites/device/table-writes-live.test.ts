@@ -2857,7 +2857,7 @@ describe("the table an item of core.table keeps", () => {
         operation: 0,
         errors: [
           {
-            path: "operations.0.values.paid",
+            path: "/operations/0/values/paid",
             message: "The table declares no such column",
           },
         ],

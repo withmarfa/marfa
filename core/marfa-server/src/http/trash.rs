@@ -10,7 +10,8 @@ use serde_json::{Map, Value, json};
 use super::answer::{Answer, text_answer};
 use super::body::{Bag, JsonBody, only_declared};
 use super::items::{
-    Named, Sent, check_item_id, finished, invalid_field, keyed, named_base, named_version, text_of,
+    Named, Sent, check_item_id, finished, invalid_field, keyed, missing_member, named_base,
+    named_version, text_of,
 };
 use super::query;
 use crate::app::App;
@@ -46,18 +47,18 @@ pub async fn transition(
         let sent = only_declared(body.object(Bag::Whole)?, &TRANSITION_FIELDS)?;
         check_item_id(&id)?;
         let Some(state) = text_of(&sent, "state")? else {
-            return Err(missing_field("state"));
+            return Err(missing_member("state"));
         };
         if !STATES.contains(&state.as_str()) {
             return Err(invalid_field(
-                "state",
+                "/state",
                 "state is active, archived or trashed.",
             ));
         }
         let from = text_of(&sent, "from")?;
         if from.as_deref().is_some_and(|from| !STATES.contains(&from)) {
             return Err(invalid_field(
-                "from",
+                "/from",
                 "from is active, archived or trashed.",
             ));
         }
@@ -132,27 +133,28 @@ pub async fn purge(
 
 fn trash_ids(sent: &Map<String, Value>) -> Result<Vec<String>> {
     let Some(named) = sent.get("ids") else {
-        return Err(missing_field("ids"));
+        return Err(missing_member("ids"));
     };
     let Some(named) = named.as_array() else {
-        return Err(invalid_field("ids", "ids must be a list of item IDs."));
+        return Err(invalid_field("/ids", "ids must be a list of item IDs."));
     };
     if named.is_empty() || named.len() > MAX_TRASH_IDS {
         return Err(invalid_field(
-            "ids",
+            "/ids",
             format!("ids names from 1 to {MAX_TRASH_IDS} items."),
         ));
     }
     let mut seen = HashSet::new();
     let mut ids = Vec::with_capacity(named.len());
-    for id in named {
+    for (index, id) in named.iter().enumerate() {
         let Some(id) = id.as_str() else {
-            return Err(invalid_field("ids", "ids must be a list of item IDs."));
+            return Err(invalid_field("/ids", "ids must be a list of item IDs."));
         };
         if validation::id("ids", id).is_err() {
             return Err(
                 Refusal::new(Code::InvalidId, format!("Invalid item ID: {id}"))
-                    .with_detail("field", "ids"),
+                    .with_detail("field", "ids")
+                    .with_error(&format!("/ids/{index}"), "Invalid item ID."),
             );
         }
         if seen.insert(id) {
@@ -184,7 +186,7 @@ fn digest_of(sent: &Map<String, Value>) -> Result<Option<String>> {
                 .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')))
     {
         return Err(invalid_field(
-            "digest",
+            "/digest",
             "digest must be a SHA-256 hash in hex.",
         ));
     }
@@ -204,16 +206,16 @@ pub async fn trash(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> A
 }
 
 fn named_items(sent: &Map<String, Value>) -> Result<Vec<TrashEntry>> {
-    let unread = || invalid_field("items", "items must be a list of objects with an id.");
+    let unread = || invalid_field("/items", "items must be a list of objects with an id.");
     let Some(listed) = sent.get("items") else {
-        return Err(missing_field("items"));
+        return Err(missing_member("items"));
     };
     let Some(listed) = listed.as_array() else {
         return Err(unread());
     };
     if listed.is_empty() || listed.len() > MAX_TRASH_IDS {
         return Err(invalid_field(
-            "items",
+            "/items",
             format!("items names from 1 to {MAX_TRASH_IDS} items."),
         ));
     }
@@ -228,14 +230,14 @@ fn named_items(sent: &Map<String, Value>) -> Result<Vec<TrashEntry>> {
         let version = match entry.get("version") {
             None => None,
             Some(value) => Some(value.as_i64().filter(|version| *version > 0).ok_or_else(
-                || invalid_field("items", "version must be a positive whole number."),
+                || invalid_field("/items", "version must be a positive whole number."),
             )?),
         };
         let fingerprint = match entry.get("fingerprint") {
             None => None,
             Some(value) => Some(value.as_str().and_then(fingerprint::parse).ok_or_else(|| {
                 invalid_field(
-                    "items",
+                    "/items",
                     "fingerprint is the scheme number 1, a colon and 64 lowercase hexadecimal \
                      digits.",
                 )
@@ -244,7 +246,7 @@ fn named_items(sent: &Map<String, Value>) -> Result<Vec<TrashEntry>> {
         let base = match (version, fingerprint) {
             (None, Some(_)) => {
                 return Err(invalid_field(
-                    "items",
+                    "/items",
                     "fingerprint names the content of the version beside it, so it needs a \
                      version.",
                 ));
@@ -261,7 +263,7 @@ fn named_items(sent: &Map<String, Value>) -> Result<Vec<TrashEntry>> {
                 value
                     .as_str()
                     .filter(|from| matches!(*from, "active" | "archived"))
-                    .ok_or_else(|| invalid_field("items", "from is active or archived."))?
+                    .ok_or_else(|| invalid_field("/items", "from is active or archived."))?
                     .to_string(),
             ),
         };
@@ -273,7 +275,7 @@ fn named_items(sent: &Map<String, Value>) -> Result<Vec<TrashEntry>> {
             }),
             Some(held) if held.base != base || held.from != from => {
                 return Err(invalid_field(
-                    "items",
+                    "/items",
                     "items names one item with two versions, two fingerprints or two states.",
                 ));
             }
@@ -389,7 +391,7 @@ async fn owner_act(
 ) -> std::result::Result<Response, Refusal> {
     caller.require_local()?;
     let Some(version) = named_version(uri)? else {
-        return Err(missing_field("version"));
+        return Err(missing_field("version").with_error("version", "Required."));
     };
     check_item_id(&id)?;
     let change = Change::Owner { act, id, version };

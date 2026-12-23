@@ -66,12 +66,7 @@ test(
   "a hydration takes the stream from a watch and gives it back, ending no listener",
   { timeout: 20_000 },
   async (t) => {
-    const { server, core } = await hydrated(t, [
-      (res) => {
-        res.write(created("n11", 11));
-        held(res);
-      },
-    ]);
+    const { server, core } = await hydrated(t, [held]);
     /** @type {Change[]} */
     const told = [];
     /** @type {Array<unknown>} */

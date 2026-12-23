@@ -631,16 +631,7 @@ fn server_edge(core: &Core, http: &Http, stop: &AtomicBool, id: &str) -> Result<
 }
 
 fn read_server_edge(http: &Http, stop: &AtomicBool, id: &str) -> Result<Option<Edge>> {
-    Ok(read_edge(http, stop, id)?.map(|edge| Edge {
-        id: edge.id,
-        from_id: edge.from_id,
-        to_id: edge.to_id,
-        edge_type: edge.edge_type,
-        properties: edge.properties,
-        version: edge.version,
-        created_at: edge.created_at,
-        updated_at: edge.updated_at,
-    }))
+    Ok(read_edge(http, stop, id)?.map(Edge::from))
 }
 
 fn copy_item(conn: &Connection, id: &str) -> Result<Option<Item>> {

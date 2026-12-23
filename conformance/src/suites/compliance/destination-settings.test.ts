@@ -470,7 +470,7 @@ describe("a destination set through /config", () => {
             object_store_bucket: bucket,
           });
           expect(refused.status, bucket).toBe(400);
-          expect(named(refused), bucket).toEqual(["object_store_bucket"]);
+          expect(named(refused), bucket).toEqual(["/object_store_bucket"]);
           // The witness: by path, the same bucket is taken.
           await set({
             object_store_bucket: bucket,
@@ -480,7 +480,7 @@ describe("a destination set through /config", () => {
             object_store_path_style: false,
           });
           expect(back.status, bucket).toBe(400);
-          expect(named(back), bucket).toEqual(["object_store_path_style"]);
+          expect(named(back), bucket).toEqual(["/object_store_path_style"]);
           await set({ object_store_bucket: null });
           await set({ object_store_path_style: false });
         }
@@ -505,7 +505,7 @@ describe("a destination set through /config", () => {
             object_store_endpoint: endpoint,
           });
           expect(refused.status, endpoint).toBe(400);
-          expect(named(refused), endpoint).toEqual(["object_store_endpoint"]);
+          expect(named(refused), endpoint).toEqual(["/object_store_endpoint"]);
           const said = JSON.stringify(refused.error);
           expect(said).not.toContain(new URL(endpoint).hostname);
           expect(said).not.toContain("s3.localhost");

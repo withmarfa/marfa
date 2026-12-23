@@ -2943,6 +2943,7 @@
   "tier",
   "trashed_at",
   "trashed_by_cascade",
+  "trashed_by_server",
   "trashed_with",
   "type",
   "updated_at",

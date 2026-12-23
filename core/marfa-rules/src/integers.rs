@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 
 use crate::error::{Code, FieldError, RuleError, field_code};
 use crate::number;
+use crate::pointer::pointer;
 
 /// Fewest digits a whole number can have and still be beyond a float's exact range, 2^53.
 const MIN_DIGITS: usize = 16;
@@ -41,11 +42,12 @@ pub fn refusal_message(path: &[String], source: &str) -> String {
 
 fn refusal(path: &[String], source: &str) -> RuleError {
     RuleError::new(Code::InvalidProperties, refusal_message(path, source)).with_fields(vec![
-        FieldError::new(path.join("."), field_code::INEXACT_INTEGER, message(source)),
+        FieldError::new(pointer(path), field_code::INEXACT_INTEGER, message(source)),
     ])
 }
 
 /// A number the parse already rounded (beyond 64 bits) is not seen here; see [`refuse_inexact_integers`].
+/// The field's path is a pointer from `properties`.
 pub fn refuse_in_value(properties: &Map<String, Value>) -> Result<(), RuleError> {
     let mut stack: Vec<(Vec<String>, &Value)> = properties
         .iter()
@@ -88,27 +90,34 @@ pub fn refuse_inexact_integers(text: &str) -> Result<(), RuleError> {
     }
 }
 
-/// The first such number is named, its path from inside the bag; `bag` of `None` covers the whole object.
+/// The first such number is named: its message from inside the bag, its path a pointer from the root of `text`. `bag` of `None` covers the whole object.
 pub fn refuse_inexact_integers_in(text: &str, bag: Option<&str>) -> Result<(), RuleError> {
-    let found = inexact_integers(text, bag.as_ref().map(std::slice::from_ref), true);
+    let bag = bag.as_ref().map(std::slice::from_ref);
+    let found = inexact_integers(text, bag, true);
     if found.is_empty() {
         return Ok(());
     }
-    Err(inexact_refusal(&found))
+    Err(inexact_refusal(bag.unwrap_or_default(), &found))
 }
 
-pub fn refuse_inexact_integers_under(text: &str, bag: &[&str]) -> Result<(), RuleError> {
-    let found = inexact_integers(text, Some(bag), true);
+/// The path is a pointer from `root`, where `bag` sits.
+pub fn refuse_inexact_integers_under(
+    text: &str,
+    root: &[&str],
+    bag: &[&str],
+) -> Result<(), RuleError> {
+    let found = inexact_integers(text, Some(&[root, bag].concat()), true);
     if found.is_empty() {
         return Ok(());
     }
-    Err(inexact_refusal(&found))
+    Err(inexact_refusal(bag, &found))
 }
 
 pub fn inexact_entry(text: &str, list: &str, bag: &str) -> Option<(usize, RuleError)> {
     inexact_entry_under(text, &[], list, &[bag]).map(|(index, _, error)| (index, error))
 }
 
+/// The entry's index, the bag it sits in, and a refusal whose path is a pointer from `root`.
 pub fn inexact_entry_under(
     text: &str,
     root: &[&str],
@@ -127,7 +136,9 @@ pub fn inexact_entry_under(
                     if named == list && bags.contains(&member.as_str()) && !inside.is_empty() =>
                 {
                     let index = index.parse().ok()?;
-                    let refusal = inexact_refusal(&[(inside.to_vec(), source)]);
+                    let within = path.len() - inside.len();
+                    let refusal =
+                        inexact_refusal(&path[root.len()..within], &[(inside.to_vec(), source)]);
                     Some((index, member.clone(), refusal))
                 }
                 _ => None,
@@ -135,11 +146,16 @@ pub fn inexact_entry_under(
         })
 }
 
-fn inexact_refusal(found: &[(Vec<String>, String)]) -> RuleError {
+fn inexact_refusal<S: AsRef<str>>(bag: &[S], found: &[(Vec<String>, String)]) -> RuleError {
     let fields: Vec<FieldError> = found
         .iter()
         .map(|(path, source)| {
-            FieldError::new(path.join("."), field_code::INEXACT_INTEGER, message(source))
+            let at = pointer(
+                bag.iter()
+                    .map(AsRef::as_ref)
+                    .chain(path.iter().map(String::as_str)),
+            );
+            FieldError::new(at, field_code::INEXACT_INTEGER, message(source))
         })
         .collect();
     let listed: Vec<String> = found
@@ -246,7 +262,7 @@ mod tests {
         let (index, refusal) = inexact_entry(text, "items", "properties").expect("refused");
 
         assert_eq!(index, 1);
-        assert_eq!(refusal.fields[0].path, "a.b.0");
+        assert_eq!(refusal.fields[0].path, "/items/1/properties/a/b/0");
     }
 
     #[test]
@@ -296,7 +312,7 @@ mod tests {
         let text = r#"{"version": 9007199254740993, "properties": {"a": [1, 1152921504606846976], "b": -0}, "capture_latitude": -0}"#;
         let refused = refuse_inexact_integers_in(text, Some("properties")).unwrap_err();
         let paths: Vec<&str> = refused.fields.iter().map(|f| f.path.as_str()).collect();
-        assert_eq!(paths, ["a.1"]);
+        assert_eq!(paths, ["/properties/a/1"]);
         assert!(
             refuse_inexact_integers_in(r#"{"version": -0, "properties": {}}"#, Some("properties"))
                 .is_ok()
@@ -307,13 +323,13 @@ mod tests {
     #[test]
     fn a_nested_bag_is_judged_alone_and_the_first_path_is_named_from_inside_it() {
         let text = r#"{"id": 1152921504606846976, "params": {"arguments": {"version": 9007199254740993, "properties": {"a": [1, 1152921504606846976]}}}}"#;
-        let bag = ["params", "arguments", "properties"];
-        let refused = refuse_inexact_integers_under(text, &bag).unwrap_err();
+        let (root, bag) = (["params", "arguments"], ["properties"]);
+        let refused = refuse_inexact_integers_under(text, &root, &bag).unwrap_err();
         let paths: Vec<&str> = refused.fields.iter().map(|f| f.path.as_str()).collect();
-        assert_eq!(paths, ["a.1"]);
+        assert_eq!(paths, ["/properties/a/1"]);
         let elsewhere =
             r#"{"params": {"arguments": {"version": 9007199254740993, "properties": {"a": 1}}}}"#;
-        assert!(refuse_inexact_integers_under(elsewhere, &bag).is_ok());
+        assert!(refuse_inexact_integers_under(elsewhere, &root, &bag).is_ok());
     }
 
     #[test]
@@ -359,7 +375,7 @@ mod tests {
         assert_eq!(
             fields,
             [FieldError::new(
-                "list.1.deep",
+                "/list/1/deep",
                 field_code::INEXACT_INTEGER,
                 "Must be a whole number that Marfa serves back with the same digits, not -9007199254740993, which it serves as -9007199254740992. An integer field takes a whole number from -9007199254740991 to 9007199254740991, and a property that takes text takes it as a string."
             )]

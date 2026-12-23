@@ -3,6 +3,7 @@ mod cached;
 mod catalog;
 mod completeness;
 mod covered;
+pub(crate) mod fill_aside;
 mod forget;
 mod index;
 mod laying;

@@ -276,7 +276,9 @@ describe("the view door", () => {
       expect(r.status, setting).toBe(400);
       const refusal = r.error as unknown as Refusal;
       expect(refusal.error.code, setting).toBe("validation_error");
-      expect(refusal.error.details?.errors?.[0]?.path, setting).toBe(setting);
+      expect(refusal.error.details?.errors?.[0]?.path, setting).toBe(
+        `/${setting}`,
+      );
     }
     expect((await client.getItem(id)).data.item.version).toBe(1);
   });
@@ -467,117 +469,121 @@ describe("the view door", () => {
     [
       { sort: [{ by: "body", direction: "asc" }] },
       "validation_error",
-      "sort.0.by",
+      "/sort/0/by",
     ],
     [
       { sort: [{ by: "title", direction: "up" }] },
       "validation_error",
-      "sort.0.direction",
+      "/sort/0/direction",
     ],
     [
       {
         sort: TOO_MANY_SORT_KEYS,
       },
       "validation_error",
-      "sort",
+      "/sort",
     ],
-    [{ group: { by: "owner" } }, "validation_error", "group.by"],
-    [{ group: { by: "last_activity_at" } }, "validation_error", "group.by"],
-    [{ group: { by: "edge[no-such-edge]" } }, "validation_error", "group.by"],
+    [{ group: { by: "owner" } }, "validation_error", "/group/by"],
+    [{ group: { by: "last_activity_at" } }, "validation_error", "/group/by"],
+    [{ group: { by: "edge[no-such-edge]" } }, "validation_error", "/group/by"],
     [
       { group: { by: "title", bucket: "month" } },
       "validation_error",
-      "group.bucket",
+      "/group/bucket",
     ],
     [
       { group: { by: "edge[about]", bucket: "day" } },
       "validation_error",
-      "group.bucket",
+      "/group/bucket",
     ],
     [
       { group: { by: "created_at", bucket: "decade" } },
       "validation_error",
-      "group.bucket",
+      "/group/bucket",
     ],
     [
       { group: { by: "properties.due", bucket: "fortnight" } },
       "validation_error",
-      "group.bucket",
+      "/group/bucket",
     ],
     [
       { sort: [{ by: "status_group", direction: "asc" }] },
       "validation_error",
-      "sort.0.by",
+      "/sort/0/by",
     ],
     [
       { group: { by: "created_at", bucket: "presence" } },
       "validation_error",
-      "group.bucket",
+      "/group/bucket",
     ],
     [
       { group: { by: "title", bucket: "presence" } },
       "validation_error",
-      "group.bucket",
+      "/group/bucket",
     ],
     [
       { group: { by: "status_group", bucket: "presence" } },
       "validation_error",
-      "group.bucket",
+      "/group/bucket",
     ],
     [
       { group: { by: "status_group", bucket: "day" } },
       "validation_error",
-      "group.bucket",
+      "/group/bucket",
     ],
     [
       { group: { by: "source", bucket: "presence" } },
       "validation_error",
-      "group.bucket",
+      "/group/bucket",
     ],
     [
       { group: { by: "status_group", hidden: ["done"] } },
       "validation_error",
-      "group.hidden.0",
+      "/group/hidden/0",
     ],
     [
       { group: { by: "status_group", order: ["completed", "done"] } },
       "validation_error",
-      "group.order.1",
+      "/group/order/1",
     ],
     [
       { group: { by: "properties.due", bucket: "presence", hidden: ["true"] } },
       "validation_error",
-      "group.hidden.0",
+      "/group/hidden/0",
     ],
     [
       { group: { by: "tags", bucket: "presence", order: [true, null] } },
       "validation_error",
-      "group.order.1",
+      "/group/order/1",
     ],
     [
       { group: { by: "properties.due", bucket: "presence", hidden: [null] } },
       "validation_error",
-      "group.hidden.0",
+      "/group/hidden/0",
     ],
-    [{ query: { filter: "tags eq" } }, "validation_error", "query.filter"],
+    [{ query: { filter: "tags eq" } }, "validation_error", "/query/filter"],
     [
       { query: { types: ["core.no-such-type"] } },
       "unknown_type",
-      "query.types.0",
+      "/query/types/0",
     ],
-    [{ query: { types: ["Not A Type"] } }, "validation_error", "query.types.0"],
+    [
+      { query: { types: ["Not A Type"] } },
+      "validation_error",
+      "/query/types/0",
+    ],
     [
       { query: { types: ["system.view"] } },
       "validation_error",
-      "query.types.0",
+      "/query/types/0",
     ],
-    [{ query: { tier: "trash" } }, "validation_error", "query.tier"],
-    [{ query: { state: ["trashed"] } }, "validation_error", "query.state.0"],
-    [{ query: { beneath: "not-an-id" } }, "validation_error", "query.beneath"],
+    [{ query: { tier: "trash" } }, "validation_error", "/query/tier"],
+    [{ query: { state: ["trashed"] } }, "validation_error", "/query/state/0"],
+    [{ query: { beneath: "not-an-id" } }, "validation_error", "/query/beneath"],
     [
       { query: { beneath: "Projects/Alpha.md" } },
       "validation_error",
-      "query.beneath",
+      "/query/beneath",
     ],
   ])(
     "refuses a malformed setting %j with %s naming %s, on a create and on a change",
@@ -668,12 +674,12 @@ describe("the view door", () => {
     expect((await client.getItem(id)).data.item.properties.title).toBe(wide);
 
     for (const [name, settings] of [
-      ["title", { title: "t".repeat(501) }],
-      ["title", { title: "😀".repeat(501) }],
-      ["title", { title: "" }],
-      ["query.types", { query: { types: types(101) } }],
-      ["group.order", { group: { by: "state", order: values(1001) } }],
-      ["group.hidden", { group: { by: "state", hidden: values(1001) } }],
+      ["/title", { title: "t".repeat(501) }],
+      ["/title", { title: "😀".repeat(501) }],
+      ["/title", { title: "" }],
+      ["/query/types", { query: { types: types(101) } }],
+      ["/group/order", { group: { by: "state", order: values(1001) } }],
+      ["/group/hidden", { group: { by: "state", hidden: values(1001) } }],
     ] as const) {
       const created = await client.createView({
         title: "refused",

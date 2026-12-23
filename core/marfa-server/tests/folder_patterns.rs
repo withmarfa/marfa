@@ -133,7 +133,7 @@ async fn a_refused_list_is_answered_while_the_writer_is_busy() {
             answered.text
         );
         assert_eq!(
-            answered.body["error"]["details"]["errors"][0]["path"], "include",
+            answered.body["error"]["details"]["errors"][0]["path"], "/include",
             "{why}: {}",
             answered.text
         );

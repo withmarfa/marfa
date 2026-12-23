@@ -6,7 +6,9 @@ use serde_json::{Map, Value};
 
 use super::answer::{Answer, text_answer};
 use super::body::Bag;
-use super::items::{Named, Sent, check_item_id, fingerprint_of, invalid_field, keyed, version_of};
+use super::items::{
+    Named, Sent, check_item_id, fingerprint_of, invalid_field, keyed, missing_member, version_of,
+};
 use super::listing::{Params, whole_limit};
 use super::query;
 use crate::app::App;
@@ -14,7 +16,6 @@ use crate::app::access::Caller;
 use crate::app::items::write::{self, Change, ViewChange};
 use crate::app::query::{ViewPage, view_groups, view_items};
 use crate::app::refusal::{Refusal, Result};
-use crate::app::types::missing_field;
 use crate::app::views::{SETTINGS, refuse_null, undeclared};
 use marfa_rules::recurrence::Zone;
 
@@ -37,7 +38,7 @@ pub(super) fn creating(sent: Map<String, Value>) -> Result<ViewChange> {
     let settings = declared(sent, &SETTINGS)?;
     refuse_null(&settings)?;
     if !settings.contains_key("title") {
-        return Err(missing_field("title"));
+        return Err(missing_member("title"));
     }
     Ok(ViewChange::Create { settings })
 }
@@ -47,7 +48,7 @@ pub(super) fn updating(id: String, sent: Map<String, Value>) -> Result<ViewChang
     allowed.extend(["version", "fingerprint"]);
     let mut settings = declared(sent, &allowed)?;
     if !settings.contains_key("version") {
-        return Err(missing_field("version"));
+        return Err(missing_member("version"));
     }
     let version = version_of(&settings)?.unwrap_or_default();
     let fingerprint = fingerprint_of(&settings, "fingerprint", "version")?;

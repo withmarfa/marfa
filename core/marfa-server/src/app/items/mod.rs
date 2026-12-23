@@ -92,7 +92,11 @@ fn check_links(catalog: &Catalog, type_id: &str, keys: Option<&Keys>) -> Result<
             "Type \"{type_id}\" names no link_field, so its rows hold no links"
         ))
         .with_detail("field", "links")
-        .with_detail("type", type_id));
+        .with_detail("type", type_id)
+        .with_error(
+            "/links",
+            "The type names no link_field, so its items hold no links.",
+        ));
     }
     Ok(())
 }
@@ -205,6 +209,8 @@ struct ItemHead<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     trashed_with_type: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    trashed_by_server: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     read_only: Option<bool>,
     read_only_reason: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -286,6 +292,7 @@ impl Item {
             trashed_with_type: named
                 .filter(|_| matches!(shown, Marks::Logged))
                 .map(|mark| mark.with_type.as_str()),
+            trashed_by_server: (self.state == "trashed").then(|| self.binned_without_mover()),
             read_only,
             read_only_reason: self.read_only_reason.as_deref(),
             web_url: links.map(|links| links.web_url(&self.id)),

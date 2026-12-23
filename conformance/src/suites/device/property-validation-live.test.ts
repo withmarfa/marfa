@@ -182,7 +182,7 @@ it("matches a real server's field decisions and keeps queued writes across a cat
     expect(refusal.value.verdicts[0]?.verdict).toBe("refused");
     expect(
       refusal.value.verdicts[0]?.refusal?.fields.some(
-        (field) => field.field === "added",
+        (field) => field.field === "/properties/added",
       ),
     ).toBe(true);
   }
@@ -275,16 +275,20 @@ it("refuses an update that sets a bad entry on both paths, naming the field, the
   if (!held.ok) return;
   const before = await device.queue();
   for (const [contacts, named, member] of [
-    [[contact, { label: "x" }], "contacts: Item 1: value:", "contacts.1.value"],
+    [
+      [contact, { label: "x" }],
+      "contacts: Item 1: value:",
+      "/properties/contacts/1/value",
+    ],
     [
       [contact, { ...contact, rank: 6 }],
       "contacts: Item 1: rank:",
-      "contacts.1.rank",
+      "/properties/contacts/1/rank",
     ],
     [
       [contact, { ...contact, extra: 1 }],
       "contacts: Item 1: extra:",
-      "contacts.1.extra",
+      "/properties/contacts/1/extra",
     ],
   ] as const) {
     const properties = { contacts };
@@ -296,8 +300,8 @@ it("refuses an update that sets a bad entry on both paths, naming the field, the
     expect(
       (
         server.error?.error.details as
-          { errors?: { field: string }[] } | undefined
-      )?.errors?.map((e) => e.field),
+          { errors?: { path: string }[] } | undefined
+      )?.errors?.map((e) => e.path),
     ).toContain(member);
     const local = await device.update(made.data.item.id, {
       version: held.value.version,
@@ -354,17 +358,21 @@ it.each([
   "refuses %s in a declared number, an undeclared property, an array and a nested object on both paths with one message",
   async (digits) => {
     const before = await device.queue();
-    for (const [text, field] of [
-      [`{"title":"t","weight":${digits}}`, "weight"],
-      [`{"title":"t","extra":${digits}}`, "extra"],
-      [`{"title":"t","extra":[1,${digits}]}`, "extra.1"],
-      [`{"title":"t","extra":{"a":{"b":[${digits}]}}}`, "extra.a.b.0"],
+    for (const [text, path, field] of [
+      [`{"title":"t","weight":${digits}}`, "/properties/weight", "weight"],
+      [`{"title":"t","extra":${digits}}`, "/properties/extra", "extra"],
+      [`{"title":"t","extra":[1,${digits}]}`, "/properties/extra/1", "extra.1"],
+      [
+        `{"title":"t","extra":{"a":{"b":[${digits}]}}}`,
+        "/properties/extra/a/b/0",
+        "extra.a.b.0",
+      ],
     ] as const) {
       const { server, local } = await bothPaths(text);
       expect(server.ok, text).toBe(false);
       expect(server.error?.error.code).toBe("invalid_properties");
       expect(server.error?.error.details?.errors).toEqual([
-        { field, message: message(digits) },
+        { path, message: message(digits) },
       ]);
       expect(local.ok, text).toBe(false);
       if (!local.ok) {

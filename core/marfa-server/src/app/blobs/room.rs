@@ -7,6 +7,7 @@ use crate::db::volume;
 use crate::settings::registry::DISK_RESERVE_BYTES;
 
 use super::App;
+use super::disk::Disk;
 
 const KIB: u64 = 1024;
 const SETTING: &str = "disk_reserve_bytes";
@@ -142,23 +143,22 @@ pub fn copy_shortfall(
 /// `copy_shortfall` for `app`'s reserve, off the async runtime; `shared` is read once and kept.
 pub async fn folder_shortfall(
     app: &App,
-    root: &Path,
+    disk: &Arc<Disk>,
     shared: &mut Option<bool>,
     incoming: u64,
 ) -> Option<String> {
     let reserve = app.settings.live().get(DISK_RESERVE_BYTES);
-    let (faults, root, known) = (app.faults.clone(), root.to_path_buf(), *shared);
+    let (faults, root, known) = (app.faults.clone(), disk.root().to_path_buf(), *shared);
     let start = &app.settings.start;
     let (blobs, database) = (start.blob_path.clone(), start.database.folder());
-    let judged = tokio::task::spawn_blocking(move || {
+    let judged = disk.run(move |_| {
         let shared = known.unwrap_or_else(|| volume::shares_with(&root, &[&blobs, &database]));
-        (
+        Ok((
             shared,
             copy_shortfall(&faults, &root, reserve, shared, incoming),
-        )
-    })
-    .await;
-    match judged {
+        ))
+    });
+    match super::store::within(app.blobs.check(), judged).await {
         Ok((found, why)) => {
             *shared = Some(found);
             why

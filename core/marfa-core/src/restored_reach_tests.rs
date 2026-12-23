@@ -89,9 +89,9 @@ fn a_check_under_another_reach_sets_aside_only_what_the_new_key_reads() {
 }
 
 #[test]
-fn the_types_to_ask_about_are_those_the_unseen_receipts_name() {
+fn the_types_to_ask_about_are_those_the_kept_receipts_and_a_fill_name() {
     let conn = copy();
-    let (types, edge_types) = store::restored::unseen_types(&conn).unwrap();
+    let (types, edge_types) = store::restored::receipt_types(&conn).unwrap();
     assert_eq!(
         types.into_iter().collect::<Vec<_>>(),
         ["core.bookmark", "core.note"]
@@ -102,7 +102,23 @@ fn the_types_to_ask_about_are_those_the_unseen_receipts_name() {
     );
     conn.execute("UPDATE answer_receipts SET seen = 1", [])
         .unwrap();
-    let (types, edge_types) = store::restored::unseen_types(&conn).unwrap();
+    let (types, edge_types) = store::restored::receipt_types(&conn).unwrap();
+    assert_eq!(
+        (types.len(), edge_types.len()),
+        (2, 2),
+        "a write an event showed is kept 30 days"
+    );
+    store::fill_aside::hold(&conn, None).unwrap();
+    conn.execute_batch("DELETE FROM answer_receipts; DELETE FROM edges; DELETE FROM items;")
+        .unwrap();
+    let (types, edge_types) = store::restored::receipt_types(&conn).unwrap();
+    assert_eq!(
+        (types.len(), edge_types.len()),
+        (2, 2),
+        "a fill cleared the rows it set aside"
+    );
+    store::restored::release_held_back(&conn).unwrap();
+    let (types, edge_types) = store::restored::receipt_types(&conn).unwrap();
     assert!(types.is_empty() && edge_types.is_empty());
 }
 

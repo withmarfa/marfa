@@ -61,7 +61,7 @@ describe("the guidance a folder of type definitions keeps in Markdown files", ()
       1,
     );
     expect(problemsOf(over, "acme.recipe.json")).toMatchObject([
-      { path: "guidance" },
+      { path: "/guidance" },
     ]);
   });
 
@@ -87,14 +87,14 @@ describe("the guidance a folder of type definitions keeps in Markdown files", ()
     );
     expect(problemsOf(verdict, "acme.recipe.json")).toMatchObject([
       {
-        path: "guidance",
+        path: "/guidance",
         code: "invalid_schema",
         message: expect.stringContaining("at most 1000 characters"),
       },
     ]);
     expect(problemsOf(verdict, "app.acme.note.json")).toMatchObject([
       {
-        path: "guidance",
+        path: "/guidance",
         code: "invalid_schema",
         message: expect.stringContaining("no guidance on a type an app owns"),
       },
@@ -142,7 +142,7 @@ describe("the guidance a folder of type definitions keeps in Markdown files", ()
         1,
       );
       expect(problemsOf(verdict, "acme.recipe.json")).toMatchObject([
-        { path: "guidance", code: "guidance_named_twice" },
+        { path: "/guidance", code: "guidance_named_twice" },
       ]);
     }
   });
@@ -190,7 +190,7 @@ describe("the guidance a folder of type definitions keeps in Markdown files", ()
     ] as const) {
       expect(problemsOf(verdict, file), file).toMatchObject([
         {
-          path: "guidance",
+          path: "/guidance",
           code: "guidance_file_unreadable",
           message: expect.stringContaining(said),
         },
@@ -250,7 +250,7 @@ describe("the guidance a folder of type definitions keeps in Markdown files", ()
       1,
     );
     expect(problemsOf(exact, "acme.recipe.json")).toMatchObject([
-      { path: "guidance" },
+      { path: "/guidance" },
     ]);
 
     const folder = folderOf({
@@ -263,7 +263,7 @@ describe("the guidance a folder of type definitions keeps in Markdown files", ()
     );
     const linked = await verdictOf(folder, 1);
     expect(problemsOf(linked, "acme.recipe.json")).toMatchObject([
-      { path: "guidance", code: "invalid_schema" },
+      { path: "/guidance", code: "invalid_schema" },
     ]);
   });
 

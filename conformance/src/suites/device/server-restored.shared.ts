@@ -80,6 +80,7 @@ export interface World {
   /** An image of the server this world's proxy reaches now, the original or a restored one. */
   image(): Promise<string>;
   restore(image: string): Promise<void>;
+  /** Answers a request itself where `answer` gives one, and otherwise sends it on once `answer` settles. */
   answerInstead(answer: Instead): void;
   loseAnswers(lose: (method: string, path: string) => boolean): void;
   /** Sends every request on without the header named, as a proxy that drops a header it does not know does; `undefined` sends every header again. */
@@ -93,7 +94,12 @@ export type Rewrite = (method: string, path: string, body: unknown) => unknown;
 export type Instead = (
   method: string,
   path: string,
-) => { status: number; body: unknown } | undefined;
+) => Answered | undefined | Promise<Answered | undefined>;
+
+interface Answered {
+  status: number;
+  body: unknown;
+}
 
 export function asJson(body: Buffer): Record<string, unknown> {
   try {
@@ -141,7 +147,7 @@ export async function world(
           body: JSON.parse(body.toString("utf8")) as unknown,
           key: request.headers["idempotency-key"] as string | undefined,
         });
-      const given = instead(method, path);
+      const given = await instead(method, path);
       if (given !== undefined) {
         response.writeHead(given.status, {
           "content-type": "application/json",

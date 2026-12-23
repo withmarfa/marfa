@@ -1,3 +1,4 @@
+use marfa_rules::pointer;
 use serde_json::{Map, Value, json};
 
 use crate::app::clock::Stamp;
@@ -44,14 +45,14 @@ pub struct Report {
     pub problems: Vec<(&'static str, i64)>,
 }
 
-fn invalid(field: &str, message: impl Into<String>) -> Refusal {
+fn invalid(path: &str, message: impl Into<String>) -> Refusal {
     let message = message.into();
     Refusal::validation(message.clone())
-        .with_detail("field", field)
-        .with_detail("errors", json!([{ "path": field, "message": message }]))
+        .with_detail("field", pointer::dotted(path))
+        .with_detail("errors", json!([{ "path": path, "message": message }]))
 }
 
-fn count(body: &Map<String, Value>, field: &str, least: i64) -> Result<i64> {
+fn count(body: &Map<String, Value>, at: &str, field: &str, least: i64) -> Result<i64> {
     let value = body.get(field).ok_or_else(|| missing_field(field))?;
     value
         .as_f64()
@@ -60,13 +61,13 @@ fn count(body: &Map<String, Value>, field: &str, least: i64) -> Result<i64> {
         .filter(|number| (least..=MOST).contains(number))
         .ok_or_else(|| {
             invalid(
-                field,
+                &format!("{at}/{field}"),
                 format!("{field} is a whole number from {least} to {MOST}."),
             )
         })
 }
 
-pub fn copy_id(id: Option<&str>) -> Result<String> {
+pub fn copy_id(id: Option<&str>, path: &str) -> Result<String> {
     id.filter(|id| {
         (1..=MOST_STORE_ID).contains(&id.len())
             && id
@@ -76,7 +77,7 @@ pub fn copy_id(id: Option<&str>) -> Result<String> {
     .map(str::to_string)
     .ok_or_else(|| {
         invalid(
-            "folder_store_id",
+            path,
             "folder_store_id is 1 to 128 letters, digits, hyphens and underscores.",
         )
     })
@@ -86,7 +87,7 @@ fn store_id(body: &Map<String, Value>) -> Result<String> {
     let value = body
         .get("folder_store_id")
         .ok_or_else(|| missing_field("folder_store_id"))?;
-    copy_id(value.as_str())
+    copy_id(value.as_str(), "/folder_store_id")
 }
 
 fn success_time(body: &Map<String, Value>) -> Result<Option<String>> {
@@ -102,7 +103,7 @@ fn success_time(body: &Map<String, Value>) -> Result<Option<String>> {
         .map(|text| Some(text.to_string()))
         .ok_or_else(|| {
             invalid(
-                "last_success_at",
+                "/last_success_at",
                 "last_success_at is null or a UTC time such as 2026-10-03T09:30:00.000Z.",
             )
         })
@@ -113,14 +114,14 @@ fn problems(body: &Map<String, Value>) -> Result<Vec<(&'static str, i64)>> {
         .get("problems")
         .ok_or_else(|| missing_field("problems"))?;
     let Some(listed) = value.as_array() else {
-        return Err(invalid("problems", "problems must be a list."));
+        return Err(invalid("/problems", "problems must be a list."));
     };
     if listed.len() > PROBLEM_CODES.len() {
-        return Err(invalid("problems", "problems names each code once."));
+        return Err(invalid("/problems", "problems names each code once."));
     }
     let mut found: Vec<(&'static str, i64)> = Vec::with_capacity(listed.len());
     for (index, problem) in listed.iter().enumerate() {
-        let path = format!("problems.{index}");
+        let path = format!("/problems/{index}");
         let Some(problem) = problem.as_object() else {
             return Err(invalid(&path, "A problem is an object."));
         };
@@ -137,11 +138,11 @@ fn problems(body: &Map<String, Value>) -> Result<Vec<(&'static str, i64)>> {
             .get("code")
             .and_then(Value::as_str)
             .and_then(|code| PROBLEM_CODES.iter().find(|known| **known == code))
-            .ok_or_else(|| invalid(&format!("{path}.code"), "That is not a problem code."))?;
+            .ok_or_else(|| invalid(&format!("{path}/code"), "That is not a problem code."))?;
         if found.iter().any(|(seen, _)| seen == code) {
-            return Err(invalid(&format!("{path}.code"), "A code is named once."));
+            return Err(invalid(&format!("{path}/code"), "A code is named once."));
         }
-        found.push((code, count(problem, "count", 0)?));
+        found.push((code, count(problem, &path, "count", 0)?));
     }
     Ok(found)
 }
@@ -164,14 +165,19 @@ impl Report {
             .get("first_sync_waiting")
             .ok_or_else(|| missing_field("first_sync_waiting"))?
             .as_bool()
-            .ok_or_else(|| invalid("first_sync_waiting", "first_sync_waiting is true or false."))?;
+            .ok_or_else(|| {
+                invalid(
+                    "/first_sync_waiting",
+                    "first_sync_waiting is true or false.",
+                )
+            })?;
         Ok(Report {
             folder_store_id: store_id(body)?,
-            sequence: count(body, "sequence", 1)?,
+            sequence: count(body, "", "sequence", 1)?,
             last_success_at: success_time(body)?,
-            pending_uploads: count(body, "pending_uploads", 0)?,
-            pending_downloads: count(body, "pending_downloads", 0)?,
-            paused_removals: count(body, "paused_removals", 0)?,
+            pending_uploads: count(body, "", "pending_uploads", 0)?,
+            pending_downloads: count(body, "", "pending_downloads", 0)?,
+            paused_removals: count(body, "", "paused_removals", 0)?,
             first_sync_waiting: waiting,
             problems: problems(body)?,
         })

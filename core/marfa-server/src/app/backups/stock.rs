@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use futures_util::StreamExt;
 use rusqlite::{Transaction, params};
 
-use super::destination::{Destination, Got, Stored, blocking};
+use super::destination::{Destination, Got, Stored, on_folder};
 use super::parts::{self, Checked, Part};
 use crate::app::App;
 use crate::app::blobs::folder::Area;
@@ -167,8 +167,7 @@ async fn hashed(
 async fn unreadable(destination: &Destination, error: std::io::Error) -> Result<Found> {
     match destination {
         Destination::Folder(folder) if error.kind() != std::io::ErrorKind::TimedOut => {
-            let folder = folder.clone();
-            if blocking(move || Ok(folder.reachable()))
+            if on_folder(folder, |folder| Ok(folder.reachable()))
                 .await
                 .unwrap_or(false)
             {
@@ -180,7 +179,9 @@ async fn unreadable(destination: &Destination, error: std::io::Error) -> Result<
         }
         _ => {}
     }
-    Err(destination.unreachable("checking a part of the backup", &error))
+    Err(destination
+        .unreachable("checking a part of the backup", &error)
+        .await)
 }
 
 fn due(
@@ -271,10 +272,8 @@ impl Stock {
         destination: &Destination,
         what: &str,
     ) -> Result<()> {
-        self.listed = destination
-            .parts_in(&app.instance_id)
-            .await
-            .map_err(|error| destination.unreachable(what, &error))?;
+        let listed = destination.parts_in(&app.instance_id).await;
+        self.listed = destination.told(what, listed).await?;
         // A listing shows no tier change in Intelligent-Tiering, so each such part is asked again.
         self.seen.retain(|_, (_, class, _)| *class != Class::Tiered);
         Ok(())
@@ -315,10 +314,12 @@ impl Stock {
         class: Class,
     ) -> Result<Option<bool>> {
         let name = parts::name_of(sha256);
-        destination
+        let archived = destination
             .archived(&app.instance_id, &name, class, app.blobs.check())
+            .await;
+        destination
+            .told("checking a part of the backup", archived)
             .await
-            .map_err(|error| destination.unreachable("checking a part of the backup", &error))
     }
 
     /// A part listed with the tag recorded for it is whole unless this run owes it a hash, and one listed with the tag it was found damaged with is damaged; any other is hashed.

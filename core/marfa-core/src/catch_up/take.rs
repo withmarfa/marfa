@@ -207,6 +207,9 @@ pub(super) fn take(
             if !restore_found {
                 store::restored::receipts_seen_in(tx, kind, payload, life.as_deref())?;
             }
+            if removes {
+                store::fill_aside::let_go_removed(tx, payload)?;
+            }
             if release {
                 // The fill brought the row as set aside, so a later version was made over it.
                 store::restored::release_purged(tx, kind, payload, true)?;

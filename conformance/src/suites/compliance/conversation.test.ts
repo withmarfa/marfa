@@ -455,7 +455,7 @@ describe("pictures and files", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
     expect(refused.error?.error.details).toMatchObject({
-      errors: [{ path: "operations.0.values.attachment" }],
+      errors: [{ path: "/operations/0/values/attachment" }],
     });
     expect((await client.listRows(made.id, "messages")).data.data).toHaveLength(
       0,
@@ -519,7 +519,7 @@ describe("pictures and files", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
     expect(refused.error?.error.details).toMatchObject({
-      errors: [{ path: "operations.0.values" }],
+      errors: [{ path: "/operations/0/values" }],
     });
     expect(refused.error?.error.message).toContain("file item");
 

@@ -1298,19 +1298,19 @@ If `POST /edges` names an `in-folder` edge to an item that is not a `system.fold
 
 ### `edges/folder-path`
 
-If `POST /edges` names an `in-folder` edge with no `path`, or a `path` that is empty, over 1024 characters, absolute, drive-absolute, holds a backslash or a NUL, holds a `..` name or names its root, then the server MUST answer `400 invalid_properties` with `details.errors[0].path` `properties.path`.
+If `POST /edges` names an `in-folder` edge with no `path`, or a `path` that is empty, over 1024 characters, absolute, drive-absolute, holds a backslash or a NUL, holds a `..` name or names its root, then the server MUST answer `400 invalid_properties` with `details.errors[0].path` `/properties/path`.
 
 **Tests:** `compliance/edge-types.test.ts › refuses an in-folder path that is missing or leaves the folder, and any other property, on every door that writes one`.
 
 ### `edges/folder-other-property`
 
-If `POST /edges` names an `in-folder` edge with a property other than `path` and `form`, then the server MUST answer `400 invalid_properties` with `details.errors[0].path` naming `properties.` and that property.
+If `POST /edges` names an `in-folder` edge with a property other than `path` and `form`, then the server MUST answer `400 invalid_properties` with `details.errors[0].path` naming `/properties/` and that property.
 
 **Tests:** `compliance/edge-types.test.ts › refuses an in-folder path that is missing or leaves the folder, and any other property, on every door that writes one`.
 
 ### `edges/folder-form`
 
-If `POST /edges`, `PATCH /edges/{id}` or an entry of `POST /edges/bulk` would leave an `in-folder` edge with a `form` that is not a JSON object, then the server MUST refuse it `invalid_properties` with `details.errors[0].path` `properties.form`.
+If `POST /edges`, `PATCH /edges/{id}` or an entry of `POST /edges/bulk` would leave an `in-folder` edge with a `form` that is not a JSON object, then the server MUST refuse it `invalid_properties` with `details.errors[0].path` `/properties/form`.
 
 **Reason:** a device reads the `form` as an object of keys and styles. The server checks only that it is an object: a device ignores a form it cannot read and writes the file as it would with no form.
 
@@ -1336,7 +1336,7 @@ If an entry of `POST /edges/bulk` would leave an `in-folder` edge, created or me
 
 ### `edges/folder-inline`
 
-If `POST /items` or `PATCH /items/{id}` names an inline `in-folder` edge to a to item the item has no `in-folder` edge to, then the server MUST answer `400 invalid_properties` with `details.errors[0].path` `properties.path`.
+If `POST /items` or `PATCH /items/{id}` names an inline `in-folder` edge to a to item the item has no `in-folder` edge to, then the server MUST answer `400 invalid_properties` with `details.errors[0].path` `/edges/in-folder` and its `message` starting `path: `.
 
 **Reason:** an inline edge carries no properties, so the `path` an `in-folder` edge requires is what it lacks.
 
@@ -2030,7 +2030,7 @@ If `POST /edge-types` names a property whose `type`, `items_type` or `format` is
 
 ### `edges/types-register-property-type`
 
-If `POST /edge-types` names a property whose `type` is neither `thumbnail` nor a field type a type's `fields` take, then the server MUST answer `400 invalid_schema` with `details.errors` naming `property_schema.<name>.type`.
+If `POST /edge-types` names a property whose `type` is neither `thumbnail` nor a field type a type's `fields` take, then the server MUST answer `400 invalid_schema` with `details.errors` naming `/property_schema/<name>/type`.
 
 **Reason:** the code a type's field of an unknown type gets (`types/field-grammar`).
 
@@ -2038,7 +2038,7 @@ If `POST /edge-types` names a property whose `type` is neither `thumbnail` nor a
 
 ### `edges/types-register-array-items`
 
-If `POST /edge-types` names a property whose `type` is `array` and that names no `items_type`, then the server MUST answer `400 invalid_schema` with `details.errors` naming `property_schema.<name>.items_type`.
+If `POST /edge-types` names a property whose `type` is `array` and that names no `items_type`, then the server MUST answer `400 invalid_schema` with `details.errors` naming `/property_schema/<name>/items_type`.
 
 **Reason:** without an element type, an array accepts values of any type. Item fields also require an element type (`types/field-grammar`).
 
@@ -2046,7 +2046,7 @@ If `POST /edge-types` names a property whose `type` is `array` and that names no
 
 ### `edges/types-register-enum-values`
 
-If `POST /edge-types` names a property whose `type` is `enum` and that names no `enum_values` or an empty list, then the server MUST answer `400 invalid_schema` with `details.errors` naming `property_schema.<name>.enum_values`.
+If `POST /edge-types` names a property whose `type` is `enum` and that names no `enum_values` or an empty list, then the server MUST answer `400 invalid_schema` with `details.errors` naming `/property_schema/<name>/enum_values`.
 
 **Reason:** without a list of allowed values, an enum accepts any string. Item fields also require a list of allowed values (`types/field-grammar`).
 
@@ -2054,7 +2054,7 @@ If `POST /edge-types` names a property whose `type` is `enum` and that names no 
 
 ### `edges/types-register-enum-values-kind`
 
-If `POST /edge-types` names `enum_values` on a property whose `type` is neither `enum` nor an `array` whose `items_type` is `enum`, then the server MUST answer `400 invalid_schema` with `details.errors` naming `property_schema.<name>.enum_values`.
+If `POST /edge-types` names `enum_values` on a property whose `type` is neither `enum` nor an `array` whose `items_type` is `enum`, then the server MUST answer `400 invalid_schema` with `details.errors` naming `/property_schema/<name>/enum_values`.
 
 **Reason:** a list of allowed values constrains enums and arrays of enums. The same rule applies to item fields (`types/enum-values-kind`).
 
@@ -2062,7 +2062,7 @@ If `POST /edge-types` names `enum_values` on a property whose `type` is neither 
 
 ### `edges/types-register-items-type`
 
-If `POST /edge-types` names a property whose `items_type` names no field type, then the server MUST answer `400 invalid_schema` with `details.errors` naming `property_schema.<name>.items_type`.
+If `POST /edge-types` names a property whose `items_type` names no field type, then the server MUST answer `400 invalid_schema` with `details.errors` naming `/property_schema/<name>/items_type`.
 
 **Reason:** an element type that names no field type leaves the elements unchecked (`types/array-items-unnamed`), so a misspelling would turn the property's validation off without a word. A type's field is refused the same way (`types/field-grammar`).
 
@@ -2092,7 +2092,7 @@ When `POST /restore` carries an edge type with a property that `edges/types-regi
 
 ### `edges/types-restore-property-type`
 
-If `POST /restore` carries an edge type with a property whose `type` is not a field type a type's `fields` take, then the server MUST answer `400 invalid_schema` with `details.errors` naming `property_schema.<name>.type`, and register no edge type of the archive.
+If `POST /restore` carries an edge type with a property whose `type` is not a field type a type's `fields` take, then the server MUST answer `400 invalid_schema` with `details.errors` naming `/property_schema/<name>/type`, and register no edge type of the archive.
 
 **Reason:** a restore refuses only this and a `format` that does not suit its property (`edges/types-restore-format-fit`), and keeps every fault `edges/types-restore-properties-kept` names.
 
@@ -2258,13 +2258,13 @@ An edge type's `property_schema` declares properties by name, each with a `type`
 
 ### `edges/properties-wrong-type`
 
-If `POST /edges` names a property the edge type's `property_schema` declares with a value that is not of the declared type, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If `POST /edges` names a property the edge type's `property_schema` declares with a value that is not of the declared type, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › refuses a wrong-typed value, a value outside an enum and a missing required property with 400 invalid_properties naming the property`.
 
 ### `edges/properties-array-items`
 
-If a write leaves an edge holding, for a property its edge type's `property_schema` declares as an `array`, an element that a value of its `items_type` is not, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property and the element's position in `field`, as `roles.1`.
+If a write leaves an edge holding, for a property its edge type's `property_schema` declares as an `array`, an element that a value of its `items_type` is not, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property and the element's position in `path`, as `/properties/roles/1`.
 
 **Reason:** `types/array-items-refused` holds the same for an item.
 
@@ -2272,13 +2272,13 @@ If a write leaves an edge holding, for a property its edge type's `property_sche
 
 ### `edges/properties-enum`
 
-If `POST /edges` names a property the edge type's `property_schema` declares an `enum` with a value outside its `enum_values`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If `POST /edges` names a property the edge type's `property_schema` declares an `enum` with a value outside its `enum_values`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › refuses a wrong-typed value, a value outside an enum and a missing required property with 400 invalid_properties naming the property`.
 
 ### `edges/properties-required`
 
-If `POST /edges` names no value for a property the edge type's `property_schema` declares `required`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If `POST /edges` names no value for a property the edge type's `property_schema` declares `required`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Reason:** an edge that names no `properties` holds none, so it breaks the schema of a type that requires one.
 
@@ -2300,13 +2300,13 @@ Where an edge type's `property_schema` declares no property, the server MUST cre
 
 ### `edges/properties-update-wrong-type`
 
-If `PATCH /edges/{id}` would leave an edge, judged on the properties as they would stand after the merge, holding a value that is not of the type its `property_schema` declares, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If `PATCH /edges/{id}` would leave an edge, judged on the properties as they would stand after the merge, holding a value that is not of the type its `property_schema` declares, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › refuses a patch that sets a value of the wrong type with 400 invalid_properties naming the property, and changes nothing`.
 
 ### `edges/properties-update-enum`
 
-If `PATCH /edges/{id}` would leave an edge, judged on the properties as they would stand after the merge, holding a value outside the `enum_values` its `property_schema` declares, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If `PATCH /edges/{id}` would leave an edge, judged on the properties as they would stand after the merge, holding a value outside the `enum_values` its `property_schema` declares, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › refuses a patch that sets a value outside an enum with 400 invalid_properties naming the property, and changes nothing`.
 
@@ -2318,7 +2318,7 @@ If `PATCH /edges/{id}` is refused `invalid_properties`, then the server MUST lea
 
 ### `edges/properties-update-required`
 
-If `PATCH /edges/{id}` would leave an edge, judged on the properties as they would stand after the merge, without a property its `property_schema` declares `required`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If `PATCH /edges/{id}` would leave an edge, judged on the properties as they would stand after the merge, without a property its `property_schema` declares `required`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Reason:** a patch is judged on the merged result, so one that names none of the required properties passes where the edge holds them and is refused where it does not.
 
@@ -2326,13 +2326,13 @@ If `PATCH /edges/{id}` would leave an edge, judged on the properties as they wou
 
 ### `edges/properties-move`
 
-If `PATCH /edges/{id}` moves an end and would leave the edge, judged on the merged properties, breaking its `property_schema`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If `PATCH /edges/{id}` moves an end and would leave the edge, judged on the merged properties, breaking its `property_schema`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › holds a move of an end to the same schema, judged on the merged properties`.
 
 ### `edges/properties-bulk-entry`
 
-If an entry of `POST /edges/bulk` under `atomic: false` would leave an edge, created or merged, breaking its `property_schema`, then the server MUST refuse the entry with `error.code` `invalid_properties` and `error.details.errors` naming the property in `field`.
+If an entry of `POST /edges/bulk` under `atomic: false` would leave an edge, created or merged, breaking its `property_schema`, then the server MUST refuse the entry with `error.code` `invalid_properties` and `error.details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › refuses each broken entry, created or merged, as an errored entry naming the property, and writes the others`.
 
@@ -2344,7 +2344,7 @@ If an entry of `POST /edges/bulk` under `atomic: true` would leave an edge, crea
 
 ### `edges/properties-inline`
 
-If `POST /items`, `PATCH /items/{id}` or an entry of `POST /items/bulk` names an inline edge of a type whose `property_schema` declares a property `required`, to a to item the item has no edge of that type to, then the server MUST refuse the write `invalid_properties` with `details.errors` naming the property in `field`.
+If `POST /items`, `PATCH /items/{id}` or an entry of `POST /items/bulk` names an inline edge of a type whose `property_schema` declares a property `required`, to a to item the item has no edge of that type to, then the server MUST refuse the write `invalid_properties` with a `details.errors` entry whose `path` points at that edge type's list in `edges`, such as `/edges/attached-to`, and whose `message` starts with the property's name and a colon.
 
 **Reason:** an inline edge carries no properties, so a required property is what it lacks.
 
@@ -2358,7 +2358,7 @@ Where an edge type's `property_schema` declares no `required` property, when `PO
 
 ### `edges/properties-shipped`
 
-If a write names, on an edge of a shipped type other than `in-folder`, a value that is not of the type the type's `property_schema` lists for that property, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If a write names, on an edge of a shipped type other than `in-folder`, a value that is not of the type the type's `property_schema` lists for that property, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › holds a shipped edge type to its property_schema`.
 
@@ -2370,13 +2370,13 @@ When a write names `null` for an optional property its edge type's `property_sch
 
 ### `edges/properties-null-required`
 
-If a write names `null` for a property its edge type's `property_schema` declares `required`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+If a write names `null` for a property its edge type's `property_schema` declares `required`, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › keeps a null on an optional declared property as sent and refuses one on a required property`.
 
 ### `edges/properties-format`
 
-Where an edge type's `property_schema` declares a property as `url`, `email`, `date` or `datetime`, or as a `string` with the `format` `url`, `email` or `date`, or as a `string` with the `format` `currency`, if a write names a value that is not of that format, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `field`.
+Where an edge type's `property_schema` declares a property as `url`, `email`, `date` or `datetime`, or as a `string` with the `format` `url`, `email` or `date`, or as a `string` with the `format` `currency`, if a write names a value that is not of that format, then the server MUST answer `400 invalid_properties` with `details.errors` naming the property in `path`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › registers a string property with a format as the type of that format, and judges its values on every edge write`, `› judges a datetime property on every edge write, and refuses datetime as a format`, `› keeps a currency property a string with its format, and judges its values on every edge write`.
 
@@ -2390,7 +2390,7 @@ When `POST /edge-types` declares a `string` property with the `format` `url`, `e
 
 ### `edges/types-register-format-fit`
 
-If `POST /edge-types` declares a `format` on a property whose `type` the format does not suit, then the server MUST answer `400 invalid_schema` with `details.errors` naming `property_schema.<name>.format`.
+If `POST /edge-types` declares a `format` on a property whose `type` the format does not suit, then the server MUST answer `400 invalid_schema` with `details.errors` naming `/property_schema/<name>/format`.
 
 **Tests:** `compliance/edge-property-schema.test.ts › refuses a registration that puts a format on a property it does not suit, naming the property`.
 
@@ -2426,7 +2426,7 @@ When `POST /restore` carries an edge type that declares a `string` property with
 
 ### `edges/types-restore-format-fit`
 
-If `POST /restore` carries an edge type that declares a `format` on a property whose `type` the format does not suit, then the server MUST answer `400 invalid_schema` with `details.errors` naming `property_schema.<name>.format`.
+If `POST /restore` carries an edge type that declares a `format` on a property whose `type` the format does not suit, then the server MUST answer `400 invalid_schema` with `details.errors` naming `/property_schema/<name>/format`.
 
 **Reason:** restore applies the same format checks as registration (`edges/types-register-format-fit`).
 

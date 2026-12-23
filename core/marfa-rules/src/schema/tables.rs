@@ -1,5 +1,6 @@
 //! The tables a type declares and their columns, judged by one column validator.
 
+use crate::pointer::token;
 use serde_json::{Map, Value, json};
 
 use super::field::{Stray, label_issue, normalize_field, validate_member, vocabulary};
@@ -67,7 +68,13 @@ pub fn judge_item_columns(
 ) -> Result<Obj, Vec<Issue>> {
     let mut errors = Vec::new();
     let stray = held.map_or(Stray::Refuse, Stray::UnlessChanged);
-    validate_columns(columns, OWN_COLUMNS, type_known, stray, &mut errors);
+    validate_columns(
+        columns,
+        &crate::pointer::pointer([OWN_COLUMNS]),
+        type_known,
+        stray,
+        &mut errors,
+    );
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -113,7 +120,7 @@ pub(super) fn validate_columns(
         ));
     }
     for (name, definition) in columns {
-        let column = format!("{path}.{name}");
+        let column = format!("{path}/{}", token(name));
         errors.extend(name_issue(&column, name, "column"));
         validate_column(&column, definition, type_known, stray, errors);
     }
@@ -156,7 +163,7 @@ fn validate_column(
     let kinds = column_kinds();
     let Some(declared) = text(column, "type").filter(|k| kinds.iter().any(|held| held == k)) else {
         errors.push(Issue::new(
-            format!("{path}.type"),
+            format!("{path}/type"),
             format!("one of: {}", kinds.join(", ")),
             describe(column.get("type")),
             "A column holds one plain value, or the id of an item. A list, an object, a status or a thumbnail would need nesting a column does not have.",
@@ -164,11 +171,11 @@ fn validate_column(
         return;
     };
     let issue = |suffix: &str, expected: String, actual: String, hint: String| {
-        Issue::new(format!("{path}.{suffix}"), expected, actual, hint)
+        Issue::new(format!("{path}/{}", token(suffix)), expected, actual, hint)
     };
     if declared == ITEM_KIND {
         label_issue(
-            &format!("{path}.label"),
+            &format!("{path}/label"),
             column.get("label"),
             errors,
             "A label is the name an app shows for it. Omit it to make one from the name.",
@@ -249,7 +256,7 @@ fn validate_column(
         .filter(|_| declared == ITEM_KIND)
     {
         validate_constraints(
-            &format!("{path}.type_constraints"),
+            &format!("{path}/type_constraints"),
             constraints,
             type_known,
             errors,
@@ -439,7 +446,7 @@ fn validate_tables(
     let Some(raw) = raw else { return };
     let Some(tables) = raw.as_object() else {
         errors.push(Issue::new(
-            "tables",
+            "/tables",
             "an object mapping table names to definitions, or nothing",
             describe(Some(raw)),
             "Write tables as { \"entries\": { \"columns\": { ... } } }.",
@@ -448,14 +455,14 @@ fn validate_tables(
     };
     if tables.len() > MAX_TABLES_PER_TYPE {
         errors.push(Issue::new(
-            "tables",
+            "/tables",
             format!("at most {MAX_TABLES_PER_TYPE} tables"),
             format!("{} tables", tables.len()),
             "A table is what an item holds many of. Keep a type to a few.",
         ));
     }
     for (name, definition) in tables {
-        let path = format!("tables.{name}");
+        let path = format!("/tables/{}", token(name));
         errors.extend(name_issue(&path, name, "table"));
         if own_table && name == OWN_TABLE {
             errors.push(Issue::new(
@@ -476,14 +483,14 @@ fn validate_tables(
         };
         errors.extend(unread_table_keys(table, &path));
         label_issue(
-            &format!("{path}.label"),
+            &format!("{path}/label"),
             table.get("label"),
             errors,
             "A label is the name an app shows for it. Omit it to make one from the name.",
         );
         if table.get("description").is_some_and(|d| !d.is_string()) {
             errors.push(Issue::new(
-                format!("{path}.description"),
+                format!("{path}/description"),
                 "a string, or nothing",
                 describe(table.get("description")),
                 "A description says what the table holds.",
@@ -491,12 +498,12 @@ fn validate_tables(
         }
         validate_columns(
             table.get("columns"),
-            &format!("{path}.columns"),
+            &format!("{path}/columns"),
             type_known,
             stray,
             errors,
         );
-        validate_order(table, &format!("{path}.order"), errors);
+        validate_order(table, &format!("{path}/order"), errors);
         if let Some((_, owner, held)) = inherited.iter().find(|(held, _, _)| held == name)
             && !restates(name, table, held)
         {
@@ -531,7 +538,7 @@ pub fn judge_item_order(properties: &Obj) -> Result<(), Issue> {
         return Ok(());
     }
     let mut errors = Vec::new();
-    validate_order(properties, OWN_ORDER, &mut errors);
+    validate_order(properties, &format!("/{OWN_ORDER}"), &mut errors);
     errors.pop().map_or(Ok(()), Err)
 }
 
@@ -591,7 +598,7 @@ fn descendants_declare_no_inherited_table(
         {
             errors.push(
                 Issue::new(
-                    "parent",
+                    "/parent",
                     format!("a parent whose chain declares no table \"{name}\", which \"{child_id}\" declares"),
                     format!("a parent under \"{owner}\", which declares \"{name}\""),
                     format!("Rename the table on \"{child_id}\", or remove it there first."),
@@ -609,7 +616,7 @@ fn descendants_declare_no_own_table(descendants: &[&Obj], errors: &mut Vec<Issue
     {
         let child_id = text(child, "id").unwrap_or_default();
         errors.push(Issue::new(
-            "parent",
+            "/parent",
             format!("a parent under which no type declares a table named \"{OWN_TABLE}\""),
             format!("a parent at or under \"{OWN_TABLE_TYPE}\", while \"{child_id}\" declares \"{OWN_TABLE}\""),
             format!("An item of \"{OWN_TABLE_TYPE}\" keeps its own table under that name. Rename the table on \"{child_id}\" first."),
@@ -858,7 +865,7 @@ mod tests {
         ] {
             assert_eq!(
                 fields_of(ordered(refused.clone())),
-                vec!["tables.lines.order".to_string()],
+                vec!["/tables/lines/order".to_string()],
                 "{refused}"
             );
         }
@@ -910,17 +917,17 @@ mod tests {
                 .map(|issue| issue.hint.clone())
         };
         assert!(
-            hint_for("Tables")
+            hint_for("/Tables")
                 .unwrap_or_default()
                 .contains("\"tables\"")
         );
         assert!(
-            hint_for("tables.lines.Label")
+            hint_for("/tables/lines/Label")
                 .unwrap_or_default()
                 .contains("\"label\"")
         );
         assert!(
-            hint_for("tables.lines.columns.amount.addsUp")
+            hint_for("/tables/lines/columns/amount/addsUp")
                 .unwrap_or_default()
                 .contains("\"adds_up\"")
         );
@@ -937,7 +944,7 @@ mod tests {
         })));
         for column in ["a", "b", "c", "d", "e"] {
             assert!(
-                found.contains(&format!("tables.lines.columns.{column}.type")),
+                found.contains(&format!("/tables/lines/columns/{column}/type")),
                 "{column}: {found:?}"
             );
         }
@@ -950,9 +957,9 @@ mod tests {
             "tables": {"Lines": {"columns": {"x": {"type": "string"}}},
                        "ok": {"columns": {"Bad Name": {"type": "string"}}}}}),
         );
-        assert!(found.contains(&"tables.Lines".to_string()), "{found:?}");
+        assert!(found.contains(&"/tables/Lines".to_string()), "{found:?}");
         assert!(
-            found.contains(&"tables.ok.columns.Bad Name".to_string()),
+            found.contains(&"/tables/ok/columns/Bad Name".to_string()),
             "{found:?}"
         );
     }
@@ -964,19 +971,19 @@ mod tests {
                 json!({"id": "user.ledger", "fields": {"title": {"type": "string"}},
                 "tables": {"lines": {"columns": bad}}}),
             );
-            assert_eq!(found, vec!["tables.lines.columns".to_string()]);
+            assert_eq!(found, vec!["/tables/lines/columns".to_string()]);
         }
         let none = fields_of(
             json!({"id": "user.ledger", "fields": {"title": {"type": "string"}},
             "tables": {"lines": {"label": "Lines"}}}),
         );
-        assert_eq!(none, vec!["tables.lines.columns".to_string()]);
+        assert_eq!(none, vec!["/tables/lines/columns".to_string()]);
         assert_eq!(
             fields_of(
                 json!({"id": "user.ledger", "fields": {"title": {"type": "string"}},
                 "tables": ["lines"]})
             ),
-            vec!["tables".to_string()]
+            vec!["/tables".to_string()]
         );
     }
 
@@ -1002,7 +1009,7 @@ mod tests {
         })));
         for column in ["s", "d", "b", "n", "z", "y"] {
             assert!(
-                found.contains(&format!("tables.lines.columns.{column}.adds_up")),
+                found.contains(&format!("/tables/lines/columns/{column}/adds_up")),
                 "{column}: {found:?}"
             );
         }
@@ -1025,7 +1032,7 @@ mod tests {
         assert!(judged(with_columns(columns(super::MAX_SEARCHABLE_COLUMNS))).is_ok());
         let found = fields_of(with_columns(columns(super::MAX_SEARCHABLE_COLUMNS + 1)));
         assert!(
-            found.contains(&"tables.lines.columns".to_string()),
+            found.contains(&"/tables/lines/columns".to_string()),
             "{found:?}"
         );
     }
@@ -1045,7 +1052,7 @@ mod tests {
         })));
         for column in ["n", "r", "w"] {
             assert!(
-                found.contains(&format!("tables.lines.columns.{column}.searchable")),
+                found.contains(&format!("/tables/lines/columns/{column}/searchable")),
                 "{column}: {found:?}"
             );
         }
@@ -1067,12 +1074,12 @@ mod tests {
             "f": {"type": "string", "type_constraints": ["user.file"]}
         })));
         for field in [
-            "tables.lines.columns.a.type_constraints",
-            "tables.lines.columns.b.type_constraints",
-            "tables.lines.columns.c.type_constraints",
-            "tables.lines.columns.d.type_constraints",
-            "tables.lines.columns.e.max_length",
-            "tables.lines.columns.f.type_constraints",
+            "/tables/lines/columns/a/type_constraints",
+            "/tables/lines/columns/b/type_constraints",
+            "/tables/lines/columns/c/type_constraints",
+            "/tables/lines/columns/d/type_constraints",
+            "/tables/lines/columns/e/max_length",
+            "/tables/lines/columns/f/type_constraints",
         ] {
             assert!(found.iter().any(|f| f == field), "{field}: {found:?}");
         }
@@ -1087,10 +1094,10 @@ mod tests {
             "l": {"type": "string", "label": 7}
         })));
         for field in [
-            "tables.lines.columns.e.enum_values",
-            "tables.lines.columns.n.minimum",
-            "tables.lines.columns.r.required",
-            "tables.lines.columns.l.label",
+            "/tables/lines/columns/e/enum_values",
+            "/tables/lines/columns/n/minimum",
+            "/tables/lines/columns/r/required",
+            "/tables/lines/columns/l/label",
         ] {
             assert!(found.iter().any(|f| f == field), "{field}: {found:?}");
         }
@@ -1111,7 +1118,7 @@ mod tests {
             let declared = json!({"id": "user.listed", "fields": {"x": field}});
             let found = fields_of(declared.clone());
             assert!(
-                found.iter().any(|f| f == "fields.x.enum_values"),
+                found.iter().any(|f| f == "/fields/x/enum_values"),
                 "{kind}: {found:?}"
             );
         }
@@ -1121,7 +1128,7 @@ mod tests {
         assert!(
             column
                 .iter()
-                .any(|f| f == "tables.lines.columns.c.enum_values"),
+                .any(|f| f == "/tables/lines/columns/c/enum_values"),
             "{column:?}"
         );
 
@@ -1176,7 +1183,7 @@ mod tests {
                     "c": {"type": "string", "enum_values": ["a"]}}}}});
             for (path, value) in extra.as_object().cloned().unwrap_or_default() {
                 let mut at = &mut input;
-                let parts: Vec<&str> = path.split('.').collect();
+                let parts: Vec<&str> = path.split('/').skip(1).collect();
                 for part in &parts[..parts.len() - 1] {
                     at = &mut at[*part];
                 }
@@ -1186,36 +1193,36 @@ mod tests {
         };
         assert_eq!(replacing(unchanged(json!({}))), Vec::<String>::new());
         assert_eq!(
-            replacing(unchanged(json!({"fields.other": {"type": "string"}}))),
+            replacing(unchanged(json!({"/fields/other": {"type": "string"}}))),
             Vec::<String>::new(),
             "an unrelated field is added"
         );
         assert_eq!(
-            replacing(unchanged(json!({"fields.x.label": "X"}))),
+            replacing(unchanged(json!({"/fields/x/label": "X"}))),
             Vec::<String>::new(),
             "a label changes, the list and its type do not"
         );
         for (changed, refused) in [
             (
-                json!({"fields.x.enum_values": ["a", "b"]}),
-                "fields.x.enum_values",
+                json!({"/fields/x/enum_values": ["a", "b"]}),
+                "/fields/x/enum_values",
             ),
-            (json!({"fields.x.type": "number"}), "fields.x.enum_values"),
+            (json!({"/fields/x/type": "number"}), "/fields/x/enum_values"),
             (
-                json!({"fields.y": {"type": "string", "enum_values": ["a"]}}),
-                "fields.y.enum_values",
-            ),
-            (
-                json!({"fields.rows.items_fields.m.enum_values": ["b"]}),
-                "fields.rows.items_fields.m.enum_values",
+                json!({"/fields/y": {"type": "string", "enum_values": ["a"]}}),
+                "/fields/y/enum_values",
             ),
             (
-                json!({"tables.lines.columns.c.enum_values": ["b"]}),
-                "tables.lines.columns.c.enum_values",
+                json!({"/fields/rows/items_fields/m/enum_values": ["b"]}),
+                "/fields/rows/items_fields/m/enum_values",
             ),
             (
-                json!({"tables.lines.columns.n": {"type": "string", "enum_values": ["a"]}}),
-                "tables.lines.columns.n.enum_values",
+                json!({"/tables/lines/columns/c/enum_values": ["b"]}),
+                "/tables/lines/columns/c/enum_values",
+            ),
+            (
+                json!({"/tables/lines/columns/n": {"type": "string", "enum_values": ["a"]}}),
+                "/tables/lines/columns/n/enum_values",
             ),
         ] {
             let found = replacing(unchanged(changed.clone()));
@@ -1249,26 +1256,30 @@ mod tests {
                 .map(|issue| issue.field)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(refused(&own, None), ["columns.c.enum_values"], "a new item");
+        assert_eq!(
+            refused(&own, None),
+            ["/columns/c/enum_values"],
+            "a new item"
+        );
         let held = json!({"columns": own.clone()});
         let held = held.as_object();
         assert!(refused(&own, held).is_empty(), "columns kept as held");
         let added = json!({"c": stray, "e": {"type": "number", "enum_values": ["a"]}});
         assert_eq!(
             refused(&added, held),
-            ["columns.e.enum_values"],
+            ["/columns/e/enum_values"],
             "a column is added"
         );
         let changed = json!({"c": {"type": "string", "enum_values": ["a", "b"]}});
         assert_eq!(
             refused(&changed, held),
-            ["columns.c.enum_values"],
+            ["/columns/c/enum_values"],
             "the list changes"
         );
         let moved = json!({"c": {"type": "number", "enum_values": ["a"]}});
         assert_eq!(
             refused(&moved, held),
-            ["columns.c.enum_values"],
+            ["/columns/c/enum_values"],
             "the kind changes"
         );
         let enums = json!({"c": {"type": "enum", "enum_values": ["a"]}});
@@ -1292,7 +1303,7 @@ mod tests {
             json!({"id": "user.ledger", "fields": {"title": {"type": "string"}},
             "tables": many_tables}),
         );
-        assert_eq!(found, vec!["tables".to_string()]);
+        assert_eq!(found, vec!["/tables".to_string()]);
         let at_most: serde_json::Map<String, Value> = (0..super::MAX_TABLES_PER_TYPE)
             .map(|n| {
                 (
@@ -1313,7 +1324,7 @@ mod tests {
             .collect();
         assert_eq!(
             fields_of(with_columns(Value::Object(many_columns))),
-            vec!["tables.lines.columns".to_string()]
+            vec!["/tables/lines/columns".to_string()]
         );
         let all_columns: serde_json::Map<String, Value> = (0..super::MAX_COLUMNS_PER_TABLE)
             .map(|n| (format!("c{n}"), json!({"type": "string"})))
@@ -1349,7 +1360,7 @@ mod tests {
         .err()
         .unwrap_or_default();
         assert_eq!(changed.len(), 1, "{changed:?}");
-        assert_eq!(changed[0].field, "tables.entries");
+        assert_eq!(changed[0].field, "/tables/entries");
         assert_eq!(changed[0].code, Some("inheritance_violation"));
     }
 
@@ -1373,7 +1384,7 @@ mod tests {
         .err()
         .unwrap_or_default();
         assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].field, "parent");
+        assert_eq!(found[0].field, "/parent");
         assert_eq!(found[0].code, Some("inheritance_violation"));
         let same = Registry::new(
             [
@@ -1430,7 +1441,7 @@ mod tests {
         let stored = with_set_stored(&held, &rows(&[&parent]));
         let found = validate_type(&parent, &stored).err().unwrap_or_default();
         assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].field, "tables.lines");
+        assert_eq!(found[0].field, "/tables/lines");
         assert_eq!(found[0].code, Some("inheritance_violation"));
     }
 
@@ -1451,7 +1462,7 @@ mod tests {
         .err()
         .unwrap_or_default();
         assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].field, "tables.later");
+        assert_eq!(found[0].field, "/tables/later");
         assert_eq!(found[0].code, Some("inheritance_violation"));
     }
 
@@ -1572,9 +1583,9 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(declared("user.plain", ""), Vec::<String>::new());
-        assert_eq!(declared("user.below", "core.table"), vec!["tables.table"]);
-        assert_eq!(declared("user.deeper", "user.sheet"), vec!["tables.table"]);
-        assert_eq!(declared("core.table", ""), vec!["tables.table"]);
+        assert_eq!(declared("user.below", "core.table"), vec!["/tables/table"]);
+        assert_eq!(declared("user.deeper", "user.sheet"), vec!["/tables/table"]);
+        assert_eq!(declared("core.table", ""), vec!["/tables/table"]);
     }
 
     #[test]
@@ -1596,7 +1607,7 @@ mod tests {
             .into_iter()
             .map(|issue| issue.field)
             .collect();
-        assert_eq!(fields, ["parent"]);
+        assert_eq!(fields, ["/parent"]);
         let stays = json!({"id": "user.top", "fields": {}});
         assert!(validate_type(&stays, &held).is_ok());
     }
@@ -1657,7 +1668,7 @@ mod tests {
                 .err()
                 .unwrap_or_default();
             let fields: Vec<_> = found.into_iter().map(|issue| issue.field).collect();
-            assert_eq!(fields, ["tables.lines.columns.link.type_constraints"]);
+            assert_eq!(fields, ["/tables/lines/columns/link/type_constraints"]);
         }
     }
 }

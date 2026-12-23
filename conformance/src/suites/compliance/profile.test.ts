@@ -142,7 +142,7 @@ describe("owner and delegated profile changes", () => {
         error: { code: string; details: { errors: { path: string }[] } };
       };
       expect(error.code).toBe("validation_error");
-      expect(error.details.errors[0]?.path).toBe("username");
+      expect(error.details.errors[0]?.path).toBe("/username");
     }
     expect(await read()).toEqual(unchanged);
     const longest = "u".repeat(64);

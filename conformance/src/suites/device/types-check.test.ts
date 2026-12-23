@@ -108,7 +108,7 @@ describe("a folder of type definitions, checked offline", () => {
           parent: "core.task",
           fields: { title: { type: "integer", required: true } },
         },
-        "fields.title.type",
+        "/fields/title/type",
         "inheritance_violation",
         'inherited from "core.task"',
       ],
@@ -132,7 +132,7 @@ describe("a folder of type definitions, checked offline", () => {
             },
           },
         },
-        "fields.s.status_values.0.group",
+        "/fields/s/status_values/0/group",
         "invalid_schema",
         "underway",
       ],
@@ -143,7 +143,7 @@ describe("a folder of type definitions, checked offline", () => {
           id: "acme.t",
           fields: { a: { type: "thumbnail" }, b: { type: "thumbnail" } },
         },
-        "fields.b",
+        "/fields/b",
         "invalid_schema",
         "at most one thumbnail",
       ],
@@ -151,7 +151,7 @@ describe("a folder of type definitions, checked offline", () => {
         "an unknown field type",
         { id: "acme.t", fields: { x: note } },
         { id: "acme.t", fields: { x: { type: "colour" } } },
-        "fields.x.type",
+        "/fields/x/type",
         "invalid_schema",
         "colour",
       ],
@@ -159,7 +159,7 @@ describe("a folder of type definitions, checked offline", () => {
         "an enum with no values",
         { id: "acme.t", fields: { x: { type: "enum", enum_values: ["a"] } } },
         { id: "acme.t", fields: { x: { type: "enum" } } },
-        "fields.x.enum_values",
+        "/fields/x/enum_values",
         "invalid_schema",
         "enum_values",
       ],
@@ -167,7 +167,7 @@ describe("a folder of type definitions, checked offline", () => {
         "an unknown key",
         { id: "acme.t", description: "What it is", fields: { x: note } },
         { id: "acme.t", colour: "red", fields: { x: note } },
-        "colour",
+        "/colour",
         "invalid_schema",
         "colour",
       ],
@@ -175,7 +175,7 @@ describe("a folder of type definitions, checked offline", () => {
         "a missing fields key",
         { id: "acme.t", fields: {} },
         { id: "acme.t" },
-        "fields",
+        "/fields",
         "missing_required_field",
         "fields is required",
       ],
@@ -207,7 +207,7 @@ describe("a folder of type definitions, checked offline", () => {
     expect((await verdictOf(folderOf([floor, lower(7)]), 0)).ok).toBe(true);
     const verdict = await verdictOf(folderOf([floor, lower(1)]), 1);
     expect(problemsOf(verdict, "acme.lower.json")[0]).toMatchObject({
-      path: "fields.n.minimum",
+      path: "/fields/n/minimum",
       code: "inheritance_violation",
     });
     expect(problemsOf(verdict, "acme.floor.json")).toEqual([]);
@@ -217,7 +217,7 @@ describe("a folder of type definitions, checked offline", () => {
       1,
     );
     expect(problemsOf(reserved, "core.x.json")).toMatchObject([
-      { path: "id", code: "forbidden" },
+      { path: "/id", code: "forbidden" },
     ]);
 
     // The witness: a user type of the same shape passes where a common one is
@@ -230,7 +230,7 @@ describe("a folder of type definitions, checked offline", () => {
       1,
     );
     expect(problemsOf(shared, "common.x.json")).toMatchObject([
-      { path: "id", code: "forbidden" },
+      { path: "/id", code: "forbidden" },
     ]);
     expect(problemsOf(shared, "user.x.json")).toEqual([]);
   });
@@ -266,7 +266,7 @@ describe("a folder of type definitions, checked offline", () => {
     );
     expect(problemsOf(missing, "acme.orphan.json")).toMatchObject([
       {
-        path: "parent",
+        path: "/parent",
         code: "validation_error",
         message: 'Parent type "acme.gone" not found',
       },
@@ -275,7 +275,7 @@ describe("a folder of type definitions, checked offline", () => {
       "is not shipped or in this folder",
     );
     expect(problemsOf(missing, "acme.orphan-enum.json")).toMatchObject([
-      { path: "fields.x.enum_values", code: "invalid_schema" },
+      { path: "/fields/x/enum_values", code: "invalid_schema" },
     ]);
 
     const looped = await verdictOf(
@@ -350,7 +350,7 @@ describe("a folder of type definitions, checked offline", () => {
     ]) {
       expect(problemsOf(columns, file)).toMatchObject([
         {
-          path: "tables.rows.columns.who.type_constraints",
+          path: "/tables/rows/columns/who/type_constraints",
           code: "invalid_schema",
         },
       ]);
@@ -388,7 +388,7 @@ describe("a folder of type definitions, checked offline", () => {
         1,
       );
       expect(problemsOf(verdict, name), name).toMatchObject([
-        { code: "file_name_mismatch", path: "id" },
+        { code: "file_name_mismatch", path: "/id" },
       ]);
     }
 
@@ -397,8 +397,8 @@ describe("a folder of type definitions, checked offline", () => {
       1,
     );
     expect(problemsOf(empty, "Empty.json")).toMatchObject([
-      { code: "file_name_mismatch", path: "id" },
-      { code: "validation_error", path: "id" },
+      { code: "file_name_mismatch", path: "/id" },
+      { code: "validation_error", path: "/id" },
     ]);
 
     const unnamed = tempFolder("marfa-types-check-");

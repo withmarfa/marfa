@@ -103,6 +103,8 @@ mod request_limit_tests;
 #[cfg(test)]
 mod resend_tests;
 #[cfg(test)]
+mod restore_meets_fill_tests;
+#[cfg(test)]
 mod restore_while_filling_tests;
 mod restored;
 #[cfg(test)]
