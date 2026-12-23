@@ -1,3 +1,4 @@
+use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 
 /// A server that `marfa server run` started, known by its start as well as its ID, which the system gives to another program once it has ended.
@@ -37,6 +38,25 @@ pub fn server_of(dir: &Path) -> Option<Server> {
         .find_map(Server::with_id)
 }
 
+/// Whether a process began before the file now at `path` was put there.
+pub fn began_before(id: u32, path: &Path) -> bool {
+    let (Some((seconds, micros)), Ok(file)) =
+        (system::began(id as libc::pid_t), std::fs::metadata(path))
+    else {
+        return false;
+    };
+    // A rename sets the change time. The time of the last write may be the copied file's own.
+    (seconds as i64, micros as i64) < (file.ctime(), file.ctime_nsec() / 1000)
+}
+
+/// The process a launcher started.
+pub fn child_of(parent: u32) -> Option<u32> {
+    system::processes()
+        .into_iter()
+        .find(|id| system::is_child_of(*id, parent))
+        .and_then(|id| u32::try_from(id).ok())
+}
+
 #[cfg(target_os = "macos")]
 mod system {
     use std::ffi::OsStr;
@@ -63,6 +83,14 @@ mod system {
     }
 
     pub fn began(id: libc::pid_t) -> Option<(u64, u64)> {
+        about(id).map(|info| (info.pbi_start_tvsec, info.pbi_start_tvusec))
+    }
+
+    pub fn is_child_of(id: libc::pid_t, parent: u32) -> bool {
+        about(id).is_some_and(|info| info.pbi_ppid == parent)
+    }
+
+    fn about(id: libc::pid_t) -> Option<libc::proc_bsdinfo> {
         let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
         // SAFETY: every field is an integer or an array of them, for which zero is valid.
         let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
@@ -70,7 +98,7 @@ mod system {
         let read = unsafe {
             libc::proc_pidinfo(id, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
         };
-        (read == size).then_some((info.pbi_start_tvsec, info.pbi_start_tvusec))
+        (read == size).then_some(info)
     }
 
     /// The program's path, its arguments and its environment, as the kernel lays them out: a count of the arguments, then each string with a zero byte after it. Another account's process, and one of the system's own programs, answer nothing or no environment.
@@ -130,6 +158,10 @@ mod system {
 
     pub fn began(_id: libc::pid_t) -> Option<(u64, u64)> {
         None
+    }
+
+    pub fn is_child_of(_id: libc::pid_t, _parent: u32) -> bool {
+        false
     }
 
     pub fn is_server_of(_id: libc::pid_t, _dir: &Path) -> bool {

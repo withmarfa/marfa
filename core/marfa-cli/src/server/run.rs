@@ -43,7 +43,7 @@ const TRIAL_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// An upgrade rewrites the database in one transaction, which takes many minutes on a large database on a slow disk.
 const UPGRADE_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 
-/// A server that outlived its `marfa server run` holds its files until it ends.
+/// The last `marfa server run` of the install, or a server that outlived it, holds its files until it ends.
 const LET_GO_WAIT: Duration = Duration::from_secs(30);
 
 /// A server ends within nine seconds of a stop (`instance/stop-exits-in-time`), unless its disk holds it.
@@ -124,6 +124,18 @@ fn die_with_the_parent(command: &mut Command) {
 
 #[cfg(not(target_os = "linux"))]
 fn die_with_the_parent(_command: &mut Command) {}
+
+/// What `held` last found, where it still finds something after the wait.
+fn still<T>(mut held: impl FnMut() -> Option<T>) -> Option<T> {
+    let began = Instant::now();
+    loop {
+        let found = held()?;
+        if began.elapsed() >= test_hooks::let_go_wait(LET_GO_WAIT) {
+            return Some(found);
+        }
+        std::thread::sleep(POLL);
+    }
+}
 
 fn spoken(limit: Duration) -> String {
     match limit.as_secs() {
@@ -319,7 +331,7 @@ struct Install {
     database: PathBuf,
     environment: Vec<(String, String)>,
     server_locks: Vec<PathBuf>,
-    /// Held while this process runs, so a second `marfa server run` of the install counts no start.
+    /// Held while this process runs, so a second `marfa server run` of the install starts no server.
     lock: Option<File>,
 }
 
@@ -375,15 +387,32 @@ impl Install {
     }
 
     fn still_held(&self) -> Option<&Path> {
-        let wait = test_hooks::let_go_wait(LET_GO_WAIT);
-        let began = Instant::now();
-        loop {
-            match self.server_locks.iter().find(|lock| held(lock)) {
-                None => return None,
-                Some(lock) if began.elapsed() >= wait => return Some(lock),
-                Some(_) => std::thread::sleep(POLL),
+        let held_now = || self.server_locks.iter().find(|lock| held(lock));
+        still(held_now).map(PathBuf::as_path)
+    }
+
+    fn supervise(&mut self, sink: &Sink) {
+        let Some(lock) = self.lock.take() else {
+            return;
+        };
+        let mut taken = false;
+        let beside = still(|| match lock.try_lock() {
+            Err(TryLockError::WouldBlock) => Some(()),
+            // The folder may be on a file system that has no locks.
+            Err(TryLockError::Error(_)) => None,
+            Ok(()) => {
+                taken = true;
+                None
             }
+        });
+        if beside.is_some() {
+            sink.say(&format!(
+                "Another `marfa server run` of this install still runs after {}, so this one starts no server and ends for the service to start it again.",
+                spoken(test_hooks::let_go_wait(LET_GO_WAIT))
+            ));
+            std::process::exit(RESTART);
         }
+        self.lock = taken.then_some(lock);
     }
 
     /// Counts this start before any program of the new release runs, so a start that hangs on its first word is counted too.
@@ -630,10 +659,6 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
                 ))
             })?),
         };
-        let lock = lock.filter(|lock| lock.try_lock().is_ok());
-        if lock.is_some() {
-            command.env(INSTALL_DIR, &folder.dir);
-        }
         install = Some(Install {
             dir: folder.dir.clone(),
             name: state.name.clone(),
@@ -663,7 +688,13 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
         })?;
         sink = Sink::File(Arc::new(Mutex::new(log)));
     }
+    if let Some(install) = &mut install {
+        install.supervise(&sink);
+    }
     let supervising = install.as_ref().filter(|install| install.lock.is_some());
+    if let Some(install) = supervising {
+        command.env(INSTALL_DIR, &install.dir);
+    }
     if let Some(Err(error)) = supervising.map(|install| install.record.unmark()) {
         sink.say(&format!(
             "How an earlier update ended is still not written to its record: {error}"

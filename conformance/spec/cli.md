@@ -2766,9 +2766,81 @@ When a person inspects a connector with `marfa plugins status`, `marfa connector
 
 **Tests:** `cli/connector-control.test.ts › shows the host sandbox status and warning when inspecting the plugin and its registration`.
 
+## The program launchd starts
+
+On macOS, launchd starts a copy of `marfa` named `marfa` in `Library/Application Support/Marfa` under the home directory. The launchd agents of every native install of the account and of `folders autostart` start by this one copy, and the copy starts the `marfa` that the agent names as its child. macOS keeps the owner's answer about a disk, a network volume or a private folder by the path of the program that launchd started.
+
+### `cli/launchd-one-program`
+
+Where launchd runs a native install or the watch of `folders autostart`, the CLI MUST name in its agent the copy of `marfa` in `Library/Application Support/Marfa` as the program to start, and give it the path of the `marfa` it starts and that program's arguments.
+
+**Reason:** a package manager installs each release at a new path, and macOS asks the owner again for each path it has no answer for.
+
+**Tests:** `cli/one-program.test.ts › starts a native install by the copy of marfa in the home directory, and uninstall removes the copy`, `device/folders-autostart.test.ts › starts the watch through one copy of marfa that stays the same at every start and with the programs at another path, and removes it with the agent`.
+
+### `cli/launchd-program-kept`
+
+While the copy starts the program it is given, the CLI MUST NOT replace it.
+
+**Reason:** macOS refuses access to a running program whose file is gone, and to every program it started.
+
+**Tests:** `device/folders-autostart.test.ts › starts the watch through one copy of marfa that stays the same at every start and with the programs at another path, and removes it with the agent`.
+
+### `cli/launchd-program-remade`
+
+If the copy is missing or does not start the program it is given when the CLI starts a launchd agent, then the CLI MUST make the copy again and start by it that agent and every running agent that names it.
+
+**Tests:** `device/folders-autostart.test.ts › makes the copy of marfa that starts the watch again when it is gone or broken, and starts the watch by it`.
+
+### `cli/launchd-program-asked`
+
+If the copy that the CLI made does not start the program it is given, then the CLI MUST exit 3 without loading the agent or replacing a copy already there, and name the copy and the reason.
+
+**Reason:** a home folder can be on a volume that runs no programs, and launchd would accept the agent and never start it.
+
+**Tests:** `device/folders-autostart.test.ts › refuses to turn the watch on where the copy of marfa cannot run, and says why`.
+
+### `cli/launchd-watch-leaves-old-copy`
+
+If the watch of `folders autostart` still runs from a copy that was replaced when a person runs `marfa folders autostart on`, then the CLI MUST start the watch again by the copy in its place.
+
+**Reason:** macOS refuses access to a running program whose file is gone, and an earlier `on` can have replaced the copy and then failed to stop the watch.
+
+**Tests:** `device/folders-autostart.test.ts › starts the watch again when it still runs from a copy of marfa that was replaced`.
+
+### `cli/launchd-program-removed`
+
+When `marfa server uninstall` or `folders autostart off` leaves no launchd agent that names the copy, the CLI MUST remove it.
+
+**Tests:** `cli/one-program.test.ts › starts a native install by the copy of marfa in the home directory, and uninstall removes the copy`, `device/folders-autostart.test.ts › starts the watch through one copy of marfa that stays the same at every start and with the programs at another path, and removes it with the agent`.
+
+### `cli/launchd-program-ends`
+
+When the program that the copy started ends, the CLI MUST make the copy exit with that program's status, or with 128 added to the signal's number where a signal ended it.
+
+**Reason:** launchd starts an agent again only after a failure, and sees only the copy.
+
+**Tests:** `cli/one-program.test.ts › ends as the program it started ends, and passes a stop on to it`.
+
+### `cli/launchd-program-stops`
+
+When the copy is sent `SIGTERM`, `SIGINT` or `SIGHUP`, the CLI MUST pass that signal on to the program that the copy started.
+
+**Reason:** launchd stops only the program it started.
+
+**Tests:** `cli/one-program.test.ts › ends as the program it started ends, and passes a stop on to it`.
+
+### `cli/launchd-program-kills`
+
+If the program that the copy started has not ended 20 seconds after the copy passed a signal on to it, then the CLI MUST kill that program.
+
+**Reason:** launchd kills the copy 25 seconds after it asks it to stop, and a program left behind would hold its database and its port against the next start.
+
+**Tests:** `cli/one-program.test.ts › kills a program that outlives the grace of a stop`.
+
 ## Stopping a native server
 
-The service of a native install runs `marfa server run`, which runs the server and passes a stop on to it.
+The service of a native install runs `marfa server run`, which runs the server and passes a stop on to it. On macOS, launchd runs `marfa server run` by the copy of `marfa` that "The program launchd starts" describes.
 
 ### `cli/server-run-ends-server`
 
@@ -2777,6 +2849,22 @@ If the server has not ended 15 seconds after `marfa server run` passed a stop on
 **Reason:** the service manager sees only `marfa server run`, and a server it left behind would hold the database and the port against the next start.
 
 **Tests:** `cli/server-stop.test.ts › ends a server that outlives the grace of a stop`.
+
+### `cli/server-run-waits-for-last`
+
+If another `marfa server run` holds a native install's update lock when `marfa server run` starts, then the CLI MUST wait up to 30 seconds for that lock before it starts the server.
+
+**Reason:** a service manager can start `marfa server run` again while the last one still ends, such as when the copy that launchd started was killed. The lock is what lets the server update itself.
+
+**Tests:** `cli/server-stop.test.ts › starts no server beside another run of the install, and waits for one that is ending`.
+
+### `cli/server-run-not-beside-another`
+
+If another `marfa server run` still holds a native install's update lock after those 30 seconds, then the CLI MUST exit without starting a server, with a status that its service manager starts it again on.
+
+**Reason:** the server would run without the update lock, and could not update itself until its next start.
+
+**Tests:** `cli/server-stop.test.ts › starts no server beside another run of the install, and waits for one that is ending`.
 
 ### `cli/server-stop-waits`
 

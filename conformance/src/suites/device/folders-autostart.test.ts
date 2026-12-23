@@ -41,8 +41,7 @@ const cleanups: Array<() => void> = [];
 afterEach(async () => {
   for (const command of held.splice(0)) await command.stop();
   for (const root of roots.splice(0)) {
-    const pid = managerState(root).pid;
-    if (pid !== null && alive(pid)) process.kill(pid, "SIGKILL");
+    stopAgent(root);
     rmSync(root, { recursive: true, force: true });
   }
   for (const harness of made.splice(0).reverse()) await harness.stop();
@@ -96,10 +95,14 @@ const start = (argv, env, output) => {
   state.environment = env;
   state.output = output ?? null;
 };
+// launchd stops a job's own process, then what is left of its process group.
 const stop = () => {
   if (alive(state.pid)) {
     process.kill(state.pid, "SIGTERM");
     for (let i = 0; i < 100 && alive(state.pid); i++) sleep(50);
+  }
+  if (state.pid && tool === "launchctl") {
+    try { process.kill(-state.pid, "SIGTERM"); } catch {}
   }
   state.pid = null;
 };
@@ -107,10 +110,14 @@ const stop = () => {
 if (tool === "launchctl") {
   const [verb, target, path] = args;
   failOnce(verb);
-  if (verb === "print") {
+  if (verb === "print" && !target.endsWith("/${LABEL}")) {
+    process.stdout.write(target + " = {\n\tservices = {\n" +
+      (state.loaded ? "\t\t   " + (state.pid ?? 0) + "      - \t${LABEL}\n" : "") + "\t}\n}\n");
+  } else if (verb === "print") {
     if (!state.loaded) fail(113, 'Could not find service "' + target + '" in domain for user gui');
     const running = alive(state.pid);
     process.stdout.write(target + " = {\n\tstate = " + (running ? "running" : "not running") + "\n" +
+      "\tprogram = " + state.started[0] + "\n" +
       (running ? "\tpid = " + state.pid + "\n" : "") + "}\n");
   } else if (verb === "enable") {
     state.enabled = true;
@@ -336,6 +343,29 @@ interface Status {
   credential: string[];
 }
 
+const LAUNCHER = join("Library", "Application Support", "Marfa", "marfa");
+
+/** The program an agent runs and its arguments, past the launcher that starts it on macOS. */
+function pastLauncher(root: string, argv: string[]): string[] {
+  if (!macOS) return argv;
+  expect(argv[0]).toBe(join(root, LAUNCHER));
+  return argv.slice(1);
+}
+
+function startedProgram(root: string): string | undefined {
+  return pastLauncher(root, managerState(root).started ?? [])[0];
+}
+
+/** The watch's own process, which on macOS is the child of the one launchd started. */
+function watchPid(root: string): number {
+  const pid = managerState(root).pid!;
+  if (!macOS) return pid;
+  const children = spawnSync("pgrep", ["-P", String(pid)], {
+    encoding: "utf8",
+  });
+  return Number(children.stdout.trim());
+}
+
 function agentRuns(root: string): {
   argv: string[];
   env: Record<string, string>;
@@ -350,7 +380,10 @@ function agentRuns(root: string): {
       ProgramArguments: string[];
       EnvironmentVariables: Record<string, string>;
     };
-    return { argv: agent.ProgramArguments, env: agent.EnvironmentVariables };
+    return {
+      argv: pastLauncher(root, agent.ProgramArguments),
+      env: agent.EnvironmentVariables,
+    };
   }
   const state = managerState(root);
   return { argv: state.started ?? [], env: state.environment ?? {} };
@@ -512,6 +545,7 @@ describe("folder syncing from login", () => {
       expect(agent).toEqual({
         Label: LABEL,
         ProgramArguments: [
+          join(root, LAUNCHER),
           binary,
           "folders",
           "watch",
@@ -523,8 +557,8 @@ describe("folder syncing from login", () => {
         RunAtLoad: true,
         KeepAlive: { SuccessfulExit: false },
         ThrottleInterval: 30,
+        ExitTimeOut: 25,
         Nice: 10,
-        LowPriorityIO: true,
         StandardOutPath: launchdLog,
         StandardErrorPath: launchdLog,
       });
@@ -687,7 +721,7 @@ describe("folder syncing from login", () => {
 
     const earlier = macOS
       ? current.replace(
-          "\t<key>Nice</key>\n\t<integer>10</integer>\n\t<key>LowPriorityIO</key>\n\t<true/>\n",
+          "\t<key>Nice</key>\n\t<integer>10</integer>\n",
           "\t<key>ProcessType</key>\n\t<string>Background</string>\n",
         )
       : current.replace(
@@ -846,18 +880,140 @@ describe("folder syncing from login", () => {
     copyFileSync(requireBinary(), other);
     chmodSync(other, 0o755);
     parsed<Switched>(autostart(root, "on", { registry, binary: other }));
-    expect(managerState(root).started?.[0]).toBe(other);
+    expect(startedProgram(root)).toBe(other);
     // The old agent cannot be let go of, so the new one is not loaded.
     writeFileSync(join(root, "fail-once"), macOS ? "bootout" : "daemon-reload");
     const failed = autostart(root, "on", { registry });
     expect(failed.status, failed.stdout).not.toBe(0);
-    expect(managerState(root).started?.[0]).toBe(other);
+    expect(startedProgram(root)).toBe(other);
 
     const again = parsed<Switched>(autostart(root, "on", { registry }));
     expect(again.changed).toBe(true);
-    expect(managerState(root).started?.[0]).toBe(requireBinary());
+    expect(startedProgram(root)).toBe(requireBinary());
     expect(alive(managerState(root).pid!)).toBe(true);
   });
+
+  it(
+    "starts the watch through one copy of marfa that stays the same at every start and with the programs at another path, and removes it with the agent",
+    ON_MACOS,
+    async () => {
+      const root = standIn("launcher");
+      const registry = registryOf(root);
+      const launcher = join(root, LAUNCHER);
+      const other = join(root, "elsewhere", "marfa");
+      mkdirSync(dirname(other));
+      copyFileSync(requireBinary(), other);
+      const log = join(dirname(registry), "folder-watch.log");
+      const watching = async (starts: number) => {
+        await vi.waitFor(() => {
+          expect(readLog(log).split("watching every folder").length - 1).toBe(
+            starts,
+          );
+        }, WAIT);
+      };
+      expect(existsSync(launcher)).toBe(false);
+      parsed<Switched>(autostart(root, "on", { registry }));
+      await watching(1);
+      const made = statSync(launcher);
+      expect(made.nlink).toBe(1);
+      expect(managerState(root).started?.[0]).toBe(launcher);
+
+      parsed<Switched>(autostart(root, "on", { registry, binary: other }));
+      await watching(2);
+      expect(managerState(root).started?.slice(0, 2)).toEqual([
+        launcher,
+        other,
+      ]);
+      expect(statSync(launcher).ino).toBe(made.ino);
+      expect(statSync(launcher).mtimeMs).toBe(made.mtimeMs);
+
+      const watch = watchPid(root);
+      expect(alive(watch)).toBe(true);
+      parsed<Switched>(autostart(root, "off", { registry }));
+      expect(alive(watch)).toBe(false);
+      expect(existsSync(launcher)).toBe(false);
+    },
+  );
+
+  it(
+    "makes the copy of marfa that starts the watch again when it is gone or broken, and starts the watch by it",
+    ON_MACOS,
+    () => {
+      const root = standIn("launcher-broken");
+      const registry = registryOf(root);
+      const launcher = join(root, LAUNCHER);
+      parsed<Switched>(autostart(root, "on", { registry }));
+      const size = statSync(launcher).size;
+      for (const damage of [
+        () => rmSync(launcher),
+        () => {
+          rmSync(launcher);
+          writeFileSync(launcher, "", { mode: 0o755 });
+        },
+      ]) {
+        damage();
+        const pid = managerState(root).pid;
+        const on = parsed<Switched>(autostart(root, "on", { registry }));
+        expect(on.changed).toBe(true);
+        expect(statSync(launcher).size).toBe(size);
+        expect(managerState(root).pid).not.toBe(pid);
+      }
+    },
+  );
+
+  it(
+    "starts the watch again when it still runs from a copy of marfa that was replaced",
+    ON_MACOS,
+    () => {
+      const root = standIn("launcher-left");
+      const registry = registryOf(root);
+      parsed<Switched>(autostart(root, "on", { registry }));
+      const watch = watchPid(root);
+      rmSync(join(root, LAUNCHER));
+      writeFileSync(join(root, "fail-once"), "bootout");
+      const failed = autostart(root, "on", { registry });
+      expect(failed.status).not.toBe(0);
+      expect(failed.stderr).toContain("bootout failed, as the fixture asked");
+      expect(existsSync(join(root, LAUNCHER))).toBe(true);
+      expect(watchPid(root)).toBe(watch);
+
+      const on = parsed<Switched>(autostart(root, "on", { registry }));
+      expect(on.changed).toBe(true);
+      expect(alive(watch)).toBe(false);
+      const again = watchPid(root);
+      expect(
+        parsed<Switched>(autostart(root, "on", { registry })).changed,
+      ).toBe(false);
+      expect(watchPid(root)).toBe(again);
+    },
+  );
+
+  it(
+    "refuses to turn the watch on where the copy of marfa cannot run, and says why",
+    ON_MACOS,
+    () => {
+      const root = standIn("launcher-blocked");
+      const registry = registryOf(root);
+      const blocked = join(root, "blocked");
+      writeFileSync(
+        blocked,
+        `#!/bin/sh
+exec /usr/bin/sandbox-exec -p '(version 1) (allow default) (deny process-exec (regex #"/Application Support/Marfa/marfa$"))' '${requireBinary()}' "$@"
+`,
+        { mode: 0o755 },
+      );
+      const refused = autostart(root, "on", { registry, binary: blocked });
+      expect(refused.status, refused.stdout).toBe(3);
+      expect(refused.stderr).toContain(join(root, LAUNCHER));
+      expect(refused.stderr).toContain("Operation not permitted");
+      expect(managerState(root).loaded).toBe(false);
+      expect(existsSync(agentFile(root))).toBe(false);
+      expect(existsSync(join(root, LAUNCHER))).toBe(false);
+
+      const on = parsed<Switched>(autostart(root, "on", { registry }));
+      expect(on.running).toBe(true);
+    },
+  );
 
   it("records the binary by the path it was run as, through a link", () => {
     const root = standIn("link");
@@ -910,7 +1066,6 @@ describe("folder syncing from login", () => {
       autostart(root, "on", { registry, env: { MARFA_KEYCHAIN: NO_KEYCHAIN } }),
     );
     expect(on.running).toBe(true);
-    const pid = managerState(root).pid!;
 
     let status: Status | undefined;
     await vi.waitFor(() => {
@@ -928,6 +1083,7 @@ describe("folder syncing from login", () => {
           ?.reason,
       );
     }, WAIT);
+    const pid = watchPid(root);
     expect(status).toMatchObject({
       installed: true,
       file: agentFile(root),
@@ -1847,7 +2003,12 @@ function lastLine(text: string): string {
 
 function stopAgent(root: string): void {
   const pid = managerState(root).pid;
-  if (pid !== null && alive(pid)) process.kill(pid, "SIGKILL");
+  if (pid === null) return;
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // Its group is gone.
+  }
 }
 
 function keepKey(keychain: string, origin: string, key: string): void {

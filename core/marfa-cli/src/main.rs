@@ -15,6 +15,7 @@ mod folders;
 mod hint;
 mod interrupt;
 mod keyfile;
+mod launcher;
 mod local;
 mod logfile;
 mod new_build;
@@ -423,6 +424,9 @@ fn named_of(cli: &Cli) -> Named {
 }
 
 fn main() -> ExitCode {
+    if let Some(ended) = launcher::ran() {
+        return ended;
+    }
     marfa_allocator::route_sqlite();
     let (cli, command) = match parse() {
         Ok(parsed) => parsed,
