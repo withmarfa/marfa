@@ -161,14 +161,11 @@ pub fn ready(path: &Path, own: &str) -> Result<Ready, CliError> {
     let held = lock(folder).map_err(failed)?;
     let replaced = asked(path).is_err();
     if replaced {
-        copy_to(path).map_err(failed)?;
-        if let Err(reason) = asked(path) {
-            let _ = std::fs::remove_file(path);
-            return Err(CliError::Install(format!(
-                "cannot run {}, the copy of marfa that launchd starts: {reason}",
-                path.display()
-            )));
-        }
+        let staging = folder.join(".new");
+        let _ = std::fs::remove_dir_all(&staging);
+        let placed = place(path, &staging, failed);
+        let _ = std::fs::remove_dir_all(&staging);
+        placed?;
         restart_all_but(own, path);
     }
     Ok(Ready {
@@ -195,19 +192,30 @@ fn asked(launcher: &Path) -> Result<(), String> {
     }
 }
 
+// The copy is asked before it takes the place of a launcher that agents may run from. It is staged
+// under the launcher's own path, by which `marfa` knows it is one.
+fn place(
+    launcher: &Path,
+    staging: &Path,
+    failed: impl Fn(std::io::Error) -> CliError,
+) -> Result<(), CliError> {
+    let staged = path(staging);
+    copy_to(&staged).map_err(&failed)?;
+    asked(&staged).map_err(|reason| {
+        CliError::Install(format!(
+            "cannot run {}, the copy of marfa that launchd starts: {reason}",
+            launcher.display()
+        ))
+    })?;
+    std::fs::rename(&staged, launcher).map_err(failed)
+}
+
 // Never a hard link: macOS names a running program by the newest of its links.
-fn copy_to(launcher: &Path) -> std::io::Result<()> {
-    let copy = launcher.with_file_name(format!(".marfa.{}.tmp", std::process::id()));
-    let written = (|| {
-        std::fs::copy(std::env::current_exe()?, &copy)?;
-        std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o755))?;
-        File::open(&copy)?.sync_all()?;
-        std::fs::rename(&copy, launcher)
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&copy);
-    }
-    written
+fn copy_to(staged: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(staged.parent().unwrap_or(staged))?;
+    std::fs::copy(std::env::current_exe()?, staged)?;
+    std::fs::set_permissions(staged, std::fs::Permissions::from_mode(0o755))?;
+    File::open(staged)?.sync_all()
 }
 
 // macOS refuses everything to a program whose file is gone.

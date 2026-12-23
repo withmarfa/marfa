@@ -6613,7 +6613,7 @@ mod launcher {
         let rig = Rig::new("h-blocked");
         rig.native_installed(&["--access", "local"]);
         let pid = rig.service_pid("marfa");
-        fs::remove_file(rig.launcher()).unwrap();
+        let launcher = fs::metadata(rig.launcher()).unwrap().ino();
         let mut command = quiet::quiet(Command::new("/usr/bin/sandbox-exec"));
         command
             .args([
@@ -6637,7 +6637,11 @@ mod launcher {
                 && stderr.contains("Operation not permitted"),
             "{stderr}"
         );
-        assert!(!rig.launcher().exists());
+        assert_eq!(
+            fs::metadata(rig.launcher()).unwrap().ino(),
+            launcher,
+            "the agent lost the launcher it runs from"
+        );
         assert_eq!(rig.service_pid("marfa"), pid);
         rig.start();
         assert!(rig.launches());

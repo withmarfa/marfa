@@ -2794,7 +2794,7 @@ If the copy is missing or does not start the program it is given when the CLI st
 
 ### `cli/launchd-program-asked`
 
-If the copy that the CLI made does not start the program it is given, then the CLI MUST exit 3 without loading the agent, and name the copy and the reason.
+If the copy that the CLI made does not start the program it is given, then the CLI MUST exit 3 without loading the agent or replacing a copy already there, and name the copy and the reason.
 
 **Reason:** a home folder can be on a volume that runs no programs, and launchd would accept the agent and never start it.
 

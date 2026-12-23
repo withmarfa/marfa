@@ -61,7 +61,7 @@ Run `marfa types check FOLDER` locally or in CI to validate item type definition
 | A watch's passes that keep failing                                     | Spaced by a wait that starts at 1 second and doubles up to 5 minutes; a change on disk, a server change or the server answering again ends the wait                |
 | The watch's log                                                        | Checked for size every 10 seconds                                                                                                                                  |
 | A server that `marfa server run` stops                                 | Killed after 15 seconds if it has not ended, and the run's log says so                                                                                             |
-| A `marfa server run` that finds another run of its install             | Waits up to 30 seconds for it to end, then starts no server and ends for the service manager to start it again                                                     |
+| A `marfa server run` that finds another run of its install             | Waits up to 30 seconds for it to end; if it has not, starts no server and ends for the service manager to start it again                                           |
 | A program that the launcher stops, on a Mac                            | Killed after 20 seconds if it has not ended; launchd gives the two of them 25 seconds                                                                              |
 | A server that its stopped service left running, on a Mac               | Asked once to end by `marfa server stop`, or by a start, a restart or an upgrade before it starts another; named by its process ID after 15 seconds (exit 3)                |
 
@@ -70,7 +70,7 @@ Run `marfa types check FOLDER` locally or in CI to validate item type definition
 launchd starts every native install of the account, and the folder watch, by one copy of `marfa`, at `~/Library/Application Support/Marfa/marfa`, as `cli.md` states under "The program launchd starts". That is the `marfa` macOS names when it asks about a disk or a folder, and in System Settings, whichever release runs.
 
 - **A copy, never a link:** macOS names a running program by the newest of its hard links, so a second link to the file would change what it asks about.
-- **When it is made again:** each command that starts an agent asks the launcher to run a program and end with that program's status. A launcher that gives another answer, or cannot run, is replaced. One that only takes long to answer is kept. A new copy is asked too, and where it cannot run, the command removes it and fails with the reason.
+- **When it is made again:** each command that starts an agent asks the launcher to run a program and end with that program's status. A launcher that gives another answer, or cannot run, is replaced. One that only takes long to answer is kept. A new copy is asked before it takes the launcher's place, and where it cannot run, the command leaves the launcher as it was and fails with the reason.
 - **A launcher that is killed:** the program it started stays in its process group, and launchd sends `SIGTERM` to what is left of that group.
 - **An agent from an earlier build** starts by the launcher from the next command that writes it: `marfa server install`, `start` or `upgrade`, or `marfa folders autostart on`.
 
