@@ -783,6 +783,67 @@ fn an_archive_a_restored_server_answered_replaces_no_edit_set_aside() {
 }
 
 #[test]
+fn an_archive_a_restored_server_answered_during_a_fill_in_place_replaces_no_newer_row_of_the_copy()
+{
+    // This device has no kept answer for the item, so the fill set nothing aside for it.
+    let theirs = |version: i64, title: &str, state: &str| {
+        let mut row = row("other", version, title);
+        row["item"]["state"] = state.into();
+        row
+    };
+    for archives in [false, true] {
+        let server = Scripted::start();
+        let core = written(&server);
+        put(&core, &[theirs(2, "theirs, later", "active")]);
+        let write = archives.then(|| {
+            let write = core
+                .transition_item_from("other", crate::ItemState::Archived, None)
+                .unwrap();
+            store::mark_sent(&core.conn().unwrap(), &write.id).unwrap();
+            write
+        });
+        crate::reach::owe_refill(&core.conn().unwrap()).unwrap();
+        unavailable(&server);
+        let from_the_anchor = || {
+            let marker = |kind: &str| scripted::copy_marker(kind, "60");
+            scripted::stream(
+                vec![marker("stream_cursor"), anchor(), marker("stream_live")],
+                Then::End,
+            )
+        };
+        server.on(
+            "/events",
+            vec![head("60"), from_the_anchor(), from_the_anchor()],
+        );
+        hydrate(&core, SliceTier::Library).unwrap_err();
+
+        let older = theirs(1, "older", if archives { "archived" } else { "active" });
+        if let Some(write) = &write {
+            answer_in_flight(&core, write, &older);
+        }
+        restored(&server);
+        server.on("/items/other", vec![answer(&older)]);
+        server.on(
+            "/items",
+            vec![page(
+                vec![row("kept", 1, "kept"), row("edited", 1, "before"), older],
+                None,
+            )],
+        );
+        server.on(
+            "/events",
+            vec![head("30"), replay(vec![], "30"), replay(vec![], "30")],
+        );
+        hydrate(&core, SliceTier::Library).unwrap();
+        assert!(
+            kept(&core).contains(&lost("update_item", "other", Some("theirs, later"))),
+            "archives: {archives}, kept {:?}",
+            kept(&core)
+        );
+    }
+}
+
+#[test]
 fn an_archive_answered_during_a_fill_keeps_its_state_and_no_later_content_of_another_writer() {
     // The witness: the archive landed in the whole copy, and a catch-up finds the restore.
     for (during, answered) in [
