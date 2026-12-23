@@ -331,7 +331,7 @@ fn redraw_edges_of_creates(
                     forget_edge(conn, &shown)?;
                     upsert_edge(conn, &wire)?;
                 }
-                readdress_edge_writes(conn, &shown, &renamed, false)?;
+                readdress_edge_writes(conn, &shown, &renamed, None)?;
                 if target == local {
                     *end = Value::String(answered.to_string());
                     redrawn = true;

@@ -2636,6 +2636,14 @@ While a create that names `edges` waits for its answer, or a device owes the rea
 
 **Tests:** `device/item-fields-live.test.ts › sends a delete of an edge the create's answer cut off to the server's edge`, `device/item-fields-live.test.ts › sends an edit of an edge the create's answer cut off to the server's edge`, `device/item-fields-live.test.ts › sends a removal, an edit and a move of an edge a waiting create draws to the server's edge, on its own row or on one held under its source key`.
 
+### `device/create-edge-edit-base`
+
+When the answer to a create that named `edges`, or the read `device/create-edges-read-rest` describes, brings the server's edge in place of one the device showed, a device MUST send each edit of that edge queued on version 0 on version 1 with the fingerprint of an edge of that type between those items with no properties.
+
+**Reason:** a create makes its edges with no properties, and that is how the copy showed them. A create that lands on an item by its natural key can name an edge the item holds already, and the server then refuses the edit `409 version_conflict` where that edge holds another writer's properties, which the copy never showed.
+
+**Tests:** `device/behind-a-create-live.test.ts › keeps the properties another writer gave a link where an edit of that link, drawn with a keyed create, waits behind the create`, `device/item-fields-live.test.ts › sends a removal, an edit and a move of an edge a waiting create draws to the server's edge, on its own row or on one held under its source key`.
+
 ### `device/create-edges-unread-refused`
 
 If a whole read of a created item's edges of a type, or a whole block of that type in the create's answer, brings no edge to a to item the create named, then a device MUST stop answering the edge it showed to that to item and keep each waiting edit or delete of it in the queue as refused, unsent.

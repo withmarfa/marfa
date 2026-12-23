@@ -253,3 +253,56 @@ it("sends every edit behind a keyed create that made its item on the version it 
     properties: { title: "A", body: "my words" },
   });
 });
+
+it("keeps the properties another writer gave a link where an edit of that link, drawn with a keyed create, waits behind the create", async () => {
+  const target = await client.createItem({
+    type: "core.note",
+    tier: "library",
+    properties: { title: "target" },
+  });
+  expect(target.ok, JSON.stringify(target.error)).toBe(true);
+  const to = target.data.item.id;
+  trackItem(ctx, to);
+  for (const note of ["their note", undefined]) {
+    const item = await theirs({ title: "A" });
+    const drawn = await client.createEdge({
+      from_id: item.id,
+      to_id: to,
+      edge_type: "references",
+      ...(note ? { properties: { note } } : {}),
+    });
+    expect(drawn.ok, JSON.stringify(drawn.error)).toBe(true);
+    const device = await deviceOf();
+    const create = value(
+      await device.create({
+        type: "core.note",
+        source: ctx.source,
+        sourceId: item.key,
+        properties: { title: "A" },
+        edges: { references: [to] },
+      }),
+    );
+    const [shown] = value(await device.edgesFrom(create.item_id ?? ""));
+    expect(shown).toMatchObject({ to_id: to, version: 0, properties: {} });
+    value(
+      await device.updateEdge(shown?.id ?? "", {
+        version: 0,
+        properties: { note: "my note" },
+      }),
+    );
+
+    value(await device.drain());
+
+    expect(await lastWrite(device)).toMatchObject(
+      note
+        ? { verdict: "blocked", reason: "conflict_unresolved" }
+        : { verdict: "accepted" },
+    );
+    const links = await client.listItemEdges(item.id, {
+      edge_type: "references",
+    });
+    expect(links.data.data).toMatchObject([
+      { to_id: to, properties: { note: note ?? "my note" } },
+    ]);
+  }
+}, 60_000);

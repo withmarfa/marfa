@@ -37,7 +37,7 @@ pub fn take_server_item(
 
 pub fn take_server_edge(conn: &Connection, edge: &WireEdge) -> Result<bool, CoreError> {
     let shown = crate::model::projected_edge_id(&edge.from_id, &edge.edge_type, &edge.to_id);
-    let moved = shown != edge.id && readdress_edge_writes(conn, &shown, &edge.id, true)?;
+    let moved = shown != edge.id && readdress_edge_writes(conn, &shown, &edge.id, Some(edge))?;
     let taken = put_server_edge(conn, edge)?;
     if shown != edge.id {
         forget_edge(conn, &shown)?;
@@ -55,7 +55,7 @@ pub fn readdress_edge_writes(
     conn: &Connection,
     from: &str,
     to: &str,
-    made: bool,
+    served: Option<&WireEdge>,
 ) -> Result<bool, CoreError> {
     let waiting = read_writes(
         conn,
@@ -65,15 +65,27 @@ pub fn readdress_edge_writes(
     for row in &waiting {
         let mut base = row.base_version;
         let mut payload = payload_of(conn, &row.id)?;
-        if made && row.kind == WriteKind::UpdateEdge && base == Some(0) {
+        let fingerprint = if let Some(served) = served
+            && row.kind == WriteKind::UpdateEdge
+            && base == Some(0)
+        {
             base = Some(1);
             let mut body: Value = serde_json::from_str(&payload)?;
             body["version"] = Value::from(1);
             payload = body.to_string();
-        }
-        let fingerprint = match base {
-            Some(version) => super::restored::fingerprint_at(conn, Subject::Edge, to, version)?,
-            None => None,
+            // The copy showed the edge with no properties, so another writer's
+            // are refused rather than replaced.
+            Some(crate::fingerprints::of_edge(
+                &served.edge_type,
+                &served.from_id,
+                &served.to_id,
+                &Map::new(),
+            ))
+        } else {
+            match base {
+                Some(version) => super::restored::fingerprint_at(conn, Subject::Edge, to, version)?,
+                None => None,
+            }
         };
         conn.execute_cached(
             "UPDATE queue SET edge_id = ?2, base_version = ?3, payload = ?4, base_fingerprint = ?5

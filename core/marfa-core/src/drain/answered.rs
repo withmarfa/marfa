@@ -157,17 +157,22 @@ impl Walk<'_> {
     }
 
     fn go_again(&mut self, pass: &mut Pass<'_>, row: &QueuedWrite, settled: Settled, turn: &Turn) {
-        if matches!(turn, Turn::Test) {
-            self.tested.remove(&row.id);
-        }
+        self.turn_again(row, turn);
         for entry in settled.joined {
             self.answers.insert(entry.id.clone(), entry.verdict);
             if tell(pass.report, entry) {
                 pass.report.answered += 1;
             }
         }
-        if matches!(turn, Turn::Walk) {
-            self.cursor -= 1;
+    }
+
+    pub(super) fn turn_again(&mut self, row: &QueuedWrite, turn: &Turn) {
+        match turn {
+            Turn::Test => {
+                self.tested.remove(&row.id);
+            }
+            Turn::Walk => self.cursor -= 1,
+            Turn::Resend(_) => {}
         }
     }
 
