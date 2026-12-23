@@ -1,16 +1,29 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, resolve } from "node:path";
 import { scalar } from "../../src/utils/scale/figures.js";
 import {
   FIRST_SYNC_COVERS,
   firstSyncMs,
+  requestsIn,
+  waitsIn,
 } from "../../src/utils/scale/folder-figures.js";
-import { folderNote } from "../../src/utils/scale/folder-generator.js";
+import {
+  folderAttachment,
+  folderNote,
+} from "../../src/utils/scale/folder-generator.js";
 import { judgeExactCount } from "../../src/utils/scale/judging.js";
 import { api, log, ok, Recorder, stateDir } from "./context.js";
 import { cliEnv, runBounded, type Ran } from "./processes.js";
 
 export const DEFAULT_NOTES = 10_000;
+/** An attachment's bytes take a request of their own, so the count of requests shows at once when the rest of its writes stop sharing theirs. More would leave the first sync no room under its ceiling. */
+const NOTES_PER_ATTACHMENT = 50;
 const FIRST_SYNC_LIMIT_MS = 20 * 60_000;
 const FOLDER_SOURCE = "scale-folder";
 
@@ -59,15 +72,39 @@ function note(ran: Ran, what: string): string {
     : `${what} exited with ${ran.exit}: ${ran.stderr.slice(-300)}`;
 }
 
-function writeNotes(dir: string, notes: number, attempt: number): void {
+function writeFiles(
+  dir: string,
+  notes: number,
+  attachments: number,
+  attempt: number,
+): void {
   rmSync(dir, { recursive: true, force: true });
-  for (let n = 1; n <= notes; n++) {
-    const { path, text } = folderNote(n, attempt);
+  const write = (path: string, content: string | Buffer) => {
     const file = resolve(dir, path);
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, text);
+    writeFileSync(file, content);
+  };
+  for (let n = 1; n <= notes; n++) {
+    const { path, text } = folderNote(n, attempt);
+    write(path, text);
+  }
+  for (let n = 1; n <= attachments; n++) {
+    const { path, bytes } = folderAttachment(n, attempt);
+    write(path, bytes);
   }
 }
+
+/** Every other step measures without the limiter, so this one leaves it off. */
+async function rateLimiter(on: boolean): Promise<void> {
+  const changed = await api("PATCH", "/config", { rate_limit_enabled: on });
+  if (!ok(changed)) {
+    throw new Error(
+      `turning the rate limiter ${on ? "on" : "off"} answered ${changed.status}: ${changed.text.slice(0, 300)}`,
+    );
+  }
+}
+
+const serverLog = () => resolve(stateDir(), "server.log");
 
 export async function folder(attempt = 0): Promise<void> {
   const source = sourceOf(attempt);
@@ -78,8 +115,11 @@ export async function folder(attempt = 0): Promise<void> {
   const registry = resolve(root, "folders.json");
   rmSync(root, { recursive: true, force: true });
   mkdirSync(root, { recursive: true });
-  writeNotes(dir, notes, attempt);
-  log(`wrote ${notes.toLocaleString()} notes`);
+  const attachments = Math.ceil(notes / NOTES_PER_ATTACHMENT);
+  writeFiles(dir, notes, attachments, attempt);
+  log(
+    `wrote ${notes.toLocaleString()} notes and ${attachments.toLocaleString()} attachments`,
+  );
 
   const minted = await api("POST", "/keys", {
     label: "scale-folder",
@@ -101,7 +141,7 @@ export async function folder(attempt = 0): Promise<void> {
       JSON.stringify({
         title: "Scale folder",
         query: {
-          types: ["core.note"],
+          types: ["core.note", "core.file"],
           filter: `source eq "${source}"`,
         },
         defaults: { type: "core.note" },
@@ -124,6 +164,22 @@ export async function folder(attempt = 0): Promise<void> {
     notes,
   };
   writeFileSync(benchFile(), JSON.stringify(bench));
+
+  await rateLimiter(true);
+  try {
+    await firstSync(recorder, bench, attachments, env);
+  } finally {
+    await rateLimiter(false);
+  }
+}
+
+async function firstSync(
+  recorder: Recorder,
+  { dir, folderId, notes, source }: FolderBench,
+  attachments: number,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const logged = statSync(serverLog()).size;
 
   // The clock starts before `folders add`, so the figure is what a person waits from naming the folder to having it pushed.
   const started = performance.now();
@@ -182,24 +238,41 @@ export async function folder(attempt = 0): Promise<void> {
   }
 
   const endedAt = performance.now();
+  const requests = requestsIn(readFileSync(serverLog()).subarray(logged));
+  recorder.add(
+    scalar("folder_first_sync_requests", "count", requests, {
+      note: `${attachments} attachments and ${notes} notes, with the rate limiter on; the push waited ${waitsIn(push?.stderr ?? "")} time(s)`,
+    }),
+  );
 
   // Counted on the server, not taken from the commands' own reports.
-  const stats = await api(
-    "GET",
-    `/items/stats?source=${encodeURIComponent(source)}&type=core.note`,
-  );
-  const held = judgeExactCount(stats.status, stats.text, notes, "note");
+  const counted = async (type: string, wanted: number, what: string) => {
+    const stats = await api(
+      "GET",
+      `/items/stats?source=${encodeURIComponent(source)}&type=${type}`,
+    );
+    return judgeExactCount(stats.status, stats.text, wanted, what);
+  };
+  const held = await counted("core.note", notes, "note");
   recorder.add(
     scalar("folder_notes_synced", "count", held.value, {
       errors: held.errors,
       ...(held.note === null ? {} : { note: held.note }),
     }),
   );
+  const files = await counted("core.file", attachments, "attachment");
+  recorder.add(
+    scalar("folder_attachments_synced", "count", files.value, {
+      errors: files.errors,
+      ...(files.note === null ? {} : { note: files.note }),
+    }),
+  );
 
-  const problem = failed ?? held.note;
+  const problem = failed ?? held.note ?? files.note;
   recorder.add(
     scalar("folder_first_sync", "s", firstSyncMs(started, endedAt) / 1000, {
-      errors: failed === null && held.errors === 0 ? 0 : 1,
+      errors:
+        failed === null && held.errors === 0 && files.errors === 0 ? 0 : 1,
       note:
         problem === null
           ? FIRST_SYNC_COVERS

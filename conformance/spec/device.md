@@ -1550,6 +1550,20 @@ If a catch-up's stream ends before its live marker, then a device MUST keep its 
 
 **Tests:** `device/catch-up.test.ts › leaves the cursor at the last applied event when the stream ends early`, `device/reach.test.ts › requires the actual live marker even when the announced head is already held`, `device/catch-up.test.ts › never leaves its cursor before an applied event or past one it did not take when the stream ends among skipped events`, `› commits its cursor at the last skipped event, in a run that outlasts the commit bound, when the stream ends early`, `device/stop.test.ts › commits the cursor of the skipped events it took when it is stopped among them`.
 
+### `device/catch-up-opens-again`
+
+When one opening of a catch-up's stream has lasted 120 seconds without its live marker, a device MUST open the stream again from the last event it took, unless `device/catch-up-openings-idle` ends the catch-up.
+
+**Reason:** a long log takes longer than one opening to read and apply, and a catch-up that ended there would leave a copy whose events have not been checked against the server.
+
+**Tests:** `device/catch-up.test.ts › opens the stream again from the last event it took, and ends at the live marker`.
+
+### `device/catch-up-openings-idle`
+
+If three openings of a catch-up's stream in a row each last 120 seconds and bring no event past the device's cursor, then a device MUST end the catch-up with an error that says so.
+
+**Tests:** `device/catch-up.test.ts › ends after three openings in a row with no new event, says so, and keeps its cursor`.
+
 ### `device/catch-up-silence`
 
 If a catch-up's stream sends nothing at all for its idle wait before its live marker, then a device MUST end the catch-up `stream_incomplete`.

@@ -40,6 +40,14 @@ pub struct Restored {
     pub pull: PullReport,
 }
 
+/// What a later pull did for the files a restore or a keep did not write back.
+#[derive(Debug, Clone)]
+pub struct WrittenBack {
+    pub written: Vec<String>,
+    pub left: Vec<Flagged>,
+    pub pull: PullReport,
+}
+
 impl Folder {
     pub fn confirm(&self) -> Result<Confirmed> {
         self.refuse_if_gone()?;
@@ -379,6 +387,31 @@ impl Folder {
             put_back: marked.len() - not_written_back.len(),
             not_written_back,
             restored,
+            pull,
+        })
+    }
+
+    /// Pulls again for the files a restore or a keep left in `not_written_back`, and says which it wrote.
+    pub fn write_back_rest(&self, left: &[Flagged]) -> Result<WrittenBack> {
+        let pull = self.pull()?;
+        let (mut written, mut still) = (Vec::new(), Vec::new());
+        for file in left {
+            let bound = match &file.item {
+                Some(item) => state::every_bound_to_item(&*self.core.conn()?, item)?,
+                None => Vec::new(),
+            };
+            if bound.iter().any(|bound| bound.content_hash != PUT_BACK) {
+                written.push(file.path.clone());
+            } else {
+                let item = file.item.as_deref().unwrap_or_default();
+                still.push(
+                    flagged_for(&pull.flagged, item, &file.path).unwrap_or_else(|| file.clone()),
+                );
+            }
+        }
+        Ok(WrittenBack {
+            written,
+            left: still,
             pull,
         })
     }

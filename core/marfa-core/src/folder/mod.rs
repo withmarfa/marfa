@@ -55,7 +55,7 @@ pub use first::{FirstSync, Synced};
 pub(crate) use met::refusals_met;
 pub(crate) use paused::paused;
 pub use pull::{PullReport, copy_changed};
-pub use removal::{Confirmed, Restored};
+pub use removal::{Confirmed, Restored, WrittenBack};
 pub use retained::{KeptDiscarded, KeptFile, KeptForgotten, NotForgotten};
 mod health;
 #[cfg(all(test, debug_assertions))]
@@ -67,6 +67,7 @@ mod status;
 mod storage;
 mod sync;
 mod taking_back;
+mod turns;
 mod watch;
 mod watch_record;
 mod watched;
@@ -88,6 +89,7 @@ pub use storage::StorageCause;
 #[cfg(unix)]
 pub use storage::user_home;
 pub use sync::{CaughtPull, Removal, SendReport, SyncReport, UNLISTED_REPORT_KEPT};
+pub use turns::{Limited, Progress, Turn};
 pub use unmatched::{Unmatched, UnmatchedRemoved};
 pub use unsent::{UnsentChange, UnsentChanges, UnsentFile};
 pub use watch::{
@@ -284,6 +286,9 @@ pub struct ScanReport {
     /// where the pass made no call or a call failed with no answer.
     #[serde(skip)]
     pub lookup_answered: bool,
+    /// The limit a title lookup of the pass met, whose links then wait for the next scan.
+    #[serde(skip)]
+    pub limited: Option<Limited>,
     /// Whether the pass read the whole folder and journaled each bound file
     /// it found under no name in it.
     #[serde(skip)]

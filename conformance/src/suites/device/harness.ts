@@ -1211,10 +1211,12 @@ export function hashOf(bytes: Buffer): string {
 
 const scriptedBlobs = new WeakMap<ScriptedServer, Set<string>>();
 
+/** `refused` is asked at each request for the link; where it answers, no link is given. */
 export function scriptBlob(
   server: ScriptedServer,
   bytes: Buffer,
   served: Buffer = bytes,
+  refused: () => Answer | undefined = () => undefined,
 ): string {
   const hash = hashOf(bytes);
   const hex = hash.slice("sha256:".length);
@@ -1227,7 +1229,7 @@ export function scriptBlob(
   server.copyAnswer(
     "GET",
     `/blobs/${hash}/url`,
-    writeAnswers.link(`${server.url}/links/${hex}`),
+    () => refused() ?? writeAnswers.link(`${server.url}/links/${hex}`),
   );
   server.copyAnswer("GET", `/links/${hex}`, {
     kind: "bytes",

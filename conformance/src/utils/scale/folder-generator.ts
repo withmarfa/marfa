@@ -73,3 +73,18 @@ export function folderNote(n: number, attempt = 0): FolderNote {
     text: lines.join("\n"),
   };
 }
+
+export interface FolderAttachment {
+  path: string;
+  bytes: Buffer;
+}
+
+/** Bytes no other attachment has, a rerun's included, so each is uploaded. */
+export function folderAttachment(n: number, attempt = 0): FolderAttachment {
+  const r = rng(n * 17 + attempt);
+  const name = `attachment r${attempt} f${n}.bin`;
+  const bytes = Buffer.alloc(int(r, 1_024, 16_384));
+  for (let at = 0; at < bytes.length; at++) bytes[at] = int(r, 0, 255);
+  bytes.write(name);
+  return { path: `Attachments/${name}`, bytes };
+}

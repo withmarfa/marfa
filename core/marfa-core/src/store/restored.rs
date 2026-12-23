@@ -1104,6 +1104,15 @@ pub(crate) fn unseen_receipts(conn: &Connection, before: i64) -> Result<Vec<Rece
     )
 }
 
+pub(crate) fn unseen_count(conn: &Connection) -> Result<usize, CoreError> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM answer_receipts WHERE seen = 0",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(usize::try_from(count).unwrap_or_default())
+}
+
 pub(crate) fn removal_receipts(conn: &Connection) -> Result<Vec<Receipt>, CoreError> {
     let mut named: HashSet<(Subject, String)> = HashSet::new();
     Ok(receipts_where(

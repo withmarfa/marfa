@@ -71,7 +71,8 @@ pub(crate) use stream_end::{
 };
 use take::{pinned_row, take, unexplained};
 
-pub(crate) const STREAM_HARD_BOUND: Duration = Duration::from_secs(120);
+/// Openings in a row that take no event past the cursor before a read of the log gives up.
+pub(crate) const IDLE_READS: usize = 3;
 const FIRST_FRAME_WAIT: Duration = Duration::from_secs(15);
 // The server budgets its head read at five seconds before announcing the cursor; this must outlast that.
 const HEAD_WAIT: Duration = Duration::from_secs(10);
@@ -89,6 +90,8 @@ pub(crate) struct Pace {
     /// How long a stream may send nothing before its first frame, and between frames after it, before the read gives up.
     pub(crate) first_frame: Duration,
     pub(crate) between_frames: Duration,
+    /// How long one opening of a stream read to the log's head may last, whatever it sends.
+    pub(crate) whole_stream: Duration,
     pub(crate) clock: &'static (dyn Fn() -> Instant + Sync),
 }
 
@@ -114,6 +117,7 @@ pub(crate) const PACE: Pace = Pace {
     read_only_page: 1_000,
     first_frame: FIRST_FRAME_WAIT,
     between_frames: HEAD_WAIT,
+    whole_stream: Duration::from_secs(120),
     clock: &crate::clock::now,
 };
 
@@ -206,6 +210,13 @@ fn adopt(
     match expired {
         Some(expired) => Err(expired),
         None => Ok(adopted),
+    }
+}
+
+fn whole_stream(core: &Core) -> Duration {
+    match crate::fault::named("whole-stream").and_then(|millis| millis.parse().ok()) {
+        Some(millis) => Duration::from_millis(millis),
+        None => core.watch.follow_pace().whole_stream,
     }
 }
 
@@ -423,13 +434,19 @@ pub(crate) fn restore_checked(core: &Core, http: &Http, stop: &AtomicBool) -> Re
         .map_err(|error| context.failed(core, error).unwrap_or_else(|error| error))
 }
 
+/// Past this many answered writes no event has shown, the check reads the events themselves in place of each written row.
+const ROWS_READ_ALONE: usize = 10;
+const SHOWN_PER_COMMIT: usize = 500;
+
 fn probe(core: &Core, http: &Http, cursor: &str, stop: &AtomicBool) -> Result<()> {
     let mut opening = crate::restored::Opening::read(&*core.conn()?, cursor, true)?;
+    let reads_events = store::restored::unseen_count(&*core.conn()?)? > ROWS_READ_ALONE;
+    let mut shown: Vec<(String, crate::wire::EventPayload)> = Vec::new();
     let frames = open(
         http,
         &opening.from(),
         opening.fingerprint(),
-        STREAM_HARD_BOUND,
+        whole_stream(core),
     )?;
     let (mut connected, mut head) = (false, false);
     loop {
@@ -440,6 +457,8 @@ fn probe(core: &Core, http: &Http, cursor: &str, stop: &AtomicBool) -> Result<()
         };
         let frame = match next_frame(&frames, wait, stop)? {
             Ok(Ok(frame)) => frame,
+            // The rows whose events did not come are read alone.
+            _ if head && opening.settled() => break,
             Ok(Err(error)) => return Err(CoreError::Network(error.to_string())),
             Err(_) => {
                 return Err(CoreError::Network(
@@ -459,6 +478,13 @@ fn probe(core: &Core, http: &Http, cursor: &str, stop: &AtomicBool) -> Result<()
             Heard::Unchecked => return Err(resume_unchecked()),
             // The log no longer holds the anchor, which the catch-up's fill compares instead.
             Heard::AgedOut => break,
+            Heard::Take if reads_events && id.is_some() => {
+                shown.push((kind.to_string(), payload));
+                if shown.len() == SHOWN_PER_COMMIT {
+                    keep_shown(core, &mut shown, stop)?;
+                }
+                continue;
+            }
             Heard::Take | Heard::Again => {}
         }
         if let Some(reason) = diverged(kind, &payload, cursor) {
@@ -468,12 +494,30 @@ fn probe(core: &Core, http: &Http, cursor: &str, stop: &AtomicBool) -> Result<()
             break;
         }
         head |= kind == "stream_cursor";
-        if kind == "stream_live" || (head && opening.settled()) {
+        if kind == "stream_live" || (head && opening.settled() && !reads_events) {
             break;
         }
     }
     drop(frames);
+    keep_shown(core, &mut shown, stop)?;
     crate::restored::went_back(core, http, stop, &mut opening)
+}
+
+fn keep_shown(
+    core: &Core,
+    shown: &mut Vec<(String, crate::wire::EventPayload)>,
+    stop: &AtomicBool,
+) -> Result<()> {
+    crate::busy::retrying(&core.conn, stop, || {
+        let mut conn = core.conn()?;
+        let tx = conn.transaction()?;
+        for (kind, payload) in shown.iter() {
+            store::restored::receipts_seen(&tx, kind, payload)?;
+        }
+        Ok(tx.commit()?)
+    })?;
+    shown.clear();
+    Ok(())
 }
 
 /// A copy replaced while the pull ran was not the one it brought up to date,
@@ -532,12 +576,8 @@ fn replay(
     let mut catalog = adopt(core, context, &catalog, catalog_changed)?;
     let mut opening = crate::restored::Opening::read(&*core.conn()?, &cursor, !context.building())?;
     let mut unchecked = false;
-    let mut frames = open(
-        http,
-        &opening.from(),
-        opening.fingerprint(),
-        STREAM_HARD_BOUND,
-    )?;
+    let bound = whole_stream(core);
+    let mut frames = open(http, &opening.from(), opening.fingerprint(), bound)?;
     let mut opened_under = http.authorization();
     refuse_if_stopped(stop)?;
     // So a type the server will not describe costs one read of the catalog
@@ -561,6 +601,7 @@ fn replay(
     let mut unsettled = 0;
     // A stream that ends again before an event is not renewed for again.
     let mut renewed_at: Option<String> = None;
+    let (mut idle_reads, mut opened_at) = (0, cursor.clone());
     loop {
         let wait = if prologue_seen {
             idle
@@ -571,6 +612,27 @@ fn replay(
         };
         let frame = match next_frame(&frames, wait, stop)? {
             Ok(Ok(frame)) => frame,
+            Ok(Err(error)) if past_its_bound(&error) => {
+                idle_reads = if report.cursor == opened_at {
+                    idle_reads + 1
+                } else {
+                    0
+                };
+                if idle_reads == IDLE_READS {
+                    return Err(CoreError::Network(format!(
+                        "the event stream brought no new event in {IDLE_READS} openings of {} seconds each",
+                        bound.as_secs()
+                    )));
+                }
+                commit_cursor(core, context, behind, stop)?;
+                (opening, frames) = opened_again(core, context, http, &report.cursor, bound, stop)?;
+                opened_at.clone_from(&report.cursor);
+                opened_under = http.authorization();
+                head = None;
+                connected = false;
+                prologue_seen = false;
+                continue;
+            }
             Ok(Err(error)) => match error.kind() {
                 io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock if connected => break,
                 // Read again, the same stream says the same thing.
@@ -656,16 +718,9 @@ fn replay(
                         commit_cursor(core, context, behind, stop)?;
                         renew_for_ended_stream(http, stop, opened_under, ended)?;
                         renewed_at = Some(report.cursor.clone());
-                        opening = crate::restored::Opening::read(
-                            &*core.conn()?,
-                            &report.cursor,
-                            !context.building(),
-                        )?;
-                        let from = opening.from();
-                        let fingerprint = opening.fingerprint().map(str::to_string);
-                        frames = ask_unless_stopped(stop, http, move |http| {
-                            open(http, &from, fingerprint.as_deref(), STREAM_HARD_BOUND)
-                        })?;
+                        (opening, frames) =
+                            opened_again(core, context, http, &report.cursor, bound, stop)?;
+                        opened_at.clone_from(&report.cursor);
                         opened_under = http.authorization();
                         head = None;
                         connected = false;
@@ -749,6 +804,31 @@ fn replay(
     }
     report.catalog_changed = *catalog_changed;
     Ok(report)
+}
+
+fn opened_again(
+    core: &Core,
+    context: &Context,
+    http: &Http,
+    cursor: &str,
+    bound: Duration,
+    stop: &AtomicBool,
+) -> Result<(crate::restored::Opening, Receiver<io::Result<Frame>>)> {
+    let opening = crate::restored::Opening::read(&*core.conn()?, cursor, !context.building())?;
+    let from = opening.from();
+    let fingerprint = opening.fingerprint().map(str::to_string);
+    let frames = ask_unless_stopped(stop, http, move |http| {
+        open(http, &from, fingerprint.as_deref(), bound)
+    })?;
+    Ok((opening, frames))
+}
+
+// ureq 3.6 gives a body read past its limit as `ErrorKind::Other` around its own timeout (`Error::into_io`).
+fn past_its_bound(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<ureq::Error>())
+        .is_some_and(|inner| matches!(inner, ureq::Error::Timeout(ureq::Timeout::RecvBody)))
 }
 
 const SKIPPED_PER_COMMIT: usize = 1_000;

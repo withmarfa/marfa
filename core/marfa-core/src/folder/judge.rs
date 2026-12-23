@@ -44,6 +44,16 @@ pub(super) struct Judging {
     looked_at: HashMap<String, (Option<Hold>, Vec<String>)>,
     /// Judging stopped because the server was out of reach or the disk full, with files left to judge.
     pub(super) cut: bool,
+    pub(super) limited: Option<super::Limited>,
+}
+
+impl Judging {
+    pub(super) fn limit_alone(self) -> Judging {
+        Judging {
+            limited: self.limited,
+            ..Judging::default()
+        }
+    }
 }
 
 fn hold_of(bound: &state::Bound) -> (Option<Hold>, Vec<String>) {
@@ -132,7 +142,10 @@ impl Folder {
         if !watched {
             match self.core.catch_up() {
                 Ok(_) => {}
-                Err(error) if error.is_environmental() => return Ok(queued),
+                Err(error) if error.is_environmental() => {
+                    judging.limited = super::Limited::by(&error);
+                    return Ok(queued);
+                }
                 // A copy that must be read again first is the sync's to rebuild; the files are judged on a later pass.
                 Err(CoreError::CopyExpired { .. }) => return Ok(queued),
                 Err(error) => return Err(error),
@@ -156,6 +169,7 @@ impl Folder {
                     crate::telemetry::degraded!(&error);
                     if out_for_every_file(&error) {
                         judging.cut = true;
+                        judging.limited = super::Limited::by(&error);
                         break;
                     }
                 }
@@ -973,7 +987,8 @@ impl Folder {
 
     /// `folder-setup/restored-disproven-stops`: whether the copy holds the version the file was last known as with other content, or holds none that high, as after a restore.
     pub(super) fn disproven(&self, bound: &state::Bound, item: &Item) -> Result<bool> {
-        if bound.unproven() {
+        // A row at version 0 is this device's own create, whose answer may have come and its read not yet.
+        if bound.unproven() || item.version == 0 {
             return Ok(false);
         }
         let Some(known) = bound.bases.last_known() else {

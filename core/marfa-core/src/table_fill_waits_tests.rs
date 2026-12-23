@@ -44,6 +44,7 @@ const QUICK: Pace = Pace {
     read_only_page: 1_000,
     first_frame: Duration::from_secs(15),
     between_frames: Duration::from_secs(10),
+    whole_stream: Duration::from_secs(120),
     clock: &Instant::now,
 };
 

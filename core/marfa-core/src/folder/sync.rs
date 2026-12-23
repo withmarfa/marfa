@@ -32,7 +32,7 @@ pub struct SyncReport {
     /// Why the catch-up could not reach the server, where it could not; the
     /// sync goes on to write out the copy it holds.
     pub catch_up: std::result::Result<CaughtUp, CoreError>,
-    /// `None` where the catch-up failed after the copy expired. Where the sync pulled again after a rebuild, the later pull's.
+    /// `None` where the catch-up failed and left a copy that is expired or not checked against the server. Where the sync pulled again after a rebuild, the later pull's.
     pub pull: Option<PullReport>,
 }
 
@@ -64,7 +64,10 @@ impl Folder {
         match &result {
             Ok(Synced::Done(report)) => {
                 let complete = report.catch_up.is_ok()
-                    && report.pull.is_some()
+                    && report
+                        .pull
+                        .as_ref()
+                        .is_some_and(|pull| pull.limited.is_none())
                     && report.drain.report.unavailable.is_none()
                     && report.drain.report.stopped.is_none()
                     && report.drain.report.undelivered == 0
@@ -230,6 +233,7 @@ impl Folder {
         let mut pull = match self.pull() {
             Ok(pulled) => Some(pulled),
             Err(CoreError::HydrationIncomplete) if catch_up.is_err() => None,
+            Err(error) if catch_up.is_err() && super::pull::unchecked_copy(&error) => None,
             Err(error) => return Err(error),
         };
         if sends_again(catch_up.is_ok(), &drain.report) && pull.as_ref().is_some_and(places) {
@@ -304,6 +308,10 @@ impl Folder {
     fn unchecked(&self, error: &CoreError) -> Result<Drained> {
         let mut report = crate::DrainReport::empty();
         report.unavailable = Some(error.to_string());
+        if let Some(limited) = super::Limited::by(error) {
+            report.limited = true;
+            report.retry_after_seconds = limited.retry_after_seconds;
+        }
         let writes = crate::store::queued_writes(&*self.core.conn()?)?;
         let waiting: HashSet<&str> = writes
             .iter()

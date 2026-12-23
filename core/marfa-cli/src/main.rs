@@ -16,6 +16,7 @@ mod hint;
 mod interrupt;
 mod keyfile;
 mod launcher;
+mod limits;
 mod local;
 mod logfile;
 mod new_build;

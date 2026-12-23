@@ -953,13 +953,18 @@ impl Folder {
                 .then(|| CoreError::Network("unavailable".into()))
         });
         let judging_cut = drain.judging.cut;
-        telling.failing = problem.is_some() || judging_cut;
+        telling.failing = problem.is_some()
+            || judging_cut
+            || pull
+                .limited
+                .is_some_and(|limited| limited.retry_after_seconds.is_none());
         let judge_again = telling.rejudge(self.held_again(&drain.judging)?);
         let complete = full
             && pulls
             && progress.available()
             && progress.generation == generation
             && problem.is_none()
+            && pull.limited.is_none()
             && drain.report.unavailable.is_none()
             && drain.report.stopped.is_none()
             && drain.report.undelivered == 0
@@ -995,9 +1000,15 @@ impl Folder {
         }
         drop(progress);
         let refused = credential_refused(&drain);
-        let wait = rate_limit_wait(&drain.report);
+        // The pull came last, so its wait is the one still running.
+        let wait = pull
+            .limited
+            .and_then(|limited| limited.retry_after_seconds)
+            .map(Duration::from_secs)
+            .or_else(|| rate_limit_wait(&drain.report));
         // Only what time alone moves on keeps the ticks running: a pass a second would only find a missing file again.
         telling.at_rest = wait.is_none()
+            && pull.limited.is_none()
             && refused.is_none()
             && !stirred(&settings, &scan, &drain, &pull)
             && scan.settling.is_empty()
@@ -1035,7 +1046,7 @@ impl Folder {
                 telling.writer_wait = Duration::ZERO;
                 None
             };
-        if drain.report.limited {
+        if drain.report.limited || pull.limited.is_some() {
             tell(WatchEvent::Limited { wait }).map_err(WatchError::Told)?;
         }
         if let Some(event) = event {
@@ -1479,6 +1490,7 @@ impl Folder {
             && pull.settings.flagged.is_none()
             && pull.settings.unwritten.is_none()
             && pull.root_gone.is_none()
+            && pull.limited.is_none()
     }
 
     /// folder-sync/watch-rate-limit-handover

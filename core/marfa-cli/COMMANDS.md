@@ -5509,7 +5509,7 @@ marfa folders restore [OPTIONS] <DIR>
 
 ### marfa folders hydrate
 
-Pull what its folder's query needs into the directory's working copy.
+Pull what its folder's query needs into the directory's working copy. Where the server limits requests, waits and carries on as `folders push` does.
 
 ```text
 marfa folders hydrate [OPTIONS] <DIR>
@@ -5533,7 +5533,7 @@ marfa folders scan [OPTIONS] <DIR>
 
 ### marfa folders pull
 
-Catch up with the server, then write what its folder's query matches out as files. Sends nothing. Where the server cannot be reached, writes the copy as the last catch-up left it, says why and exits 3; with no server named, writes that copy and says so. Refused where the server was found restored.
+Catch up with the server, then write what its folder's query matches out as files. Sends nothing. Where the server cannot be reached, writes the copy as the last catch-up left it, says why and exits 3; with no server named, writes that copy and says so. Refused where the server was found restored. Where the server limits requests, waits and carries on as `folders push` does.
 
 ```text
 marfa folders pull [OPTIONS] <DIR>
@@ -5550,6 +5550,8 @@ marfa folders pull [OPTIONS] <DIR>
 ### marfa folders push
 
 Scan, drain, catch up, pull, and send the placements the pull queued: everything a directory does, once. Exits 3 where a write is left unsent or the catch-up failed, and 5 where the server refused the credential.
+
+Where the server limits requests, says so on standard error, waits for as long as the server asks, to at most 300 seconds, and carries on until everything is done, with one report at the end. While it waits, another command or a watch can take the directory. After three tries in a row that get nothing through, it gives up, says what is left and exits 3.
 
 ```text
 marfa folders push [OPTIONS] <DIR>

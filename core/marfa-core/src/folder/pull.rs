@@ -169,6 +169,9 @@ pub struct PullReport {
     pub flagged: Vec<Flagged>,
     pub uncarried: Vec<Uncarried>,
     pub embeds: Vec<Flagged>,
+    /// The limit a download or a read of the pull met. It asked for no file's bytes after it, and counts each such file in `absent`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limited: Option<super::Limited>,
     /// Why the pull wrote nothing, where the folder's directory is gone.
     pub root_gone: Option<String>,
 }
@@ -543,8 +546,13 @@ impl Folder {
             .filter(|item| settings.holds_state(item.state) && planning.is_none())
             .partition(|item| bytes_of(item, &catalog).is_some());
         work.extend(documents.into_iter().map(|item| (item, true)));
-        let (unread, pinned) =
-            self.hold_edge_ends(&work, &edge_types, &catalog, narrow.is_none())?;
+        let (unread, pinned) = self.hold_edge_ends(
+            &work,
+            &edge_types,
+            &catalog,
+            narrow.is_none(),
+            &mut report.limited,
+        )?;
         if let (Some(selection), Some(pick), Some(_)) =
             (selection.as_deref_mut(), pick.as_ref(), &narrow)
         {
@@ -1076,6 +1084,23 @@ impl Folder {
         Ok(())
     }
 
+    /// `folder-sync/pull-rate-limit-stops`: past a limit, only the bytes this device holds are given.
+    fn pulled_blob_file(
+        &self,
+        blob: &str,
+        limited: Option<super::Limited>,
+    ) -> Result<std::fs::File> {
+        if limited.is_none() {
+            return self.core.blob_file(blob);
+        }
+        self.core
+            .held_blob_file(blob)?
+            .ok_or_else(|| CoreError::BytesAbsent {
+                hash: blob.to_string(),
+                reason: "the server is limiting requests, so they were not asked for".into(),
+            })
+    }
+
     fn write_placed(
         &self,
         entry: &Placing<'_>,
@@ -1129,7 +1154,10 @@ impl Folder {
                         self.core.let_go_blob(blob);
                         (found, Default::default(), Vec::new())
                     }
-                    None => match self.core.blob_file(blob).map(|file| read_file(&file)) {
+                    None => match self
+                        .pulled_blob_file(blob, report.limited)
+                        .map(|file| read_file(&file))
+                    {
                         Ok(Ok(found)) => (found, Default::default(), Vec::new()),
                         Err(
                             error @ (CoreError::Unauthorized { .. }
@@ -1146,6 +1174,7 @@ impl Folder {
                             return Ok(PlacementWrite::Done);
                         }
                         Err(error) => {
+                            report.limited = report.limited.or(super::Limited::by(&error));
                             report.not_written(
                                 NotWritten::Absent,
                                 &item.id,
@@ -2972,6 +3001,7 @@ impl Folder {
         edge_types: &EdgeTypes,
         catalog: &Catalog,
         release: bool,
+        limited: &mut Option<super::Limited>,
     ) -> Result<(HashMap<String, String>, Vec<String>)> {
         let mut wanted: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         for (item, _) in work {
@@ -2996,6 +3026,7 @@ impl Folder {
             if ends_the_folder_pass(&error) {
                 return Err(error);
             }
+            *limited = limited.or_else(|| super::Limited::by(&error));
             if !(matches!(error, CoreError::NoServer) || error.is_environmental()) {
                 unread.insert(id.to_string(), error.to_string());
             }

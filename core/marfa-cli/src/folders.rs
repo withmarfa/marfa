@@ -4,9 +4,10 @@ use std::time::Duration;
 
 use clap::Subcommand;
 use marfa_core::Confirmed;
-use marfa_core::folder::{AddAgain, Registry};
+use marfa_core::folder::{AddAgain, Registry, Turn};
 use marfa_core::{
-    CopyReport, CoreError, FirstSync, Folder, Removal, SendReport, SyncReport, Synced,
+    CopyReport, CoreError, FirstSync, Folder, Limited, Removal, Restored, SendReport, Settled,
+    SyncReport, Synced,
 };
 
 use crate::autostart::{self, AutostartCommand};
@@ -16,6 +17,7 @@ use crate::credentials;
 use crate::error::{CliError, Exit};
 use crate::interrupt;
 use crate::keyfile;
+use crate::limits::{Opening, waited_out};
 use crate::logfile;
 use crate::new_build;
 use crate::output::{self, Printer, printable};
@@ -160,6 +162,7 @@ pub enum FoldersCommand {
         dir: PathBuf,
     },
     /// Pull what its folder's query needs into the directory's working copy.
+    /// Where the server limits requests, waits and carries on as `folders push` does.
     Hydrate {
         /// The directory.
         dir: PathBuf,
@@ -173,7 +176,8 @@ pub enum FoldersCommand {
     /// as files. Sends nothing. Where the server cannot be reached, writes the
     /// copy as the last catch-up left it, says why and exits 3; with no server
     /// named, writes that copy and says so. Refused where the server was found
-    /// restored.
+    /// restored. Where the server limits requests, waits and carries on as
+    /// `folders push` does.
     Pull {
         /// The directory.
         dir: PathBuf,
@@ -188,6 +192,12 @@ pub enum FoldersCommand {
     /// Scan, drain, catch up, pull, and send the placements the pull queued:
     /// everything a directory does, once. Exits 3 where a write is left unsent or
     /// the catch-up failed, and 5 where the server refused the credential.
+    ///
+    /// Where the server limits requests, says so on standard error, waits for
+    /// as long as the server asks, to at most 300 seconds, and carries on until
+    /// everything is done, with one report at the end. While it waits, another
+    /// command or a watch can take the directory. After three tries in a row
+    /// that get nothing through, it gives up, says what is left and exits 3.
     Push {
         /// The directory.
         dir: PathBuf,
@@ -427,6 +437,14 @@ pub enum FoldersCommand {
     },
 }
 
+/// A limit that held to the end left something undone, whatever the rest of the report says.
+fn limited_exit(exit: Exit, limited: Option<Limited>) -> Exit {
+    match exit {
+        Exit::Done if limited.is_some() => Exit::Environment,
+        exit => exit,
+    }
+}
+
 /// A push that left a write undelivered or could not catch up has not finished, so the exit says to try again.
 fn sync_exit(drain: &marfa_core::DrainReport, caught_up: bool) -> Exit {
     match output::drain_exit(drain) {
@@ -479,23 +497,27 @@ fn run_command(
                 let request = crate::remote::request::Request::get(&["folders"]);
                 Remote::resolve(named)?.pages(&request, true)
             })?;
-            let folder = Folder::add(&dir, &folder, Some(session.server), session.renew)
-                .map_err(asked(&dir))?;
-            say_replaced(&folder);
+            let opening = Opening::new(&dir, Some(session));
+            let mut folder = opening.add(&folder)?;
             storage::warn(&folder);
             storage::warn_git(&folder);
             let (mut plan, mut confirmed, mut unread) = (None, true, None);
             if yes {
                 folder.confirm_first_sync()?;
             } else if folder.awaiting_confirmation()? {
-                match folder.plan_first_sync() {
-                    Ok(planned) => {
+                let ran = waited_out(&opening, folder, Folder::plan_first_sync, |_, _| {});
+                folder = match ran.folder {
+                    Some(folder) => folder,
+                    None => opening.open()?,
+                };
+                match (ran.report, ran.error) {
+                    (Some(planned), None) => {
                         plan = planned;
                         confirmed = plan.is_none();
                     }
-                    Err(error) => {
+                    (_, error) => {
                         confirmed = false;
-                        unread = Some(error.to_string());
+                        unread = error.map(|error| error.to_string());
                     }
                 }
                 if let Some(plan) = &plan
@@ -778,7 +800,31 @@ fn run_command(
             )
         }
         FoldersCommand::Restore { dir } => {
-            let restored = working(&dir, named.session_if_named()?)?.restore()?;
+            let opening = Opening::new(&dir, named.session_if_named()?);
+            let mut left: Option<Vec<marfa_core::folder::Flagged>> = None;
+            let (restored, stopped) = waited_out(
+                &opening,
+                opening.open()?,
+                |folder| {
+                    let restored = match &left {
+                        None => folder.restore()?,
+                        Some(left) => {
+                            let rest = folder.write_back_rest(left)?;
+                            Restored {
+                                put_back: rest.written.len(),
+                                not_written_back: rest.left,
+                                restored: 0,
+                                pull: rest.pull,
+                            }
+                        }
+                    };
+                    left = Some(restored.not_written_back.clone());
+                    Ok(restored)
+                },
+                |_, _| {},
+            )
+            .reported()?;
+            exit = limited_exit(Exit::Done, restored.limited());
             output::report(&restored, json, || {
                 let unwritten = match restored.not_written_back.len() {
                     0 => String::new(),
@@ -800,13 +846,16 @@ fn run_command(
                     restored.put_back, restored.restored
                 )
             })
+            .and_then(|()| ended(stopped))
         }
         FoldersCommand::Hydrate { dir } => {
-            let folder = working(&dir, Some(named.session()?))?;
-            let report = folder.hydrate()?;
+            let opening = Opening::new(&dir, Some(named.session()?));
+            let (report, stopped) =
+                waited_out(&opening, opening.open()?, Folder::hydrate, |_, _| {}).reported()?;
             output::report(&report, json, || {
                 format!("{} item(s) into {}", report.items, dir.display())
             })
+            .and_then(|()| ended(stopped))
         }
         FoldersCommand::Scan { dir } => {
             let report = working(&dir, None)?.scan()?;
@@ -816,14 +865,18 @@ fn run_command(
             // Optional: without a server, unheld bytes are reported, not fetched.
             let session = named.session_if_named()?;
             let named_server = session.is_some();
-            let folder = working(&dir, session)?;
-            let (caught, report) = if named_server && !no_catch_up {
-                let pulled = folder.catch_up_and_pull()?;
-                (Some(pulled.catch_up), pulled.pull)
+            let opening = Opening::new(&dir, session);
+            let first = opening.open()?;
+            let (caught, report, stopped) = if named_server && !no_catch_up {
+                let (pulled, stopped) =
+                    waited_out(&opening, first, Folder::catch_up_and_pull, |_, _| {}).reported()?;
+                (Some(pulled.catch_up), pulled.pull, stopped)
             } else {
-                (None, folder.pull()?)
+                let (pull, stopped) =
+                    waited_out(&opening, first, Folder::pull, |_, _| {}).reported()?;
+                (None, pull, stopped)
             };
-            if matches!(caught, Some(Err(_))) {
+            if matches!(caught, Some(Err(_))) || report.limited.is_some() {
                 exit = Exit::Environment;
             }
             let caught_json = match &caught {
@@ -849,24 +902,36 @@ fn run_command(
                 }
                 lines.join("\n")
             })
+            .and_then(|()| ended(stopped))
         }
         FoldersCommand::Push {
             dir,
             send_only: true,
             confirm_additions,
         } => {
-            let folder = working(&dir, Some(named.session()?))?;
-            if confirm_additions {
-                folder.allow_additions()?;
-            }
+            let opening = Opening::new(&dir, Some(named.session()?));
+            let mut conflicts = ConflictLines::default();
+            let (sent, stopped) = waited_out(
+                &opening,
+                opening.open()?,
+                |folder| {
+                    if confirm_additions {
+                        folder.allow_additions()?;
+                    }
+                    folder.send_only()
+                },
+                |folder, sent: &SendReport| conflicts.read(folder, &sent.drain.report),
+            )
+            .reported()?;
+            let limited = sent.limited();
             let SendReport {
                 hydrated,
                 settings,
                 scan: scanned,
                 drain: drained,
                 rebuilt,
-            } = folder.send_only()?;
-            exit = output::drain_exit(&drained.report);
+            } = sent;
+            exit = limited_exit(output::drain_exit(&drained.report), limited);
             output::report(
                 &serde_json::json!({
                     "send_only": true,
@@ -891,7 +956,7 @@ fn run_command(
                     lines.extend(flagged_lines(&scanned.flagged));
                     lines.extend(embed_lines(&scanned.embeds));
                     lines.extend(rebuilt_line(rebuilt.as_ref()));
-                    lines.extend(drain_lines(&folder, &drained));
+                    lines.extend(drain_lines(&conflicts.lines, &drained));
                     lines.push(
                         "send-only run: nothing was pulled, so no item's file was written or removed; the next `folders push` pulls what the server holds"
                             .into(),
@@ -899,16 +964,32 @@ fn run_command(
                     lines.join("\n")
                 },
             )
+            .and_then(|()| ended(stopped))
         }
         FoldersCommand::Push {
             dir,
             send_only: false,
             confirm_additions,
         } => {
-            let folder = working(&dir, Some(named.session()?))?;
-            if confirm_additions {
-                folder.allow_additions()?;
-            }
+            let opening = Opening::new(&dir, Some(named.session()?));
+            let mut conflicts = ConflictLines::default();
+            let (synced, stopped) = waited_out(
+                &opening,
+                opening.open()?,
+                |folder| {
+                    if confirm_additions {
+                        folder.allow_additions()?;
+                    }
+                    folder.sync()
+                },
+                |folder, synced: &Synced| {
+                    if let Synced::Done(report) = synced {
+                        conflicts.read(folder, &report.drain.report);
+                    }
+                },
+            )
+            .reported()?;
+            let limited = synced.limited();
             let SyncReport {
                 hydrated,
                 settings,
@@ -918,7 +999,7 @@ fn run_command(
                 catch_up,
                 pull: pulled,
                 beneath,
-            } = match folder.sync()? {
+            } = match synced {
                 Synced::Done(report) => *report,
                 Synced::Waiting(plan) => {
                     return output::report(
@@ -929,7 +1010,7 @@ fn run_command(
                     .map(|()| Exit::Done);
                 }
             };
-            exit = sync_exit(&drained.report, catch_up.is_ok());
+            exit = limited_exit(sync_exit(&drained.report, catch_up.is_ok()), limited);
             let (caught, failed) = match catch_up {
                 Ok(caught) => (serde_json::to_value(caught)?, None),
                 Err(error) => (
@@ -980,7 +1061,7 @@ fn run_command(
                             .chain(pulled.iter().flat_map(|pulled| &pulled.embeds)),
                     ));
                     lines.extend(rebuilt_line(rebuilt.as_ref()));
-                    lines.extend(drain_lines(&folder, &drained));
+                    lines.extend(drain_lines(&conflicts.lines, &drained));
                     lines.extend(beneath_line(beneath.as_ref()));
                     if let Some(error) = &failed {
                         lines.push(format!(
@@ -999,9 +1080,13 @@ fn run_command(
                         ),
                         None => "nothing written: the folder's items could not be read from the server, and the next push tries again".into(),
                     });
+                    if let Some(pulled) = pulled.as_ref().filter(|pulled| pulled.limited.is_some() && pulled.absent > 0) {
+                        lines.push(format!("{} file(s) still to fetch from the server, which the next push asks for", pulled.absent));
+                    }
                     lines.join("\n")
                 },
             )
+            .and_then(|()| ended(stopped))
         }
         FoldersCommand::Unmatched { dir, remove, yes } => unmatched(&dir, remove, yes, json),
         FoldersCommand::Kept {
@@ -1019,7 +1104,8 @@ fn run_command(
             keep,
             write_back,
             yes,
-        } => held_files(&dir, &trash, &keep, write_back, yes, named, json),
+        } => held_files(&dir, &trash, &keep, write_back, yes, named, json)
+            .map(|limited| exit = limited_exit(Exit::Done, limited)),
         FoldersCommand::Forget { dir, yes } => forget_remembered(&dir, yes, json).map(|left| {
             if left {
                 exit = Exit::Environment;
@@ -1286,12 +1372,13 @@ fn held_files(
     yes: bool,
     named: &Named,
     json: bool,
-) -> Result<(), CliError> {
+) -> Result<Option<Limited>, CliError> {
     if trash.is_empty() && keep.is_empty() {
         let files = Folder::held_of(dir)?;
         return output::report(&serde_json::json!({ "held": files }), json, || {
             describe_held(&files)
-        });
+        })
+        .map(|()| None);
     }
     let at_terminal =
         !json && std::io::stdin().is_terminal() && crate::output::stderr_is_terminal();
@@ -1305,17 +1392,40 @@ fn held_files(
     } else {
         None
     };
-    let folder = working(dir, server)?;
+    let opening = Opening::new(dir, server);
+    let folder = opening.open()?;
     let (paths, settle) = if trash.is_empty() {
         (keep, marfa_core::Settle::Keep { write_back })
     } else {
         (trash, marfa_core::Settle::Trash)
     };
     let agreed = keep.len() == paths.len() || yes || asks_to_trash(dir, trash)?;
-    let done = if agreed {
-        folder.settle_held(paths, settle)?
+    let (done, stopped) = if agreed {
+        let mut left: Option<Vec<marfa_core::folder::Flagged>> = None;
+        waited_out(
+            &opening,
+            folder,
+            |folder| {
+                let settled = match &left {
+                    None => folder.settle_held(paths, settle)?,
+                    Some(left) => {
+                        let rest = folder.write_back_rest(left)?;
+                        Settled {
+                            written_back: rest.written,
+                            not_written_back: rest.left,
+                            limited: rest.pull.limited,
+                            ..Settled::default()
+                        }
+                    }
+                };
+                left = Some(settled.not_written_back.clone());
+                Ok(settled)
+            },
+            |_, _| {},
+        )
+        .reported()?
     } else {
-        Default::default()
+        (Settled::default(), None)
     };
     output::report(
         &serde_json::json!({
@@ -1384,6 +1494,8 @@ fn held_files(
             }
         },
     )
+    .and_then(|()| ended(stopped))
+    .map(|()| done.limited)
 }
 
 fn forget_remembered(dir: &Path, yes: bool, json: bool) -> Result<bool, CliError> {
@@ -1868,9 +1980,9 @@ fn beneath_line(beneath: Option<&marfa_core::folder::BeneathReport>) -> Option<S
     })
 }
 
-fn drain_lines(folder: &Folder, drained: &marfa_core::Drained) -> Vec<String> {
+fn drain_lines(conflicts: &[String], drained: &marfa_core::Drained) -> Vec<String> {
     let mut lines = vec![output::folder_counts(&drained.report)];
-    lines.extend(Conflicts::default().say(folder, &drained.report));
+    lines.extend(conflicts.iter().cloned());
     lines.extend(output::folder_undelivered(&drained.report, "the next push"));
     if drained.report.undelivered > 0
         && let Some(wait) = drained.report.retry_after_seconds
@@ -2014,14 +2126,14 @@ fn held(dir: &Path) -> impl FnOnce(CoreError) -> CliError + '_ {
     }
 }
 
-fn asked(dir: &Path) -> impl FnOnce(CoreError) -> CliError + '_ {
+pub fn asked(dir: &Path) -> impl FnOnce(CoreError) -> CliError + '_ {
     move |error| match error {
         CoreError::ReadingHandle => CliError::FolderNotHandedOver(dir.to_path_buf()),
         other => other.into(),
     }
 }
 
-fn say_replaced(folder: &Folder) {
+pub fn say_replaced(folder: &Folder) {
     if let Some(reason) = folder.replaced_store() {
         crate::errln!(
             "marfa: replaced the saved state of {}, which another build of marfa made ({}); nothing in it waited to be sent and no answer from the server was yet to be recorded, so the new saved state keeps what is recorded of each file and is filled again from the server; the replacement changes no file",
@@ -2072,13 +2184,13 @@ pub fn reopening(
     Ok(folder)
 }
 
-/// A watch holding the folder is asked to let it go, and takes it back once this command ends.
 fn working(dir: &Path, session: Option<Session>) -> Result<Folder, CliError> {
-    let (server, renew) = Session::split(session);
-    let folder = Folder::open_asking(dir, server).map_err(asked(dir))?;
-    say_replaced(&folder);
-    renewing(folder.core(), renew);
-    Ok(folder)
+    Opening::new(dir, session).open()
+}
+
+/// What ended a command whose report is already printed.
+fn ended(stopped: Option<CliError>) -> Result<(), CliError> {
+    stopped.map_or(Ok(()), Err)
 }
 
 pub fn flagged_lines(flagged: &[marfa_core::folder::Flagged]) -> Vec<String> {
@@ -2844,6 +2956,18 @@ pub fn unsure_lines(report: &marfa_core::ScanReport) -> Vec<String> {
 /// A watch says it when it changes, apart from the other standing lines, so a held file or an excluded secret does not say it again.
 pub fn lookup_line(report: &marfa_core::ScanReport) -> Option<String> {
     report.lookup_refused.as_deref().map(printable)
+}
+
+#[derive(Default)]
+struct ConflictLines {
+    conflicts: Conflicts,
+    lines: Vec<String>,
+}
+
+impl ConflictLines {
+    fn read(&mut self, folder: &Folder, drain: &marfa_core::DrainReport) {
+        self.lines.extend(self.conflicts.say(folder, drain));
+    }
 }
 
 /// A conflicted copy reaches the directory after the answer, so a watch can know its file only at a later pass; it keeps those and says them then.

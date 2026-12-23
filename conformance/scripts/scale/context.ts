@@ -71,7 +71,7 @@ export interface Answer {
 
 /** A 429 is waited out and retried. The clock starts once, before the first try, so a limiter cannot make a request look quick. */
 export async function api(
-  method: "GET" | "POST" | "DELETE",
+  method: "GET" | "POST" | "PATCH" | "DELETE",
   path: string,
   body?: string | object,
   connection: Connection = connect(),

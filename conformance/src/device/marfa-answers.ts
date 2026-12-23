@@ -1257,10 +1257,10 @@ export const answers = {
     ),
   serverFault: (): Answer =>
     refusal(500, "internal_error", "Something went wrong"),
-  rateLimited: (): Answer => ({
+  rateLimited: (seconds = 2): Answer => ({
     kind: "json",
     status: 429,
-    headers: { "retry-after": "2" },
+    headers: { "retry-after": String(seconds) },
     body: { error: { code: "rate_limited", message: "Too many requests" } },
   }),
   dropped: (): Answer => ({ kind: "drop" }),

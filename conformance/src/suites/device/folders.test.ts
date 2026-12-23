@@ -2559,6 +2559,65 @@ describe("files and items", () => {
     expect(read(harness, "part 1.md")).toContain("as it was");
   });
 
+  it("says why a push's catch-up broke off after taking an event, not that its pull was refused", async () => {
+    const id = "01a00000-0000-7000-8000-0000000000e3";
+    const changed = wireItem({
+      id,
+      version: 2,
+      properties: { title: "part", body: "changed elsewhere" },
+    });
+    harness = await folderHarness("folder-push-part-way", {
+      items: {
+        "core.note": [
+          {
+            item: {
+              id,
+              version: 1,
+              properties: { title: "part", body: "as it was" },
+            },
+          },
+        ],
+      },
+      events: [
+        {
+          kind: "sse",
+          hold: true,
+          frames: [
+            connected,
+            copyStreamCursor("2"),
+            copyItemEvent("2", "item.updated", changed),
+          ],
+        },
+      ],
+    });
+    scriptFolderWrites(harness);
+    const running = harness.folder.push();
+    await vi.waitFor(() =>
+      expect(
+        harness!.server.requests.some(
+          (request) => request.pathname === "/events",
+        ),
+      ).toBe(true),
+    );
+    // Nothing says when the device has taken the event; only time shows it has, and the witness below fails where it had not.
+    await pastSilentTurns(1_000);
+    await harness.server.offline();
+    const broken = await running;
+    await harness.server.online();
+
+    expect(broken.ok, JSON.stringify(broken)).toBe(true);
+    if (!broken.ok) return;
+    expect(broken.value.exit).toBe(3);
+    expect(JSON.stringify(broken.value.catch_up)).toContain(
+      "Peer disconnected",
+    );
+    expect(broken.value.pull).toBeNull();
+    expect(existsSync(join(harness.dir, "part.md"))).toBe(false);
+    // The witness that the copy took the event, which alone refuses the pull.
+    const held = await harness.folder.pull();
+    expect(held.ok ? "" : held.refusal.raw).toContain("restore_checks_pending");
+  });
+
   it("pulls the copy as the last catch-up left it from a server it cannot reach, and says the catch-up failed", async () => {
     const id = "01a00000-0000-7000-8000-0000000000d2";
     harness = await folderHarness("folder-pull-offline", {
@@ -3804,31 +3863,63 @@ describe("files and items", () => {
       creating: (answer) => {
         attempts += 1;
         // The second create meets the limit once.
-        return attempts === 2 ? answers.rateLimited() : answer;
+        return attempts === 2 ? answers.rateLimited(300) : answer;
       },
     });
     for (const title of ["One", "Two", "Three"]) {
       put(harness, `${title}.md`, `---\ntitle: ${title}\n---\n${title}\n`);
     }
-    const pushed = await harness.folder.push();
-    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
-    if (!pushed.ok) return;
-    expect(
-      [attempts, pushed.value.exit],
-      "the push waited out the rate limit and drained again",
-    ).toEqual([2, 3]);
-    expect(pushed.value.drain.undelivered).toBe(2);
-    expect(pushed.value.drain.retry_after_seconds).toBe(2);
+    // The command waits after its sync ended, for longer than this test lasts.
+    const waiting = harness.folder.hold(["folders", "push", harness.dir]);
+    try {
+      await vi.waitFor(
+        () =>
+          expect(waiting.stderr).toContain(
+            "the server is limiting requests; waiting 300s",
+          ),
+        { timeout: 60_000, interval: 50 },
+      );
+      expect(attempts, "the sync drained again").toBe(2);
 
-    const next = await harness.folder.push();
-    expect(next.ok, JSON.stringify(next)).toBe(true);
-    if (!next.ok) return;
-    expect([next.value.drain.undelivered, next.value.exit]).toEqual([0, 0]);
+      const next = await harness.folder.push();
+      expect(next.ok, JSON.stringify(next)).toBe(true);
+      if (!next.ok) return;
+      expect(waiting.running()).toBe(true);
+      expect(next.value.scan.waiting).toBe(2);
+      expect([next.value.drain.undelivered, next.value.exit]).toEqual([0, 0]);
+    } finally {
+      await waiting.stop();
+    }
     expect([...new Set(sentTitles(harness))].sort()).toEqual([
       "One",
       "Three",
       "Two",
     ]);
+  });
+
+  it("does not take a server for a restored one when a rate limit refuses the read of an item it just made", async () => {
+    harness = await folderHarness("push-read-back-limited");
+    let limited = 0;
+    scriptFolderWrites(harness, {
+      reading: (answer) => {
+        limited += 1;
+        return limited === 1 ? answers.rateLimited(1) : answer;
+      },
+    });
+    put(harness, "One.md", "---\ntitle: One\n---\nOne\n");
+
+    const pushed = await harness.folder.push();
+
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    if (!pushed.ok) return;
+    expect(limited, "no read of the item was limited").toBeGreaterThan(1);
+    expect([
+      pushed.value.exit,
+      pushed.value.scan.created,
+      pushed.value.drain.undelivered,
+      pushed.value.drain.retry_after_seconds,
+    ]).toEqual([0, 1, 0, null]);
+    expect(sentTitles(harness)).toEqual(["One"]);
   });
 
   it("ends 3 and says so while a rate limit leaves writes undelivered, and counts them waiting", async () => {
