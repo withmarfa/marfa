@@ -77,6 +77,7 @@ export function asStoreBeforeCarriedRecords(store: string): void {
         "DROP TABLE aside_rows",
         "DROP TABLE aside_tables",
         "DROP TABLE fill_aside",
+        "ALTER TABLE answer_receipts DROP COLUMN conflicted_copy_id",
         "CREATE TEMP TABLE carried AS SELECT * FROM folder_carried",
         "DROP TABLE folder_carried",
         "DROP TRIGGER folder_files_not_carried",
