@@ -1,0 +1,31 @@
+//! What a sign-in asks the server for.
+
+/// What `marfa login` asks for when no scope is named.
+pub const OWNER_SCOPES: [&str; 26] = [
+    "offline_access",
+    "*:read",
+    "*:write",
+    "app.*:read",
+    "app.*:write",
+    "edge.*:read",
+    "edge.*:write",
+    "metadata:read",
+    "metadata:write",
+    "profile:read",
+    "profile:write",
+    "profile.username:write",
+    "schema.write",
+    "keys.mint",
+    "items.purge",
+    "webhooks.manage",
+    "config.manage",
+    "audit.read",
+    "grants.manage",
+    "instance.read",
+    "instance.maintain",
+    "connectors.manage",
+    "blobs.manage",
+    "backups.manage",
+    "sign_ins.manage",
+    "keys.manage",
+];
