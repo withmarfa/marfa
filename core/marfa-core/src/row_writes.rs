@@ -1346,8 +1346,16 @@ pub(crate) fn applied_batch(conn: &Connection, item: &str, table: &str, batch: &
     Ok(())
 }
 
-/// Counts the keys this process gave again: a write that takes one is a write no flush has covered.
-pub(crate) static KEYS_SPENT: AtomicUsize = AtomicUsize::new(0);
+/// Counts the writes this process changed in place, under the queue number they had: a write that takes a new key, or a body decided as it is sent. No flush has covered the change.
+static CHANGED_IN_PLACE: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn changed_in_place() -> usize {
+    CHANGED_IN_PLACE.load(Ordering::SeqCst)
+}
+
+pub(crate) fn note_changed_in_place() {
+    CHANGED_IN_PLACE.fetch_add(1, Ordering::SeqCst);
+}
 
 /// Kept so a late answer under the spent key is not read as the next one's.
 pub(crate) fn spend_key(conn: &Connection, id: &str) -> Result<()> {
@@ -1371,7 +1379,7 @@ pub(crate) fn spend_key(conn: &Connection, id: &str) -> Result<()> {
             Uuid::now_v7().to_string()
         ],
     )?;
-    KEYS_SPENT.fetch_add(1, Ordering::SeqCst);
+    note_changed_in_place();
     Ok(())
 }
 

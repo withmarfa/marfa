@@ -153,6 +153,40 @@ fn a_keyed_create_whose_key_names_no_server_row_goes_at_the_slices_tier() {
 }
 
 #[test]
+fn a_create_whose_tier_is_decided_as_it_is_sent_is_flushed_before_it_is_sent() {
+    let server = std::sync::Arc::new(Scripted::start());
+    let dir = tempfile::tempdir().unwrap();
+    let core = library_copy(&server, dir.path());
+    core.create_item(&keyed("article-2", None)).unwrap();
+    core.create_item(&keyed("article-3", None)).unwrap();
+    // The server holds the second key, so its body drops the tier it was queued with.
+    server.on("/items/lookup", vec![found(&["article-3"])]);
+    // Each create is answered as unsettled, so the drain goes on to the next.
+    server.on(
+        "/items",
+        vec![scripted::refusal(409, "idempotency_key_in_flight")],
+    );
+    let flushed_after = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (recorded, watched) = (flushed_after.clone(), server.clone());
+    crate::drain::TEST_AFTER_FLUSH.set(Some(Box::new(move || {
+        recorded.borrow_mut().push(watched.seen("/items").len());
+    })));
+
+    core.drain().unwrap();
+    crate::drain::TEST_AFTER_FLUSH.set(None);
+
+    let sent = bodies(&server, "/items");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0]["tier"], "library");
+    assert_eq!(sent[1].get("tier"), None);
+    assert_eq!(
+        *flushed_after.borrow(),
+        [0, 1],
+        "the second body was decided after the flush that covered the first send, and sent without another"
+    );
+}
+
+#[test]
 fn a_lookup_the_server_cannot_answer_now_holds_the_create() {
     for answer in [
         scripted::refusal(503, "unavailable"),
