@@ -1046,11 +1046,11 @@ When a device hydrates a stale copy (`device/stale-kept`) under the instance and
 
 ### `device/refill-sweep`
 
-When a refill completes, a device MUST remove each item and edge of the copy that neither its listing walk nor its replay brought, except a pinned item, an item a queued write names as its item or as either end of an edge it creates, moves or edits, and an edge a queued write names.
+When a refill completes, a device MUST remove each item and edge of the copy that neither its listing walk nor its replay brought, except a pinned item, an item a queued write names as its item or as either end of an edge it creates, moves or edits, and an edge a queued write names or a queued create carries.
 
 **Reason:** an item the server no longer lists is gone or out of the slice, and a pinned item, or an item or edge the person's waiting write needs to show and send, is kept as any hydration keeps it.
 
-**Tests:** `device/refill.test.ts › fills again in place, changing, adding and sweeping items`, `› keeps a pinned item and an item a queued write names through the sweep`, `› keeps the items a queued edge write names and the edge itself`.
+**Tests:** `device/refill.test.ts › fills again in place, changing, adding and sweeping items`, `› keeps a pinned item and an item a queued write names through the sweep`, `› keeps the items a queued edge write names and the edge itself`, `› keeps the edges a queued create carries and the items they point to`.
 
 ### `device/refill-no-early-sweep`
 

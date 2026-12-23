@@ -2092,15 +2092,8 @@ fn an_unpin_while_a_refill_lists_its_items_lets_go_of_nothing_under_the_root() {
     );
 }
 
-#[test]
-fn a_refill_follows_no_edge_it_has_not_brought_again() {
-    let server = Scripted::start();
-    let dir = tempfile::tempdir().unwrap();
-    let core = following_beneath(&server, dir.path());
-    hold(&core, "root", "active", &[], json!({"title": "root"}));
-    hold(&core, "a", "active", &[], json!({"title": "a"}));
-    hold_edge(&core, "e-stale", "root", "a", 1);
-    catalog_answers(&server, &[]);
+fn refilled_under_root(server: &Scripted, core: &Core, edges: &[Value], events: Vec<String>) {
+    catalog_answers(server, &[]);
     server.on(
         "/events",
         vec![scripted::stream(
@@ -2116,7 +2109,7 @@ fn a_refill_follows_no_edge_it_has_not_brought_again() {
         Err(CoreError::CopyExpired { .. })
     ));
 
-    catalog_answers(&server, &[]);
+    catalog_answers(server, &[]);
     server.on(
         "/edge-types",
         vec![certified(scripted::edge_types(&[(PARENT_OF, None)]))],
@@ -2137,31 +2130,18 @@ fn a_refill_follows_no_edge_it_has_not_brought_again() {
             listed_page(&[("t", &[])]),
         ],
     );
-    server.on("/items/bulk-get", vec![read_by_id(&ids(&["t"]))]);
     server.on(
         "/edges",
         vec![certified(scripted::json(
             200,
-            &json!({"data": [], "next_cursor": null}).to_string(),
+            &json!({"data": edges, "next_cursor": null}).to_string(),
         ))],
     );
-    let head = scripted::stream(
-        vec![scripted::copy_marker("stream_cursor", "60")],
-        Then::End,
-    );
-    let events = scripted::stream(
-        vec![
-            scripted::copy_marker("stream_cursor", "60"),
-            scripted::event(
-                "61",
-                "edge.created",
-                &edge_event("edge.created", "e-t", "a", "t", 1),
-            ),
-            scripted::copy_marker("stream_live", "61"),
-        ],
-        Then::End,
-    );
-    server.on("/events", vec![head, events]);
+    let mut frames = vec![scripted::copy_marker("stream_cursor", "60")];
+    let head = scripted::stream(frames.clone(), Then::End);
+    frames.extend(events);
+    frames.push(scripted::copy_marker("stream_live", "61"));
+    server.on("/events", vec![head, scripted::stream(frames, Then::End)]);
 
     let report = core
         .hydrate_sliced(
@@ -2172,8 +2152,30 @@ fn a_refill_follows_no_edge_it_has_not_brought_again() {
             &AtomicBool::new(false),
         )
         .unwrap();
-
     assert!(report.in_place, "{:?}", report.restarted);
+}
+
+#[test]
+fn a_refill_follows_no_edge_it_has_not_brought_again() {
+    let server = Scripted::start();
+    let dir = tempfile::tempdir().unwrap();
+    let core = following_beneath(&server, dir.path());
+    hold(&core, "root", "active", &[], json!({"title": "root"}));
+    hold(&core, "a", "active", &[], json!({"title": "a"}));
+    hold_edge(&core, "e-stale", "root", "a", 1);
+    server.on("/items/bulk-get", vec![read_by_id(&ids(&["t"]))]);
+
+    refilled_under_root(
+        &server,
+        &core,
+        &[],
+        vec![scripted::event(
+            "61",
+            "edge.created",
+            &edge_event("edge.created", "e-t", "a", "t", 1),
+        )],
+    );
+
     assert!(
         server.seen("/items/bulk-get").is_empty(),
         "a branch the stale edge reached was read"
@@ -2181,4 +2183,78 @@ fn a_refill_follows_no_edge_it_has_not_brought_again() {
     assert!(!held(&core, "t"), "a row the stale edge reached was taken");
     assert!(!held(&core, "a") && !held_edge(&core, "e-stale"));
     assert!(held(&core, "root"));
+}
+
+#[test]
+fn a_refill_follows_the_edges_a_waiting_create_carries() {
+    const BRANCH: &str = "01890000-0000-7000-8000-000000000001";
+    let server = Scripted::start();
+    let dir = tempfile::tempdir().unwrap();
+    let core = following_beneath(&server, dir.path());
+    hold(&core, "root", "active", &[], json!({"title": "root"}));
+    for id in [BRANCH, "leaf", "stray"] {
+        hold(&core, id, "active", &[], json!({"title": id}));
+    }
+    hold_edge(&core, "e-leaf", BRANCH, "leaf", 1);
+    let made = core
+        .create_item(&crate::Draft {
+            r#type: NOTE.into(),
+            edges: [(PARENT_OF.to_string(), vec![BRANCH.to_string()])].into(),
+            ..Default::default()
+        })
+        .unwrap()
+        .item_id
+        .unwrap();
+    core.create_edge(&crate::EdgeDraft {
+        from_id: "root".into(),
+        to_id: made.clone(),
+        edge_type: PARENT_OF.into(),
+        ..Default::default()
+    })
+    .unwrap();
+    settled(&core);
+    server.on(
+        "/items/bulk-get",
+        vec![read_by_id(&[]), read_by_id(&ids(&[BRANCH, "leaf"]))],
+    );
+
+    refilled_under_root(
+        &server,
+        &core,
+        &[edge_json("e-leaf", BRANCH, "leaf", 1)],
+        Vec::new(),
+    );
+
+    assert!(held(&core, &made));
+    assert!(
+        held(&core, BRANCH) && held(&core, "leaf"),
+        "a row under the root by an edge a waiting create carries went"
+    );
+    assert!(
+        !held(&core, "stray"),
+        "the witness: a row nothing draws under the root stayed"
+    );
+}
+
+#[test]
+fn a_row_only_a_waiting_create_points_to_stays_until_the_create_goes() {
+    const TARGET: &str = "01890000-0000-7000-8000-000000000001";
+    let server = Scripted::start();
+    let dir = tempfile::tempdir().unwrap();
+    let core = following(&server, dir.path(), Some(&work()));
+    hold(&core, TARGET, "active", &[], json!({"title": "target"}));
+    let write = core
+        .create_item(&crate::Draft {
+            r#type: NOTE.into(),
+            edges: [("core.related".to_string(), vec![TARGET.to_string()])].into(),
+            ..Default::default()
+        })
+        .unwrap();
+    {
+        let conn = core.conn().unwrap();
+        let catalog = crate::catalog::load(&conn).unwrap();
+        assert!(!store::let_go_unless_kept(&conn, &catalog, TARGET).unwrap());
+        store::withdraw(&conn, &write, &[]).unwrap();
+    }
+    assert!(!held(&core, TARGET));
 }
