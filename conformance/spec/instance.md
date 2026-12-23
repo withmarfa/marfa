@@ -1132,7 +1132,7 @@ Where `backup_interval_seconds` is above 0, when the server takes into use a bac
 
 ### `instance/backup-store-replaced`
 
-When the server takes into use a backup folder or an object store other than the last one it had in use, and the last backup run failed because that one did not take the backup, the server MUST no longer count that run as the last backup run, and MUST answer `GET /health` with `backups.failures` 0.
+When the server takes into use a backup folder or an object store other than the last one it had in use, and the last backup run failed because that one did not take the backup, the server MUST no longer count that run as the last backup run, so `GET /health` answers `backups.failures` as 0.
 
 **Reason:** the fault was the earlier store's, and beside the new one it reads as a fault of a destination that works. While `backup_interval_seconds` is 0 no backup runs by itself, so health and attention say of the new store what they say of any with no backup yet: scheduled backups are turned off. A folder or a store that went away and is taken again keeps its failure until a backup is put.
 
