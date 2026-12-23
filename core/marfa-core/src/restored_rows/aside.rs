@@ -77,7 +77,7 @@ pub(super) fn hold(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> 
 }
 
 /// Before `ids` of a table are replaced by a read of them.
-pub(crate) fn hold_replaced(
+pub(super) fn hold_replaced(
     conn: &Connection,
     item: &str,
     table: &str,
@@ -121,7 +121,7 @@ fn within(only: Option<(&str, &str)>) -> &'static str {
     }
 }
 
-fn of<'a>(only: Option<(&'a str, &'a str)>) -> impl Params + 'a {
+pub(super) fn of<'a>(only: Option<(&'a str, &'a str)>) -> impl Params + 'a {
     params_from_iter(only.into_iter().flat_map(|(item, table)| [item, table]))
 }
 
@@ -192,12 +192,7 @@ pub(super) fn take_answer(
     Ok(())
 }
 
-pub(super) fn aside(
-    conn: &Connection,
-    item: &str,
-    table: &str,
-    id: &str,
-) -> Result<Option<RowText>> {
+fn aside(conn: &Connection, item: &str, table: &str, id: &str) -> Result<Option<RowText>> {
     Ok(conn
         .query_row_cached(
             "SELECT body, withheld, updated_at FROM aside_rows

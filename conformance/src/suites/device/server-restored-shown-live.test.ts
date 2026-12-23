@@ -11,6 +11,7 @@ import {
   put,
   queue,
   sent,
+  serverRows,
   serverSteps,
   steps,
   TIMEOUT,
@@ -277,6 +278,132 @@ describe("a row a catch-up set aside for a write the server has since shown", ()
   );
 });
 
+/** Edits an item twice with no catch-up, and then has another client act on it. */
+async function unshownEdits(
+  w: World,
+  id: string,
+  between: () => Promise<void> = async () => {},
+): Promise<void> {
+  await edit(w, id, "second");
+  await sent(w.device);
+  await between();
+  await edit(w, id, "the newest");
+  await sent(w.device);
+}
+
+async function purgedThere(w: World, id: string): Promise<void> {
+  expect((await w.client().deleteItem(id)).ok).toBe(true);
+  const purged = await w.client().purgeItem(id);
+  expect(purged.ok, JSON.stringify(purged.error)).toBe(true);
+}
+
+async function retitledThere(
+  w: World,
+  id: string,
+  versions: number[],
+): Promise<void> {
+  for (const version of versions) {
+    const written = await w.client().updateItem(id, {
+      version,
+      properties: { title: `theirs ${String(version)}` },
+    } as never);
+    expect(written.ok, JSON.stringify(written.error)).toBe(true);
+  }
+}
+
+describe("edits no event showed, of a row another client then removed", () => {
+  it.each([
+    "at the version backed up",
+    "past this device's version",
+    "at the first edit's version, which the backup holds",
+    "never, the witness",
+  ] as const)(
+    "keeps the newest edit of an item purged on a restored server %s",
+    async (purged) => {
+      const w = await world("unshown-purged");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      let image = await w.image();
+      await unshownEdits(w, id, async () => {
+        if (purged.startsWith("at the first edit")) image = await w.image();
+      });
+      await w.restore(image);
+      if (purged.startsWith("past")) await retitledThere(w, id, [1, 2, 3]);
+      if (!purged.startsWith("never")) await purgedThere(w, id);
+
+      await hydratedAfterRestore(w);
+
+      expect(await waiting(w)).toEqual([
+        [
+          purged.startsWith("never") ? "update_item" : "create_item",
+          "blocked",
+          "server_restored",
+          "the newest",
+        ],
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps the newest weight of an edge deleted on a restored server",
+    async () => {
+      const w = await world("unshown-edge");
+      const from = await note(w.client(), "from");
+      const to = await note(w.client(), "to");
+      const linked = await w.client().createEdge({
+        from_id: from.id,
+        to_id: to.id,
+        edge_type: "references",
+        properties: { weight: 1 },
+      });
+      const id = linked.data.edge.id;
+      value(await w.device.catchUp());
+      const image = await w.image();
+      for (const weight of [2, 3]) {
+        const { version } = value(await w.device.edge(id));
+        value(
+          await w.device.updateEdge(id, { properties: { weight }, version }),
+        );
+      }
+      await sent(w.device);
+      await w.restore(image);
+      expect((await w.client().deleteEdge(id)).ok).toBe(true);
+
+      await hydratedAfterRestore(w);
+
+      expect(await waiting(w)).toEqual([
+        ["create_edge", "blocked", "server_restored", 3],
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it.each(["moved to the bin", "purged", "changed and then purged"] as const)(
+    "takes the edits as shown and queues nothing of an item another client %s, with no restore",
+    async (how) => {
+      const w = await world("unshown-ordinary");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      await unshownEdits(w, id);
+      if (how.startsWith("changed")) await retitledThere(w, id, [3, 4]);
+      if (how === "moved to the bin")
+        expect((await w.client().deleteItem(id)).ok).toBe(true);
+      else await purgedThere(w, id);
+
+      value(await w.device.catchUp());
+      const asked = w.sent.length;
+      value(await w.device.catchUp());
+      // A write still unshown is read at each stream's head.
+      expect(w.sent.slice(asked)).not.toContain(`GET /items/${id}`);
+      value(await w.device.hydrate(["core.note", "core.task"], "library"));
+
+      expect(await waiting(w)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+});
+
 interface Refused {
   type: string;
   item: string;
@@ -418,6 +545,124 @@ describe("a table one of whose rows a refused delete had the device read again",
       ]);
       expect((await copySteps(w.device, item))[edited]).toBe(10);
       expect((await serverSteps(w.client(), item))[edited]).toBe(1);
+    },
+    TIMEOUT,
+  );
+});
+
+/** A row this device put, shown by an event, whose table a hydration then dropped. */
+async function droppedAfterShown(
+  w: World,
+  label: string,
+): Promise<{ type: string; item: string; row: string; other: string }> {
+  const [row, other] = [uuidv7(), uuidv7()] as [string, string];
+  const { type, items } = await steps(w.client(), label, [[put(other, 0)]]);
+  const item = items[0] ?? "";
+  value(await w.device.hydrate([type], "library"));
+  value(await w.device.holdTable(type, "steps"));
+  value(await w.device.catchUp());
+  await putNoted(w, item, row, "mine");
+  await sent(w.device);
+  value(await w.device.catchUp());
+  value(await w.device.hydrate([type, "core.note"], "library"));
+  return { type, item, row, other };
+}
+
+async function putNoted(
+  w: World,
+  item: string,
+  id: string,
+  note: string,
+): Promise<void> {
+  value(
+    await w.device.writeRows(item, "steps", [
+      { op: "put", id, values: { count: 1, note } },
+    ]),
+  );
+}
+
+async function notedThere(w: World, item: string, id: string): Promise<void> {
+  const written = await w.client().writeRows(item, "steps", {
+    operations: [{ op: "patch", id, values: { note: "theirs" } }],
+  } as never);
+  expect(written.ok, JSON.stringify(written.error)).toBe(true);
+}
+
+describe("a row set aside, older than the one the copy holds", () => {
+  it(
+    "queues nothing where another client changed the row before this device's next patch, and sends the table's later writes, with no restore",
+    async () => {
+      const w = await world("aside-stale");
+      const { type, item, row, other } = await droppedAfterShown(
+        w,
+        "aside-stale",
+      );
+      await notedThere(w, item, row);
+      await patched(w, item, row, 30);
+      await sent(w.device);
+      value(await w.device.fillTables());
+
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.fillTables());
+
+      expect(await blocked(w)).toEqual([]);
+      value(await w.device.catchUp());
+      await patched(w, item, other, 7);
+      await sent(w.device);
+      expect(await queue(w.device)).toEqual([]);
+      const held = await serverRows(w.client(), item);
+      expect(held[row]?.values).toEqual({ count: 30, note: "theirs" });
+      expect(held[other]?.values).toEqual({ count: 7 });
+    },
+    TIMEOUT,
+  );
+
+  it.each(["changed", "deleted"] as const)(
+    "keeps a put no event showed, whose row a refused delete had the device read from a restored server, where another client then %s it",
+    async (how) => {
+      const w = await world("aside-replaced");
+      const row = uuidv7();
+      const { type, items } = await steps(w.client(), "aside-replaced", [
+        [put(row, 0)],
+      ]);
+      const item = items[0] ?? "";
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.holdTable(type, "steps"));
+      value(await w.device.catchUp());
+      const image = await w.image();
+      await putNoted(w, item, row, "mine");
+      // Its own `catchUp` would show the put, so the drain's stream is refused.
+      w.answerInstead((method, path) =>
+        path === "/events" && method === "GET"
+          ? { status: 503, body: {} }
+          : undefined,
+      );
+      await w.device.drain();
+      await w.restore(image);
+      value(
+        await w.device.writeRows(item, "steps", [{ op: "delete", id: row }]),
+      );
+      await w.device.drain();
+      w.answerInstead(() => undefined);
+      expect((await copySteps(w.device, item))[row]).toBe(0);
+      if (how === "changed") await notedThere(w, item, row);
+      else {
+        const gone = await w.client().writeRows(item, "steps", {
+          operations: [{ op: "delete", id: row }],
+        } as never);
+        expect(gone.ok, JSON.stringify(gone.error)).toBe(true);
+      }
+
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.fillTables());
+
+      const kept = (await queue(w.device)).filter(
+        (write) => write.reason === "server_restored",
+      );
+      expect(JSON.stringify(kept.map((write) => write.body))).toContain(
+        '"mine"',
+      );
     },
     TIMEOUT,
   );
