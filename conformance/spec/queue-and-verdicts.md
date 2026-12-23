@@ -2598,15 +2598,15 @@ An edit is queued against the version the copy holds, and an edit waiting in the
 
 ### `queue-and-verdicts/own-create-edit-on-answer`
 
-When this device's create of an item or an edge is answered, a device MUST send each later unsent edit of it based on version 0 on the version the answer names, but where `queue-and-verdicts/create-merged-over`, `queue-and-verdicts/create-repeat-edit-rebased`, `queue-and-verdicts/resend-held-edit-rebased` or `queue-and-verdicts/page-create-edit-rebased` says otherwise.
+When this device's create of an item or an edge is answered, a device MUST send each later unsent edit of it based on version 0 on the version the answer names, but where `queue-and-verdicts/create-merged-over`, `queue-and-verdicts/keyed-create-edit-unshown`, `queue-and-verdicts/create-repeat-edit-rebased`, `queue-and-verdicts/resend-held-edit-rebased` or `queue-and-verdicts/page-create-edit-rebased` says otherwise.
 
 **Reason:** an item or edge of this device's own unanswered create is at version 0, which the server never mints (`versions/create-claim-none`), so sent as it stands the edit names a snapshot no server holds and is blocked `ancestor_unavailable`.
 
-**Tests:** `device/queue.test.ts › sends an edit of its own unanswered create based on the version that create was answered with`, `› sends an edit of its own unanswered edge based on the version that edge was answered with`, `› rebases the edits of its own unanswered create onto each answer in turn`, `› moves the copy onto the item a create lands on, with every write waiting on it`.
+**Tests:** `device/queue.test.ts › sends an edit of its own unanswered create based on the version that create was answered with`, `device/behind-a-create-live.test.ts › sends every edit behind a keyed create that made its item on the version it made`, `device/queue.test.ts › sends an edit of its own unanswered edge based on the version that edge was answered with`, `› rebases the edits of its own unanswered create onto each answer in turn`, `› moves the copy onto the item a create lands on, with every write waiting on it`.
 
 ### `queue-and-verdicts/create-merged-over`
 
-When a create carrying a version above 0 is answered more than one version past it, and not as a repeat, a device MUST send each later unsent edit of the item based on version 0 on the version the create carried, unless the edit is not queued exact and the answer holds, for every property the edit changed, what the copy held when the edit was made.
+When a create carrying a version above 0 is answered more than one version past it, or any version past it with `acknowledged: true`, and not as a repeat of a create that named the item's `id`, a device MUST send each later unsent edit of the item based on version 0 on the version the create carried, unless the edit is not queued exact and the answer holds, for every property the edit changed, what the copy held when the edit was made.
 
 **Reason:** the server merged the create over another device's write (`versions/create-stale-merges`), which an edit made from the copy never read; on the version the create read, the server merges or conflicts on the edit as the type's policy says.
 
@@ -2614,15 +2614,31 @@ When a create carrying a version above 0 is answered more than one version past 
 
 ### `queue-and-verdicts/create-merged-over-apart`
 
-When a create carrying a version above 0 is answered more than one version past it, and not as a repeat, with an answer holding, for every property a later unsent edit based on version 0 and not queued exact changed, what the copy held when the edit was made, a device MUST send that edit on the version of the answer.
+When a create carrying a version above 0 is answered more than one version past it, or any version past it with `acknowledged: true`, and not as a repeat of a create that named the item's `id`, with an answer holding, for every property a later unsent edit based on version 0 and not queued exact changed, what the copy held when the edit was made, a device MUST send that edit on the version of the answer.
 
 **Reason:** there it changes what the person changed, and the other device's write stands.
 
 **Tests:** `device/queue.test.ts › sends an edit of its own create on the answer where the server applied it over another device's write that left what the edit changed alone`.
 
+### `queue-and-verdicts/keyed-create-edit-unshown`
+
+When this device's create carrying a natural key and no version above 0 is answered with a status other than `201`, and not as a repeat of a create that named the item's `id`, with an item that does not hold, for every property a later unsent edit based on version 0 changed, what the copy held when the edit was made, a device MUST send that edit on version 1 with the fingerprint of the item as the copy showed the create.
+
+**Reason:** the item can be one another writer made, whose text the copy never showed. Named alone, version 1 would let the server put the edit over a value that has stood since that version, as it would on the version answered. With the fingerprint, the server takes the edit only where version 1 holds what the copy showed, which is where this device made the item, and refuses it otherwise, or where that version was thinned, `409 ancestor_unavailable`, or `409 version_conflict` an edit queued exact. The item keeps the other writer's text, and the edit stays in the queue, `blocked` and laid over the item in the copy, until a person withdraws it or releases it, which keeps it as a conflicted copy (`device/unproven-edit-released`); one queued exact is `refused`.
+
+**Tests:** `device/behind-a-create-live.test.ts › replaces no text the copy never showed with an edit behind a keyed create that landed on it, and keeps the edit as a conflicted copy once released`, `› refuses an exact edit behind a keyed create that landed on text the copy never showed`.
+
+### `queue-and-verdicts/keyed-create-edit-shown`
+
+When this device's create carrying a natural key and no version above 0 is answered with a status other than `201`, and not as a repeat of a create that named the item's `id`, with an item that holds, for every property a later unsent edit based on version 0 changed, what the copy held when the edit was made, a device MUST send that edit on the version the answer names, an edit queued exact among them.
+
+**Reason:** an answer that changed nothing carries `acknowledged: true` for another writer's item as for a repeat of this device's create, and version 1 of another writer's item is one the copy never showed and the server may have thinned.
+
+**Tests:** `device/behind-a-create-live.test.ts › sends an edit behind a keyed create that landed on an item the copy never showed on the version answered, where the item holds what the edit changes as the copy showed it`.
+
 ### `queue-and-verdicts/create-repeat-edit-rebased`
 
-When the server answers this device's create of an item or an edge as a repeat it had already taken, a device MUST send each later unsent edit of it based on version 0 on version 1.
+When the server answers this device's create of an edge, or of an item under the `id` the create named, as a repeat it had already taken, a device MUST send each later unsent edit of it based on version 0 on version 1.
 
 **Reason:** a repeat is answered with the item or edge as it stands, whoever has written it since (`items/create-repeat` and `edges/id-repeat`); version 1 is the one that create made, and the server merges an item's edit against it, or refuses an edge's edit as stale wherever the edge has moved on.
 

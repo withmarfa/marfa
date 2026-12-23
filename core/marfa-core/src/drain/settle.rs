@@ -19,6 +19,7 @@ use crate::telemetry;
 use crate::wire::{WireEdgeAnswer, WireItem, WireWriteAnswer};
 use crate::{Core, Result};
 use marfa_rules::conflict::Strategy;
+use marfa_rules::time::projected;
 
 pub(super) struct AnsweredAt<'a> {
     pub(super) version: i64,
@@ -26,6 +27,8 @@ pub(super) struct AnsweredAt<'a> {
     pub(super) made: Option<i64>,
     /// The fingerprint of `version`, as the answer gave it.
     pub(super) print: Option<String>,
+    // Where a create landed by its natural key on an item it may not have made: the fingerprint of the item as the copy showed it.
+    pub(super) shown: Option<String>,
 }
 
 /// Behind a create, only edits based on 0 move: the placeholder an unanswered create holds, which the server never mints. A create acknowledged as a repeat answers the row as it stands now, so the edits behind it go on 1.
@@ -50,7 +53,7 @@ pub(super) fn move_edits_behind(
                     continue;
                 }
                 match row.base_version {
-                    _ if acknowledged => 1,
+                    _ if acknowledged && at.shown.is_none() => 1,
                     // Another device can have changed the row since the
                     // create, and an edit that read none of it must not
                     // overwrite it.
@@ -63,12 +66,22 @@ pub(super) fn move_edits_behind(
                             made
                         }
                     }
-                    Some(created_on) if created_on > 0 && version > created_on + 1 => {
-                        if !exact && holds(conn, &id, at)? {
+                    // An answer that changed nothing gives a version the create did not make.
+                    Some(created_on) if created_on > 0 => {
+                        let made = created_on + i64::from(!acknowledged);
+                        if version <= made || !exact && holds(conn, &id, at)? {
                             version
                         } else {
                             created_on
                         }
+                    }
+                    // Version 1 alone would let the server take the edit over a value that
+                    // stands since version 1 and that the copy never showed.
+                    _ if let Some(shown) = &at.shown
+                        && !holds(conn, &id, at)? =>
+                    {
+                        store::move_edit_printed(conn, &id, 1, None, Some(shown))?;
+                        continue;
                     }
                     _ => version,
                 }
@@ -523,6 +536,9 @@ impl Settled {
     }
 }
 
+// Only the status of an answer says that the server made the item, so the receipt keeps it.
+pub(super) const CREATED: &str = "created";
+
 pub(super) fn receipt_key(id: &str) -> String {
     format!("receipt_pending/{id}")
 }
@@ -597,6 +613,7 @@ pub(super) fn settle_success(
         let refusals = store::count_refusal(&*core.conn()?, &row.id)?;
         return finish_counted(core, row, refusals, Some(answer.body.clone()));
     }
+    let created = answer.status == 201;
     let (verdict, conflicted_copy_id, merged_fields) = match item
         .as_ref()
         .and_then(|item| item.conflict_resolution.as_ref())
@@ -658,6 +675,7 @@ pub(super) fn settle_success(
                         tx,
                         &receipt_key(&row.id),
                         match shape {
+                            Shape::Item if created => CREATED,
                             Shape::Item => "item",
                             Shape::Edge => "edge",
                             _ => "plain",
@@ -692,7 +710,7 @@ pub(super) fn settle_success(
             check_read_back(tx, &read)?;
             restore_settled_overlay(tx, row, &read)?;
             let follows = match &item {
-                Some(parsed) => land_item_answer(tx, row, verdict, parsed, made, &read)?,
+                Some(parsed) => land_item_answer(tx, row, verdict, parsed, created, made, &read)?,
                 None => {
                     if let Some(parsed) = &edge {
                         move_edits_behind(
@@ -706,6 +724,7 @@ pub(super) fn settle_success(
                                 item: None,
                                 made,
                                 print: Some(parsed.edge.fingerprint()),
+                                shown: None,
                             },
                         )?;
                     }
@@ -743,15 +762,46 @@ pub(super) fn settle_success(
     Ok(settled)
 }
 
+fn shown_print(
+    conn: &rusqlite::Connection,
+    row: &QueuedWrite,
+    answered: &WireItem,
+) -> Result<Option<String>> {
+    let draft = crate::model::Draft::from_payload(&store::payload_of(conn, &row.id)?)?;
+    let tier = draft.tier.map(|tier| tier.as_str());
+    let occurred_at = draft
+        .occurred_at
+        .as_deref()
+        .map_or_else(|| answered.created_at.clone(), projected);
+    Ok(crate::fingerprints::of_item(
+        &draft.r#type,
+        Some(tier.or(answered.tier.as_deref()).unwrap_or("library")),
+        &occurred_at,
+        draft.source_id.as_deref(),
+        &draft.properties,
+    ))
+}
+
 /// Takes the answer and `read`, the read of it, in the caller's transaction. Answers whether it queued a time clear.
 pub(super) fn land_item_answer(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,
     verdict: Verdict,
     parsed: &WireWriteAnswer,
+    created: bool,
     made: Option<i64>,
     read: &ReadBack,
 ) -> Result<bool> {
+    let named = |key: &str| row.body.get(key).and_then(serde_json::Value::as_str);
+    let may_be_anothers = row.kind == WriteKind::CreateItem
+        && named("source_id").is_some()
+        && !created
+        && !(parsed.acknowledged && named("id") == Some(&parsed.item.id));
+    let shown = if may_be_anothers {
+        shown_print(conn, row, &parsed.item)?
+    } else {
+        None
+    };
     // Only a row this copy minted and holds as the answer settles: an answer
     // naming another id landed on a row made elsewhere.
     let mut made_here = None;
@@ -788,6 +838,7 @@ pub(super) fn land_item_answer(
             item: Some(&parsed.item),
             made,
             print: parsed.item.fingerprint(),
+            shown,
         },
     )?;
     if matches!(verdict, Verdict::Accepted | Verdict::Merged) {
