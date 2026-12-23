@@ -139,7 +139,7 @@ fn stamp(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> {
     Ok(())
 }
 
-/// A row set aside stays as this device's last answer left it. Where the copy holds no whole table that shows a write, the write's row is set aside with it.
+/// A row set aside stays as this device's last answer left it, and one it puts while the copy holds no whole table to show it is set aside too.
 pub(super) fn take_answer(
     conn: &Connection,
     write: &QueuedWrite,
@@ -185,16 +185,9 @@ pub(super) fn take_answer(
     let ops = row_writes::queued_ops(&write.body)?;
     for id in ops.iter().map(Op::id).collect::<BTreeSet<_>>() {
         let held = aside(conn, item, table, id)?;
-        if held.is_none() && !unshown {
-            continue;
+        if held.is_some() || unshown {
+            lay(id, row_writes::laid_on(held, &ops, id, at)?)?;
         }
-        let patches = held.is_none()
-            && matches!(ops.iter().rfind(|op| op.id() == id), Some(Op::Patch { .. }));
-        let row = match row_writes::laid_on(held, &ops, id, at)? {
-            None if patches => row_writes::answered(conn, item, table, id)?,
-            row => row,
-        };
-        lay(id, row)?;
     }
     Ok(())
 }

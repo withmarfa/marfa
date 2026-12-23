@@ -279,6 +279,41 @@ fn a_table_filled_whole_from_a_restored_server_does_not_hide_the_row_set_aside()
 }
 
 #[test]
+fn a_row_no_event_showed_that_a_fill_found_lost_is_kept_once() {
+    let copy = holding(Some("before"));
+    copy.server.on("/events", vec![replay(vec![], "10")]);
+    sent(&copy, "11", &put("mine"), TEN);
+    dropped(&copy, "a failed read");
+    lists(&copy, Some("before"));
+    filled(&copy);
+    assert_eq!(kept(&copy.core), [put("mine")]);
+    assert_eq!(recovered(&copy, Some("before")), [put("mine")]);
+}
+
+#[test]
+fn a_page_of_a_restored_server_dropped_again_does_not_replace_the_row_set_aside() {
+    let copy = holding(Some("before"));
+    shown(&copy, &put("mine"));
+    dropped(&copy, "a failed read");
+    tables_fail(&copy);
+    copy.server.on("/events", vec![replay(vec![], "11")]);
+    sent(&copy, "12", &put("later"), LATER);
+    lists(&copy, Some("before"));
+    let first = json!({
+        "data": [{"id": R, "values": {"a": "before"}, "updated_at": BEFORE, "version": 1}],
+        "next_cursor": "2",
+    });
+    copy.server.on(
+        ROWS,
+        vec![answer(first), scripted::refusal(503, "unavailable")],
+    );
+    filled(&copy);
+    assert_eq!(state(&copy.core).as_deref(), Some("filling"));
+    dropped(&copy, "a failed read");
+    assert_eq!(recovered(&copy, Some("before")), [put("later")]);
+}
+
+#[test]
 fn a_final_delete_or_patch_is_kept_after_the_copy_dropped_its_table() {
     let delete = json!({"op": "delete", "id": R});
     let patch = json!({"op": "patch", "id": R, "values": {"a": "mine"}});
