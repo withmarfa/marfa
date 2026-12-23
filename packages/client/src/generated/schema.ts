@@ -3749,7 +3749,7 @@ export interface components {
             [key: string]: unknown;
         };
         /**
-         * @description How Marfa resolves a conflict on one field. `last_writer_wins` takes the later write. `keep_both_copies` keeps the losing value in a new item tagged `conflicted-copy`, with a `derived-from` edge to the original.
+         * @description How Marfa resolves a conflict on one field. `last_writer_wins` takes the later write. `keep_both_copies` keeps the losing value in a new item tagged `conflicted-copy`, with a `derived-from` edge to the original. A copy holds no link, so a conflict on the type's `link_field` returns `version_conflict` instead.
          * @enum {string}
          */
         MergeStrategy: "last_writer_wins" | "keep_both_copies";

@@ -903,6 +903,79 @@ describe("a link is one item's", () => {
     }
   });
 
+  it("refuses a stale write whose link collides where the type keeps both links, and changes nothing", async () => {
+    const id = `user.linked-both-${ctx.runId}`;
+    const registered = await client.registerType({
+      id,
+      fields: { vendor_id: { type: "string" }, notes: { type: "string" } },
+      link_field: "vendor_id",
+      merge_policy: { default: "keep_both_copies" },
+    } as never);
+    expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
+    const taken = v("both-taken");
+    await row({ vendor_id: taken }, { type: id });
+
+    for (const [label, sent] of [
+      ["a new link", { properties: { vendor_id: v("both-second") } }],
+      ["a link another item holds", { properties: { vendor_id: taken } }],
+      [
+        "a new link beside another field",
+        { properties: { vendor_id: v("both-beside"), notes: "changed there" } },
+      ],
+      ["a cleared link", { clear_properties: ["vendor_id"] }],
+      [
+        "a link left out of a replacement",
+        { properties: { notes: "as written" }, properties_mode: "replace" },
+      ],
+    ] as const) {
+      const first = v(`both-first ${label}`);
+      const original = await row(
+        { vendor_id: v(`both-original ${label}`), notes: "as written" },
+        { type: id },
+      );
+      const updated = await client.updateItem(original.id, {
+        properties: { vendor_id: first, notes: "changed here" },
+        version: 1,
+      });
+      expect(updated.ok, JSON.stringify(updated.error)).toBe(true);
+      const before = await client.listItems({ type: id, limit: 100 });
+
+      const refused = await client.rawRequest<unknown>(
+        `/items/${original.id}?conflict=auto`,
+        { method: "PATCH", body: { ...sent, version: 1 } },
+      );
+      expect(refused.status, `${label}: ${JSON.stringify(refused.data)}`).toBe(
+        409,
+      );
+      expect(refused.error?.error.code, label).toBe("version_conflict");
+      const kept = await client.getItem(original.id);
+      expect(kept.data.item.version, label).toBe(2);
+      expect(kept.data.item.properties, label).toEqual({
+        vendor_id: first,
+        notes: "changed here",
+      });
+      const after = await client.listItems({ type: id, limit: 100 });
+      expect(after.data.data.map((item) => item.id)).toEqual(
+        before.data.data.map((item) => item.id),
+      );
+
+      // The witness: a stale write that leaves the link alone is kept on a copy, which holds no link.
+      const resolved = await client.rawRequest<{
+        conflict_resolution?: { conflicted_copy_id?: string };
+      }>(`/items/${original.id}?conflict=auto`, {
+        method: "PATCH",
+        body: { properties: { notes: "changed there" }, version: 1 },
+      });
+      expect(resolved.ok, JSON.stringify(resolved.error)).toBe(true);
+      const copyId =
+        resolved.data.conflict_resolution?.conflicted_copy_id ?? "";
+      trackItem(ctx, copyId);
+      expect((await client.getItem(copyId)).data.item.properties).toEqual({
+        notes: "changed there",
+      });
+    }
+  });
+
   it("counts an archived item whose link another item holds as a duplicate", async () => {
     const owner = getOwnerClient();
     const taken = v("archive-held");
