@@ -358,7 +358,7 @@ describe("the owner's settings doors", () => {
       key: `${pem}\n`,
     });
     expect(padded.status).toBe(400);
-    expect(errorPaths(padded)).toEqual(["key"]);
+    expect(errorPaths(padded)).toEqual(["/key"]);
   });
 
   it("refuses 400 validation_error an unknown setting, a value of another kind, a choice outside its choices and a padded secret, naming each setting and storing nothing", async () => {
@@ -371,7 +371,7 @@ describe("the owner's settings doors", () => {
     });
     expect(unknown.status).toBe(400);
     expect(unknown.error?.error.code).toBe("validation_error");
-    expect(errorPaths(unknown).sort()).toEqual(["also_nope", "nope"]);
+    expect(errorPaths(unknown).sort()).toEqual(["/also_nope", "/nope"]);
 
     const padded = `padded-${randomUUID()}`;
     const wrong: [string, unknown][] = [
@@ -395,7 +395,7 @@ describe("the owner's settings doors", () => {
       });
       expect(refused.status, `${setting} ${JSON.stringify(value)}`).toBe(400);
       expect(refused.error?.error.code).toBe("validation_error");
-      expect(errorPaths(refused), setting).toEqual([setting]);
+      expect(errorPaths(refused), setting).toEqual([`/${setting}`]);
       expect(JSON.stringify(refused.error)).not.toContain(padded);
     }
 
@@ -404,7 +404,7 @@ describe("the owner's settings doors", () => {
       order: "sideways",
     });
     expect(mixed.status).toBe(400);
-    expect(errorPaths(mixed)).toEqual(["order"]);
+    expect(errorPaths(mixed)).toEqual(["/order"]);
     const notArray = await owner.rawRequest(
       `/plugins/${name}/connector/settings`,
       { method: "PATCH", body: ["feed_url"] as unknown as object },
@@ -444,7 +444,7 @@ describe("the owner's settings doors", () => {
       });
       expect(over.status).toBe(400);
       expect(over.error?.error.code).toBe("validation_error");
-      expect(errorPaths(over)).toEqual(["feed_url"]);
+      expect(errorPaths(over)).toEqual(["/feed_url"]);
       expect(
         entry(await owner.getConnectorSettings(name), "feed_url").set,
       ).toBe(false);
@@ -1059,7 +1059,7 @@ describe("a connector's secret", () => {
       const refused = await local.restoreArchive(archive(manifest));
       expect(refused.status, String(count)).toBe(400);
       expect(refused.error?.error.code).toBe("validation_error");
-      expect(errorPaths(refused)).toEqual(["connector_setting_count"]);
+      expect(errorPaths(refused)).toEqual(["/connector_setting_count"]);
     }
     // The witness: the same version 3 manifest counting no line restores.
     const counted = await local.restoreArchive(

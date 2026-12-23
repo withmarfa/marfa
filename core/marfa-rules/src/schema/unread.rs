@@ -1,5 +1,6 @@
 //! A key a definition carries that Marfa reads nothing from is refused, with the key it most likely meant.
 
+use crate::pointer::token;
 use serde_json::Value;
 
 use super::{Issue, Obj, REFUSED_TYPE_KEYS, as_obj};
@@ -117,11 +118,7 @@ fn unread_of(
             let mut sorted = read.to_vec();
             sorted.sort_unstable();
             Issue::new(
-                if path.is_empty() {
-                    key.clone()
-                } else {
-                    format!("{path}.{key}")
-                },
+                format!("{path}/{}", token(key)),
                 format!("only the keys {holder} takes: {}", sorted.join(", ")),
                 format!("an unread key \"{key}\""),
                 match likely {
@@ -139,7 +136,7 @@ pub fn unread_keys(input: &Obj) -> Vec<Issue> {
         let Some(definition) = definition.as_object() else {
             continue;
         };
-        let path = format!("fields.{name}");
+        let path = format!("/fields/{}", token(name));
         issues.extend(unread_of(
             definition,
             &path,
@@ -151,7 +148,7 @@ pub fn unread_keys(input: &Obj) -> Vec<Issue> {
             if let Value::Object(held) = held {
                 issues.extend(unread_of(
                     held,
-                    &format!("{path}.items_fields.{member}"),
+                    &format!("{path}/items_fields/{}", token(member)),
                     &MEMBER_KEYS,
                     "a member of a list entry",
                     &[],
@@ -166,7 +163,7 @@ pub fn unread_keys(input: &Obj) -> Vec<Issue> {
         ("retention_policy", &RETENTION_KEYS[..]),
     ] {
         if let Some(record) = as_obj(input.get(key)) {
-            issues.extend(unread_of(record, key, read, key, &[]));
+            issues.extend(unread_of(record, &format!("/{key}"), read, key, &[]));
         }
     }
     issues
@@ -186,7 +183,7 @@ pub fn unread_edge_keys(input: &Obj) -> Vec<Issue> {
         if let Value::Object(definition) = definition {
             issues.extend(unread_of(
                 definition,
-                &format!("property_schema.{name}"),
+                &format!("/property_schema/{}", token(name)),
                 &EDGE_PROPERTY_KEYS,
                 "an edge property",
                 &[],
@@ -258,7 +255,7 @@ mod tests {
     ) -> bool {
         use serde_json::json;
         let registry = super::super::Registry::default();
-        let key = at.rsplit('.').next().unwrap_or(at);
+        let key = at.rsplit('/').next().unwrap_or(at);
         [
             json!(7),
             json!(["a"]),
@@ -272,7 +269,7 @@ mod tests {
                 Err(issues) => issues
                     .iter()
                     .filter(|issue| !issue.actual.starts_with("an unread key"))
-                    .any(|issue| issue.field == at || issue.field.starts_with(&format!("{at}."))),
+                    .any(|issue| issue.field == at || issue.field.starts_with(&format!("{at}/"))),
                 Ok(stored) => held(&stored).is_some_and(|holder| holder.get(key) == Some(&value)),
             },
         )
@@ -287,7 +284,7 @@ mod tests {
             input["invented_key"] = value;
             input
         };
-        assert!(!is_read(invented, "invented_key", |stored| Some(
+        assert!(!is_read(invented, "/invented_key", |stored| Some(
             Value::Object(stored.clone())
         )));
         for key in TYPE_KEYS {
@@ -297,7 +294,9 @@ mod tests {
                 input
             };
             assert!(
-                is_read(build, key, |stored| Some(Value::Object(stored.clone()))),
+                is_read(build, &format!("/{key}"), |stored| Some(Value::Object(
+                    stored.clone()
+                ))),
                 "type key {key} is listed and not read"
             );
         }
@@ -308,7 +307,7 @@ mod tests {
                 json!({"id": "user.t", "fields": {"title": field}})
             };
             assert!(
-                is_read(build, &format!("fields.title.{key}"), |stored| {
+                is_read(build, &format!("/fields/title/{key}"), |stored| {
                     stored["fields"].get("title").cloned()
                 }),
                 "field key {key} is listed and not read"
@@ -323,7 +322,7 @@ mod tests {
             for key in keys {
                 let build = |value: Value| json!({"id": "user.t", "fields": {"title": {"type": "string"}}, holder: {*key: value}});
                 assert!(
-                    is_read(build, &format!("{holder}.{key}"), |stored| stored
+                    is_read(build, &format!("/{holder}/{key}"), |stored| stored
                         .get(holder)
                         .cloned()),
                     "{holder} key {key} is listed and not read"

@@ -29,6 +29,7 @@ pub mod number;
 pub mod pattern;
 pub mod plugin;
 pub mod plugin_connector;
+pub mod pointer;
 pub mod query;
 pub mod recurrence;
 pub mod release;

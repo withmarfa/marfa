@@ -185,8 +185,8 @@ describe("a thumbnail field", () => {
     ).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     const named = refused.error?.error.details?.errors as
-      Array<{ field: string }> | undefined;
-    expect(named?.map((error) => error.field)).toEqual(["parent"]);
+      Array<{ path: string }> | undefined;
+    expect(named?.map((error) => error.path)).toEqual(["/parent"]);
 
     // The witness: a subtype declaring the parent's own thumbnail is taken.
     const alike = await thumbnailBelowAMiddleType("picture");
@@ -232,9 +232,9 @@ describe("a thumbnail field", () => {
     ).toBe(400);
     expect(texted.error?.error.code).toBe("inheritance_violation");
     const errors = texted.error?.error.details?.errors as
-      Array<{ field: string; code?: string }> | undefined;
-    expect(errors?.map((error) => [error.field, error.code])).toContainEqual([
-      "fields.cover.type",
+      Array<{ path: string; code?: string }> | undefined;
+    expect(errors?.map((error) => [error.path, error.code])).toContainEqual([
+      "/fields/cover/type",
       "inheritance_violation",
     ]);
     const same = await client.replaceType(parent, {
@@ -393,8 +393,10 @@ describe("a thumbnail field", () => {
       expect(refused.status).toBe(400);
       expect(refused.error?.error.code).toBe("invalid_properties");
       const errors = refused.error?.error.details?.errors as
-        Array<{ field: string }> | undefined;
-      expect(errors?.map((error) => error.field)).toContain("thumbnail");
+        Array<{ path: string }> | undefined;
+      expect(errors?.map((error) => error.path)).toContain(
+        "/properties/thumbnail",
+      );
     }
   });
 
@@ -423,9 +425,9 @@ describe("a thumbnail field", () => {
     expect(
       (
         refused.error?.error.details?.errors as
-          Array<{ field: string }> | undefined
-      )?.map((error) => error.field),
-    ).toContain("thumbnail");
+          Array<{ path: string }> | undefined
+      )?.map((error) => error.path),
+    ).toContain("/properties/thumbnail");
     const kept = await client.getItem(id);
     expect(kept.ok && kept.data.item.properties.thumbnail).toBe(replaced);
 
@@ -450,13 +452,13 @@ describe("a thumbnail field", () => {
       | {
           index?: number;
           code?: string;
-          details?: { errors?: Array<{ field: string }> };
+          details?: { errors?: Array<{ path: string }> };
         }
       | undefined;
     expect(details?.index).toBe(1);
     expect(details?.code).toBe("invalid_properties");
-    expect(details?.details?.errors?.map((error) => error.field)).toContain(
-      "thumbnail",
+    expect(details?.details?.errors?.map((error) => error.path)).toContain(
+      "/properties/thumbnail",
     );
     const rolledBack = await client.search(marker, { limit: 10 });
     expect(rolledBack.ok).toBe(true);
@@ -662,9 +664,9 @@ describe("the thumbnail of a shipped type", () => {
         expect(
           (
             refused.error?.error.details?.errors as
-              Array<{ field: string }> | undefined
-          )?.map((error) => error.field),
-        ).toContain("thumbnail");
+              Array<{ path: string }> | undefined
+          )?.map((error) => error.path),
+        ).toContain("/properties/thumbnail");
       }
       // The witness: the same item at the cap is taken.
       const atCap = await createShipped(entry, uri(padded(CAP)));

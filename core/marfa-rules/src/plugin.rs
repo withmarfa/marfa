@@ -1,6 +1,7 @@
 //! A plugin: the source folder it is written in, the bundle that installs it, the index a
 //! release lists, and what a newer version of an installed plugin may change.
 
+use crate::pointer::token;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::{Map, Value, json};
@@ -123,13 +124,13 @@ fn fault(path: impl Into<String>, code: &'static str, message: impl Into<String>
 fn text_field(object: &Obj, key: &str, cap: usize, faults: &mut Vec<Problem>) {
     match object.get(key) {
         None => faults.push(fault(
-            key,
+            format!("/{key}"),
             "missing_required_field",
             format!("{key} is required"),
         )),
         Some(Value::String(text)) if !text.trim().is_empty() && text.chars().count() <= cap => {}
         Some(_) => faults.push(fault(
-            key,
+            format!("/{key}"),
             "validation_error",
             format!("{key} must be text of 1 to {cap} characters"),
         )),
@@ -140,13 +141,13 @@ fn identity_faults(object: &Obj) -> Vec<Problem> {
     let mut faults = Vec::new();
     match object.get("name") {
         None => faults.push(fault(
-            "name",
+            "/name",
             "missing_required_field",
             "name is required",
         )),
         Some(Value::String(name)) if is_name(name) => {}
         Some(_) => faults.push(fault(
-            "name",
+            "/name",
             "validation_error",
             format!(
                 "name must be lowercase words and numbers joined by hyphens, starting with a word, at most {NAME_CAP} characters"
@@ -157,10 +158,10 @@ fn identity_faults(object: &Obj) -> Vec<Problem> {
     text_field(object, "description", DESCRIPTION_CAP, &mut faults);
     text_field(object, "maker", NAME_CAP, &mut faults);
     match object.get("mark") {
-        None => faults.push(fault("mark", "missing_required_field", "mark is required")),
+        None => faults.push(fault("/mark", "missing_required_field", "mark is required")),
         Some(mark) => {
             if let Some(issue) = icon_issue(Some(mark), "mark") {
-                faults.push(fault("mark", "invalid_schema", issue.message()));
+                faults.push(fault("/mark", "invalid_schema", issue.message()));
             }
         }
     }
@@ -169,7 +170,7 @@ fn identity_faults(object: &Obj) -> Vec<Problem> {
         && !connector.is_object()
     {
         faults.push(fault(
-            CONNECTOR,
+            format!("/{CONNECTOR}"),
             "validation_error",
             "connector must be an object",
         ));
@@ -180,13 +181,13 @@ fn identity_faults(object: &Obj) -> Vec<Problem> {
 fn version_field(object: &Obj, key: &str, faults: &mut Vec<Problem>) {
     match object.get(key) {
         None => faults.push(fault(
-            key,
+            format!("/{key}"),
             "missing_required_field",
             format!("{key} is required"),
         )),
         Some(Value::String(text)) if Version::parse(text).is_some() => {}
         Some(_) => faults.push(fault(
-            key,
+            format!("/{key}"),
             "validation_error",
             format!("{key} must be a release version such as 1.2.3"),
         )),
@@ -197,7 +198,7 @@ fn list_of_objects<'a>(object: &'a Obj, key: &str, faults: &mut Vec<Problem>) ->
     match object.get(key) {
         None => {
             faults.push(fault(
-                key,
+                format!("/{key}"),
                 "missing_required_field",
                 format!("{key} is required"),
             ));
@@ -209,7 +210,7 @@ fn list_of_objects<'a>(object: &'a Obj, key: &str, faults: &mut Vec<Problem>) ->
                 match entry.as_object() {
                     Some(entry) => held.push(entry),
                     None => faults.push(fault(
-                        format!("{key}.{at}"),
+                        format!("/{}/{}", token(key), token(at)),
                         "validation_error",
                         format!("Each entry of {key} must be an object"),
                     )),
@@ -219,7 +220,7 @@ fn list_of_objects<'a>(object: &'a Obj, key: &str, faults: &mut Vec<Problem>) ->
         }
         Some(_) => {
             faults.push(fault(
-                key,
+                format!("/{key}"),
                 "validation_error",
                 format!("{key} must be an array"),
             ));
@@ -235,7 +236,7 @@ pub fn bundle_faults(bundle: &Obj) -> Vec<Problem> {
         .filter(|key| !BUNDLE_KEYS.contains(&key.as_str()))
         .map(|key| {
             fault(
-                key.as_str(),
+                format!("/{key}"),
                 "validation_error",
                 format!("A plugin bundle holds no {key}"),
             )
@@ -244,12 +245,12 @@ pub fn bundle_faults(bundle: &Obj) -> Vec<Problem> {
     match bundle.get("format") {
         Some(format) if format.as_u64() == Some(FORMAT) => {}
         Some(_) => faults.push(fault(
-            "format",
+            "/format",
             "validation_error",
             format!("format must be {FORMAT}, the bundle format this server reads"),
         )),
         None => faults.push(fault(
-            "format",
+            "/format",
             "missing_required_field",
             "format is required",
         )),
@@ -261,7 +262,7 @@ pub fn bundle_faults(bundle: &Obj) -> Vec<Problem> {
     for (at, definition) in types.iter().enumerate() {
         let Some(id) = definition.get("id").and_then(Value::as_str) else {
             faults.push(fault(
-                format!("types.{at}.id"),
+                format!("/types/{}/id", token(at)),
                 "missing_required_field",
                 "Each type names its id",
             ));
@@ -269,14 +270,14 @@ pub fn bundle_faults(bundle: &Obj) -> Vec<Problem> {
         };
         if !seen.insert(id) {
             faults.push(fault(
-                format!("types.{at}.id"),
+                format!("/types/{}/id", token(at)),
                 "validation_error",
                 format!("The bundle names {id} more than once"),
             ));
         }
         if let Some(root) = reserved_root(id) {
             faults.push(fault(
-                format!("types.{at}.id"),
+                format!("/types/{}/id", token(at)),
                 "forbidden",
                 reserved_message(root),
             ));
@@ -287,7 +288,7 @@ pub fn bundle_faults(bundle: &Obj) -> Vec<Problem> {
     for (at, definition) in edge_types.iter().enumerate() {
         match definition.get("id").and_then(Value::as_str) {
             Some(id) if own_edges.contains_key(id) => faults.push(fault(
-                format!("edge_types.{at}.id"),
+                format!("/edge_types/{}/id", token(at)),
                 "validation_error",
                 format!("The bundle names edge type {id} more than once"),
             )),
@@ -295,7 +296,7 @@ pub fn bundle_faults(bundle: &Obj) -> Vec<Problem> {
                 own_edges.insert(id, definition);
             }
             None => faults.push(fault(
-                format!("edge_types.{at}.id"),
+                format!("/edge_types/{}/id", token(at)),
                 "missing_required_field",
                 "Each edge type names its id",
             )),
@@ -440,7 +441,7 @@ fn manifest_faults(manifest: &Obj, edges: &BTreeMap<&str, &Obj>) -> Vec<Problem>
             } else {
                 format!("plugin.json holds no {key}")
             };
-            fault(key.as_str(), "validation_error", said)
+            fault(format!("/{key}"), "validation_error", said)
         })
         .collect();
     faults.extend(identity_faults(manifest));
@@ -471,12 +472,12 @@ impl SourceVerdict {
 fn edge_type_problem(path: &str, issues: EdgeIssues) -> Problem {
     match issues {
         EdgeIssues::Missing { field } => fault(
-            format!("{path}: {field}"),
+            format!("{path}: /{field}"),
             "missing_required_field",
             format!("{field} is required"),
         ),
         EdgeIssues::Validation { message, field } => fault(
-            format!("{path}: {}", field.unwrap_or_default()),
+            field.map_or_else(|| path.to_string(), |field| format!("{path}: /{field}")),
             "validation_error",
             message,
         ),
@@ -1232,7 +1233,7 @@ mod tests {
         assert!(
             refused
                 .iter()
-                .any(|held| held.path == "plugin.json: version"),
+                .any(|held| held.path == "plugin.json: /version"),
             "{refused:?}"
         );
     }
@@ -1260,7 +1261,7 @@ mod tests {
         bundle.insert("connector".into(), json!({ "anything": [1, 2] }));
         let faults = bundle_faults(&bundle);
         assert!(
-            faults.iter().any(|held| held.path == "connector.anything"),
+            faults.iter().any(|held| held.path == "/connector/anything"),
             "{faults:?}"
         );
         let id = bundle["types"][0]["id"].clone();
@@ -1277,11 +1278,14 @@ mod tests {
         bundle.insert("extra".into(), json!(true));
         bundle["types"][0]["id"] = json!("app.acme.ticket");
         let faults = bundle_faults(&bundle);
-        assert!(faults.iter().any(|held| held.path == "extra"), "{faults:?}");
+        assert!(
+            faults.iter().any(|held| held.path == "/extra"),
+            "{faults:?}"
+        );
         assert!(
             faults
                 .iter()
-                .any(|held| held.path == "types.0.id" && held.code == "forbidden")
+                .any(|held| held.path == "/types/0/id" && held.code == "forbidden")
         );
     }
 
@@ -1563,7 +1567,7 @@ mod tests {
             .collect();
         assert_eq!(
             paths,
-            ["plugin.json: connector.kinds.0.default_mapping.fields.opened_by.from"],
+            ["plugin.json: /connector/kinds/0/default_mapping/fields/opened_by/from"],
             "{refused:?}"
         );
     }

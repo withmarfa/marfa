@@ -17,7 +17,7 @@ use crate::app::outbound::address::names_private_literal;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Breach {
-    pub path: &'static str,
+    pub key: &'static str,
     pub message: String,
 }
 
@@ -180,7 +180,7 @@ pub fn seed_lines(seeds: &super::registry::Seeds, start: &Fixed) -> Vec<String> 
     judge(&before, &after, &touched, start, sign_in)
         .into_iter()
         .filter_map(|breach| {
-            let entry = registry::entry(breach.path)?;
+            let entry = registry::entry(breach.key)?;
             let words = registry::ENTRIES
                 .iter()
                 .fold(breach.message, |words, other| {
@@ -200,13 +200,13 @@ fn version_windows(judged: &Judged) -> Vec<Breach> {
     let mut breaches = Vec::new();
     if daily < recent {
         breaches.push(Breach {
-            path: "version_daily_snapshot_days",
+            key: "version_daily_snapshot_days",
             message: "must be at least version_recent_days".to_string(),
         });
     }
     if weekly < daily {
         breaches.push(Breach {
-            path: "version_weekly_snapshot_days",
+            key: "version_weekly_snapshot_days",
             message: "must be at least version_daily_snapshot_days".to_string(),
         });
     }
@@ -238,12 +238,12 @@ fn posthog_pair(judged: &Judged) -> Vec<Breach> {
     };
     let breach = if judged.names(set) {
         Breach {
-            path: set,
+            key: set,
             message: format!("needs {unset} set too"),
         }
     } else {
         Breach {
-            path: unset,
+            key: unset,
             message: format!("cannot be removed while {set} is set; remove both together"),
         }
     };
@@ -260,7 +260,7 @@ fn reporting_needs_a_receiver(judged: &Judged) -> Vec<Breach> {
                 && lacks_receiver(judged.after, entry.key)
         })
         .map(|entry| Breach {
-            path: entry.key,
+            key: entry.key,
             message: if entry.key == HEARTBEAT_ENABLED.entry.key {
                 "needs heartbeat_url to be set"
             } else {
@@ -301,7 +301,7 @@ fn destinations_are_public(judged: &Judged) -> Vec<Breach> {
         (switch_named || judged.names(key)) && url.as_deref().is_some_and(names_private_literal)
     })
     .map(|(path, _)| Breach {
-        path,
+        key: path,
         message: format!(
             "names an address that is not public; allow one by setting allow_private_addresses \
              to true, from the private local command or an app signed in to within {} minutes",
@@ -337,14 +337,14 @@ fn otlp_signal_needs_base(judged: &Judged) -> Vec<Breach> {
         return named
             .into_iter()
             .map(|path| Breach {
-                path,
+                key: path,
                 message: format!("needs {} set too", base.key),
             })
             .collect();
     }
     match lonely.first() {
         Some(signal) => vec![Breach {
-            path: base.key,
+            key: base.key,
             message: format!("cannot be removed while {signal} is set; remove it too"),
         }],
         None => Vec::new(),
@@ -363,7 +363,7 @@ fn one_backup_destination(judged: &Judged) -> Vec<Breach> {
         (OBJECT_STORE_BUCKET.entry.key, BACKUP_PATH.entry.key)
     };
     vec![Breach {
-        path,
+        key: path,
         message: format!("cannot be set while {other} is; backups go to one place"),
     }]
 }
@@ -392,7 +392,7 @@ fn virtual_host_is_a_host(judged: &Judged) -> Vec<Breach> {
     .find(|key| judged.names(key))
     .unwrap_or(why.key());
     vec![Breach {
-        path,
+        key: path,
         message: why.reason().to_string(),
     }]
 }
@@ -425,7 +425,7 @@ fn backup_path_outside_the_data(judged: &Judged) -> Vec<Breach> {
         .into_iter()
         .filter(|(_, kept)| folder.starts_with(kept))
         .map(|(what, kept)| Breach {
-            path: BACKUP_PATH.entry.key,
+            key: BACKUP_PATH.entry.key,
             message: format!(
                 "names a folder inside the {what} {}; a backup there is lost with what it backs \
                  up, so name a folder outside it, best on another disk",
@@ -447,12 +447,12 @@ fn sign_in_is_an_address(judged: &Judged) -> Vec<Breach> {
     }
     if judged.names("sign_in_address") {
         vec![Breach {
-            path: "sign_in_address",
+            key: "sign_in_address",
             message: "must be one of addresses".to_string(),
         }]
     } else {
         vec![Breach {
-            path: "addresses",
+            key: "addresses",
             message: format!("must include the sign-in address {sign_in}"),
         }]
     }

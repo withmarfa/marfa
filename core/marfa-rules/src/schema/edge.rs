@@ -1,5 +1,6 @@
 //! An edge type registration: the request and the form the registry stores.
 
+use crate::pointer::token;
 use serde_json::{Map, Value, json};
 
 use super::field::{Shape, Stray, normalize_field, validate_field_shape};
@@ -147,27 +148,27 @@ pub fn request_shape(body: &Obj) -> Result<(), EdgeIssues> {
         let Some(definition) = definition.as_object() else {
             return Err(invalid(
                 format!("property_schema.{name} is an object"),
-                Some(&format!("property_schema.{name}")),
+                Some(&format!("/property_schema/{}", token(name))),
             ));
         };
         if !definition.get("type").is_some_and(Value::is_string) {
             return Err(invalid(
                 format!("property_schema.{name}.type is a string"),
-                Some(&format!("property_schema.{name}.type")),
+                Some(&format!("/property_schema/{}/type", token(name))),
             ));
         }
         for key in ["type", "items_type"] {
             if matches!(text(definition, key), Some("thumbnail" | "status")) {
                 return Err(invalid(
                     "An edge never carries a thumbnail or a status",
-                    Some(&format!("property_schema.{name}.{key}")),
+                    Some(&format!("/property_schema/{}/{}", token(name), token(key))),
                 ));
             }
         }
         if text(definition, "format") == Some("thumbnail") {
             return Err(invalid(
                 "An edge never carries a thumbnail",
-                Some(&format!("property_schema.{name}.format")),
+                Some(&format!("/property_schema/{}/format", token(name))),
             ));
         }
         if definition.get("items_type").is_some_and(|v| !v.is_string())
@@ -242,7 +243,7 @@ pub fn edge_type_from_request(
             normalized.insert(name.clone(), definition.clone());
             continue;
         }
-        let prefix = format!("property_schema.{name}");
+        let prefix = format!("/property_schema/{}", token(name));
         let mut found = Vec::new();
         validate_field_shape(
             name,
@@ -256,7 +257,7 @@ pub fn edge_type_from_request(
         );
         if judging == Judging::Restore {
             found.retain(|issue| {
-                issue.field == format!("{prefix}.format") || issue.field == format!("{prefix}.type")
+                issue.field == format!("{prefix}/format") || issue.field == format!("{prefix}/type")
             });
         }
         match definition.as_object() {
@@ -413,15 +414,15 @@ mod tests {
             Ok(())
         );
         for (property, path) in [
-            (json!({"type": "array"}), "property_schema.p.items_type"),
-            (json!({"type": "enum"}), "property_schema.p.enum_values"),
+            (json!({"type": "array"}), "/property_schema/p/items_type"),
+            (json!({"type": "enum"}), "/property_schema/p/enum_values"),
             (
                 json!({"type": "enum", "enum_values": []}),
-                "property_schema.p.enum_values",
+                "/property_schema/p/enum_values",
             ),
             (
                 json!({"type": "string", "enum_values": ["a"]}),
-                "property_schema.p.enum_values",
+                "/property_schema/p/enum_values",
             ),
         ] {
             assert_eq!(
@@ -458,7 +459,7 @@ mod tests {
         let format = json!({"type": "integer", "format": "url"});
         assert_eq!(
             judged(format, Judging::Restore),
-            Err(vec!["property_schema.p.format".to_string()])
+            Err(vec!["/property_schema/p/format".to_string()])
         );
     }
 
@@ -478,7 +479,7 @@ mod tests {
                 json!({"type": "integer", "format": "url"}),
                 Judging::Evolve(&held)
             ),
-            Err(vec!["property_schema.p.format".to_string()])
+            Err(vec!["/property_schema/p/format".to_string()])
         );
     }
 
@@ -520,9 +521,9 @@ mod tests {
         assert_eq!(
             named,
             [
-                "property_schema.a.type",
-                "property_schema.b.items_type",
-                "property_schema.c.enum_values"
+                "/property_schema/a/type",
+                "/property_schema/b/items_type",
+                "/property_schema/c/enum_values"
             ]
         );
     }
@@ -554,7 +555,7 @@ mod tests {
     fn an_array_naming_no_field_type_is_refused_by_a_registration() {
         assert_eq!(
             registered(json!({"type": "array", "items_type": "somethingelse"})),
-            Err(vec!["property_schema.p.items_type".to_string()])
+            Err(vec!["/property_schema/p/items_type".to_string()])
         );
         assert!(
             judged(

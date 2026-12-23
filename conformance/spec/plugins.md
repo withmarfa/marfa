@@ -180,7 +180,7 @@ A plugin's connector is described by the bundle's `connector` object and recorde
 
 ### `plugins/connector-shape`
 
-If `POST /plugins` sends a bundle whose `connector` object lacks a field `PluginConnector` in `openapi.json` requires, holds a key it does not define at any level, or gives a field another shape than it defines, then the server MUST answer `400 validation_error` with `details.errors` naming the path of each, such as `connector.kinds` or `connector.runs.where`.
+If `POST /plugins` sends a bundle whose `connector` object lacks a field `PluginConnector` in `openapi.json` requires, holds a key it does not define at any level, or gives a field another shape than it defines, then the server MUST answer `400 validation_error` with `details.errors` naming the path of each, such as `/connector/kinds` or `/connector/runs/where`.
 
 **Reason:** a field the server does not read is one a connector host would act on without the owner's knowing, so a later field is a change to the contract, not something a bundle adds.
 
@@ -210,7 +210,7 @@ If a bundle's `connector.inbound` names as `event_header` or `signature.header` 
 
 ### `plugins/inbound-header-same`
 
-If a bundle's `connector.inbound` names the same header, in any case, as `event_header` and as `signature.header`, then the server MUST answer `400 validation_error` with `details.errors` naming `connector.inbound.signature.header`, and install nothing.
+If a bundle's `connector.inbound` names the same header, in any case, as `event_header` and as `signature.header`, then the server MUST answer `400 validation_error` with `details.errors` naming `/connector/inbound/signature/header`, and install nothing.
 
 **Reason:** a delivery's one header cannot carry both the event and the signature.
 
@@ -218,7 +218,7 @@ If a bundle's `connector.inbound` names the same header, in any case, as `event_
 
 ### `plugins/connector-interval`
 
-If a bundle's `connector.runs.every_minutes` is present and is not a whole number from 5 to 1440, then the server MUST answer `400 validation_error` with `details.errors` naming `connector.runs.every_minutes`, and install nothing.
+If a bundle's `connector.runs.every_minutes` is present and is not a whole number from 5 to 1440, then the server MUST answer `400 validation_error` with `details.errors` naming `/connector/runs/every_minutes`, and install nothing.
 
 **Reason:** the interval is how often a connector host starts the connector, so a bundle declares it as a whole number of minutes, and the bounds keep a connector from running more than every five minutes or less than daily. A bundle that declares none runs every 15 minutes.
 
@@ -226,7 +226,7 @@ If a bundle's `connector.runs.every_minutes` is present and is not a whole numbe
 
 ### `plugins/connector-source`
 
-If a bundle's `connector.source` has Unicode `White_Space` at either end, is empty, is longer than 200 characters, is `.` or `..`, or, ignoring case, starts with `oauth:`, `restored:`, `connector-host:` or `import:`, then the server MUST answer `400 validation_error` with `details.errors` naming `connector.source`.
+If a bundle's `connector.source` has Unicode `White_Space` at either end, is empty, is longer than 200 characters, is `.` or `..`, or, ignoring case, starts with `oauth:`, `restored:`, `connector-host:` or `import:`, then the server MUST answer `400 validation_error` with `details.errors` naming `/connector/source`.
 
 **Reason:** the connector's key holds the source as its own, so it follows the rules a key's source follows (`keys-and-oauth/claims-reserved`).
 
@@ -242,7 +242,7 @@ If a kind in a bundle's `connector.kinds` names as its `type` an identifier that
 
 ### `plugins/connector-edge-types`
 
-If a bundle's `connector.edge_types` is not an array, or holds an entry that is not an edge type identifier, names an edge type a second time, names one under `core`, `system`, `marfa`, `app` or `user`, names one whose `from_type_constraints` or `to_type_constraints` holds a `system` type, or names one that is neither the `id` of one of the bundle's `edge_types` nor an edge type Marfa ships, then the server MUST answer `400 validation_error` with `details.errors` naming `connector.edge_types`, or `connector.edge_types.<index>` for each such entry.
+If a bundle's `connector.edge_types` is not an array, or holds an entry that is not an edge type identifier, names an edge type a second time, names one under `core`, `system`, `marfa`, `app` or `user`, names one whose `from_type_constraints` or `to_type_constraints` holds a `system` type, or names one that is neither the `id` of one of the bundle's `edge_types` nor an edge type Marfa ships, then the server MUST answer `400 validation_error` with `details.errors` naming `/connector/edge_types`, or `/connector/edge_types/<index>` for each such entry.
 
 **Reason:** the connector's key writes each edge type the list names (`plugins/host-mint-holds`), so the list holds only edge types a connector may write: its plugin's own, or ones Marfa ships whose ends are not the server's own types, such as `in-folder`.
 
@@ -294,13 +294,13 @@ If a setting of a bundle's connector gives a `multiline` that is not `true` or `
 
 ### `plugins/connector-sign-in`
 
-If a bundle's `connector.sign_in` names in `client_id_setting`, `client_secret_setting` or `token_setting` a setting the connector does not declare, or names in `client_secret_setting` or `token_setting` a setting whose `secret` is not `true`, then the server MUST answer `400 validation_error` with `details.errors` naming that field of `connector.sign_in`.
+If a bundle's `connector.sign_in` names in `client_id_setting`, `client_secret_setting` or `token_setting` a setting the connector does not declare, or names in `client_secret_setting` or `token_setting` a setting whose `secret` is not `true`, then the server MUST answer `400 validation_error` with `details.errors` naming that field of `/connector/sign_in`.
 
 **Tests:** `compliance/plugin-connectors.test.ts › refuses 400 validation_error a connector section with an unknown key, no kinds, a kind type outside the bundle, a choice with no choices, a secret with a default or a sign-in naming an undeclared setting, naming each path and installing nothing`.
 
 ### `plugins/connector-code-url`
 
-If a bundle's `connector.code` gives a `url` that is not an absolute address with the scheme `https` and a host, that holds a user name or a password, or that is longer than 2048 characters, then the server MUST answer `400 validation_error` with `details.errors` naming `connector.code.url`.
+If a bundle's `connector.code` gives a `url` that is not an absolute address with the scheme `https` and a host, that holds a user name or a password, or that is longer than 2048 characters, then the server MUST answer `400 validation_error` with `details.errors` naming `/connector/code/url`.
 
 **Reason:** a connector host fetches the connector's code from this address. `https` keeps the code from being changed on the way, and a bundle anyone can read carries no credential.
 
@@ -308,7 +308,7 @@ If a bundle's `connector.code` gives a `url` that is not an absolute address wit
 
 ### `plugins/connector-code-sha256`
 
-If a bundle's `connector.code` gives a `sha256` that is not 64 characters, each a digit or a lowercase letter from `a` to `f`, then the server MUST answer `400 validation_error` with `details.errors` naming `connector.code.sha256`.
+If a bundle's `connector.code` gives a `sha256` that is not 64 characters, each a digit or a lowercase letter from `a` to `f`, then the server MUST answer `400 validation_error` with `details.errors` naming `/connector/code/sha256`.
 
 **Reason:** a connector host runs the code it fetched only when its SHA-256 matches this one, and the bundle's `fingerprint` (`plugins/install-fingerprint`) covers it.
 
@@ -316,7 +316,7 @@ If a bundle's `connector.code` gives a `sha256` that is not 64 characters, each 
 
 ### `plugins/connector-code-size`
 
-If a bundle's `connector.code` gives a `size` that is not an integer from 1 to 268435456, then the server MUST answer `400 validation_error` with `details.errors` naming `connector.code.size`.
+If a bundle's `connector.code` gives a `size` that is not an integer from 1 to 268435456, then the server MUST answer `400 validation_error` with `details.errors` naming `/connector/code/size`.
 
 **Reason:** a connector host stops a fetch that passes the size, so a wrong address cannot fill its disk.
 
@@ -332,7 +332,7 @@ When the server takes a later version of an installed plugin for `POST /plugins`
 
 ### `plugins/connector-default-mapping`
 
-If a kind in a bundle's `connector.kinds` gives a `default_mapping` that holds a member other than `enabled`, `tier`, `status_overrides` and `fields`, such as `tags` or `favorite`, or an `enabled` that is not a boolean, or that `PUT /plugins/{name}/connector/mapping` would refuse as the kind's entry with its own type as `target_type`, then the server MUST answer `400 validation_error` with `details.errors` naming each fault as a `path` under `connector.kinds.<index>.default_mapping`.
+If a kind in a bundle's `connector.kinds` gives a `default_mapping` that holds a member other than `enabled`, `tier`, `status_overrides` and `fields`, such as `tags` or `favorite`, or an `enabled` that is not a boolean, or that `PUT /plugins/{name}/connector/mapping` would refuse as the kind's entry with its own type as `target_type`, then the server MUST answer `400 validation_error` with `details.errors` naming each fault as a `path` under `/connector/kinds/<index>/default_mapping`.
 
 **Reason:** a default lands a kind on its own type, where the key's type map alone decides what the connector writes (`plugins/reach-own-types`). A default the server takes is the one it answers, gives tiers by and reaches by, so the three never disagree. A default that turns the kind off is judged by shape alone, as a saved kind that is off is (`plugins/mapping-disabled-shape`). The owner's `tags` and `favorite` are not a default: a kind that does not want them does not declare them (`plugins/connector-kind-flags`).
 
@@ -340,7 +340,7 @@ If a kind in a bundle's `connector.kinds` gives a `default_mapping` that holds a
 
 ### `plugins/connector-kind-flags`
 
-If a kind in a bundle's `connector.kinds` gives `tags` or `favorite` that is not a boolean, then the server MUST answer `400 validation_error` with `details.errors` naming each path, such as `connector.kinds.<index>.tags`.
+If a kind in a bundle's `connector.kinds` gives `tags` or `favorite` that is not a boolean, then the server MUST answer `400 validation_error` with `details.errors` naming each path, such as `/connector/kinds/<index>/tags`.
 
 **Reason:** `tags` and `favorite` on a kind say that the kind brings the person's own tags and favorite flag, so the owner's mapping offers a choice for each (`plugins/mapping-tags-default`).
 
@@ -632,7 +632,7 @@ When the server makes a host for `POST /connector-hosts` with a `name`, the serv
 
 ### `plugins/host-name`
 
-If `POST /connector-hosts` names no `name`, or a `name` that is not text of 1 to 100 characters once trimmed, then the server MUST answer `400 validation_error` with `details.errors` naming `name`.
+If `POST /connector-hosts` names no `name`, or a `name` that is not text of 1 to 100 characters once trimmed, then the server MUST answer `400 validation_error` with `details.errors` naming `/name`.
 
 **Tests:** `compliance/connector-hosts.test.ts › makes a host and a one-time link that answers the code once, in the link's fragment, for 15 minutes`.
 
@@ -1168,7 +1168,7 @@ If a caller sends `POST /plugins/{name}/connector/sign-in` while the setting `cl
 
 ### `plugins/sign-in-return-to`
 
-If the body of `POST /plugins/{name}/connector/sign-in` gives a `return_to` that is not text of 1 to 2048 characters naming a path, an address on the origin of the server's sign-in address, or a redirect URI as `plugins/sign-in-return-to-app` allows, then the server MUST answer `400 validation_error` with `details.errors` holding an entry whose `path` is `return_to`.
+If the body of `POST /plugins/{name}/connector/sign-in` gives a `return_to` that is not text of 1 to 2048 characters naming a path, an address on the origin of the server's sign-in address, or a redirect URI as `plugins/sign-in-return-to-app` allows, then the server MUST answer `400 validation_error` with `details.errors` holding an entry whose `path` is `/return_to`.
 
 **Reason:** the callback sends the owner's browser to `return_to` with no credential, so it goes nowhere but the server's own pages and the calling app.
 
@@ -1624,13 +1624,13 @@ If `PUT /plugins/{name}/connector/mapping` sends a body that is not an object ho
 
 ### `plugins/mapping-unknown-kind`
 
-If `PUT /plugins/{name}/connector/mapping` names in `kinds` a kind the plugin's `connector` does not name, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>`.
+If `PUT /plugins/{name}/connector/mapping` names in `kinds` a kind the plugin's `connector` does not name, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>`.
 
 **Tests:** `compliance/connector-mapping.test.ts › refuses 400 validation_error a mapping whose shape is wrong, naming each path`.
 
 ### `plugins/mapping-target-type`
 
-If `PUT /plugins/{name}/connector/mapping` gives an enabled kind a `target_type` that names no registered type, that sits under `system`, or that the caller's type map does not grant write on, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.target_type`.
+If `PUT /plugins/{name}/connector/mapping` gives an enabled kind a `target_type` that names no registered type, that sits under `system`, or that the caller's type map does not grant write on, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>/target_type`.
 
 **Reason:** a mapping gives the connector's key write on its target type for the connector's own items (`plugins/reach-target-own-source`), and with `owner_items` for the owner's items too (`plugins/reach-owner-write`), so no caller hands on a write it does not hold.
 
@@ -1638,7 +1638,7 @@ If `PUT /plugins/{name}/connector/mapping` gives an enabled kind a `target_type`
 
 ### `plugins/mapping-required-field`
 
-If `PUT /plugins/{name}/connector/mapping` gives an enabled kind a `target_type` with a required field that no entry in its `fields` fills with `from`, `fixed` or, for a field of type `string`, `template`, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.fields.<field>`.
+If `PUT /plugins/{name}/connector/mapping` gives an enabled kind a `target_type` with a required field that no entry in its `fields` fills with `from`, `fixed` or, for a field of type `string`, `template`, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>/fields/<field>`.
 
 **Reason:** the connector could not write an item the target type takes. The owner fills such a field with a fixed value.
 
@@ -1646,25 +1646,25 @@ If `PUT /plugins/{name}/connector/mapping` gives an enabled kind a `target_type`
 
 ### `plugins/mapping-field-unknown`
 
-If `PUT /plugins/{name}/connector/mapping` names in an enabled kind's `fields` a field its `target_type` does not declare, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.fields.<field>`.
+If `PUT /plugins/{name}/connector/mapping` names in an enabled kind's `fields` a field its `target_type` does not declare, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>/fields/<field>`.
 
 **Tests:** `compliance/connector-mapping.test.ts › refuses a from naming no field of the kind's own type, a fixed value the field refuses, a template on a field that is not text and an unknown field`.
 
 ### `plugins/mapping-from-unknown`
 
-If an entry of an enabled kind's `fields` holds a `from` naming a field the kind's own type does not declare, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.fields.<field>.from`.
+If an entry of an enabled kind's `fields` holds a `from` naming a field the kind's own type does not declare, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>/fields/<field>/from`.
 
 **Tests:** `compliance/connector-mapping.test.ts › refuses a from naming no field of the kind's own type, a fixed value the field refuses, a template on a field that is not text and an unknown field`.
 
 ### `plugins/mapping-fixed-fit`
 
-If an entry of an enabled kind's `fields` holds a `fixed` value that the target field would refuse in an item of `target_type`, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.fields.<field>.fixed`.
+If an entry of an enabled kind's `fields` holds a `fixed` value that the target field would refuse in an item of `target_type`, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>/fields/<field>/fixed`.
 
 **Tests:** `compliance/connector-mapping.test.ts › refuses a from naming no field of the kind's own type, a fixed value the field refuses, a template on a field that is not text and an unknown field`.
 
 ### `plugins/mapping-template-text`
 
-If an entry of an enabled kind's `fields` holds a `template` for a target field whose type is not `string`, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.fields.<field>.template`.
+If an entry of an enabled kind's `fields` holds a `template` for a target field whose type is not `string`, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>/fields/<field>/template`.
 
 **Reason:** a template renders text. The server stores it and never renders it: the connector does, as it writes.
 
@@ -1672,7 +1672,7 @@ If an entry of an enabled kind's `fields` holds a `template` for a target field 
 
 ### `plugins/mapping-status-override`
 
-If an enabled kind's `status_overrides` names a word that the kind's own type does not declare as a status word, or maps a word to one that `target_type` does not declare as a status word, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.status_overrides.<word>`.
+If an enabled kind's `status_overrides` names a word that the kind's own type does not declare as a status word, or maps a word to one that `target_type` does not declare as a status word, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>/status_overrides/<word>`.
 
 **Reason:** status words map through their group, and an override replaces that for one word, into any group the target type holds.
 
@@ -1718,13 +1718,13 @@ The server MUST NOT answer `tags` for a kind that does not declare `tags`, nor `
 
 ### `plugins/mapping-tags-undeclared`
 
-If `PUT /plugins/{name}/connector/mapping` gives `tags` or `favorite` to a kind that does not declare it, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.tags` or `kinds.<kind>.favorite`.
+If `PUT /plugins/{name}/connector/mapping` gives `tags` or `favorite` to a kind that does not declare it, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>/tags` or `/kinds/<kind>/favorite`.
 
 **Tests:** `compliance/connector-mapping-choices.test.ts › refuses tags or favorite on a kind that does not declare it, and a favorite or tags of the wrong shape, naming each path`.
 
 ### `plugins/mapping-tags-field`
 
-If `PUT /plugins/{name}/connector/mapping` gives an enabled kind `tags` of `{ "field": <name> }` where its `target_type` declares no field of that name or one that is not a list of text, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.tags.field`.
+If `PUT /plugins/{name}/connector/mapping` gives an enabled kind `tags` of `{ "field": <name> }` where its `target_type` declares no field of that name or one that is not a list of text, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>/tags/field`.
 
 **Reason:** a comma-joined text cannot be carried back to the service, so only a list of text holds the tags. A kind that is off is judged by shape alone (`plugins/mapping-disabled-shape`), so a target type that lost the field does not stop the owner turning the kind off.
 
@@ -1732,7 +1732,7 @@ If `PUT /plugins/{name}/connector/mapping` gives an enabled kind `tags` of `{ "f
 
 ### `plugins/mapping-tags-field-once`
 
-If `PUT /plugins/{name}/connector/mapping` gives an enabled kind `tags` of `{ "field": <name> }` and also an entry for `<name>` in its `fields`, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.fields.<name>`.
+If `PUT /plugins/{name}/connector/mapping` gives an enabled kind `tags` of `{ "field": <name> }` and also an entry for `<name>` in its `fields`, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>/fields/<name>`.
 
 **Reason:** a field has one writer: the tags or the field's own entry.
 
@@ -1756,7 +1756,7 @@ The server MUST NOT answer `owner_items` for a kind whose `direction` is not `bo
 
 ### `plugins/mapping-owner-items-one-way`
 
-If `PUT /plugins/{name}/connector/mapping` gives `owner_items` to a kind whose `direction` is not `both`, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.owner_items`.
+If `PUT /plugins/{name}/connector/mapping` gives `owner_items` to a kind whose `direction` is not `both`, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>/owner_items`.
 
 **Reason:** a one-way kind never carries the owner's items to its service and back, so the choice would hand over write for nothing.
 
@@ -1764,7 +1764,7 @@ If `PUT /plugins/{name}/connector/mapping` gives `owner_items` to a kind whose `
 
 ### `plugins/mapping-owner-items-own-type`
 
-If `PUT /plugins/{name}/connector/mapping` gives an enabled kind `owner_items` `true` with a `target_type` that is one of its connector's kinds' own types, then the server MUST answer `400 validation_error` with `details.errors` naming `kinds.<kind>.owner_items`.
+If `PUT /plugins/{name}/connector/mapping` gives an enabled kind `owner_items` `true` with a `target_type` that is one of its connector's kinds' own types, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>/owner_items`.
 
 **Reason:** the key's type map alone decides the connector's own types (`plugins/reach-own-types`), so the choice could neither open nor close them.
 
@@ -2358,7 +2358,7 @@ Where the installed plugin has a `connector` as `plugins/mapping-not-found` read
 
 ### `plugins/preview-item`
 
-Where the installed plugin has a `connector` as `plugins/mapping-not-found` reads it, if `POST /plugins/{name}/connector/previews` names an `item_id` that no item whose `source` is the connector's source holds, then the server MUST answer `400 validation_error` with `details.errors` naming the path `item_id`, and store nothing.
+Where the installed plugin has a `connector` as `plugins/mapping-not-found` reads it, if `POST /plugins/{name}/connector/previews` names an `item_id` that no item whose `source` is the connector's source holds, then the server MUST answer `400 validation_error` with `details.errors` naming the path `/item_id`, and store nothing.
 
 **Reason:** the connector renders a preview from one of its own items. The answer is the same for an item that does not exist and for one under another source, so it reveals neither.
 
@@ -2366,7 +2366,7 @@ Where the installed plugin has a `connector` as `plugins/mapping-not-found` read
 
 ### `plugins/preview-draft`
 
-Where the installed plugin has a `connector` as `plugins/mapping-not-found` reads it, if `POST /plugins/{name}/connector/previews` holds a `mapping` that `PUT /plugins/{name}/connector/mapping` would refuse as the entry of `kind`, then the server MUST answer `400 validation_error` with `details.errors` naming each fault as a save names it, its `path` under `mapping` in place of `kinds.<kind>`, and store nothing.
+Where the installed plugin has a `connector` as `plugins/mapping-not-found` reads it, if `POST /plugins/{name}/connector/previews` holds a `mapping` that `PUT /plugins/{name}/connector/mapping` would refuse as the entry of `kind`, then the server MUST answer `400 validation_error` with `details.errors` naming each fault as a save names it, its `path` under `/mapping` in place of `/kinds/<kind>`, and store nothing.
 
 **Tests:** `compliance/connector-control.test.ts › refuses a preview of an unknown kind, of an item outside the connector's source, and of a draft a save would refuse, naming each path`.
 
@@ -2448,7 +2448,7 @@ If `POST /plugins/{name}/connector/previews/{id}` sends a body holding neither o
 
 ### `plugins/preview-result-form`
 
-If the `result` that `POST /plugins/{name}/connector/previews/{id}` sends holds a member other than `type`, `properties`, `title`, `tags` and `source_item`, gives as `type` other than the `target_type` of the preview's `mapping`, or of its kind in the mapping in force where its `mapping` is `null`, gives as `properties` other than an object, gives a `title` that is not text, gives `tags` that is not a list of text, or gives a `source_item` that is neither text nor `null`, then the server MUST answer `400 validation_error` with `details.errors` naming the path of each, such as `result.type`, and change nothing.
+If the `result` that `POST /plugins/{name}/connector/previews/{id}` sends holds a member other than `type`, `properties`, `title`, `tags` and `source_item`, gives as `type` other than the `target_type` of the preview's `mapping`, or of its kind in the mapping in force where its `mapping` is `null`, gives as `properties` other than an object, gives a `title` that is not text, gives `tags` that is not a list of text, or gives a `source_item` that is neither text nor `null`, then the server MUST answer `400 validation_error` with `details.errors` naming the path of each, such as `/result/type`, and change nothing.
 
 **Reason:** an app and a connector agree on one form: the item as it would land, its target type and its fields in `properties`, with the title it would show, the tags it would land with and the `id` of the item it was rendered from, or `null` where the connector rendered it from its service. The server checks the form and never renders a field itself.
 
@@ -2456,7 +2456,7 @@ If the `result` that `POST /plugins/{name}/connector/previews/{id}` sends holds 
 
 ### `plugins/preview-result-size`
 
-If the `result` that `POST /plugins/{name}/connector/previews/{id}` sends is longer than 65,536 bytes when written as JSON, then the server MUST answer `400 validation_error` with `details.errors` naming the path `result`, and change nothing.
+If the `result` that `POST /plugins/{name}/connector/previews/{id}` sends is longer than 65,536 bytes when written as JSON, then the server MUST answer `400 validation_error` with `details.errors` naming the path `/result`, and change nothing.
 
 **Reason:** a preview shows the fields of one item, and the bound keeps a connector's fault from filling the database.
 

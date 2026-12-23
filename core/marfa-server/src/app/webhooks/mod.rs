@@ -238,7 +238,7 @@ pub async fn check_address(app: &App, maker: &Maker, address: &request::Address)
     .await
     {
         Reach::NotPublic => Err(invalid(
-            "url",
+            "/url",
             "url names a host that is not a public address. An instance whose receivers are on a \
              private network allows them by setting allow_private_addresses to true.",
         )),

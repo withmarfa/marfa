@@ -398,7 +398,7 @@ pub fn checked_name(value: Option<&Value>) -> Result<String> {
         ))
         .with_detail(
             "errors",
-            vec![json!({ "path": "name", "message": "name is required: text of 1 to 100 characters" })],
+            vec![json!({ "path": "/name", "message": "name is required: text of 1 to 100 characters" })],
         )
     })
 }
@@ -523,7 +523,7 @@ pub async fn redeem(app: &App, code: Option<Value>) -> Result<Value> {
             return Err(
                 Refusal::validation("code must be the text of a one-time link.").with_detail(
                     "errors",
-                    vec![json!({ "path": "code", "message": "code is required, as text" })],
+                    vec![json!({ "path": "/code", "message": "code is required, as text" })],
                 ),
             );
         }

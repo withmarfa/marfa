@@ -1,7 +1,7 @@
 use marfa_rules::catalog::STATUS_GROUPS;
-use marfa_rules::filter;
 use marfa_rules::group::{self, Bucket, Grouping, Tally};
 use marfa_rules::recurrence::Zone;
+use marfa_rules::{filter, pointer};
 use rusqlite::types::Value;
 use serde_json::{Value as Json, json};
 
@@ -18,7 +18,7 @@ pub const MAX_ITEMS: i64 = 100_000;
 pub const MAX_GROUPS: usize = 1_000;
 
 fn bound(path: &str, message: &str) -> Refusal {
-    Refusal::invalid_at(path, message).with_detail("field", path)
+    Refusal::invalid_at(path, message).with_detail("field", pointer::dotted(path))
 }
 
 fn property_key(name: &str) -> Sql {
@@ -154,7 +154,7 @@ fn groups(read: &Reader<'_, '_>, id: &str, zone: &Zone) -> Result<String> {
     )?;
     if listed > MAX_ITEMS {
         return Err(bound(
-            "group",
+            "/group",
             &format!(
                 "View {id} lists more than {MAX_ITEMS} items, too many to group. Narrow the view's query."
             ),
@@ -187,7 +187,7 @@ fn groups(read: &Reader<'_, '_>, id: &str, zone: &Zone) -> Result<String> {
             .ok_or_else(|| Refusal::internal("a group count passed its range"))?;
         if tally.len() > MAX_GROUPS {
             return Err(bound(
-                "group.by",
+                "/group/by",
                 &format!("View {id} has more than {MAX_GROUPS} groups, too many to answer."),
             ));
         }

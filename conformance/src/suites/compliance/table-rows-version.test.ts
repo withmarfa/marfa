@@ -330,7 +330,7 @@ describe("a delete that names the row's version", () => {
       expect(refusal(refused), JSON.stringify(operation)).toMatchObject({
         status: 400,
         code: "validation_error",
-        details: { operation: 0, errors: [{ path: "operations.0.version" }] },
+        details: { operation: 0, errors: [{ path: "/operations/0/version" }] },
       });
     }
     expect((await held(item, row)).values).toEqual({ amount: 1 });

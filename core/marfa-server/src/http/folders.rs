@@ -7,7 +7,9 @@ use serde_json::{Map, Value};
 
 use super::answer::{Answer, json_answer, text_answer};
 use super::body::{Bag, JsonBody, ReadBody};
-use super::items::{Named, Sent, check_item_id, fingerprint_of, invalid_field, keyed, version_of};
+use super::items::{
+    Named, Sent, check_item_id, fingerprint_of, invalid_field, keyed, missing_member, version_of,
+};
 use super::listing::{Params, whole_limit};
 use super::query;
 use crate::app::App;
@@ -16,7 +18,6 @@ use crate::app::edges;
 use crate::app::folders::{self, FOLDER_TYPE, Page, Report, SETTINGS, refuse_null, undeclared};
 use crate::app::items::write::{self, Change, FolderChange, ruled};
 use crate::app::refusal::{Refusal, Result};
-use crate::app::types::missing_field;
 
 const FOLDER_PAGE: i64 = 50;
 const MAX_FOLDER_PAGE: i64 = 200;
@@ -26,7 +27,7 @@ fn refuse_inexact_defaults(body: &ReadBody) -> Result<()> {
     let Ok(text) = std::str::from_utf8(body.bytes()) else {
         return Ok(());
     };
-    integers::refuse_inexact_integers_under(text, &["defaults", "properties"]).map_err(ruled)
+    integers::refuse_inexact_integers_under(text, &[], &["defaults", "properties"]).map_err(ruled)
 }
 
 fn declared(body: &ReadBody, allowed: &[&str]) -> Result<Map<String, Value>> {
@@ -47,7 +48,7 @@ async fn creating(body: &ReadBody) -> Result<FolderChange> {
     let settings = declared(body, &SETTINGS)?;
     refuse_null(&settings)?;
     if !settings.contains_key("title") {
-        return Err(missing_field("title"));
+        return Err(missing_member("title"));
     }
     let patterns = folders::compile_patterns(&settings).await?;
     Ok(FolderChange::Create { settings, patterns })
@@ -58,7 +59,7 @@ async fn updating(id: String, body: &ReadBody) -> Result<FolderChange> {
     allowed.extend(["version", "fingerprint"]);
     let mut settings = declared(body, &allowed)?;
     if !settings.contains_key("version") {
-        return Err(missing_field("version"));
+        return Err(missing_member("version"));
     }
     let version = version_of(&settings)?.unwrap_or_default();
     let fingerprint = fingerprint_of(&settings, "fingerprint", "version")?;
@@ -175,7 +176,7 @@ pub async fn withdraw(
     caller.require_reach()?;
     query::only(&uri, &[])?;
     check_item_id(&id)?;
-    let copy = folders::copy_id(Some(&copy))?;
+    let copy = folders::copy_id(Some(&copy), "folder_store_id")?;
     let remaining = folders::withdraw(&app, &caller, id, copy).await?;
     Ok(json_answer(
         StatusCode::OK,

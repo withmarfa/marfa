@@ -38,8 +38,8 @@ function errorFields(response: {
   error?: { error: { details?: unknown } };
 }): string[] {
   const details = response.error?.error.details as
-    { errors?: { field: string }[] } | undefined;
-  return details?.errors?.map((e) => e.field) ?? [];
+    { errors?: { path: string }[] } | undefined;
+  return details?.errors?.map((e) => e.path) ?? [];
 }
 
 async function register(schema: Record<string, unknown>): Promise<void> {
@@ -64,11 +64,11 @@ async function create(
 
 describe("a status field's definition", () => {
   const REFUSED: [string, Record<string, unknown>, string][] = [
-    ["no words", { type: "status" }, "fields.stage.status_values"],
+    ["no words", { type: "status" }, "/fields/stage/status_values"],
     [
       "a group outside the four",
       { type: "status", status_values: [{ value: "todo", group: "waiting" }] },
-      "fields.stage.status_values.0.group",
+      "/fields/stage/status_values/0/group",
     ],
     [
       "a word outside the grammar",
@@ -76,7 +76,7 @@ describe("a status field's definition", () => {
         type: "status",
         status_values: [{ value: "In Review", group: "in_progress" }],
       },
-      "fields.stage.status_values.0.value",
+      "/fields/stage/status_values/0/value",
     ],
     [
       "a word with a member beside value, group and description",
@@ -84,12 +84,12 @@ describe("a status field's definition", () => {
         type: "status",
         status_values: [{ value: "todo", group: "not_started", color: "red" }],
       },
-      "fields.stage.status_values.0",
+      "/fields/stage/status_values/0",
     ],
     [
       "a word with no group",
       { type: "status", status_values: [{ value: "todo" }] },
-      "fields.stage.status_values.0",
+      "/fields/stage/status_values/0",
     ],
     [
       "a word twice",
@@ -100,22 +100,22 @@ describe("a status field's definition", () => {
           { value: "todo", group: "canceled" },
         ],
       },
-      "fields.stage.status_values.1.value",
+      "/fields/stage/status_values/1/value",
     ],
     [
       "enum_values on a status field",
       { type: "status", status_values: WORDS, enum_values: ["todo"] },
-      "fields.stage.enum_values",
+      "/fields/stage/enum_values",
     ],
     [
       "an array of status words",
       { type: "array", items_type: "status" },
-      "fields.stage.items_type",
+      "/fields/stage/items_type",
     ],
     [
       "words on a field of another kind",
       { type: "string", status_values: WORDS },
-      "fields.stage.status_values",
+      "/fields/stage/status_values",
     ],
   ];
 
@@ -145,7 +145,7 @@ describe("a status field's definition", () => {
     } as never);
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
-    expect(errorFields(refused)).toContain("fields.phase.type");
+    expect(errorFields(refused)).toContain("/fields/phase/type");
   });
 
   it("takes words in the four groups and answers each with its group", async () => {
@@ -172,7 +172,7 @@ describe("a status field's definition", () => {
     } as never);
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
-    expect(JSON.stringify(refused.error)).toContain("property_schema.stage");
+    expect(JSON.stringify(refused.error)).toContain("/property_schema/stage");
 
     // The witness: the same edge type with a string property registers.
     const taken = await client.registerEdgeType({
@@ -242,7 +242,7 @@ describe("a status field down a chain", () => {
     } as never);
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("inheritance_violation");
-    expect(errorFields(refused)).toContain("fields.stage.status_values");
+    expect(errorFields(refused)).toContain("/fields/stage/status_values");
   });
 
   it("refuses a second status field under another name", async () => {
@@ -272,7 +272,7 @@ describe("a status field down a chain", () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("inheritance_violation");
-    expect(errorFields(refused)).toContain("fields.stage");
+    expect(errorFields(refused)).toContain("/fields/stage");
 
     // The witness: the same field under the subtype's name is taken.
     const taken = await client.replaceType(plain, {
@@ -310,7 +310,7 @@ describe("a status field down a chain", () => {
       const refused = await client.replaceType(top, { id: top, fields });
       expect(refused.status, JSON.stringify(fields)).toBe(400);
       expect(refused.error?.error.code).toBe("inheritance_violation");
-      expect(errorFields(refused)).toContain("fields.stage");
+      expect(errorFields(refused)).toContain("/fields/stage");
     }
 
     // The witness: the same parent keeping its words is taken.
@@ -406,7 +406,7 @@ describe("a status field down a chain", () => {
       "a type took a parent whose status word its subtype declares, so the subtype's items read the word in the parent's group",
     ).toBe(400);
     expect(refused.error?.error.code).toBe("inheritance_violation");
-    expect(errorFields(refused)).toEqual(["parent"]);
+    expect(errorFields(refused)).toEqual(["/parent"]);
 
     // The witness: a word the chain does not give is taken.
     const distinct = await wordBelowAMiddleType("closed");
@@ -435,7 +435,7 @@ describe("a status field down a chain", () => {
     });
     expect(onParent.status).toBe(400);
     expect(onParent.error?.error.code).toBe("invalid_properties");
-    expect(errorFields(onParent)).toContain("stage");
+    expect(errorFields(onParent)).toContain("/properties/stage");
   });
 
   it("refuses a move into a type that does not declare the item's word, and keeps the item", async () => {
@@ -448,7 +448,7 @@ describe("a status field down a chain", () => {
     });
     expect(moved.status).toBe(400);
     expect(moved.error?.error.code).toBe("invalid_properties");
-    expect(errorFields(moved)).toContain("stage");
+    expect(errorFields(moved)).toContain("/properties/stage");
     const kept = await client.getItem(blocked.data.item.id);
     expect(kept.data.item).toMatchObject({
       type: child,
@@ -492,7 +492,7 @@ describe("writing a status field", () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
-    expect(errorFields(refused)).toContain("stage");
+    expect(errorFields(refused)).toContain("/properties/stage");
 
     const taken = await create(type, { title: "Declared", stage: "todo" });
     expect(taken.status).toBe(201);
@@ -503,7 +503,7 @@ describe("writing a status field", () => {
     });
     expect(changed.status).toBe(400);
     expect(changed.error?.error.code).toBe("invalid_properties");
-    expect(errorFields(changed)).toContain("stage");
+    expect(errorFields(changed)).toContain("/properties/stage");
   });
 
   it("refuses an undeclared word in a bulk entry, an upsert by natural key and a bulk upsert", async () => {
@@ -603,7 +603,7 @@ describe("writing a status field", () => {
     });
     expect(changed.status).toBe(400);
     expect(changed.error?.error.code).toBe("invalid_properties");
-    expect(errorFields(changed)).toContain("stage");
+    expect(errorFields(changed)).toContain("/properties/stage");
   });
 });
 
@@ -646,7 +646,7 @@ describe("a conflicted copy of a status field", () => {
     const refused = await collide("bogus");
     expect(refused.stale.status, JSON.stringify(refused.stale.data)).toBe(400);
     expect(refused.stale.error?.error.code).toBe("invalid_properties");
-    expect(errorFields(refused.stale)).toContain("stage");
+    expect(errorFields(refused.stale)).toContain("/properties/stage");
     expect(await listed(), "a copy was written").toEqual(refused.before);
     const kept = await client.getItem(refused.id);
     expect(kept.data.item.version).toBe(refused.current);

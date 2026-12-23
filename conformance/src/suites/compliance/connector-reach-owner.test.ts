@@ -451,16 +451,16 @@ describe("the choice that the owner's own items sync with a two-way connector", 
         owner.saveConnectorMapping(plugin.name, { version: 0, kinds });
       const oneWay = await save({ comment: { owner_items: false } });
       expect(oneWay.status).toBe(400);
-      expect(paths(oneWay.error)).toEqual(["kinds.comment.owner_items"]);
+      expect(paths(oneWay.error)).toEqual(["/kinds/comment/owner_items"]);
       for (const target of [plugin.issue, plugin.comment]) {
         const onOwn = await save({
           issue: { target_type: target, owner_items: true },
         });
         expect(onOwn.status).toBe(400);
-        expect(paths(onOwn.error)).toEqual(["kinds.issue.owner_items"]);
+        expect(paths(onOwn.error)).toEqual(["/kinds/issue/owner_items"]);
       }
       const worded = await save({ issue: { owner_items: "yes" } });
-      expect(paths(worded.error)).toEqual(["kinds.issue.owner_items"]);
+      expect(paths(worded.error)).toEqual(["/kinds/issue/owner_items"]);
     }
 
     // A newer version that makes the kind one-way leaves the stored choice giving nothing.
@@ -535,7 +535,7 @@ describe("the choice that the owner's own items sync with a two-way connector", 
       );
       const refused = await local(destination).restoreArchive(onOwnType);
       expect(refused.status, JSON.stringify(refused.data)).toBe(400);
-      expect(paths(refused.error)).toContain("kinds.issue.owner_items");
+      expect(paths(refused.error)).toContain("/kinds/issue/owner_items");
 
       const restored = await local(destination).restoreArchive(archive.data);
       expect(restored.status, JSON.stringify(restored.error)).toBe(200);

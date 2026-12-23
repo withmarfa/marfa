@@ -55,7 +55,7 @@ describe("error codes", () => {
       expect(response.error?.error.code).toBe("validation_error");
       const errors = response.error?.error.details?.errors as
         { path: string }[] | undefined;
-      expect(errors?.[0]?.path).toBe("type");
+      expect(errors?.[0]?.path).toBe("/type");
     });
   });
 

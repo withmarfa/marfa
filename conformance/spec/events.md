@@ -1462,7 +1462,7 @@ When `type_filter` is a qualified wildcard such as `core.*` or an identifier no 
 
 ### `events/webhook-filter-refused`
 
-If `type_filter` is `*`, a malformed identifier or a comma-separated list, then the server MUST answer `400 validation_error` with `details.errors[].path` naming `type_filter`, on create and on update.
+If `type_filter` is `*`, a malformed identifier or a comma-separated list, then the server MUST answer `400 validation_error` with `details.errors[].path` naming `/type_filter`, on create and on update.
 
 **Tests:** `compliance/webhooks.test.ts › refuses a type_filter that is not one item pattern with validation_error naming type_filter, on create and on update`.
 

@@ -78,7 +78,7 @@ When valid setup proof claims an unclaimed instance with valid owner details, th
 
 ### `instance-claim/owner-username-rule`
 
-If valid setup proof comes with a `username` that is not, once its surrounding spaces are trimmed and its capitals lowercased, 1 to 64 characters from `a` to `z`, `0` to `9`, `.`, `_` and `-`, then the server MUST refuse the claim with `400 validation_error` and `username` as `details.errors[0].path`, without consuming the proof.
+If valid setup proof comes with a `username` that is not, once its surrounding spaces are trimmed and its capitals lowercased, 1 to 64 characters from `a` to `z`, `0` to `9`, `.`, `_` and `-`, then the server MUST refuse the claim with `400 validation_error` and `/username` as `details.errors[0].path`, without consuming the proof.
 
 **Reason:** A username holds no `@`, so it is never taken for an email address, and no hidden or look-alike character, so two names that look alike are one name.
 
@@ -108,7 +108,7 @@ When valid setup proof claims an unclaimed instance with `email` sent as `null`,
 
 ### `instance-claim/owner-email-invalid`
 
-If a JSON claim through `POST /owner`, `POST /setup/claim` or the private control socket sends `email` as an empty string or as a value that is neither a string nor `null`, then the server MUST refuse it with `400 validation_error` and `email` as `details.errors[0].path`, without consuming the proof.
+If a JSON claim through `POST /owner`, `POST /setup/claim` or the private control socket sends `email` as an empty string or as a value that is neither a string nor `null`, then the server MUST refuse it with `400 validation_error` and `/email` as `details.errors[0].path`, without consuming the proof.
 
 **Reason:** An empty string is no address, so it is refused as `PATCH /profile` refuses it.
 
@@ -116,7 +116,7 @@ If a JSON claim through `POST /owner`, `POST /setup/claim` or the private contro
 
 ### `instance-claim/claim-form-email-refused`
 
-If a form post to `POST /setup/claim` sends `email` as an empty string, then the server MUST refuse it with `400 validation_error` and `email` as `details.errors[0].path`, without consuming the proof.
+If a form post to `POST /setup/claim` sends `email` as an empty string, then the server MUST refuse it with `400 validation_error` and `/email` as `details.errors[0].path`, without consuming the proof.
 
 **Reason:** The page asks for no email, so a form that sends one sends it on purpose, and an empty string is no address (`instance-claim/owner-email-invalid`).
 

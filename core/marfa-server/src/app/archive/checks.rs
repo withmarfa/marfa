@@ -398,13 +398,10 @@ fn shape(
     let judged = judged
         .and_then(|()| rules.judge_kept_columns(type_id, properties, properties, Naming::Any));
     judged.map_err(|error| {
-        let field = error.fields.first().map(|field| {
-            if field.path.starts_with('_') {
-                field.path.clone()
-            } else {
-                format!("properties.{}", field.path)
-            }
-        });
+        let field = error
+            .fields
+            .first()
+            .map(|field| marfa_rules::pointer::dotted(&field.path));
         at.refused(field.as_deref(), ruled(error))
     })
 }

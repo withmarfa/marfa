@@ -1,5 +1,6 @@
 //! A type registration: every fault it has, and the form the registry stores.
 
+use crate::pointer::token;
 use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
@@ -141,7 +142,7 @@ fn judge_type(
 ) -> Result<Obj, Vec<Issue>> {
     let Some(obj) = input.as_object() else {
         return Err(vec![Issue::new(
-            "_root",
+            "",
             "a JSON object describing the type",
             describe(Some(input)),
             "A type schema is an object with at least `id` and `fields`.",
@@ -151,13 +152,13 @@ fn judge_type(
     let id = obj.get("id").and_then(Value::as_str);
     match id {
         None => errors.push(Issue::new(
-            "id",
+            "/id",
             "a dot-separated type identifier, e.g. acme.deal",
             describe(obj.get("id")),
             "Every type needs an id under a namespace you own.",
         )),
         Some(id) if !grammar::type_id(id).unwrap_or(false) => errors.push(Issue::new(
-            "id",
+            "/id",
             "an identifier matching the namespace grammar: core.<type>, system.<type>, app.<app-name>.<type>, user.<type>, or <publisher>.<type>",
             describe(obj.get("id")),
             "Segments are lowercase, separated by dots. Forward slashes and reserved-root collisions are rejected.",
@@ -165,13 +166,13 @@ fn judge_type(
         Some(_) => {}
     }
     label_issue(
-        "label",
+        "/label",
         obj.get("label"),
         &mut errors,
         "label is the human-facing name. Omit it to derive one from the id.",
     );
     label_issue(
-        "plural",
+        "/plural",
         obj.get("plural"),
         &mut errors,
         "The name for more than one item, such as People. Omit it to make one from the label.",
@@ -179,7 +180,7 @@ fn judge_type(
     validate_text(obj, id, limits, &mut errors);
     if obj.get("parent").is_some_and(|p| !p.is_string()) {
         errors.push(Issue::new(
-            "parent",
+            "/parent",
             "a type identifier string, or nothing",
             describe(obj.get("parent")),
             "Set parent to inherit an existing type's fields, or omit it for a standalone type.",
@@ -189,7 +190,7 @@ fn judge_type(
         && !number(obj.get("version")).is_some_and(|n| whole(n) && n >= 0.0)
     {
         errors.push(Issue::new(
-            "version",
+            "/version",
             "a non-negative integer",
             describe(obj.get("version")),
             "Versions are integers from 0. Omit the field to default to 0.",
@@ -200,7 +201,7 @@ fn judge_type(
         Some(Value::Array(entries)) => {
             for entry in entries.iter().filter(|e| !e.is_string()) {
                 errors.push(Issue::new(
-                    "required",
+                    "/required",
                     "every entry to name a field",
                     describe(Some(entry)),
                     "List field names as strings.",
@@ -208,7 +209,7 @@ fn judge_type(
             }
         }
         Some(other) => errors.push(Issue::new(
-            "required",
+            "/required",
             "an array of field names, or nothing",
             describe(Some(other)),
             "Required-ness may be declared either as a top-level [\"title\"] array or as required: true on the field.",
@@ -217,7 +218,7 @@ fn judge_type(
     for forbidden in REFUSED_TYPE_KEYS {
         if obj.contains_key(forbidden) {
             errors.push(Issue::new(
-                forbidden,
+                format!("/{forbidden}"),
                 format!("no `{forbidden}` key"),
                 format!("a `{forbidden}` declaration"),
                 "Lifecycle is universal (active / archived / trashed) and is not declared per type. Remove the key.",
@@ -228,7 +229,7 @@ fn judge_type(
     let fields = as_obj(obj.get("fields"));
     match fields {
         None => errors.push(Issue::new(
-            "fields",
+            "/fields",
             "an object mapping field names to definitions",
             describe(obj.get("fields")),
             "Declare at least one field, e.g. { \"title\": { \"type\": \"string\" } }.",
@@ -238,7 +239,7 @@ fn judge_type(
             for name in fields.keys().filter(|name| reserved.contains(name)) {
                 errors.push(
                     Issue::new(
-                        format!("fields.{name}"),
+                        format!("/fields/{}", token(name)),
                         "a property name that is not a first-class Item field",
                         format!("\"{name}\", which is a first-class Item field"),
                         format!("Set the Item field \"{name}\" directly instead, or rename this property to something type-specific."),
@@ -287,7 +288,7 @@ fn judge_type(
         for conflict in inherited_shape_conflicts(own.iter().map(|(n, d)| (*n, d)), ancestry) {
             errors.push(
                 Issue::new(
-                    format!("fields.{}.{}", conflict.field, conflict.attribute),
+                    format!("/fields/{}/{}", token(conflict.field), token(conflict.attribute)),
                     format!("{}, inherited from \"{}\"", conflict.inherited, conflict.owner),
                     conflict.declared,
                     format!("A child type may sharpen an inherited field's description or tighten it to required, but not change its shape. Rename the property, or change \"{}\" instead.", conflict.owner),
@@ -347,7 +348,7 @@ fn judge_type(
     for name in &required_names {
         if !visible.contains(name.as_str()) {
             errors.push(Issue::new(
-                "required",
+                "/required",
                 "every required name to match a declared or inherited field",
                 format!("\"{name}\", which this type does not declare"),
                 format!("Add \"{name}\" to fields, or drop it from required."),
@@ -617,7 +618,7 @@ fn validate_text(obj: &Obj, id: Option<&str>, limits: Limits, errors: &mut Vec<I
     let enforced = limits == Limits::Enforced;
     if obj.get("description").is_some_and(|d| !d.is_string()) {
         errors.push(Issue::new(
-            "description",
+            "/description",
             "a string, or nothing",
             describe(obj.get("description")),
             "description is rendered on the consent screen and in the type catalog.",
@@ -625,7 +626,7 @@ fn validate_text(obj: &Obj, id: Option<&str>, limits: Limits, errors: &mut Vec<I
     }
     if enforced {
         errors.extend(length_issue(
-            "description",
+            "/description",
             obj.get("description"),
             MAX_TYPE_DESCRIPTION_LENGTH,
             "Say in one sentence what the type is for. Put anything longer in guidance.",
@@ -636,7 +637,7 @@ fn validate_text(obj: &Obj, id: Option<&str>, limits: Limits, errors: &mut Vec<I
         Some(Value::String(guidance)) => {
             if !guidance.is_empty() && id.is_some_and(|id| id.split('.').next() == Some("app")) {
                 errors.push(Issue::new(
-                    "guidance",
+                    "/guidance",
                     "no guidance on a type an app owns",
                     format!("guidance of {} characters", guidance.chars().count()),
                     "An app.* type is an app's own machinery, and agents are not told how to use it. Remove guidance.",
@@ -644,7 +645,7 @@ fn validate_text(obj: &Obj, id: Option<&str>, limits: Limits, errors: &mut Vec<I
             }
             if enforced {
                 errors.extend(length_issue(
-                    "guidance",
+                    "/guidance",
                     obj.get("guidance"),
                     MAX_GUIDANCE_LENGTH,
                     "Keep guidance to what an agent needs to choose and fill the type.",
@@ -652,7 +653,7 @@ fn validate_text(obj: &Obj, id: Option<&str>, limits: Limits, errors: &mut Vec<I
             }
         }
         Some(other) => errors.push(Issue::new(
-            "guidance",
+            "/guidance",
             "a string of Markdown, or nothing",
             describe(Some(other)),
             "Write guidance as Markdown text, or omit it.",
@@ -665,15 +666,15 @@ fn validate_text(obj: &Obj, id: Option<&str>, limits: Limits, errors: &mut Vec<I
         let Some(definition) = definition.as_object() else {
             continue;
         };
-        let path = format!("fields.{name}");
+        let path = format!("/fields/{}", token(name));
         errors.extend(length_issue(
-            &format!("{path}.description"),
+            &format!("{path}/description"),
             definition.get("description"),
             MAX_FIELD_DESCRIPTION_LENGTH,
             "Say what the field holds in a sentence or two.",
         ));
         for (member, held) in as_obj(definition.get("items_fields")).into_iter().flatten() {
-            let at = format!("{path}.items_fields.{member}.description");
+            let at = format!("{path}/items_fields/{}/description", token(member));
             errors.extend(length_issue(
                 &at,
                 held.get("description"),
@@ -689,7 +690,7 @@ fn validate_text(obj: &Obj, id: Option<&str>, limits: Limits, errors: &mut Vec<I
             .enumerate()
         {
             errors.extend(length_issue(
-                &format!("{path}.status_values.{index}.description"),
+                &format!("{path}/status_values/{}/description", token(index)),
                 word.get("description"),
                 MAX_STATUS_WORD_DESCRIPTION_LENGTH,
                 "Say what the word means in a short phrase.",
@@ -704,7 +705,7 @@ fn validate_roles(obj: &Obj, errors: &mut Vec<Issue>) {
     };
     let Some(roles) = roles.as_array() else {
         errors.push(Issue::new(
-            "roles",
+            "/roles",
             format!("an array of roles ({})", names(&TYPE_ROLES)),
             describe(Some(roles)),
             "Write roles as [\"container\"], or omit it.",
@@ -714,7 +715,7 @@ fn validate_roles(obj: &Obj, errors: &mut Vec<Issue>) {
     for role in roles {
         if !role.as_str().is_some_and(|r| TYPE_ROLES.contains(&r)) {
             errors.push(Issue::new(
-                "roles",
+                "/roles",
                 format!("one of: {}", names(&TYPE_ROLES)),
                 describe(Some(role)),
                 "Roles are a closed set; an edge constrains on them, so an unrecognized one would never match anything.",
@@ -734,7 +735,7 @@ fn validate_display_hints(
     };
     let Some(hints) = raw.as_object() else {
         errors.push(Issue::new(
-            "display_hints",
+            "/display_hints",
             "an object, or nothing",
             describe(Some(raw)),
             "Write display_hints as { \"title_field\": \"...\", \"body_field\": \"...\", \"icon\": \"...\" }.",
@@ -742,13 +743,13 @@ fn validate_display_hints(
         return;
     };
     if hints.contains_key("icon")
-        && let Some(refused) = icon_issue(hints.get("icon"), "display_hints.icon")
+        && let Some(refused) = icon_issue(hints.get("icon"), "/display_hints/icon")
     {
         errors.push(refused);
     }
     if hints.get("name_from_body").is_some_and(|v| !v.is_boolean()) {
         errors.push(Issue::new(
-            "display_hints.name_from_body",
+            "/display_hints/name_from_body",
             "true or false",
             describe(hints.get("name_from_body")),
             "Set name_from_body to false where an item's body is not its name, or omit it.",
@@ -760,7 +761,7 @@ fn validate_display_hints(
         };
         let Some(name) = value.as_str() else {
             errors.push(Issue::new(
-                format!("display_hints.{key}"),
+                format!("/display_hints/{}", token(key)),
                 "a string naming a field on this type",
                 describe(Some(value)),
                 format!("Point {key} at one of this type's fields, or omit it."),
@@ -769,14 +770,14 @@ fn validate_display_hints(
         };
         if !visible.contains(name) {
             errors.push(Issue::new(
-                format!("display_hints.{key}"),
+                format!("/display_hints/{}", token(key)),
                 "a field this type declares or inherits",
                 format!("\"{name}\", which is neither"),
                 format!("Declare \"{name}\" in fields, or point {key} at an existing field."),
             ));
         } else if thumbnails.contains(name) {
             errors.push(Issue::new(
-                format!("display_hints.{key}"),
+                format!("/display_hints/{}", token(key)),
                 "a field that is not a thumbnail",
                 format!("\"{name}\", which is a thumbnail"),
                 format!("Point {key} at a text field, or omit it."),
@@ -812,7 +813,7 @@ fn validate_link_field(
     };
     let Some(name) = value.as_str() else {
         errors.push(Issue::new(
-            "link_field",
+            "/link_field",
             "a string naming a string field on this type",
             describe(Some(value)),
             "Point link_field at the field holding the vendor's own id, or omit it.",
@@ -821,7 +822,7 @@ fn validate_link_field(
     };
     if name.contains(['"', '\\']) {
         errors.push(Issue::new(
-            "link_field",
+            "/link_field",
             "a field whose name holds no double quote or backslash",
             describe(Some(value)),
             "Rename the field, or point link_field at another string field.",
@@ -830,7 +831,7 @@ fn validate_link_field(
     }
     match visible_definition(name, fields, required_names, ancestry) {
         None => errors.push(Issue::new(
-            "link_field",
+            "/link_field",
             "a field this type declares or inherits",
             format!("\"{name}\", which is neither"),
             format!(
@@ -838,7 +839,7 @@ fn validate_link_field(
             ),
         )),
         Some(definition) if kind(&definition) != Some("string") => errors.push(Issue::new(
-            "link_field",
+            "/link_field",
             "a field of type string",
             format!(
                 "\"{name}\", which is of type {}",
@@ -856,7 +857,7 @@ fn validate_version_policy(obj: &Obj, errors: &mut Vec<Issue>) {
     };
     let Some(policy) = raw.as_object() else {
         errors.push(Issue::new(
-            "version_policy",
+            "/version_policy",
             "an object, or nothing",
             describe(Some(raw)),
             "version_policy tunes per-item snapshot retention for this type.",
@@ -866,7 +867,7 @@ fn validate_version_policy(obj: &Obj, errors: &mut Vec<Issue>) {
     for key in ["recent_days", "daily_snapshot_days", "weekly_snapshot_days"] {
         if policy.contains_key(key) && !whole_within(policy.get(key), 0, MAX_POLICY_DAYS) {
             errors.push(Issue::new(
-                format!("version_policy.{key}"),
+                format!("/version_policy/{}", token(key)),
                 format!("a whole number of days from 0 to {MAX_POLICY_DAYS}"),
                 describe(policy.get(key)),
                 format!("Omit {key} to inherit the instance default."),
@@ -877,7 +878,7 @@ fn validate_version_policy(obj: &Obj, errors: &mut Vec<Issue>) {
         && !whole_within(policy.get("max_versions"), 1, MAX_POLICY_VERSIONS)
     {
         errors.push(Issue::new(
-            "version_policy.max_versions",
+            "/version_policy/max_versions",
             format!("a whole number from 1 to {MAX_POLICY_VERSIONS}"),
             describe(policy.get("max_versions")),
             "Omit max_versions to inherit the instance default.",
@@ -894,7 +895,7 @@ fn validate_version_policy(obj: &Obj, errors: &mut Vec<Issue>) {
             && value < longest
         {
             errors.push(Issue::new(
-                format!("version_policy.{key}"),
+                format!("/version_policy/{}", token(key)),
                 format!("at least {ahead} ({longest})"),
                 describe(policy.get(key)),
                 "The windows run recent_days, then daily_snapshot_days, then weekly_snapshot_days, each counted back from now.",
@@ -917,7 +918,7 @@ fn validate_merge_policy(obj: &Obj, visible: &HashSet<&str>, errors: &mut Vec<Is
     };
     let Some(policy) = raw.as_object() else {
         errors.push(Issue::new(
-            "merge_policy",
+            "/merge_policy",
             "an object, or nothing",
             describe(Some(raw)),
             "Write merge_policy as { \"fields\": { \"body\": \"keep_both_copies\" } }.",
@@ -928,7 +929,7 @@ fn validate_merge_policy(obj: &Obj, visible: &HashSet<&str>, errors: &mut Vec<Is
     if let Some(held) = policy.get("fields") {
         match held.as_object() {
             None => errors.push(Issue::new(
-                "merge_policy.fields",
+                "/merge_policy/fields",
                 "an object mapping field names to merge strategies",
                 describe(Some(held)),
                 format!("Strategies are: {strategies}."),
@@ -940,14 +941,14 @@ fn validate_merge_policy(obj: &Obj, visible: &HashSet<&str>, errors: &mut Vec<Is
                         .is_some_and(|s| MERGE_STRATEGIES.contains(&s))
                     {
                         errors.push(Issue::new(
-                            format!("merge_policy.fields.{field}"),
+                            format!("/merge_policy/fields/{}", token(field)),
                             format!("one of: {strategies}"),
                             describe(Some(strategy)),
                             "Pick keep_both_copies for user-authored long text; last_writer_wins otherwise.",
                         ));
                     } else if !visible.contains(field.as_str()) {
                         errors.push(Issue::new(
-                            format!("merge_policy.fields.{field}"),
+                            format!("/merge_policy/fields/{}", token(field)),
                             "a field this type declares or inherits",
                             format!("\"{field}\", which is neither"),
                             format!("Declare \"{field}\" in fields, or drop the entry."),
@@ -963,7 +964,7 @@ fn validate_merge_policy(obj: &Obj, visible: &HashSet<&str>, errors: &mut Vec<Is
             .is_some_and(|s| MERGE_STRATEGIES.contains(&s))
     {
         errors.push(Issue::new(
-            "merge_policy.default",
+            "/merge_policy/default",
             format!("one of: {strategies}"),
             describe(Some(default)),
             "Omit default to fall back to last_writer_wins.",
@@ -977,7 +978,7 @@ fn validate_retention_policy(obj: &Obj, errors: &mut Vec<Issue>) {
     };
     let Some(policy) = raw.as_object() else {
         errors.push(Issue::new(
-            "retention_policy",
+            "/retention_policy",
             "an object, or nothing",
             describe(Some(raw)),
             "Write retention_policy as { \"feed_days\": 30 }.",
@@ -986,7 +987,7 @@ fn validate_retention_policy(obj: &Obj, errors: &mut Vec<Issue>) {
     };
     if text(obj, "id").is_some_and(|id| id.split('.').next() == Some("system")) {
         errors.push(Issue::new(
-            "retention_policy",
+            "/retention_policy",
             "no retention_policy on a system type",
             describe(Some(raw)),
             "System items have no feed tier, so there is nothing to expire. Drop retention_policy.",
@@ -999,7 +1000,7 @@ fn validate_retention_policy(obj: &Obj, errors: &mut Vec<Issue>) {
     }
     if !number(days).is_some_and(|n| whole(n) && n >= 1.0 && n <= MAX_FEED_DAYS as f64) {
         errors.push(Issue::new(
-            "retention_policy.feed_days",
+            "/retention_policy/feed_days",
             format!("a whole number of days from 1 to {MAX_FEED_DAYS}, or null"),
             describe(days),
             "Set null to keep feed items; omit retention_policy to inherit the parent's window.",
@@ -1025,7 +1026,7 @@ fn validate_descendant_shapes(replaced: &Replaced, descendants: &[&Obj], errors:
             let name = &conflict.field;
             let issue = if stored.contains_key(name) {
                 Issue::new(
-                    format!("fields.{name}.{}", conflict.attribute),
+                    format!("/fields/{}/{}", token(name), token(conflict.attribute)),
                     format!("the shape \"{child_id}\" already declares \"{name}\" with"),
                     format!(
                         "{} here, {} in \"{child_id}\"",
@@ -1047,7 +1048,7 @@ fn validate_descendant_shapes(replaced: &Replaced, descendants: &[&Obj], errors:
                 continue;
             } else {
                 Issue::new(
-                    "parent",
+                    "/parent",
                     format!(
                         "a parent whose chain gives \"{name}\" {}, as \"{child_id}\" declares it",
                         conflict.declared
@@ -1081,7 +1082,7 @@ fn validate_status_fields(
         .collect();
     for (extra, _) in own.iter().skip(1) {
         errors.push(Issue::new(
-            format!("fields.{extra}.type"),
+            format!("/fields/{}/type", token(extra)),
             "at most one status field in a type",
             format!(
                 "status fields {}",
@@ -1106,7 +1107,7 @@ fn validate_status_fields(
         {
             errors.push(
                 Issue::new(
-                    format!("fields.{name}"),
+                    format!("/fields/{}", token(name)),
                     format!(
                         "the status field \"{inherited_name}\", inherited from \"{}\"",
                         held.owner
@@ -1128,7 +1129,7 @@ fn validate_status_fields(
                 if held.contains(word) {
                     errors.push(
                         Issue::new(
-                            format!("fields.{name}.status_values"),
+                            format!("/fields/{}/status_values", token(name)),
                             format!("only words \"{}\" and its parents do not declare", above.owner),
                             format!("\"{word}\", which \"{name}\" already takes"),
                             "A subtype adds words to an inherited status field. List only the new ones.",
@@ -1182,7 +1183,7 @@ fn validate_status_fields(
                     if row_id == child_id && top.is_some() {
                         errors.push(
                             Issue::new(
-                                format!("fields.{current}"),
+                                format!("/fields/{}", token(current)),
                                 format!("no status field beside \"{field}\", which \"{child_id}\" declares"),
                                 format!("a status field \"{current}\""),
                                 format!("Name the status field \"{field}\", or change \"{child_id}\" first."),
@@ -1206,7 +1207,7 @@ fn validate_status_fields(
             if declared_here {
                 errors.push(
                     Issue::new(
-                        format!("fields.{field}.status_values"),
+                        format!("/fields/{}/status_values", token(field)),
                         format!("no word \"{child_id}\" already declares"),
                         format!("\"{word}\" here and in \"{child_id}\""),
                         format!(
@@ -1218,7 +1219,7 @@ fn validate_status_fields(
             } else if !standing.contains(&(field, word)) {
                 errors.push(
                     Issue::new(
-                        "parent",
+                        "/parent",
                         format!("a parent whose chain does not give \"{field}\" the word \"{word}\", which \"{child_id}\" declares"),
                         format!("a parent whose chain gives \"{field}\" the word \"{word}\""),
                         format!("Remove \"{word}\" from \"{child_id}\" first, or choose another parent."),
@@ -1236,7 +1237,7 @@ fn validate_status_fields(
         {
             errors.push(
                 Issue::new(
-                    format!("fields.{current}"),
+                    format!("/fields/{}", token(current)),
                     format!("a status field with words for \"{child_id}\", which declares \"{current}\" without its own"),
                     format!("no word for \"{current}\" in \"{child_id}\" or above it"),
                     format!("Keep \"{current}\" as a status field with words here, or give \"{child_id}\" its own words first."),
@@ -1299,7 +1300,7 @@ fn validate_thumbnails(
     for name in &own {
         if SEARCHED_NAMES.contains(&name.as_str()) {
             errors.push(Issue::new(
-                format!("fields.{name}"),
+                format!("/fields/{}", token(name)),
                 format!("a thumbnail named other than {}", names(&SEARCHED_NAMES)),
                 format!("a thumbnail named \"{name}\""),
                 format!("Search indexes \"{name}\" whatever its type, which would make the image's base64 searchable. Name it \"thumbnail\"."),
@@ -1321,7 +1322,7 @@ fn validate_thumbnails(
             .collect();
         if all.len() > 1 {
             errors.push(Issue::new(
-                format!("fields.{last}"),
+                format!("/fields/{}", token(last)),
                 "at most one thumbnail field, counting inherited ones",
                 format!("{}: {}", all.len(), all.join(", ")),
                 "Keep one thumbnail field.",
@@ -1353,8 +1354,9 @@ fn validate_thumbnails(
     }
     if !crowded.is_empty() {
         errors.push(Issue::new(
-            own.last()
-                .map_or("parent".to_string(), |last| format!("fields.{last}")),
+            own.last().map_or("/parent".to_string(), |last| {
+                format!("/fields/{}", token(last))
+            }),
             "at most one thumbnail field in every type that inherits this one",
             format!("a second thumbnail, as {}", crowded.join(", ")),
             "Keep the thumbnail on one level of the hierarchy.",
@@ -1400,7 +1402,7 @@ fn validate_descendant_links(
         }
         let child_id = text(child, "id").unwrap_or_default();
         errors.push(Issue::new(
-            format!("fields.{name}"),
+            format!("/fields/{}", token(name)),
             format!("a string field \"{name}\", which \"{child_id}\" names as its link_field"),
             match &definition {
                 Some(d) => format!("\"{name}\" of type {}", kind(d).unwrap_or("nothing")),
@@ -1439,7 +1441,7 @@ fn validate_descendant_members(
                 continue;
             }
             errors.push(Issue::new(
-                format!("fields.{name}"),
+                format!("/fields/{}", token(&name)),
                 format!("a field \"{name}\", which \"{child_id}\" names in its {member}"),
                 format!("no field \"{name}\""),
                 format!("Keep \"{name}\", or change the {member} of \"{child_id}\" first."),
@@ -1503,10 +1505,10 @@ mod tests {
             assert_eq!(
                 limit_paths(at(201)),
                 [
-                    "description",
-                    "guidance",
-                    "fields.title.description",
-                    "fields.stage.status_values.0.description"
+                    "/description",
+                    "/guidance",
+                    "/fields/title/description",
+                    "/fields/stage/status_values/0/description"
                 ]
                 .map(String::from),
                 "{glyph:?}"
@@ -1515,7 +1517,7 @@ mod tests {
         let exact = json!({"id": "user.t", "guidance": text_of(1000, "\u{1F600}"), "fields": {"title": {"type": "string"}}});
         assert!(validate_type(&exact, &registry()).is_ok());
         let over = json!({"id": "user.t", "guidance": text_of(1001, "\u{1F600}"), "fields": {"title": {"type": "string"}}});
-        assert_eq!(limit_paths(over), ["guidance"]);
+        assert_eq!(limit_paths(over), ["/guidance"]);
         let member = |count: usize| {
             json!({"id": "user.t", "fields": {"rows": {"type": "array", "items_type": "object",
                 "items_fields": {"v": {"type": "string", "description": text_of(count, "a")}}}}})
@@ -1523,7 +1525,7 @@ mod tests {
         assert!(validate_type(&member(300), &registry()).is_ok());
         assert_eq!(
             limit_paths(member(301)),
-            ["fields.rows.items_fields.v.description"]
+            ["/fields/rows/items_fields/v/description"]
         );
     }
 
@@ -1544,7 +1546,7 @@ mod tests {
     #[test]
     fn guidance_is_refused_on_an_app_type_and_empty_guidance_is_none() {
         let app = |guidance: Value| json!({"id": "app.acme.note", "guidance": guidance, "fields": {"title": {"type": "string"}}});
-        assert_eq!(limit_paths(app(json!("Use it."))), ["guidance"]);
+        assert_eq!(limit_paths(app(json!("Use it."))), ["/guidance"]);
         let witness = json!({"id": "user.note", "guidance": "Use it.", "fields": {"title": {"type": "string"}}});
         assert_eq!(
             validate_type(&witness, &registry()).unwrap()["guidance"],
@@ -1558,8 +1560,8 @@ mod tests {
         )
         .unwrap();
         assert!(!empty.contains_key("guidance"));
-        assert_eq!(limit_paths(app(json!(7))), ["guidance"]);
-        assert_eq!(limit_paths(app(Value::Null)), ["guidance"]);
+        assert_eq!(limit_paths(app(json!(7))), ["/guidance"]);
+        assert_eq!(limit_paths(app(Value::Null)), ["/guidance"]);
     }
 
     #[test]
@@ -1590,13 +1592,13 @@ mod tests {
             limit_paths(word(
                 json!({"value": "open", "group": "not_started", "description": 3})
             )),
-            ["fields.stage.status_values.0.description"]
+            ["/fields/stage/status_values/0/description"]
         );
         assert_eq!(
             limit_paths(word(
                 json!({"value": "open", "group": "not_started", "label": "Open"})
             )),
-            ["fields.stage.status_values.0"]
+            ["/fields/stage/status_values/0"]
         );
     }
 
@@ -1620,7 +1622,7 @@ mod tests {
         }});
         assert_eq!(
             refused(input.clone()),
-            vec![("fields.list.items_type".to_string(), None)]
+            vec![("/fields/list/items_type".to_string(), None)]
         );
         let held = input.as_object().cloned().unwrap_or_default();
         assert!(validate_replacing_type(&input, &registry(), &held).is_err());
@@ -1649,19 +1651,19 @@ mod tests {
             ] {
                 assert_eq!(
                     policy_refused(json!({ key: bad })),
-                    vec![format!("version_policy.{key}")]
+                    vec![format!("/version_policy/{key}")]
                 );
             }
         }
         for bad in [json!(0), json!(1.5), json!(null), json!(1_000_001)] {
             assert_eq!(
                 policy_refused(json!({"max_versions": bad})),
-                vec!["version_policy.max_versions".to_string()]
+                vec!["/version_policy/max_versions".to_string()]
             );
         }
         assert_eq!(
             policy_refused(json!({"recent_days": 1, "daily_snapshot_days": 0})),
-            vec!["version_policy.daily_snapshot_days".to_string()]
+            vec!["/version_policy/daily_snapshot_days".to_string()]
         );
     }
 
@@ -1672,7 +1674,7 @@ mod tests {
                 "title": {"type": "number"}
             }}),
         );
-        assert!(found.contains(&("fields.title.type".into(), Some("inheritance_violation"))));
+        assert!(found.contains(&("/fields/title/type".into(), Some("inheritance_violation"))));
         let loose = refused(
             json!({"id": "user.child", "parent": "user.base", "fields": {
                 "title": {"type": "string", "required": false}
@@ -1681,7 +1683,7 @@ mod tests {
         assert_eq!(
             loose,
             vec![(
-                "fields.title.required".to_string(),
+                "/fields/title/required".to_string(),
                 Some("inheritance_violation")
             )]
         );
@@ -1717,8 +1719,8 @@ mod tests {
         assert_eq!(
             found,
             vec![
-                ("parent".to_string(), Some("inheritance_violation")),
-                ("parent".to_string(), Some("inheritance_violation")),
+                ("/parent".to_string(), Some("inheritance_violation")),
+                ("/parent".to_string(), Some("inheritance_violation")),
             ]
         );
         let detached = json!({"id": "user.middle", "fields": {"title": {"type": "string"}}});
@@ -1748,7 +1750,7 @@ mod tests {
             .into_iter()
             .map(|issue| issue.field)
             .collect();
-        assert_eq!(found, ["fields.count.type"]);
+        assert_eq!(found, ["/fields/count/type"]);
     }
 
     fn rows(values: Vec<Value>) -> Registry {
@@ -1781,7 +1783,7 @@ mod tests {
                               "fields": {"title": {"type": "string"}}});
         assert_eq!(
             found(&attached, &held),
-            [("parent".to_string(), Some("inheritance_violation"))]
+            [("/parent".to_string(), Some("inheritance_violation"))]
         );
         let detached = json!({"id": "user.middle", "fields": {"title": {"type": "string"}}});
         assert!(validate_type(&detached, &held).is_ok());
@@ -1809,7 +1811,7 @@ mod tests {
         assert_eq!(
             found(&replacing(json!({"stage": words(&["closed"])})), &held),
             [(
-                "fields.stage.status_values".to_string(),
+                "/fields/stage/status_values".to_string(),
                 Some("inheritance_violation")
             )]
         );
@@ -1825,7 +1827,7 @@ mod tests {
         ]);
         let attached = json!({"id": "user.middle", "parent": "user.top",
                               "fields": {"title": {"type": "string"}}});
-        assert_eq!(found(&attached, &held), [("parent".to_string(), None)]);
+        assert_eq!(found(&attached, &held), [("/parent".to_string(), None)]);
         let detached = json!({"id": "user.middle", "fields": {"title": {"type": "string"}}});
         assert!(validate_type(&detached, &held).is_ok());
         let same = rows(vec![
@@ -1863,7 +1865,7 @@ mod tests {
         let under = |parent: &str| json!({"id": "user.top.middle", "parent": parent, "fields": {}});
         assert_eq!(
             found(&under("user.top2"), &held),
-            [("parent".to_string(), None)]
+            [("/parent".to_string(), None)]
         );
         assert!(validate_type(&under("user.top3"), &held).is_ok());
         assert!(validate_type(&under("user.top"), &held).is_ok());
@@ -1890,7 +1892,7 @@ mod tests {
         ]);
         assert_eq!(
             found(&moved, &other),
-            [("parent".to_string(), Some("inheritance_violation"))]
+            [("/parent".to_string(), Some("inheritance_violation"))]
         );
     }
 
@@ -1944,8 +1946,8 @@ mod tests {
                 "phase": {"type": "status", "status_values": [{"value": "a", "group": "completed"}]}
             }}),
         );
-        assert!(found.contains(&("fields.state".into(), Some("property_shadows_field"))));
-        assert!(found.contains(&("fields.phase".into(), Some("inheritance_violation"))));
+        assert!(found.contains(&("/fields/state".into(), Some("property_shadows_field"))));
+        assert!(found.contains(&("/fields/phase".into(), Some("inheritance_violation"))));
     }
 
     #[test]

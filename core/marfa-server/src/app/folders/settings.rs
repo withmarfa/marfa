@@ -1,4 +1,5 @@
 use marfa_rules::folder as rules;
+use marfa_rules::pointer::token;
 use marfa_rules::validation;
 use serde_json::{Map, Value, json};
 use tokio::sync::Semaphore;
@@ -77,31 +78,32 @@ fn known_type(value: &Value, path: &str, catalog: &Catalog) -> Result<()> {
 
 fn check_edges(value: &Value, catalog: &Catalog) -> Result<()> {
     let Some(edges) = value.as_object() else {
-        return Err(at("defaults.edges", "defaults.edges must be an object."));
+        return Err(at("/defaults/edges", "defaults.edges must be an object."));
     };
     if edges.len() > MAX_DEFAULT_EDGE_TYPES {
         return Err(at(
-            "defaults.edges",
+            "/defaults/edges",
             format!("defaults.edges holds at most {MAX_DEFAULT_EDGE_TYPES} edge types."),
         ));
     }
     for (edge_type, targets) in edges {
         let path = format!("defaults.edges.{edge_type}");
+        let pointer = format!("/defaults/edges/{}", token(edge_type));
         if edge_type == "in-folder" {
             return Err(at(
-                &path,
+                &pointer,
                 "in-folder is not a default: it needs the file's own path.",
             ));
         }
         if catalog.edge_kind(edge_type).is_none() {
-            return Err(at(&path, format!("Unknown edge type: {edge_type}.")));
+            return Err(at(&pointer, format!("Unknown edge type: {edge_type}.")));
         }
         let Some(targets) = targets.as_array() else {
-            return Err(at(&path, format!("{path} must be a list of item IDs.")));
+            return Err(at(&pointer, format!("{path} must be a list of item IDs.")));
         };
         if targets.len() > MAX_DEFAULT_EDGE_TARGETS {
             return Err(at(
-                &path,
+                &pointer,
                 format!("{path} holds at most {MAX_DEFAULT_EDGE_TARGETS} item IDs."),
             ));
         }
@@ -110,7 +112,7 @@ fn check_edges(value: &Value, catalog: &Catalog) -> Result<()> {
                 .as_str()
                 .is_some_and(|id| validation::id(&path, id).is_ok())
         }) {
-            return Err(at(&path, format!("{path} holds item IDs.")));
+            return Err(at(&pointer, format!("{path} holds item IDs.")));
         }
     }
     Ok(())
@@ -118,21 +120,21 @@ fn check_edges(value: &Value, catalog: &Catalog) -> Result<()> {
 
 fn check_defaults(value: &Value, catalog: &Catalog) -> Result<()> {
     let Some(defaults) = value.as_object() else {
-        return Err(at("defaults", "defaults must be an object."));
+        return Err(at("/defaults", "defaults must be an object."));
     };
     if let Some(type_id) = defaults.get("type") {
-        known_type(type_id, "defaults.type", catalog)?;
+        known_type(type_id, "/defaults/type", catalog)?;
     }
     if let Some(tier) = defaults.get("tier")
         && !matches!(tier.as_str(), Some("library" | "feed"))
     {
-        return Err(at("defaults.tier", "defaults.tier is library or feed."));
+        return Err(at("/defaults/tier", "defaults.tier is library or feed."));
     }
     if let Some(properties) = defaults.get("properties")
         && !properties.is_object()
     {
         return Err(at(
-            "defaults.properties",
+            "/defaults/properties",
             "defaults.properties must be an object.",
         ));
     }
@@ -141,7 +143,10 @@ fn check_defaults(value: &Value, catalog: &Catalog) -> Result<()> {
             .as_array()
             .is_some_and(|tags| tags.iter().all(Value::is_string))
     {
-        return Err(at("defaults.tags", "defaults.tags must be a list of tags."));
+        return Err(at(
+            "/defaults/tags",
+            "defaults.tags must be a list of tags.",
+        ));
     }
     match defaults.get("edges") {
         Some(edges) => check_edges(edges, catalog),
@@ -154,11 +159,14 @@ fn check_patterns(settings: &Map<String, Value>, name: &str) -> Result<()> {
         return Ok(());
     };
     let Some(patterns) = value.as_array() else {
-        return Err(at(name, format!("{name} must be a list of patterns.")));
+        return Err(at(
+            &format!("/{name}"),
+            format!("{name} must be a list of patterns."),
+        ));
     };
     if patterns.len() > MAX_PATTERNS {
         return Err(at(
-            name,
+            &format!("/{name}"),
             format!("{name} holds at most {MAX_PATTERNS} patterns."),
         ));
     }
@@ -168,7 +176,7 @@ fn check_patterns(settings: &Map<String, Value>, name: &str) -> Result<()> {
             .is_some_and(|text| (1..=MAX_TEXT).contains(&text.chars().count()));
         if !sound {
             return Err(at(
-                &format!("{name}.{index}"),
+                &format!("/{name}/{index}"),
                 format!("A pattern holds 1 to {MAX_TEXT} characters."),
             ));
         }
@@ -178,10 +186,10 @@ fn check_patterns(settings: &Map<String, Value>, name: &str) -> Result<()> {
 
 fn check_placement(value: &Value, catalog: &Catalog) -> Result<()> {
     let Some(placement) = value.as_object() else {
-        return Err(at("first_placement", "first_placement must be an object."));
+        return Err(at("/first_placement", "first_placement must be an object."));
     };
     for (type_id, directory) in placement {
-        let path = format!("first_placement.{type_id}");
+        let path = format!("/first_placement/{}", token(type_id));
         known_type(&Value::from(type_id.as_str()), &path, catalog)?;
         let named = directory
             .as_str()
@@ -201,7 +209,10 @@ fn check_threshold(settings: &Map<String, Value>, name: &str) -> Result<()> {
         return Ok(());
     };
     let Some(threshold) = value.as_object() else {
-        return Err(at(name, format!("{name} must be an object.")));
+        return Err(at(
+            &format!("/{name}"),
+            format!("{name} must be an object."),
+        ));
     };
     for (key, message) in [
         (
@@ -215,7 +226,7 @@ fn check_threshold(settings: &Map<String, Value>, name: &str) -> Result<()> {
         ),
     ] {
         if threshold.get(key).is_some_and(|number| !number.is_number()) {
-            return Err(at(&format!("{name}.{key}"), message));
+            return Err(at(&format!("/{name}/{key}"), message));
         }
     }
     Ok(())
@@ -274,14 +285,14 @@ fn check_settings(settings: &Map<String, Value>, catalog: &Catalog) -> Result<()
         .is_some_and(|interval| !interval.is_number())
     {
         return Err(at(
-            "full_pass_interval_seconds",
+            "/full_pass_interval_seconds",
             "full_pass_interval_seconds is a whole number of seconds from 60 to 86400.",
         ));
     }
     if let Some(outside) = settings.get("outside_query")
         && !matches!(outside.as_str(), Some("send" | "hold"))
     {
-        return Err(at("outside_query", "outside_query is send or hold."));
+        return Err(at("/outside_query", "outside_query is send or hold."));
     }
     judged(settings, catalog, false)
 }

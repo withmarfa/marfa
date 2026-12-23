@@ -1154,7 +1154,7 @@ describe("rows and the life of an item", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
     expect(refused.error?.error.details).toMatchObject({
-      errors: [{ path: "operations.0.values.memo" }],
+      errors: [{ path: "/operations/0/values/memo" }],
     });
 
     const priced = await client.writeRows(item.id, "lines", {
@@ -1162,7 +1162,7 @@ describe("rows and the life of an item", () => {
     });
     expect(priced.status).toBe(400);
     expect(priced.error?.error.details).toMatchObject({
-      errors: [{ path: "operations.0.values.price" }],
+      errors: [{ path: "/operations/0/values/price" }],
     });
     const coded = await client.writeRows(item.id, "lines", {
       operations: [{ op: "patch", id: full!, values: { price: "GBP" } }],
@@ -1182,14 +1182,14 @@ describe("rows and the life of an item", () => {
     expect(again.status).toBe(400);
     expect(again.error?.error.code).toBe("validation_error");
     expect(again.error?.error.details).toMatchObject({
-      errors: [{ path: "operations.0.values.amount" }],
+      errors: [{ path: "/operations/0/values/amount" }],
     });
     const missing = await client.writeRows(item.id, "lines", {
       operations: [{ op: "put", id: bare!, values: { amount: 4 } }],
     });
     expect(missing.status).toBe(400);
     expect(missing.error?.error.details).toMatchObject({
-      errors: [{ path: "operations.0.values.memo" }],
+      errors: [{ path: "/operations/0/values/memo" }],
     });
     const whole = await client.writeRows(item.id, "lines", {
       operations: [
@@ -1202,7 +1202,7 @@ describe("rows and the life of an item", () => {
     });
     expect(whole.status).toBe(400);
     expect(whole.error?.error.details).toMatchObject({
-      errors: [{ path: "operations.0.values.floor" }],
+      errors: [{ path: "/operations/0/values/floor" }],
     });
     const fine = await client.writeRows(item.id, "lines", {
       operations: [

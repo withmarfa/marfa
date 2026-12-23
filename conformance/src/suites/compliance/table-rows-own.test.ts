@@ -558,7 +558,7 @@ describe("an item that keeps a table, and the types around it", () => {
     } as never);
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
-    expect(JSON.stringify(refused.error)).toContain("tables.table");
+    expect(JSON.stringify(refused.error)).toContain("/tables/table");
     expect((await client.getType(id)).status).toBe(404);
 
     const named = await client.registerType({
@@ -682,9 +682,9 @@ describe("an item that keeps a table, and the types around it", () => {
     expect(refused.status, JSON.stringify(refused.data)).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     const fields = (
-      refused.error?.error.details as { errors: { field: string }[] }
-    ).errors.map((e) => e.field);
-    expect(fields).toEqual(["parent"]);
+      refused.error?.error.details as { errors: { path: string }[] }
+    ).errors.map((e) => e.path);
+    expect(fields).toEqual(["/parent"]);
     expect((await client.getType(top)).data.parent).not.toBe("core.table");
 
     const renamed = await client.replaceType(leaf, {
@@ -716,9 +716,9 @@ describe("an item that keeps a table, and the types around it", () => {
     expect(refused.status, JSON.stringify(refused.data)).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     const fields = (
-      refused.error?.error.details as { errors: { field: string }[] }
-    ).errors.map((e) => e.field);
-    expect(fields).toEqual(["parent"]);
+      refused.error?.error.details as { errors: { path: string }[] }
+    ).errors.map((e) => e.path);
+    expect(fields).toEqual(["/parent"]);
     expect((await client.getType(top)).data.parent).not.toBe("core.table");
 
     const fixed = await client.updateItem(held.data.item.id, {
@@ -760,9 +760,9 @@ describe("an item that keeps a table, and the types around it", () => {
     expect(refused.status, JSON.stringify(refused.data)).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     const fields = (
-      refused.error?.error.details as { errors: { field: string }[] }
-    ).errors.map((e) => e.field);
-    expect(fields).toEqual(["parent"]);
+      refused.error?.error.details as { errors: { path: string }[] }
+    ).errors.map((e) => e.path);
+    expect(fields).toEqual(["/parent"]);
   });
 });
 

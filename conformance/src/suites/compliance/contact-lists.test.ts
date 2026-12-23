@@ -19,13 +19,13 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-type Errors = { field: string }[] | undefined;
+type Errors = { path: string }[] | undefined;
 
 const fieldsOf = (response: { error?: { error: { details?: unknown } } }) =>
   (
     (response.error?.error.details as { errors?: Errors } | undefined)
       ?.errors ?? []
-  ).map((error) => error.field);
+  ).map((error) => error.path);
 
 async function create(type: string, properties: Record<string, unknown>) {
   const made = await client.createItem({
@@ -99,18 +99,18 @@ describe("the contact lists of core.entity", () => {
     [
       "an email entry with no value",
       { emails: [{ label: "work" }] },
-      "emails.0.value",
+      "/properties/emails/0/value",
     ],
     [
       "an email entry whose value is not an email",
       { emails: [{ value: "first@example.com" }, { value: "not an email" }] },
-      "emails.1.value",
+      "/properties/emails/1/value",
     ],
-    ["an empty phone entry", { phones: [{}] }, "phones.0"],
+    ["an empty phone entry", { phones: [{}] }, "/properties/phones/0"],
     [
       "an address entry with a member it does not declare",
       { addresses: [{ city: "London" }] },
-      "addresses.0.city",
+      "/properties/addresses/0/city",
     ],
   ])(
     "refuses %s, naming the entry and the member",

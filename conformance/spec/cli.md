@@ -1072,7 +1072,7 @@ If the system's opener is absent or does not take the link of `marfa items link 
 
 ### `cli/command-row-path`
 
-If the server refuses the one operation that `marfa rows put` or `marfa rows patch` sends, then the CLI MUST name the refused field by its path within the row, such as `values.amount`, in the message and in each `details.errors` path.
+If the server refuses the one operation that `marfa rows put` or `marfa rows patch` sends, then the CLI MUST name the refused field by its path within the row, such as `values.amount` in the message and `/values/amount` in each `details.errors` path.
 
 **Reason:** the person wrote one row, not a batch, so `operations.0` names nothing they sent. `marfa rows write` sends a batch and keeps the server's paths.
 

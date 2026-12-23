@@ -350,7 +350,7 @@ async fn groups_of(
         Some(name) => Zone::named(&name).ok_or_else(|| {
             let message =
                 format!("time_zone {name:?} is not an IANA time zone name, such as Europe/Paris.");
-            Refusal::invalid_at("time_zone", &message).with_detail("field", "time_zone")
+            Refusal::invalid_at("/time_zone", &message).with_detail("field", "time_zone")
         })?,
     };
     let answered = parsed(&view_groups(app, caller, id.clone(), zone).await?)?;

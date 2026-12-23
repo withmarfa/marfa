@@ -30,9 +30,8 @@ const refusedFields = (response: {
   error?: { error: { details?: unknown } };
 }) =>
   (
-    response.error?.error.details as
-      { errors?: { field: string }[] } | undefined
-  )?.errors?.map((e) => e.field);
+    response.error?.error.details as { errors?: { path: string }[] } | undefined
+  )?.errors?.map((e) => e.path);
 
 const event = (attendees: unknown) => ({
   title: "Planning",
@@ -94,7 +93,9 @@ describe("an event's attendees and a task's assignees", () => {
       const refused = await create("core.event", event([{ response }]));
       expect(refused.status).toBe(400);
       expect(refused.error?.error.code).toBe("invalid_properties");
-      expect(refusedFields(refused)).toEqual(["attendees.0.response"]);
+      expect(refusedFields(refused)).toEqual([
+        "/properties/attendees/0/response",
+      ]);
     },
   );
 
@@ -116,16 +117,16 @@ describe("an event's attendees and a task's assignees", () => {
       event([{ email: "sam@example.test" }, { email: "not an email" }]),
     );
     expect(badEmail.error?.error.code).toBe("invalid_properties");
-    expect(refusedFields(badEmail)).toEqual(["attendees.1.email"]);
+    expect(refusedFields(badEmail)).toEqual(["/properties/attendees/1/email"]);
 
     const undeclared = await create(
       "core.event",
       event([{ name: "Alex", role: "chair" }]),
     );
-    expect(refusedFields(undeclared)).toEqual(["attendees.0.role"]);
+    expect(refusedFields(undeclared)).toEqual(["/properties/attendees/0/role"]);
 
     const empty = await create("core.event", event([{}]));
-    expect(refusedFields(empty)).toEqual(["attendees.0"]);
+    expect(refusedFields(empty)).toEqual(["/properties/attendees/0"]);
   });
 
   it("takes a task with an assignee and refuses a response on it", async () => {
@@ -146,12 +147,14 @@ describe("an event's attendees and a task's assignees", () => {
       assignees: [{ email: "s@example.test", response: "accepted" }],
     });
     expect(refused.error?.error.code).toBe("invalid_properties");
-    expect(refusedFields(refused)).toEqual(["assignees.0.response"]);
+    expect(refusedFields(refused)).toEqual([
+      "/properties/assignees/0/response",
+    ]);
     const badEmail = await create("core.task", {
       title: "Fix",
       assignees: [{ email: "nope" }],
     });
-    expect(refusedFields(badEmail)).toEqual(["assignees.0.email"]);
+    expect(refusedFields(badEmail)).toEqual(["/properties/assignees/0/email"]);
   });
 
   it("lets a type under core.event hold attendees and refuse a bad one", async () => {
@@ -165,6 +168,8 @@ describe("an event's attendees and a task's assignees", () => {
     const taken = await create(id, event([{ email: "sam@example.test" }]));
     expect(taken.status, JSON.stringify(taken.error)).toBe(201);
     const refused = await create(id, event([{ response: "maybe" }]));
-    expect(refusedFields(refused)).toEqual(["attendees.0.response"]);
+    expect(refusedFields(refused)).toEqual([
+      "/properties/attendees/0/response",
+    ]);
   });
 });

@@ -200,8 +200,8 @@ describe("what a kind's plugin declares", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
     expect(paths(refused.error).sort()).toEqual([
-      "connector.kinds.0.tags",
-      "connector.kinds.1.favorite",
+      "/connector/kinds/0/tags",
+      "/connector/kinds/1/favorite",
     ]);
     expect((await owner.getPlugin(held.name)).status).toBe(404);
 
@@ -225,9 +225,9 @@ describe("what a kind's plugin declares", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
     expect(paths(refused.error).sort()).toEqual([
-      "connector.kinds.2.default_mapping.enabled",
-      "connector.kinds.2.default_mapping.favorite",
-      "connector.kinds.2.default_mapping.tags",
+      "/connector/kinds/2/default_mapping/enabled",
+      "/connector/kinds/2/default_mapping/favorite",
+      "/connector/kinds/2/default_mapping/tags",
     ]);
     expect((await owner.getPlugin(held.name)).status).toBe(404);
 
@@ -287,7 +287,7 @@ describe("a kind's plugin that turns it off by default", () => {
     );
     expect(on.status).toBe(400);
     expect(paths(on.error)).toEqual([
-      "connector.kinds.0.default_mapping.fields.label.from",
+      "/connector/kinds/0/default_mapping/fields/label/from",
     ]);
 
     const left = await saved(held, 0, {
@@ -513,7 +513,7 @@ describe("saving where tags land and whether favorites carry", () => {
           },
         },
       }),
-    ).toEqual(["kinds.issue.fields.keywords"]);
+    ).toEqual(["/kinds/issue/fields/keywords"]);
 
     // The witness: the same save with the tags kept as Marfa tags gets the plugin's fields whole.
     const whole = await saved(held, 1, { issue: { tags: "marfa" } });
@@ -526,16 +526,16 @@ describe("saving where tags land and whether favorites carry", () => {
       comment: { favorite: true },
     });
     expect(await refusedAt(held, 0, { comment: { tags: "marfa" } })).toEqual([
-      "kinds.comment.tags",
+      "/kinds/comment/tags",
     ]);
     expect(await refusedAt(held, 0, { extra: { favorite: true } })).toEqual([
-      "kinds.extra.favorite",
+      "/kinds/extra/favorite",
     ]);
     expect(await refusedAt(held, 0, { extra: { tags: "none" } })).toEqual([
-      "kinds.extra.tags",
+      "/kinds/extra/tags",
     ]);
     expect(await refusedAt(held, 0, { issue: { favorite: "yes" } })).toEqual([
-      "kinds.issue.favorite",
+      "/kinds/issue/favorite",
     ]);
     for (const tags of [
       true,
@@ -547,7 +547,7 @@ describe("saving where tags land and whether favorites carry", () => {
       expect(
         await refusedAt(held, 0, { issue: { tags } }),
         JSON.stringify(tags),
-      ).toEqual(["kinds.issue.tags"]);
+      ).toEqual(["/kinds/issue/tags"]);
     }
     expect((await mapping(held)).version).toBe(0);
 
@@ -567,7 +567,7 @@ describe("saving where tags land and whether favorites carry", () => {
       expect(
         await refusedAt(held, 0, onCard({ tags: { field } })),
         field,
-      ).toEqual(["kinds.issue.tags.field"]);
+      ).toEqual(["/kinds/issue/tags/field"]);
     }
     expect(
       await refusedAt(
@@ -581,7 +581,7 @@ describe("saving where tags land and whether favorites carry", () => {
           },
         }),
       ),
-    ).toEqual(["kinds.issue.fields.keywords"]);
+    ).toEqual(["/kinds/issue/fields/keywords"]);
     expect((await mapping(held)).version).toBe(0);
 
     // The witness: the same save naming a list of text that fields leaves alone is taken.
@@ -605,7 +605,7 @@ describe("saving where tags land and whether favorites carry", () => {
       await refusedAt(held, 1, {
         issue: { target_type: held.ticket, tags: { field: "keywords" } },
       }),
-    ).toEqual(["kinds.issue.tags.field"]);
+    ).toEqual(["/kinds/issue/tags/field"]);
     const off = await saved(held, 1, {
       issue: {
         target_type: held.ticket,
@@ -619,7 +619,7 @@ describe("saving where tags land and whether favorites carry", () => {
       await refusedAt(held, 2, {
         issue: { target_type: held.ticket, tags: { field: "keywords" } },
       }),
-    ).toEqual(["kinds.issue.tags.field"]);
+    ).toEqual(["/kinds/issue/tags/field"]);
   });
 });
 
@@ -642,7 +642,7 @@ describe("a newer version of the plugin", () => {
     expect(read.kinds.issue?.favorite).toBe(false);
 
     expect(await refusedAt(held, 1, { issue: { tags: "marfa" } })).toEqual([
-      "kinds.issue.tags",
+      "/kinds/issue/tags",
     ]);
     const later = await saved(held, 1, { issue: { tier: "library" } });
     expect(later.kinds.issue).not.toHaveProperty("tags");

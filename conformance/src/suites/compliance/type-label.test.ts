@@ -337,14 +337,14 @@ describe("type label compliance", () => {
 
   it("refuses a label or plural longer than 100 characters or not text", async () => {
     const shapes: [string, (text: unknown) => object][] = [
-      ["label", (text) => ({ label: text, fields: {} })],
-      ["plural", (text) => ({ plural: text, fields: {} })],
+      ["/label", (text) => ({ label: text, fields: {} })],
+      ["/plural", (text) => ({ plural: text, fields: {} })],
       [
-        "fields.value.label",
+        "/fields/value/label",
         (text) => ({ fields: { value: { type: "string", label: text } } }),
       ],
       [
-        "fields.entries.items_fields.value.label",
+        "/fields/entries/items_fields/value/label",
         (text) => ({
           fields: {
             entries: {

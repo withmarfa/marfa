@@ -648,27 +648,27 @@ fn a_declaration_is_held_to_the_text_rules_a_registration_applies() {
     for (definition, refused) in [
         (
             serde_json::json!({ "id": "app.acme.note", "guidance": "Use it.", "fields": fields }),
-            "guidance",
+            "/guidance",
         ),
         (
             serde_json::json!({ "id": "app.acme.note", "guidance": over(1001), "fields": fields }),
-            "guidance",
+            "/guidance",
         ),
         (
             serde_json::json!({ "id": "app.acme.note", "guidance": 7, "fields": fields }),
-            "guidance",
+            "/guidance",
         ),
         (
             serde_json::json!({ "id": "app.acme.note", "description": over(201), "fields": fields }),
-            "description",
+            "/description",
         ),
         (
             serde_json::json!({ "id": "app.acme.note", "fields": { "title": { "type": "string", "description": over(301) } } }),
-            "fields.title.description",
+            "/fields/title/description",
         ),
         (
             serde_json::json!({ "id": "app.acme.note", "fields": { "stage": { "type": "status", "status_values": [{ "value": "open", "group": "not_started", "description": over(121) }] } } }),
-            "fields.stage.status_values.0.description",
+            "/fields/stage/status_values/0/description",
         ),
     ] {
         let Err(CoreError::Invalid(message)) =

@@ -1242,7 +1242,7 @@ mod tests {
         .envelope();
         assert!(signed_out["error"]["server"].is_null());
 
-        let details = serde_json::json!({ "errors": [{ "field": "title" }] });
+        let details = serde_json::json!({ "errors": [{ "path": "/properties/title" }] });
         let refused = CliError::Core(CoreError::Validation {
             code: "invalid_properties".into(),
             message: "no".into(),
