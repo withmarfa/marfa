@@ -6,7 +6,7 @@ use super::{Definition, step_up};
 use crate::app::App;
 use crate::app::access::{Caller, Permission};
 use crate::app::config::{self, Mode, Request};
-use crate::app::refusal::Code;
+use crate::app::refusal::{Code, Refusal};
 use crate::http::mcp::results::{ANSWER_BUDGET_CHARS, Outcome, Stop, fit_list};
 use crate::settings::registry::{ENTRIES, SIGN_IN_ADDRESS};
 
@@ -17,6 +17,18 @@ const ROOM: usize = ANSWER_BUDGET_CHARS - 2_000;
 
 const NOT_OFFERED: &str = "not_offered_over_mcp";
 const SIGN_IN_ADDRESS_WITHHELD: &str = "sign_in_address is not changed from a tool: moving it ends every sign-in, this app's own included, and a passkey belongs to the address it was made at. The owner moves it with `marfa config set sign_in_address <address>` or from an app, then signs in again at the new address. Nothing changed.";
+
+// The body holds each setting at its root, and the tool's arguments hold them under `settings`.
+fn under_settings(refusal: Refusal) -> Refusal {
+    refusal.repointed(|path| {
+        let key = path.split('/').nth(1).unwrap_or_default();
+        if ENTRIES.iter().any(|entry| entry.key == key) {
+            format!("/settings{path}")
+        } else {
+            path.to_string()
+        }
+    })
+}
 
 pub fn read_definition() -> Definition {
     Definition {
@@ -135,8 +147,12 @@ pub async fn change(app: &Arc<App>, caller: &Caller, arguments: Map<String, Valu
     if let Some(revision) = arguments.get(config::ENFORCEMENT_REVISION) {
         body.insert(config::ENFORCEMENT_REVISION.into(), revision.clone());
     }
-    let request = Request::from_body(Mode::Patch, &body, &allowed, app.settings.sealer())?;
-    match config::update(app, caller, request).await {
+    let request = Request::from_body(Mode::Patch, &body, &allowed, app.settings.sealer())
+        .map_err(under_settings)?;
+    match config::update(app, caller, request)
+        .await
+        .map_err(under_settings)
+    {
         Ok(answer) => Ok(answer),
         Err(refusal) if refusal.code == Code::VersionConflict => Err(Stop::refused(refusal).with(
             "hint",

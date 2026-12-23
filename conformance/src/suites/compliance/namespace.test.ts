@@ -71,7 +71,7 @@ describe("namespace grammar", () => {
     // The field is the witness: `validation_error` is every shape failure's code, so the code alone would pass if the grammar gate went.
     const errors = r.error?.error.details?.errors as
       { path: string }[] | undefined;
-    expect(errors?.[0]?.path).toBe("type");
+    expect(errors?.[0]?.path).toBe("/type");
   });
 
   // A type under a root that heads a scope family, such as `keys.thing`, no grant can reach; `space` heads nothing and is reserved so nobody claims it.
@@ -106,7 +106,7 @@ describe("namespace grammar", () => {
       expect(r.error?.error.code, root).toBe("validation_error");
       const errors = r.error?.error.details?.errors as
         { path: string }[] | undefined;
-      expect(errors?.[0]?.path, root).toBe("type");
+      expect(errors?.[0]?.path, root).toBe("/type");
     }
   });
 
@@ -128,7 +128,7 @@ describe("namespace grammar", () => {
     expect(r.error?.error.code).toBe("validation_error");
     const errors = r.error?.error.details?.errors as
       { path: string }[] | undefined;
-    expect(errors?.[0]?.path).toBe("type");
+    expect(errors?.[0]?.path).toBe("/type");
   });
 
   it("refuses to register a type under a root the grammar reserves", async () => {
@@ -139,7 +139,7 @@ describe("namespace grammar", () => {
       expect(r.error?.error.code, root).toBe("validation_error");
       const errors = r.error?.error.details?.errors as
         { path: string }[] | undefined;
-      expect(errors?.[0]?.path, root).toBe("id");
+      expect(errors?.[0]?.path, root).toBe("/id");
     }
 
     // The witness: the same body under a root the grammar does not reserve
@@ -173,7 +173,7 @@ describe("namespace grammar", () => {
     expect(r.error?.error.code).toBe("validation_error");
     const errors = r.error?.error.details?.errors as
       { path: string }[] | undefined;
-    expect(errors?.[0]?.path).toBe("type");
+    expect(errors?.[0]?.path).toBe("/type");
   });
 
   // Asserted with the broadest credential: a narrower caller is refused by the permission check too, hiding a regression to credential-gated.

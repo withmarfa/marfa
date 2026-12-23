@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 use crate::error::{Code, FieldError, RuleError, field_code};
+use crate::pointer::pointer;
 use crate::thumbnail::{THUMBNAIL_MAX_BYTES, Thumbnail};
 use crate::url_host;
 
@@ -106,11 +107,16 @@ fn refuse(code: Code, faults: Vec<(String, FieldError)>) -> Result<(), RuleError
     Err(RuleError::new(code, message).with_fields(fields))
 }
 
-fn fault(path: &str, code: &'static str, message: impl Into<String>) -> (String, FieldError) {
+fn fault(
+    shown: &str,
+    at: String,
+    code: &'static str,
+    message: impl Into<String>,
+) -> (String, FieldError) {
     let message = message.into();
     (
-        format!("{path}: {message}"),
-        FieldError::new(path, code, message),
+        format!("{shown}: {message}"),
+        FieldError::new(at, code, message),
     )
 }
 
@@ -140,7 +146,12 @@ pub fn tags(tags: &[String]) -> Result<(), RuleError> {
             } else {
                 return None;
             };
-            Some(fault(&format!("tags[{index}]"), code, problem))
+            Some(fault(
+                &format!("tags[{index}]"),
+                pointer(["tags", &index.to_string()]),
+                code,
+                problem,
+            ))
         })
         .collect();
     if tags.len() > MAX_TAGS_PER_ITEM {
@@ -148,6 +159,7 @@ pub fn tags(tags: &[String]) -> Result<(), RuleError> {
             0,
             fault(
                 "tags",
+                "/tags".into(),
                 field_code::TOO_MANY,
                 format!("Maximum {MAX_TAGS_PER_ITEM} tags per item"),
             ),
@@ -164,6 +176,7 @@ pub fn tag_count(before: usize, after: usize) -> Result<(), RuleError> {
             .then(|| {
                 fault(
                     "tags",
+                    "/tags".into(),
                     field_code::TOO_MANY,
                     format!("Maximum {MAX_TAGS_PER_ITEM} tags per item (including existing tags)"),
                 )
@@ -182,6 +195,7 @@ pub fn property_names(properties: &Map<String, Value>) -> Result<(), RuleError> 
             .then(|| {
                 fault(
                     "properties",
+                    "/properties/".into(),
                     field_code::EMPTY,
                     "A property name must not be empty",
                 )
@@ -193,9 +207,10 @@ pub fn property_names(properties: &Map<String, Value>) -> Result<(), RuleError> 
 
 pub fn cleared_names(cleared: &[String], set: &Map<String, Value>) -> Result<(), RuleError> {
     let mut faults = Vec::new();
-    if cleared.iter().any(String::is_empty) {
+    if let Some(at) = cleared.iter().position(String::is_empty) {
         faults.push(fault(
             "clear_properties",
+            pointer(["clear_properties", &at.to_string()]),
             field_code::EMPTY,
             "A property name must not be empty",
         ));
@@ -207,6 +222,7 @@ pub fn cleared_names(cleared: &[String], set: &Map<String, Value>) -> Result<(),
             .map(|name| {
                 fault(
                     name,
+                    pointer(["properties", name]),
                     field_code::SET_AND_CLEARED,
                     "A property can't be both set and cleared",
                 )
@@ -235,7 +251,7 @@ pub fn id(field: &str, id: &str) -> Result<(), RuleError> {
         let message = format!("Invalid {field}: {id:?} is not a UUIDv7 in lowercase");
         Err(
             RuleError::new(Code::InvalidId, message.clone()).with_fields(vec![FieldError::new(
-                field,
+                pointer([field]),
                 field_code::INVALID_VALUE,
                 message,
             )]),
@@ -245,6 +261,7 @@ pub fn id(field: &str, id: &str) -> Result<(), RuleError> {
 
 const NUL_REFUSED: &str = "Must not contain a null byte (U+0000)";
 
+/// Each path is a pointer from the item or edge that holds `properties`.
 pub fn properties(
     fields: &BTreeMap<&str, &Value>,
     properties: &Map<String, Value>,
@@ -266,7 +283,14 @@ pub fn changed_properties(
             !fields.contains_key(name.as_str())
                 && value.as_str().is_some_and(|text| text.contains('\0'))
         })
-        .map(|(name, _)| fault(name, field_code::INVALID_VALUE, NUL_REFUSED))
+        .map(|(name, _)| {
+            fault(
+                name,
+                pointer(["properties", name]),
+                field_code::INVALID_VALUE,
+                NUL_REFUSED,
+            )
+        })
         .collect();
     for (name, definition) in fields {
         let required = definition.get("required").and_then(Value::as_bool) == Some(true);
@@ -274,6 +298,7 @@ pub fn changed_properties(
             if complete && required {
                 faults.push(fault(
                     name,
+                    pointer(["properties", name]),
                     field_code::REQUIRED,
                     "Required field is missing",
                 ));
@@ -290,10 +315,11 @@ pub fn changed_properties(
                 RuleError::decoding(format!("the held field {name} declares no type"))
             })?;
         for problem in field(kind, definition, value)?.map_or(Vec::new(), Problem::flattened) {
-            let path = std::iter::once(*name)
-                .chain(problem.at.iter().map(String::as_str))
-                .collect::<Vec<_>>()
-                .join(".");
+            let path = pointer(
+                ["properties", *name]
+                    .into_iter()
+                    .chain(problem.at.iter().map(String::as_str)),
+            );
             faults.push((
                 format!("{name}: {}", problem.shown),
                 FieldError::new(path, problem.code, problem.message),
@@ -304,7 +330,7 @@ pub fn changed_properties(
 }
 
 /// Checks column values; resolving item references belongs to the caller. A `kept` column holds
-/// a value the row keeps without `values` naming it.
+/// a value the row keeps without `values` naming it. Each path is a pointer from `values`.
 pub fn row_values(
     columns: &Map<String, Value>,
     values: &Map<String, Value>,
@@ -317,6 +343,7 @@ pub fn row_values(
         .map(|name| {
             fault(
                 name,
+                pointer([name]),
                 field_code::UNKNOWN_MEMBER,
                 "The table declares no such column",
             )
@@ -328,6 +355,7 @@ pub fn row_values(
             None if complete && required && !kept.contains(name) => {
                 faults.push(fault(
                     name,
+                    pointer([name]),
                     field_code::REQUIRED,
                     "Required column is missing",
                 ));
@@ -337,6 +365,7 @@ pub fn row_values(
             Some(Value::Null) if required => {
                 faults.push(fault(
                     name,
+                    pointer([name]),
                     field_code::REQUIRED,
                     "Required column cannot be cleared",
                 ));
@@ -355,6 +384,7 @@ pub fn row_values(
             if !value.as_str().is_some_and(|text| id(name, text).is_ok()) {
                 faults.push(fault(
                     name,
+                    pointer([name]),
                     field_code::INVALID_VALUE,
                     "Must be an item's id",
                 ));
@@ -362,7 +392,7 @@ pub fn row_values(
             continue;
         }
         if let Some(problem) = field(kind, definition, value)? {
-            faults.push(fault(name, problem.code, problem.message));
+            faults.push(fault(name, pointer([name]), problem.code, problem.message));
         }
     }
     refuse(Code::ValidationError, faults)
@@ -881,7 +911,7 @@ mod tests {
         let sent = serde_json::json!({ "to": [42, "fine", { "x": 1 }] });
         let refused = properties(&declared, sent.as_object().unwrap(), false).unwrap_err();
         let paths: Vec<&str> = refused.fields.iter().map(|f| f.path.as_str()).collect();
-        assert_eq!(paths, ["to.0", "to.2"]);
+        assert_eq!(paths, ["/properties/to/0", "/properties/to/2"]);
     }
 
     #[test]

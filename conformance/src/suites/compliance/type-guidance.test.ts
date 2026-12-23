@@ -43,8 +43,8 @@ const FIELDS = { title: { type: "string" } };
 
 function errorPaths(res: ApiResponse<unknown>): string[] {
   const errors = res.error?.error.details?.errors as
-    { field?: string; path?: string }[] | undefined;
-  return (errors ?? []).map((e) => e.field ?? e.path ?? "");
+    { path?: string }[] | undefined;
+  return (errors ?? []).map((e) => e.path ?? "");
 }
 
 async function refused(
@@ -110,17 +110,17 @@ describe("a type's description and guidance", () => {
       };
       await refused(
         await register(client, over),
-        "description",
+        "/description",
         `register ${unit}`,
       );
-      await refused(await normalize(over), "description", `normalize ${unit}`);
+      await refused(await normalize(over), "/description", `normalize ${unit}`);
       const held = `user.desc-held-${unique()}`;
       expect(
         (await register(client, { id: held, fields: FIELDS })).status,
       ).toBe(201);
       await refused(
         await client.replaceType(held, { ...over, id: held }),
-        "description",
+        "/description",
         `replace ${unit}`,
       );
       // The witness: the same text at the limit is taken on every door.
@@ -152,13 +152,13 @@ describe("a type's description and guidance", () => {
       expect(at.status, `${unit}: ${JSON.stringify(at.error)}`).toBe(201);
       const over = build(301);
       const res = await register(client, over);
-      await refused(res, "fields.title.description", unit);
+      await refused(res, "/fields/title/description", unit);
       expect(errorPaths(res)).toContain(
-        "fields.rows.items_fields.value.description",
+        "/fields/rows/items_fields/value/description",
       );
       await refused(
         await normalize(over),
-        "fields.title.description",
+        "/fields/title/description",
         `normalize ${unit}`,
       );
     }
@@ -245,12 +245,12 @@ describe("a type's description and guidance", () => {
       expect(at.status, `${unit}: ${JSON.stringify(at.error)}`).toBe(201);
       await refused(
         await register(client, build(points(121, unit))),
-        "fields.stage.status_values.0.description",
+        "/fields/stage/status_values/0/description",
         unit,
       );
       await refused(
         await normalize(build(points(121, unit))),
-        "fields.stage.status_values.0.description",
+        "/fields/stage/status_values/0/description",
         `normalize ${unit}`,
       );
     }
@@ -266,7 +266,7 @@ describe("a type's description and guidance", () => {
           },
         },
       }),
-      "fields.stage.status_values.0.description",
+      "/fields/stage/status_values/0/description",
       "not text",
     );
   });
@@ -352,8 +352,8 @@ describe("a type's description and guidance", () => {
         guidance: points(1001, unit),
         fields: FIELDS,
       };
-      await refused(await register(client, over), "guidance", unit);
-      await refused(await normalize(over), "guidance", `normalize ${unit}`);
+      await refused(await register(client, over), "/guidance", unit);
+      await refused(await normalize(over), "/guidance", `normalize ${unit}`);
     }
     for (const bad of [7, null, ["a"], { text: "a" }]) {
       await refused(
@@ -362,7 +362,7 @@ describe("a type's description and guidance", () => {
           guidance: bad,
           fields: FIELDS,
         }),
-        "guidance",
+        "/guidance",
         JSON.stringify(bad),
       );
     }
@@ -375,14 +375,14 @@ describe("a type's description and guidance", () => {
       guidance: "Use it.",
       fields: FIELDS,
     });
-    await refused(refusedApp, "guidance", "app type");
+    await refused(refusedApp, "/guidance", "app type");
     await refused(
       await normalize({
         id: `app.guide${name}.note`,
         guidance: "Use it.",
         fields: FIELDS,
       }),
-      "guidance",
+      "/guidance",
       "normalize app type",
     );
     const user = await register(client, {

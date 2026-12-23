@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::autostart;
 use crate::error::CliError;
+use crate::launcher;
 use crate::server::account::{self, Identity};
 use crate::server::docker::Docker;
 use crate::server::systemd::{self, Linger, Scope};
@@ -157,8 +158,7 @@ impl Service<'_> {
         let written = std::fs::read_to_string(&file)
             .map_err(|error| format!("{} cannot be read: {error}", file.display()))?;
         let words = match self.manager {
-            Manager::Launchd => autostart::after(&written, "<key>ProgramArguments</key>")
-                .and_then(|rest| autostart::plist_strings(rest, "</array>")),
+            Manager::Launchd => launcher::program_of(&written),
             _ => autostart::line_value(&written, "ExecStart=").and_then(autostart::unquoted),
         };
         words
@@ -228,7 +228,9 @@ impl Service<'_> {
             Manager::Launchd => {
                 let agent = launchd::Agent {
                     name: self.name.to_string(),
-                    job: launchd::Job::Server,
+                    job: launchd::Job::Server {
+                        launcher: launcher::path(&launchd::home()?),
+                    },
                     binary: binary.to_path_buf(),
                     dir: self.dir.to_path_buf(),
                     stdout: launchd::agent_log(self.name)?,
@@ -301,7 +303,7 @@ impl Service<'_> {
 
     pub fn stop(&self) -> Result<bool, CliError> {
         match self.manager {
-            Manager::Launchd => launchd::stop(self.name, self.trace),
+            Manager::Launchd => launchd::stop(self.name, self.dir, self.trace),
             m => systemd::stop(m.scope(), self.name, self.trace),
         }
     }

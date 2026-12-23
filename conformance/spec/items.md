@@ -660,6 +660,12 @@ When a plugin's connector key creates an item without naming a `tier`, the serve
 
 **Tests:** `compliance/connector-reach.test.ts › gives a connector's new item the tier of its mapping, the feed by default, whatever the key's default_tier`.
 
+### `items/tier-invalid`
+
+If `POST /items`, `PATCH /items/{id}`, an entry of `POST /items/bulk` or an `update_tier` action of `POST /items/bulk-actions` names a `tier` other than `library` or `feed`, then the server MUST refuse it `validation_error` with `details.errors[0].path` `/tier`.
+
+**Tests:** `compliance/refusal-entries.test.ts › points into what was sent, at every door that writes`.
+
 ### `items/tier-upsert`
 
 When a natural-key upsert names no `tier`, on `POST /items` or `POST /items/bulk`, the server MUST leave the item's tier as it stands.
@@ -764,13 +770,13 @@ When the server measures a string property against a length cap, the server MUST
 
 ### `items/property-invalid`
 
-If a write leaves out a property its type requires, or names one the type declares with a value of another shape, then the server MUST answer `400 invalid_properties` with `details.errors[].field` naming it.
+If a write leaves out a property its type requires, or names one the type declares with a value of another shape, then the server MUST answer `400 invalid_properties` with `details.errors[].path` naming it.
 
 **Tests:** `compliance/validation.test.ts › rejects core.entity with no properties with invalid_properties naming name`, `compliance/core-message.test.ts › rejects a message missing from with invalid_properties naming it`, `compliance/entity-subtypes.test.ts › rejects entity without required name with invalid_properties naming it`, `compliance/highlight.test.ts › rejects a highlight missing the required text property`, `compliance/thumbnails.test.ts › refuses a thumbnail over the cap or not an image, naming the field`.
 
 ### `items/property-number-exact`
 
-If a write to `POST /items`, `PATCH /items/{id}`, the `patch` of `POST /items/bulk-actions`, the `defaults.properties` of `POST /folders` or `PATCH /folders/{id}`, the `properties` of `POST /edges` or `PATCH /edges/{id}`, or the data of `PUT /items/{id}/extensions/{namespace}` names a value, at any depth, that is a whole number written with digits other than the shortest decimal that reads back as the same IEEE 754 double (`items/property-number-kept`), then the server MUST answer `400 invalid_properties` with `details.errors` naming the first such value in `field`, as `list.1`, and no other, with the message `Must be a whole number that Marfa serves back with the same digits, not <digits>, which it serves as <served>. An integer field takes a whole number from -9007199254740991 to 9007199254740991, and a property that takes text takes it as a string.`, leaving out `, which it serves as <served>` where the float is infinite.
+If a write to `POST /items`, `PATCH /items/{id}`, the `patch` of `POST /items/bulk-actions`, the `defaults.properties` of `POST /folders` or `PATCH /folders/{id}`, the `properties` of `POST /edges` or `PATCH /edges/{id}`, or the data of `PUT /items/{id}/extensions/{namespace}` names a value, at any depth, that is a whole number written with digits other than the shortest decimal that reads back as the same IEEE 754 double (`items/property-number-kept`), then the server MUST answer `400 invalid_properties` with `details.errors` naming the first such value in `path`, as `/properties/list/1`, and no other, with the message `Must be a whole number that Marfa serves back with the same digits, not <digits>, which it serves as <served>. An integer field takes a whole number from -9007199254740991 to 9007199254740991, and a property that takes text takes it as a string.`, leaving out `, which it serves as <served>` where the float is infinite.
 
 **Reason:** the server holds a number as an IEEE 754 double, the number a JSON client in Swift or JavaScript holds, and serves it in those shortest digits, so `1500000000000000001` would be stored and served back as `1500000000000000000`, and `1152921504606846976` (2^60) as `1152921504606847000`, with nothing said. The same holds for `-0`, which the float keeps as negative zero and the server serves as `0`. An app that compares 64-bit integers reads either as a different number. A caller who needs the digits sends a string to a property that takes text; an integer field holds only whole numbers up to 2^53 - 1 and refuses a string, and a number field holds a float. A device refuses the same numbers with the same message (`device/number-exact`).
 
@@ -2270,9 +2276,9 @@ When a restore brings back an item `POST /items/trash-named` moved into the bin,
 
 ### `items/cascade-mark`
 
-While an item a cascade moved into the bin stays there, the server MUST answer it with `trashed_by_cascade: true` on every operation and event that answers it.
+While an item a cascade moved into the bin stays there, the server MUST answer it with `trashed_by_cascade: true` wherever it answers the whole item and on every item event it records.
 
-**Reason:** a connector must know a trash was a cascade, or it carries to the vendor a trash the person never made.
+**Reason:** a connector must know a trash was a cascade, or it carries to the vendor a trash the person never made. A summary carries no mark: `GET /trash`, an owner trash action, `POST /items/addresses`, `GET /app-vendors/{vendor}/data` and the MCP `marfa_find` tool answer summaries.
 
 **Tests:** `compliance/cascade-marks.test.ts › marks an item a cascade trashed with the item named, and no item trashed on its own`, `› answers the marks on POST /items/lookup, to each reader as it may be told`, `› marks an item a cascade trashed on the acknowledgement of a create naming its source and source id, and names the item trashed only to a key that may read its type`, `› marks an item a cascade trashed on the answer to a create repeated under its id, and names the item trashed only to a key that may read its type`, `› delivers the item.trashed of an item a cascade trashed with its mark, and the item trashed's own without one`.
 
@@ -2299,6 +2305,50 @@ The server MUST keep an item's cascade marks through a purge of the item they na
 When an item a cascade moved into the bin leaves it, by a restore or a transition, the server MUST drop its cascade marks.
 
 **Tests:** `compliance/cascade-marks.test.ts › keeps the mark through a purge of the item named, and drops it when the item leaves the bin`.
+
+### `items/server-mark`
+
+While an item in the bin records no mover (`trashed_by` null), the server MUST answer it with `trashed_by_server: true`, to every credential that may read the item, wherever it answers the whole item and on every item event it records, an archive apart (`archive/archive-no-server-mark`).
+
+**Reason:** a client that sends deletes back to the service an item came from must tell the server's own clean-up from a person's delete, or it deletes there what nobody chose to delete. The mark names no sign-in, so it needs no permission that `trashed_by` does. An item that an archive restored to the bin with no mover recorded carries it too (`items/restore-server-mark`): nothing shows that a person moved it, so the server reads it as the item the `feed-expiry` job moved, as `items/natural-key-expired` does. A summary carries no mark: `GET /trash`, an owner trash action, `POST /items/addresses`, `GET /app-vendors/{vendor}/data` and the MCP `marfa_find` tool answer summaries.
+
+**Tests:** `compliance/trashed-by-server.test.ts › marks an expired item and what a cascade took with it on every read, to a key that sees no mover, and not what a key moved`, `› marks an expired item that a create repeated under its id answers, and the update that frees its key`.
+
+### `items/server-mark-moved`
+
+While an item in the bin records the sign-in, key or app that moved it (`items/trash-identity`), the server MUST answer it with `trashed_by_server: false`, to every credential that may read the item, wherever it answers the whole item and on every item event it records, an archive apart (`archive/archive-no-server-mark`).
+
+**Reason:** an event is sent as it was recorded, so one recorded by a server that did not know the mark has none. An item in the bin, or its event, without the mark therefore means that the mover is not known, and a client can hold back instead of taking it for a person's delete. `false` says that a mover is recorded, not that anyone deleted this item: a part linked to a host already in the bin (`edges/parts-late-binned`) records whoever wrote the edge, with `trashed_by_cascade: true`. So a client that sends deletes on to another service skips an item on which either `trashed_by_cascade` or `trashed_by_server` is `true`.
+
+**Tests:** `compliance/trashed-by-server.test.ts › marks an expired item and what a cascade took with it on every read, to a key that sees no mover, and not what a key moved`, `› answers false beside the cascade mark on a part linked to a host already in the bin`.
+
+### `items/server-mark-none`
+
+The server MUST NOT carry `trashed_by_server` on an item outside the bin.
+
+**Tests:** `compliance/trashed-by-server.test.ts › marks an expired item and what a cascade took with it on every read, to a key that sees no mover, and not what a key moved`, `› drops the mark when the item leaves the bin, and answers false when a key moves the item there again`.
+
+### `items/server-mark-dropped`
+
+When an item in the bin leaves it, by a restore or a transition, the server MUST drop `trashed_by_server`, on the answer, on the item and on its `item.restored`.
+
+**Tests:** `compliance/trashed-by-server.test.ts › drops the mark when the item leaves the bin, and answers false when a key moves the item there again`.
+
+### `items/server-mark-delete-refused`
+
+If `DELETE /items/{id}` names an item in the bin that carries `trashed_by_server: true`, then the server MUST leave the mark `true`.
+
+**Reason:** the delete is answered `404 item_not_found` (`items/write-in-bin`) and moves nothing, so it records no mover.
+
+**Tests:** `compliance/trashed-by-server.test.ts › keeps the mark on an expired item that a key then deletes, and answers the delete 404`.
+
+### `items/server-mark-purged`
+
+When the server purges an item in the bin, the server MUST carry on its `item.purged` the `trashed_by_server` the item had, whether the `trash-purge` job or a request purged it.
+
+**Reason:** a client that was away for both the move and the purge may read the purge alone, and the item is gone, so the frame is the one place left that says whether anyone moved it.
+
+**Tests:** `compliance/trashed-by-server.test.ts › marks the item.purged of an expired item that a key purged and of one the sweep purged, and answers false on that of an item a key moved`.
 
 ### `items/restore`
 
@@ -2387,6 +2437,14 @@ When an archive restore writes an item into the bin whose line records `trashed_
 **Reason:** an export names `trashed_with` only to a key that may read the type of the item named, so a line may record the cascade and not its host.
 
 **Tests:** `compliance/restore-cascade-marks.test.ts › holds an item as its own trash when its line records trashed_by_cascade without trashed_with`.
+
+### `items/restore-server-mark`
+
+When an archive restore writes an item into the bin, the server MUST answer it with `trashed_by_server: true` where its line records no `trashed_by`, and with `trashed_by_server: false` where the line records one.
+
+**Reason:** an archive line carries the mover and not the mark (`archive/archive-no-server-mark`), so the restored item answers what the item that was exported did.
+
+**Tests:** `compliance/trashed-by-server.test.ts › keeps the mark through an archive, from the mover each line records and never from a mark a line names`.
 
 ### `items/restore-archive-marks-hosts`
 
@@ -3516,7 +3574,7 @@ If a `first_placement` directory holds a `..` name, wherever it climbs back, or 
 
 ### `items/folder-setting-default-type`
 
-If the settings a `POST /folders` or `PATCH /folders/{id}` would leave hold a `defaults.type` that the types in `query.types` do not hold, then the server MUST answer `400 validation_error`, naming `defaults.type` in `details.errors[0].path`, before it writes anything.
+If the settings a `POST /folders` or `PATCH /folders/{id}` would leave hold a `defaults.type` that the types in `query.types` do not hold, then the server MUST answer `400 validation_error`, naming `/defaults/type` in `details.errors[0].path`, before it writes anything.
 
 **Reason:** a file made at that type would fall outside the query of its own folder, and a device refuses to follow such a folder. A query naming no type, or `*`, holds every type but the hidden ones, and a change is judged on the complete settings it leaves, not on the settings it names.
 
@@ -3524,7 +3582,7 @@ If the settings a `POST /folders` or `PATCH /folders/{id}` would leave hold a `d
 
 ### `items/folder-setting-default-tier`
 
-If the settings a `POST /folders` or `PATCH /folders/{id}` would leave hold a `defaults.tier` that `query.tier` does not hold, then the server MUST answer `400 validation_error`, naming `defaults.tier` in `details.errors[0].path`, before it writes anything.
+If the settings a `POST /folders` or `PATCH /folders/{id}` would leave hold a `defaults.tier` that `query.tier` does not hold, then the server MUST answer `400 validation_error`, naming `/defaults/tier` in `details.errors[0].path`, before it writes anything.
 
 **Reason:** a file made at that tier would fall outside the query of its own folder, and a device refuses to follow such a folder (`device/folder-write-defaults`). A query naming no tier holds `library`, and one naming `all` holds both.
 
@@ -3532,7 +3590,7 @@ If the settings a `POST /folders` or `PATCH /folders/{id}` would leave hold a `d
 
 ### `items/folder-setting-pattern`
 
-If an `include` or `ignore` line is not a gitignore pattern a device reads, such as one that opens a `{` alternation it never closes or holds a character range written backwards, then the server MUST answer `400 validation_error`, naming `include` or `ignore` in `details.errors[0].path`, before it writes anything.
+If an `include` or `ignore` line is not a gitignore pattern a device reads, such as one that opens a `{` alternation it never closes or holds a character range written backwards, then the server MUST answer `400 validation_error`, naming `/include` or `/ignore` in `details.errors[0].path`, before it writes anything.
 
 **Reason:** a device refuses to follow a folder whose list it cannot read, so a folder made with such a line would be stuck on every device.
 
@@ -3540,7 +3598,7 @@ If an `include` or `ignore` line is not a gitignore pattern a device reads, such
 
 ### `items/folder-setting-pattern-text`
 
-If the `include` and `ignore` lines of the settings a `POST /folders` or `PATCH /folders/{id}` would leave hold more than 6144 characters together, then the server MUST answer `400 validation_error`, naming `include` or `ignore` in `details.errors[0].path`, before it writes anything.
+If the `include` and `ignore` lines of the settings a `POST /folders` or `PATCH /folders/{id}` would leave hold more than 6144 characters together, then the server MUST answer `400 validation_error`, naming `/include` or `/ignore` in `details.errors[0].path`, before it writes anything.
 
 **Reason:** a device compiles both lists each time it starts, and a bound on their text keeps that work small on the smallest machine that follows a folder. A change is judged on the complete lists it leaves, not on the list it names.
 
@@ -3548,7 +3606,7 @@ If the `include` and `ignore` lines of the settings a `POST /folders` or `PATCH 
 
 ### `items/folder-setting-pattern-size`
 
-If an `include` or an `ignore` list compiles to more than 1 MiB for a device to match with, then the server MUST answer `400 validation_error`, naming `include` or `ignore` in `details.errors[0].path`, before it writes anything.
+If an `include` or an `ignore` list compiles to more than 1 MiB for a device to match with, then the server MUST answer `400 validation_error`, naming `/include` or `/ignore` in `details.errors[0].path`, before it writes anything.
 
 **Reason:** a few hundred lines of wildcards can need far more memory and time to compile than their text suggests, and a folder whose list a device cannot afford to compile would be stuck on every device. The server judges the lists before it queues the write, so a slow or refused list holds up no other write.
 

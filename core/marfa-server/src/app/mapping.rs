@@ -3,6 +3,7 @@ use std::sync::{Mutex, PoisonError};
 
 use marfa_rules::catalog::Catalog as Rules;
 use marfa_rules::connector::{self, Connector, Kinds};
+use marfa_rules::pointer::token;
 use marfa_rules::schema::Problem;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
@@ -432,14 +433,17 @@ fn rewrite_kinds(
     };
     for member in held.keys() {
         if member != "dry_run" && member != "kinds" {
-            problems.push(problem(member.clone(), "Is not a member of a rewrite."));
+            problems.push(problem(
+                format!("/{}", token(member)),
+                "Is not a member of a rewrite.",
+            ));
         }
     }
     let dry_run = match held.get("dry_run") {
         None => false,
         Some(Value::Bool(dry_run)) => *dry_run,
         Some(_) => {
-            problems.push(problem("dry_run".into(), "Must be true or false."));
+            problems.push(problem("/dry_run".into(), "Must be true or false."));
             false
         }
     };
@@ -458,7 +462,7 @@ fn rewrite_kinds(
                     }
                     Some(_) => {}
                     None => problems.push(problem(
-                        format!("kinds.{at}"),
+                        format!("/kinds/{at}"),
                         "Is not a kind this connector brings.",
                     )),
                 }
@@ -466,7 +470,7 @@ fn rewrite_kinds(
             read
         }
         Some(_) => {
-            problems.push(problem("kinds".into(), "Must be a list of kinds."));
+            problems.push(problem("/kinds".into(), "Must be a list of kinds."));
             Vec::new()
         }
     };
@@ -537,7 +541,12 @@ fn done_number(body: &Value) -> Result<i64> {
     let mut problems: Vec<Problem> = held
         .keys()
         .filter(|member| *member != "number")
-        .map(|member| problem(member, "Is not a member of a finished rewrite."))
+        .map(|member| {
+            problem(
+                &format!("/{}", token(member)),
+                "Is not a member of a finished rewrite.",
+            )
+        })
         .collect();
     let number = held
         .get("number")
@@ -545,7 +554,7 @@ fn done_number(body: &Value) -> Result<i64> {
         .filter(|number| *number >= 1);
     if number.is_none() {
         problems.push(problem(
-            "number",
+            "/number",
             "Must be the number of the rewrite carried out.",
         ));
     }

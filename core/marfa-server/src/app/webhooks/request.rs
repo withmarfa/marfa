@@ -59,14 +59,14 @@ pub struct ReplaceSecret {
 pub(super) fn invalid(path: &str, message: impl Into<String>) -> Refusal {
     let message = message.into();
     Refusal::validation(message.clone())
-        .with_detail("field", path.split('.').next().unwrap_or(path))
+        .with_detail("field", path.split('/').nth(1).unwrap_or(path))
         .with_detail("errors", json!([{ "path": path, "message": message }]))
 }
 
 fn url_of(value: &Value) -> Result<Address> {
     let refused = || {
         invalid(
-            "url",
+            "/url",
             "url is an http or https URL with no user name or password.",
         )
     };
@@ -89,10 +89,10 @@ fn url_of(value: &Value) -> Result<Address> {
 
 fn events_of(value: &Value) -> Result<Vec<String>> {
     let Some(entries) = value.as_array() else {
-        return Err(invalid("events", "events is a list of event names."));
+        return Err(invalid("/events", "events is a list of event names."));
     };
     if entries.is_empty() {
-        return Err(invalid("events", "events names at least one event."));
+        return Err(invalid("/events", "events names at least one event."));
     }
     let mut events: Vec<String> = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
@@ -101,7 +101,7 @@ fn events_of(value: &Value) -> Result<Vec<String>> {
             .filter(|name| EVENTS.contains(name))
             .ok_or_else(|| {
                 invalid(
-                    &format!("events.{index}"),
+                    &format!("/events/{index}"),
                     format!("Each event is one of {}.", EVENTS.join(", ")),
                 )
             })?;
@@ -115,7 +115,7 @@ fn events_of(value: &Value) -> Result<Vec<String>> {
 fn filter_of(value: &Value) -> Result<Option<String>> {
     let refused = || {
         invalid(
-            "type_filter",
+            "/type_filter",
             "type_filter is one item type, such as core.note, or a pattern, such as core.*.",
         )
     };
@@ -138,7 +138,7 @@ fn secret_of(value: &Value) -> Result<String> {
         .map(str::to_string)
         .ok_or_else(|| {
             invalid(
-                "secret",
+                "/secret",
                 format!("secret is at least {SECRET_CHARS} characters."),
             )
         })
@@ -164,7 +164,7 @@ impl Create {
 fn version_of(value: &Value) -> Result<i64> {
     whole_of(value)
         .filter(|version| *version >= 1)
-        .ok_or_else(|| invalid("version", whole_range("version", 1)))
+        .ok_or_else(|| invalid("/version", whole_range("version", 1)))
 }
 
 impl ReplaceSecret {
@@ -181,7 +181,7 @@ impl Update {
         let active = match body.get("active") {
             None => None,
             Some(Value::Bool(active)) => Some(*active),
-            Some(_) => return Err(invalid("active", "active is true or false.")),
+            Some(_) => return Err(invalid("/active", "active is true or false.")),
         };
         let version = body.get("version").map(version_of).transpose()?;
         Ok(Update {
@@ -238,7 +238,7 @@ mod tests {
         ] {
             let refused = update(json!({ "version": version })).unwrap_err();
             assert_eq!(detail(&refused, "field"), "version", "{version}");
-            assert_eq!(path_of(&refused), "version", "{version}");
+            assert_eq!(path_of(&refused), "/version", "{version}");
             assert!(
                 refused.message.contains("from 1 to 9007199254740991"),
                 "{version}"
@@ -261,7 +261,7 @@ mod tests {
             "events": ["item.created", "*"],
         }))
         .unwrap_err();
-        assert_eq!(path_of(&refused), "events.1");
+        assert_eq!(path_of(&refused), "/events/1");
     }
 
     #[test]
@@ -274,7 +274,7 @@ mod tests {
             "",
         ] {
             let refused = create(json!({ "url": url, "events": ["item.created"] })).unwrap_err();
-            assert_eq!(path_of(&refused), "url", "{url}");
+            assert_eq!(path_of(&refused), "/url", "{url}");
         }
     }
 
@@ -294,7 +294,7 @@ mod tests {
                 "type_filter": filter,
             }))
             .unwrap_err();
-            assert_eq!(path_of(&refused), "type_filter", "{filter}");
+            assert_eq!(path_of(&refused), "/type_filter", "{filter}");
         }
         let cleared =
             Update::from_body(json!({ "type_filter": "  " }).as_object().unwrap()).unwrap();

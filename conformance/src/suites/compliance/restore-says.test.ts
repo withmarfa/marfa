@@ -274,12 +274,12 @@ describe("what a restore says", () => {
         const refused = await operator.patchConfig({ [key]: true });
         expect(refused.status).toBe(400);
         expect(refused.error?.error.details?.errors).toEqual([
-          { path: key, message: expect.any(String) },
+          { path: `/${key}`, message: expect.any(String) },
         ]);
         const cleared = await operator.patchConfig({ [key]: null });
         expect(cleared.status).toBe(400);
         expect(cleared.error?.error.details?.errors).toEqual([
-          { path: key, message: expect.any(String) },
+          { path: `/${key}`, message: expect.any(String) },
         ]);
       }
     } finally {

@@ -101,6 +101,9 @@ const BOOT_BUDGET_MS = 240_000;
 
 export const FRESH_SERVER_TIMEOUT_MS = BOOT_BUDGET_MS + 30_000;
 
+/** What `instance/stop-exits-in-time` gives a stop. */
+export const STOP_WITHIN_MS = 9_000;
+
 const unstopped = new Set<() => Promise<void>>();
 
 export async function stopFreshServers(): Promise<void> {

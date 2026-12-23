@@ -117,50 +117,50 @@ mod status {
             (
                 "no words",
                 json!({"type": "status"}),
-                "fields.stage.status_values",
+                "/fields/stage/status_values",
             ),
             (
                 "an empty list",
                 json!({"type": "status", "status_values": []}),
-                "fields.stage.status_values",
+                "/fields/stage/status_values",
             ),
             (
                 "a group outside the four",
                 json!({"type": "status", "status_values": [{"value": "todo", "group": "waiting"}]}),
-                "fields.stage.status_values.0.group",
+                "/fields/stage/status_values/0/group",
             ),
             (
                 "a word outside the grammar",
                 json!({"type": "status", "status_values": [{"value": "In Review", "group": "in_progress"}]}),
-                "fields.stage.status_values.0.value",
+                "/fields/stage/status_values/0/value",
             ),
             (
                 "a repeated word",
                 json!({"type": "status", "status_values": [
                     {"value": "todo", "group": "not_started"},
                     {"value": "todo", "group": "in_progress"}]}),
-                "fields.stage.status_values.1.value",
+                "/fields/stage/status_values/1/value",
             ),
             (
                 "an entry with another key",
                 json!({"type": "status", "status_values": [
                     {"value": "todo", "group": "not_started", "label": "To do"}]}),
-                "fields.stage.status_values.0",
+                "/fields/stage/status_values/0",
             ),
             (
                 "enum_values in place of words",
                 json!({"type": "status", "status_values": words(&WORDS), "enum_values": ["todo"]}),
-                "fields.stage.enum_values",
+                "/fields/stage/enum_values",
             ),
             (
                 "status_values on a field of another kind",
                 json!({"type": "string", "status_values": words(&WORDS)}),
-                "fields.stage.status_values",
+                "/fields/stage/status_values",
             ),
             (
                 "an array of status words",
                 json!({"type": "array", "items_type": "status"}),
-                "fields.stage.items_type",
+                "/fields/stage/items_type",
             ),
         ];
         for (what, stage, path) in cases {
@@ -181,7 +181,7 @@ mod status {
             &registry_with(&[]),
         );
         assert!(
-            fields_of(&issues).contains(&"fields.phase.type"),
+            fields_of(&issues).contains(&"/fields/phase/type"),
             "{issues:?}"
         );
     }
@@ -245,7 +245,7 @@ mod status {
         assert!(
             coded(
                 &repeated,
-                "fields.stage.status_values",
+                "/fields/stage/status_values",
                 "inheritance_violation"
             ),
             "{repeated:?}"
@@ -256,7 +256,7 @@ mod status {
             &held,
         );
         assert!(
-            coded(&second, "fields.phase", "inheritance_violation"),
+            coded(&second, "/fields/phase", "inheritance_violation"),
             "{second:?}"
         );
         let kind = refused(
@@ -359,7 +359,7 @@ mod thumbnail {
                        "display_hints": {hint: "thumbnail"}}),
                 &held,
             );
-            assert_eq!(issues[0].field, format!("display_hints.{hint}"));
+            assert_eq!(issues[0].field, format!("/display_hints/{hint}"));
         }
     }
 
@@ -382,7 +382,7 @@ mod thumbnail {
                 json!({"id": "acme.album", "fields": {name: {"type": "array", "items_type": "thumbnail"}}}),
                 &held,
             );
-            assert_eq!(issues[0].field, format!("fields.{name}.items_type"));
+            assert_eq!(issues[0].field, format!("/fields/{name}/items_type"));
         }
         assert!(
             edge(json!({"id": "depicts", "label": "Test label", "cardinality": "many-to-many",
@@ -402,7 +402,7 @@ mod thumbnail {
             json!({"id": "acme.photo.raw", "parent": "acme.photo", "fields": {"preview": {"type": "thumbnail"}}}),
             &held,
         );
-        assert_eq!(issues[0].field, "fields.preview");
+        assert_eq!(issues[0].field, "/fields/preview");
         assert!(
             issues[0]
                 .actual
@@ -493,7 +493,7 @@ mod display_icon {
             let issues = refused(with_hints(json!({"icon": icon})), &held);
             assert_eq!(
                 fields_of(&issues),
-                ["display_hints.icon"],
+                ["/display_hints/icon"],
                 "\"{icon}\" was taken"
             );
         }
@@ -538,7 +538,7 @@ mod display_icon {
         found.sort_unstable();
         assert_eq!(
             found,
-            ["display_hints.body_field", "display_hints.title_field"]
+            ["/display_hints/body_field", "/display_hints/title_field"]
         );
     }
 
@@ -704,7 +704,7 @@ mod policies {
         ] {
             assert_eq!(
                 refused_at("retention_policy", json!({"feed_days": bad}), "acme.feed"),
-                ["retention_policy.feed_days"],
+                ["/retention_policy/feed_days"],
                 "{bad}"
             );
         }
@@ -715,7 +715,7 @@ mod policies {
         for bad in [json!(30), json!("30"), json!(null), json!([]), json!(true)] {
             assert_eq!(
                 refused_at("retention_policy", bad.clone(), "acme.feed"),
-                ["retention_policy"],
+                ["/retention_policy"],
                 "{bad}"
             );
         }
@@ -725,11 +725,11 @@ mod policies {
     fn a_system_type_takes_no_retention_policy_and_the_same_policy_passes_elsewhere() {
         assert_eq!(
             refused_at("retention_policy", json!({"feed_days": 30}), "system.thing"),
-            ["retention_policy"]
+            ["/retention_policy"]
         );
         assert_eq!(
             refused_at("retention_policy", json!({}), "system.thing"),
-            ["retention_policy"]
+            ["/retention_policy"]
         );
         assert!(declare("retention_policy", json!({"feed_days": 30}), "acme.thing").is_ok());
     }
@@ -767,7 +767,7 @@ mod policies {
                 let found =
                     refused_at("version_policy", json!({ key: bad.clone() }), "acme.policy");
                 assert!(
-                    found.contains(&format!("version_policy.{key}")),
+                    found.contains(&format!("/version_policy/{key}")),
                     "{key} {bad}"
                 );
             }
@@ -786,7 +786,7 @@ mod policies {
                 "acme.policy",
             );
             assert!(
-                found.contains(&"version_policy.max_versions".to_string()),
+                found.contains(&"/version_policy/max_versions".to_string()),
                 "{bad}"
             );
         }
@@ -797,19 +797,19 @@ mod policies {
         let at = |policy: Value| refused_at("version_policy", policy, "acme.policy");
         assert_eq!(
             at(json!({"recent_days": 30, "daily_snapshot_days": 7})),
-            ["version_policy.daily_snapshot_days"]
+            ["/version_policy/daily_snapshot_days"]
         );
         assert_eq!(
             at(json!({"daily_snapshot_days": 90, "weekly_snapshot_days": 30})),
-            ["version_policy.weekly_snapshot_days"]
+            ["/version_policy/weekly_snapshot_days"]
         );
         assert_eq!(
             at(json!({"recent_days": 400, "weekly_snapshot_days": 365})),
-            ["version_policy.weekly_snapshot_days"]
+            ["/version_policy/weekly_snapshot_days"]
         );
         assert_eq!(
             at(json!({"recent_days": 1, "daily_snapshot_days": 0})),
-            ["version_policy.daily_snapshot_days"]
+            ["/version_policy/daily_snapshot_days"]
         );
     }
 
@@ -822,8 +822,8 @@ mod policies {
                 "acme.policy"
             ),
             [
-                "version_policy.daily_snapshot_days",
-                "version_policy.weekly_snapshot_days"
+                "/version_policy/daily_snapshot_days",
+                "/version_policy/weekly_snapshot_days"
             ]
         );
     }
@@ -873,7 +873,7 @@ mod fields {
                 &registry_with(&[]),
             );
             assert!(
-                fields_of(&issues).contains(&"fields.seen_at.format"),
+                fields_of(&issues).contains(&"/fields/seen_at/format"),
                 "{field}: {issues:?}"
             );
         }
@@ -910,7 +910,7 @@ mod fields {
                 &registry_with(&[]),
             );
             assert!(
-                fields_of(&issues).contains(&"fields.value.format"),
+                fields_of(&issues).contains(&"/fields/value/format"),
                 "{field}: {issues:?}"
             );
         }
@@ -937,7 +937,7 @@ mod fields {
             json!({"id": "acme.ghost_required", "version": 1, "fields": {"title": {"type": "string"}}, "required": ["subtitle"]}),
             &registry_with(&[]),
         );
-        assert!(fields_of(&issues).contains(&"required"), "{issues:?}");
+        assert!(fields_of(&issues).contains(&"/required"), "{issues:?}");
     }
 
     #[test]
@@ -967,152 +967,152 @@ mod explanations {
 
     fn classes() -> Vec<(&'static str, Value, &'static str)> {
         vec![
-            ("not an object", json!("core.note"), "_root"),
+            ("not an object", json!("core.note"), ""),
             (
                 "missing id",
                 json!({"fields": {"title": {"type": "string"}}}),
-                "id",
+                "/id",
             ),
             (
                 "unknown field type",
                 json!({"id": "acme.a", "fields": {"title": {"type": "strong"}}}),
-                "fields.title.type",
+                "/fields/title/type",
             ),
             (
                 "enum without values",
                 json!({"id": "acme.b", "fields": {"stage": {"type": "enum"}}}),
-                "fields.stage.enum_values",
+                "/fields/stage/enum_values",
             ),
             (
                 "enum_values on a string field",
                 json!({"id": "acme.b2", "fields": {"stage": {"type": "string", "enum_values": ["a"]}}}),
-                "fields.stage.enum_values",
+                "/fields/stage/enum_values",
             ),
             (
                 "array without items_type",
                 json!({"id": "acme.c", "fields": {"tags": {"type": "array"}}}),
-                "fields.tags.items_type",
+                "/fields/tags/items_type",
             ),
             (
                 "unknown format",
                 json!({"id": "acme.d", "fields": {"code": {"type": "string", "format": "iso4217"}}}),
-                "fields.code.format",
+                "/fields/code/format",
             ),
             (
                 "annotation format on a non-string field",
                 json!({"id": "acme.e", "fields": {"count": {"type": "integer", "format": "bcp47"}}}),
-                "fields.count.format",
+                "/fields/count/format",
             ),
             (
                 "type-naming format on a field of another type",
                 json!({"id": "acme.e2", "fields": {"count": {"type": "integer", "format": "url"}}}),
-                "fields.count.format",
+                "/fields/count/format",
             ),
             (
                 "max_length on a non-string field",
                 json!({"id": "acme.f", "fields": {"count": {"type": "integer", "max_length": 10}}}),
-                "fields.count.max_length",
+                "/fields/count/max_length",
             ),
             (
                 "max_length on a currency field",
                 json!({"id": "acme.f2", "fields": {"code": {"type": "string", "format": "currency", "max_length": 2}}}),
-                "fields.code.max_length",
+                "/fields/code/max_length",
             ),
             (
                 "max_length on a currency member of a list entry",
                 json!({"id": "acme.f3", "fields": {"prices": {"type": "array", "items_type": "object",
                     "items_fields": {"code": {"type": "string", "format": "currency", "max_length": 2}}}}}),
-                "fields.prices.items_fields.code.max_length",
+                "/fields/prices/items_fields/code/max_length",
             ),
             (
                 "max_items on a non-array field",
                 json!({"id": "acme.g", "fields": {"title": {"type": "string", "max_items": 3}}}),
-                "fields.title.max_items",
+                "/fields/title/max_items",
             ),
             (
                 "non-positive cap",
                 json!({"id": "acme.h", "fields": {"title": {"type": "string", "max_length": 0}}}),
-                "fields.title.max_length",
+                "/fields/title/max_length",
             ),
             (
                 "non-boolean searchable",
                 json!({"id": "acme.i", "fields": {"title": {"type": "string", "searchable": "no"}}}),
-                "fields.title.searchable",
+                "/fields/title/searchable",
             ),
             (
                 "property shadows a first-class item field",
                 json!({"id": "acme.j", "fields": {"occurred_at": {"type": "datetime"}}}),
-                "fields.occurred_at",
+                "/fields/occurred_at",
             ),
             (
                 "per-type lifecycle declaration",
                 json!({"id": "acme.k", "fields": {"title": {"type": "string"}}, "states": ["open", "closed"]}),
-                "states",
+                "/states",
             ),
             (
                 "display hint pointing at a missing field",
                 json!({"id": "acme.l", "fields": {"title": {"type": "string"}}, "display_hints": {"body_field": "body"}}),
-                "display_hints.body_field",
+                "/display_hints/body_field",
             ),
             (
                 "unknown merge strategy",
                 json!({"id": "acme.m", "fields": {"body": {"type": "string"}}, "merge_policy": {"fields": {"body": "shout_loudest"}}}),
-                "merge_policy.fields.body",
+                "/merge_policy/fields/body",
             ),
             (
                 "merge policy naming a missing field",
                 json!({"id": "acme.n", "fields": {"body": {"type": "string"}}, "merge_policy": {"fields": {"notes": "last_writer_wins"}}}),
-                "merge_policy.fields.notes",
+                "/merge_policy/fields/notes",
             ),
             (
                 "version policy with a non-integer",
                 json!({"id": "acme.o", "fields": {"title": {"type": "string"}}, "version_policy": {"max_versions": 1.5}}),
-                "version_policy.max_versions",
+                "/version_policy/max_versions",
             ),
             (
                 "version below 0",
                 json!({"id": "acme.v", "version": -1, "fields": {"title": {"type": "string"}}}),
-                "version",
+                "/version",
             ),
             (
                 "required naming a field that does not exist",
                 json!({"id": "acme.p", "fields": {"title": {"type": "string"}}, "required": ["subtitle"]}),
-                "required",
+                "/required",
             ),
             (
                 "inheritance reshaping an ancestor field",
                 json!({"id": "acme.q", "parent": "core.note", "fields": {"body": {"type": "integer"}}}),
-                "fields.body.type",
+                "/fields/body/type",
             ),
             (
                 "thumbnail named for a field search always indexes",
                 json!({"id": "acme.t", "fields": {"title": {"type": "thumbnail"}}}),
-                "fields.title",
+                "/fields/title",
             ),
             (
                 "a second thumbnail",
                 json!({"id": "acme.u", "fields": {"thumbnail": {"type": "thumbnail"}, "cover": {"type": "string", "format": "thumbnail"}}}),
-                "fields.cover",
+                "/fields/cover",
             ),
             (
                 "link_field that is not a string",
                 json!({"id": "acme.v", "fields": {"vendor_id": {"type": "string"}}, "link_field": ["vendor_id"]}),
-                "link_field",
+                "/link_field",
             ),
             (
                 "link_field naming a missing field",
                 json!({"id": "acme.w", "fields": {"vendor_id": {"type": "string"}}, "link_field": "remote_id"}),
-                "link_field",
+                "/link_field",
             ),
             (
                 "link_field naming a field that is not a string",
                 json!({"id": "acme.x", "fields": {"vendor_id": {"type": "integer"}}, "link_field": "vendor_id"}),
-                "link_field",
+                "/link_field",
             ),
             (
                 "link_field naming a field whose name holds a quote",
                 json!({"id": "acme.y", "fields": {"vendor\"id": {"type": "string"}}, "link_field": "vendor\"id"}),
-                "link_field",
+                "/link_field",
             ),
         ]
     }
@@ -1139,7 +1139,7 @@ mod explanations {
             }
             for issue in &issues {
                 assert!(
-                    !issue.field.is_empty()
+                    (issue.field.is_empty() || issue.field.starts_with('/'))
                         && !issue.expected.is_empty()
                         && !issue.actual.is_empty()
                         && !issue.hint.is_empty(),
@@ -1204,8 +1204,8 @@ mod unread {
     fn a_top_level_key_nothing_reads_is_named_and_refused() {
         let mut input = recipe();
         input["_deferred"] = json!(true);
-        assert_eq!(paths(&unread_keys(&row(input.clone()))), ["_deferred"]);
-        assert_eq!(fields_of(&refused(input, &base())), ["_deferred"]);
+        assert_eq!(paths(&unread_keys(&row(input.clone()))), ["/_deferred"]);
+        assert_eq!(fields_of(&refused(input, &base())), ["/_deferred"]);
     }
 
     #[test]
@@ -1215,9 +1215,9 @@ mod unread {
             input["compatible_with"] = claim;
             assert_eq!(
                 paths(&unread_keys(&row(input.clone()))),
-                ["compatible_with"]
+                ["/compatible_with"]
             );
-            assert_eq!(fields_of(&refused(input, &base())), ["compatible_with"]);
+            assert_eq!(fields_of(&refused(input, &base())), ["/compatible_with"]);
         }
     }
 
@@ -1230,9 +1230,9 @@ mod unread {
         assert_eq!(
             fields_of(&refused(input, &base())),
             [
-                "fields.title.maxLength",
-                "fields.serves.exclusiveMinimum",
-                "fields.serves.exclusiveMaximum"
+                "/fields/title/maxLength",
+                "/fields/serves/exclusiveMinimum",
+                "/fields/serves/exclusiveMaximum"
             ]
         );
     }
@@ -1264,10 +1264,10 @@ mod unread {
         assert_eq!(
             fields_of(&refused(input, &base())),
             [
-                "display_hints.subtitle_field",
-                "version_policy.keep_forever",
-                "merge_policy.fallback",
-                "retention_policy.library_days"
+                "/display_hints/subtitle_field",
+                "/version_policy/keep_forever",
+                "/merge_policy/fallback",
+                "/retention_policy/library_days"
             ]
         );
     }
@@ -1292,14 +1292,14 @@ mod unread {
         let mut input = recipe();
         input["fields"] = json!({"title": "string"});
         assert!(unread_keys(&row(input.clone())).is_empty());
-        assert_eq!(fields_of(&refused(input, &base())), ["fields.title"]);
+        assert_eq!(fields_of(&refused(input, &base())), ["/fields/title"]);
     }
 
     #[test]
     fn a_key_the_rules_refuse_themselves_is_left_to_them_and_reported_once() {
         let mut input = recipe();
         input["states"] = json!(["draft"]);
-        assert_eq!(fields_of(&refused(input, &base())), ["states"]);
+        assert_eq!(fields_of(&refused(input, &base())), ["/states"]);
         for key in ["states", "default_state", "transitions"] {
             let mut input = recipe();
             input[key] = json!({});
@@ -1320,7 +1320,7 @@ mod unread {
                          "property_schema": {"rank": {"type": "number", "minimum": 0}}});
         assert_eq!(
             paths(&unread_edge_keys(&row(bad.clone()))),
-            ["fields", "property_schema.rank.minimum"]
+            ["/fields", "/property_schema/rank/minimum"]
         );
     }
 
@@ -1434,7 +1434,7 @@ mod edges {
         .unwrap_err();
         assert_eq!(
             edge_field(&refusal),
-            Some("property_schema.weight.type".into())
+            Some("/property_schema/weight/type".into())
         );
     }
 

@@ -89,7 +89,7 @@ pub const RESERVED_TYPE_ROOTS: [&str; 23] = [
 ];
 
 /// The first-class names of an item, which no field may take: a row would carry two values under one key.
-pub const RESERVED_FIELD_NAMES: [&str; 23] = [
+pub const RESERVED_FIELD_NAMES: [&str; 24] = [
     "id",
     "type",
     "state",
@@ -110,6 +110,7 @@ pub const RESERVED_FIELD_NAMES: [&str; 23] = [
     "restored_at",
     "trashed_by_cascade",
     "trashed_with",
+    "trashed_by_server",
     "last_activity_at",
     "read_only",
     "read_only_reason",
@@ -245,7 +246,7 @@ mod tests {
         assert!(
             issues
                 .iter()
-                .any(|issue| issue.field.starts_with("fields.title"))
+                .any(|issue| issue.field.starts_with("/fields/title"))
         );
     }
 

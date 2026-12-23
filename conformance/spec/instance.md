@@ -1066,11 +1066,27 @@ While the backup folder or the object store the settings name cannot be used, wh
 
 ### `instance/backup-folder-inside-refused`
 
-If a write to `/config` sets `backup_path` to a folder inside the data directory or the blob folder, judged where symbolic links lead, then the server MUST answer `400 validation_error` naming `backup_path`.
+If a write to `/config` sets `backup_path` to a folder that is inside the data directory or the blob folder as written, or that is found within five seconds to be inside one where symbolic links lead, then the server MUST answer `400 validation_error` naming `backup_path`.
 
 **Reason:** a backup there is lost with what it backs up.
 
 **Tests:** `compliance/backup-folder.test.ts › refuses a backup folder inside its data directory or its blob folder, judged where links lead, and makes none`.
+
+### `instance/backup-folder-silent-write`
+
+If a write to `/config` sets `backup_path` to a folder that is outside the data directory and the blob folder as written, and its disk does not say within five seconds where its symbolic links lead, then the server MUST accept that value.
+
+**Reason:** a disk that is asleep, away on a network or waiting for the owner's permission is not a wrong setting, and `instance/backup-folder-inside-unused` holds once it answers.
+
+**Tests:** `compliance/backup-folder.test.ts › accepts a backup folder that does not say in time where its links lead, and uses none that leads inside its blob folder`.
+
+### `instance/backup-folder-inside-unused`
+
+While `backup_path` names a folder that is inside the data directory or the blob folder where symbolic links lead, the server MUST make nothing in it and report why in `backups.store_error`.
+
+**Reason:** the links may have changed, or been out of reach, since the write that set it.
+
+**Tests:** `compliance/backup-folder.test.ts › accepts a backup folder that does not say in time where its links lead, and uses none that leads inside its blob folder`.
 
 ### `instance/backup-folder-unlocked-start`
 
@@ -1079,6 +1095,20 @@ Where `backup_path` is set and the file system that holds `<backup_path>/files/<
 **Reason:** the server serves without its backup folder, so it starts and tells the owner under `instance/attention-backup-unlocked`. A lock file there that belongs to another account, or has a second link, still refuses the start, since a copy of the instance may be using the folder.
 
 **Tests:** `compliance/backup-folder.test.ts › starts on a backup folder whose file system takes no locks and lists it as unlocked in attention naming its files area, where a server whose folder takes locks lists no such entry`.
+
+### `instance/backup-folder-silent-start`
+
+While the folder `backup_path` names does not answer, when the server starts, the server MUST serve requests after it has waited no more than five seconds for that folder.
+
+**Reason:** the instance's own files and database do not depend on the backup folder, and a network share, or a disk macOS is asking the owner about, can stay silent for ever.
+
+**Tests:** `compliance/backup-folder.test.ts › serves while its backup folder does not answer, stops in time, and takes the folder by itself once it answers`.
+
+### `instance/backup-folder-late-taken`
+
+When the folder `backup_path` names answers after the server started without it, the server MUST take it into use with no write to `/config` and no restart.
+
+**Tests:** `compliance/backup-folder.test.ts › serves while its backup folder does not answer, stops in time, and takes the folder by itself once it answers`.
 
 ### `instance/backup-one-destination-refused`
 
@@ -2318,15 +2348,15 @@ When the server is stopped on `SIGTERM` or `SIGINT` and the server and its stora
 
 **Reason:** a stop that the runtime kills is read as a crash.
 
-**Tests:** `compliance/instance-lifecycle.test.ts › exits with status 0 within eight seconds when stopped on %s`, `› exits with status 0 within eight seconds when stopped with an event stream open`.
+**Tests:** `compliance/instance-lifecycle.test.ts › exits with status 0 within nine seconds when stopped on %s`, `› exits with status 0 within nine seconds when stopped with an event stream open`.
 
 ### `instance/stop-exits-in-time`
 
-When the server is stopped on `SIGTERM` or `SIGINT`, the server MUST exit within eight seconds of the signal.
+When the server is stopped on `SIGTERM` or `SIGINT`, the server MUST exit within nine seconds of the signal, also while its backup folder does not answer.
 
-**Reason:** the grace a container runtime gives a stopped process is ten seconds by default, and eight leaves two for the runtime.
+**Reason:** the grace a container runtime gives a stopped process is ten seconds by default, and nine leaves one for the runtime.
 
-**Tests:** `compliance/instance-lifecycle.test.ts › exits with status 0 within eight seconds when stopped on %s`, `› exits with status 0 within eight seconds when stopped with an event stream open`, `compliance/stream-shutdown.test.ts › ends the stream with stream_incomplete and server_stopping, closes it, and stops within ten seconds`.
+**Tests:** `compliance/backup-folder.test.ts › serves while its backup folder does not answer, stops in time, and takes the folder by itself once it answers`, `compliance/instance-lifecycle.test.ts › exits with status 0 within nine seconds when stopped on %s`, `› exits with status 0 within nine seconds when stopped with an event stream open`, `compliance/stream-shutdown.test.ts › ends the stream with stream_incomplete and server_stopping, closes it, and stops within ten seconds`.
 
 ### `instance/stop-exit-failed-open-request`
 
@@ -2922,7 +2952,7 @@ When a key holding `config.manage` sends `PUT /config` with a body that is other
 
 ### `instance/config-wrong-identity`
 
-If a key holding `config.manage` sends `PUT /config` with a body that is otherwise valid and names an `instance_id` other than the instance's own, then the server MUST answer `400 validation_error` with `details.errors[0].path` `instance_id`.
+If a key holding `config.manage` sends `PUT /config` with a body that is otherwise valid and names an `instance_id` other than the instance's own, then the server MUST answer `400 validation_error` with `details.errors[0].path` `/instance_id`.
 
 **Reason:** a backup script pointed at the wrong host must not be answered `200`.
 
@@ -2936,7 +2966,7 @@ When the server refuses a `PUT /config` for an `instance_id` other than the inst
 
 ### `instance/config-empty-identity`
 
-If a key holding `config.manage` sends `PUT /config` with an `instance_id` that is the empty string, then the server MUST answer `400 validation_error` with `details.errors[0].path` `instance_id`, without the instance's own identity in the answer.
+If a key holding `config.manage` sends `PUT /config` with an `instance_id` that is the empty string, then the server MUST answer `400 validation_error` with `details.errors[0].path` `/instance_id`, without the instance's own identity in the answer.
 
 **Reason:** the refusal for an identity that names another instance says which instance this is, so an answer without it shows the body was refused for its shape.
 

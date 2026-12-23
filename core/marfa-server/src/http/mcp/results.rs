@@ -65,6 +65,7 @@ impl Stop {
     }
 
     pub fn refused(refusal: Refusal) -> Stop {
+        let refusal = refusal.in_body();
         let body = serde_json::from_slice::<Value>(&refusal_body(&refusal)).unwrap_or(Value::Null);
         let mut error = match body.get("error").cloned() {
             Some(Value::Object(error)) => error,

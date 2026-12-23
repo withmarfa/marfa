@@ -292,7 +292,7 @@ The server MUST take an item of `core.table` whose `columns` names 64 columns.
 
 ### `tables/own-columns-refused`
 
-If a caller creates or updates an item of `core.table`, or of a type below it, with `columns` that break `tables/unknown-key`, `tables/name-grammar`, `tables/column-kind`, `tables/column-rules`, `tables/adds-up-refused`, `tables/searchable-refused`, `tables/item-unregistered`, `tables/item-values-refused` or `tables/too-many`, then the server MUST answer `400 invalid_properties` naming in `details.errors` the path of each fault under `columns`, except as `tables/own-columns-enum-values-kept` allows.
+If a caller creates or updates an item of `core.table`, or of a type below it, with `columns` that break `tables/unknown-key`, `tables/name-grammar`, `tables/column-kind`, `tables/column-rules`, `tables/adds-up-refused`, `tables/searchable-refused`, `tables/item-unregistered`, `tables/item-values-refused` or `tables/too-many`, then the server MUST answer `400 invalid_properties` naming in `details.errors` the path of each fault under `/columns`, except as `tables/own-columns-enum-values-kept` allows.
 
 **Tests:** `compliance/table-own-columns.test.ts › refuses the columns a declared table would refuse, naming each fault under columns`, `› takes 64 columns and refuses a 65th`, `› refuses enum_values on a column that is new or changed and not an enum, and takes the columns an item keeps`.
 
@@ -322,7 +322,7 @@ While an item of `core.table`, or of a type below it that declares no `order` fi
 
 ### `tables/own-order-column`
 
-If a write that names `order` or `columns` would leave an item of `core.table`, or of a type below it that declares no `order` field, with an `order` that is neither `null` nor the name of one of its columns of type `datetime`, `number`, `integer` or `string`, then the server MUST answer `400 invalid_properties` naming `order` in `details.errors`.
+If a write that names `order` or `columns` would leave an item of `core.table`, or of a type below it that declares no `order` field, with an `order` that is neither `null` nor the name of one of its columns of type `datetime`, `number`, `integer` or `string`, then the server MUST answer `400 invalid_properties` naming `/order` in `details.errors`.
 
 **Reason:** the server refuses an order it could not keep rather than ignore it. A write that removes the column that is the order, or changes it to a type that orders nothing, therefore names another `order` in the same write, or removes `order` with `clear_properties` (`items/update-clear`). So does a write of `columns` that would leave a stored value under `tables/own-order-stored` naming no such column.
 
@@ -780,7 +780,7 @@ If a value breaks a rule its column states, in its `type`, `enum_values`, `forma
 
 ### `tables/rows-number-exact`
 
-If an operation of `POST /items/{id}/tables/{table}/rows` names in its `values` or its `expect`, at any depth, a whole number written with digits other than the shortest decimal that reads back as the same IEEE 754 double (`items/property-number-kept`), then the server MUST answer `400 validation_error` with `details.operation` naming the operation and `details.errors` naming the first such value in `path`, as `operations.<index>.values.<column>` or `operations.<index>.expect.<column>` and the path inside the value, and no other, with the message `items/property-number-exact` gives.
+If an operation of `POST /items/{id}/tables/{table}/rows` names in its `values` or its `expect`, at any depth, a whole number written with digits other than the shortest decimal that reads back as the same IEEE 754 double (`items/property-number-kept`), then the server MUST answer `400 validation_error` with `details.operation` naming the operation and `details.errors` naming the first such value in `path`, as `/operations/<index>/values/<column>` or `/operations/<index>/expect/<column>` and the path inside the value, and no other, with the message `items/property-number-exact` gives.
 
 **Reason:** a row holds a number as the double a JSON client holds, so `1152921504606846976` would be stored and served back as `1152921504606847000` with nothing said. A column that takes text takes the digits as a string, and an integer column holds only whole numbers up to 2^53 - 1. The batch is refused whole (`tables/rows-all-or-none`).
 

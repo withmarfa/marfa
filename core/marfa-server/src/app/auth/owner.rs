@@ -144,9 +144,11 @@ pub fn optional_email(fields: &Map<String, Value>) -> Result<Option<&str>> {
     }
 }
 
-fn invalid(path: &str, message: &str) -> Refusal {
-    Refusal::validation("Invalid owner details.")
-        .with_detail("errors", json!([{ "path": path, "message": message }]))
+fn invalid(field: &str, message: &str) -> Refusal {
+    Refusal::validation("Invalid owner details.").with_detail(
+        "errors",
+        json!([{ "path": format!("/{field}"), "message": message }]),
+    )
 }
 
 fn checked_username(text: &str) -> Result<String> {

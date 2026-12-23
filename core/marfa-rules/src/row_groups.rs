@@ -1,5 +1,6 @@
 //! Totals by group over a table's rows, answered the same by a working copy and the server.
 
+use crate::pointer::token;
 use std::collections::HashMap;
 
 use serde_json::{Map, Value};
@@ -52,7 +53,7 @@ pub fn zone_named(name: Option<&str>) -> Result<Zone, Refused> {
         None => Ok(Zone::UTC),
         Some(name) => Zone::named(name).ok_or_else(|| {
             refused(
-                "time_zone",
+                "/time_zone",
                 format!("time_zone {name:?} is not an IANA time zone name, such as Europe/Paris."),
             )
         }),
@@ -62,21 +63,21 @@ pub fn zone_named(name: Option<&str>) -> Result<Zone, Refused> {
 pub fn asked(body: &Map<String, Value>, columns: &Map<String, Value>) -> Result<Asked, Refused> {
     if let Some(key) = body.keys().find(|key| !BODY_KEYS.contains(&key.as_str())) {
         return Err(refused(
-            key.clone(),
+            format!("/{}", token(key)),
             format!("{key} is not a field of this request: it takes group, filter and time_zone."),
         ));
     }
     let filter = match body.get("filter") {
         None => None,
         Some(Value::String(text)) => Some(text.clone()),
-        Some(_) => return Err(refused("filter", "filter is a text.")),
+        Some(_) => return Err(refused("/filter", "filter is a text.")),
     };
     let zone = match body.get("time_zone") {
         None => zone_named(None)?,
         Some(Value::String(name)) => zone_named(Some(name))?,
         Some(_) => {
             return Err(refused(
-                "time_zone",
+                "/time_zone",
                 "time_zone is an IANA time zone name, such as Europe/Paris.",
             ));
         }
@@ -96,7 +97,7 @@ pub fn groupings(
         Some(Value::Array(entries)) if (1..=MAX_GROUPINGS).contains(&entries.len()) => entries,
         _ => {
             return Err(refused(
-                "group",
+                "/group",
                 "group is a list of one or two groupings, each naming by.",
             ));
         }
@@ -111,7 +112,7 @@ pub fn groupings(
 fn grouping(at: usize, entry: &Value, columns: &Map<String, Value>) -> Result<Grouping, Refused> {
     let Value::Object(entry) = entry else {
         return Err(refused(
-            format!("group.{at}"),
+            format!("/group/{}", token(at)),
             "a grouping is an object naming by.",
         ));
     };
@@ -120,11 +121,11 @@ fn grouping(at: usize, entry: &Value, columns: &Map<String, Value>) -> Result<Gr
         .find(|key| !GROUPING_KEYS.contains(&key.as_str()))
     {
         return Err(refused(
-            format!("group.{at}.{key}"),
+            format!("/group/{}/{}", token(at), token(key)),
             format!("{key} is not a field of a grouping: it takes by and bucket."),
         ));
     }
-    let by_field = format!("group.{at}.by");
+    let by_field = format!("/group/{}/by", token(at));
     let by_rule = "by is values.<column>, naming a column the table declares.";
     let column = entry
         .get("by")
@@ -144,7 +145,7 @@ fn grouping(at: usize, entry: &Value, columns: &Map<String, Value>) -> Result<Gr
     let bucket = match entry.get("bucket") {
         None => None,
         Some(bucket) => {
-            let field = format!("group.{at}.bucket");
+            let field = format!("/group/{}/bucket", token(at));
             let named = bucket
                 .as_str()
                 .and_then(DateBucket::named)
@@ -425,7 +426,7 @@ pub fn answer(
 
 pub fn too_many_rows() -> Refused {
     refused(
-        "filter",
+        "/filter",
         format!(
             "The filter selects more than {MAX_ROWS} rows, too many to group. Name a narrower filter."
         ),
@@ -434,7 +435,7 @@ pub fn too_many_rows() -> Refused {
 
 pub fn too_many_groups() -> Refused {
     refused(
-        "group",
+        "/group",
         format!(
             "The rows fall in more than {MAX_GROUPS} groups, too many to answer. Group by fewer columns, a larger bucket or a narrower filter."
         ),
@@ -480,41 +481,41 @@ mod tests {
                 .unwrap_err()
                 .field
         };
-        assert_eq!(refuse(json!({ "group": [] })), "group");
+        assert_eq!(refuse(json!({ "group": [] })), "/group");
         assert_eq!(
             refuse(
                 json!({ "group": [{"by": "values.on"}, {"by": "values.at"}, {"by": "values.amount"}] })
             ),
-            "group"
+            "/group"
         );
-        assert_eq!(refuse(json!({ "group": ["values.on"] })), "group.0");
+        assert_eq!(refuse(json!({ "group": ["values.on"] })), "/group/0");
         assert_eq!(
             refuse(json!({ "group": [{"by": "values.nope"}] })),
-            "group.0.by"
+            "/group/0/by"
         );
         assert_eq!(
             refuse(json!({ "group": [{"by": "values.on"}, {"by": "title"}] })),
-            "group.1.by"
+            "/group/1/by"
         );
         assert_eq!(
             refuse(json!({ "group": [{"by": "values.amount", "bucket": "month"}] })),
-            "group.0.bucket"
+            "/group/0/bucket"
         );
         assert_eq!(
             refuse(json!({ "group": [{"by": "values.on", "bucket": "quarter"}] })),
-            "group.0.bucket"
+            "/group/0/bucket"
         );
         assert_eq!(
             refuse(json!({ "group": [{"by": "values.on", "order": []}] })),
-            "group.0.order"
+            "/group/0/order"
         );
         assert_eq!(
             refuse(json!({ "group": [{"by": "values.on"}], "hidden": [] })),
-            "hidden"
+            "/hidden"
         );
         assert_eq!(
             refuse(json!({ "group": [{"by": "values.on"}], "time_zone": "Mars/Base" })),
-            "time_zone"
+            "/time_zone"
         );
         let read = asked(
             json!({ "group": [{"by": "values.at", "bucket": "week"}, {"by": "values.category"}], "filter": "values.amount gt 1", "time_zone": "Europe/London" })

@@ -160,26 +160,26 @@ describe("the connector section", () => {
     const base = connectorSection(type, source);
     const { kinds: _kinds, ...kindless } = base;
     const cases: [string, Record<string, unknown>, string][] = [
-      ["unknown key", { ...base, polls: true }, "connector.polls"],
+      ["unknown key", { ...base, polls: true }, "/connector/polls"],
       [
         "unknown key in runs",
         { ...base, runs: { on: "host", where: "mac" } },
-        "connector.runs.where",
+        "/connector/runs/where",
       ],
-      ["no kinds", kindless, "connector.kinds"],
-      ["no kind", { ...base, kinds: [] }, "connector.kinds"],
+      ["no kinds", kindless, "/connector/kinds"],
+      ["no kind", { ...base, kinds: [] }, "/connector/kinds"],
       [
         "a kind type outside the bundle",
         {
           ...base,
           kinds: [{ name: "entry", type: "core.note", direction: "in" }],
         },
-        "connector.kinds.0.type",
+        "/connector/kinds/0/type",
       ],
       [
         "a direction it does not know",
         { ...base, kinds: [{ name: "entry", type, direction: "sideways" }] },
-        "connector.kinds.0.direction",
+        "/connector/kinds/0/direction",
       ],
       [
         "a choice with no choices",
@@ -189,7 +189,7 @@ describe("the connector section", () => {
             { name: "order", label: "Order", kind: "choice", required: false },
           ],
         },
-        "connector.settings.0.choices",
+        "/connector/settings/0/choices",
       ],
       [
         "a secret with a default",
@@ -206,7 +206,7 @@ describe("the connector section", () => {
             },
           ],
         },
-        "connector.settings.0.default",
+        "/connector/settings/0/default",
       ],
       [
         "a sign-in naming an undeclared setting",
@@ -231,7 +231,7 @@ describe("the connector section", () => {
             token_setting: "token",
           },
         },
-        "connector.sign_in.client_secret_setting",
+        "/connector/sign_in/client_secret_setting",
       ],
       [
         "a sign-in whose token is not secret",
@@ -257,7 +257,7 @@ describe("the connector section", () => {
             token_setting: "token",
           },
         },
-        "connector.sign_in.token_setting",
+        "/connector/sign_in/token_setting",
       ],
       [
         "no runs",
@@ -265,7 +265,7 @@ describe("the connector section", () => {
           const { runs: _runs, ...rest } = base;
           return rest;
         })(),
-        "connector.runs",
+        "/connector/runs",
       ],
     ];
     for (const [label, connector, path] of cases) {
@@ -305,57 +305,57 @@ describe("the connector section", () => {
       [
         "an http address",
         { ...code, url: "http://example.com/entries.connector.mjs" },
-        "connector.code.url",
+        "/connector/code/url",
       ],
       [
         "a relative address",
         { ...code, url: "entries.mjs" },
-        "connector.code.url",
+        "/connector/code/url",
       ],
       [
         "an address of 2049 characters",
         { ...code, url: long(2049) },
-        "connector.code.url",
+        "/connector/code/url",
       ],
       [
         "an address with credentials",
         { ...code, url: "https://user:secret@example.com/entries.mjs" },
-        "connector.code.url",
+        "/connector/code/url",
       ],
       [
         "a short digest",
         { ...code, sha256: "a".repeat(63) },
-        "connector.code.sha256",
+        "/connector/code/sha256",
       ],
       [
         "an uppercase digest",
         { ...code, sha256: "A".repeat(64) },
-        "connector.code.sha256",
+        "/connector/code/sha256",
       ],
       [
         "a digest that is not hex",
         { ...code, sha256: "g".repeat(64) },
-        "connector.code.sha256",
+        "/connector/code/sha256",
       ],
-      ["no digest", digestless, "connector.code.sha256"],
-      ["a size of zero", { ...code, size: 0 }, "connector.code.size"],
+      ["no digest", digestless, "/connector/code/sha256"],
+      ["a size of zero", { ...code, size: 0 }, "/connector/code/size"],
       [
         "a size that is not whole",
         { ...code, size: 1.5 },
-        "connector.code.size",
+        "/connector/code/size",
       ],
       [
         "a size past the bound",
         { ...code, size: 268435457 },
-        "connector.code.size",
+        "/connector/code/size",
       ],
-      ["a size as text", { ...code, size: "524288" }, "connector.code.size"],
+      ["a size as text", { ...code, size: "524288" }, "/connector/code/size"],
       [
         "an unknown key",
         { ...code, mirror: code.url },
-        "connector.code.mirror",
+        "/connector/code/mirror",
       ],
-      ["not an object", code.url, "connector.code"],
+      ["not an object", code.url, "/connector/code"],
     ];
     for (const [label, held, path] of cases) {
       const refused = await owner.installPlugin(
@@ -406,7 +406,7 @@ describe("the connector section", () => {
       expect(refused.status, label).toBe(400);
       expect(refused.error?.error.code, label).toBe("validation_error");
       expect(errorPaths(refused), label).toEqual([
-        "connector.runs.every_minutes",
+        "/connector/runs/every_minutes",
       ]);
       expect((await owner.getPlugin(name)).status, label).toBe(404);
     }
@@ -519,7 +519,7 @@ describe("the connector section", () => {
       expect(refused.status, kind).toBe(400);
       expect(refused.error?.error.code, kind).toBe("validation_error");
       expect(errorPaths(refused), kind).toEqual([
-        "connector.settings.1.secret",
+        "/connector/settings/1/secret",
       ]);
       expect((await owner.getPlugin(name)).status, kind).toBe(404);
     }
@@ -554,7 +554,7 @@ describe("the connector section", () => {
       expect(refused.status, kind).toBe(400);
       expect(refused.error?.error.code, kind).toBe("validation_error");
       expect(errorPaths(refused), kind).toEqual([
-        "connector.settings.1.multiline",
+        "/connector/settings/1/multiline",
       ]);
       expect((await owner.getPlugin(name)).status, kind).toBe(404);
     }
@@ -564,7 +564,7 @@ describe("the connector section", () => {
       );
       expect(refused.status, String(multiline)).toBe(400);
       expect(errorPaths(refused), String(multiline)).toEqual([
-        "connector.settings.1.multiline",
+        "/connector/settings/1/multiline",
       ]);
       expect((await owner.getPlugin(name)).status).toBe(404);
     }
@@ -619,12 +619,12 @@ describe("the connector section", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
     expect(errorPaths(refused)).toEqual(
-      [1, 3, 4, 5, 6, 7].map((at) => `connector.edge_types.${at}`),
+      [1, 3, 4, 5, 6, 7].map((at) => `/connector/edge_types/${at}`),
     );
     expect((await owner.getPlugin(name)).status).toBe(404);
     const notList = await owner.installPlugin(naming("attached-to"));
     expect(notList.status).toBe(400);
-    expect(errorPaths(notList)).toEqual(["connector.edge_types"]);
+    expect(errorPaths(notList)).toEqual(["/connector/edge_types"]);
     expect((await owner.getPlugin(name)).status).toBe(404);
 
     // The witness: its own edge type and a shipped one install, kept as sent.
@@ -643,29 +643,33 @@ describe("the connector section", () => {
     const type = `${root}.entry`;
     const base = connectorSection(type, `limits-${part}`);
     const cases: [string, Record<string, unknown>, string][] = [
-      ["an empty source", { ...base, source: "" }, "connector.source"],
-      ["a padded source", { ...base, source: " padded " }, "connector.source"],
-      ["a dot segment", { ...base, source: ".." }, "connector.source"],
+      ["an empty source", { ...base, source: "" }, "/connector/source"],
+      ["a padded source", { ...base, source: " padded " }, "/connector/source"],
+      ["a dot segment", { ...base, source: ".." }, "/connector/source"],
       [
         "a source too long",
         { ...base, source: "s".repeat(201) },
-        "connector.source",
+        "/connector/source",
       ],
-      ["an app's source", { ...base, source: "OAuth:app" }, "connector.source"],
+      [
+        "an app's source",
+        { ...base, source: "OAuth:app" },
+        "/connector/source",
+      ],
       [
         "a restored source",
         { ...base, source: "restored:old" },
-        "connector.source",
+        "/connector/source",
       ],
       [
         "a host's source",
         { ...base, source: "connector-host:one" },
-        "connector.source",
+        "/connector/source",
       ],
       [
         "an import source",
         { ...base, source: "Import:notes" },
-        "connector.source",
+        "/connector/source",
       ],
       [
         "two kinds of one name",
@@ -676,7 +680,7 @@ describe("the connector section", () => {
             { name: "entry", type, direction: "out" },
           ],
         },
-        "connector.kinds.1.name",
+        "/connector/kinds/1/name",
       ],
       [
         "two settings of one name",
@@ -687,7 +691,7 @@ describe("the connector section", () => {
             { name: "url", label: "URL", kind: "text", required: true },
           ],
         },
-        "connector.settings.1.name",
+        "/connector/settings/1/name",
       ],
       [
         "a number given as text",
@@ -703,7 +707,7 @@ describe("the connector section", () => {
             },
           ],
         },
-        "connector.settings.0.default",
+        "/connector/settings/0/default",
       ],
       [
         "a choice it does not offer",
@@ -720,7 +724,7 @@ describe("the connector section", () => {
             },
           ],
         },
-        "connector.settings.0.default",
+        "/connector/settings/0/default",
       ],
       [
         "choices on text",
@@ -736,7 +740,7 @@ describe("the connector section", () => {
             },
           ],
         },
-        "connector.settings.0.choices",
+        "/connector/settings/0/choices",
       ],
     ];
     for (const [label, connector, path] of cases) {

@@ -266,6 +266,7 @@ export class FolderDoor {
       return {
         answer: refusal(400, "missing_required_field", "id is required", {
           field: "id",
+          errors: [{ path: "/id", message: "Required." }],
         }),
       };
     }

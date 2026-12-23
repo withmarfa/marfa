@@ -17,6 +17,7 @@ use crate::app::blobs::{self, Attached, Kept, unsettled};
 use crate::app::refusal::{Code, Refusal, Result};
 
 const LIST_DEADLINE: Duration = Duration::from_secs(30);
+const LOOK_DEADLINE: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug)]
 pub(super) struct Stored {
@@ -31,6 +32,16 @@ pub(super) fn folder_not_there(folder: &Folder) -> String {
          disk it is on, then try again. If that disk was replaced, run `marfa backups folder \
          adopt` to start afresh on the one there now.",
         folder.root().display()
+    )
+}
+
+fn folder_failed(folder: &Folder, what: &str, why: &str) -> Refusal {
+    Refusal::new(
+        Code::BlobStoreUnavailable,
+        format!(
+            "The backup folder {} failed while {what}: {why}",
+            folder.root().display()
+        ),
     )
 }
 
@@ -66,11 +77,8 @@ impl Destination {
         let Destination::Folder(folder) = self else {
             return Ok(None);
         };
-        let held = folder.clone();
-        blocking(move || held.hold())
-            .await
-            .map(Some)
-            .map_err(|error| self.unreachable("taking the backup folder", &error))
+        let held = on_folder(folder, Folder::hold).await;
+        self.told("taking the backup folder", held).await.map(Some)
     }
 
     pub(super) fn required(attached: &Attached) -> Result<Destination> {
@@ -94,33 +102,39 @@ impl Destination {
         }
     }
 
-    /// The refusal for a store that did not take part, naming no address; the log has the error.
-    pub(super) fn unreachable(&self, what: &str, error: &std::io::Error) -> Refusal {
-        tracing::warn!(%error, kind = self.kind(), "The destination did not take part in a backup");
-        let why = match self {
-            Destination::Bucket(_) => object_store_said(error).to_string(),
-            Destination::Folder(_) => error.to_string(),
-        };
-        self.failed_while(what, &why)
+    pub(super) async fn told<T>(&self, what: &str, answer: std::io::Result<T>) -> Result<T> {
+        match answer {
+            Ok(answer) => Ok(answer),
+            Err(error) => Err(self.unreachable(what, &error).await),
+        }
     }
 
-    pub(super) fn failed_while(&self, what: &str, why: &str) -> Refusal {
-        let message = match self {
-            Destination::Bucket(_) => format!("The object store failed while {what}: {why}."),
-            Destination::Folder(folder) => match folder.files().reach() {
-                Ok(()) => format!(
-                    "The backup folder {} failed while {what}: {why}",
-                    folder.root().display()
-                ),
-                Err(None) => folder_not_there(folder),
-                Err(Some(untaken)) => format!(
-                    "The backup folder {} failed while {what}: {}",
-                    folder.root().display(),
-                    claim_waits(&untaken)
-                ),
-            },
+    /// The refusal for a store that did not take part, naming no address; the log has the error.
+    pub(super) async fn unreachable(&self, what: &str, error: &std::io::Error) -> Refusal {
+        tracing::warn!(%error, kind = self.kind(), "The destination did not take part in a backup");
+        match self {
+            Destination::Bucket(_) => self.failed_while(what, object_store_said(error)).await,
+            Destination::Folder(folder) if error.kind() == std::io::ErrorKind::TimedOut => {
+                folder_failed(folder, what, &error.to_string())
+            }
+            Destination::Folder(_) => self.failed_while(what, &error.to_string()).await,
+        }
+    }
+
+    pub(super) async fn failed_while(&self, what: &str, why: &str) -> Refusal {
+        let folder = match self {
+            Destination::Bucket(_) => {
+                let message = format!("The object store failed while {what}: {why}.");
+                return Refusal::new(Code::BlobStoreUnavailable, message);
+            }
+            Destination::Folder(folder) => folder,
         };
-        Refusal::new(Code::BlobStoreUnavailable, message)
+        let look = folder.run(|folder| Ok(folder.files().reach()));
+        match blobs::store::within(LOOK_DEADLINE, look).await {
+            Ok(Err(None)) => Refusal::new(Code::BlobStoreUnavailable, folder_not_there(folder)),
+            Ok(Err(Some(untaken))) => folder_failed(folder, what, &claim_waits(&untaken)),
+            Ok(Ok(())) | Err(_) => folder_failed(folder, what, why),
+        }
     }
 
     pub(super) fn not_found(&self, instance: &str, name: &str) -> Refusal {
@@ -145,8 +159,9 @@ impl Destination {
                 blobs::store::within(LIST_DEADLINE, bucket.list_in(&own)).await
             }
             Destination::Folder(folder) => {
-                let (folder, instance) = (folder.clone(), instance.to_string());
-                let listed = blocking(move || folder.list_in(area, &instance)).await?;
+                let instance = instance.to_string();
+                let listed =
+                    on_folder(folder, move |folder| folder.list_in(area, &instance)).await?;
                 Ok(listed
                     .into_iter()
                     .map(|(name, size, stamp)| (name, size, Some(stamp), Class::AtOnce))
@@ -206,10 +221,7 @@ impl Destination {
             Destination::Bucket(bucket) => {
                 blobs::store::within(LIST_DEADLINE, bucket.list_under(FOLDER)).await
             }
-            Destination::Folder(folder) => {
-                let folder = folder.clone();
-                blocking(move || folder.list_all()).await
-            }
+            Destination::Folder(folder) => on_folder(folder, Folder::list_all).await,
         }
     }
 
@@ -226,12 +238,12 @@ impl Destination {
                 blobs::store::within(blobs::store::CHECK_DEADLINE, bucket.get_whole(&key)).await?
             }
             Destination::Folder(folder) => {
-                let (folder, instance, name) =
-                    (folder.clone(), instance.to_string(), name.to_string());
-                blocking(move || folder.open_in(area, &instance, &name))
+                let (instance, name) = (instance.to_string(), name.to_string());
+                on_folder(folder, move |folder| folder.open_in(area, &instance, &name))
                     .await?
                     .map(|(size, stamp, file)| {
-                        let bytes = blobs::store::file_stream(file, 0, size);
+                        let files = folder.files();
+                        let bytes = blobs::store::file_stream(file, 0, size, files.threads());
                         (size, Some(stamp), bytes)
                     })
             }
@@ -301,7 +313,7 @@ impl Destination {
                     ),
                 )
                 .await?;
-                let (size, stamp) = written.place().await?;
+                let (size, stamp) = blobs::store::within(limit, written.place()).await?;
                 Ok((size, Some(stamp)))
             }
         }
@@ -314,23 +326,19 @@ impl Destination {
                 blobs::store::within(LIST_DEADLINE, bucket.delete_whole(&key)).await
             }
             Destination::Folder(folder) => {
-                let (folder, name) = (folder.clone(), name.to_string());
-                blocking(move || folder.delete(area, &name)).await
+                let name = name.to_string();
+                on_folder(folder, move |folder| folder.delete(area, &name)).await
             }
         }
     }
 }
 
 /// Runs blocking work on a folder within the time a listing is given.
-pub(super) async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+pub(super) async fn on_folder<T: Send + 'static>(
+    folder: &Arc<Folder>,
+    work: impl FnOnce(&Folder) -> std::io::Result<T> + Send + 'static,
 ) -> std::io::Result<T> {
-    blobs::store::within(LIST_DEADLINE, async move {
-        tokio::task::spawn_blocking(work)
-            .await
-            .map_err(std::io::Error::other)?
-    })
-    .await
+    blobs::store::within(LIST_DEADLINE, folder.run(work)).await
 }
 
 fn key_of(area: Area, instance: &str, name: &str) -> String {

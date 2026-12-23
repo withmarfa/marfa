@@ -7,6 +7,7 @@ use marfa_rules::catalog::{EdgeType, End, Lineage, lineage_of};
 use marfa_rules::edges::{self, OnDelete, Proposed, Refused};
 use marfa_rules::error::Code as RuleCode;
 use marfa_rules::lifecycle::{self, Write as BinWrite};
+use marfa_rules::pointer::token;
 use marfa_rules::{number, validation};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -21,7 +22,7 @@ use crate::app::catalog::{self, Catalog, Snapshot as Reading};
 use crate::app::events::{self, Event};
 use crate::app::idempotency::{self, Claim, Need};
 use crate::app::instance;
-use crate::app::items::write::{Done, ruled, unknown_type};
+use crate::app::items::write::{Done, property_named, ruled, unknown_type};
 use crate::app::items::{self, Item};
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::unit::Unit;
@@ -444,12 +445,12 @@ impl<'c> Writing<'_, '_, 'c> {
                 let named: Vec<String> = error
                     .fields
                     .iter()
-                    .map(|field| format!("{}: {}", field.path, field.message))
+                    .map(|field| format!("{}: {}", property_named(&field.path), field.message))
                     .collect();
                 let errors: Vec<Value> = error
                     .fields
                     .iter()
-                    .map(|field| json!({ "field": field.path, "message": field.message }))
+                    .map(|field| json!({ "path": field.path, "message": field.message }))
                     .collect();
                 Refusal::new(
                     Code::InvalidProperties,
@@ -824,7 +825,7 @@ impl<'c> Writing<'_, '_, 'c> {
         }
         if new_from.is_some() && new_to.is_some() {
             return Err(at_path(
-                "from_id",
+                "/from_id",
                 "An update moves one end of an edge at a time; delete it and create the edge wanted"
                     .to_string(),
             ));
@@ -833,14 +834,14 @@ impl<'c> Writing<'_, '_, 'c> {
         let moved = new_from.is_some() || new_to.is_some();
         if moved {
             let kind = kind.ok_or_else(|| unknown_kind(&edge.edge_type))?;
-            let (field, kept) = if new_from.is_some() {
-                ("from_id", End::To)
+            let (path, kept) = if new_from.is_some() {
+                ("/from_id", End::To)
             } else {
-                ("to_id", End::From)
+                ("/to_id", End::From)
             };
             if !kind.one_at(kept) {
                 return Err(at_path(
-                    field,
+                    path,
                     format!(
                         "Edge \"{}\" is {}, so the end that stays can hold more than this edge and there is none to replace; create the edge wanted and delete this one",
                         kind.id, kind.cardinality
@@ -864,7 +865,8 @@ impl<'c> Writing<'_, '_, 'c> {
                 Code::MissingRequiredField,
                 "properties is required where no end moves",
             )
-            .with_detail("field", "properties"));
+            .with_detail("field", "properties")
+            .with_error("/properties", "Required where no end moves."));
         }
         let mut properties = items::parsed(&edge.properties)?;
         properties.extend(update.properties.unwrap_or_default());
@@ -1029,7 +1031,7 @@ fn judge_folder(properties: &Map<String, Value>) -> Result<()> {
         .find(|name| *name != FOLDER_PATH && *name != FOLDER_FORM)
     {
         return Err(invalid_property(
-            &format!("properties.{other}"),
+            &format!("/properties/{}", token(other)),
             format!("Edge \"{FOLDER_EDGE}\" declares no property \"{other}\""),
         ));
     }
@@ -1038,11 +1040,11 @@ fn judge_folder(properties: &Map<String, Value>) -> Result<()> {
         .is_some_and(|form| !form.is_object())
     {
         return Err(invalid_property(
-            &format!("properties.{FOLDER_FORM}"),
+            &format!("/properties/{FOLDER_FORM}"),
             format!("Edge \"{FOLDER_EDGE}\" takes a \"{FOLDER_FORM}\" that is an object"),
         ));
     }
-    let path = format!("properties.{FOLDER_PATH}");
+    let path = format!("/properties/{FOLDER_PATH}");
     let text = properties.get(FOLDER_PATH).and_then(Value::as_str);
     let Some(text) = text.filter(|text| has_folder_path_length(text)) else {
         return Err(invalid_property(
@@ -1196,6 +1198,27 @@ fn by_direction<'i, 'k>(
     (forward, reverse)
 }
 
+// An edge named by its type and other end carries no properties of its own, so its faults stand
+// where it was named, each message naming the property it lacks.
+pub(crate) fn named_at(path: String) -> impl Fn(Refusal) -> Refusal {
+    let path = Value::from(path);
+    move |mut refusal| {
+        let errors = refusal
+            .details
+            .as_mut()
+            .and_then(|details| details.get_mut("errors"));
+        for entry in errors.and_then(Value::as_array_mut).into_iter().flatten() {
+            let property = entry["path"].as_str().map(property_named);
+            let message = entry["message"].as_str().unwrap_or_default();
+            if let Some(property) = property {
+                entry["message"] = Value::from(format!("{property}: {message}"));
+            }
+            entry["path"] = path.clone();
+        }
+        refusal
+    }
+}
+
 fn once(targets: &[String]) -> Vec<&String> {
     let mut seen = HashSet::new();
     targets
@@ -1226,7 +1249,7 @@ pub(crate) fn inline_gates(
         }
     }
     let mut incoming = Vec::new();
-    for (_, kind, others) in &reverse {
+    for (name, kind, others) in &reverse {
         // A caller that may not read the edge type is answered as if no edge stood.
         let visible = writing.caller().may_read_edge_type(&kind.id);
         for other in once(others).into_iter().filter(|other| **other != item.id) {
@@ -1235,11 +1258,11 @@ pub(crate) fn inline_gates(
                     .readable_item(other)?
                     .ok_or_else(|| from_missing(other))?;
             } else {
-                incoming.push((*kind, writing.row_as_from(other)?));
+                incoming.push((*name, *kind, writing.row_as_from(other)?));
             }
         }
     }
-    for (_, from) in &incoming {
+    for (_, _, from) in &incoming {
         writing.require_row_write(from)?;
     }
     for (edge_type, _) in &forward {
@@ -1275,11 +1298,15 @@ pub(crate) fn inline_gates(
     }
     for (kind, new, _) in &named {
         if !new.is_empty() {
-            writing.judge_properties(kind, &Map::new(), By::Inline)?;
+            writing
+                .judge_properties(kind, &Map::new(), By::Inline)
+                .map_err(named_at(format!("/edges/{}", token(&kind.id))))?;
         }
     }
-    for (kind, _) in &incoming {
-        writing.judge_properties(kind, &Map::new(), By::Inline)?;
+    for (name, kind, _) in &incoming {
+        writing
+            .judge_properties(kind, &Map::new(), By::Inline)
+            .map_err(named_at(format!("/edges/{}", token(name))))?;
     }
     let mut ends = Vec::new();
     for (kind, new, kept) in &named {
@@ -1298,7 +1325,7 @@ pub(crate) fn inline_gates(
         writing.judge_cascade(kind, to.into())?;
         writing.judge_ends(kind, (item.id, item.type_id), to.into())?;
     }
-    for (kind, from) in &incoming {
+    for (_, kind, from) in &incoming {
         writing.judge_cascade(kind, item)?;
         writing.judge_ends(kind, (&from.id, &from.type_id), item)?;
     }

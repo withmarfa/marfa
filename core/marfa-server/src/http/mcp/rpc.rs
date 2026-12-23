@@ -434,11 +434,11 @@ fn exact_numbers(body: &[u8]) -> Result<(), Refusal> {
     let Ok(text) = std::str::from_utf8(body) else {
         return Ok(());
     };
+    let root = ["params", "arguments"];
     for bag in ["properties", "items"] {
-        integers::refuse_inexact_integers_under(text, &["params", "arguments", bag])
-            .map_err(ruled)?;
+        integers::refuse_inexact_integers_under(text, &root, &[bag]).map_err(ruled)?;
     }
-    tables::refuse_inexact_text(text, &["params", "arguments"])
+    tables::refuse_inexact_text(text, &root)
 }
 
 fn unsupported(id: Value, requested: Option<&str>) -> Reply {

@@ -1168,7 +1168,7 @@ describe("vendors in an archive", () => {
       expect(refused.status, JSON.stringify(refused.error)).toBe(400);
       expect(refused.error?.error.code).toBe("validation_error");
       expect(refused.error?.error.details?.errors).toEqual([
-        expect.objectContaining({ path: "app_vendor_count" }),
+        expect.objectContaining({ path: "/app_vendor_count" }),
       ]);
     }
     const miscounted = await local.restoreArchive(counted(vC, 2));

@@ -68,8 +68,8 @@ describe("core.message", () => {
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("invalid_properties");
     const errors = r.error?.error.details?.errors as
-      Array<{ field: string }> | undefined;
-    expect(errors?.map((e) => e.field)).toContain("from");
+      Array<{ path: string }> | undefined;
+    expect(errors?.map((e) => e.path)).toContain("/properties/from");
   });
 
   it("starts in active state (universal lifecycle)", async () => {

@@ -1535,9 +1535,10 @@ fn columns(definition: &Map<String, Value>) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-fn expression(filter: &str, columns: &Map<String, Value>) -> Result<Expression> {
+/// `named` is where the caller sent the filter: a query parameter's bare name, or a pointer into a body.
+fn expression(filter: &str, columns: &Map<String, Value>, named: &str) -> Result<Expression> {
     sql::table_filter(filter, |name| columns.contains_key(name))
-        .map_err(|error| refused("filter", error.message))
+        .map_err(|error| refused(named, error.message))
 }
 
 fn bound_json(value: &Value) -> Bound {
@@ -1789,7 +1790,7 @@ fn page_from_copy(
     let filter = asked
         .filter
         .as_deref()
-        .map(|filter| expression(filter, &columns))
+        .map(|filter| expression(filter, &columns, "filter"))
         .transpose()?;
     let key = Key::of(asked.sort.as_deref(), definition)?;
     let scope = scope(item, table, asked, &key, descending);
@@ -1934,7 +1935,7 @@ fn totals_from_copy(
 ) -> Result<Value> {
     let columns = columns(definition);
     let filter = filter
-        .map(|filter| expression(filter, &columns))
+        .map(|filter| expression(filter, &columns, "filter"))
         .transpose()?;
     let adding = sql::adding(&columns);
     let mut query = crate::filter::Compiled::default();

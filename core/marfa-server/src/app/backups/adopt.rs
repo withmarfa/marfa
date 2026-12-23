@@ -3,7 +3,7 @@ use std::sync::Arc;
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{Value, json};
 
-use super::destination::{Destination, blocking};
+use super::destination::Destination;
 use super::records::{forget_backups, named_in};
 use super::wording::counted;
 use super::{Flagged, REPLICATION, found, running};
@@ -233,8 +233,7 @@ impl App {
         if !self.blobs.settled() {
             return Err(followed.err().unwrap_or_else(unsettled));
         }
-        let looked = folder.clone();
-        let found = tokio::time::timeout(self.blobs.check(), blocking(move || looked.adoptable()))
+        let found = tokio::time::timeout(self.blobs.check(), folder.run(Folder::adoptable))
             .await
             .map_err(|_| unanswered(&root, "did not answer in time, so nothing was adopted"))?
             .map_err(|error| looked_at_failed(&root, &error))?;
@@ -288,11 +287,11 @@ impl App {
         let wanted = store_id.clone();
         let marked = tokio::time::timeout(
             self.blobs.check(),
-            tokio::task::spawn_blocking(move || folder.holds_marker(&wanted)),
+            folder.run(move |folder| Ok(folder.holds_marker(&wanted))),
         )
         .await
         .ok()
-        .and_then(|joined| joined.ok())
+        .and_then(|looked| looked.ok())
         .flatten();
         Ok(Some(FolderNow { store_id, marked }))
     }
@@ -300,8 +299,7 @@ impl App {
     /// The backup folder's fingerprint, read without making a folder in it.
     async fn fingerprint_of(&self, folder: &Arc<Folder>) -> Result<String> {
         let root = folder.root().display().to_string();
-        let looked = folder.clone();
-        tokio::time::timeout(self.blobs.check(), blocking(move || looked.fingerprint()))
+        tokio::time::timeout(self.blobs.check(), folder.run(Folder::fingerprint))
             .await
             .map_err(|_| unanswered(&root, "did not answer in time"))?
             .map_err(|error| looked_at_failed(&root, &error))

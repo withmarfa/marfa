@@ -104,13 +104,13 @@ fn operations(sent: &[Value]) -> Result<Vec<Op>> {
                 expect: Some(_), ..
             } => Err(refused_at(
                 index,
-                "expect",
+                "/expect",
                 "A device judges a write against the rows it holds, so it sends no expect.",
             )),
             rows::Op::Put { read: Some(_), .. } | rows::Op::Patch { read: Some(_), .. } => {
                 Err(refused_at(
                     index,
-                    "version",
+                    "/version",
                     "A device judges a put or a patch against the rows it holds, so it names no version.",
                 ))
             }
@@ -122,7 +122,7 @@ fn operations(sent: &[Value]) -> Result<Vec<Op>> {
                 ..
             } => Err(refused_at(
                 index,
-                "fingerprint",
+                "/fingerprint",
                 "A device judges a delete against the version it holds, so it names no fingerprint.",
             )),
             rows::Op::Put { id, values, .. } => Ok(Op::Put {
@@ -160,8 +160,8 @@ fn judge_values(
     rows::refuse_inexact_values(index, values).map_err(refused)?;
     marfa_rules::validation::row_values(columns, values, complete, kept).map_err(
         |error| match error.fields.first() {
-            Some(field) => refused_at(index, &format!("values.{}", field.path), &field.message),
-            None => refused_at(index, "values", &error.message),
+            Some(field) => refused_at(index, &format!("/values{}", field.path), &field.message),
+            None => refused_at(index, "/values", &error.message),
         },
     )
 }

@@ -241,10 +241,10 @@ describe("a type's guidance and descriptions in an archive", () => {
       expect(kept.error?.error.code).toBe("invalid_schema");
       const named = JSON.stringify(kept.error?.error.details);
       for (const path of [
-        "description",
-        "guidance",
-        "fields.stage.description",
-        "fields.stage.status_values.0.description",
+        "/description",
+        "/guidance",
+        "/fields/stage/description",
+        "/fields/stage/status_values/0/description",
       ]) {
         expect(named, path).toContain(`"${path}"`);
       }

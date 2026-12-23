@@ -56,9 +56,8 @@ async function note(): Promise<string> {
 }
 
 function named(error: { details?: unknown } | undefined): string[] {
-  const details = error?.details as
-    { errors?: { field: string }[] } | undefined;
-  return (details?.errors ?? []).map((e) => e.field).sort();
+  const details = error?.details as { errors?: { path: string }[] } | undefined;
+  return (details?.errors ?? []).map((e) => e.path).sort();
 }
 
 const BROKEN: [string, Record<string, unknown>, string][] = [
@@ -81,7 +80,7 @@ describe("POST /edges", () => {
       });
       expect(r.status, what).toBe(400);
       expect(r.error?.error.code, what).toBe("invalid_properties");
-      expect(named(r.error?.error), what).toEqual([property]);
+      expect(named(r.error?.error), what).toEqual([`/properties/${property}`]);
     }
     const none = await client.createEdge({
       from_id: source,
@@ -89,7 +88,7 @@ describe("POST /edges", () => {
       edge_type: edgeType,
     });
     expect(none.status, "an edge that names no properties").toBe(400);
-    expect(named(none.error?.error)).toEqual(["label"]);
+    expect(named(none.error?.error)).toEqual(["/properties/label"]);
     const held = await client.listItemEdges(source, { edge_type: edgeType });
     expect(held.data.data, "a refused write stores nothing").toEqual([]);
 
@@ -118,7 +117,7 @@ describe("POST /edges", () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
-    expect(named(refused.error?.error)).toEqual(["roles.1"]);
+    expect(named(refused.error?.error)).toEqual(["/properties/roles/1"]);
 
     // The witness: the same edge with strings, an empty list and no list.
     for (const roles of [["a", "b"], [], undefined]) {
@@ -146,7 +145,7 @@ describe("POST /edges", () => {
     });
     expect(patched.status).toBe(400);
     expect(patched.error?.error.code).toBe("invalid_properties");
-    expect(named(patched.error?.error)).toEqual(["roles.0"]);
+    expect(named(patched.error?.error)).toEqual(["/properties/roles/0"]);
   });
 
   it("accepts a property the schema does not declare and stores it", async () => {
@@ -202,7 +201,7 @@ describe("PATCH /edges/{id}", () => {
     });
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("invalid_properties");
-    expect(named(r.error?.error)).toEqual(["weight"]);
+    expect(named(r.error?.error)).toEqual(["/properties/weight"]);
     const after = await client.getEdge(id);
     expect(after.data.edge.version).toBe(version);
     expect(after.data.edge.properties).toEqual({ label: "kept", weight: 1 });
@@ -229,7 +228,7 @@ describe("PATCH /edges/{id}", () => {
     });
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("invalid_properties");
-    expect(named(r.error?.error)).toEqual(["status"]);
+    expect(named(r.error?.error)).toEqual(["/properties/status"]);
     const after = await client.getEdge(id);
     expect(after.data.edge.version).toBe(version);
     expect(after.data.edge.properties).toEqual({ label: "kept", weight: 1 });
@@ -251,7 +250,7 @@ describe("PATCH /edges/{id}", () => {
     });
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("invalid_properties");
-    expect(named(r.error?.error)).toEqual(["label"]);
+    expect(named(r.error?.error)).toEqual(["/properties/label"]);
     expect((await client.getEdge(id)).data.edge.properties).toEqual({
       label: "kept",
       weight: 1,
@@ -274,7 +273,7 @@ describe("PATCH /edges/{id}", () => {
     });
     expect(moved.status).toBe(400);
     expect(moved.error?.error.code).toBe("invalid_properties");
-    expect(named(moved.error?.error)).toEqual(["weight"]);
+    expect(named(moved.error?.error)).toEqual(["/properties/weight"]);
   });
 
   it("leaves an edge stored before its type declared a schema as it is until the edge is next written", async () => {
@@ -314,7 +313,10 @@ describe("PATCH /edges/{id}", () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
-    expect(named(refused.error?.error)).toEqual(["label", "weight"]);
+    expect(named(refused.error?.error)).toEqual([
+      "/properties/label",
+      "/properties/weight",
+    ]);
     expect((await client.getEdge(edge.id)).data.edge).toEqual(edge);
 
     const mended = await client.updateEdge(edge.id, {
@@ -374,7 +376,9 @@ describe("POST /edges/bulk", () => {
       const result = r.data.results[i];
       expect(result?.outcome, String(i)).toBe("errored");
       expect(result?.error?.code, String(i)).toBe("invalid_properties");
-      expect(named(result?.error), String(i)).toEqual([property]);
+      expect(named(result?.error), String(i)).toEqual([
+        `/properties/${property}`,
+      ]);
     }
     expect(r.data.results[7]?.outcome).toBe("created");
     const id = r.data.results[7]?.id;
@@ -434,7 +438,11 @@ describe("edges written inline with an item", () => {
     });
     expect(created.status).toBe(400);
     expect(created.error?.error.code).toBe("invalid_properties");
-    expect(named(created.error?.error)).toEqual(["label"]);
+    expect(named(created.error?.error)).toEqual([`/edges/${edgeType}`]);
+    const entries = (
+      created.error?.error.details as { errors?: { message: string }[] }
+    ).errors;
+    expect(entries?.[0]?.message).toMatch(/^label: /);
     const listed = await client.listItems({ source: ctx.source, limit: 200 });
     expect(
       listed.data.data.map((item) => item.source_id),
@@ -455,7 +463,7 @@ describe("edges written inline with an item", () => {
     });
     expect(patched.status).toBe(400);
     expect(patched.error?.error.code).toBe("invalid_properties");
-    expect(named(patched.error?.error)).toEqual(["label"]);
+    expect(named(patched.error?.error)).toEqual([`/edges/${edgeType}`]);
     const unchanged = await client.getItem(existing.data.item.id);
     expect(unchanged.data.item.version).toBe(existing.data.item.version);
 
@@ -475,7 +483,7 @@ describe("edges written inline with an item", () => {
       outcome: "errored",
       error: { code: "invalid_properties" },
     });
-    expect(named(bulk.data.results[0]?.error)).toEqual(["label"]);
+    expect(named(bulk.data.results[0]?.error)).toEqual([`/edges/${edgeType}`]);
   });
 
   it("takes an inline edge of an edge type that requires nothing", async () => {
@@ -515,7 +523,7 @@ describe("the shipped edge types", () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
-    expect(named(refused.error?.error)).toEqual(["position"]);
+    expect(named(refused.error?.error)).toEqual(["/properties/position"]);
 
     const ok = await client.createEdge({
       from_id: source,
@@ -561,7 +569,7 @@ describe("null and format", () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
-    expect(named(refused.error?.error)).toEqual(["label"]);
+    expect(named(refused.error?.error)).toEqual(["/properties/label"]);
   });
 
   const FORMATS: [string, string, string][] = [
@@ -592,7 +600,9 @@ describe("null and format", () => {
       });
       expect(refused.status, format).toBe(400);
       expect(refused.error?.error.code, format).toBe("invalid_properties");
-      expect(named(refused.error?.error), format).toEqual([format]);
+      expect(named(refused.error?.error), format).toEqual([
+        `/properties/${format}`,
+      ]);
     }
     const ok = await client.createEdge({
       from_id: source,
@@ -608,7 +618,7 @@ describe("null and format", () => {
       properties: { email: "not an address" },
     });
     expect(patched.status).toBe(400);
-    expect(named(patched.error?.error)).toEqual(["email"]);
+    expect(named(patched.error?.error)).toEqual(["/properties/email"]);
     const bulk = await client.bulkEdges({
       atomic: false,
       edges: [
@@ -647,7 +657,7 @@ describe("null and format", () => {
     });
     expect(bad.status).toBe(400);
     expect(bad.error?.error.code).toBe("invalid_properties");
-    expect(named(bad.error?.error)).toEqual(["when"]);
+    expect(named(bad.error?.error)).toEqual(["/properties/when"]);
     const ok = await client.createEdge({
       from_id: source,
       to_id: target,
@@ -677,7 +687,7 @@ describe("null and format", () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
-    expect(named(refused.error?.error)).toEqual(["code"]);
+    expect(named(refused.error?.error)).toEqual(["/properties/code"]);
 
     const ok = await client.createEdge({
       from_id: source,
@@ -693,7 +703,7 @@ describe("null and format", () => {
       properties: { code: "gbp" },
     });
     expect(patched.status).toBe(400);
-    expect(named(patched.error?.error)).toEqual(["code"]);
+    expect(named(patched.error?.error)).toEqual(["/properties/code"]);
     const bulk = await client.bulkEdges({
       atomic: false,
       edges: [
@@ -721,9 +731,9 @@ describe("null and format", () => {
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("invalid_schema");
     const paths = (
-      r.error?.error.details as { errors?: { field: string }[] } | undefined
-    )?.errors?.map((e) => e.field);
-    expect(paths).toEqual(["property_schema.size.format"]);
+      r.error?.error.details as { errors?: { path: string }[] } | undefined
+    )?.errors?.map((e) => e.path);
+    expect(paths).toEqual(["/property_schema/size/format"]);
   });
 
   async function refusesUntilMended(
@@ -761,7 +771,7 @@ describe("null and format", () => {
       `mock.propschema.noitems.${ctx.runId}`,
       { type: "array" },
       { type: "array", items_type: "string" },
-      "property_schema.kind.items_type",
+      "/property_schema/kind/items_type",
     );
   });
 
@@ -770,7 +780,7 @@ describe("null and format", () => {
       `mock.propschema.novalues.${ctx.runId}`,
       { type: "enum" },
       { type: "enum", enum_values: ["a"] },
-      "property_schema.kind.enum_values",
+      "/property_schema/kind/enum_values",
     );
     const empty = await client.registerEdgeType({
       label: "Test edge type",
@@ -781,7 +791,7 @@ describe("null and format", () => {
     expect(empty.status).toBe(400);
     expect(empty.error?.error.code).toBe("invalid_schema");
     expect(named(empty.error?.error)).toEqual([
-      "property_schema.kind.enum_values",
+      "/property_schema/kind/enum_values",
     ]);
   });
 
@@ -790,7 +800,7 @@ describe("null and format", () => {
       `mock.propschema.strayvalues.${ctx.runId}`,
       { type: "string", enum_values: ["a"] },
       { type: "enum", enum_values: ["a"] },
-      "property_schema.kind.enum_values",
+      "/property_schema/kind/enum_values",
     );
   });
 
@@ -810,10 +820,10 @@ describe("null and format", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     expect(named(refused.error?.error)).toEqual([
-      "property_schema.list.items_type",
-      "property_schema.loose.items_type",
-      "property_schema.odd.type",
-      "property_schema.pick.enum_values",
+      "/property_schema/list/items_type",
+      "/property_schema/loose/items_type",
+      "/property_schema/odd/type",
+      "/property_schema/pick/enum_values",
     ]);
   });
 
@@ -822,7 +832,7 @@ describe("null and format", () => {
       `mock.propschema.unnamed.${ctx.runId}`,
       { type: "array", items_type: "somethingelse" },
       { type: "array", items_type: "string" },
-      "property_schema.kind.items_type",
+      "/property_schema/kind/items_type",
     );
   });
 
@@ -858,7 +868,7 @@ describe("null and format", () => {
     expect(refused.status, JSON.stringify(refused.error)).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     expect(named(refused.error?.error)).toEqual([
-      "property_schema.site.format",
+      "/property_schema/site/format",
     ]);
     const held = await client.listEdgeTypes();
     expect(

@@ -83,7 +83,7 @@ describe("a plugin's source folder from the terminal", () => {
     expect(refused.code).toBe(1);
     const said = JSON.parse(refused.stdout) as Verdict;
     expect(said.types[0]?.problems).toEqual([
-      expect.objectContaining({ path: "id", code: "forbidden" }),
+      expect.objectContaining({ path: "/id", code: "forbidden" }),
     ]);
     // The witness: `types check` judges the same definition as `POST /types` does, and takes it.
     const asRegistered = await marfa(
@@ -201,7 +201,7 @@ describe("a plugin's source folder from the terminal", () => {
     expect(refused.code).toBe(1);
     const verdict = JSON.parse(refused.stdout) as Verdict;
     expect(verdict.problems).toEqual([
-      expect.objectContaining({ path: "plugin.json: version" }),
+      expect.objectContaining({ path: "plugin.json: /version" }),
     ]);
   });
 
@@ -255,7 +255,7 @@ describe("a plugin's source folder from the terminal", () => {
     const verdict = JSON.parse(refused.stdout) as Verdict;
     expect(verdict.problems).toEqual([
       expect.objectContaining({
-        path: "plugin.json: connector.kinds.0.default_mapping.fields.opened_by.from",
+        path: "plugin.json: /connector/kinds/0/default_mapping/fields/opened_by/from",
       }),
     ]);
   });
@@ -292,7 +292,7 @@ describe("a plugin's source folder from the terminal", () => {
     expect(refused.code, refused.stdout).toBe(1);
     const verdict = JSON.parse(refused.stdout) as Verdict;
     expect(verdict.problems.map((problem) => problem.path)).toEqual(
-      [1, 2, 3].map((at) => `plugin.json: connector.edge_types.${at}`),
+      [1, 2, 3].map((at) => `plugin.json: /connector/edge_types/${at}`),
     );
   });
 
@@ -338,7 +338,7 @@ describe("a plugin's source folder from the terminal", () => {
     const verdict = JSON.parse(refused.stdout) as Verdict;
     expect(verdict.problems.map((problem) => problem.path).sort()).toEqual(
       ["sha256", "size", "url"].map(
-        (field) => `plugin.json: connector.code.${field}`,
+        (field) => `plugin.json: /connector/code/${field}`,
       ),
     );
   });
@@ -374,7 +374,7 @@ describe("a plugin's source folder from the terminal", () => {
       expect(
         verdict.problems.map((problem) => problem.path),
         JSON.stringify(odd),
-      ).toEqual(["plugin.json: connector.runs.every_minutes"]);
+      ).toEqual(["plugin.json: /connector/runs/every_minutes"]);
     }
   });
 

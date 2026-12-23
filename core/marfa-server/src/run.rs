@@ -10,6 +10,7 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use crate::app::auth::claim;
+use crate::app::blobs::LET_GO_WAIT;
 use crate::app::instance::VERSION;
 use crate::app::{
     App, blocking, cloud, housekeeping, jobs, take_files, transfers, updates, webhooks,
@@ -26,10 +27,11 @@ use crate::open_files;
 use crate::settings::Accepted;
 use crate::telemetry::FLUSH_WITHIN;
 
-/// Leaves room inside the ten seconds a container runtime gives a stop.
-const STOP_WAIT: Duration = Duration::from_secs(7);
-/// A stop that used all of the wait still has this long to send telemetry.
-const FLUSH_AFTER_WAIT: Duration = Duration::from_millis(500);
+// These, `LET_GO_WAIT` and `LEAVE_WITHIN` in `main.rs` add up to less than the nine seconds of
+// `instance/stop-exits-in-time`.
+const STOP_WAIT: Duration = Duration::from_millis(6500);
+const CLOSE_AFTER_WAIT: Duration = Duration::from_millis(700);
+const FLUSH_AFTER_CLOSE: Duration = Duration::from_millis(400);
 
 async fn bind_public(app: &App) -> Result<TcpListener, Failure> {
     let start = &app.settings.start;
@@ -237,6 +239,7 @@ pub async fn run(accepted: Accepted) -> Result<u8, Failure> {
     };
     let stopping_at = Instant::now();
     tracing::info!("Stopping");
+    app.updates.stop();
     app.housekeeping.stop();
     app.webhooks.stop();
     app.jobs.stop();
@@ -245,24 +248,29 @@ pub async fn run(accepted: Accepted) -> Result<u8, Failure> {
     #[cfg(feature = "test-hooks")]
     app.faults.clear(None);
     app.begin_stop();
-    let (closed, (), (), (), (), ()) = tokio::join!(
+    let (answered, (), (), (), (), (), ()) = tokio::join!(
         tokio::time::timeout(STOP_WAIT, servers.join_all()),
         app.housekeeping.settle(STOP_WAIT),
         app.webhooks.settle(STOP_WAIT),
         app.jobs.settle(STOP_WAIT),
         app.transfers.settle(STOP_WAIT),
         app.cloud.settle(STOP_WAIT),
+        app.updates.settle(STOP_WAIT),
     );
-    if closed.is_err() {
+    if answered.is_err() {
         tracing::error!("A request was still open when the stop's wait ended");
     }
     app.transfers.detach();
-    app.close().await;
-    telemetry.stop(
-        FLUSH_WITHIN.min((STOP_WAIT + FLUSH_AFTER_WAIT).saturating_sub(stopping_at.elapsed())),
-    );
+    let close_by = STOP_WAIT + CLOSE_AFTER_WAIT;
+    let left = close_by.saturating_sub(stopping_at.elapsed());
+    let closed = app.close_within(left).await;
+    if !closed {
+        tracing::error!("The database was still in use when the stop's wait ended");
+    }
+    let flush_by = close_by + LET_GO_WAIT + FLUSH_AFTER_CLOSE;
+    telemetry.stop(FLUSH_WITHIN.min(flush_by.saturating_sub(stopping_at.elapsed())));
     claim.release();
-    Ok(match (closed.is_ok(), restarting) {
+    Ok(match (answered.is_ok() && closed, restarting) {
         (true, true) => updates::RESTART_STATUS,
         (true, false) => 0,
         (false, _) => 1,

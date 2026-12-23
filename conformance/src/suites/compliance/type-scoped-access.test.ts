@@ -262,6 +262,6 @@ describe("type-scoped access control (type_permissions)", () => {
     expect(r.error?.error.code).toBe("validation_error");
     const errors = r.error?.error.details?.errors as
       { path: string }[] | undefined;
-    expect(errors?.[0]?.path).toBe("type_permissions.core.note");
+    expect(errors?.[0]?.path).toBe("/type_permissions/core.note");
   });
 });

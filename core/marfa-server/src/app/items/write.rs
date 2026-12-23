@@ -9,6 +9,7 @@ use marfa_rules::conflict::{
 };
 use marfa_rules::error::RuleError;
 use marfa_rules::fingerprint::Digest;
+use marfa_rules::pointer::{self, pointer};
 use marfa_rules::schema::{OWN_ORDER, keeps_own_table};
 use marfa_rules::{number, validation};
 use rusqlite::Transaction;
@@ -518,7 +519,7 @@ pub(super) fn refuse_undeclared(
     let errors: Vec<Value> = properties
         .keys()
         .filter(|name| !declared.contains_key(*name) && !(own_order && *name == OWN_ORDER))
-        .map(|name| json!({ "field": name, "message": format!("Unrecognized key: \"{name}\"") }))
+        .map(|name| json!({ "path": pointer(["properties", name]), "message": format!("Unrecognized key: \"{name}\"") }))
         .collect();
     if errors.is_empty() {
         return Ok(());
@@ -576,15 +577,10 @@ pub fn ruled(error: RuleError) -> Refusal {
         Rule::UnknownType => Code::UnknownType,
         _ => Code::ValidationError,
     };
-    let named_by = if code == Code::InvalidProperties {
-        "field"
-    } else {
-        "path"
-    };
     let errors: Vec<Value> = error
         .fields
         .iter()
-        .map(|field| json!({ named_by: field.path, "message": field.message }))
+        .map(|field| json!({ "path": field.path, "message": field.message }))
         .collect();
     let refusal = Refusal::new(code, error.message);
     if errors.is_empty() {
@@ -592,6 +588,10 @@ pub fn ruled(error: RuleError) -> Refusal {
     } else {
         refusal.with_detail("errors", errors)
     }
+}
+
+pub(crate) fn property_named(path: &str) -> String {
+    pointer::dotted(path.strip_prefix("/properties").unwrap_or(path))
 }
 
 fn distinct(tags: &[String]) -> Vec<String> {
@@ -729,6 +729,10 @@ fn stale_read_tags(tx: &Transaction<'_>, row: Option<&Item>, read: &[String]) ->
 fn id_mismatch(id: &str, row: &Item, source: &str, source_id: Option<&str>) -> Refusal {
     Refusal::validation("Request `id` does not match the item resolved by (source, source_id)")
         .with_detail("field", "id")
+        .with_error(
+            "/id",
+            "Names another item than the one source and source_id resolve to.",
+        )
         .with_detail("requested_id", id)
         .with_detail("existing_id", row.id.as_str())
         .with_detail("source", source)
@@ -2285,7 +2289,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let detail = error
             .fields
             .iter()
-            .map(|field| format!("{}: {}", field.path, field.message))
+            .map(|field| format!("{}: {}", property_named(&field.path), field.message))
             .collect::<Vec<_>>()
             .join("; ");
         let message = match moved_to {
@@ -2389,7 +2393,11 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             )
             .with_detail("existing_id", holder)
             .with_detail("field", field)
-            .with_detail("value", link));
+            .with_detail("value", link)
+            .with_error(
+                &pointer(["properties", field]),
+                "Another item of this type already holds this link.",
+            ));
         }
         Ok(Some(link.to_string()))
     }

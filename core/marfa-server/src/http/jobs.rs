@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use super::answer::{Answer, json_answer};
 use super::body::{Bag, ReadBody};
-use super::items::{Sent, invalid_field, keyed, text_of};
+use super::items::{Sent, invalid_field, keyed, member, missing_member, one_of, text_of, tier_of};
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
@@ -15,7 +15,7 @@ use crate::app::items::write::{Done, ruled};
 use crate::app::jobs::{self, Action, Asked};
 use crate::app::query::{Ask, Filter, States};
 use crate::app::refusal::{Code, Refusal, Result};
-use crate::app::types::{self, Move, check_id, missing_field};
+use crate::app::types::{self, Move, check_id};
 
 const COMMON: [&str; 5] = ["action", "filter", "dry_run", "max_items", "enable_fanout"];
 const FILTER: [&str; 8] = [
@@ -31,7 +31,6 @@ const FILTER: [&str; 8] = [
 const MOVE_FIELDS: [&str; 4] = ["to", "properties", "dry_run", "confirm"];
 const STATES: [&str; 4] = ["active", "archived", "trashed", "revoked"];
 const TARGET_STATES: [&str; 3] = ["active", "archived", "trashed"];
-const TIERS: [&str; 2] = ["library", "feed"];
 const DEFAULT_CAP: i64 = 10_000;
 const MOST: i64 = 50_000;
 const MAX_ADDED_TAGS: usize = 100;
@@ -79,28 +78,23 @@ fn flag(sent: &Map<String, Value>, field: &str) -> Result<bool> {
     match sent.get(field) {
         None => Ok(false),
         Some(Value::Bool(flag)) => Ok(*flag),
-        Some(_) => Err(invalid_field(field, format!("{field} must be a boolean."))),
+        Some(_) => Err(invalid_field(
+            &member(field),
+            format!("{field} must be a boolean."),
+        )),
     }
-}
-
-fn one_of(sent: &Map<String, Value>, field: &str, allowed: &[&str]) -> Result<Option<String>> {
-    let Some(text) = text_of(sent, field)? else {
-        return Ok(None);
-    };
-    if allowed.contains(&text.as_str()) {
-        return Ok(Some(text));
-    }
-    Err(invalid_field(
-        field,
-        format!("{field} is one of {}.", allowed.join(", ")),
-    ))
 }
 
 fn strings(sent: &Map<String, Value>, field: &str) -> Result<Option<Vec<String>>> {
     let Some(value) = sent.get(field) else {
         return Ok(None);
     };
-    let refused = || invalid_field(field, format!("{field} must be a list of strings."));
+    let refused = || {
+        invalid_field(
+            &member(field),
+            format!("{field} must be a list of strings."),
+        )
+    };
     let Value::Array(entries) = value else {
         return Err(refused());
     };
@@ -117,7 +111,9 @@ fn timestamp(
     reads: fn(&str, &str) -> marfa_rules::error::Result<String>,
 ) -> Result<Option<String>> {
     text_of(sent, field)?
-        .map(|text| reads(&text, field).map_err(|error| invalid_field(field, error.message)))
+        .map(|text| {
+            reads(&text, field).map_err(|error| invalid_field(&member(field), error.message))
+        })
         .transpose()
 }
 
@@ -150,21 +146,25 @@ fn ask_of(sent: &Map<String, Value>) -> Result<Ask> {
     let filter = match sent.get("filter") {
         None => Map::new(),
         Some(Value::Object(filter)) => filter.clone(),
-        Some(_) => return Err(invalid_field("filter", "filter must be an object.")),
+        Some(_) => return Err(invalid_field("/filter", "filter must be an object.")),
     };
     refuse_empty(&filter)?;
-    let types = match text_of(&filter, "type")? {
+    filter_ask(&filter).map_err(|refusal| refusal.within("/filter"))
+}
+
+fn filter_ask(filter: &Map<String, Value>) -> Result<Ask> {
+    let types = match text_of(filter, "type")? {
         Some(type_id) => {
-            check_id(&type_id, "filter.type")?;
+            check_id(&type_id, "/type")?;
             vec![type_id]
         }
         None => Vec::new(),
     };
-    let state = one_of(&filter, "state", &STATES)?.unwrap_or_else(|| "active".to_string());
-    let expression = match text_of(&filter, "filter")? {
+    let state = one_of(filter, "state", &STATES)?.unwrap_or_else(|| "active".to_string());
+    let expression = match text_of(filter, "filter")? {
         Some(text) => {
-            let expression = filter::parse(&text)
-                .map_err(|error| invalid_field("filter.filter", error.message))?;
+            let expression =
+                filter::parse(&text).map_err(|error| invalid_field("/filter", error.message))?;
             Some(Filter { text, expression })
         }
         None => None,
@@ -172,18 +172,18 @@ fn ask_of(sent: &Map<String, Value>) -> Result<Ask> {
     Ok(Ask {
         types,
         states: States::Named(vec![state]),
-        source: text_of(&filter, "source")?,
-        tier: one_of(&filter, "tier", &TIERS)?,
+        source: text_of(filter, "source")?,
+        tier: tier_of(filter)?,
         tags: search::filter_tags(
-            strings(&filter, "tags")?
+            strings(filter, "tags")?
                 .unwrap_or_default()
                 .iter()
                 .map(String::as_str),
         )
-        .map_err(|past| invalid_field("filter.tags", past.message))?,
+        .map_err(|past| invalid_field("/tags", past.message))?,
         filter: expression,
-        occurred_after: timestamp(&filter, "occurred_after", time::normalize_bound)?,
-        occurred_before: timestamp(&filter, "occurred_before", time::normalize_bound)?,
+        occurred_after: timestamp(filter, "occurred_after", time::normalize_bound)?,
+        occurred_before: timestamp(filter, "occurred_before", time::normalize_bound)?,
         ..Ask::default()
     })
 }
@@ -195,12 +195,12 @@ fn cap_of(sent: &Map<String, Value>) -> Result<i64> {
             .as_i64()
             .filter(|cap| *cap > 0)
             .map(|cap| cap.min(MOST))
-            .ok_or_else(|| invalid_field("max_items", "max_items is a whole number above 0.")),
+            .ok_or_else(|| invalid_field("/max_items", "max_items is a whole number above 0.")),
     }
 }
 
 fn required<T>(found: Option<T>, field: &str) -> Result<T> {
-    found.ok_or_else(|| missing_field(field))
+    found.ok_or_else(|| missing_member(field))
 }
 
 fn action_of(name: &str, sent: &Map<String, Value>) -> Result<(Action, Option<Vec<String>>)> {
@@ -218,7 +218,7 @@ fn action_of(name: &str, sent: &Map<String, Value>) -> Result<(Action, Option<Ve
             let expected = strings(sent, "expected_ids")?;
             if expected.as_ref().is_some_and(Vec::is_empty) {
                 return Err(invalid_field(
-                    "expected_ids",
+                    "/expected_ids",
                     "expected_ids names at least one item.",
                 ));
             }
@@ -233,28 +233,32 @@ fn action_of(name: &str, sent: &Map<String, Value>) -> Result<(Action, Option<Ve
             let add = add.unwrap_or_default();
             if add.len() > MAX_ADDED_TAGS {
                 return Err(invalid_field(
-                    "add",
+                    "/add",
                     format!("add names at most {MAX_ADDED_TAGS} tags."),
                 ));
             }
-            validation::tags(&add).map_err(ruled)?;
+            validation::tags(&add).map_err(|error| {
+                ruled(error).repointed(|path| path.replacen("/tags", "/add", 1))
+            })?;
             Action::UpdateTags {
                 add,
                 remove: remove.unwrap_or_default(),
             }
         }
         "update_tier" => Action::UpdateTier {
-            tier: required(one_of(sent, "tier", &TIERS)?, "tier")?,
+            tier: required(tier_of(sent)?, "tier")?,
         },
         "update_properties" => match sent.get("patch") {
-            None => return Err(missing_field("patch")),
+            None => return Err(missing_member("patch")),
             Some(Value::Object(patch)) => {
-                validation::property_names(patch).map_err(ruled)?;
+                validation::property_names(patch).map_err(|error| {
+                    ruled(error).repointed(|path| path.replacen("/properties", "/patch", 1))
+                })?;
                 Action::UpdateProperties {
                     patch: patch.clone(),
                 }
             }
-            Some(_) => return Err(invalid_field("patch", "patch must be an object.")),
+            Some(_) => return Err(invalid_field("/patch", "patch must be an object.")),
         },
         "update_occurred_at" => Action::UpdateOccurredAt {
             occurred_at: required(
@@ -264,7 +268,7 @@ fn action_of(name: &str, sent: &Map<String, Value>) -> Result<(Action, Option<Ve
         },
         _ => {
             return Err(invalid_field(
-                "action",
+                "/action",
                 "action is transition, purge, update_tags, update_tier, update_properties or update_occurred_at.",
             ));
         }
@@ -340,13 +344,16 @@ fn move_of(body: &ReadBody) -> Result<Move> {
             Some(properties.clone())
         }
         Some(_) => {
-            return Err(invalid_field("properties", "properties must be an object."));
+            return Err(invalid_field(
+                "/properties",
+                "properties must be an object.",
+            ));
         }
     };
     let dry_run = flag(&sent, "dry_run")?;
     let confirm = text_of(&sent, "confirm")?;
     if dry_run && confirm.is_some() {
-        return Err(invalid_field("confirm", "A dry run takes no confirm."));
+        return Err(invalid_field("/confirm", "A dry run takes no confirm."));
     }
     Ok(Move {
         to,

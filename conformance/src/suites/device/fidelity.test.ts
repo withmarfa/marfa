@@ -306,6 +306,7 @@ describe("the scripted answers match the server's", () => {
         same: [
           "error.code",
           "error.details.field",
+          "error.details.errors",
           "error.details.requested_id",
           "error.details.existing_id",
           "error.details.source",
@@ -538,6 +539,7 @@ describe("the scripted answers match the server's", () => {
         same: [
           "error.code",
           "error.details.field",
+          "error.details.errors",
           "error.details.requested_id",
           "error.details.source",
           "error.details.source_id",
@@ -840,6 +842,7 @@ describe("the scripted answers match the server's", () => {
         same: [
           "acknowledged",
           "item.state",
+          "item.trashed_by_server",
           "item.version",
           "item.properties",
           "item.source_id",
@@ -1353,7 +1356,7 @@ describe("the scripted answers match the server's", () => {
       {
         same: ["error.code"],
         shape: ["error.message"],
-        // Not mirrored: the device reads `details.errors`, `trashed` and `grant`, none of which this refusal carries, and a scripted `details` on the shared refusal builder would put it on every refusal.
+        // Not mirrored: a scripted `details` on the shared refusal builder would put it on every refusal.
         absent: ["error.details"],
       },
     );
@@ -2134,7 +2137,14 @@ describe("the scripted answers match the server's", () => {
       "an update changing nothing",
       { status: nothing.status, body: nothing.error },
       answers.edgeChangesNothing(),
-      { same: ["error.code", "error.message", "error.details.field"] },
+      {
+        same: [
+          "error.code",
+          "error.message",
+          "error.details.field",
+          "error.details.errors",
+        ],
+      },
     );
 
     const missing = uuidv7();

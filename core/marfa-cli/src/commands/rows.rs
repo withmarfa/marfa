@@ -330,12 +330,12 @@ pub fn for_one_row(error: CliError) -> CliError {
         if let Some(Value::Array(errors)) = map.get_mut("errors") {
             for entry in errors.iter_mut().filter_map(Value::as_object_mut) {
                 let path = entry.get("path").and_then(Value::as_str);
-                match path.map(|path| path.strip_prefix("operations.0")) {
+                match path.map(|path| path.strip_prefix("/operations/0")) {
                     Some(Some("")) => {
                         entry.remove("path");
                     }
-                    Some(Some(rest)) if rest.starts_with('.') => {
-                        entry.insert("path".into(), json!(&rest[1..]));
+                    Some(Some(rest)) if rest.starts_with('/') => {
+                        entry.insert("path".into(), json!(rest));
                     }
                     _ => {}
                 }

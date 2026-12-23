@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
@@ -189,9 +190,9 @@ impl Request {
             read_revision: None,
             put_back: None,
         };
-        let null_in_put = |path: &str| {
+        let null_in_put = |key: &str| {
             (
-                path.to_string(),
+                format!("/{key}"),
                 "must not be null in a PUT; leave it out to remove it".to_string(),
             )
         };
@@ -200,40 +201,40 @@ impl Request {
             match field {
                 "instance_id" => match value.as_str().filter(|id| !id.is_empty()) {
                     Some(id) => request.instance_id = Some(id.to_string()),
-                    None => errors.push((field.to_string(), "must be the instance's id".into())),
+                    None => errors.push((format!("/{field}"), "must be the instance's id".into())),
                 },
                 SECRETS_SET => {
                     let names = value
                         .as_array()
                         .filter(|names| names.iter().all(Value::is_string));
                     if names.is_none() {
-                        errors.push((field.to_string(), "must be a list of setting keys".into()));
+                        errors.push((format!("/{field}"), "must be a list of setting keys".into()));
                     }
                 }
                 ENFORCEMENT_REVISION => match value.as_str().filter(|text| !text.is_empty()) {
                     Some(revision) => request.read_revision = Some(revision.to_string()),
                     None => errors.push((
-                        field.to_string(),
+                        format!("/{field}"),
                         "must be the enforcement_revision that /config answered".into(),
                     )),
                 },
                 CONFIRMATION => match value.as_bool() {
                     Some(flag) => request.confirmed = flag,
-                    None => errors.push((field.to_string(), "must be true or false".into())),
+                    None => errors.push((format!("/{field}"), "must be true or false".into())),
                 },
                 SKIP_CHECK => match value.as_bool() {
                     Some(flag) => request.skip_check = flag,
-                    None => errors.push((field.to_string(), "must be true or false".into())),
+                    None => errors.push((format!("/{field}"), "must be true or false".into())),
                 },
                 "name" => match (value, mode) {
                     (Value::Null, Mode::Patch) => request.name = Some(Ask::Clear),
                     (Value::Null, Mode::Put) => errors.push(null_in_put(field)),
                     (Value::String(text), _) => match checked_name(text) {
                         Ok(name) => request.name = Some(Ask::Set(name)),
-                        Err(rule) => errors.push((field.to_string(), rule)),
+                        Err(rule) => errors.push((format!("/{field}"), rule)),
                     },
                     _ => errors.push((
-                        field.to_string(),
+                        format!("/{field}"),
                         "must be text of 1 to 200 characters".into(),
                     )),
                 },
@@ -258,14 +259,14 @@ impl Request {
                                 Some(sealed) => request.settings.push((entry, Ask::Set(sealed))),
                                 None => return Err(Refusal::internal("a secret did not seal")),
                             },
-                            Err(rule) => errors.push((key.to_string(), rule)),
+                            Err(rule) => errors.push((format!("/{key}"), rule)),
                         },
                         _ => match entry.row_text_of_json(value) {
                             Ok(text) if text.is_empty() => {
                                 request.settings.push((entry, Ask::Clear));
                             }
                             Ok(text) => request.settings.push((entry, Ask::Set(text))),
-                            Err(rule) => errors.push((key.to_string(), rule)),
+                            Err(rule) => errors.push((format!("/{key}"), rule)),
                         },
                     }
                 }
@@ -312,7 +313,7 @@ impl Request {
     pub fn check_identity(&self, app: &App) -> Result<()> {
         match &self.instance_id {
             Some(id) if *id != app.instance_id => Err(invalid(vec![(
-                "instance_id".to_string(),
+                "/instance_id".to_string(),
                 format!("is not this instance's id, which is {}", app.instance_id),
             )])),
             _ => Ok(()),
@@ -367,7 +368,7 @@ impl Plan {
         let stored_list = |text: &str| {
             addresses::parse_list(text).map_err(|_| {
                 invalid(vec![(
-                    ADDRESSES.entry.key.to_string(),
+                    format!("/{}", ADDRESSES.entry.key),
                     "no longer reads, so it must be set whole".to_string(),
                 )])
             })
@@ -551,7 +552,7 @@ impl Plan {
         Err(invalid(
             unread
                 .into_iter()
-                .map(|key| (key.to_string(), rule.to_string()))
+                .map(|key| (format!("/{key}"), rule.to_string()))
                 .collect(),
         ))
     }
@@ -698,7 +699,7 @@ pub fn judge_together(
             "errors",
             breaches
                 .into_iter()
-                .map(|Breach { path, message }| json!({ "path": path, "message": message }))
+                .map(|Breach { key, message }| json!({ "path": format!("/{key}"), "message": message }))
                 .collect::<Vec<_>>(),
         ),
     )
@@ -739,24 +740,18 @@ async fn check_backup_path(app: &App, request: &Request) -> Result<()> {
     let Some(text) = request.backup_path() else {
         return Ok(());
     };
-    let (folder, kept) = (
-        std::path::PathBuf::from(text),
-        together::kept_folders(&app.settings.start),
-    );
-    let looked = tokio::task::spawn_blocking(move || {
-        let kept: Vec<(&str, &std::path::Path)> = kept
-            .iter()
-            .map(|(what, path)| (*what, path.as_path()))
-            .collect();
-        super::blobs::folder::outside(&folder, &kept)
-    });
-    match tokio::time::timeout(std::time::Duration::from_secs(5), looked).await {
-        Ok(Ok(Ok(()))) | Err(_) => Ok(()),
-        Ok(Ok(Err(failure))) => Err(invalid(vec![(
-            BACKUP_PATH.entry.key.to_string(),
+    let folder = std::path::PathBuf::from(text);
+    let judged = app
+        .blobs
+        .judge_folder(folder, Duration::from_secs(5), app.faults.clone())
+        .await;
+    match judged {
+        // Opening the folder judges it again, so one that leads inside is still never used.
+        Some(Ok(())) | None => Ok(()),
+        Some(Err(failure)) => Err(invalid(vec![(
+            format!("/{}", BACKUP_PATH.entry.key),
             failure.message,
         )])),
-        Ok(Err(_)) => Err(Refusal::internal("the backup folder could not be judged")),
     }
 }
 

@@ -172,7 +172,7 @@ describe("searching rows", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     expect(JSON.stringify(refused.error?.error.details)).toContain(
-      "tables.wide.columns",
+      "/tables/wide/columns",
     );
     const taken = await client.registerType({
       id,

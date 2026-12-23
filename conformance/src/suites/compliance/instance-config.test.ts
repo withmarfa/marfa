@@ -172,7 +172,7 @@ describe("the order PUT /config refuses in", () => {
     // Reverse witness: with the shape valid, the identity is what is refused.
     const identity = await client.updateConfig({ instance_id: ELSEWHERE });
     expect(identity.status).toBe(400);
-    expect(errorsOf(identity)[0]?.path).toBe("instance_id");
+    expect(errorsOf(identity)[0]?.path).toBe("/instance_id");
 
     const after = await client.getConfig();
     expect(after.data).toEqual(answered(minted, { audit_retention_days: 31 }));
@@ -183,7 +183,7 @@ describe("the order PUT /config refuses in", () => {
     const refused = await configKey().updateConfig({ instance_id: "" });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
-    expect(errorsOf(refused)[0]?.path).toBe("instance_id");
+    expect(errorsOf(refused)[0]?.path).toBe("/instance_id");
     // The mismatch refusal says which instance this is; the schema's does
     // not, so this one was refused before the identity was compared.
     const minted = await rootIdentity(server!);

@@ -209,7 +209,7 @@ pub(super) fn groups_from_copy(
     let filter = asked
         .filter
         .as_deref()
-        .map(|text| expression(text, &columns))
+        .map(|text| expression(text, &columns, "/filter"))
         .transpose()?;
 
     let mut count = Compiled::default();

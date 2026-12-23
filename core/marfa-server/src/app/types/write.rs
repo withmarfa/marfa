@@ -68,7 +68,7 @@ pub async fn register(app: &App, caller: &Caller, mut body: Obj) -> Result<Value
     if let Some(early) = early {
         return Err(match early {
             Early::NoFields => missing_field("fields"),
-            Early::InvalidId => invalid_id("id"),
+            Early::InvalidId => invalid_id("/id"),
             Early::Reserved(root) => {
                 Refusal::new(Code::Forbidden, early.message()).with_detail("namespace", root)
             }
@@ -423,14 +423,14 @@ fn refuse_unkept_columns(
         .map(|Unkept { type_id, items, placed }| {
             if *placed {
                 Issue::new(
-                    "parent",
+                    "/parent",
                     "a parent under which every item's columns and order are ones a table takes",
                     format!("a parent at or under \"{OWN_TABLE_TYPE}\", while {items} item(s) of \"{type_id}\" hold columns or an order a table cannot take"),
                     "An item there keeps its own table from its columns and order. Correct or remove them first.",
                 )
             } else {
                 Issue::new(
-                    "fields.order",
+                    "/fields/order",
                     "an order field while any item holds an order its own table cannot take",
                     format!("no order field, while {items} item(s) of \"{type_id}\" hold such an order"),
                     "Without the field, order names the column an item's table is ordered by. Remove or correct those orders first.",
@@ -691,7 +691,7 @@ pub async fn set_icon(app: &App, caller: &Caller, id: String, body: Obj) -> Resu
     if !icon.is_string() {
         return Err(Refusal::validation("icon is a string").with_detail("field", "icon"));
     }
-    if let Some(issue) = icon_issue(Some(&icon), "icon") {
+    if let Some(issue) = icon_issue(Some(&icon), "/icon") {
         return Err(Refusal::new(Code::InvalidSchema, "Invalid type icon")
             .with_detail("errors", json!([issue.to_json()])));
     }
@@ -800,7 +800,7 @@ pub fn plan_restored(catalog: &Catalog, archived: &[Archived]) -> Result<Restori
             Refusal::new(Code::InvalidSchema, "An archived type is not an object")
         })?;
         let id = text_of(definition, "id").unwrap_or_default();
-        check_id(id, "type.id")?;
+        check_id(id, "/id")?;
         if let Some(root) = grammar::platform_root(id) {
             return Err(reserved(
                 id,
@@ -986,7 +986,7 @@ fn early_install_refusal(definition: &Obj, id: &str) -> Result<()> {
         .map_err(|error| Refusal::internal(&format!("the type grammar did not read: {error}")))?;
     match early.filter(|early| early.applies_to_install()) {
         Some(Early::NoFields) => Err(missing_field("fields").with_detail("type_id", id)),
-        Some(_) => Err(invalid_id("types.id").with_detail("type_id", id)),
+        Some(_) => Err(invalid_id("/id").with_detail("type_id", id)),
         None => Ok(()),
     }
 }
@@ -995,7 +995,7 @@ pub fn judge_bundle_types(base: &Registry, definitions: &[Obj]) -> Result<()> {
     let registry = with_set_stored(base, definitions);
     for definition in definitions {
         let id = text_of(definition, "id").unwrap_or_default();
-        check_id(id, "types.id")?;
+        check_id(id, "/id")?;
         early_install_refusal(definition, id)?;
         if let Some(parent) = text_of(definition, "parent")
             && let Some(fault) = parent_chain_fault(&registry, id, parent, 0)
@@ -1021,7 +1021,7 @@ pub fn plan_install(
         .filter_map(|definition| text_of(definition, "id"))
         .collect();
     for id in &ids {
-        check_id(id, "types.id")?;
+        check_id(id, "/id")?;
         if catalog.holds(id)
             && catalog
                 .provenance

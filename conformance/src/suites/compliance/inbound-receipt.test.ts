@@ -663,7 +663,7 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
       inbound(["issues", "workflow_run"], ["workflow_run"]),
     );
     expect(both.status).toBe(400);
-    expect(paths(both.error)).toEqual(["connector.inbound.unread.0"]);
+    expect(paths(both.error)).toEqual(["/connector/inbound/unread/0"]);
     const moved = await newer(inbound(["issues", "workflow_run"]));
     expect(moved.status, JSON.stringify(moved.error)).toBe(200);
     await setEnabled(owner, listing.plugin, { issue: true }, kinds);
@@ -979,7 +979,7 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
       bundle(`bad-missing-${part}`, source, type, without),
     );
     expect(missing.status).toBe(400);
-    expect(paths(missing.error)).toEqual(["connector.inbound.signature"]);
+    expect(paths(missing.error)).toEqual(["/connector/inbound/signature"]);
     expect((await owner.getPlugin(`bad-missing-${part}`)).status).toBe(404);
 
     const odd = declared({ issue: ["issues"] });
@@ -990,8 +990,8 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
     );
     expect(refused.status).toBe(400);
     expect(paths(refused.error)).toEqual([
-      "connector.inbound.nope",
-      "connector.inbound.signature.algorithm",
+      "/connector/inbound/nope",
+      "/connector/inbound/signature/algorithm",
     ]);
     expect((await owner.getPlugin(`bad-shape-${part}`)).status).toBe(404);
     // The witness: the same connector with a signature the declaration allows is installed.
@@ -1021,10 +1021,10 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
     );
     expect(refused.status).toBe(400);
     expect(paths(refused.error)).toEqual([
-      "connector.inbound.events.other",
-      "connector.inbound.unread.1",
-      "connector.inbound.unread.2",
-      "connector.inbound.signature.secret",
+      "/connector/inbound/events/other",
+      "/connector/inbound/unread/1",
+      "/connector/inbound/unread/2",
+      "/connector/inbound/signature/secret",
     ]);
     expect((await owner.getPlugin(name)).status).toBe(404);
     const taken = await owner.installPlugin(
@@ -1050,8 +1050,8 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
     );
     expect(refused.status).toBe(400);
     expect(paths(refused.error)).toEqual([
-      "connector.inbound.event_header",
-      "connector.inbound.signature.header",
+      "/connector/inbound/event_header",
+      "/connector/inbound/signature/header",
     ]);
     expect((await owner.getPlugin(droppedName)).status).toBe(404);
 
@@ -1062,7 +1062,7 @@ describe("deliveries a plugin's inbound declaration keeps", () => {
       bundle(sameName, `hdr-${part}-2`, `${type}b`, same),
     );
     expect(twice.status).toBe(400);
-    expect(paths(twice.error)).toEqual(["connector.inbound.signature.header"]);
+    expect(paths(twice.error)).toEqual(["/connector/inbound/signature/header"]);
     expect((await owner.getPlugin(sameName)).status).toBe(404);
 
     // The witness: the same bundle with two headers of its own that the server keeps is installed.

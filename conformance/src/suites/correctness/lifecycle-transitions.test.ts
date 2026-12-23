@@ -57,7 +57,7 @@ describe("lifecycle transitions", () => {
     expect(invalid.error?.error.code).toBe("validation_error");
     const errors = invalid.error?.error.details?.errors as
       Array<{ path: string }> | undefined;
-    expect(errors?.[0]?.path).toBe("state");
+    expect(errors?.[0]?.path).toBe("/state");
   });
 
   it("offers a canonical type three states, and not the fourth", async () => {
@@ -247,7 +247,7 @@ describe("a transition that names the state it expects", () => {
       expect(refused.error?.error.code).toBe("validation_error");
       const errors = refused.error?.error.details?.errors as
         Array<{ path: string }> | undefined;
-      expect(errors?.[0]?.path).toBe("from");
+      expect(errors?.[0]?.path).toBe("/from");
     }
     const number = await client.rawRequest(`/items/${id}/transition`, {
       method: "POST",
@@ -294,7 +294,7 @@ describe("a transition that names the state it expects", () => {
     expect(refused.error?.error.code).toBe("validation_error");
     const errors = refused.error?.error.details?.errors as
       Array<{ path: string }> | undefined;
-    expect(errors?.[0]?.path).toBe("from");
+    expect(errors?.[0]?.path).toBe("/from");
     expect(await stateOf(id)).toBe("archived");
 
     // The witness: a from that is a state, and not the item's, is state_conflict.

@@ -31,7 +31,8 @@ impl Code {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldError {
-    /// A property name, a dotted path into its value (`names.1`), `tags[2]`, or the refused request part.
+    /// An RFC 6901 pointer to the value at fault, from the JSON the rule judged (`/properties/names/1`, `/tags/2`).
+    /// A query parameter is named bare (`q`).
     pub path: String,
     pub code: &'static str,
     pub message: String,

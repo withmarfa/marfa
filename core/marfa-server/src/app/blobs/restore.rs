@@ -11,7 +11,7 @@ use super::s3::names_one_object;
 use super::store::{self, Answer, Failed, Held, Store};
 use super::{App, Blob, Hash, REPLICATE, Scratch, joined, room, rows, unavailable, unwritable};
 use crate::app::faults::{Faults, HOLD_BLOB_HAS, Lie};
-use crate::app::refusal::Result;
+use crate::app::refusal::{Refusal, Result};
 use crate::db::Write;
 use crate::settings::registry::DISK_RESERVE_BYTES;
 
@@ -316,10 +316,9 @@ impl App {
     ) -> Result<Vec<(Sealed, String)>> {
         let mut copies = Vec::with_capacity(absent.len());
         for named in absent {
-            let (folder, instance, spool) =
-                (folder.clone(), instance.to_string(), self.restore_spool());
+            let (instance, spool) = (instance.to_string(), self.restore_spool());
             let hash = named.hash.clone();
-            let read = tokio::task::spawn_blocking(move || -> Result<Option<Sealed>> {
+            let read = move |folder: &Folder| -> Result<Option<Sealed>> {
                 let unread = |error: io::Error| {
                     crate::app::refusal::Refusal::new(
                         crate::app::refusal::Code::BlobStoreUnavailable,
@@ -353,8 +352,10 @@ impl App {
                     return Ok(None);
                 }
                 Ok(Some(sealed))
-            });
-            if let Some(sealed) = joined(read.await)?? {
+            };
+            let read = folder.run(move |folder| Ok(read(folder))).await;
+            let read = read.map_err(|error| Refusal::internal(&error.to_string()))?;
+            if let Some(sealed) = read? {
                 let mime_type = named
                     .mime_type
                     .unwrap_or_else(|| super::DEFAULT_TYPE.to_string());

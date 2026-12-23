@@ -58,7 +58,7 @@ If a field a view's `sort` or `group` names is outside `views/field`, a `sort` h
 
 ### `views/group-bucket-invalid`
 
-Where a view's `group.by` is a field `views/field` takes as a `group.by`, if its `group.bucket` is not `day`, `week`, `month`, `year` or `presence`, or is a date bucket on a `group.by` other than `created_at`, `updated_at`, `occurred_at` or `properties.<name>`, or is `presence` on a `group.by` other than `tags`, `properties.<name>`, `edge[<type>]` or `backref[<type>]`, then the server MUST answer `400 validation_error` naming `group.bucket` in `details.errors[0].path`.
+Where a view's `group.by` is a field `views/field` takes as a `group.by`, if its `group.bucket` is not `day`, `week`, `month`, `year` or `presence`, or is a date bucket on a `group.by` other than `created_at`, `updated_at`, `occurred_at` or `properties.<name>`, or is `presence` on a `group.by` other than `tags`, `properties.<name>`, `edge[<type>]` or `backref[<type>]`, then the server MUST answer `400 validation_error` naming `/group/bucket` in `details.errors[0].path`.
 
 **Reason:** a presence group holds the items that `<group.by> exists` selects (`device/view-group-presence`). The filter has no `exists` term for `title`, the system fields always hold a value (`search-and-filters/filter-system-presence`), and `status_group` already has a null group for an item with no status.
 
@@ -66,7 +66,7 @@ Where a view's `group.by` is a field `views/field` takes as a `group.by`, if its
 
 ### `views/group-closed-values`
 
-If a view groups by `status_group` or with the `presence` bucket and its `group.order` or `group.hidden` holds a value that is not a key of that grouping (`device/view-group-status`, `device/view-group-presence`), where `null` is a key of `status_group` and not of `presence`, then the server MUST answer `400 validation_error` naming that value's path, such as `group.hidden.0`, in `details.errors[0].path`.
+If a view groups by `status_group` or with the `presence` bucket and its `group.order` or `group.hidden` holds a value that is not a key of that grouping (`device/view-group-status`, `device/view-group-presence`), where `null` is a key of `status_group` and not of `presence`, then the server MUST answer `400 validation_error` naming that value's path, such as `/group/hidden/0`, in `details.errors[0].path`.
 
 **Reason:** a value outside a closed set names no group, so it is refused rather than silently ordering or hiding nothing, as `search-and-filters/status-group-refused` refuses a status group outside the four.
 
@@ -74,13 +74,13 @@ If a view groups by `status_group` or with the `presence` bucket and its `group.
 
 ### `views/title-length`
 
-If a view's `title` is empty or holds more than 500 characters, then the server MUST answer `400 validation_error` naming `title` in `details.errors[0].path`.
+If a view's `title` is empty or holds more than 500 characters, then the server MUST answer `400 validation_error` naming `/title` in `details.errors[0].path`.
 
 **Tests:** `compliance/views.test.ts › takes the longest title, types list and group lists, and refuses one more, on a create and on a change`.
 
 ### `views/types-bound`
 
-If a view's `query.types` holds more than 100 entries, then the server MUST answer `400 validation_error` naming `query.types` in `details.errors[0].path`.
+If a view's `query.types` holds more than 100 entries, then the server MUST answer `400 validation_error` naming `/query/types` in `details.errors[0].path`.
 
 **Tests:** `compliance/views.test.ts › takes the longest title, types list and group lists, and refuses one more, on a create and on a change`.
 
@@ -98,7 +98,7 @@ If `query.types` names a well-formed type identifier nothing registered, then th
 
 ### `views/setting-missing`
 
-If `POST /views` carries no `title`, then the server MUST answer `400 missing_required_field` naming `title` in `details.field`.
+If `POST /views` carries no `title`, then the server MUST answer `400 missing_required_field` naming `/title` in `details.field`.
 
 **Tests:** `compliance/views.test.ts › refuses a create missing its title with missing_required_field naming title`.
 

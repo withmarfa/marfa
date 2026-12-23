@@ -133,7 +133,7 @@ impl Issue {
 
     pub fn to_json(&self) -> Value {
         let mut out = Map::new();
-        out.insert("field".into(), json!(self.field));
+        out.insert("path".into(), json!(self.field));
         if let Some(code) = self.code {
             out.insert("code".into(), json!(code));
         }

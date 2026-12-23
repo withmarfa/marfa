@@ -404,10 +404,10 @@ describe("refusing an expect", () => {
   it("refuses a whole number in expect that a float does not keep, naming the value", async () => {
     const { item, row } = await ledgerWithRow({ amount: 1 });
     for (const [expectText, path] of [
-      ['{"amount":9223372036854775807}', "operations.1.expect.amount"],
+      ['{"amount":9223372036854775807}', "/operations/1/expect/amount"],
       [
         '{"memo":{"a":[1,1152921504606846976]}}',
-        "operations.1.expect.memo.a.1",
+        "/operations/1/expect/memo/a/1",
       ],
     ] as const) {
       const res = await client.rawRequest<unknown>(
@@ -456,7 +456,7 @@ describe("refusing an expect", () => {
       expect(refusedPaths(res)).toMatchObject({
         code: "validation_error",
         operation: 0,
-        paths: ["operations.0.expect"],
+        paths: ["/operations/0/expect"],
       });
     }
     expect(await valuesOf(item, row)).toEqual({ amount: 1 });
@@ -474,7 +474,7 @@ describe("refusing an expect", () => {
       expect(refusedPaths(res)).toMatchObject({
         code: "validation_error",
         operation: 0,
-        paths: ["operations.0.expect"],
+        paths: ["/operations/0/expect"],
       });
     }
     expect(await valuesOf(item, row)).toEqual({ amount: 1 });
@@ -498,7 +498,7 @@ describe("refusing an expect", () => {
       expect(refusedPaths(res)).toMatchObject({
         code: "validation_error",
         operation: 1,
-        paths: ["operations.1.expect.colour"],
+        paths: ["/operations/1/expect/colour"],
       });
     }
     const rows = await client.listRows(item, "lines");

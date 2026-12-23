@@ -327,7 +327,7 @@ describe("restore", () => {
       expect(refused.error?.error.message).toContain(path);
       const errors = refused.error?.error.details?.errors as
         { path: string }[] | undefined;
-      expect(errors?.map((e) => e.path)).toContain(path);
+      expect(errors?.map((e) => e.path)).toContain(`/${path}`);
       expect((await client.getItem(id)).status).toBe(404);
       expect((await owner.downloadBlob(hash)).status).toBe(404);
     }
@@ -1774,8 +1774,8 @@ describe("a restore of a registration carrying a key the schema does not define"
       `restoreunread.${ctx.runId}`,
     ];
     for (const [what, path] of [
-      ["type", "fields.serves.exclusiveMinimum"],
-      ["edge type", "property_schema.rank.exclusiveMinimum"],
+      ["type", "/fields/serves/exclusiveMinimum"],
+      ["edge type", "/property_schema/rank/exclusiveMinimum"],
     ] as const) {
       const refused = await owner.restoreArchive(
         withLines(
@@ -1791,8 +1791,8 @@ describe("a restore of a registration carrying a key the schema does not define"
       );
       expect(refused.error?.error.code, what).toBe("invalid_schema");
       expect(
-        (refused.error?.error.details?.errors as { field: string }[]).map(
-          (error) => error.field,
+        (refused.error?.error.details?.errors as { path: string }[]).map(
+          (error) => error.path,
         ),
         what,
       ).toEqual([path]);
@@ -1852,10 +1852,10 @@ describe("a restore of an edge type's property formats", () => {
     expect(refused.status, JSON.stringify(refused.error)).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_schema");
     expect(
-      (refused.error?.error.details?.errors as { field: string }[]).map(
-        (error) => error.field,
+      (refused.error?.error.details?.errors as { path: string }[]).map(
+        (error) => error.path,
       ),
-    ).toEqual(["property_schema.contact.format"]);
+    ).toEqual(["/property_schema/contact/format"]);
     const listed = await client.listEdgeTypes();
     expect(listed.data.data.map((t) => t.id)).not.toContain(id);
 
@@ -1951,6 +1951,14 @@ describe("a restore refused after it began", () => {
     );
     expect(refused.status, JSON.stringify(refused.error)).toBe(400);
     expect(refused.error?.error.code).toBe("invalid_properties");
+    const details = refused.error?.error.details as {
+      field?: string;
+      errors?: { path: string }[];
+    };
+    expect(details.field).toBe("properties.recurrence");
+    expect(details.errors?.map((entry) => entry.path)).toContain(
+      "/properties/recurrence",
+    );
     for (const id of [...notes, event]) {
       expect((await client.getItem(id)).status, id).toBe(404);
     }

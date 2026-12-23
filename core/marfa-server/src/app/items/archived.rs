@@ -135,6 +135,7 @@ fn one(
         let mut head = row.head(None, None, Marks::To(caller));
         head.restored_at = None;
         head.fingerprint = None;
+        head.trashed_by_server = None;
         let item = with_properties(&head, &row.properties)?;
         let trashed_by: Option<&Writer> = row.trashed_by.as_ref();
         format!(

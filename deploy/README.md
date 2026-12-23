@@ -41,7 +41,7 @@ marfa server install
 
 By default the command runs the server as a service of your machine, without Docker:
 
-- **macOS:** a launchd agent named `so.marfa.server.<name>`, started when you sign in. Run the command as the person who uses the server, not with `sudo`. The server's output goes to `~/Library/Logs/Marfa`.
+- **macOS:** a launchd agent named `so.marfa.server.<name>`, started when you sign in. Run the command as the person who uses the server, not with `sudo`. The server's output goes to `~/Library/Logs/Marfa`. launchd starts the server through a copy of `marfa` at `~/Library/Application Support/Marfa/marfa`, which stays the same when you upgrade. If macOS asks whether `marfa` can access a disk or a folder, your answer holds for later starts and releases.
 - **Linux:** a systemd user service named `marfa-<name>.service`, with lingering turned on so it starts at boot. Run as root, the command installs a system service that runs under a `marfa` account instead.
 
 The command asks how you reach the server, writes the settings, starts the service, and prints a link that claims the server. Running it again changes only what isn't already as you asked, and never the secrets or the runtime.

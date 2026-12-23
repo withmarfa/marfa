@@ -578,7 +578,7 @@ describe("what POST /items/addresses refuses", () => {
     expect(answer.body.error.message).toMatch(
       /^addresses\[1\] is not an absolute URL\./,
     );
-    expect(answer.body.error.details?.field).toBe("addresses[1]");
+    expect(answer.body.error.details?.field).toBe("addresses.1");
   });
 
   it("refuses a type as GET /items refuses it, whether mistyped or one the key may not read", async () => {
