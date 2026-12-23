@@ -49,30 +49,24 @@ const GOOD = {
 };
 
 const BAD: [string, unknown][] = [
-  ["/properties/columns/a/type", { a: { type: "money" } }],
+  ["/columns/a/type", { a: { type: "money" } }],
+  ["/columns/a/type", { a: { type: "array", items_type: "string" } }],
+  ["/columns/a", { a: "string" }],
+  ["/columns/a/addsUp", { a: { type: "number", addsUp: "sum" } }],
+  ["/columns/Bad", { Bad: { type: "string" } }],
+  ["/columns/a/enum_values", { a: { type: "enum" } }],
+  ["/columns/a/adds_up", { a: { type: "string", adds_up: "sum" } }],
+  ["/columns/a/searchable", { a: { type: "number", searchable: true } }],
   [
-    "/properties/columns/a/type",
-    { a: { type: "array", items_type: "string" } },
-  ],
-  ["/properties/columns/a", { a: "string" }],
-  ["/properties/columns/a/addsUp", { a: { type: "number", addsUp: "sum" } }],
-  ["/properties/columns/Bad", { Bad: { type: "string" } }],
-  ["/properties/columns/a/enum_values", { a: { type: "enum" } }],
-  ["/properties/columns/a/adds_up", { a: { type: "string", adds_up: "sum" } }],
-  [
-    "/properties/columns/a/searchable",
-    { a: { type: "number", searchable: true } },
-  ],
-  [
-    "/properties/columns/a/type_constraints",
+    "/columns/a/type_constraints",
     { a: { type: "item", type_constraints: ["user.absent-type"] } },
   ],
-  ["/properties/columns/a/max_length", { a: { type: "item", max_length: 5 } }],
-  ["/properties/columns", {}],
-  ["/properties/columns", null],
-  ["/properties/columns", "text"],
+  ["/columns/a/max_length", { a: { type: "item", max_length: 5 } }],
+  ["columns", {}],
+  ["columns", null],
+  ["columns", "text"],
   [
-    "/properties/columns",
+    "columns",
     Object.fromEntries(
       Array.from({ length: 65 }, (_, i) => [`c${i}`, { type: "string" }]),
     ),
@@ -171,9 +165,7 @@ it("refuses on the device columns naming a type its catalog does not hold, thoug
   const refused = await offline.create({ type: "core.table", properties });
   expect(refused.ok).toBe(false);
   if (!refused.ok) {
-    expect(refused.refusal.raw).toContain(
-      "/properties/columns/a/type_constraints:",
-    );
+    expect(refused.refusal.raw).toContain("/columns/a/type_constraints:");
   }
   expect(await offline.queue()).toEqual(before);
 });

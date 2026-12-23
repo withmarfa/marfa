@@ -379,6 +379,11 @@ describe("every entry of details.errors names its fault in path", () => {
         `{"operations":${operations}}`,
         "/operations/0/values/amount",
       ],
+      [
+        `POST /items/${held}/tables/lines/groups`,
+        `{"group":[{"by":"values.amount"}],"filter":"values.nothing eq 1"}`,
+        "/filter",
+      ],
     ];
     for (const [door, body, path, code = "validation_error"] of http) {
       const [method = "", at = ""] = door.split(" ");
@@ -461,6 +466,11 @@ describe("every entry of details.errors names its fault in path", () => {
         "marfa_write_rows",
         `{"id":"${held}","table":"lines","operations":${operations}}`,
         "/operations/0/values/amount",
+      ],
+      [
+        "marfa_read_rows",
+        `{"id":"${held}","table":"lines","filter":"values.nothing eq 1"}`,
+        "/filter",
       ],
     ];
     for (const [tool, args, path, code = "validation_error"] of tools) {

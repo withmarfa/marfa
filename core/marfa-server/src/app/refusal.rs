@@ -312,6 +312,14 @@ impl Refusal {
         self
     }
 
+    /// A check a query parameter and a body member share names either bare; this one was sent in a body.
+    pub fn in_body(self) -> Refusal {
+        self.repointed(|path| match path.starts_with('/') {
+            true => path.to_string(),
+            false => marfa_rules::pointer::pointer([path]),
+        })
+    }
+
     pub fn within(self, parent: &str) -> Refusal {
         let mut refusal = self.repointed(|path| format!("{parent}{path}"));
         if let Some(details) = refusal.details.as_mut()

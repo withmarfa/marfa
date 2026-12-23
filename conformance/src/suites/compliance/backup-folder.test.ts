@@ -1921,7 +1921,7 @@ describe("where backups may go", () => {
           backup_path: join(blobs, "backups"),
         });
         expect(refusedPaths(plain).map((error) => error.path)).toEqual([
-          "backup_path",
+          "/backup_path",
         ]);
         const set = await local.patchConfig({ backup_path: path });
         expect(set.status, JSON.stringify(set.error)).toBe(200);
@@ -1940,7 +1940,7 @@ describe("where backups may go", () => {
       const errors = refusedPaths(
         await local.patchConfig({ backup_path: path }),
       );
-      expect(errors.map((error) => error.path)).toEqual(["backup_path"]);
+      expect(errors.map((error) => error.path)).toEqual(["/backup_path"]);
     } finally {
       await server.stop();
       rmSync(outside, { recursive: true, force: true });
