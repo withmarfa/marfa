@@ -1,5 +1,6 @@
 use crate::store::Cached;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use marfa_rules::number;
 use marfa_rules::rows;
@@ -1345,6 +1346,9 @@ pub(crate) fn applied_batch(conn: &Connection, item: &str, table: &str, batch: &
     Ok(())
 }
 
+/// Counts the keys this process gave again: a write that takes one is a write no flush has covered.
+pub(crate) static KEYS_SPENT: AtomicUsize = AtomicUsize::new(0);
+
 /// Kept so a late answer under the spent key is not read as the next one's.
 pub(crate) fn spend_key(conn: &Connection, id: &str) -> Result<()> {
     let (key, spent): (String, Option<String>) = conn.query_row_cached(
@@ -1367,6 +1371,7 @@ pub(crate) fn spend_key(conn: &Connection, id: &str) -> Result<()> {
             Uuid::now_v7().to_string()
         ],
     )?;
+    KEYS_SPENT.fetch_add(1, Ordering::SeqCst);
     Ok(())
 }
 

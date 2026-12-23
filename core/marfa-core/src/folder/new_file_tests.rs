@@ -314,3 +314,129 @@ fn a_statement_that_ends_the_transaction_leaves_nothing_of_the_new_file() {
     let report = folder.scan().unwrap();
     assert_eq!((report.created, report.lost), (3, 0), "{report:?}");
 }
+
+/// The item ids each create request named, by the note's title, with how many requests came before it.
+fn creates_sent(server: &crate::scripted::Scripted) -> Vec<(usize, Vec<(String, String)>)> {
+    let named = |item: &Value| {
+        let title = item["properties"]["title"].as_str().unwrap();
+        (title.to_string(), item["id"].as_str().unwrap().to_string())
+    };
+    server
+        .requests()
+        .iter()
+        .enumerate()
+        .filter(|(_, seen)| seen.method == "POST")
+        .filter_map(|(at, seen)| {
+            let body: Value = serde_json::from_slice(&seen.body).unwrap();
+            match seen.path.as_str() {
+                "/items" => Some((at, vec![named(&body)])),
+                "/items/bulk" => Some((at, body["items"].as_array()?.iter().map(named).collect())),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// A power cut leaves the store as its last full flush did, whatever was sent since.
+#[test]
+fn a_power_cut_after_any_create_sends_no_note_as_two_items() {
+    use crate::scripted::{certified, refusal};
+    let (dir, folder, server, mut passes) = super::test_support::watched_notes(&["seed.md"]);
+    let server = std::rc::Rc::new(server);
+    for door in ["/items", "/items/bulk"] {
+        server.on(door, vec![refusal(422, "validation_error")]);
+    }
+    let copies = tempfile::tempdir().unwrap();
+    let state = dir.path().join(STATE_DIR);
+    let copied = |from: &Path, to: &Path| {
+        std::fs::create_dir_all(to).unwrap();
+        for file in ["core.sqlite", "core.sqlite-wal"] {
+            std::fs::copy(from.join(file), to.join(file)).unwrap();
+        }
+    };
+    let flushed: std::rc::Rc<std::cell::RefCell<Vec<(usize, PathBuf)>>> = Default::default();
+    let record = {
+        let (flushed, server, state) = (flushed.clone(), server.clone(), state.clone());
+        let root = copies.path().to_path_buf();
+        move || {
+            let mut flushed = flushed.borrow_mut();
+            let copy = root.join(flushed.len().to_string());
+            copied(&state, &copy);
+            flushed.push((server.asked(), copy));
+        }
+    };
+    record();
+    crate::drain::TEST_AFTER_FLUSH.set(Some(Box::new(record)));
+
+    let scan = |folder: &Folder| {
+        folder.allow_additions().unwrap();
+        folder.scan().unwrap();
+        for write in folder.core.queue().unwrap() {
+            let (at, code) = match write.edge_id {
+                Some(edge) => (format!("/edges/{edge}"), "edge_not_found"),
+                None => (
+                    format!("/items/{}", write.item_id.unwrap()),
+                    "item_not_found",
+                ),
+            };
+            server.on(&at, vec![certified(refusal(404, code))]);
+        }
+    };
+    let flushes = || flushed.borrow().len();
+    for (round, count) in [3, 4, 60, 61].into_iter().enumerate() {
+        new_files(&dir, count);
+        let before = flushes();
+        scan(&folder);
+        if round == 1 {
+            passes.run(&folder, false).unwrap();
+        } else {
+            folder.drain().unwrap();
+        }
+        assert_eq!(flushes() - before, 1, "round {round}");
+
+        folder.drain().unwrap();
+        assert_eq!(
+            flushes() - before,
+            1,
+            "round {round}: nothing was queued since"
+        );
+    }
+
+    let sent = creates_sent(&server);
+    for paged in [false, true] {
+        assert!(sent.iter().any(|(_, notes)| (notes.len() > 1) == paged));
+    }
+    let held = flushed.borrow().clone();
+    let mut folder = Some(folder);
+    for (nth, (_, copy)) in held.iter().enumerate() {
+        let next_flush = held.get(nth + 1).map_or(usize::MAX, |(asked, _)| *asked);
+        let taken: HashMap<&String, &String> = sent
+            .iter()
+            .filter(|(at, _)| *at < next_flush)
+            .flat_map(|(_, notes)| notes)
+            .map(|(title, id)| (title, id))
+            .collect();
+        drop(folder.take());
+        std::fs::remove_file(state.join("core.sqlite-shm")).ok();
+        copied(copy, &state);
+        let resumed = Folder::open(
+            dir.path(),
+            Some(crate::Server {
+                url: server.url(),
+                key: "fixture".into(),
+            }),
+        )
+        .unwrap();
+        let resumed_at = server.asked();
+        scan(&resumed);
+        resumed.drain().unwrap();
+        folder = Some(resumed);
+        for (at, notes) in creates_sent(&server) {
+            for (title, id) in notes.iter().filter(|_| at >= resumed_at) {
+                let first = taken.get(title).copied().unwrap_or(id);
+                assert_eq!(first, id, "{title} was sent again as another item");
+            }
+        }
+    }
+    crate::drain::TEST_AFTER_FLUSH.set(None);
+}

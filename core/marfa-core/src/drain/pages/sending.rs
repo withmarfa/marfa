@@ -97,6 +97,7 @@ pub(super) fn send_page(
             sent.push(now);
         }
         tx.commit()?;
+        core.flush_before_sending(&conn, sent.iter().chain(tagged.values().flatten()))?;
         (sent, payloads, tagged)
     };
     let carrying = || tagged.values().flatten();

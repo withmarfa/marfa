@@ -13,6 +13,7 @@ mod answered;
 mod classify;
 mod create_edges;
 mod ends;
+mod flush;
 mod lookups;
 mod outgoing;
 mod pages;
@@ -28,6 +29,9 @@ mod tests;
 mod walk;
 
 pub(crate) use ends::ends_the_drain;
+pub(crate) use flush::Flushed;
+#[cfg(test)]
+pub(crate) use flush::TEST_AFTER_FLUSH;
 use read_back::ReachChange;
 pub(crate) use read_back::{ReadBack, apply_read_back, finds_made, read_back, withdraw_read_backs};
 pub(crate) use report::Cut;

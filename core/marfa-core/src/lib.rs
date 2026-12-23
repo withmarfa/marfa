@@ -345,6 +345,8 @@ pub struct Core {
     reclaim_held_until: Mutex<Option<std::time::Instant>>,
     // Changed only while `conn` is held.
     long_logs: AtomicUsize,
+    // Taken while `conn` is held.
+    flushed: Mutex<drain::Flushed>,
     tables_owed: AtomicBool,
     send_check: send_check::SendCheck,
     damage_seen: u64,

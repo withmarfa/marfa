@@ -470,6 +470,8 @@ impl Walk<'_> {
         let named_version = store::resent_at_version(&tx, &row.id)?;
         let read_revision = store::read_revision(&tx, &row.id)?;
         tx.commit()?;
+        pass.core
+            .flush_before_sending(&conn, batched.iter().chain([row]))?;
         Ok(Ok(Marked {
             resent,
             named_version,
