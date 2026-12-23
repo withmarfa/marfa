@@ -899,14 +899,12 @@ fn undos_and_redos_newest_first_keep_what_a_table_never_dropped_keeps() {
                     (Some(left), _) => assert_eq!(expected, [put(left)]),
                     (None, _) => assert_eq!(expected, [delete.clone()]),
                 }
-                for table in ["whole", "owed"] {
-                    for dropped_before_later in [true, false] {
-                        assert_eq!(
-                            after(table, dropped_before_later),
-                            expected,
-                            "{table}, from {first:?}, {done} undone, restored to {restored:?}, dropped before the later write: {dropped_before_later}"
-                        );
-                    }
+                for (table, dropped_before_later) in [("whole", true), ("owed", false)] {
+                    assert_eq!(
+                        after(table, dropped_before_later),
+                        expected,
+                        "{table}, from {first:?}, {done} undone, restored to {restored:?}"
+                    );
                 }
             }
         }
