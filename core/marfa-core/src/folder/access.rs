@@ -110,6 +110,32 @@ mod tests {
         assert_eq!(access_said("unauthorized", &dir), None);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn an_open_folder_macos_comes_to_refuse_says_so_and_not_to_restore_it() {
+        let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let dir = temp.path().join("notes");
+        let state = dir.join(crate::folder::STATE_DIR);
+        std::fs::create_dir_all(&state).unwrap();
+        let core = crate::Core::open(state.join("core.sqlite"), None).unwrap();
+        crate::folder::settings_file::bind(&core, "01a00000-0000-7000-8000-000000000001").unwrap();
+        drop(core);
+        let answers = temp.path().join("answers");
+        std::fs::write(&answers, "").unwrap();
+        folder_access::stated::set(&answers);
+        let folder = Folder::open(&dir, None).unwrap();
+        assert_eq!(folder.root_gone(), None);
+
+        let _locked = crate::test_folders::locked(&dir, 0o000);
+        // The witness: a folder that cannot be read for another reason is said to be so.
+        let plain = folder.root_gone().unwrap();
+        assert!(plain.contains("cannot be checked"), "{plain}");
+
+        std::fs::write(&answers, format!("refused {}\n", dir.display())).unwrap();
+        let said = folder.root_gone().unwrap();
+        assert!(said.contains("macOS does not let"), "{said}");
+    }
+
     #[test]
     fn a_listed_folder_macos_refuses_stays_listed_when_it_is_removed() {
         let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();

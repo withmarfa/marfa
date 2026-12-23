@@ -1212,6 +1212,8 @@ impl Folder {
                     "{} cannot be found, so nothing in the folder is read or written; restore the original directory and state to resume",
                     path.display()
                 )
+            } else if let Some(withheld) = access::unwatched(&self.root) {
+                withheld.message
             } else {
                 format!(
                     "{} cannot be checked ({error}), so nothing in the folder is read or written; check access and restore the original directory and state to resume",

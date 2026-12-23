@@ -508,6 +508,7 @@ enum Outcome<E> {
     HandedOver,
     Missing,
     Gone(Away),
+    Withheld(Unwatched, Away),
     Unopened(Unwatched),
     Ended(Unwatched),
     Told(E),
@@ -707,10 +708,14 @@ fn reap<S: Supervised>(
             return Err(error);
         }
         match &ended {
-            Outcome::Gone(away) => entry.away = Some(away.clone()),
+            Outcome::Gone(away) | Outcome::Withheld(_, away) => entry.away = Some(away.clone()),
             Outcome::Missing | Outcome::Unopened(_) => {}
             _ => entry.away = None,
         }
+        let ended = match ended {
+            Outcome::Withheld(reason, _) => Outcome::Unopened(reason),
+            ended => ended,
+        };
         if entry.leaving {
             entries.remove(&dir);
             record.left(&dir);
@@ -797,6 +802,7 @@ fn reap<S: Supervised>(
             }
             Outcome::Told(_) => unreachable!("a failed tell ended the watch above"),
             Outcome::HandedOver => unreachable!("a folder let go is parked above"),
+            Outcome::Withheld(..) => unreachable!("a withheld folder is unopened above"),
             Outcome::Missing | Outcome::Gone(_) => {
                 unreachable!("a missing directory is taken in above")
             }
@@ -1009,7 +1015,10 @@ fn run<S: Supervised>(
     match watched {
         Ok(WatchEnd::Stopped) => Outcome::Stopped,
         Ok(WatchEnd::HandedOver) => Outcome::HandedOver,
-        Ok(WatchEnd::Gone) => Outcome::Gone(folder.away()),
+        Ok(WatchEnd::Gone) => match every.withheld(dir) {
+            Some(withheld) => Outcome::Withheld(withheld, folder.away()),
+            None => Outcome::Gone(folder.away()),
+        },
         Err(error) => match Unwatched::ended(error, dir, folder.id()) {
             Ok(reason) => match every.withheld(dir) {
                 Some(withheld) => Outcome::Unopened(withheld),
@@ -1733,6 +1742,29 @@ mod tests {
             ]
         );
         assert_eq!(count(&machine, "watching /a"), 1);
+    }
+
+    #[test]
+    fn a_folder_macos_refuses_under_its_watch_is_not_told_missing_and_is_watched_once_allowed() {
+        let machine = Machine::default();
+        let refused = Arc::new(AtomicBool::new(false));
+        machine.opens(
+            "/a",
+            vec![Ok(Goes::GoneWhen(Arc::clone(&refused))), Ok(Goes::Lasts)],
+        );
+        let listing = listed(&["/a"]);
+        supervised(&machine, &listing, |machine| {
+            if count(machine, "watching /a") == 1 && !refused.load(Ordering::SeqCst) {
+                lock(&machine.withheld).insert("/a".into(), access::MACOS_REFUSED);
+                refused.store(true, Ordering::SeqCst);
+            }
+            if count(machine, "unwatched /a macos_refused") == 1 {
+                lock(&machine.withheld).clear();
+            }
+            count(machine, "watching /a") == 2
+        })
+        .unwrap();
+        assert_eq!(count(&machine, "missing 1"), 0, "{:?}", machine.told());
     }
 
     #[test]
