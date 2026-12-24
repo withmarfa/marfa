@@ -45,7 +45,7 @@ pub(crate) use read::{
     Reader, listed, listed_rows, readable_tags, reading, reading_background, reading_under,
     walked_of_types,
 };
-pub(crate) use rows::fill_fingerprints;
+pub(crate) use rows::{any, fill_fingerprints};
 pub(crate) use write::settle_late_part;
 
 pub(crate) fn version_of(tx: &Connection, id: &str) -> Result<Option<i64>> {
@@ -118,6 +118,7 @@ pub struct Item {
     pub updated_at: String,
     pub last_activity_at: String,
     pub trashed_at: Option<String>,
+    retained_from: Option<String>,
     restored_at: Option<String>,
     pub capture_latitude: Option<f64>,
     pub capture_longitude: Option<f64>,

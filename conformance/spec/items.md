@@ -4036,13 +4036,23 @@ When an item enters the bin, the server MUST report the sign-in that moved it as
 
 When an archive exports and restores a trashed item, the server MUST preserve its recorded `trashed_at` and `trashed_by`.
 
+**Reason:** they say when and by whom the item was deleted, which a restore does not change. How long the item then stays counts from the restore (`items/trash-archive-retention`).
+
 **Tests:** `compliance/owner-trash.test.ts › preserves deletion identity and time through an archive and clears them on restoration`.
+
+### `items/trash-archive-retention`
+
+When an archive restores an item to the bin, the server MUST NOT purge the item by age until the trash retention has passed since the restore.
+
+**Reason:** an owner restores a backup to get back what the bin purged, and in every backup that holds it the item can already be past its retention, so an age counted from `trashed_at` would have the next `trash-purge` run delete it again.
+
+**Tests:** `compliance/restore-bin-retention.test.ts › keeps an item an archive restored to the bin for the whole retention after the restore, where one trashed as long ago is purged`.
 
 ### `items/trash-archive-unrecorded`
 
 When an archive restores an item in the bin whose line records no `trashed_at` and no `trashed_by`, the server MUST restore the item to the bin with `trashed_at` and `trashed_by` null.
 
-**Tests:** `compliance/owner-trash.test.ts › restores an archived item in the bin that records no time or sign-in with both null, and no deletion deadline`.
+**Tests:** `compliance/owner-trash.test.ts › restores an archived item in the bin that records no time or sign-in with both null, and a deletion deadline counted from the restore`.
 
 ### `items/owner-empty-trash`
 
@@ -4084,23 +4094,17 @@ If an item the batch selected was already removed, whether with its host earlier
 
 ### `items/owner-trash-eligibility`
 
-When retention is positive, the server MUST return a trash summary's `eligible_for_deletion_at` as `trashed_at` plus that many days.
+When retention is positive, the server MUST return a trash summary's `eligible_for_deletion_at` as `trashed_at` plus that many days, or, for an item an archive restored to the bin, as a time no earlier than that many days after the restore.
 
-**Reason:** this is eligibility for a later sweep, not an exact deletion promise.
+**Reason:** this is eligibility for a later sweep, not an exact deletion promise, and it is the time the sweep itself counts from (`items/trash-archive-retention`).
 
-**Tests:** `compliance/owner-trash.test.ts › gives eligible_for_deletion_at as the deletion time plus the retention days`.
+**Tests:** `compliance/owner-trash.test.ts › gives eligible_for_deletion_at as the deletion time plus the retention days`, `› restores an archived item in the bin that records no time or sign-in with both null, and a deletion deadline counted from the restore`, `compliance/restore-bin-retention.test.ts › keeps an item an archive restored to the bin for the whole retention after the restore, where one trashed as long ago is purged`.
 
 ### `items/owner-trash-eligibility-off`
 
 While the trash retention is 0 days, the server MUST return `eligible_for_deletion_at` as null.
 
 **Tests:** `compliance/owner-trash.test.ts › gives eligible_for_deletion_at as null while the retention is 0 days`.
-
-### `items/owner-trash-eligibility-unrecorded`
-
-If a trash summary has no `trashed_at`, then the server MUST return `eligible_for_deletion_at` as null whatever the retention.
-
-**Tests:** `compliance/owner-trash.test.ts › restores an archived item in the bin that records no time or sign-in with both null, and no deletion deadline`.
 
 ### `items/owner-trash-unknown-outcome`
 

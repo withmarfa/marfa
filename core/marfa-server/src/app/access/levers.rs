@@ -37,6 +37,10 @@ impl Levers {
         Value::Object(self.0.clone())
     }
 
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+
     pub fn source_allowlist(&self) -> Option<(Vec<String>, Vec<String>)> {
         self.0.get("source_allowlist").map(|block| {
             let scope = Scope::of(block);

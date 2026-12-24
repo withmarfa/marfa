@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use flate2::write::MultiGzDecoder;
 use marfa_rules::schema::{Obj, icon_issue};
+use marfa_rules::time;
 use serde_json::{Map, Value, json};
 
 use super::untar::{NotTar, Part, Reader};
@@ -113,6 +114,7 @@ pub struct Manifest {
     pub instance_counts: [u64; KINDS.len()],
     pub blob_count: u64,
     pub instance_id: Option<String>,
+    pub created_at: Option<String>,
     pub unreadable: Vec<String>,
     pub version: u64,
 }
@@ -138,6 +140,8 @@ const COUNTED: [(&str, &str); 5] = [
 /// What `instance.ndjson.gz` registers and sets; the agreements stay in the spool.
 #[derive(Default)]
 pub struct Registrations {
+    // `None` where the manifest does not say, or says no time that reads.
+    pub exported_at: Option<String>,
     pub types: Vec<types::write::Archived>,
     pub edge_types: Vec<Obj>,
     pub icons: Vec<(String, Option<String>)>,
@@ -1336,9 +1340,13 @@ impl Intake {
             return Err(Refusal::internal("a restore's spool was lost"));
         };
         manifest.files = rows.files;
+        let registrations = Registrations {
+            exported_at: manifest.created_at.take(),
+            ..rows.registrations
+        };
         Ok(Received {
             manifest,
-            registrations: rows.registrations,
+            registrations,
             spools: [files, instance, items, versions, edges, row_lines],
             snapshots: rows.snapshots,
             mark_types,
@@ -1455,6 +1463,10 @@ fn manifest_fields(held: &Map<String, Value>, version: u64) -> Result<Manifest> 
             uuid::Uuid::try_parse(id).is_ok_and(|parsed| parsed.hyphenated().to_string() == *id)
         })
         .map(str::to_string);
+    manifest.created_at = held
+        .get("created_at")
+        .and_then(Value::as_str)
+        .and_then(|text| time::rfc3339(text, "created_at").ok());
     match held.get("unreadable") {
         None => {}
         Some(Value::Array(named)) if named.iter().all(Value::is_string) => {

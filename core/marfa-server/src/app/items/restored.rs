@@ -106,6 +106,7 @@ pub fn restore(
     catalog: &Catalog,
     line: &Value,
     archived_types: &HashMap<String, String>,
+    retained_from: &str,
 ) -> Result<Restored> {
     let tx = unit.tx();
     let item = line
@@ -210,6 +211,7 @@ pub fn restore(
             restored_at: restored_at.as_deref(),
             mark: mark.as_ref(),
             state_writer: state_writer.as_ref(),
+            retained_from: (state == "trashed").then_some(retained_from),
         },
     )?;
     references::archived(&properties, &lent).apply(tx, Row::Item(row.seq))?;

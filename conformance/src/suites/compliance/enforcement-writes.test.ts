@@ -101,7 +101,8 @@ async function writerless(
 
 const fresh = (name: string) => `${name}-${randomUUID().slice(0, 8)}`;
 
-// A key restores nothing: the private local command does.
+// A key restores nothing: the private local command does. The archive says it was made later than
+// any clear before it, so a cleared enforcement setting is stored again.
 async function restore(enforcement: Record<string, unknown>) {
   const local = new MarfaClient({
     baseUrl: server.apiUrl,
@@ -109,7 +110,12 @@ async function restore(enforcement: Record<string, unknown>) {
   });
   const restored = await local.restoreArchive(
     editLineFile(
-      itemsArchive([]),
+      itemsArchive([], [], [], (manifest) => ({
+        ...manifest,
+        created_at: new Date(
+          Date.now() + server.clockOffsetMs + 60_000,
+        ).toISOString(),
+      })),
       "instance",
       () => `${JSON.stringify({ enforcement })}\n`,
     ),

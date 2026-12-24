@@ -2078,7 +2078,7 @@
             "properties": {
               "retention_days": {
                 "type": "integer",
-                "description": "How many days after deletion an item becomes eligible for automatic expiry; zero disables expiry."
+                "description": "How many days an item stays in the trash before it becomes eligible for automatic expiry; zero disables expiry."
               }
             },
             "required": [
@@ -2101,7 +2101,7 @@
                   "string",
                   "null"
                 ],
-                "description": "When automatic deletion becomes eligible under the effective policy, or null when disabled or the date is unknown. The sweep may delete it later.",
+                "description": "When automatic deletion becomes eligible: `retention_days` after `trashed_at`, or after the restore for an item an archive restored to the trash. `null` when `retention_days` is 0. The sweep may delete it later.",
                 "example": "2026-10-03T09:30:00.000Z"
               },
               "trashed_at": {
@@ -90171,7 +90171,7 @@
         },
         "responses": {
           "200": {
-            "description": "Returns the counts. Items and edges keep their IDs, versions, dates and history, even if their type now refuses them or is gone. An item whose ID, natural key or link is taken is left as it is, and a setting, icon, source name or connector state is set only where none is. An archive holds no sign-in, keys, apps, webhooks or tombstones.",
+            "description": "Returns the counts. Items and edges keep their IDs, versions, dates and history, even if their type now refuses them or is gone. An item whose ID, natural key or link is taken is left as it is, and an icon, source name or connector state is set only where none is. `settings_kept` names the settings this instance keeps as it has them. An archive holds no sign-in, keys, apps, webhooks or tombstones.",
             "content": {
               "application/json": {
                 "schema": {
@@ -90281,11 +90281,25 @@
                     },
                     "settings_added": {
                       "type": "number",
-                      "description": "How many settings Marfa stored, for settings the instance had not stored."
+                      "description": "How many settings Marfa stored. `settings_stored` names them."
+                    },
+                    "settings_stored": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The settings Marfa stored from the archive."
                     },
                     "settings_skipped": {
                       "type": "number",
-                      "description": "How many settings Marfa skipped because the instance already stores them."
+                      "description": "How many of the archive's settings Marfa left as this instance has them. `settings_kept` names each one whose value differs."
+                    },
+                    "settings_kept": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The archive's settings and enforcement settings that Marfa didn't store and that this instance has another value of. The instance already stores the setting, cleared it since the archive was made, holds items and keeps more by its own value, or can't use the archive's value with its other settings. Also names each secret the instance cleared since."
                     },
                     "settings_dropped": {
                       "type": "array",
@@ -90323,7 +90337,7 @@
                           "source_filter"
                         ]
                       },
-                      "description": "The archive's enforcement settings Marfa skipped, because the instance already stores each one or stores enforcement settings that don't read."
+                      "description": "The archive's enforcement settings Marfa skipped, because the instance already stores each one, cleared it since the archive was made or stores enforcement settings that don't read."
                     },
                     "types_without_writer": {
                       "type": "array",
@@ -90379,7 +90393,7 @@
                       "items": {
                         "type": "string"
                       },
-                      "description": "The secret settings the archive's instance had set that this instance holds no value it can read for. Set each again; the attention list names them until you do."
+                      "description": "The secret settings the archive's instance had set that this instance holds no value it can read for and didn't clear since the archive was made. Set each again; the attention list names them until you do."
                     },
                     "connector_secrets_to_set": {
                       "type": "array",
@@ -90420,7 +90434,9 @@
                     "sources_skipped",
                     "sources_skipped_reasons",
                     "settings_added",
+                    "settings_stored",
                     "settings_skipped",
+                    "settings_kept",
                     "settings_dropped",
                     "connector_states_added",
                     "connector_states_skipped",
@@ -90465,7 +90481,9 @@
                   "plugins_added": 0,
                   "plugins_skipped": 0,
                   "settings_added": 0,
+                  "settings_stored": [],
                   "settings_skipped": 0,
+                  "settings_kept": [],
                   "settings_dropped": [],
                   "settings_without_receiver": [],
                   "enforcement_added": [],
@@ -91633,7 +91651,7 @@
         "description": "Restores a backup from the backup folder or object store and returns write and skip counts. Requires `backups.manage`, `config.manage` to add settings, `connectors.manage` to add a connector, and `schema.write` to register a type with guidance.",
         "responses": {
           "200": {
-            "description": "Returns the counts. Items and edges keep their IDs, versions, dates and history, even if their type now refuses them or is gone. An item whose ID, natural key or link is taken is left as it is, and a setting, icon, source name or connector state is set only where none is. An archive holds no sign-in, keys, apps, webhooks or tombstones.",
+            "description": "Returns the counts. Items and edges keep their IDs, versions, dates and history, even if their type now refuses them or is gone. An item whose ID, natural key or link is taken is left as it is, and an icon, source name or connector state is set only where none is. `settings_kept` names the settings this instance keeps as it has them. An archive holds no sign-in, keys, apps, webhooks or tombstones.",
             "content": {
               "application/json": {
                 "schema": {
@@ -91743,11 +91761,25 @@
                     },
                     "settings_added": {
                       "type": "number",
-                      "description": "How many settings Marfa stored, for settings the instance had not stored."
+                      "description": "How many settings Marfa stored. `settings_stored` names them."
+                    },
+                    "settings_stored": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The settings Marfa stored from the archive."
                     },
                     "settings_skipped": {
                       "type": "number",
-                      "description": "How many settings Marfa skipped because the instance already stores them."
+                      "description": "How many of the archive's settings Marfa left as this instance has them. `settings_kept` names each one whose value differs."
+                    },
+                    "settings_kept": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The archive's settings and enforcement settings that Marfa didn't store and that this instance has another value of. The instance already stores the setting, cleared it since the archive was made, holds items and keeps more by its own value, or can't use the archive's value with its other settings. Also names each secret the instance cleared since."
                     },
                     "settings_dropped": {
                       "type": "array",
@@ -91785,7 +91817,7 @@
                           "source_filter"
                         ]
                       },
-                      "description": "The archive's enforcement settings Marfa skipped, because the instance already stores each one or stores enforcement settings that don't read."
+                      "description": "The archive's enforcement settings Marfa skipped, because the instance already stores each one, cleared it since the archive was made or stores enforcement settings that don't read."
                     },
                     "types_without_writer": {
                       "type": "array",
@@ -91861,7 +91893,7 @@
                       "items": {
                         "type": "string"
                       },
-                      "description": "The secret settings the archive's instance had set that this instance holds no value it can read for. Set each again; the attention list names them until you do."
+                      "description": "The secret settings the archive's instance had set that this instance holds no value it can read for and didn't clear since the archive was made. Set each again; the attention list names them until you do."
                     },
                     "connector_secrets_to_set": {
                       "type": "array",
@@ -91902,7 +91934,9 @@
                     "sources_skipped",
                     "sources_skipped_reasons",
                     "settings_added",
+                    "settings_stored",
                     "settings_skipped",
+                    "settings_kept",
                     "settings_dropped",
                     "connector_states_added",
                     "connector_states_skipped",
@@ -91946,7 +91980,9 @@
                   "plugins_added": 0,
                   "plugins_skipped": 0,
                   "settings_added": 0,
+                  "settings_stored": [],
                   "settings_skipped": 0,
+                  "settings_kept": [],
                   "settings_dropped": [],
                   "settings_without_receiver": [],
                   "enforcement_added": [],

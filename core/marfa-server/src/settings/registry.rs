@@ -44,6 +44,17 @@ pub enum Keep {
     MachineSecret,
 }
 
+// How much a value keeps from what the server deletes by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keeps {
+    Amount,
+    // Everything at 0.
+    AmountOrAll,
+    // Everything where `version_weekly_snapshot_days` is 0, since no version is then too old.
+    VersionWindow,
+    AllWhenOff,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct Receiver {
     pub url: String,
@@ -57,6 +68,8 @@ pub struct Entry {
     pub default: &'static str,
     pub description: &'static str,
     pub keep: Keep,
+    // `None` where nothing is deleted by it; `stored::deciding` refuses such a setting.
+    pub keeps: Option<Keeps>,
 }
 
 const MOST_URL_CHARS: usize = 2048;
@@ -618,8 +631,17 @@ macro_rules! keep {
     };
 }
 
+macro_rules! keeps {
+    () => {
+        None
+    };
+    ($keeps:ident) => {
+        Some(Keeps::$keeps)
+    };
+}
+
 macro_rules! registry {
-    ($($constant:ident: $kind:ty = $key:literal, $rule:expr, $default:literal, $description:literal $(, $keep:ident)?;)*) => {
+    ($($constant:ident: $kind:ty = $key:literal, $rule:expr, $default:literal, $description:literal $(, $keep:ident)? $(=> $keeps:ident)?;)*) => {
         $(pub const $constant: Setting<$kind> = Setting {
             entry: &Entry {
                 key: $key,
@@ -627,6 +649,7 @@ macro_rules! registry {
                 default: $default,
                 description: $description,
                 keep: keep!($($keep)?),
+                keeps: keeps!($($keeps)?),
             },
             kind: PhantomData,
         };)*
@@ -680,9 +703,9 @@ registry! {
     MAX_REQUEST_BYTES: u64 = "max_request_bytes", BYTES, "1048576", "The largest request body the server accepts, in bytes. The server waits 180 seconds for a body, so a body larger than about 21 MiB can't arrive in time over a 1 Mbit/s link.";
     MAX_BULK_REQUEST_BYTES: u64 = "max_bulk_request_bytes", BULK_BYTES, "16777216", "The largest body the bulk operations accept, in bytes. A restore refuses a row larger than this. It may be set to at most 33554432, half of the 67108864 bytes a restore reads on one archive line. An export or backup refuses an item, version or edge whose line passes that limit, and names it. The server waits 180 seconds for a body, so a body larger than about 21 MiB can't arrive in time over a 1 Mbit/s link.";
     DISK_RESERVE_BYTES: u64 = "disk_reserve_bytes", BYTES_OR_NONE, "134217728", "Free disk space on the blob volume that an upload must leave, in bytes. A backup folder on a volume the server shares is held to it, and counts as on a disk of its own only when its device and its free space both differ from the server's, so a shared pool whose free space changes between two reads can look separate. Health reports the disk as degraded when the database's or the blob volume has less free than the greater of this and 64 MiB. At 0 no write is refused for room, and health still degrades below 64 MiB.";
-    BLOB_MIN_COPIES: u64 = "blob_min_copies", COUNT, "1", "The fewest live copies the server keeps of each blob.";
-    BLOB_CLEANUP_ENABLED: bool = "blob_cleanup_enabled", Rule::Boolean, "true", "Whether the `blob-orphans` job sweeps for blobs nothing references and purges them once they have stood in the orphan report for the grace.";
-    BLOB_CLEANUP_GRACE_SECONDS: u64 = "blob_cleanup_grace_seconds", UP_TO_A_YEAR_OR_NONE, "86400", "How long a blob nothing references stands in the orphan report before a later run purges it, in seconds.";
+    BLOB_MIN_COPIES: u64 = "blob_min_copies", COUNT, "1", "The fewest live copies the server keeps of each blob." => Amount;
+    BLOB_CLEANUP_ENABLED: bool = "blob_cleanup_enabled", Rule::Boolean, "true", "Whether the `blob-orphans` job sweeps for blobs nothing references and purges them once they have stood in the orphan report for the grace." => AllWhenOff;
+    BLOB_CLEANUP_GRACE_SECONDS: u64 = "blob_cleanup_grace_seconds", UP_TO_A_YEAR_OR_NONE, "86400", "How long a blob nothing references stands in the orphan report before a later run purges it, in seconds." => Amount;
     BACKUP_INTERVAL_SECONDS: u64 = "backup_interval_seconds", UP_TO_A_YEAR_OR_NONE, "3600", "How often the `backup` job puts a backup in the backup folder or the object store when anything it holds has changed, in seconds. 0 turns scheduled backups off.";
     BACKUP_PATH: Option<String> = "backup_path", Rule::Folder, "", "A folder the server backs itself up to and keeps a second copy of each file in, outside the data directory and the blob folder, best on another disk. The server makes only the folders inside it. It cannot be set together with object_store_bucket. Changing it needs a sign-in from the last fifteen minutes.", Machine;
     OBJECT_STORE_BUCKET: Option<String> = "object_store_bucket", Rule::Bucket, "", "The bucket of an object store the server keeps a second copy of each file in and backs itself up to. Leave it empty to keep files on the disk alone. Changing it needs a sign-in from the last fifteen minutes, and removes the stored object_store_secret_access_key unless the same write sets it.", Machine;
@@ -713,17 +736,17 @@ registry! {
     OTEL_SAMPLE_RATIO: f64 = "otel_sample_ratio", Rule::Ratio, "0.05", "The share of traces exported, from 0 to 1. A trace that contains an error is exported whatever this says: the span that failed, the spans held for the trace (at most 500) and every span after it.";
     OTEL_SERVICE_NAME: Option<String> = "otel_service_name", Rule::Text { max: 255 }, "", "The service name on everything the server exports, in place of a `service.name` in otel_resource_attributes. Leave both empty for `marfa-server`.", Machine;
     OTEL_RESOURCE_ATTRIBUTES: Option<String> = "otel_resource_attributes", Rule::Attributes { max: 4096 }, "", "Attributes added to everything the server exports, as comma-separated `key=value` pairs with percent-encoded values. One named here replaces the server's own of the same name, such as `service.version`.", Machine;
-    AUDIT_RETENTION_DAYS: u64 = "audit_retention_days", Rule::Whole { min: 0, max: 36_500 }, "90", "How many days the audit log is kept. 0 keeps it for ever.";
-    UNAPPROVED_APP_RETENTION_HOURS: u64 = "unapproved_app_retention_hours", Rule::Whole { min: 0, max: 876_000 }, "1", "How many hours an app that registered itself and holds no grant is kept. 0 keeps it for ever.";
-    REVOKED_GRANT_RETENTION_DAYS: u64 = "revoked_grant_retention_days", Rule::Whole { min: 0, max: 36_500 }, "90", "How many days a revoked app grant is kept. 0 keeps it for ever.";
-    GRANT_INACTIVITY_DAYS: u64 = "grant_inactivity_days", Rule::Whole { min: 0, max: 36_500 }, "365", "How many days an app grant may go unused before it is retired. 0 never retires one.";
-    TRASH_RETENTION_DAYS: u64 = "trash_retention_days", Rule::Whole { min: 0, max: 36_500 }, "60", "How many days a trashed item is kept before it is deleted. 0 keeps it for ever.";
-    ROW_LOG_RETENTION_DAYS: u64 = "row_log_retention_days", Rule::Whole { min: 0, max: 36_500 }, "30", "How many days a table keeps a batch in its change log, so the batch can be undone. 0 keeps every batch.";
-    EVENT_LOG_RETENTION_DAYS: u64 = "event_log_retention_days", Rule::Whole { min: 0, max: 36_500 }, "30", "How many days the event log and the kept answers to a write sent with an Idempotency-Key are kept. 0 keeps them for ever.";
-    VERSION_RECENT_DAYS: u64 = "version_recent_days", Rule::Whole { min: 0, max: 36_500 }, "30", "For this many days, every version of an item is kept.";
-    VERSION_DAILY_SNAPSHOT_DAYS: u64 = "version_daily_snapshot_days", Rule::Whole { min: 0, max: 36_500 }, "90", "Up to this many days, one version a day is kept.";
-    VERSION_WEEKLY_SNAPSHOT_DAYS: u64 = "version_weekly_snapshot_days", Rule::Whole { min: 0, max: 36_500 }, "365", "Up to this many days, one version a week is kept.";
-    VERSION_MAX_VERSIONS: u64 = "version_max_versions", COUNT, "500", "The most versions kept for one item.";
+    AUDIT_RETENTION_DAYS: u64 = "audit_retention_days", Rule::Whole { min: 0, max: 36_500 }, "90", "How many days the audit log is kept. 0 keeps it for ever." => AmountOrAll;
+    UNAPPROVED_APP_RETENTION_HOURS: u64 = "unapproved_app_retention_hours", Rule::Whole { min: 0, max: 876_000 }, "1", "How many hours an app that registered itself and holds no grant is kept. 0 keeps it for ever." => AmountOrAll;
+    REVOKED_GRANT_RETENTION_DAYS: u64 = "revoked_grant_retention_days", Rule::Whole { min: 0, max: 36_500 }, "90", "How many days a revoked app grant is kept. 0 keeps it for ever." => AmountOrAll;
+    GRANT_INACTIVITY_DAYS: u64 = "grant_inactivity_days", Rule::Whole { min: 0, max: 36_500 }, "365", "How many days an app grant may go unused before it is retired. 0 never retires one." => AmountOrAll;
+    TRASH_RETENTION_DAYS: u64 = "trash_retention_days", Rule::Whole { min: 0, max: 36_500 }, "60", "How many days a trashed item is kept before it is deleted. 0 keeps it for ever." => AmountOrAll;
+    ROW_LOG_RETENTION_DAYS: u64 = "row_log_retention_days", Rule::Whole { min: 0, max: 36_500 }, "30", "How many days a table keeps a batch in its change log, so the batch can be undone. 0 keeps every batch." => AmountOrAll;
+    EVENT_LOG_RETENTION_DAYS: u64 = "event_log_retention_days", Rule::Whole { min: 0, max: 36_500 }, "30", "How many days the event log and the kept answers to a write sent with an Idempotency-Key are kept. 0 keeps them for ever." => AmountOrAll;
+    VERSION_RECENT_DAYS: u64 = "version_recent_days", Rule::Whole { min: 0, max: 36_500 }, "30", "For this many days, every version of an item is kept." => VersionWindow;
+    VERSION_DAILY_SNAPSHOT_DAYS: u64 = "version_daily_snapshot_days", Rule::Whole { min: 0, max: 36_500 }, "90", "Up to this many days, one version a day is kept." => VersionWindow;
+    VERSION_WEEKLY_SNAPSHOT_DAYS: u64 = "version_weekly_snapshot_days", Rule::Whole { min: 0, max: 36_500 }, "365", "Up to this many days, one version a week is kept." => VersionWindow;
+    VERSION_MAX_VERSIONS: u64 = "version_max_versions", COUNT, "500", "The most versions kept for one item." => Amount;
     ENRICHMENT_ENABLED: bool = "enrichment_enabled", Rule::Boolean, "true", "Whether the server reads text, sizes and lengths out of files.";
     ENRICHMENT_OCR_ENABLED: bool = "enrichment_ocr_enabled", Rule::Boolean, "true", "Whether the server reads text out of pictures with OCR. Turning it on reads again the pictures it had left.";
     ENRICHMENT_MAX_BLOB_BYTES: u64 = "enrichment_max_blob_bytes", BYTES, "20971520", "The largest file the server reads whole to extract its text, in bytes. A larger one is skipped unread. A sound or a video is read from its headers whatever its size.";
@@ -746,8 +769,8 @@ registry! {
     WEBHOOK_BACKLOG_BYTES: u64 = "webhook_backlog_bytes", BYTES, "67108864", "Maximum total payload size in bytes for a webhook's pending deliveries. The server records a new delivery as canceled if adding its payload would exceed this total.";
     INBOUND_RETAINED_DELIVERIES: u64 = "inbound_retained_deliveries", COUNT, "10000", "The most deliveries one registration retains across its live and retired endpoints.";
     INBOUND_RETAINED_BYTES: u64 = "inbound_retained_bytes", BYTES, "1073741824", "The most bytes of bodies, headers and queries one registration retains across its live and retired endpoints.";
-    INBOUND_HANDLED_RETENTION_DAYS: u64 = "inbound_handled_retention_days", Rule::Whole { min: 0, max: 36_500 }, "7", "How many days a handled inbound delivery is kept after it was handled. 0 keeps it for ever.";
-    INBOUND_PENDING_RETENTION_DAYS: u64 = "inbound_pending_retention_days", Rule::Whole { min: 0, max: 36_500 }, "30", "How many days an unhandled inbound delivery is kept after it arrived. 0 keeps it for ever.";
+    INBOUND_HANDLED_RETENTION_DAYS: u64 = "inbound_handled_retention_days", Rule::Whole { min: 0, max: 36_500 }, "7", "How many days a handled inbound delivery is kept after it was handled. 0 keeps it for ever." => AmountOrAll;
+    INBOUND_PENDING_RETENTION_DAYS: u64 = "inbound_pending_retention_days", Rule::Whole { min: 0, max: 36_500 }, "30", "How many days an unhandled inbound delivery is kept after it arrived. 0 keeps it for ever." => AmountOrAll;
     ADDRESSES: Vec<Address> = "addresses", Rule::Addresses, "[]", "The addresses people reach this instance at, such as https://marfa.example.", Machine;
     CORS_ORIGINS: Vec<Address> = "cors_origins", Rule::Addresses, "[]", "The browser origins allowed to call the API across origins with a token, beside the web pages the owner approves.";
     SIGN_IN_ADDRESS: Option<Address> = "sign_in_address", Rule::Address, "", "The address people sign in at. Leave it empty to use this computer's own address.", Machine;
@@ -853,6 +876,31 @@ impl Snapshot {
         &self.values[entry.key]
     }
 
+    pub fn keeps(&self, entry: &Entry) -> Option<u64> {
+        let kept = match (entry.keeps?, self.value(entry)) {
+            (Keeps::AllWhenOff, Value::Boolean(on)) => {
+                if *on {
+                    0
+                } else {
+                    u64::MAX
+                }
+            }
+            (Keeps::AmountOrAll, Value::Whole(0)) => u64::MAX,
+            (Keeps::VersionWindow, _) if self.get(VERSION_WEEKLY_SNAPSHOT_DAYS) == 0 => u64::MAX,
+            (_, Value::Whole(amount)) => *amount,
+            _ => return None,
+        };
+        Some(kept)
+    }
+
+    // A row that does not read is no value, though the setting then reads as its default.
+    pub fn has(&self, entry: &Entry, text: &str) -> bool {
+        !self.unreadable.contains(&entry.key)
+            && entry
+                .parse(text)
+                .is_ok_and(|value| value == *self.value(entry))
+    }
+
     pub fn unreadable(&self) -> &[&'static str] {
         &self.unreadable
     }
@@ -902,6 +950,57 @@ mod tests {
         for refused in ["phc_é", "phc a", "phc\u{7f}", &"p".repeat(257)] {
             let refusal = token.parse(refused).expect_err(refused);
             assert!(!refusal.contains(refused), "{refusal}");
+        }
+    }
+
+    #[test]
+    fn what_a_value_keeps_is_compared_by_what_it_deletes() {
+        let snapshot = |rows: &[(&str, &str)]| {
+            let rows: Vec<(String, String)> = rows
+                .iter()
+                .map(|(key, text)| (key.to_string(), text.to_string()))
+                .collect();
+            Snapshot::resolve(&Seeds::new(), None, &rows, 0)
+        };
+        let defaults = snapshot(&[]);
+        for entry in ENTRIES {
+            assert_eq!(
+                defaults.keeps(entry).is_some(),
+                entry.keeps.is_some(),
+                "{}",
+                entry.key
+            );
+        }
+        let (recent, weekly) = (
+            VERSION_RECENT_DAYS.entry,
+            VERSION_WEEKLY_SNAPSHOT_DAYS.entry,
+        );
+        let every_version = snapshot(&[
+            (recent.key, "0"),
+            (VERSION_DAILY_SNAPSHOT_DAYS.entry.key, "0"),
+            (weekly.key, "0"),
+        ]);
+        let none_recent = snapshot(&[(recent.key, "0")]);
+        assert!(every_version.keeps(weekly) > defaults.keeps(weekly));
+        assert!(every_version.keeps(recent) > defaults.keeps(recent));
+        assert!(none_recent.keeps(recent) < defaults.keeps(recent));
+    }
+
+    #[test]
+    fn the_contract_names_each_setting_a_restore_does_not_shorten() {
+        let spec = include_str!("../../../../conformance/spec/archive.md");
+        let rule = spec
+            .split("### `archive/restore-settings-shorter`\n")
+            .nth(1)
+            .and_then(|rest| rest.split("\n### ").next())
+            .expect("archive.md holds the statement");
+        for entry in ENTRIES {
+            assert_eq!(
+                rule.contains(&format!("`{}`", entry.key)),
+                entry.keeps.is_some(),
+                "{}",
+                entry.key
+            );
         }
     }
 

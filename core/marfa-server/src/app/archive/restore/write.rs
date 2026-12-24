@@ -353,15 +353,20 @@ impl Commit {
 
     fn restore_configured(&self, unit: &Unit<'_, '_>) -> Result<Configured> {
         let (tx, registrations) = (unit.tx(), &self.archive.registrations);
+        let at = self.settings.clock.latest();
         let restored_settings = stored::restore(
             tx,
             &self.settings,
             &registrations.settings,
             &registrations.secrets,
+            registrations.exported_at.as_deref(),
+            &at,
         )?;
         let levers = match &registrations.enforcement {
             None => stored::RestoredLevers::default(),
-            Some(levers) => stored::restore_enforcement(tx, levers)?,
+            Some(levers) => {
+                stored::restore_enforcement(tx, levers, registrations.exported_at.as_deref(), &at)?
+            }
         };
         Ok(Configured {
             restored_settings,
@@ -402,6 +407,7 @@ impl Commit {
 
     fn restore_items(&self, unit: &Unit<'_, '_>, catalog: &Catalog) -> Result<Items> {
         let (tx, spools, cap) = (unit.tx(), &self.archive.spools, self.cap);
+        let retained_from = self.settings.clock.latest();
         let held = restored::held_snapshots(tx, self.archive.snapshots.each())?;
         let (mut imported, mut duplicates) = (0usize, 0usize);
         let mut written: HashMap<u128, i64> = HashMap::new();
@@ -409,7 +415,13 @@ impl Commit {
             let line = line?;
             checks::item(catalog, cap, &line, row + 1).map_err(|refused| refused.refusal)?;
             self.faults.hold_writing(HOLD_RESTORE_ITEM);
-            match restored::restore(unit, catalog, &line, &self.archive.mark_types)? {
+            match restored::restore(
+                unit,
+                catalog,
+                &line,
+                &self.archive.mark_types,
+                &retained_from,
+            )? {
                 Restored::Written(seq) => {
                     imported += 1;
                     if let Some(id) = line
@@ -530,6 +542,8 @@ impl Commit {
             unwritable,
         } = done;
         let (restored_settings, levers) = (&configured.restored_settings, &configured.levers);
+        let settings_kept: Vec<&String> =
+            restored_settings.kept.iter().chain(&levers.kept).collect();
         let mut answer = json!({
             "imported": items.imported,
             "duplicates": items.duplicates,
@@ -552,8 +566,10 @@ impl Commit {
             "plugins_skipped": connected.plugins_skipped,
             "connector_mappings_added": connected.mappings_added,
             "connector_mappings_skipped": connected.mappings_skipped,
-            "settings_added": restored_settings.added,
+            "settings_added": restored_settings.stored.len(),
+            "settings_stored": restored_settings.stored,
             "settings_skipped": restored_settings.skipped,
+            "settings_kept": settings_kept,
             "settings_dropped": self.archive.registrations.dropped_settings,
             "settings_without_receiver": restored_settings.without_receiver,
             "secrets_to_set": restored_settings.secrets_to_set,

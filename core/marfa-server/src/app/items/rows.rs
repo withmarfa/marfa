@@ -9,12 +9,25 @@ use crate::app::query::{Reach, Sql};
 use crate::app::refusal::{Refusal, Result};
 use marfa_rules::fingerprint::{self, Digest};
 
-const ITEM: &str = "SELECT seq, id, type, state, tier, source, source_id, json(properties), \
+macro_rules! retained_from {
+    () => {
+        "COALESCE(retained_from, trashed_at)"
+    };
+}
+
+// The time an item in the bin is kept from. The index `items_bin_age` repeats it.
+pub(super) const RETAINED_FROM: &str = retained_from!();
+
+const ITEM: &str = concat!(
+    "SELECT seq, id, type, state, tier, source, source_id, json(properties), \
      version, schema_version, occurred_at, created_at, updated_at, trashed_at, \
      capture_latitude, capture_longitude, link, trashed_by_kind, trashed_by_id, \
      trashed_by_name, trashed_with, trashed_with_type, went_with_hosts, last_activity_at, \
      state_writer_kind, state_writer_id, state_writer_name, restored_at, fingerprint, \
-     only_source_wrote, read_only_reason FROM items";
+     only_source_wrote, read_only_reason, ",
+    retained_from!(),
+    " FROM items"
+);
 
 pub(super) struct Indexed {
     pub type_id: String,
@@ -104,6 +117,7 @@ fn item_of(row: &Row<'_>) -> rusqlite::Result<Item> {
         fingerprint: row.get(28)?,
         only_source_wrote: row.get(29)?,
         read_only_reason: row.get(30)?,
+        retained_from: row.get(31)?,
     })
 }
 
@@ -529,8 +543,9 @@ pub(super) struct Moved<'a> {
 /// Moves a row to another state. Neither its version nor its history moves.
 pub(super) fn move_state(tx: &Transaction<'_>, item: &Item, to: &Moved<'_>) -> Result<Item> {
     tx.prepare_cached(
-        "UPDATE items SET state = ?2, trashed_at = ?3, trashed_by_kind = ?4, trashed_by_id = ?5, \
-         trashed_by_name = ?6, updated_at = ?7, last_activity_at = MAX(last_activity_at, ?7), \
+        "UPDATE items SET state = ?2, trashed_at = ?3, retained_from = NULL, \
+         trashed_by_kind = ?4, trashed_by_id = ?5, trashed_by_name = ?6, \
+         updated_at = ?7, last_activity_at = MAX(last_activity_at, ?7), \
          trashed_with = ?8, trashed_with_type = ?9, went_with_hosts = ?10, \
          state_writer_kind = ?11, state_writer_id = ?12, state_writer_name = ?13, \
          only_source_wrote = only_source_wrote AND ?14 WHERE seq = ?1",
@@ -1152,6 +1167,10 @@ fn holders_sql(reach: &Reach, limit: i64) -> Sql {
     sql
 }
 
+pub(crate) fn any(tx: &Transaction<'_>) -> Result<bool> {
+    Ok(tx.query_row("SELECT EXISTS (SELECT 1 FROM items)", [], |row| row.get(0))?)
+}
+
 pub(super) fn count_of_type(tx: &Transaction<'_>, type_id: &str) -> Result<i64> {
     Ok(tx.query_row(
         "SELECT COUNT(*) FROM items WHERE type = ?1",
@@ -1281,6 +1300,7 @@ pub(super) struct Restoring<'a> {
     pub restored_at: Option<&'a str>,
     pub mark: Option<&'a Mark>,
     pub state_writer: Option<&'a Writer>,
+    pub retained_from: Option<&'a str>,
 }
 
 pub(super) fn insert_restored(
@@ -1294,9 +1314,10 @@ pub(super) fn insert_restored(
          capture_latitude, capture_longitude, writer_kind, writer_id, writer_name, link, \
          trashed_by_kind, trashed_by_id, trashed_by_name, restored_at, last_activity_at, \
          trashed_with, trashed_with_type, state_writer_kind, state_writer_id, state_writer_name, \
-         fingerprint, only_source_wrote, read_only_reason) \
+         fingerprint, only_source_wrote, read_only_reason, retained_from) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, jsonb(?7), ?8, ?22, ?9, ?10, ?11, ?23, ?12, ?13, ?14, \
-         ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33)",
+         ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, \
+         ?34)",
     )?;
     let digest = row_digest(row)?;
     statement.execute(params![
@@ -1333,6 +1354,7 @@ pub(super) fn insert_restored(
         digest.as_slice(),
         row.by_source,
         row.read_only_reason,
+        kept.retained_from,
     ])?;
     clear_tombstones(tx, row.type_id, row.link, row.source, row.source_id)?;
     stored(tx, row.id)

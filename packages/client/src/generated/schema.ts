@@ -4358,13 +4358,13 @@ export interface components {
         };
         /** @description A page of trashed item summaries. */
         TrashPage: components["schemas"]["TrashSummaryPage"] & {
-            /** @description How many days after deletion an item becomes eligible for automatic expiry; zero disables expiry. */
+            /** @description How many days an item stays in the trash before it becomes eligible for automatic expiry; zero disables expiry. */
             retention_days: number;
         };
         /** @description A trashed item’s summary and recorded deletion identity. */
         TrashSummary: components["schemas"]["ItemSummary"] & {
             /**
-             * @description When automatic deletion becomes eligible under the effective policy, or null when disabled or the date is unknown. The sweep may delete it later.
+             * @description When automatic deletion becomes eligible: `retention_days` after `trashed_at`, or after the restore for an item an archive restored to the trash. `null` when `retention_days` is 0. The sweep may delete it later.
              * @example 2026-10-03T09:30:00.000Z
              */
             eligible_for_deletion_at: string | null;
@@ -52977,7 +52977,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Returns the counts. Items and edges keep their IDs, versions, dates and history, even if their type now refuses them or is gone. An item whose ID, natural key or link is taken is left as it is, and a setting, icon, source name or connector state is set only where none is. An archive holds no sign-in, keys, apps, webhooks or tombstones. */
+            /** @description Returns the counts. Items and edges keep their IDs, versions, dates and history, even if their type now refuses them or is gone. An item whose ID, natural key or link is taken is left as it is, and an icon, source name or connector state is set only where none is. `settings_kept` names the settings this instance keeps as it has them. An archive holds no sign-in, keys, apps, webhooks or tombstones. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -53009,7 +53009,9 @@ export interface operations {
                      *       "plugins_added": 0,
                      *       "plugins_skipped": 0,
                      *       "settings_added": 0,
+                     *       "settings_stored": [],
                      *       "settings_skipped": 0,
+                     *       "settings_kept": [],
                      *       "settings_dropped": [],
                      *       "settings_without_receiver": [],
                      *       "enforcement_added": [],
@@ -53099,17 +53101,21 @@ export interface operations {
                         plugins_added: number;
                         /** @description Plugin install records the restore left as this instance holds them. */
                         plugins_skipped: number;
-                        /** @description How many settings Marfa stored, for settings the instance had not stored. */
+                        /** @description How many settings Marfa stored. `settings_stored` names them. */
                         settings_added: number;
-                        /** @description How many settings Marfa skipped because the instance already stores them. */
+                        /** @description The settings Marfa stored from the archive. */
+                        settings_stored: string[];
+                        /** @description How many of the archive's settings Marfa left as this instance has them. `settings_kept` names each one whose value differs. */
                         settings_skipped: number;
+                        /** @description The archive's settings and enforcement settings that Marfa didn't store and that this instance has another value of. The instance already stores the setting, cleared it since the archive was made, holds items and keeps more by its own value, or can't use the archive's value with its other settings. Also names each secret the instance cleared since. */
+                        settings_kept: string[];
                         /** @description The names of the settings the archive carried that this instance does not have. Marfa left them out and stored nothing for them. */
                         settings_dropped: string[];
                         /** @description The reporting switches Marfa stored as on that send nothing, because no receiver is set: `heartbeat_enabled` and `error_reporting_enabled`. */
                         settings_without_receiver: string[];
                         /** @description The archive's enforcement settings Marfa stored, each one the instance didn't store. */
                         enforcement_added: ("strict_mode" | "source_allowlist" | "source_filter")[];
-                        /** @description The archive's enforcement settings Marfa skipped, because the instance already stores each one or stores enforcement settings that don't read. */
+                        /** @description The archive's enforcement settings Marfa skipped, because the instance already stores each one, cleared it since the archive was made or stores enforcement settings that don't read. */
                         enforcement_skipped: ("strict_mode" | "source_allowlist" | "source_filter")[];
                         /** @description Types the `source_allowlist` the restore added names that no key or app may create items of under a listed source. Present only when the restore adds the list and it leaves such a type. */
                         types_without_writer?: string[];
@@ -53132,7 +53138,7 @@ export interface operations {
                         /** @description Each kind of thing an archive never holds, so the owner sets it up again on this instance: the owner's sign-in, keys, apps, webhooks, inbound endpoints, connector keys, the instance's addresses and name, and the logs. Then `enforcement` when the instance that wrote the archive couldn't read its enforcement settings, so the archive doesn't hold them. */
                         not_restored: components["schemas"]["NotRestored"][];
                         previous_instance?: components["schemas"]["PreviousInstance"];
-                        /** @description The secret settings the archive's instance had set that this instance holds no value it can read for. Set each again; the attention list names them until you do. */
+                        /** @description The secret settings the archive's instance had set that this instance holds no value it can read for and didn't clear since the archive was made. Set each again; the attention list names them until you do. */
                         secrets_to_set: string[];
                         /** @description The secret settings of a restored plugin's connector that the archive's instance had set. An archive never holds a secret's value, so set each again with `PATCH /plugins/{name}/connector/settings`; the attention list names them until you do. */
                         connector_secrets_to_set: components["schemas"]["ConnectorSecretToSet"][];
@@ -53793,7 +53799,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns the counts. Items and edges keep their IDs, versions, dates and history, even if their type now refuses them or is gone. An item whose ID, natural key or link is taken is left as it is, and a setting, icon, source name or connector state is set only where none is. An archive holds no sign-in, keys, apps, webhooks or tombstones. */
+            /** @description Returns the counts. Items and edges keep their IDs, versions, dates and history, even if their type now refuses them or is gone. An item whose ID, natural key or link is taken is left as it is, and an icon, source name or connector state is set only where none is. `settings_kept` names the settings this instance keeps as it has them. An archive holds no sign-in, keys, apps, webhooks or tombstones. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -53823,7 +53829,9 @@ export interface operations {
                      *       "plugins_added": 0,
                      *       "plugins_skipped": 0,
                      *       "settings_added": 0,
+                     *       "settings_stored": [],
                      *       "settings_skipped": 0,
+                     *       "settings_kept": [],
                      *       "settings_dropped": [],
                      *       "settings_without_receiver": [],
                      *       "enforcement_added": [],
@@ -53907,17 +53915,21 @@ export interface operations {
                         plugins_added: number;
                         /** @description Plugin install records the restore left as this instance holds them. */
                         plugins_skipped: number;
-                        /** @description How many settings Marfa stored, for settings the instance had not stored. */
+                        /** @description How many settings Marfa stored. `settings_stored` names them. */
                         settings_added: number;
-                        /** @description How many settings Marfa skipped because the instance already stores them. */
+                        /** @description The settings Marfa stored from the archive. */
+                        settings_stored: string[];
+                        /** @description How many of the archive's settings Marfa left as this instance has them. `settings_kept` names each one whose value differs. */
                         settings_skipped: number;
+                        /** @description The archive's settings and enforcement settings that Marfa didn't store and that this instance has another value of. The instance already stores the setting, cleared it since the archive was made, holds items and keeps more by its own value, or can't use the archive's value with its other settings. Also names each secret the instance cleared since. */
+                        settings_kept: string[];
                         /** @description The names of the settings the archive carried that this instance does not have. Marfa left them out and stored nothing for them. */
                         settings_dropped: string[];
                         /** @description The reporting switches Marfa stored as on that send nothing, because no receiver is set: `heartbeat_enabled` and `error_reporting_enabled`. */
                         settings_without_receiver: string[];
                         /** @description The archive's enforcement settings Marfa stored, each one the instance didn't store. */
                         enforcement_added: ("strict_mode" | "source_allowlist" | "source_filter")[];
-                        /** @description The archive's enforcement settings Marfa skipped, because the instance already stores each one or stores enforcement settings that don't read. */
+                        /** @description The archive's enforcement settings Marfa skipped, because the instance already stores each one, cleared it since the archive was made or stores enforcement settings that don't read. */
                         enforcement_skipped: ("strict_mode" | "source_allowlist" | "source_filter")[];
                         /** @description Types the `source_allowlist` the restore added names that no key or app may create items of under a listed source. Present only when the restore adds the list and it leaves such a type. */
                         types_without_writer?: string[];
@@ -53951,7 +53963,7 @@ export interface operations {
                              */
                             instance_id: string;
                         };
-                        /** @description The secret settings the archive's instance had set that this instance holds no value it can read for. Set each again; the attention list names them until you do. */
+                        /** @description The secret settings the archive's instance had set that this instance holds no value it can read for and didn't clear since the archive was made. Set each again; the attention list names them until you do. */
                         secrets_to_set: string[];
                         /** @description The secret settings of a restored plugin's connector that the archive's instance had set. An archive never holds a secret's value, so set each again with `PATCH /plugins/{name}/connector/settings`; the attention list names them until you do. */
                         connector_secrets_to_set: components["schemas"]["ConnectorSecretToSet"][];

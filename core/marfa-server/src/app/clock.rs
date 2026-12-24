@@ -295,6 +295,13 @@ impl Clock {
         Stamp::clamped(self.now_ms())
     }
 
+    // For a time that later decides what is kept, which a clock set back must not make too early.
+    pub fn latest(&self) -> String {
+        let (mut guard, (wall, steady)) = (self.guard(), self.readings());
+        guard.look(wall, steady);
+        Stamp::clamped(guard.trusted.unwrap_or(wall).max(wall)).text()
+    }
+
     pub fn stamp(&self) -> String {
         self.instant().text()
     }

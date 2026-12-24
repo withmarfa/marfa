@@ -85,6 +85,13 @@ describe("what a restore says", () => {
       heartbeat_enabled: true,
     });
     expect(set.status, JSON.stringify(set.error)).toBe(200);
+    // Before the export, so that it is newer than what a second run of this test clears here.
+    const targetOperator = clientsFor(target).operator;
+    const empty = await targetOperator.patchConfig({
+      enforcement: {},
+      heartbeat_enabled: null,
+    });
+    expect(empty.status, JSON.stringify(empty.error)).toBe(200);
     const exported = await (await everythingClient(origin)).exportArchive();
     expect(exported.status).toBe(200);
 
@@ -101,9 +108,6 @@ describe("what a restore says", () => {
     expect(keys).toContain("heartbeat_enabled");
 
     const owner = localOf(target);
-    const targetOperator = clientsFor(target).operator;
-    const empty = await targetOperator.patchConfig({ enforcement: {} });
-    expect(empty.status, JSON.stringify(empty.error)).toBe(200);
     const first = await owner.restoreArchive(exported.data);
     expect(first.status, JSON.stringify(first.error)).toBe(200);
     expect(first.data.enforcement_added).toEqual(ALL_LEVERS);
@@ -138,19 +142,23 @@ describe("what a restore says", () => {
     expect(again.status, JSON.stringify(again.error)).toBe(200);
     expect(again.data.enforcement_added).toEqual([]);
     expect(again.data.enforcement_skipped).toEqual(ALL_LEVERS);
+    expect(again.data.settings_kept).toEqual([]);
 
     const own = { types: ["core.task"] };
     const partial = await targetOperator.patchConfig({
       enforcement: { strict_mode: own },
     });
     expect(partial.status, JSON.stringify(partial.error)).toBe(200);
-    const merged = await owner.restoreArchive(exported.data);
+    // Made after the change above cleared the two source lists.
+    const later = await (await everythingClient(origin)).exportArchive();
+    const merged = await owner.restoreArchive(later.data);
     expect(merged.status, JSON.stringify(merged.error)).toBe(200);
     expect(merged.data.enforcement_added).toEqual([
       "source_allowlist",
       "source_filter",
     ]);
     expect(merged.data.enforcement_skipped).toEqual(["strict_mode"]);
+    expect(merged.data.settings_kept).toEqual(["strict_mode"]);
     const after = (await targetOperator.getConfig()).data as unknown as Record<
       string,
       unknown

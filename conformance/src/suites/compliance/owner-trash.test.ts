@@ -663,7 +663,7 @@ it("preserves deletion identity and time through an archive and clears them on r
   await drainBin();
   const item = await note("Archive witness");
   expect((await act(item.id, "trash")).status).toBe(200);
-  const before = (await (await owner("/trash")).json()) as { data: unknown[] };
+  const before = (await bin()).data;
   const archive = await key("/export?format=archive&type=core.note&state=any");
   expect(archive.status).toBe(200);
   const bytes = await archive.arrayBuffer();
@@ -674,8 +674,12 @@ it("preserves deletion identity and time through an archive and clears them on r
     body: bytes,
   });
   expect(restore.status).toBe(200);
-  const after = (await (await owner("/trash")).json()) as { data: unknown[] };
-  expect(after.data).toEqual(before.data);
+  expect((await bin()).data).toEqual(
+    before.map((row) => ({
+      ...row,
+      eligible_for_deletion_at: expect.any(String),
+    })),
+  );
   expect((await act(item.id, "restore")).status).toBe(200);
   expect(
     ((await (await owner("/trash")).json()) as { data: unknown[] }).data,
@@ -1087,12 +1091,13 @@ it("keeps an item whose version changed after the batch selected it, and lists i
   expect((await bin(`?q=${tag}`)).data.map((row) => row.id)).toEqual([again]);
 });
 
-it("restores an archived item in the bin that records no time or sign-in with both null, and no deletion deadline", async () => {
+it("restores an archived item in the bin that records no time or sign-in with both null, and a deletion deadline counted from the restore", async () => {
   await drainBin();
   await retention(60);
   const tag = tagged();
   const witness = await binned(`${tag} recorded`);
   const unrecorded = generateId();
+  const from = Date.now();
   const restored = await owner("/restore", {
     method: "POST",
     headers: { "content-type": "application/x-tar" },
@@ -1109,16 +1114,18 @@ it("restores an archived item in the bin that records no time or sign-in with bo
     ),
   });
   expect(restored.status).toBe(200);
+  const to = Date.now();
   const rows = (await bin(`?q=${tag}`)).data;
   const row = rows.find((listed) => listed.id === unrecorded)!;
   expect(row.trashed_at).toBeNull();
   expect(row.trashed_by).toBeNull();
-  expect(row.eligible_for_deletion_at).toBeNull();
-  // The witness: an item moved to the bin has all three.
+  const eligible = Date.parse(row.eligible_for_deletion_at!);
+  expect(eligible).toBeGreaterThanOrEqual(from + 60 * 86_400_000);
+  expect(eligible).toBeLessThanOrEqual(to + 60 * 86_400_000);
+  // The witness: an item moved to the bin has both.
   const recorded = rows.find((listed) => listed.id === witness)!;
   expect(recorded.trashed_at).toEqual(expect.any(String));
   expect(recorded.trashed_by).toEqual(expect.any(Object));
-  expect(recorded.eligible_for_deletion_at).toEqual(expect.any(String));
   await drainBin();
 });
 

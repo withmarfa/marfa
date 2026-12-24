@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   connectorOn,
   type RegisteredConnector,
@@ -26,12 +26,17 @@ let operator: MarfaClient;
 let working: MarfaClient;
 let connector: RegisteredConnector;
 
-beforeAll(async () => {
+// One for each run of a test, since an instance takes an archive's settings once, and a period
+// shorter than its own only while it holds no items.
+beforeEach(async () => {
   server = await bootFreshServer("export-instance-lines", DISK_ONLY);
   ({ operator, working } = clientsFor(server));
+  connector = await connectorOn(server, "export lines", {
+    keyChanges: { type_permissions: { "core.note": "write" } },
+  });
 }, FRESH_SERVER_TIMEOUT_MS);
 
-afterAll(async () => {
+afterEach(async () => {
   await server.stop();
 }, FRESH_SERVER_TIMEOUT_MS);
 
@@ -65,9 +70,6 @@ describe("the instance lines of an archive", () => {
       properties: { title: "agreed" },
     });
     expect(note.status, JSON.stringify(note.error)).toBe(201);
-    connector = await connectorOn(server, "export lines", {
-      keyChanges: { type_permissions: { "core.note": "write" } },
-    });
     const process = "export-lines";
     const held = await connector.client.takeConnectorHold(
       connector.id,
@@ -158,7 +160,7 @@ describe("the instance lines of an archive", () => {
       ).toEqual([]);
     }
   });
-  it("restores the settings, connector state and agreements the instance lacks, and replaces none it holds", async () => {
+  it("restores the settings, connector state and agreements the instance lacks, and replaces none it holds or cleared since", async () => {
     const owner = new MarfaClient({
       baseUrl: server.apiUrl,
       controlSocket: server.controlSocket,
@@ -241,12 +243,20 @@ describe("the instance lines of an archive", () => {
       ).status,
     ).toBe(200);
 
-    const restored = await owner.restoreArchive(archive.data);
+    const lacked = { setting: { key: "row_log_retention_days", value: 90 } };
+    const restored = await owner.restoreArchive(
+      editLineFile(
+        archive.data,
+        "instance",
+        (text) => `${text}${JSON.stringify(lacked)}\n`,
+      ),
+    );
     expect(restored.status, JSON.stringify(restored.error)).toBe(200);
     expect(restored.data.settings_added).toBe(1);
-    expect(restored.data.settings_skipped).toBeGreaterThanOrEqual(1);
+    expect(restored.data.settings_stored).toEqual(["row_log_retention_days"]);
+    expect(restored.data.settings_skipped).toBeGreaterThanOrEqual(2);
     expect(restored.data.connector_states_added).toBe(1);
-    expect(restored.data.connector_agreements_added).toBe(2);
+    expect(restored.data.connector_agreements_added).toBe(1);
     expect(restored.data.connector_agreements_skipped).toBeGreaterThanOrEqual(
       1,
     );
@@ -255,7 +265,8 @@ describe("the instance lines of an archive", () => {
     const value = (key: string) =>
       (config.data as unknown as Record<string, { value?: unknown }>)[key]
         ?.value ?? (config.data as unknown as Record<string, unknown>)[key];
-    expect(value("trash_retention_days")).toBe(45);
+    expect(value("row_log_retention_days")).toBe(90);
+    expect(value("trash_retention_days")).toBeUndefined();
     expect(value("event_log_retention_days")).toBe(600);
     const state = await connector.client.getConnectorState(connector.id);
     expect(state.data.state).toEqual({ cursor: "archived" });
@@ -268,11 +279,8 @@ describe("the instance lines of an archive", () => {
     expect(JSON.stringify(agreed.data)).not.toContain('"etag":"a"');
   });
 
-  it("refuses settings the instance cannot hold together, answering as /config does, and stores none", async () => {
-    const owner = new MarfaClient({
-      baseUrl: server.apiUrl,
-      controlSocket: server.controlSocket,
-    });
+  it("refuses settings that cannot be used together, answering as /config does, and stores none", async () => {
+    const owner = clientsFor(server).local;
     const withSettings = (settings: Record<string, unknown>) =>
       editLineFile(itemsArchive([]), "instance", (text) =>
         Object.entries(settings).reduce(
@@ -312,10 +320,7 @@ describe("the instance lines of an archive", () => {
   });
 
   it("refuses an archive that carries one setting twice, and stores neither value", async () => {
-    const owner = new MarfaClient({
-      baseUrl: server.apiUrl,
-      controlSocket: server.controlSocket,
-    });
+    const owner = clientsFor(server).local;
     const key = "revoked_grant_retention_days";
     const before = (await operator.getConfig()).data as unknown as Record<
       string,
@@ -349,10 +354,7 @@ describe("the instance lines of an archive", () => {
   });
 
   it("leaves out a setting the instance does not have, names it, and restores the rest", async () => {
-    const owner = new MarfaClient({
-      baseUrl: server.apiUrl,
-      controlSocket: server.controlSocket,
-    });
+    const owner = clientsFor(server).local;
     const known = "grant_inactivity_days";
     const gone = ["audit_cleanup_interval_ms", "no_such_setting"];
     const before = (await operator.getConfig()).data as unknown as Record<
