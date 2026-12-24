@@ -281,6 +281,9 @@ pub(crate) fn went_back(
         crate::restored_rows::aside::let_go_proven(&tx, &opening.whole)?;
         crate::restored_rows::let_go_shown(&tx, None)?;
         store::restored::let_go_shown(&tx)?;
+        if matches!(read, LogRead::Taken) {
+            store::restored::read_ahead_passed(&tx, opening.opened)?;
+        }
         Ok(tx.commit()?)
     })
 }

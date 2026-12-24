@@ -350,3 +350,29 @@ fn a_hydrations_replay_keeps_what_it_set_aside_for_the_comparison() {
     assert!(!store::restored::any_unseen(&core.conn().unwrap()).unwrap());
     assert_eq!(held(&core), [(3, "mine".to_string())]);
 }
+
+#[test]
+fn a_row_read_ahead_of_the_stream_is_taken_as_shown_once_a_proven_stream_reaches_its_head() {
+    for (cut, left) in [(true, 1), (false, 0)] {
+        let server = Scripted::start();
+        server.on("/types", vec![types(&[(NOTE, None)])]);
+        let (_dir, core) = hydrated(&server);
+        {
+            let conn = core.conn().unwrap();
+            store::set_cursor(&conn, "10", Some(&printed("10"))).unwrap();
+            let row = serde_json::from_value(wire(2, "theirs", "library")["item"].clone()).unwrap();
+            let catalog = crate::catalog::load(&conn).unwrap();
+            store::take_server_item(&conn, &row, Some(&[]), &catalog).unwrap();
+            conn.execute(
+                "UPDATE meta SET value = '2 0' WHERE key LIKE 'read_ahead/%'",
+                [],
+            )
+            .unwrap();
+        }
+        streamed(&server, vec![], "10", cut);
+        assert_eq!(core.catch_up().is_err(), cut);
+
+        let noted = store::meta_keys(&core.conn().unwrap(), "read_ahead/").unwrap();
+        assert_eq!(noted.len(), left, "cut {cut}: {noted:?}");
+    }
+}

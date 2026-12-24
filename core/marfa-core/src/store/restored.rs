@@ -179,17 +179,25 @@ pub(crate) fn keep_receipt(
             | WriteKind::UpdateEdge
     );
     let shown = match version {
-        Some(version) if !removal => event_taken(
-            conn,
-            &Taken {
-                subject,
-                id: &id,
-                created_at,
-                version,
-                fingerprint: fingerprint.as_deref().filter(|_| content),
-            },
-            now,
-        )?,
+        Some(version) if !removal => {
+            let acknowledged = answered
+                .as_ref()
+                .and_then(|answered| answered.get("acknowledged"))
+                == Some(&serde_json::Value::Bool(true));
+            event_taken(
+                conn,
+                &Taken {
+                    subject,
+                    id: &id,
+                    created_at,
+                    version,
+                    fingerprint: fingerprint.as_deref().filter(|_| content),
+                },
+                now,
+            )? || (content
+                && acknowledged
+                && held_as_shown(conn, subject, &id, version, fingerprint.as_deref())?)
+        }
         _ => false,
     };
     if row.kind == WriteKind::RestoreItem || (moved_to(row).is_some() && !binned) {
@@ -218,6 +226,102 @@ pub(crate) fn keep_receipt(
     )?;
     super::fill_aside::take_answer(conn, row, subject, &id, removal, answered.as_ref())?;
     let_go_of_events(conn, now, subject, &id)
+}
+
+// No event follows an answer that changed nothing (`versions/unchanged-silent`), so the row the copy holds shows it, where the stream brought that row. An edge's earlier write is not read once a later one followed it, so one still unshown keeps this one unshown too.
+fn held_as_shown(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+    version: i64,
+    fingerprint: Option<&str>,
+) -> Result<bool, CoreError> {
+    if fingerprint.is_none()
+        || !holds_content(conn, subject, id, version, fingerprint)
+        || filling(conn)?
+        || super::meta_get(conn, &read_ahead(subject, id))?.is_some()
+    {
+        return Ok(false);
+    }
+    Ok(receipts_where(
+        conn,
+        "WHERE subject = ?1 AND id = ?2 AND seen = 0 LIMIT 1",
+        params![subject_name(subject), id],
+    )?
+    .is_empty())
+}
+
+// A damaged row the copy cannot read holds nothing a fingerprint proves, and must not stop the read that repairs it.
+fn holds_content(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+    version: i64,
+    fingerprint: Option<&str>,
+) -> bool {
+    held_print(conn, subject, id, version).is_ok_and(|held| held.as_deref() == fingerprint)
+}
+
+const READ_AHEAD: &str = "read_ahead/";
+
+fn read_ahead(subject: Subject, id: &str) -> String {
+    format!("{READ_AHEAD}{}/{id}", subject_name(subject))
+}
+
+fn filling(conn: &Connection) -> Result<bool, CoreError> {
+    Ok(!super::hydration_complete(conn)? || super::refilling(conn)?)
+}
+
+// Notes a row the copy is about to take with content it does not hold, until the stream is known to have passed it. A fill notes none: it ends by comparing the copy with the server.
+pub(super) fn note_read_ahead(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+    version: i64,
+    fingerprint: impl FnOnce() -> Option<String>,
+) -> Result<(), CoreError> {
+    let same_version = stamp(conn, subject, id)?.is_some_and(|held| held.version == version);
+    if filling(conn)?
+        || (same_version && holds_content(conn, subject, id, version, fingerprint().as_deref()))
+    {
+        return Ok(());
+    }
+    super::meta_set(
+        conn,
+        &read_ahead(subject, id),
+        &format!("{version} {}", now_millis()),
+    )
+}
+
+fn read_ahead_at(noted: &str) -> Option<(i64, i64)> {
+    let (version, at) = noted.split_once(' ')?;
+    Some((version.parse().ok()?, at.parse().ok()?))
+}
+
+fn read_ahead_reached(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+    version: i64,
+) -> Result<(), CoreError> {
+    let key = read_ahead(subject, id);
+    let reached = super::meta_get(conn, &key)?
+        .and_then(|noted| read_ahead_at(&noted))
+        .is_some_and(|(noted, _)| version >= noted);
+    if reached {
+        super::meta_delete(conn, &key)?;
+    }
+    Ok(())
+}
+
+// Lets go of each row read before a stream that took every event to its head was asked for.
+pub(crate) fn read_ahead_passed(conn: &Connection, opened: i64) -> Result<(), CoreError> {
+    for (row, noted) in super::meta_under(conn, READ_AHEAD)? {
+        if read_ahead_at(&noted).is_none_or(|(_, at)| at < opened) {
+            super::meta_delete(conn, &format!("{READ_AHEAD}{row}"))?;
+        }
+    }
+    Ok(())
 }
 
 /// A row an event carried or an answer gave; `fingerprint` is `None` for an answer no content event shows.
@@ -405,7 +509,19 @@ pub(crate) fn fingerprint_at(
     id: &str,
     version: i64,
 ) -> Result<Option<String>, CoreError> {
-    let held = match subject {
+    match held_print(conn, subject, id, version)? {
+        Some(held) => Ok(Some(held)),
+        None => receipt_fingerprint(conn, subject, id, version),
+    }
+}
+
+fn held_print(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+    version: i64,
+) -> Result<Option<String>, CoreError> {
+    Ok(match subject {
         Subject::Item => match beneath_item(conn, id)? {
             Some(item) => Some(item),
             None => super::reads::items_by_ids(conn, std::slice::from_ref(&id.to_string()))?.pop(),
@@ -418,11 +534,7 @@ pub(crate) fn fingerprint_at(
         }
         .filter(|edge| edge.version == version)
         .map(|edge| edge.fingerprint()),
-    };
-    if held.is_some() {
-        return Ok(held);
-    }
-    receipt_fingerprint(conn, subject, id, version)
+    })
 }
 
 /// The fingerprint the server answered this device's own write at `version` with.
@@ -614,6 +726,7 @@ pub(crate) fn receipts_seen_in(
     let Some(row) = CarriedRow::of(payload) else {
         return Ok(());
     };
+    read_ahead_reached(conn, row.subject, row.id, row.version)?;
     let gone = removes_row(kind);
     if gone || row.fingerprint.is_some() {
         take_event(
@@ -1252,6 +1365,7 @@ pub(crate) fn forget_receipts(conn: &Connection) -> Result<(), CoreError> {
 
 pub(crate) fn forget_change_receipts(conn: &Connection) -> Result<(), CoreError> {
     conn.execute("UPDATE answer_receipts SET seen = 1 WHERE seen = 0", [])?;
+    super::meta_delete_under(conn, READ_AHEAD)?;
     crate::restored_rows::forget_changes(conn)
 }
 
@@ -2543,6 +2657,211 @@ mod tests {
             "updated_at": "2026-11-19T11:00:00.000Z", "fingerprint": print,
         }})
         .to_string()
+    }
+
+    fn read(conn: &Connection, title: &str, version: i64) {
+        let row = titled(title, version).item.unwrap();
+        store::put_server_item(conn, &row, None, &marfa_rules::catalog::Catalog::empty()).unwrap();
+    }
+
+    fn streamed(conn: &Connection, title: &str, version: i64) {
+        read(conn, title, version);
+        receipts_seen(conn, "item.updated", &titled(title, version)).unwrap();
+    }
+
+    fn unchanged(title: &str, version: i64) -> String {
+        let mut answer: serde_json::Value =
+            serde_json::from_str(&answered_as(title, version)).unwrap();
+        answer["acknowledged"] = true.into();
+        answer.to_string()
+    }
+
+    #[test]
+    fn an_answer_that_changed_nothing_is_shown_only_by_a_row_the_stream_brought() {
+        type Before = fn(&Connection);
+        let cases: [(&str, Before, String, bool); 11] = [
+            (
+                "streamed",
+                |c| streamed(c, "held", 2),
+                unchanged("held", 2),
+                true,
+            ),
+            (
+                "a write that changed the item",
+                |c| streamed(c, "held", 2),
+                answered_as("held", 2),
+                false,
+            ),
+            (
+                "another version",
+                |c| streamed(c, "held", 2),
+                unchanged("held", 3),
+                false,
+            ),
+            (
+                "other content",
+                |c| streamed(c, "held", 2),
+                unchanged("other", 2),
+                false,
+            ),
+            (
+                "read ahead of the stream",
+                |c| {
+                    streamed(c, "first", 1);
+                    read(c, "held", 2);
+                },
+                unchanged("held", 2),
+                false,
+            ),
+            (
+                "read, and an earlier event taken since",
+                |c| {
+                    read(c, "held", 2);
+                    receipts_seen(c, "item.updated", &titled("first", 1)).unwrap();
+                },
+                unchanged("held", 2),
+                false,
+            ),
+            (
+                "read before its event",
+                |c| {
+                    read(c, "held", 2);
+                    streamed(c, "held", 2);
+                },
+                unchanged("held", 2),
+                true,
+            ),
+            (
+                "read again after its event",
+                |c| {
+                    streamed(c, "held", 2);
+                    read(c, "held", 2);
+                },
+                unchanged("held", 2),
+                true,
+            ),
+            (
+                "read before a stream that reached its head",
+                |c| {
+                    read(c, "held", 2);
+                    read_ahead_passed(c, now_millis() + 1).unwrap();
+                },
+                unchanged("held", 2),
+                true,
+            ),
+            (
+                "read before a hydration that ended",
+                |c| {
+                    read(c, "held", 2);
+                    forget_change_receipts(c).unwrap();
+                },
+                unchanged("held", 2),
+                true,
+            ),
+            (
+                "read after the stream was asked for",
+                |c| {
+                    let opened = now_millis();
+                    read(c, "held", 2);
+                    read_ahead_passed(c, opened).unwrap();
+                },
+                unchanged("held", 2),
+                false,
+            ),
+        ];
+        for (case, before, body, shown) in cases {
+            let conn = testing::conn();
+            before(&conn);
+            let update = queued(&conn, WriteKind::UpdateItem, "a", Some(2));
+            answer(&conn, &update, &body);
+            assert_eq!(unseen(&conn).is_empty(), shown, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_move_of_state_is_not_shown_by_the_version_and_content_it_kept() {
+        let conn = testing::conn();
+        streamed(&conn, "held", 2);
+        let restore = queued(&conn, WriteKind::RestoreItem, "a", Some(2));
+        answer(&conn, &restore, &unchanged("held", 2));
+        assert_eq!(unseen(&conn).len(), 1);
+    }
+
+    #[test]
+    fn a_damaged_row_shows_no_answer_that_changed_nothing_and_does_not_stop_it() {
+        let conn = testing::conn();
+        streamed(&conn, "held", 2);
+        let update = queued(&conn, WriteKind::UpdateItem, "a", Some(2));
+        conn.execute("UPDATE items SET properties = '{' WHERE id = 'a'", [])
+            .unwrap();
+        answer(&conn, &update, &unchanged("held", 2));
+        assert_eq!(unseen(&conn).len(), 1);
+    }
+
+    #[test]
+    fn a_row_read_while_a_fill_runs_shows_no_answer_that_changed_nothing() {
+        let conn = testing::conn();
+        store::meta_set(&conn, store::META_HYDRATE_STATE, store::HYDRATE_IN_PROGRESS).unwrap();
+        read(&conn, "held", 2);
+        let update = queued(&conn, WriteKind::UpdateItem, "a", Some(2));
+        answer(&conn, &update, &unchanged("held", 2));
+        assert_eq!(unseen(&conn).len(), 1);
+    }
+
+    #[test]
+    fn an_answer_that_changed_nothing_stays_unshown_with_the_write_that_made_its_version() {
+        let conn = testing::conn();
+        streamed(&conn, "first", 1);
+        for body in [answered_as("mine", 2), unchanged("mine", 2)] {
+            let update = queued(&conn, WriteKind::UpdateItem, "a", Some(1));
+            answer(&conn, &update, &body);
+            read(&conn, "mine", 2);
+            // Whatever is known of the read, the earlier write alone keeps the later one unshown.
+            store::meta_delete_under(&conn, READ_AHEAD).unwrap();
+        }
+        assert_eq!(unseen(&conn).len(), 2);
+
+        receipts_seen(&conn, "item.updated", &titled("mine", 2)).unwrap();
+        assert_eq!(unseen(&conn), vec![]);
+    }
+
+    #[test]
+    fn an_edge_write_no_event_showed_is_still_read_after_an_answer_that_changed_nothing() {
+        let edge = crate::wire::WireEdge {
+            id: "e".into(),
+            from_id: "a".into(),
+            to_id: "b".into(),
+            edge_type: "references".into(),
+            version: 2,
+            created_at: LIFE.into(),
+            updated_at: LIFE.into(),
+            properties: Default::default(),
+        };
+        let repeated = serde_json::json!({ "edge": edge, "acknowledged": true }).to_string();
+        let conn = testing::conn();
+        store::put_server_edge(&conn, &edge).unwrap();
+        let ahead = queued(&conn, WriteKind::CreateEdge, "a", None);
+        answer(&conn, &ahead, &repeated);
+        assert_eq!(unseen(&conn).len(), 1, "read ahead of the stream");
+
+        let conn = testing::conn();
+        store::put_server_edge(&conn, &edge).unwrap();
+        store::meta_delete_under(&conn, READ_AHEAD).unwrap();
+        for (kind, acknowledged) in [
+            (WriteKind::UpdateEdge, false),
+            (WriteKind::CreateEdge, true),
+        ] {
+            let write = queued(&conn, kind, "a", Some(1));
+            let body = serde_json::json!({ "edge": edge, "acknowledged": acknowledged });
+            answer(&conn, &write, &body.to_string());
+        }
+        let read: Vec<_> = unseen_receipts(&conn, i64::MAX)
+            .unwrap()
+            .into_iter()
+            .filter(|receipt| !edge_write_followed(&conn, receipt).unwrap())
+            .map(|receipt| receipt.kind)
+            .collect();
+        assert_eq!(read.len(), 1, "{read:?}");
     }
 
     #[test]

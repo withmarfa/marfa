@@ -668,6 +668,127 @@ describe("a row set aside, older than the one the copy holds", () => {
   );
 });
 
+/** Sends an edit of an item and answers whether the server took it as changing nothing. */
+async function sentUnchanged(w: World, id: string): Promise<unknown> {
+  let acknowledged: unknown;
+  w.rewriteAnswers((method, path, body) => {
+    if (method === "PATCH" && path === `/items/${id}`)
+      ({ acknowledged } = body as { acknowledged?: unknown });
+    return undefined;
+  });
+  await sent(w.device);
+  w.rewriteAnswers(() => undefined);
+  return acknowledged;
+}
+
+describe("a write the server answered as changing nothing", () => {
+  it.each([
+    "saved again as it was",
+    "given the title another client gave it while this device was offline",
+  ] as const)(
+    "queues nothing of an item %s, which another client then changed and purged, with no restore",
+    async (how) => {
+      const w = await world("unchanged-ordinary");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      if (how === "saved again as it was") await edit(w, id, "first");
+      else {
+        await retitledThere(w, id, [1]);
+        await edit(w, id, "theirs 1");
+        value(await w.device.catchUp());
+      }
+      expect(await sentUnchanged(w, id)).toBe(true);
+      const { version } = (await w.client().getItem(id)).data.item;
+      await retitledThere(w, id, [version]);
+      await purgedThere(w, id);
+
+      expect(expired(await w.device.catchUp())).toBe("caught up");
+      value(await w.device.hydrate(["core.note", "core.task"], "library"));
+
+      expect(await waiting(w)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps an edit no event showed, saved again as it was, where a restore lost both and another client purged the item",
+    async () => {
+      const w = await world("unchanged-restored");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      const image = await w.image();
+      await edit(w, id, "mine");
+      await sent(w.device);
+      await edit(w, id, "mine");
+      expect(await sentUnchanged(w, id)).toBe(true);
+      await w.restore(image);
+      await purgedThere(w, id);
+
+      await hydratedAfterRestore(w);
+
+      expect(await waiting(w)).toEqual([
+        ["create_item", "blocked", "server_restored", "mine"],
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps a title saved as another client gave it, which this device had only read, where a restore lost it",
+    async () => {
+      const w = await world("unchanged-read");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      const image = await w.image();
+      await retitledThere(w, id, [1]);
+      // A tag write has the device read the item again, ahead of its stream.
+      value(await w.device.addTag(id, "read"));
+      await sent(w.device);
+      expect(value(await w.device.get(id)).version).toBe(2);
+      await edit(w, id, "theirs 1");
+      expect(await sentUnchanged(w, id)).toBe(true);
+      await w.restore(image);
+
+      await hydratedAfterRestore(w);
+
+      expect(await waiting(w)).toEqual([
+        ["update_item", "blocked", "server_restored", "theirs 1"],
+        ["add_tag", "blocked", "server_restored", undefined],
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps a row no event showed, put again as it was, where a restore lost it",
+    async () => {
+      const w = await world("unchanged-row");
+      const row = uuidv7();
+      const { type, items } = await steps(w.client(), "unchanged-row", [
+        [put(row, 0)],
+      ]);
+      const item = items[0] ?? "";
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.holdTable(type, "steps"));
+      value(await w.device.catchUp());
+      const image = await w.image();
+      for (let time = 0; time < 2; time += 1) {
+        await patched(w, item, row, 7);
+        await sent(w.device);
+      }
+      await w.restore(image);
+
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.fillTables());
+
+      expect(await blocked(w)).toEqual([["write_rows", "server_restored"]]);
+      expect((await copySteps(w.device, item))[row]).toBe(7);
+    },
+    TIMEOUT,
+  );
+});
+
 it(
   "lets go of a row and a table an earlier release left set aside at the next catch-up, and sends the row write they held",
   async () => {
