@@ -441,7 +441,7 @@ fn unrecorded(folder: &Folder) {
 
 #[test]
 fn a_pull_keeps_a_found_file_the_person_commented_or_left_an_empty_property_in_once_binned() {
-    let edits: [(&str, Edit, (usize, usize)); 4] = [
+    let edits: [(&str, Edit, (usize, usize)); 3] = [
         // The witness: the same file unchanged is removed.
         ("unchanged", |text| text, (1, 0)),
         (
@@ -452,14 +452,6 @@ fn a_pull_keeps_a_found_file_the_person_commented_or_left_an_empty_property_in_o
         (
             "an empty property",
             |text| text.replacen("---\n", "---\ndue:\n", 1),
-            (0, 1),
-        ),
-        (
-            "a second YAML document",
-            |text| {
-                let end = text[4..].find("---\n").unwrap() + 4;
-                format!("{}...\nnote: ring Sam\n{}", &text[..end], &text[end..])
-            },
             (0, 1),
         ),
     ];
@@ -490,6 +482,24 @@ fn a_pull_keeps_a_found_file_the_person_commented_or_left_an_empty_property_in_o
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_found_file_given_a_second_yaml_document_is_flagged_and_kept_once_binned() {
+    let (dir, folder, id) = added_over_its_render();
+    let path = dir.path().join("a.md");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let end = text[4..].find("---\n").unwrap() + 4;
+    let edited = format!("{}...\nnote: ring Sam\n{}", &text[..end], &text[end..]);
+    std::fs::write(&path, &edited).unwrap();
+    let scanned = folder.scan().unwrap();
+    assert_eq!(scanned.updated, 0, "{scanned:?}");
+    assert_eq!(scanned.flagged[0].flag, "unreadable", "{scanned:?}");
+
+    binned_elsewhere(&folder, &id);
+    let pulled = folder.pull().unwrap();
+    assert_eq!((pulled.removed, pulled.kept), (0, 1), "{pulled:?}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
 }
 
 #[test]

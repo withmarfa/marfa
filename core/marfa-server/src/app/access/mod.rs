@@ -271,6 +271,16 @@ pub struct Change<'a> {
     pub narrow_only: bool,
 }
 
+pub struct ConnectorRestore {
+    pub plugins: Vec<String>,
+    pub settings: Vec<String>,
+    pub mappings: Vec<String>,
+    pub states: Vec<String>,
+    pub agreements: Vec<String>,
+    /// The types of the items a connector would act on.
+    pub types: Vec<String>,
+}
+
 #[derive(Clone, Debug)]
 pub enum Caller {
     Local(Standing),
@@ -371,34 +381,44 @@ impl Caller {
         .with_detail("settings", settings.to_vec()))
     }
 
-    pub fn require_connector_restore(
-        &self,
-        plugins: &[String],
-        settings: &[String],
-        mappings: &[String],
-    ) -> Result<()> {
-        if (plugins.is_empty() && settings.is_empty() && mappings.is_empty())
-            || self.holds(Permission::ConnectorsManage)
-        {
+    pub fn require_connector_restore(&self, storing: &ConnectorRestore) -> Result<()> {
+        let ConnectorRestore {
+            plugins,
+            settings,
+            mappings,
+            states,
+            agreements,
+            types,
+        } = storing;
+        let kept = |names: &[String], what: &str| -> Vec<String> {
+            names.iter().map(|name| format!("{name} {what}")).collect()
+        };
+        let named: Vec<String> = [
+            plugins.clone(),
+            settings.clone(),
+            kept(mappings, "mapping"),
+            kept(states, "state"),
+            kept(agreements, "agreements"),
+            kept(types, "items"),
+        ]
+        .concat();
+        if named.is_empty() || self.holds(Permission::ConnectorsManage) {
             return Ok(());
         }
-        let named: Vec<String> = plugins
-            .iter()
-            .chain(settings)
-            .cloned()
-            .chain(mappings.iter().map(|plugin| format!("{plugin} mapping")))
-            .collect();
         Err(Refusal::new(
             Code::Forbidden,
             format!(
-                "Restoring this archive would install a plugin's connector, store its settings or restore its mapping, which requires the connectors.manage permission: {}.",
+                "Restoring this archive would install a plugin's connector or store a connector's settings, mapping, state or agreements, or items a connector acts on, which requires the connectors.manage permission: {}.",
                 named.join(", ")
             ),
         )
         .with_detail("required_scope", Permission::ConnectorsManage.word())
-        .with_detail("plugins", plugins.to_vec())
-        .with_detail("connector_settings", settings.to_vec())
-        .with_detail("connector_mappings", mappings.to_vec()))
+        .with_detail("plugins", plugins.clone())
+        .with_detail("connector_settings", settings.clone())
+        .with_detail("connector_mappings", mappings.clone())
+        .with_detail("connector_states", states.clone())
+        .with_detail("connector_agreements", agreements.clone())
+        .with_detail("connector_types", types.clone()))
     }
 
     /// A key has no sign-in to renew, so it is refused rather than challenged.

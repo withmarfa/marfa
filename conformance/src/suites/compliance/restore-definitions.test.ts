@@ -15,6 +15,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { DISK_ONLY } from "../../utils/own-blob-server.js";
 import {
   connectorBundle,
   connectorKey,
@@ -30,6 +31,7 @@ import {
   trackItem,
   trackType,
 } from "../../utils/setup.js";
+import { tempFolder } from "../../utils/temp-folder.js";
 
 let client: MarfaClient;
 let owner: MarfaClient;
@@ -364,7 +366,11 @@ describe("definitions on an instance of their own", () => {
   beforeAll(async () => {
     [origin, server] = await Promise.all([
       bootFreshServer("restore-definitions-origin"),
-      bootFreshServer("restore-definitions"),
+      bootFreshServer("restore-definitions", {
+        ...DISK_ONLY,
+        MARFA_BACKUP_PATH: tempFolder("marfa-restore-definitions-"),
+        MARFA_BACKUP_INTERVAL_SECONDS: "0",
+      }),
     ]);
   }, FRESH_SERVER_TIMEOUT_MS);
 
@@ -486,6 +492,64 @@ describe("definitions on an instance of their own", () => {
     );
     expect(restored.status, JSON.stringify(restored.error)).toBe(200);
     expect(restored.data).toMatchObject({ imported: 1, types_kept: [id] });
+  });
+
+  it("restores from a backup, in strict mode, an item whose type has lost a field it sets, and refuses it in an archive the caller sends, saying that turning strict mode off is the way round", async () => {
+    const id = `user.outgrown_${fresh()}`;
+    const { client: writer } = await ownerKey(server, [
+      "schema.write",
+      "items.purge",
+    ]);
+    const shape = (...names: string[]) => ({
+      id,
+      fields: Object.fromEntries(
+        names.map((name) => [name, { type: "string" }]),
+      ),
+    });
+    const strictOn = async (types: string[]) => {
+      const set = await local(server).rawRequest("/config", {
+        method: "PATCH",
+        body: { enforcement: { strict_mode: { types } } },
+      });
+      expect(set.status, JSON.stringify(set.error)).toBe(200);
+    };
+    const made = await writer.registerType(shape("title", "gone") as never);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const properties = { title: "Kept", gone: "with it" };
+    const item = await writer.createItem({ type: id, properties });
+    expect(item.status, JSON.stringify(item.error)).toBe(201);
+    const { id: item_id } = item.data.item;
+    const replaced = await writer.replaceType(id, shape("title"), true);
+    expect(replaced.status, JSON.stringify(replaced.error)).toBe(200);
+    await strictOn([id]);
+    const ran = await local(server).runBackup();
+    expect(ran.status, JSON.stringify(ran.error)).toBe(200);
+    const { instance_id, name } = ran.data.backup;
+    const archive = (await writer.exportArchive()).data;
+    const purge = async () => {
+      expect((await writer.deleteItem(item_id)).status).toBe(200);
+      expect((await writer.purgeItem(item_id)).status).toBe(200);
+    };
+
+    await purge();
+    const refused = await local(server).restoreArchive(archive);
+    expect(refused.status, JSON.stringify(refused.data)).toBe(400);
+    expect(refused.error?.error.code).toBe("invalid_properties");
+    expect(refused.error?.error.message).toContain("turn strict mode off");
+    expect((await writer.getItem(item_id)).status).toBe(404);
+
+    const restored = await local(server).restoreBackup(instance_id, name);
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    expect(restored.data).toMatchObject({ imported: 1 });
+    expect((await writer.getItem(item_id)).data.item.properties).toEqual(
+      properties,
+    );
+
+    await purge();
+    await strictOn([]);
+    const sent = await local(server).restoreArchive(archive);
+    expect(sent.status, JSON.stringify(sent.error)).toBe(200);
+    expect(sent.data).toMatchObject({ imported: 1 });
   });
 
   it("keeps the record of a plugin whose bundle an install now refuses, on a new instance and on the one that wrote it", async () => {

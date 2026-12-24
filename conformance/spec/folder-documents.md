@@ -728,9 +728,9 @@ When a document uses comma-separated text or null for tags, or null for state, a
 
 ### `folder-documents/preserve-source`
 
-When a pull changes a document, a device MUST preserve unchanged frontmatter source, including order, comments, quoting, number spelling, collections, scalars, Unicode, and line endings.
+When a pull changes a document, a device MUST preserve unchanged frontmatter source, including order, comments, quoting, number spelling, collections, scalars, Unicode, white space after the closing fence, and line endings.
 
-**Tests:** `device/folders.test.ts › writes a person's frontmatter back in the order they wrote it`, `device/folders.test.ts › preserves frontmatter bytes through metadata, remote edits and presentation-only saves`, `cli/folder.test.ts › keeps authored YAML bytes while first push adds metadata and a remote edit changes one value`.
+**Tests:** `device/folders-frontmatter.test.ts › reads the whole body below a closing fence with trailing white space, in a new file and in an edit of a pulled note`, `device/folders.test.ts › writes a person's frontmatter back in the order they wrote it`, `device/folders.test.ts › preserves frontmatter bytes through metadata, remote edits and presentation-only saves`, `cli/folder.test.ts › keeps authored YAML bytes while first push adds metadata and a remote edit changes one value`.
 
 ### `folder-documents/preserve-change-in-place`
 
@@ -966,6 +966,14 @@ When a Markdown file opens with an incomplete fence, a fence followed by a blank
 
 **Tests:** `device/folders.test.ts › treats a body opening with a horizontal rule as a body`, `device/folders.test.ts › treats a fence pair holding a list or one line as a body`, `device/folders-contract-a.test.ts › reads incomplete fences as body and an empty fence pair as empty frontmatter`.
 
+### `folder-documents/frontmatter-closing-space`
+
+When a line after the opening fence of a Markdown file's frontmatter holds only `---` and any spaces and tabs after it, a device MUST read the line as the fence that closes the frontmatter.
+
+**Reason:** a slip at the fence would otherwise let a later horizontal rule close the frontmatter, and the text between the two would leave the note.
+
+**Tests:** `device/folders-frontmatter.test.ts › reads the whole body below a closing fence with trailing white space, in a new file and in an edit of a pulled note`.
+
 ### `folder-documents/frontmatter-empty`
 
 When a Markdown file opens with an empty fence pair, a device MUST read it as empty frontmatter.
@@ -1130,9 +1138,9 @@ When a document's refused tag or property name or tag count is corrected, a devi
 
 ### `folder-documents/unreadable-yaml`
 
-If the Markdown frontmatter of a document not bound to a file item is malformed, has a non-text key, duplicates a key, or uses a YAML merge key, then a device MUST flag the file `unreadable`.
+If the Markdown frontmatter of a document not bound to a file item is malformed, has a non-text key, duplicates a key, uses a YAML merge key, or holds another YAML document after its properties, then a device MUST flag the file `unreadable`.
 
-**Tests:** `device/folders-frontmatter.test.ts › holds a file whose frontmatter does not parse`, `device/folders-contract-a.test.ts › holds duplicate YAML keys and empty or out-of-range dates while admitting a valid date`.
+**Tests:** `device/folders-frontmatter.test.ts › holds a file whose frontmatter does not parse`, `› holds a file whose frontmatter holds more than one YAML document, new or edited`, `device/folders-contract-a.test.ts › holds duplicate YAML keys and empty or out-of-range dates while admitting a valid date`.
 
 ### `folder-documents/unreadable-no-write`
 

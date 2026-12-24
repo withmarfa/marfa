@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use super::rows::{self, NewRow, Restoring};
 use super::{Mark, Writer, index, link_in, title_key};
-use crate::app::blobs::references::{self, Row};
+use crate::app::blobs::references::{self, Row, Unproved};
 use crate::app::catalog::Catalog;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::unit::Unit;
@@ -21,6 +21,13 @@ pub enum Restored {
     Written(i64),
     Duplicate,
     LinkHeldBy(String),
+}
+
+#[derive(Clone, Copy)]
+pub enum Undeclared<'a> {
+    Taken,
+    // Refused, but for one the archive's own definition of a kept type declares.
+    Judged(Option<&'a Rules>),
 }
 
 /// The code a restored row of `source` is kept under: an app's source keeps no authority.
@@ -60,20 +67,6 @@ fn writer_of(value: Option<&Value>) -> Option<Writer> {
     })
 }
 
-/// The digests a line says lent; a list of anything else lends nothing.
-fn lending(value: Option<&Value>) -> BTreeSet<String> {
-    value
-        .and_then(Value::as_array)
-        .map(|listed| {
-            listed
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 pub fn held_snapshots(
     tx: &Transaction<'_>,
     ids: impl Iterator<Item = String>,
@@ -103,13 +96,43 @@ fn mark_of(
     }))
 }
 
+/// How the instance holds the archived item: by its ID or natural key, or by its link.
+pub fn held(
+    tx: &Transaction<'_>,
+    item: &Value,
+    source: &str,
+    link_field: Option<&str>,
+) -> Result<Option<Restored>> {
+    let text = |key: &str| item.get(key).and_then(Value::as_str);
+    if let Some(id) = text("id")
+        && rows::by_id(tx, id)?.is_some()
+    {
+        return Ok(Some(Restored::Duplicate));
+    }
+    if let Some(source_id) = text("source_id")
+        && rows::by_natural_key(tx, source, source_id)?.is_some()
+    {
+        return Ok(Some(Restored::Duplicate));
+    }
+    let link = link_field
+        .zip(item.get("properties").and_then(Value::as_object))
+        .and_then(|(field, properties)| link_in(field, properties));
+    match text("type").zip(link) {
+        Some((type_id, link)) => {
+            Ok(rows::link_holder(tx, type_id, link)?.map(Restored::LinkHeldBy))
+        }
+        None => Ok(None),
+    }
+}
+
 pub fn restore(
     unit: &Unit<'_, '_>,
     catalog: &Catalog,
     line: &Value,
     archived_types: &HashMap<String, String>,
+    unproved: &Unproved,
     retained_from: &str,
-    archived_rules: Option<&Rules>,
+    undeclared: Undeclared<'_>,
 ) -> Result<Restored> {
     let tx = unit.tx();
     let item = line
@@ -127,34 +150,26 @@ pub fn restore(
         .and_then(Value::as_object)
         .cloned()
         .ok_or_else(|| Refusal::internal("a checked item has no properties"))?;
-    if rows::by_id(tx, id)?.is_some() {
-        return Ok(Restored::Duplicate);
+    let link_field = catalog.link_field(type_id);
+    if let Some(held) = held(tx, &line["item"], &source, link_field)? {
+        return Ok(held);
     }
-    if let Some(source_id) = source_id
-        && rows::by_natural_key(tx, &source, source_id)?.is_some()
-    {
-        return Ok(Restored::Duplicate);
+    let link = link_field
+        .and_then(|field| link_in(field, &properties))
+        .map(str::to_string);
+    if let Undeclared::Judged(archived_rules) = undeclared {
+        super::write::refuse_undeclared(
+            &unit.caller,
+            catalog,
+            type_id,
+            &properties,
+            Some((id, archived_rules)),
+        )?;
     }
-    let link = match catalog.link_field(type_id) {
-        Some(field) => link_in(field, &properties).map(str::to_string),
-        None => None,
-    };
-    if let Some(link) = &link
-        && let Some(holder) = rows::link_holder(tx, type_id, link)?
-    {
-        return Ok(Restored::LinkHeldBy(holder));
-    }
-    super::write::refuse_undeclared(
-        &unit.caller,
-        catalog,
-        type_id,
-        &properties,
-        Some((id, archived_rules)),
-    )?;
     if type_id == CONNECTION && text(&properties, "kind") == Some("app") {
         properties.insert("status".into(), "revoked".into());
     }
-    let lent = lending(line.get("lending_blobs"));
+    let lent = unproved.lent(line.get("lending_blobs"));
     super::write::stamp_file_size(catalog, type_id, &mut properties, |hash| {
         if lent.contains(hash.as_str()) {
             crate::app::blobs::stored_size(tx, hash)
@@ -174,14 +189,7 @@ pub fn restore(
         .get("schema_version")
         .and_then(Value::as_i64)
         .filter(|held| *held >= 0)
-        .unwrap_or_else(|| {
-            catalog
-                .types
-                .get(type_id)
-                .and_then(|definition| definition.get("version"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-        });
+        .unwrap_or_else(|| catalog.version_of(type_id));
     let writer = writer_of(line.get("writer"));
     let trashed_by = writer_of(line.get("trashed_by"));
     let state_writer = writer_of(line.get("state_writer"));
@@ -247,7 +255,7 @@ pub fn restore(
             let Some(data) = data.as_object().filter(|_| !namespace.is_empty()) else {
                 continue;
             };
-            let lent = lending(lent_extensions.and_then(|held| held.get(namespace)));
+            let lent = unproved.lent(lent_extensions.and_then(|held| held.get(namespace)));
             rows::put_extension(tx, row.seq, namespace, &number::object(data))?;
             references::archived(data, &lent).apply(tx, Row::Extension(row.seq, namespace))?;
         }

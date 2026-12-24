@@ -1057,7 +1057,7 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     ).toBeGreaterThan(0);
     await folder.clearFault("fail:backup-folder-write");
     expect(await kinds(folder, failed.hash)).toEqual(["disk"]);
-    // Last, since a replication run first retries the deletions queued.
+    // Last, since a replication run copies the file back, which ends its deletion.
     await folder.setFault("fail:blob-delete");
     const dropped = await operator.deleteBlobCopy(queued.hash, store.id);
     expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);

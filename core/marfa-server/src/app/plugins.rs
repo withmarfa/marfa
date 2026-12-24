@@ -9,7 +9,7 @@ use super::App;
 use super::access::{Caller, Level, Permission};
 use super::catalog::{self, Catalog, Origin, Snapshot};
 use super::clock::Stamp;
-use super::items::reading;
+use super::items::{self, reading};
 use super::refusal::{Code, Refusal, Result};
 use super::{connector_hosts, connector_settings, edge_types, types};
 
@@ -383,6 +383,7 @@ pub async fn install(
     require_shape(&bundle)?;
     require_server(app, &bundle)?;
     let cache = app.catalog_handle();
+    let seeds = app.settings.seeds();
     let answered = app
         .write(caller, "plugin.install", move |unit| {
             let caller = &unit.caller;
@@ -445,6 +446,7 @@ pub async fn install(
                 &name,
                 &definitions,
                 held.as_ref().map(|held| &held.manifest),
+                || items::thinning::instance_policy(unit.tx(), &seeds),
                 &unit.at,
             )?;
             edge_types::install(unit, &catalog, &bundle_objects(&bundle, "edge_types"))?;
@@ -646,7 +648,7 @@ pub fn archived(body: &Value, row: usize) -> std::result::Result<Archived, Strin
     })
 }
 
-pub fn judge_restored(tx: &Transaction<'_>, archived: &[Archived]) -> Result<()> {
+pub fn judge_restored(tx: &Transaction<'_>, caller: &Caller, archived: &[Archived]) -> Result<()> {
     for line in archived {
         if row(tx, &line.name)?.is_some() {
             continue;
@@ -663,6 +665,16 @@ pub fn judge_restored(tx: &Transaction<'_>, archived: &[Archived]) -> Result<()>
             .with_detail("line", line.row)
             .with_detail("name", line.name.as_str())
             .with_detail("errors", problems_json(&faults)));
+        }
+        let Some(section) = connector_of(&line.line.manifest) else {
+            continue;
+        };
+        let named = |refused: Refusal| refused.with_detail("plugin", line.name.as_str());
+        for id in marfa_rules::plugin_connector::kind_types(section) {
+            caller.require_type(id, Level::Write).map_err(named)?;
+        }
+        for id in bundle_ids(&line.line.manifest, "edge_types") {
+            caller.require_edge(id, Level::Write).map_err(named)?;
         }
     }
     Ok(())

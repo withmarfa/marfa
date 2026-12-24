@@ -1,4 +1,4 @@
-use super::attachments::BYTES_ABSENT;
+use super::attachments::answered_uploads_needed;
 use super::covered::effect_key;
 use super::laying::put_back;
 use super::marks::{item_held, pinned, unpin};
@@ -225,6 +225,11 @@ fn forget_answered_once(
             ":dead": Verdict::Dead.as_str(),
         },
     )?;
+    let needed = serde_json::to_string(
+        &answered_uploads_needed(conn)?
+            .into_keys()
+            .collect::<Vec<_>>(),
+    )?;
     Ok(unreleasable
         + conn.execute(
             &format!(
@@ -235,13 +240,12 @@ fn forget_answered_once(
             AND verdict IN (:accepted, :merged, :conflicted, :refused)
             AND NOT (verdict = :refused AND sent = 0)
             AND NOT (verdict = :refused AND kind NOT IN ({free}))
+            AND queue.id NOT IN (SELECT value FROM json_each(:needed))
             AND NOT EXISTS (
               SELECT 1 FROM queue AS waiting
                WHERE (waiting.verdict IS NULL
                       OR waiting.verdict IN (:blocked, :dead)
-                      OR (waiting.verdict = :refused AND waiting.sent = 0)
-                      OR (waiting.verdict = :refused AND waiting.reason = :bytes_absent
-                          AND queue.kind = :upload))
+                      OR (waiting.verdict = :refused AND waiting.sent = 0))
                  AND waiting.depends_on LIKE '%' || queue.id || '%'
             )"
             ),
@@ -254,8 +258,7 @@ fn forget_answered_once(
                 ":refused": Verdict::Refused.as_str(),
                 ":blocked": Verdict::Blocked.as_str(),
                 ":dead": Verdict::Dead.as_str(),
-                ":bytes_absent": BYTES_ABSENT,
-                ":upload": WriteKind::UploadBlob.as_str(),
+                ":needed": needed,
             },
         )?)
 }
