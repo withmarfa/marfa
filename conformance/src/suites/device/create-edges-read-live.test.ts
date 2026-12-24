@@ -23,7 +23,12 @@ import {
   quiet,
   runJob,
 } from "../../utils/moved-clock.js";
-import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
+import {
+  cleanup,
+  createTestContext,
+  trackItem,
+  trackKey,
+} from "../../utils/setup.js";
 import {
   connect,
   issuerOrigin,
@@ -209,6 +214,53 @@ it("keeps each edge the copy did not show with a create by natural key, and land
     });
   }
 }, 60_000);
+
+it("saves an item twice with a key that cannot read the item an unseen edge leads to, and keeps the edge", async () => {
+  const source = `${ctx.source}-one-type`;
+  const minted = await client.createKey({
+    label: source,
+    source,
+    type_permissions: { "core.note": "write" },
+    edge_permissions: { "*": "write" },
+  });
+  expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
+  trackKey(ctx, minted.data.id);
+  const device = await deviceOf(apiUrl, minted.data.key);
+  const key = `one-type-${randomUUID()}`;
+  const saveWith = async (target: string): Promise<string> => {
+    const write = value(
+      await device.create({
+        type: "core.note",
+        sourceId: key,
+        properties: { title: "saved here" },
+        edges: { [TYPE]: [target] },
+      }),
+    );
+    value(await device.drain());
+    expect(await verdictOf(device, write.id)).toEqual(ACCEPTED);
+    return value(await device.queue()).at(-1)?.item_id ?? "";
+  };
+  const id = await saveWith(a);
+  trackItem(ctx, id);
+  for (const target of [b, c]) {
+    value(await device.catchUp());
+    const hidden = await client.createItem({
+      type: "core.bookmark",
+      tier: "library",
+      source: ctx.source,
+      properties: { url: `https://example.com/${randomUUID()}` },
+    });
+    expect(hidden.ok, JSON.stringify(hidden.error)).toBe(true);
+    trackItem(ctx, hidden.data.item.id);
+    await draw(id, hidden.data.item.id);
+
+    await saveWith(target);
+
+    expect((await served(id)).links).toEqual(
+      [target, hidden.data.item.id].sort(),
+    );
+  }
+});
 
 it("keeps an edge the copy did not show to an item in the bin", async () => {
   const device = await deviceOf();
