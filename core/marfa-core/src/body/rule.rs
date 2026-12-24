@@ -1392,6 +1392,10 @@ fn lost_on_body(conn: &Connection, write: &str, host: &str) -> Result<bool> {
     let Some(crate::model::Outcome::Conflicted { fields, .. }) = written.outcome()? else {
         return Ok(false);
     };
+    // A conflicted copy this device asked for took the whole edit.
+    if fields.is_empty() {
+        return Ok(true);
+    }
     let Some(item) = written
         .item_id
         .as_deref()

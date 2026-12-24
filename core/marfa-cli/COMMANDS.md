@@ -4097,7 +4097,7 @@ marfa device items create [OPTIONS] --type <TYPE> --properties <JSON>
 | `--state <STATE>` | The state to create it in; the default is active. One of `active`, `archived`, `trashed`, `revoked`. |
 | `--capture-latitude <DEGREES>` | Where it was captured: the latitude, in degrees. Needs `--capture-longitude`. |
 | `--capture-longitude <DEGREES>` | Where it was captured: the longitude, in degrees. Needs `--capture-latitude`. |
-| `--edges <JSON>` | Edges to make with it, as a JSON object of edge type to a list of the ids of the items they point to. Queued and sent as one write with the item: if the server refuses any, it makes none of them and the item stays in the queue as refused. |
+| `--edges <JSON>` | Edges to make with it, as a JSON object of edge type to a list of the ids of the items they point to. Queued and sent as one write with the item: if the server refuses any, it makes none of them and the item stays in the queue as refused. Where `--source-id` names an item the server holds, each list replaces the item's edges of its type, but an edge that the working copy did not show when the item was queued stays. Of a type that lets an item hold one edge, such an edge makes the server refuse the item with `version_conflict`. |
 | `--source <SOURCE>` | The source to stamp it with. |
 | `--source-id <SOURCE_ID>` | The id this item has in the system it came from. |
 | `--occurred-at <OCCURRED_AT>` | The item's own time, RFC 3339. Defaults to now. |
@@ -4122,9 +4122,9 @@ marfa device items update [OPTIONS] <ID>
 | --- | --- |
 | `--properties <JSON>` | The properties to write, as a JSON object. Whole values. Required unless `--clear-property` is given. |
 | `--clear-property <NAME>` | A property to remove from the item, leaving every other as it is. Repeat it to remove more than one. |
-| `--version <VERSION>` | The version the edit was based on. Required: the device refuses an update that names no version, as the server does. |
+| `--version <VERSION>` | The version the edit was based on, as the item was read. Required: the device refuses an update that names no version, as the server does. An item reads at a negative version while text over it waits to become a conflicted copy. |
 | `--source-id <KEY>` | The natural key to move the item to. The server refuses one another item already holds, so a rename does not take a name off a note. |
-| `--as-read` | The version is one read before the version the copy holds now, and the server merges the edit against it rather than taking it as newer than what came in since. |
+| `--as-read` | The version is one read before the version the copy holds now, and the server merges the edit against it rather than taking it as newer than what came in since. An edit read at a negative version that the item no longer reads at becomes a conflicted copy. |
 | `--exact` | The server refuses the edit with `version_conflict`, merging nothing, if the item has moved past the version since. An earlier version than the copy holds is refused before anything is queued, unless it is 0 with `--as-read` on an item this copy created and the server has yet to answer: it is queued on the version that create made, and the server refuses it if the item has moved since. |
 | `--type <TYPE>` | The type to move the item to. The server holds its properties to the type it enters. |
 | `--tier <TIER>` | The tier to move the item to. One of `library`, `feed`. |

@@ -27,7 +27,7 @@ fn captured_binary_upload_does_not_reopen_the_replacement_path() {
         ..Default::default()
     };
     let witness = core
-        .create_file_item_from(&path, &captured[..], &draft)
+        .create_file_item_from(&path, &captured[..], &draft, |_, _| Ok(()))
         .unwrap()
         .item_id
         .unwrap();
@@ -41,7 +41,7 @@ fn captured_binary_upload_does_not_reopen_the_replacement_path() {
     std::fs::write(root.join(".marfa/core.sqlite"), b"foreign database").unwrap();
     std::fs::write(&path, b"foreign replacement").unwrap();
     let queued = core
-        .create_file_item_from(&path, &captured[..], &draft)
+        .create_file_item_from(&path, &captured[..], &draft, |_, _| Ok(()))
         .unwrap()
         .item_id
         .unwrap();

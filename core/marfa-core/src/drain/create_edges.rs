@@ -72,7 +72,7 @@ pub(super) fn read(core: &Core, pass: &ReachChange, stop: &AtomicBool, item: &st
     // same way.
     let mut read = Vec::with_capacity(owed.len());
     for block in &owed {
-        match listing(&http, stop, item, block) {
+        match listing(&http, stop, item, &block.edge_type, block.cursor.clone()) {
             Ok(edges) => read.push(Some(edges)),
             // The item is gone, or no longer one this key may read: neither
             // holds an edge the copy can name.
@@ -192,14 +192,19 @@ pub(super) fn read_all(
     Ok(None)
 }
 
-fn listing(http: &Http, stop: &AtomicBool, item: &str, block: &Owed) -> Result<Vec<WireEdge>> {
+pub(super) fn listing(
+    http: &Http,
+    stop: &AtomicBool,
+    item: &str,
+    edge_type: &str,
+    mut cursor: Option<String>,
+) -> Result<Vec<WireEdge>> {
     let mut edges = Vec::new();
-    let mut cursor = block.cursor.clone();
     let mut seen = HashSet::new();
     loop {
         let page = crate::catch_up::ask_unless_stopped(stop, http, {
             let (item, edge_type, cursor) =
-                (item.to_string(), block.edge_type.clone(), cursor.clone());
+                (item.to_string(), edge_type.to_string(), cursor.clone());
             move |http| http.item_edges_page(&item, &edge_type, cursor.as_deref())
         })?;
         edges.extend(page.data);
