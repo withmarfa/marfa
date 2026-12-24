@@ -8,8 +8,8 @@ use super::{
     BoundFiles, Catalog, CoreError, Draft, EdgeTypes, EdgeWork, Edit, FILE_TYPE, Flagged, Folder,
     HashSet, Hold, Item, ItemState, Kept, Map, Names, Path, Resolver, Result, Retitle, Scanned,
     Settings, Tags, Value, blank, bytes_of, bytes_type, carries_frontmatter, document, executable,
-    fields, identity, local_admission_refusal, local_properties_refusal, local_refusal_reason,
-    name_of, names, placement, pull, removal_holds, shown, state, state_conflict, title_of,
+    fields, held_until_reread, identity, local_admission_refusal, local_refusal_reason, name_of,
+    names, placement, pull, removal_holds, shown, state, state_conflict, title_of,
 };
 use crate::model::QueuedWrite;
 
@@ -969,9 +969,8 @@ impl Folder {
             _ => unchanged,
         };
         let in_step = unchanged && changes.is_empty()
-            || bound.is_some_and(|bound| {
-                bound.content_hash == file.hash && !local_properties_refusal(bound)
-            });
+            || bound
+                .is_some_and(|bound| bound.content_hash == file.hash && !held_until_reread(bound));
         let mut writes = bound.map(|bound| bound.writes.clone()).unwrap_or_default();
         let fresh = bound.is_none_or(|bound| bound.content_hash != file.hash);
         if fresh {
@@ -1194,6 +1193,10 @@ impl Folder {
                 held: None,
                 writes,
                 named,
+                body: bound
+                    .filter(|_| in_step)
+                    .filter(|bound| bound.content_hash == file.hash)
+                    .and_then(|bound| Some(bound.presentation.as_ref()?.body().to_string())),
                 bytes: false,
                 blob: bound.and_then(|bound| bound.blob.clone()),
                 bases: Some(match bound {
@@ -1243,6 +1246,7 @@ impl Folder {
                 held: None,
                 writes: bound.writes.clone(),
                 named: named.cloned(),
+                body: None,
                 bytes: false,
                 blob: bound.blob.clone(),
                 bases: Some(bases),
@@ -1277,6 +1281,7 @@ impl Folder {
                 held: Some(reason),
                 writes,
                 named: named.cloned(),
+                body: None,
                 bytes: bound.blob.is_some(),
                 blob: bound.blob.clone(),
                 bases: Some(bases),
@@ -1640,7 +1645,10 @@ impl Folder {
                 identity: file.recorded_mark(),
                 content_hash: file.hash.clone(),
                 presentation: (file.unreadable.is_none() && !kept.bytes).then(|| {
-                    let presentation = file.document().presentation();
+                    let mut presentation = file.document().presentation();
+                    if let Some(body) = &kept.body {
+                        presentation = presentation.with_body(body);
+                    }
                     match kept.named {
                         Some((field, title)) => presentation.with(&field, title),
                         None => presentation,

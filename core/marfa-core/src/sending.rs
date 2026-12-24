@@ -334,6 +334,9 @@ impl Core {
         let mut conn = self.conn()?;
         let tx = conn.transaction()?;
         let discarded = store::discard(&tx, id)?;
+        if discarded {
+            crate::folder::state::let_go_of_refused(&tx, id)?;
+        }
         row_writes::flush(&tx)?;
         tx.commit()?;
         Ok(discarded)

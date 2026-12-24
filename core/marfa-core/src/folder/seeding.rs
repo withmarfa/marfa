@@ -2,76 +2,14 @@ use std::path::Path;
 
 use super::bases::{self, Bases, Generation, How, Since};
 use super::{
-    BoundFiles, Catalog, EdgeTypes, Folder, Hold, Names, Result, bytes_of, carries_frontmatter,
-    document, line_of, state,
+    BoundFiles, Catalog, EdgeTypes, Folder, Names, Result, bytes_of, carries_frontmatter, document,
+    line_of, state,
 };
 use crate::model::Verdict;
 
-const FILES_READ_AGAIN: &str = "folder_files_read_again";
-
 impl Folder {
-    pub(super) fn seed_unseeded(&self) -> Result<()> {
-        self.seed_records()?;
-        self.untake_misread()
-    }
-
-    // Once for a store, before the scan passes over files whose stats are unchanged and before a pull writes: a file an earlier build read as another document holds text its item lacks.
-    fn untake_misread(&self) -> Result<()> {
-        let bound = {
-            let conn = self.core.conn()?;
-            if crate::store::meta_get(&conn, FILES_READ_AGAIN)?.is_some() {
-                return Ok(());
-            }
-            state::every_bound(&conn)?
-        };
-        let misread: Vec<state::Bound> = bound
-            .into_iter()
-            .filter(|bound| self.reads_otherwise(bound))
-            .collect();
-        let conn = self.core.conn()?;
-        let tx = conn.unchecked_transaction()?;
-        for bound in misread {
-            state::bind(
-                &tx,
-                &state::Bound {
-                    content_hash: state::UNTAKEN.into(),
-                    written_hash: None,
-                    ..bound
-                },
-            )?;
-        }
-        crate::store::meta_set(&tx, FILES_READ_AGAIN, "1")?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    fn reads_otherwise(&self, bound: &state::Bound) -> bool {
-        if bound.blob.is_some() || !carries_frontmatter(Path::new(&bound.path)) {
-            return false;
-        }
-        let bytes = match self.read(self.root.join(&bound.path)) {
-            Ok(bytes) => bytes,
-            Err(error) => return error.kind() != std::io::ErrorKind::NotFound,
-        };
-        if state::hash(&bytes) != bound.content_hash {
-            return false;
-        }
-        let Ok(text) = std::str::from_utf8(&bytes) else {
-            return false;
-        };
-        let read = document::read(text);
-        let held = matches!(bound.held, Some(Hold::Unreadable(_)));
-        if read.unreadable.is_some() {
-            return !held;
-        }
-        held || bound
-            .presentation
-            .as_ref()
-            .is_some_and(|recorded| recorded.body() != read.body)
-    }
-
     /// folder-documents/version-record-seeded: gives each binding the store upgraded without a record one, from the binding and the copy alone.
-    fn seed_records(&self) -> Result<()> {
+    pub(super) fn seed_unseeded(&self) -> Result<()> {
         let unseeded = state::records_unseeded(&*self.core.conn()?)?;
         if unseeded.is_empty() {
             return Ok(());

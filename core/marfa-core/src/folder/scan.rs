@@ -15,9 +15,9 @@ use super::{
     KEPT_LOOK, Lists, Look, Lost, Names, OnceCell, Path, PathBuf, Peers, RENAME_GRACE, Resolver,
     Result, ScanReport, Scanned, Settings, Unsure, Value, Waiting, Walked, bytes_of, bytes_type,
     captured_identities, carries_frontmatter, copy_refused, document, embeds, executable, fields,
-    held_by_removal, id_named, identity, is_document, landing, line_of, lines,
-    local_admission_refusal, local_properties_refusal, named_by_its_file, near_limit, one_per_name,
-    placement, removal_holds, stat_metadata, state, suited, swap_root, text_of, typed_title,
+    held_by_removal, held_until_reread, id_named, identity, is_document, landing, line_of, lines,
+    local_admission_refusal, named_by_its_file, near_limit, one_per_name, placement, removal_holds,
+    stat_metadata, state, suited, swap_root, text_of, typed_title,
 };
 
 /// The files a removal's hold keeps waiting in one scan.
@@ -1698,7 +1698,7 @@ impl Folder {
                 }) if bound.path == file.key
                     && left.as_ref().is_none_or(|left| *left == file.key) =>
                 {
-                    if bound.content_hash == file.hash && !local_properties_refusal(&bound) {
+                    if bound.content_hash == file.hash && !held_until_reread(&bound) {
                         let waiting = unanswered.contains(&item_id);
                         let mut bound = bound;
                         // folder-files/unproven-executable-baseline: a permission changed since binding is the person's, and is sent from now on.

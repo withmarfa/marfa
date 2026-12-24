@@ -206,7 +206,7 @@ pub struct Refused {
     pub change: Change,
     pub save: i64,
     pub reason: String,
-    /// The refused content write, which stays in the queue until the person discards it.
+    /// The queued write the server refused; a refusal of the copy's own checks names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write: Option<String>,
     /// Where the server's log stood when it refused an edge create: `folder-sync/refused-edge-line-met`.
@@ -1307,6 +1307,19 @@ pub fn records_refused(conn: &Connection) -> Result<Vec<ItemRecord>, CoreError> 
         "WHERE json_valid(writes) AND json_array_length(writes, '$.refused') > 0",
         [],
     )
+}
+
+/// Takes a write the person discarded off each file's record. Call in the transaction that takes it out of the queue.
+pub(crate) fn let_go_of_refused(conn: &Connection, write: &str) -> Result<(), CoreError> {
+    for mut record in records_refused(conn)? {
+        let refused = &mut record.bound.writes.refused;
+        let before = refused.len();
+        refused.retain(|refused| refused.write.as_deref() != Some(write));
+        if refused.len() != before {
+            record.keep_writes(conn)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn bound_to_lost_items(conn: &Connection) -> Result<Vec<String>, CoreError> {

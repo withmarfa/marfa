@@ -6143,6 +6143,14 @@ describe("what frontmatter says", () => {
 
   const ruled = "First.\n\n---\n\nSecond.\n";
 
+  /** A file's bytes as `folder_files` records them: FNV-1a, 64 bits. */
+  function recordedHash(text: string): string {
+    let sum = 0xcbf29ce484222325n;
+    for (const byte of Buffer.from(text))
+      sum = BigInt.asUintN(64, (sum ^ BigInt(byte)) * 0x100000001b3n);
+    return sum.toString(16).padStart(16, "0");
+  }
+
   async function pulledNote(label: string) {
     const id = "01a00000-0000-7000-8000-000000001412";
     const pulled = await folderHarness(label, {
@@ -6217,6 +6225,86 @@ describe("what frontmatter says", () => {
     ]);
     expect(read(pulled, "Held.md")).toBe(edited);
     expect(rows.get(id)?.properties.body).toBe("as it was\n");
+  });
+
+  it("sends the text an earlier build read past before a pull writes over the file, and keeps the file once its item is in the bin", async () => {
+    const id = "01a00000-0000-7000-8000-000000001413";
+    const short = { title: "Held", body: "\nSecond.\n" };
+    const caughtUp = async (label: string, slipped: boolean, away: boolean) => {
+      const changed = away
+        ? { id, version: 2, properties: short, state: "trashed" }
+        : { id, version: 2, properties: { ...short, place: "phone" } };
+      const aged = await folderHarness(label, {
+        items: { "core.note": [{ item: { id, properties: short } }] },
+        events: [
+          copyReplay("2", [
+            copyItemEvent(
+              "2",
+              away ? "item.trashed" : "item.updated",
+              wireItem(changed),
+            ),
+          ]),
+        ],
+      });
+      harness = aged;
+      const rows = scriptFolderWrites(aged, {
+        door: (door) => {
+          door.keepHistory(id, [door.rows.get(id)!]);
+          door.rows.set(id, { ...changed, source_id: null });
+        },
+      });
+      expect((await aged.folder.pull()).ok).toBe(true);
+      if (slipped) {
+        const front = read(aged, "Held.md").split("\n---\n")[0]!;
+        const text = `${front}\n--- \n${ruled}`;
+        put(aged, "Held.md", text);
+        const db = new DatabaseSync(join(aged.dir, ".marfa", "core.sqlite"));
+        try {
+          db.prepare(
+            "UPDATE folder_files SET content_hash = :hash, written_hash = :hash WHERE path = 'Held.md'",
+          ).run({ hash: recordedHash(text) });
+        } finally {
+          db.close();
+        }
+      }
+      expect((await aged.folder.device().catchUp()).ok).toBe(true);
+      const pulled = await aged.folder.pull();
+      expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+      return { aged, rows, report: pulled.ok ? pulled.value : undefined };
+    };
+
+    // The witnesses: the same file with nothing its item lacks is written over, and removed.
+    const plain = await caughtUp("folder-short-plain", false, false);
+    expect(plain.report?.rewritten).toBe(1);
+    await plain.aged.stop();
+    const gone = await caughtUp("folder-short-gone", false, true);
+    expect(gone.report?.removed).toBe(1);
+    await gone.aged.stop();
+
+    const { aged, rows, report } = await caughtUp("folder-short", true, false);
+    expect([report?.rewritten, report?.unwritten]).toEqual([0, 1]);
+    expect(read(aged, "Held.md")).toContain(`\n--- \n${ruled}`);
+    const pushed = await aged.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(rows.get(id)?.properties).toMatchObject({
+      body: ruled,
+      place: "phone",
+    });
+    expect((await aged.folder.pull()).ok).toBe(true);
+    const written = read(aged, "Held.md");
+    expect(written).toContain("place: phone");
+    expect(written).toContain(`\n--- \n${ruled}`);
+    await aged.stop();
+
+    const binned = await caughtUp("folder-short-binned", true, true);
+    expect([binned.report?.removed, binned.report?.kept]).toEqual([0, 1]);
+    const settled = await binned.aged.folder.push();
+    expect(settled.ok, JSON.stringify(settled)).toBe(true);
+    expect(read(binned.aged, "Held.md")).toContain(`\n--- \n${ruled}`);
+    expect([sentUpdates(binned.aged).length, sentTitles(binned.aged)]).toEqual([
+      0,
+      [],
+    ]);
   });
 
   it("holds a file whose frontmatter does not parse", async () => {

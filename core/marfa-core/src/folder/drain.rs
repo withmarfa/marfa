@@ -525,7 +525,7 @@ impl Folder {
                                     None => code,
                                 },
                             ),
-                            write: (row.kind == WriteKind::UpdateItem).then(|| row.id.clone()),
+                            write: Some(row.id.clone()),
                             change,
                             save,
                             after,

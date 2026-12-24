@@ -2398,6 +2398,69 @@ describe("what a pull does with a file whose item stops matching", () => {
   });
 });
 
+describe("what a discard does for the file of a refused write", () => {
+  const id = "01a00000-0000-7000-8000-0000000000d2";
+  const other = "01a00000-0000-7000-8000-0000000000d3";
+  it.each([
+    ["edit", "update_item", "place: only here\n"],
+    ["tag", "add_tag", "tags:\n  - mine\n"],
+    ["state", "transition_item", "state: archived\n"],
+    ["edge", "create_edge", `about: "[[${other}]]"\n`],
+  ])(
+    "lets go of a refused %s once its write is discarded, and writes the item over the file",
+    async (_, kind, line) => {
+      const note = (named: string, title: string) => ({
+        item: { id: named, properties: { title, body: "body\n" } },
+      });
+      const made = await folderHarness(`folder-discarded-${kind}`, {
+        items: { "core.note": [note(id, "mine"), note(other, "other")] },
+        settings: { query: { state: ["active", "archived"] } },
+      });
+      harness = made;
+      const refused = () => refusal(400, "validation_error", "Not taken");
+      const edges = new EdgeDoor();
+      edges.placing = (edge) =>
+        edge.edge_type === "about" ? refused() : undefined;
+      // Before the door's own, so that this answer is the one given.
+      made.server.answer("POST", /^\/items\/[^/]+\/transition$/, refused);
+      scriptFolderWrites(made, { updating: refused, tagging: refused, edges });
+      expect((await made.folder.pull()).ok).toBe(true);
+      const agreed = read(made, "mine.md");
+      put(made, "mine.md", agreed.replace("---\n", `---\n${line}`));
+
+      const flag = async () => {
+        const status = await made.folder.status();
+        expect(status.ok, JSON.stringify(status)).toBe(true);
+        return (
+          status.ok &&
+          status.value.files.find((file) => file.path === "mine.md")?.flag
+        );
+      };
+      const pushed = await made.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      expect(await flag()).toBe("refused");
+      // The witness: refused and not discarded, the file keeps what was typed.
+      expect((await made.folder.pull()).ok).toBe(true);
+      expect(read(made, "mine.md")).toContain(line);
+
+      const queue = await made.folder.device().queue();
+      const refusals = queue.ok
+        ? queue.value.filter((row) => row.verdict === "refused")
+        : [];
+      expect(refusals.map((row) => row.kind)).toEqual([kind]);
+      expect(await made.folder.device().discard(refusals[0]!.id)).toMatchObject(
+        {
+          ok: true,
+          value: true,
+        },
+      );
+      expect(await flag()).toBeFalsy();
+      expect((await made.folder.pull()).ok).toBe(true);
+      expect(read(made, "mine.md")).toBe(agreed);
+    },
+  );
+});
+
 describe("what a pull does with a file whose item is purged", () => {
   const purged = {
     id: "01a00000-0000-7000-8000-0000000000d2",
