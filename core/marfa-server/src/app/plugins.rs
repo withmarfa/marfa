@@ -9,7 +9,7 @@ use super::App;
 use super::access::{Caller, Level, Permission};
 use super::catalog::{self, Catalog, Origin, Snapshot};
 use super::clock::Stamp;
-use super::items::reading;
+use super::items::{self, reading};
 use super::refusal::{Code, Refusal, Result};
 use super::{connector_hosts, connector_settings, edge_types, types};
 
@@ -383,6 +383,7 @@ pub async fn install(
     require_shape(&bundle)?;
     require_server(app, &bundle)?;
     let cache = app.catalog_handle();
+    let seeds = app.settings.seeds();
     let answered = app
         .write(caller, "plugin.install", move |unit| {
             let caller = &unit.caller;
@@ -445,6 +446,7 @@ pub async fn install(
                 &name,
                 &definitions,
                 held.as_ref().map(|held| &held.manifest),
+                || items::thinning::instance_policy(unit.tx(), &seeds),
                 &unit.at,
             )?;
             edge_types::install(unit, &catalog, &bundle_objects(&bundle, "edge_types"))?;
