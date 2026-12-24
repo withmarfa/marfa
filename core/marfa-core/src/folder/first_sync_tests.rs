@@ -27,6 +27,8 @@ fn a_new_file_whose_binding_fails_leaves_nothing_and_is_one_item_after_the_next_
             .unwrap();
         folder.scan().unwrap_err();
         assert!(folder.core.queue().unwrap().is_empty(), "{name}");
+        // The witness: the stopped scan had put the bytes in the cache.
+        assert_eq!(cached(&folder) > 0, uploads == 1, "{name}");
         folder.core.set_file_budget(FileBudget::Bytes(0)).unwrap();
         assert_eq!(cached(&folder), 0, "{name}: bytes nothing names stayed");
         folder

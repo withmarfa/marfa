@@ -519,6 +519,7 @@ impl Folder {
                 }
             };
         let mut taken = false;
+        let mut refused_edges = Vec::new();
         let created = self
             .core
             .write_create(&draft, crate::Body::Folder, |tx, created| {
@@ -549,7 +550,7 @@ impl Folder {
                     item_id,
                     settings,
                     Some((&document.front, edge_types)),
-                    flagged,
+                    &mut refused_edges,
                 )?
                 .add_to(&mut writes);
                 let form = Self::form_in(tx, item_id, &document, edge_types)?;
@@ -577,13 +578,13 @@ impl Folder {
             }
             other => other?,
         };
+        flagged.append(&mut refused_edges);
         landing::crash_if_named(&file.path, "crash-after-item-made");
         let item_id = named_item(&created, &file.key)?;
         work.push(self.edge_work(file, item_id, None)?);
         Ok(true)
     }
 
-    /// Makes the first placement a record of the file holds as refused. Where a removal holds the item, or it is not among the copy's live rows, the refusal stays.
     pub(super) fn place_refused(
         &self,
         conn: &Connection,
@@ -594,10 +595,7 @@ impl Folder {
         writes: &mut state::Writes,
     ) -> Result<()> {
         match self.place_in(conn, item_id, path, form, withheld) {
-            Err(error)
-                if removal_holds(&error)
-                    || matches!(&error, CoreError::NotFound { server: None, code, .. } if code == "item_not_found") =>
-            {
+            Err(error) if removal_holds(&error) => {
                 writes.keep_refused(state::Refused {
                     change: state::Change::InitialPlacement,
                     reason: local_refusal_reason(&error),
@@ -715,6 +713,7 @@ impl Folder {
             .source
             .as_deref()
             .ok_or_else(|| CoreError::Io("file not captured".into()))?;
+        let mut refused_edges = Vec::new();
         self.core
             .create_file_item_from(&file.path, source, &draft, |tx, created| {
                 let item_id = named_item(created, &file.key)?;
@@ -728,11 +727,19 @@ impl Folder {
                     ..Kept::default()
                 };
                 Self::record_made_outside(tx, item_id, ItemState::Active, settings)?;
-                Self::queue_default_edges(tx, &file.key, item_id, settings, None, flagged)?
-                    .add_to(&mut kept.writes);
+                Self::queue_default_edges(
+                    tx,
+                    &file.key,
+                    item_id,
+                    settings,
+                    None,
+                    &mut refused_edges,
+                )?
+                .add_to(&mut kept.writes);
                 self.place_in(tx, item_id, &file.key, None, withheld)?;
                 Self::bind_in(tx, file, item_id, Default::default(), Vec::new(), kept)
             })?;
+        flagged.append(&mut refused_edges);
         landing::crash_if_named(&file.path, "crash-after-item-made");
         Ok(())
     }
