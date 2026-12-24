@@ -1412,7 +1412,8 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
             unheard(Subject::Item, &held.id)?;
             continue;
         };
-        let Some(against) = item_against(http, stop, &held, server.as_ref())? else {
+        let against = item_against(http, stop, &held, server.as_ref())?;
+        let Some(against) = against.or(folder.then_some(Against::Unheld)) else {
             unheard(Subject::Item, &held.id)?;
             continue;
         };

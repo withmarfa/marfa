@@ -1194,7 +1194,7 @@ If a catch-up or a hydration of a folder's copy finds the item of a write from t
 
 ### `folder-setup/restored-aged-history-silent`
 
-When a device fills a folder's copy in place because its cursor aged out (`device/expire-aged-cursor`), and the copy holds an item at the version and fingerprint the server answered for the last write from the folder to that item whose answer the device keeps (`device/receipt-shown-kept`), a device MUST hold the item's file as `folder-files/unproven-held` gives where the server holds the item at a later version and its history does not hold that version.
+When a device fills a folder's copy in place because its cursor aged out (`device/expire-aged-cursor`), and the copy holds an item at the version and fingerprint the server answered for the last write from the folder to that item whose answer the device keeps (`device/receipt-shown-kept`), a device MUST hold the item's file as `folder-files/unproven-held` gives where the server holds the item at a later version and its history does not hold that version or its read is refused as `device/expire-write-unreadable` gives.
 
 **Reason:** a log that aged past the cursor shows neither the write nor a restore, and a thinned history looks the same on a server that kept the write and on a restored one, so taking the later version can write over the only copy of what the person wrote. The device then compares the file's text as for any file whose base is unproven, and keeps it as a conflicted copy where nothing matches. An edit answered more than 30 days before is not checked (`device/restored-aged-cursor-checked`).
 

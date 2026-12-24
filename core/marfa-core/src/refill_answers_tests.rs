@@ -381,7 +381,14 @@ fn an_answer_to_an_item_the_server_does_not_give_waits_for_a_refill_that_brings_
 }
 
 #[test]
-fn a_refill_holds_the_file_of_a_shown_edit_whose_version_the_history_let_go() {
+fn a_refill_holds_the_file_of_a_shown_edit_whose_version_the_history_does_not_show() {
+    let refused = || certified(scripted::refusal(403, "forbidden"));
+    for told in [history(0, &[(6, "theirs")]), refused()] {
+        shown_edit_held(told);
+    }
+}
+
+fn shown_edit_held(told: Answer) {
     let server = Scripted::start();
     let core = folder(&server, 1);
     bound(&server, &core, 0);
@@ -396,7 +403,7 @@ fn a_refill_holds_the_file_of_a_shown_edit_whose_version_the_history_let_go() {
     core.catch_up().unwrap_err();
     log(&server, &core, None);
     listed(&server, vec![titled(0, 7, "theirs")]);
-    server.on("/items/n0000/versions", vec![history(0, &[(6, "theirs")])]);
+    server.on("/items/n0000/versions", vec![told]);
     hydrate(&core).unwrap();
     assert!(held(&core, 0));
 }
