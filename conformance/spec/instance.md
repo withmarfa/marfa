@@ -1740,7 +1740,7 @@ If a credential without `backups.manage` sends `GET /backups`, `POST /backups` o
 
 ### `instance/backup-restore`
 
-When a caller the operation admits sends `POST /backups/{instance_id}/{name}/restore`, the server MUST restore the backup of that name in that instance's folder from the object store or the backup folder as `POST /restore` restores the archive its manifest and parts make.
+When a caller the operation admits sends `POST /backups/{instance_id}/{name}/restore`, the server MUST restore the backup of that name in that instance's folder from the object store or the backup folder as `POST /restore` restores the archive its manifest and parts make, except where `archive/restore-edge-access-backup`, `archive/restore-edge-type-backup`, `archive/restore-strict-backup` and `blobs/restore-backup` say otherwise.
 
 **Reason:** the server reads the backup itself, so a restore after a move needs no copy of the backup on the owner's computer.
 

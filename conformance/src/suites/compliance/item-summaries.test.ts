@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { mint } from "../../utils/connector-plugin.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -519,4 +521,59 @@ it("keeps archived items, exact types and source filtering while excluding syste
   expect(await hidden.json()).toEqual({ data: [], next_cursor: null });
   const unaffected = await owner("/items/summaries?type=core.bookmark");
   expect(((await unaffected.json()) as Page).data).toHaveLength(1);
+});
+it("names a part after a host only for a credential that reads the host's type, in the summaries, the bin and a q match", async () => {
+  const unique = randomUUID().slice(0, 8);
+  const title = `Offer ${unique}`;
+  const made = async (type: string, properties: unknown) => {
+    const answer = await key("/items", { type, properties });
+    expect(answer.status).toBe(201);
+    return ((await answer.json()) as { item: Summary }).item.id;
+  };
+  const host = await made("core.note", { title });
+  const [listed, binned] = [
+    await made("core.highlight", { text: "a passage" }),
+    await made("core.highlight", { text: "another" }),
+  ];
+  for (const from_id of [listed, binned]) {
+    const edge = { from_id, to_id: host, edge_type: "excerpt-of" };
+    expect((await key("/edges", edge)).status).toBe(201);
+  }
+  const trashed = await owner(`/items/${binned}?version=1`, {
+    method: "DELETE",
+  });
+  expect(trashed.status).toBe(200);
+
+  const doors = [
+    ["/items/summaries", listed],
+    ["/trash", binned],
+  ] as const;
+  for (const [reads, name, matches] of [
+    [{ "core.note": "read" }, `Excerpt From ${title}`, true],
+    [{}, "Untitled", false],
+  ] as const) {
+    const minted = await mint(
+      server,
+      `part-reach-${randomUUID()}`,
+      ["items.purge"],
+      { "core.highlight": "write", ...reads },
+    );
+    for (const [door, id] of doors) {
+      const page = async (query: string) => {
+        const answer = await fetch(
+          `${server.apiUrl}${door}?type=core.highlight&${query}`,
+          { headers: { authorization: `Bearer ${minted.key}` } },
+        );
+        expect(answer.status).toBe(200);
+        return ((await answer.json()) as Page).data;
+      };
+      const row = (await page("limit=100")).find((held) => held.id === id);
+      expect(row?.name, door).toBe(name);
+      const found = await page(`q=${encodeURIComponent(title)}`);
+      expect(
+        found.map((held) => held.id),
+        door,
+      ).toEqual(matches ? [id] : []);
+    }
+  }
 });

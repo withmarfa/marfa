@@ -5,6 +5,7 @@ mod read;
 mod rows;
 pub mod write;
 
+use marfa_rules::catalog;
 use marfa_rules::edges::OnDelete;
 use rusqlite::Transaction;
 use serde::Serialize;
@@ -156,8 +157,8 @@ pub(crate) fn sources_of(tx: &Transaction<'_>, id: &str, edge_type: &str) -> Res
     Ok(found.into_iter().map(|edge| edge.from_id).collect())
 }
 
-pub fn to_types(tx: &Transaction<'_>, edge_type: &str) -> Result<Vec<String>> {
-    rows::to_types(tx, edge_type)
+pub fn types_at(tx: &Transaction<'_>, edge_type: &str, end: catalog::End) -> Result<Vec<String>> {
+    rows::types_at(tx, edge_type, end)
 }
 
 pub fn holds_type_under_vendor(tx: &Transaction<'_>, vendor: &str) -> Result<bool> {

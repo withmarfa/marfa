@@ -1,5 +1,6 @@
 //! Placed bytes stay unrecorded and queued for deletion until the restore's write records them.
 
+use std::collections::HashSet;
 use std::io;
 use std::sync::Arc;
 
@@ -142,6 +143,18 @@ pub fn record(
         )?;
     }
     Ok(())
+}
+
+impl Placed {
+    /// The files asked for that no store holds, not even archived.
+    pub fn nowhere(&self) -> HashSet<String> {
+        let archived: HashSet<&String> = self.archived.iter().collect();
+        self.missing
+            .iter()
+            .filter(|hash| !archived.contains(hash))
+            .cloned()
+            .collect()
+    }
 }
 
 pub fn unwritten(error: io::Error) -> crate::app::refusal::Refusal {

@@ -954,11 +954,13 @@ export interface RestoreArchiveResponse {
   types_kept: string[];
   edge_types_registered: number;
   edge_types_kept: string[];
+  edge_types_skipped_reasons: Record<string, number>;
   edges_imported: number;
   edges_skipped: number;
   edges_skipped_reasons: Record<string, number>;
   blobs_imported: number;
   blobs_missing: string[];
+  blobs_not_lent: number;
   type_icons_added: number;
   type_icons_skipped: number;
   type_icons_skipped_reasons: Record<string, number>;

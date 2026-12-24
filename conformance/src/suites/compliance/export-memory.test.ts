@@ -1,6 +1,3 @@
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import {
@@ -9,6 +6,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { clientsFor } from "../../utils/own-blob-server.js";
+import { serverRssMiB } from "../../utils/server-memory.js";
 
 // Bounded in bytes, not in items, on a server of its own.
 const BODY_BYTES = 768 * 1024;
@@ -24,25 +22,6 @@ const NO_BACKUPS = { MARFA_BACKUP_INTERVAL_SECONDS: "0" };
 
 let server: FreshServer | undefined;
 let working: MarfaClient;
-
-function serverRssMiB(state: string): number {
-  const group = Number(readFileSync(join(state, "server.pid"), "utf8").trim());
-  const table = execFileSync("ps", ["-axo", "pgid=,rss=,command="], {
-    encoding: "utf8",
-  });
-  let kib = 0;
-  for (const row of table.split("\n")) {
-    const [pgid, rss, ...command] = row.trim().split(/\s+/);
-    if (Number(pgid) === group && command.join(" ").includes("marfa-server")) {
-      kib += Number(rss);
-    }
-  }
-  expect(
-    kib,
-    "no server process was found in the server's group",
-  ).toBeGreaterThan(0);
-  return kib / 1024;
-}
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 

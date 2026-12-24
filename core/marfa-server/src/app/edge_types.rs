@@ -1,12 +1,14 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use marfa_rules::builtin;
+use marfa_rules::catalog::End;
+use marfa_rules::edges::OnDelete;
 use marfa_rules::number::same_object;
 use marfa_rules::schema::{
     EdgeIssues, Issue, Judging, Obj, constraint_evolution_changes, edge_id, edge_type_from_request,
     read_edge_keys, request_shape, restored_edge_type, unread_edge_keys,
 };
-use rusqlite::params;
+use rusqlite::{Transaction, params};
 use serde_json::Value;
 
 use super::App;
@@ -215,7 +217,7 @@ pub async fn register(app: &App, caller: &Caller, body: Obj) -> Result<(bool, Va
                 ));
             }
             let built = edge_type_from_request(&body, &taken, Judging::Register).map_err(refusal_of)?;
-            require_stored_to_items(unit, &id, &built)?;
+            require_stored_taken(unit.tx(), caller, &id, &built)?;
             unit.tx().execute(
                 "INSERT INTO edge_types (id, reverse_name, created_by, definition, created_at, updated_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
@@ -237,17 +239,41 @@ pub async fn register(app: &App, caller: &Caller, body: Obj) -> Result<(bool, Va
     Ok((outcome.0, presented(outcome.1)))
 }
 
-/// A type that cascades asks of each stored to item what writing such an edge asks. The
-/// refusal names no type, since the to item can be one the caller cannot read.
-fn require_stored_to_items(unit: &Unit<'_, '_>, id: &str, built: &Obj) -> Result<()> {
-    if text_of(built, "cascade_on_delete") != Some("cascade") {
+fn takes(edge: &Obj) -> Option<End> {
+    OnDelete::of(text_of(edge, "cascade_on_delete")).takes()
+}
+
+pub fn taking_gained(catalog: &Catalog, archived: &[Obj]) -> HashSet<String> {
+    let archived: HashMap<&str, Option<End>> = archived
+        .iter()
+        .filter_map(|edge| Some((text_of(edge, "id")?, takes(edge))))
+        .collect();
+    catalog
+        .edge_types
+        .iter()
+        .filter_map(|edge| {
+            let id = text_of(edge, "id")?;
+            let end = takes(edge)?;
+            (archived.get(id) != Some(&Some(end))).then(|| id.to_string())
+        })
+        .collect()
+}
+
+// The refusal names no type, since the item can be one the caller cannot read.
+fn require_stored_taken(
+    tx: &Transaction<'_>,
+    caller: &Caller,
+    id: &str,
+    built: &Obj,
+) -> Result<()> {
+    let Some(end) = takes(built) else {
         return Ok(());
-    }
-    for to_type in edges::to_types(unit.tx(), id)? {
-        unit.caller.require_cascade_to(&to_type).map_err(|_| {
+    };
+    for type_id in edges::types_at(tx, id, end)? {
+        caller.require_taken(&type_id).map_err(|_| {
             Refusal::new(
                 Code::TypeNotPermitted,
-                "This edge type cannot cascade onto the to items its stored edges hold.",
+                "Deleting an item could trash items you may not write, through edges stored under this ID.",
             )
         })?;
     }
@@ -302,9 +328,31 @@ pub struct Restoring {
     fresh: Vec<Obj>,
     pub skipped: usize,
     pub kept: Vec<String>,
+    pub refused: usize,
 }
 
 impl Restoring {
+    pub fn require_stored_taken(&self, tx: &Transaction<'_>, caller: &Caller) -> Result<()> {
+        self.fresh.iter().try_for_each(|built| {
+            let id = text_of(built, "id").unwrap_or_default();
+            require_stored_taken(tx, caller, id, built)
+                .map_err(|refused| refused.with_detail("edge_type", id))
+        })
+    }
+
+    /// Leaves out each edge type `require_stored_taken` would refuse.
+    pub fn leave_out_refused(&mut self, tx: &Transaction<'_>, caller: &Caller) -> Result<()> {
+        for built in std::mem::take(&mut self.fresh) {
+            let id = text_of(&built, "id").unwrap_or_default();
+            match require_stored_taken(tx, caller, id, &built) {
+                Ok(()) => self.fresh.push(built),
+                Err(refused) if refused.code == Code::TypeNotPermitted => self.refused += 1,
+                Err(refused) => return Err(refused),
+            }
+        }
+        Ok(())
+    }
+
     pub fn registered(&self) -> usize {
         self.fresh.len()
     }
@@ -319,6 +367,7 @@ pub fn plan_restored(catalog: &Catalog, archived: &[Obj]) -> Result<Restoring> {
         fresh: Vec::new(),
         skipped: 0,
         kept: Vec::new(),
+        refused: 0,
     };
     let mut taken: HashSet<String> = all(catalog)?.iter().flat_map(names_of).collect();
     taken.extend(catalog.unread_edge_names.iter().cloned());
@@ -442,7 +491,8 @@ pub fn install(unit: &Unit<'_, '_>, catalog: &Catalog, definitions: &[Obj]) -> R
                 changed = true;
             }
             None => {
-                require_stored_to_items(unit, &id, &built)?;
+                require_stored_taken(unit.tx(), &unit.caller, &id, &built)
+                    .map_err(|refused| refused.with_detail("edge_type", id.as_str()))?;
                 unit.tx().execute(
                     "INSERT INTO edge_types (id, reverse_name, created_by, definition, created_at, updated_at) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
