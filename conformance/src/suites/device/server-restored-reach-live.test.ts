@@ -19,6 +19,7 @@ import {
   title,
   value,
   world,
+  writesTo,
   type World,
 } from "./server-restored.shared.js";
 
@@ -147,6 +148,73 @@ describe("a server restored behind work this device sent it, where the reach cha
       expect((await w.client().getItem(removed.id)).status).toBe(404);
       const edges = await w.client().getEdge(edge.edge_id ?? "");
       expect(edges.ok, JSON.stringify(edges.error)).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps each link a page made behind a move that changed the reach, in a drain no hydration followed before the restore",
+    async () => {
+      const w = await world("restored-reach-page");
+      const [from, onto, hub] = [
+        await note(w.client(), "from"),
+        await note(w.client(), "onto"),
+        await note(w.client(), "hub"),
+      ];
+      const ends: string[] = [];
+      // The fewest edge creates a drain sends in a page (`queue-and-verdicts/page-edge-floor`).
+      for (let at = 0; at < 50; at += 1)
+        ends.push((await note(w.client(), `end ${String(at)}`)).id);
+      const linked = await w.client().createEdge({
+        from_id: from.id,
+        to_id: hub.id,
+        edge_type: "supersedes",
+      });
+      expect(linked.ok, JSON.stringify(linked.error)).toBe(true);
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      const links = async (): Promise<string[]> => {
+        const read = await w.client().listItemEdges(hub.id, {
+          edge_type: "references",
+          limit: 100,
+        });
+        expect(read.ok, JSON.stringify(read.error)).toBe(true);
+        return read.data.data.map((edge) => edge.to_id).sort();
+      };
+
+      value(
+        await w.device.updateEdge(linked.data.edge.id, {
+          from_id: onto.id,
+          properties: {},
+          version: linked.data.edge.version,
+        }),
+      );
+      value(
+        await w.device.create({
+          type: "core.note",
+          sourceId: `row-${randomUUID()}`,
+          properties: { title: "saved" },
+          edges: { references: [hub.id] },
+        }),
+      );
+      for (const target of ends)
+        value(
+          await w.device.createEdge({
+            source: hub.id,
+            target,
+            type: "references",
+          }),
+        );
+      expect(expired(await w.device.drain())).toBe("copy_expired");
+      expect(writesTo(w, "POST /edges/bulk")).toHaveLength(1);
+      expect(await links()).toEqual([...ends].sort());
+
+      await w.restore(image);
+      expect(await links()).toEqual([]);
+      value(await w.device.hydrate(["core.note"], "library"));
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect(await links()).toEqual([...ends].sort());
     },
     TIMEOUT,
   );

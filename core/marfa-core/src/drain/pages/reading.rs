@@ -266,7 +266,8 @@ pub(super) fn settle(
 ///
 /// Once the reach has changed, the pass goes on to the edits behind each edge
 /// with no read made (`queue-and-verdicts/edge-from-move-reads-owed`), so they
-/// move onto the version the page made here and no receipt is left.
+/// move onto the version the page made here, and the answer kept names that
+/// version for a restore to be found by (`device/receipt-unshown-kept`).
 fn owe(
     pass: &mut Pass<'_>,
     standing: &mut Standing<'_, '_>,
@@ -286,27 +287,40 @@ fn owe(
             let Some(owed) = store::owed_of(&tx, row)? else {
                 continue;
             };
+            let made = pass.reach.changed().then(|| AnsweredAt {
+                version: 1,
+                item: None,
+                made: Some(1),
+                print: fingerprint(row),
+            });
+            let answer = match &made {
+                Some(made) => {
+                    let mut answer: serde_json::Value = serde_json::from_str(entry)?;
+                    answer["edge"] = serde_json::json!({
+                        "id": owed.id,
+                        "version": made.version,
+                        "fingerprint": made.print,
+                    });
+                    answer.to_string()
+                }
+                None => entry.clone(),
+            };
             store::record_verdict(
                 &tx,
                 &row.id,
                 &store::Answered {
                     verdict: Verdict::Accepted,
                     reason: None,
-                    answer: Some(entry),
+                    answer: Some(&answer),
                     conflicted_copy_id: None,
                 },
             )?;
             store::owe_read_back(&tx, &owed)?;
-            if pass.reach.changed() {
-                let made = AnsweredAt {
-                    version: 1,
-                    item: None,
-                    made: Some(1),
-                    print: fingerprint(row),
-                };
-                move_edits_behind(&tx, row, Verdict::Accepted, false, &owed.id, &made)?;
-            } else {
-                store::meta_set(&tx, &receipt_key(&row.id), lane.receipt())?;
+            match made {
+                Some(made) => {
+                    move_edits_behind(&tx, row, Verdict::Accepted, false, &owed.id, &made)?;
+                }
+                None => store::meta_set(&tx, &receipt_key(&row.id), lane.receipt())?,
             }
             owing.push(*row);
         }
