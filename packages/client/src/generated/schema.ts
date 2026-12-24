@@ -53068,9 +53068,9 @@ export interface operations {
                     "application/json": {
                         /** @description How many items Marfa wrote. */
                         imported: number;
-                        /** @description How many items Marfa skipped because their ID, natural key or link is already taken on this instance. `links_taken` names those that share a link with another item of the archive, and they aren't counted here. */
+                        /** @description How many items Marfa skipped because their ID, natural key or link is already taken on this instance. `links_taken` names those whose link another item of the archive has, and they aren't counted here. */
                         duplicates: number;
-                        /** @description The items Marfa left out because another item of the archive has their link. This happens when a type gained a `link_field` after the archive was made. */
+                        /** @description The items Marfa left out because another item of the archive has their link on this instance. This can happen when a type gains a `link_field`, or an item's link changes, after the archive is made. */
                         links_taken: components["schemas"]["RestoredLinkTaken"][];
                         /** @description How many edges Marfa wrote. */
                         edges_imported: number;
@@ -53891,9 +53891,9 @@ export interface operations {
                     "application/json": {
                         /** @description How many items Marfa wrote. */
                         imported: number;
-                        /** @description How many items Marfa skipped because their ID, natural key or link is already taken on this instance. `links_taken` names those that share a link with another item of the archive, and they aren't counted here. */
+                        /** @description How many items Marfa skipped because their ID, natural key or link is already taken on this instance. `links_taken` names those whose link another item of the archive has, and they aren't counted here. */
                         duplicates: number;
-                        /** @description The items Marfa left out because another item of the archive has their link. This happens when a type gained a `link_field` after the archive was made. */
+                        /** @description The items Marfa left out because another item of the archive has their link on this instance. This can happen when a type gains a `link_field`, or an item's link changes, after the archive is made. */
                         links_taken: components["schemas"]["RestoredLinkTaken"][];
                         /** @description How many edges Marfa wrote. */
                         edges_imported: number;
