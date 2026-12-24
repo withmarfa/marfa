@@ -1794,6 +1794,14 @@ When `GET /connectors`, `GET /connectors/{id}`, `POST /connectors` or `GET /conn
 
 **Tests:** `compliance/connector-interfaces.test.ts › publishes source problems while keeping state private and preserves them across restart and key handover`.
 
+### `connectors/problems-type-not-brought`
+
+While the instance does not hold the type of one of a connector's kinds from the connector's plugin, when `GET /connectors`, `GET /connectors/{id}` or `POST /connectors` returns a registration that the connector's current key made, the server MUST include in `problems`, before the source's own, an entry with the key `type_not_brought:` followed by the type's ID and a message that names the type and the plugin.
+
+**Reason:** a key minted for the connector does not write such a type (`plugins/host-mint-holds`), and the owner learns why here and in the attention list (`instance/attention-connector-problems`). The entry is the server's own, so the source's state document does not hold it.
+
+**Tests:** `compliance/connector-hosts.test.ts › gives a connector's key write only on types its plugin brought, judged again at each mint, and names any other in the connector's problems`.
+
 ### `connectors/problems-state-write`
 
 When the connector's own key sends `PUT /connectors/{id}/state` with a valid `problems` map under its process's live hold, the server MUST answer `200` and then answer both the state document and the problems it sent at `GET /connectors/{id}/state`.

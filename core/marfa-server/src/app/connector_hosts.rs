@@ -2,12 +2,14 @@ use std::collections::BTreeSet;
 use std::net::IpAddr;
 
 use marfa_rules::plugin_connector;
+use marfa_rules::schema::Obj;
 use rusqlite::{OptionalExtension, Transaction, params};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::App;
 use super::access::{Axis, Caller, Grants, Permission};
 use super::auth::limits::{connector_link_lanes, hold_to};
+use super::catalog;
 use super::clock::Stamp;
 use super::connector_control;
 use super::connectors;
@@ -712,6 +714,43 @@ pub async fn report_sandbox(
     .await
 }
 
+fn types_brought_or_not<'a>(
+    tx: &Transaction<'_>,
+    plugin: &str,
+    section: &'a Obj,
+) -> Result<(Vec<&'a str>, Vec<&'a str>)> {
+    let (mut brought, mut others) = (Vec::new(), Vec::new());
+    for id in plugin_connector::kind_types(section) {
+        if catalog::brought_by(tx, plugin, id)? {
+            brought.push(id);
+        } else {
+            others.push(id);
+        }
+    }
+    Ok((brought, others))
+}
+
+pub(crate) fn type_problems(tx: &Transaction<'_>, key_id: &str) -> Result<Map<String, Value>> {
+    let Some(Record { plugin, .. }) = record_of_key(tx, key_id)? else {
+        return Ok(Map::new());
+    };
+    let installed = plugins::installed(tx, &plugin)?
+        .ok_or_else(|| Refusal::internal("a plugin's connector outlived its plugin"))?;
+    let Some(section) = plugins::connector_of(&installed.manifest) else {
+        return Ok(Map::new());
+    };
+    let (_, others) = types_brought_or_not(tx, &plugin, section)?;
+    Ok(others
+        .into_iter()
+        .map(|id| {
+            let said = format!(
+                "This connector gets no write access to the type {id}, because this instance holds none that the plugin {plugin} brought. To give it, remove the plugin, delete the type and install the plugin again."
+            );
+            (format!("type_not_brought:{id}"), Value::from(said))
+        })
+        .collect())
+}
+
 pub async fn mint(app: &App, caller: &Caller, plugin: String) -> Result<Value> {
     let (plain, hash) = keys::new_secret(app)?;
     app.write(caller, KEY_MINTED, move |unit| {
@@ -721,11 +760,9 @@ pub async fn mint(app: &App, caller: &Caller, plugin: String) -> Result<Value> {
             .ok_or_else(|| plugin_not_found(&plugin))?;
         let installed =
             plugins::installed(unit.tx(), &plugin)?.ok_or_else(|| plugin_not_found(&plugin))?;
-        let section = installed
-            .manifest
-            .get("connector")
-            .and_then(Value::as_object)
+        let section = plugins::connector_of(&installed.manifest)
             .ok_or_else(|| Refusal::internal("a recorded connector's plugin has no connector"))?;
+        let (types, _) = types_brought_or_not(unit.tx(), &plugin, section)?;
         let writing = |names: Vec<&str>| -> Value {
             Value::Object(
                 names
@@ -735,8 +772,7 @@ pub async fn mint(app: &App, caller: &Caller, plugin: String) -> Result<Value> {
             )
         };
         let mut grants = Grants::default();
-        grants.maps[Axis::Type as usize] =
-            Axis::Type.from_body(&writing(plugin_connector::kind_types(section)))?;
+        grants.maps[Axis::Type as usize] = Axis::Type.from_body(&writing(types))?;
         grants.maps[Axis::Edge as usize] =
             Axis::Edge.from_body(&writing(plugin_connector::edge_types(section)))?;
         end_connector_key(unit, &record)?;

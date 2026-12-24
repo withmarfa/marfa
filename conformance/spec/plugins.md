@@ -836,11 +836,11 @@ When a host's key sends `POST /connector-hosts/self/connectors/{plugin}/key` for
 
 ### `plugins/host-mint-holds`
 
-When the server mints a connector's key for its host, the server MUST give the key the connector's `source` as its own source, no permission, write in its type map on the type of each of the connector's kinds, write in its edge map on each edge type the connector's `edge_types` names, no other entry in any map, no claimed source, and `default_tier` `feed`.
+When the server mints a connector's key for its host, the server MUST give the key the connector's `source` as its own source, no permission, write in its type map on the type of each of the connector's kinds that the instance holds from that plugin (`plugins/install-provenance`), write in its edge map on each edge type the connector's `edge_types` names, no other entry in any map, no claimed source, and `default_tier` `feed`.
 
-**Reason:** the key holds what its connector writes, and its types and edge types are already installed by the plugin. A key holds the maps it was minted with until its host mints again, through a newer version of the plugin as before one.
+**Reason:** the key holds what its connector writes, and a connector's own types are the ones its plugin brought. A type of the same ID that the owner registered is the owner's. A key holds the maps it was minted with until its host mints again, through a newer version of the plugin as before one.
 
-**Tests:** `compliance/connector-hosts.test.ts › mints a connector key with the manifest's source and write on its kinds' types, which registers itself and writes its types`, `compliance/connector-reach.test.ts › mints a connector key holding write on the edge types its connector names, own and shipped, which writes both from its own item and no other`.
+**Tests:** `compliance/connector-hosts.test.ts › mints a connector key with the manifest's source and write on its kinds' types, which registers itself and writes its types`, `› gives a connector's key write only on types its plugin brought, judged again at each mint, and names any other in the connector's problems`, `compliance/connector-reach.test.ts › mints a connector key holding write on the edge types its connector names, own and shipped, which writes both from its own item and no other`.
 
 ### `plugins/host-mint-revokes`
 

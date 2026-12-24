@@ -338,6 +338,14 @@ pub fn current(
     Ok(loaded)
 }
 
+pub fn brought_by(tx: &Transaction<'_>, plugin: &str, id: &str) -> Result<bool> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT 1 FROM types WHERE id = ?1 AND origin = 'plugin' AND plugin_name = ?2",
+        )?
+        .exists([id, plugin])?)
+}
+
 pub fn reconcile(tx: &Transaction<'_>, at: &str) -> Result<()> {
     let shipped = builtin::shipped_types()
         .map_err(|error| Refusal::internal(&format!("the shipped types do not read: {error}")))?;

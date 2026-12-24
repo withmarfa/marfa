@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::catalog::Catalog;
 use crate::connector;
+use crate::grammar;
 use crate::plugin::reserved_root;
 use crate::schema::{Obj, Problem, edge_id, icon_issue};
 
@@ -851,6 +852,12 @@ pub fn restored_faults(
         if let Some(id) = kind.get("type").and_then(Value::as_str) {
             let at = format!("/connector/kinds/{}", token(index));
             judge.kind_type(&at, id, Some(types));
+            if !grammar::type_id(id).unwrap_or(false) {
+                judge.wrong(
+                    format!("{at}/type"),
+                    format!("{id} is not a type identifier"),
+                );
+            }
         }
     }
     judge.edge_types(section, Some(edge_types));

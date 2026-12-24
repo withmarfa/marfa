@@ -186,7 +186,7 @@ fn presented(tx: &Transaction<'_>, installed: &Installed, catalog: &Catalog) -> 
     }))
 }
 
-fn connector_of(bundle: &Obj) -> Option<&Obj> {
+pub(crate) fn connector_of(bundle: &Obj) -> Option<&Obj> {
     bundle.get("connector").and_then(Value::as_object)
 }
 
@@ -646,13 +646,12 @@ pub fn archived(body: &Value, row: usize) -> std::result::Result<Archived, Strin
     })
 }
 
-pub fn judge_restored(tx: &Transaction<'_>, before: &Catalog, archived: &[Archived]) -> Result<()> {
+pub fn judge_restored(tx: &Transaction<'_>, archived: &[Archived]) -> Result<()> {
     for line in archived {
         if row(tx, &line.name)?.is_some() {
             continue;
         }
-        let mut faults = plugin::restored_bundle_faults(&line.line.manifest);
-        faults.extend(claimed_types(before, line));
+        let faults = plugin::restored_bundle_faults(&line.line.manifest);
         if !faults.is_empty() {
             return Err(Refusal::validation(format!(
                 "Line {} of instance.ndjson.gz holds plugin {} with a bundle no restore takes: {}.",
@@ -667,25 +666,6 @@ pub fn judge_restored(tx: &Transaction<'_>, before: &Catalog, archived: &[Archiv
         }
     }
     Ok(())
-}
-
-// A connector's key writes every item of its kinds' own types, so a type here that another way brought is none of them, as an install refuses it.
-fn claimed_types(before: &Catalog, line: &Archived) -> Vec<Problem> {
-    let kinds = connector_of(&line.line.manifest).map(marfa_rules::plugin_connector::kind_types);
-    kinds
-        .into_iter()
-        .flatten()
-        .filter(|id| {
-            let held = before.provenance.get(*id);
-            held.is_some_and(|held| held.origin.plugin() != Some(line.name.as_str()))
-        })
-        .map(|id| Problem {
-            path: "/connector/kinds".into(),
-            code: "type_exists",
-            message: format!("Type \"{id}\" already exists, and this plugin did not install it."),
-            hint: None,
-        })
-        .collect()
 }
 
 pub(crate) fn connectors_restoring<'a>(

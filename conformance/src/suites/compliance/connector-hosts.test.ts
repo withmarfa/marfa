@@ -511,6 +511,69 @@ describe("a connector's key", () => {
     expect(elsewhere.status).toBe(403);
   });
 
+  it("gives a connector's key write only on types its plugin brought, judged again at each mint, and names any other in the connector's problems", async () => {
+    const { name, type } = await plugin("brought");
+    const host = await linkedHost(server, `brought ${fresh()}`);
+    expect((await owner.assignConnector(name, host.id)).status).toBe(200);
+    const holds = async (id: string) =>
+      (await owner.listKeys()).data.data.find((held) => held.id === id)
+        ?.type_permissions;
+    const registered = async (key: string) => {
+      const made = await client(key).registerConnector({ name: "Brought" });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      await expectMatchesSchema("POST", "/connectors", 201, made.data);
+      const read = await owner.getConnector(made.data.id);
+      expect(read.data.problems).toEqual(made.data.problems);
+      const { data } = (await owner.listConnectors()).data;
+      expect(data.find(({ id }) => id === made.data.id)?.problems).toEqual(
+        made.data.problems,
+      );
+      return made.data;
+    };
+
+    // The witness: while the type is the plugin's, the key writes it.
+    const before = (await host.client.mintConnectorKey(name)).data;
+    expect(await holds(before.key_id)).toEqual({ [type]: "write" });
+    expect((await registered(before.key)).problems).toEqual({});
+
+    expect((await owner.deleteType(type)).status).toBe(200);
+    const own = await owner.registerType({
+      id: type,
+      fields: { note: { type: "string" } },
+    });
+    expect(own.status, JSON.stringify(own.error)).toBe(201);
+    const item = await owner.createItem({
+      type,
+      properties: { note: "the owner's" },
+    });
+    expect(item.status, JSON.stringify(item.error)).toBe(201);
+
+    const after = (await host.client.mintConnectorKey(name)).data;
+    expect(await holds(after.key_id)).toEqual({});
+    const connector = client(after.key);
+    const read = await connector.getItem(item.data.item.id);
+    expect(read.status).toBe(403);
+    expect(read.error?.error.code).toBe("type_not_permitted");
+    const written = await connector.createItem({
+      type,
+      properties: { note: "from the connector" },
+    });
+    expect(written.status).toBe(403);
+    expect(written.error?.error.code).toBe("type_not_permitted");
+
+    const { id, problems } = await registered(after.key);
+    expect(Object.keys(problems)).toEqual([`type_not_brought:${type}`]);
+    const [said] = Object.values(problems);
+    expect(said).toContain(type);
+    expect(said).toContain(name);
+    const attention = await local.rawRequest("/attention");
+    expect(
+      (
+        attention.data as { data: { reference: string; description: string }[] }
+      ).data.find(({ reference }) => reference === id)?.description,
+    ).toContain(`no write access to the type ${type}`);
+  });
+
   it("revokes the connector key a host minted when it mints again, and when the connector moves to another host or is unassigned", async () => {
     const { name } = await plugin("remint");
     const host = await linkedHost(server, `remint ${fresh()}`);
