@@ -121,7 +121,7 @@ fn within(only: Option<(&str, &str)>) -> &'static str {
     }
 }
 
-fn of<'a>(only: Option<(&'a str, &'a str)>) -> impl Params + 'a {
+pub(super) fn of<'a>(only: Option<(&'a str, &'a str)>) -> impl Params + 'a {
     params_from_iter(only.into_iter().flat_map(|(item, table)| [item, table]))
 }
 
