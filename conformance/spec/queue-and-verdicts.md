@@ -1266,7 +1266,7 @@ When the server answers a write `2xx` with a `conflict_resolution` that names a 
 
 **Reason:** the answer is the only place the copy set aside is named, and without it the losing edit exists and nothing reaches it.
 
-**Tests:** `device/verdicts.test.ts › tells the three successful verdicts apart by the resolution the answer carries`, `› conflicted: names the sibling the server wrote`.
+**Tests:** `device/verdicts.test.ts › tells the three successful verdicts apart by the resolution the answer carries`, `› conflicted: names the sibling the server wrote`, `device/link-conflict-live.test.ts › lands a queued edit's other fields where both writers set the same link`.
 
 ### `queue-and-verdicts/upsert-repeat-accepted`
 
@@ -1950,9 +1950,9 @@ When the server answers a write `409 ancestor_unavailable`, other than the edit 
 
 When the server answers a write `409 version_conflict`, other than the edit `device/restored-release-exact` or `device/restored-release-merge` sends or a write `device/restored-edge-changed` or `device/restored-lifecycle-changed` keeps blocked, a device MUST block it `conflict_unresolved`, unless it is a create carrying a natural key whose answer names another item or an update queued exact (`queue-and-verdicts/exact-update-refused`).
 
-**Reason:** the server resolves a colliding update in the same write (`versions/auto-resolved`) but for one that also moves the type (`versions/auto-type-move`), and refuses a delete of an item that has moved; a device cannot resolve it itself and the same request is refused the same way. A delete blocked so keeps the newer item intact.
+**Reason:** the server resolves a colliding update in the same write (`versions/auto-resolved`) but for one that also moves the type (`versions/auto-type-move`) or whose link it cannot keep (`items/link-keep-both-collision`, `items/link-keep-both-required`), and refuses a delete of an item that has moved; a device cannot resolve it itself and the same request is refused the same way. A delete blocked so keeps the newer item intact.
 
-**Tests:** `device/classification.test.ts › blocks a conflict the server declined to resolve`, `device/verdicts.test.ts › reports a conflict rather than resolving it`, `device/versioned-deletes-live.test.ts › guards a queued delete through %s`, `device/queue.test.ts › blocks a move that collides with a write it did not read, keeping it`, `device/tags-read-live.test.ts › sends a tag replace naming the tags it read, and blocks it as a conflict once another key has changed them`.
+**Tests:** `device/classification.test.ts › blocks a conflict the server declined to resolve`, `device/verdicts.test.ts › reports a conflict rather than resolving it`, `device/versioned-deletes-live.test.ts › guards a queued delete through %s`, `device/queue.test.ts › blocks a move that collides with a write it did not read, keeping it`, `device/tags-read-live.test.ts › sends a tag replace naming the tags it read, and blocks it as a conflict once another key has changed them`, `device/link-conflict-live.test.ts › keeps a queued edit of a link another writer changed, until a person withdraws it or sets the link again on the item as it now stands`.
 
 ## A renewal a drain meets
 

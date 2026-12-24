@@ -2165,12 +2165,16 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         policy: &MergePolicy,
     ) -> Result<Outcome> {
         let plan = conflict::plan(stale, detection, policy);
-        if !plan.keep_both.is_empty()
-            && self
-                .catalog
-                .link_field(&row.type_id)
-                .is_some_and(|field| self.catalog.rules.requires(&row.type_id, field))
-        {
+        // The copy holds no link, so neither a link kept both ways nor a required one can go on it.
+        let copy_lacks_link = self.catalog.link_field(&row.type_id).is_some_and(|field| {
+            (plan.keep_both.iter().any(|kept| kept == field)
+                && !conflict::same(
+                    stale.sent.get(field).unwrap_or(&Value::Null),
+                    stale.current.get(field).unwrap_or(&Value::Null),
+                ))
+                || self.catalog.rules.requires(&row.type_id, field)
+        });
+        if !plan.keep_both.is_empty() && copy_lacks_link {
             return Err(collision(
                 row,
                 named,

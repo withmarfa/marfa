@@ -3668,6 +3668,14 @@ If a write under `?conflict=auto` would resolve into a keep-both copy of an item
 
 **Tests:** `compliance/links.test.ts › does not resolve into a copy where the type requires its link`.
 
+### `items/link-keep-both-collision`
+
+If a stale write under `?conflict=auto` changes or clears its type's `link_field` from the value at the version it names, another writer has since given that field a different value from both, and the field resolves under `keep_both_copies`, then the server MUST answer `409 version_conflict` and write neither the change nor a copy. "Value" here includes no value, for a link the other writer cleared.
+
+**Reason:** a keep-both copy holds no link (`items/link-keep-both`), so a resolution would lose the link the writer sent and answer that it was kept. Refused, the writer still has it and can decide.
+
+**Tests:** `compliance/links.test.ts › refuses a stale write whose link collides where the type keeps both links, and changes nothing`, `› resolves a stale write that sets the link another writer set, or repeats the link it read, where the type keeps both links`, `device/link-conflict-live.test.ts › lands a queued edit's other fields where both writers set the same link`, `› keeps a queued edit of a link another writer changed, until a person withdraws it or sets the link again on the item as it now stands`.
+
 ### `items/conflicted-copy-references`
 
 When the server writes a keep-both copy of an item (`versions/copy-written`), the server MUST have written, by the time it answers the write, a `references` edge from the copy to each item that a link (`items/conflicted-copy-link-names`) or an embed (`items/conflicted-copy-embed-names`) in the copy's body names, once each, where the writer may write that edge.
