@@ -2604,18 +2604,51 @@ async fn a_waiting_deletion_leaves_whole_bytes_the_backup_folder_no_longer_holds
 
 #[tokio::test]
 async fn a_waiting_deletion_leaves_whole_bytes_in_the_bucket_that_the_disk_no_longer_holds() {
+    for job in ["blob-integrity", "blob-replicate"] {
+        let s3 = FakeS3::start().await;
+        let env = s3.settings(BUCKET, "blobs");
+        let instance = Instance::start(&pairs(&env)).await;
+        let bytes = b"whole in the bucket alone";
+        let hash = instance.replicated(&s3, bytes).await;
+        instance.dropped_with_its_bytes_left(&hash, "s3").await;
+
+        std::fs::remove_file(instance.file(&hash)).unwrap();
+        instance.run(job).await;
+        object_key(&s3, "blobs", &hash);
+        instance.run("blob-integrity").await;
+        assert!(instance.holds_only(&hash, "s3").await, "{job}");
+        assert_eq!(instance.fetch(&hash).await.bytes, bytes);
+    }
+}
+
+#[tokio::test]
+async fn copies_a_bucket_does_not_take_leave_one_object_and_one_deletion_a_file() {
     let s3 = FakeS3::start().await;
     let env = s3.settings(BUCKET, "blobs");
     let instance = Instance::start(&pairs(&env)).await;
-    let bytes = b"whole in the bucket alone";
-    let hash = instance.replicated(&s3, bytes).await;
-    instance.dropped_with_its_bytes_left(&hash, "s3").await;
+    let hash = instance.stored(b"tried again and again").await;
+    let under = objects_of("blobs", &hash);
+    let waiting = "SELECT count(*) FROM blob_pending_deletions";
 
-    std::fs::remove_file(instance.file(&hash)).unwrap();
-    instance.run("blob-integrity").await;
+    s3.refuse_writes(&under);
+    for _ in 0..2 {
+        instance.failed_run("blob-replicate").await;
+        assert_eq!(instance.count(waiting), 1);
+    }
+    s3.allow_writes();
+    // Each write lands, and the answer about it does not name the store.
+    s3.set_mode(Mode::StripMetadata);
+    for _ in 0..2 {
+        instance.failed_run("blob-replicate").await;
+        assert_eq!(s3.objects_under(&under).len(), 1);
+        assert_eq!(instance.count(waiting), 1);
+    }
+
+    s3.set_mode(Mode::Normal);
+    instance.run("blob-replicate").await;
     object_key(&s3, "blobs", &hash);
-    assert!(instance.holds_only(&hash, "s3").await);
-    assert_eq!(instance.fetch(&hash).await.bytes, bytes);
+    assert_eq!(instance.copies(&hash).await.len(), 2);
+    assert_eq!(instance.count(waiting), 0);
 }
 
 #[tokio::test]

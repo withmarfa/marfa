@@ -360,7 +360,8 @@ describe("an integrity run while the disk store cannot be reached", () => {
       const disk = stores.find((store) => store.kind === "disk")!;
       const s3 = stores.find((store) => store.kind === "s3")!;
 
-      await server.setFault("store-check-deadline=200");
+      // The bucket has this long too, and the held disk never answers.
+      await server.setFault("store-check-deadline=5000");
       await server.setFault("hold:blob-read");
       try {
         const run = await runJob(operator, "blob-integrity", signal);

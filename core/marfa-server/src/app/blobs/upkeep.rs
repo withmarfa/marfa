@@ -512,6 +512,42 @@ pub enum Replicated {
     Unreadable,
 }
 
+struct InTarget {
+    holders: Vec<Held>,
+    copied: bool,
+    waits: bool,
+}
+
+async fn in_target(app: &App, target: &Store, hash: &Hash) -> Result<InTarget> {
+    let (hash, id) = (hash.clone(), target.id().to_string());
+    app.db
+        .read(move |tx| {
+            let holders = rows::holders(tx, &hash)?;
+            Ok(InTarget {
+                copied: holders
+                    .iter()
+                    .any(|held| held.store_id == id && held.written),
+                holders,
+                waits: rows::deletion(tx, &hash, &id)?
+                    .iter()
+                    .any(|(_, recorded)| !recorded),
+            })
+        })
+        .await
+}
+
+async fn clear_target(app: &App, target: &Store, hash: &Hash, unreachable: &mut BTreeSet<String>) {
+    if let Err(failure) = app
+        .finish_deletion(target, hash, &mut Spent::default())
+        .await
+    {
+        tracing::warn!(?failure, "Bytes in a store copied to wait for a later run");
+        if matches!(failure, Failed::Late) {
+            unreachable.insert(target.id().to_string());
+        }
+    }
+}
+
 pub async fn replicate_one(
     app: &App,
     target: &Store,
@@ -528,15 +564,23 @@ pub async fn replicate_one(
     if app.blobs.gate.unfinished(&hash) {
         return Ok(Replicated::Passed);
     }
-    let looked = hash.clone();
-    let holders = app.db.read(move |tx| rows::holders(tx, &looked)).await?;
-    if holders
-        .iter()
-        .any(|held| held.store_id == target_id && held.written)
-    {
+    let mut found = in_target(app, target, &hash).await?;
+    // A write to an object store goes to a new object, so writes that keep failing would pile up.
+    let clears = matches!(target, Store::S3(_));
+    if clears && found.waits && !found.copied {
+        clear_target(app, target, &hash, unreachable).await;
+        found = in_target(app, target, &hash).await?;
+    }
+    if found.copied {
         return Ok(Replicated::Passed);
     }
-    let mut made = copy_to(app, target, &holders, blob, unreachable, shared).await?;
+    let mut made = if clears && found.waits {
+        Copy::Skipped(Some(
+            "an earlier copy there is still being deleted".to_string(),
+        ))
+    } else {
+        copy_to(app, target, &found.holders, blob, unreachable, shared).await?
+    };
     if let Copy::Made { object, .. } = &made
         && !written_by_target(app, target, blob, object).await
     {
@@ -583,15 +627,7 @@ pub async fn replicate_one(
         })
         .await?;
     // What earlier writes and drops left there, and this copy when it was not recorded.
-    if let Err(failure) = app
-        .finish_deletion(target, &hash, &mut Spent::default())
-        .await
-    {
-        tracing::warn!(?failure, "Bytes in a store copied to wait for a later run");
-        if matches!(failure, Failed::Late) {
-            unreachable.insert(target_id);
-        }
-    }
+    clear_target(app, target, &hash, unreachable).await;
     Ok(if recorded {
         Replicated::Copied
     } else {
