@@ -47,7 +47,7 @@ impl Mode {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 #[allow(
     dead_code,
     reason = "no entry can be opened on an unsupported platform"
