@@ -191,10 +191,7 @@ fn row_ids(core: &Core, filters: &ListFilters, sort: Option<Sort>) -> Vec<String
         .collect()
 }
 
-#[test]
-fn list_ids_answers_the_ids_list_answers_in_its_order_for_every_sort_and_page() {
-    let server = Scripted::start();
-    let core = varied(&server);
+fn every_read() -> Vec<(ListFilters, Option<Sort>)> {
     let sorts = [
         None,
         sorted(SortField::CreatedAt, SortDirection::Ascending),
@@ -239,7 +236,7 @@ fn list_ids_answers_the_ids_list_answers_in_its_order_for_every_sort_and_page() 
         (None, Some(4)),
         (Some(2), Some(50)),
     ];
-    let mut compared = 0;
+    let mut reads = Vec::new();
     for scope in &scopes {
         for sort in &sorts {
             for (limit, offset) in pages {
@@ -248,18 +245,27 @@ fn list_ids_answers_the_ids_list_answers_in_its_order_for_every_sort_and_page() 
                     offset,
                     ..scope.clone()
                 };
-                let listed = row_ids(&core, &filters, sort.clone());
-                let ids = core.list_ids(&filters, sort.clone()).unwrap();
-                assert_eq!(
-                    ids.rows, listed,
-                    "{filters:?} sorted {sort:?} answered other ids than list"
-                );
-                assert_eq!(ids.completeness, Completeness::Complete);
-                compared += 1;
+                reads.push((filters, sort.clone()));
             }
         }
     }
-    assert_eq!(compared, 4 * 13 * 5);
+    assert_eq!(reads.len(), 4 * 13 * 5);
+    reads
+}
+
+#[test]
+fn list_ids_answers_the_ids_list_answers_in_its_order_for_every_sort_and_page() {
+    let server = Scripted::start();
+    let core = varied(&server);
+    for (filters, sort) in every_read() {
+        let listed = row_ids(&core, &filters, sort.clone());
+        let ids = core.list_ids(&filters, sort.clone()).unwrap();
+        assert_eq!(
+            ids.rows, listed,
+            "{filters:?} sorted {sort:?} answered other ids than list"
+        );
+        assert_eq!(ids.completeness, Completeness::Complete);
+    }
     // A witness that the comparison is not of empty lists or of one order.
     let all = ListFilters {
         all_states: true,
@@ -275,6 +281,155 @@ fn list_ids_answers_the_ids_list_answers_in_its_order_for_every_sort_and_page() 
         .rows;
     assert_eq!(by_created.len(), 9);
     assert_ne!(by_created, by_updated);
+}
+
+fn named(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|id| id.to_string()).collect()
+}
+
+#[test]
+fn list_ids_among_answers_the_named_part_of_list_ids_for_every_sort_and_page() {
+    let server = Scripted::start();
+    let core = varied(&server);
+    // Named twice, binned, archived, not held, and not as the copy writes it.
+    let some = named(&["i", "g", "c", "g", "e", "f", "absent", "a", "B"]);
+    let mut most = 0;
+    for (filters, sort) in every_read() {
+        let mut expected = core.list_ids(&filters, sort.clone()).unwrap().rows;
+        expected.retain(|id| some.contains(id));
+        let among = core.list_ids_among(&some, &filters, sort.clone()).unwrap();
+        assert_eq!(among.ids, expected, "{filters:?} sorted {sort:?}");
+        assert_eq!(
+            among.everything,
+            filters.limit.is_some() || filters.offset.is_some(),
+            "{filters:?}"
+        );
+        assert_eq!(among.completeness, Completeness::Complete);
+        most = most.max(among.ids.len());
+    }
+    assert_eq!(most, 6, "the witness: no list held all six the copy holds");
+}
+
+// A part on its host, and a tree: root over leaf and branch, branch over twig.
+fn related(server: &Scripted) -> std::sync::Arc<Core> {
+    let core = copy(server);
+    holding_a_catalog(&core);
+    for id in ["part", "host", "root", "leaf", "branch", "twig", "z"] {
+        held(&core, id, "core.note", "active", STAMP, None, &[]);
+    }
+    let conn = core.conn().unwrap();
+    for (from, to, edge_type) in [
+        ("part", "host", "comments-on"),
+        ("root", "leaf", "parent-of"),
+        ("root", "branch", "parent-of"),
+        ("branch", "twig", "parent-of"),
+    ] {
+        let edge = store::testing::wire_edge(to, from, to, edge_type);
+        store::upsert_edge(&conn, &edge).unwrap();
+    }
+    drop(conn);
+    core
+}
+
+#[test]
+fn list_ids_among_finds_what_is_beneath_an_item_as_list_ids_does() {
+    let server = Scripted::start();
+    let core = related(&server);
+    let every = named(&["part", "host", "root", "leaf", "branch", "twig", "z"]);
+    let beneath = |root: &str| {
+        let filters = ListFilters {
+            beneath: Some(root.into()),
+            ..Default::default()
+        };
+        let whole = core.list_ids(&filters, None).unwrap().rows;
+        let among = core.list_ids_among(&every, &filters, None).unwrap();
+        assert_eq!(among.ids, whole, "beneath {root}");
+        whole.len()
+    };
+    assert_eq!(["root", "branch", "z", "absent"].map(beneath), [4, 2, 1, 0]);
+    let cycle = store::testing::wire_edge("cycle", "twig", "root", "parent-of");
+    store::upsert_edge(&core.conn().unwrap(), &cycle).unwrap();
+    assert_eq!(["root", "branch", "z"].map(beneath), [4, 4, 1]);
+}
+
+#[test]
+fn list_ids_among_says_everything_where_a_named_items_change_moves_one_not_named() {
+    const BIN_HOST: &str = "UPDATE items SET state = 'trashed' WHERE id = 'host'";
+    const LOSE_HOST: &str = "DELETE FROM items WHERE id = 'host'";
+    const BIN_PART: &str = "UPDATE items SET state = 'trashed' WHERE id = 'part'";
+    const MOVE_BRANCH: &str = "UPDATE edges SET from_id = 'z' WHERE to_id = 'branch'";
+    const MOVE_LEAF: &str = "UPDATE edges SET from_id = 'z' WHERE to_id = 'leaf'";
+    let plain = ListFilters::default;
+    let filter = |text: &str| ListFilters {
+        filter: Some(text.into()),
+        ..plain()
+    };
+    let beneath = || ListFilters {
+        beneath: Some("root".into()),
+        ..plain()
+    };
+    let page = |limit, offset| ListFilters {
+        limit,
+        offset,
+        ..plain()
+    };
+    let nested = "source eq \"none\" OR (part eq false AND tags not_exists)";
+    for (id, change, filters, everything) in [
+        ("host", BIN_HOST, filter("part eq true"), true),
+        ("host", BIN_HOST, filter(nested), true),
+        ("host", BIN_HOST, plain(), false),
+        ("host", BIN_HOST, filter("edge[comments-on] exists"), false),
+        ("part", BIN_PART, filter("part eq true"), false),
+        ("branch", MOVE_BRANCH, beneath(), true),
+        ("branch", MOVE_BRANCH, plain(), false),
+        ("leaf", MOVE_LEAF, beneath(), false),
+        ("host", BIN_HOST, page(Some(6), None), true),
+        ("host", BIN_HOST, page(None, Some(6)), true),
+    ] {
+        let server = Scripted::start();
+        let core = related(&server);
+        let others = || {
+            let mut ids = core.list_ids(&filters, None).unwrap().rows;
+            ids.retain(|other| other != id);
+            ids
+        };
+        let before = others();
+        core.conn().unwrap().execute(change, []).unwrap();
+        let among = core.list_ids_among(&named(&[id]), &filters, None).unwrap();
+        assert_eq!(others() != before, everything, "{change} in {filters:?}");
+        assert_eq!(among.everything, everything, "{change} in {filters:?}");
+    }
+
+    // A host the copy lets go of counts as out of the bin, so its part comes back.
+    let server = Scripted::start();
+    let core = related(&server);
+    let parts = filter("part eq true");
+    core.conn().unwrap().execute(BIN_HOST, []).unwrap();
+    assert!(core.list_ids(&parts, None).unwrap().rows.is_empty());
+    core.conn().unwrap().execute(LOSE_HOST, []).unwrap();
+    assert_eq!(core.list_ids(&parts, None).unwrap().rows, ["part"]);
+    let among = core
+        .list_ids_among(&named(&["host"]), &parts, None)
+        .unwrap();
+    assert!(among.ids.is_empty() && among.everything);
+}
+
+#[test]
+fn list_ids_among_takes_a_thousand_ids_and_refuses_more() {
+    let server = Scripted::start();
+    let core = varied(&server);
+    let mut ids: Vec<String> = (0..999).map(|index| format!("absent-{index}")).collect();
+    ids.push("a".into());
+    let among = |ids: &[String]| core.list_ids_among(ids, &ListFilters::default(), None);
+    assert_eq!(among(&ids).unwrap().ids, ["a"]);
+    ids.push("a".into());
+    assert!(matches!(
+        among(&ids),
+        Err(CoreError::Validation { code, message, .. })
+            if code == "validation_error" && message == "Maximum 1000 ids per call"
+    ));
+    let none = among(&[]).unwrap();
+    assert!(none.ids.is_empty() && !none.everything);
 }
 
 #[test]
@@ -318,6 +473,11 @@ fn list_ids_part_way_through_a_hydration_answers_what_has_arrived_marked_partial
         "the partial answer is the rows that have arrived"
     );
     assert_eq!(answer.rows.len(), 6);
+    let among = core
+        .list_ids_among(&named(&["a", "g"]), &ListFilters::default(), None)
+        .unwrap();
+    assert_eq!(among.completeness, Completeness::Partial);
+    assert_eq!(among.ids, ["a"]);
 }
 
 #[test]
@@ -338,13 +498,15 @@ fn list_ids_refuses_what_list_refuses() {
     let core = varied(&server);
     let refused = |filters: &ListFilters, sort: Option<Sort>| {
         let listed = core.list(filters, sort.clone());
-        let ids = core.list_ids(filters, sort);
-        match (listed, ids) {
-            (Err(listed), Err(ids)) => {
+        let ids = core.list_ids(filters, sort.clone());
+        let among = core.list_ids_among(&[], filters, sort);
+        match (listed, ids, among) {
+            (Err(listed), Err(ids), Err(among)) => {
                 assert!(matches!(listed, CoreError::Validation { .. }), "{listed:?}");
                 assert_eq!(format!("{listed:?}"), format!("{ids:?}"));
+                assert_eq!(format!("{listed:?}"), format!("{among:?}"));
             }
-            (listed, ids) => panic!("list answered {listed:?} and list_ids {ids:?}"),
+            answers => panic!("one of the three answered: {answers:?}"),
         }
     };
     refused(

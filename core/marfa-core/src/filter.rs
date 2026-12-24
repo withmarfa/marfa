@@ -1,10 +1,12 @@
 use marfa_rules::catalog::Catalog;
 use marfa_rules::filter::sql::{self, Bind, Items, Relation, Sink};
-use marfa_rules::filter::{Expression, parse};
+use marfa_rules::filter::{Expression, Term, parse};
+use rusqlite::Connection;
 use serde_json::{Number, Value};
 
 use crate::Result;
 use crate::error::CoreError;
+use crate::model::ListFilters;
 
 pub(crate) use marfa_rules::filter::reads;
 pub use marfa_rules::filter::{
@@ -45,6 +47,19 @@ pub(crate) fn beneath_walk() -> String {
            SELECT edges.to_id FROM edges JOIN beneath ON edges.from_id = beneath.id
            WHERE edges.edge_type = '{PARENT_OF}'
          ) SELECT id FROM beneath"
+    )
+}
+
+// The rule of `beneath_walk`, asked of one item: this walk costs its depth, and that one the whole tree.
+pub(crate) fn is_beneath_sql() -> String {
+    format!(
+        "? IN (
+           WITH RECURSIVE above(id) AS (
+             SELECT items.id
+             UNION
+             SELECT edges.from_id FROM edges JOIN above ON edges.to_id = above.id
+             WHERE edges.edge_type = '{PARENT_OF}'
+           ) SELECT id FROM above)"
     )
 }
 
@@ -132,7 +147,7 @@ pub(crate) fn expression_clause(
             }
             Relation::Part { selected } => {
                 out.push(if selected { "" } else { "NOT " });
-                out.push(PART_SQL);
+                out.push(&part_sql());
             }
         }
         Ok(())
@@ -159,19 +174,50 @@ pub(crate) fn row_clause(expression: &Expression, values: &mut Vec<Value>) -> Re
     Ok(out.text)
 }
 
+const TO_A_HOST: &str = "edge_type IN (
+    SELECT id FROM edge_types
+    WHERE CASE WHEN json_valid(json) THEN json_extract(json, '$.cascade_on_delete') END = 'with-hosts')";
+
 /// A host the copy does not hold counts as out of the bin: the copy cannot know its state (`device/filter-part-unheld-host`).
-const PART_SQL: &str = "(items.state <> 'trashed' AND EXISTS (
-    SELECT 1 FROM edges e LEFT JOIN items h ON h.id = e.to_id
-    WHERE e.from_id = items.id
-      AND e.edge_type IN (
-        SELECT id FROM edge_types
-        WHERE CASE WHEN json_valid(json) THEN json_extract(json, '$.cascade_on_delete') END = 'with-hosts'
-      )
-      AND (h.id IS NULL OR h.state <> 'trashed')))";
+fn part_sql() -> String {
+    format!(
+        "(items.state <> 'trashed' AND EXISTS (
+           SELECT 1 FROM edges e LEFT JOIN items h ON h.id = e.to_id
+           WHERE e.from_id = items.id AND e.{TO_A_HOST}
+             AND (h.id IS NULL OR h.state <> 'trashed')))"
+    )
+}
+
+// `changes_since` names both ends of a changed edge, so a condition on the item and the edges at it needs nothing here. One that reads another item, or edges further off, needs a check of its own.
+pub(crate) fn moves_unnamed(conn: &Connection, filters: &ListFilters, ids: &str) -> Result<bool> {
+    const NAMED: &str = "SELECT value FROM json_each(?1)";
+    let mut moving = Vec::new();
+    if filters.beneath.is_some() {
+        moving.push(format!(
+            "edge_type = '{PARENT_OF}' AND from_id IN ({NAMED})"
+        ));
+    }
+    if let Some(filter) = &filters.filter
+        && parse(filter)?
+            .terms()
+            .iter()
+            .any(|term| matches!(term, Term::Part(_)))
+    {
+        moving.push(format!("{TO_A_HOST} AND to_id IN ({NAMED})"));
+    }
+    for edges in moving {
+        if conn
+            .prepare_cached(&format!("SELECT 1 FROM edges WHERE {edges} LIMIT 1"))?
+            .exists([ids])?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 #[cfg(test)]
 mod tests {
-    use rusqlite::Connection;
     use serde_json::json;
 
     use super::*;
