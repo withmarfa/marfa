@@ -946,6 +946,7 @@ describe("creates in pages", () => {
 
   /** Answers each create under a source key, which names no id, as an item of its own. */
   function takeSaves(door: Door): void {
+    harness!.server.answer("POST", "/items/lookup", answers.lookup([]));
     door.single = (entry) => {
       const item = door.hold({ ...entry, id: randomUUID() });
       const drawn = {
@@ -1089,6 +1090,7 @@ describe("creates in pages", () => {
     expect(asked.slice(asked.indexOf(`PATCH /edges/${moved}`))).toEqual([
       `PATCH /edges/${moved}`,
       `GET /edges/${moved}`,
+      "POST /items/lookup",
       "POST /items",
       "POST /edges/bulk",
       `PATCH /edges/${edited}`,
