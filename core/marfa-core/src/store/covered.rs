@@ -205,12 +205,26 @@ pub(super) fn learn_covered_effects(
         {
             let original = edit_fields(conn, &earlier)?;
             let covered = edit_fields(conn, accepted)?;
+            let whole = replaces_properties(&accepted.body);
+            // A whole edit made over text that waits to become a conflicted copy carries the server's value where its person changed nothing.
+            let read: Option<Value> = if super::restored::waits_as_copy(conn, &earlier.id)? {
+                read_of(conn, &accepted.id)?
+                    .map(|read| serde_json::from_str(&read))
+                    .transpose()?
+            } else {
+                None
+            };
+            let changed = |(property, name): &EditField| {
+                !property
+                    || read.as_ref().is_none_or(|read| {
+                        accepted.body["properties"].get(name) != read["properties"].get(name)
+                    })
+            };
             effect.fields.extend(
                 original
                     .iter()
-                    .filter(|field| {
-                        covered.contains(*field) || (field.0 && replaces_properties(&accepted.body))
-                    })
+                    .filter(|field| covered.contains(*field) || (field.0 && whole))
+                    .filter(|field| changed(field))
                     .cloned(),
             );
             if original.is_empty() && earlier.body == accepted.body {

@@ -422,9 +422,7 @@ impl Walk<'_> {
             step!(self.mark_sent(pass, going, &judgment.credential, judgment.resent_at, turn)?);
         let resent = marked.resent;
         let (answer, shape) = transmit(pass, row, sendable, marked)?;
-        if row.kind == WriteKind::CreateItem {
-            self.lookups.forget(&row.body);
-        }
+        self.lookups.forget_changed_by(row);
         let answer = unless_it_ends_the_pass(pass, row, resent, answer)?;
         Ok(Ok(Sent {
             answer,
@@ -445,7 +443,11 @@ impl Walk<'_> {
         turn: &Turn,
     ) -> Step<Marked> {
         let Going {
-            row, batched, body, ..
+            row,
+            batched,
+            body,
+            payload,
+            ..
         } = going;
         let mut conn = pass.core.conn()?;
         let tx = conn.transaction()?;
@@ -468,6 +470,14 @@ impl Walk<'_> {
             return Ok(Err(Flow::Next));
         }
         let resent = !store::unsent(&tx, &row.id)?;
+        // Clearing the item's time rewrites the body of a create still unsent.
+        if !resent
+            && row.kind == WriteKind::CreateItem
+            && store::payload_of(&tx, &row.id)? != *payload
+        {
+            self.turn_again(row, turn);
+            return Ok(Err(Flow::Next));
+        }
         store::mark_sent(&tx, &row.id)?;
         rows::mark_joined(&tx, row, batched)?;
         store::record_sent_as(&tx, &row.id, credential)?;

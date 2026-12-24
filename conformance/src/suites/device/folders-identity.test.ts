@@ -3305,6 +3305,42 @@ describe("what a folder never does to a person's text", () => {
     ).toEqual([]);
   });
 
+  it.each([
+    ["photo.bin", "its bytes"],
+    ["Old.md", "---\nstate: archived\n---\nmy words\n"],
+  ])(
+    "makes one item for a new file whose scan a crash cut off: %s",
+    async (name, text) => {
+      harness = await folderHarness("folder-new-scan-cut-off", {
+        settings: { query: { types: ["core.note", "core.file"] } },
+      });
+      acceptUploads(harness.server);
+      const rows = scriptFolderWrites(harness);
+      put(harness, name, text);
+      await expect(
+        withFault(`crash-after-item-made=${name}`, () =>
+          harness!.folder.scan(),
+        ),
+      ).rejects.toThrow(/could not be run/);
+      for (let push = 0; push < 2; push += 1) {
+        const pushed = await harness.folder.push();
+        expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      }
+      const creates = sentCreates(harness);
+      expect(creates, "the next scan made a second item").toHaveLength(1);
+      expect(
+        readdirSync(harness.dir).filter((entry) => !entry.startsWith(".")),
+      ).toEqual([name]);
+      const uploads = harness.server.requests.filter(
+        (request) => request.method === "POST" && request.pathname === "/blobs",
+      );
+      expect(uploads).toHaveLength(name === "photo.bin" ? 1 : 0);
+      expect(rows.get(String(creates[0]!.id))?.state ?? "active").toBe(
+        name === "photo.bin" ? "active" : "archived",
+      );
+    },
+  );
+
   it("keeps its settings file its own when a crash cuts off writing it", async () => {
     let changed: Record<string, unknown> = {};
     harness = await folderHarness("folder-settings-cut-off", {

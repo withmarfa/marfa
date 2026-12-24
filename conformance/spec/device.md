@@ -2574,13 +2574,13 @@ When the server answers a write to an item, a device MUST hold the item at the v
 
 ### `device/conflict-blocked`
 
-If the server refuses a write `409 version_conflict`, then a device MUST report the write `blocked` with the reason `conflict_unresolved`, keeping the server's envelope, unless the write is a create carrying a natural key whose answer names another item (`queue-and-verdicts/landed-refused`) or an update queued exact (`queue-and-verdicts/exact-update-refused`).
+If the server refuses a write `409 version_conflict`, then a device MUST report the write `blocked` with the reason `conflict_unresolved`, keeping the server's envelope, unless the write is a create carrying a natural key whose answer names another item (`queue-and-verdicts/landed-refused`), a create `queue-and-verdicts/keyed-create-edges-again` sends again or an update queued exact (`queue-and-verdicts/exact-update-refused`).
 
 **Tests:** `device/verdicts.test.ts › reports a conflict rather than resolving it`, `device/local-refusals.test.ts › refuses to resolve a conflict it was refused`, `device/queue.test.ts › refuses a create whose natural key names an item, and moves the copy onto that item`.
 
 ### `device/conflict-unresolved`
 
-If the server refuses a write `409 version_conflict`, then a device MUST send nothing more for the write on a later drain until it is released, unless the write is a create carrying a natural key whose answer names another item (`queue-and-verdicts/landed-refused`).
+If the server refuses a write `409 version_conflict`, then a device MUST send nothing more for the write on a later drain until it is released, unless the write is a create carrying a natural key whose answer names another item (`queue-and-verdicts/landed-refused`) or a create `queue-and-verdicts/keyed-create-edges-again` sends again.
 
 **Reason:** a conflict is the server's to resolve; a device that resolved it would have to be believed by every other device.
 
@@ -2588,7 +2588,7 @@ If the server refuses a write `409 version_conflict`, then a device MUST send no
 
 ### `device/conflict-version-kept`
 
-If the server refuses a write `409 version_conflict`, then a device MUST keep the item at the version it held, unless the write is a create carrying a natural key whose answer names another item (`queue-and-verdicts/landed-refused`) or an update queued exact (`queue-and-verdicts/exact-update-shows-server`).
+If the server refuses a write `409 version_conflict`, then a device MUST keep the item at the version it held, unless the write is a create carrying a natural key whose answer names another item (`queue-and-verdicts/landed-refused`), a create `queue-and-verdicts/keyed-create-edges-again` sends again or an update queued exact (`queue-and-verdicts/exact-update-shows-server`).
 
 **Tests:** `device/local-refusals.test.ts › refuses to resolve a conflict it was refused`, `device/verdicts.test.ts › reports a conflict rather than resolving it`, `device/queue.test.ts › refuses a create whose natural key names an item, and moves the copy onto that item`.
 
@@ -2651,6 +2651,14 @@ While a create that names `edges` waits for its answer, or a device owes the rea
 **Reason:** the server refuses a write to an id it never gave (`edges/create-invalid-id`), so a write sent under the device's own id would be refused for an edge the server holds. Only the create's answer or the owed read can bring the server's id, so a write to an edge that neither is awaited for is not held.
 
 **Tests:** `device/item-fields-live.test.ts › sends a delete of an edge the create's answer cut off to the server's edge`, `device/item-fields-live.test.ts › sends an edit of an edge the create's answer cut off to the server's edge`, `device/item-fields-live.test.ts › sends a removal, an edit and a move of an edge a waiting create draws to the server's edge, on its own row or on one held under its source key`.
+
+### `device/create-edge-edit-base`
+
+When the answer to a create that named `edges`, or the read `device/create-edges-read-rest` describes, brings the server's edge in place of one the device showed, a device MUST send each delete of that edge, and each edit of it queued on version 0, on version 1 with the fingerprint of an edge of that type between those items with no properties.
+
+**Reason:** a create makes its edges with no properties, and that is how the copy showed them. A create that lands on an item by its natural key can name an edge the item holds already, and the server then refuses the write `409 version_conflict` where that edge holds another writer's properties, which the copy never showed. An edge has no history and no place in the bin, so a delete taken there would lose them for good.
+
+**Tests:** `device/behind-a-create-live.test.ts › keeps the properties another writer gave a link where an edit of that link, drawn with a keyed create, waits behind the create`, `› keeps a link another writer gave properties where a removal of it, drawn with a keyed create, waits behind the create, and removes it once the removal is released`, `device/item-fields-live.test.ts › sends a removal, an edit and a move of an edge a waiting create draws to the server's edge, on its own row or on one held under its source key`.
 
 ### `device/create-edges-unread-refused`
 
@@ -8866,11 +8874,11 @@ When the server refuses a body's edge create because the edge exists, a device M
 
 ### `device/body-edge-lost`
 
-When the write a body's edges were made from is answered `conflicted` on the body, a device MUST take those edge writes out of the queue unsent.
+When the write a body's edges were made from is answered `conflicted` on the body, or the device keeps that write as a conflicted copy (`device/conflicted-copy-door`), a device MUST take those edge writes out of the queue unsent.
 
-**Reason:** the server kept another body on the item and wrote this one to a conflicted copy (`queue-and-verdicts/success-conflicted`), so the edges this body asked for are not the item's: a link taken out of the losing body would delete an edge the kept body names.
+**Reason:** the server kept another body on the item and wrote this one to a conflicted copy (`queue-and-verdicts/success-conflicted`), so the edges this body asked for are not the item's: a link taken out of the losing body would delete an edge the kept body names. The server draws the edges of a conflicted copy with the copy.
 
-**Tests:** `device/body-edges-live.test.ts › sends no edge write whose body lost to another device's, and keeps the edge the kept body names`.
+**Tests:** `device/body-edges-live.test.ts › sends no edge write whose body lost to another device's, and keeps the edge the kept body names`, `device/behind-a-create-live.test.ts › draws a link in text that became a conflicted copy from the copy alone`.
 
 ### `device/body-edge-followed-copy`
 

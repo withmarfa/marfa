@@ -31,6 +31,7 @@ pub struct Draft {
     pub capture_longitude: Option<f64>,
     /// Edge type to the ids of the items it points at.
     /// They are queued and sent with the create as one write: if the server refuses any, it makes none, and the create stays in the queue as refused.
+    /// Where `sourceId` names an item the server holds, each list replaces the item's edges of its type, but an edge that the copy did not show when the create was queued stays. Of a type that lets an item hold one edge, such an edge makes the server refuse the create with `version_conflict`.
     #[napi(ts_type = "Record<string, string[]>")]
     pub edges: Option<std::collections::HashMap<String, Vec<String>>>,
     /// The version this create is conditional on, where its natural key resolves a row the server holds.

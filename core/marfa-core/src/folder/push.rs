@@ -8,16 +8,29 @@ use super::{
     BoundFiles, Catalog, CoreError, Draft, EdgeTypes, EdgeWork, Edit, FILE_TYPE, Flagged, Folder,
     HashSet, Hold, Item, ItemState, Kept, Map, Names, Path, Resolver, Result, Retitle, Scanned,
     Settings, Tags, Value, blank, bytes_of, bytes_type, carries_frontmatter, document, executable,
-    fields, held_until_reread, identity, local_admission_refusal, local_refusal_reason, name_of,
-    names, placement, pull, removal_holds, shown, state, state_conflict, title_of,
+    fields, held_until_reread, identity, landing, local_admission_refusal, local_refusal_reason,
+    name_of, names, placement, pull, removal_holds, shown, state, state_conflict, title_of,
 };
-use crate::model::QueuedWrite;
+use crate::model::{QueuedWrite, WriteKind};
 
 fn named_item<'a>(queued: &'a QueuedWrite, key: &str) -> Result<&'a str> {
     queued
         .item_id
         .as_deref()
         .ok_or_else(|| CoreError::Invalid(format!("the create queued for {key} names no item")))
+}
+
+fn queue_archive(tx: &Connection, item_id: &str) -> Result<QueuedWrite> {
+    let made = crate::store::item_by_id(tx, item_id)?
+        .ok_or_else(|| CoreError::Invalid(format!("{item_id} is not a row this copy holds")))?;
+    crate::write::queue_transition(
+        tx,
+        &made,
+        WriteKind::TransitionItem,
+        ItemState::Archived,
+        Some(ItemState::Active),
+        "{}",
+    )
 }
 
 fn record_refused_state(
@@ -505,59 +518,58 @@ impl Folder {
                     return Ok(false);
                 }
             };
-        let bind = |conn: &Connection,
-                    created: &QueuedWrite,
-                    mut writes: state::Writes,
-                    flagged: &mut Vec<Flagged>| {
-            let item_id = named_item(created, &file.key)?;
-            // Before the links: a link naming a default's target must not add a second edge.
-            Self::queue_default_edges(
-                conn,
-                &file.key,
-                item_id,
-                settings,
-                Some((&document.front, edge_types)),
-                flagged,
-            )?
-            .add_to(&mut writes);
-            let form = Self::form_in(conn, item_id, &document, edge_types)?;
-            self.place_created(conn, item_id, &file.key, form, withheld, &mut writes)?;
-            let made_from = file.id.clone().filter(|named| named != item_id);
-            // folder-files/id-line-names-other-note: a later save carries the line of the item it named.
-            let line = file.line.filter(|_| made_from.is_some());
-            let kept = Kept {
-                writes,
-                bases: Some(Bases {
-                    made_from,
-                    ..recorded(
-                        None,
-                        Some((sending(&created.id, 0, line, &file.hash), None)),
-                    )
-                }),
-                ..Kept::default()
-            };
-            Self::bind_in(conn, file, item_id, Default::default(), Vec::new(), kept)
-        };
-        let mut writes = state::Writes {
-            save: 1,
-            ..state::Writes::default()
-        };
-        let archived = read.lines.state == Some(ItemState::Archived);
         let mut taken = false;
+        let mut refused_edges = Vec::new();
         let created = self
             .core
             .write_create(&draft, crate::Body::Folder, |tx, created| {
                 taken = true;
+                let item_id = named_item(created, &file.key)?;
                 Self::record_made_outside(
                     tx,
-                    named_item(created, &file.key)?,
+                    item_id,
                     read.lines.state.unwrap_or(ItemState::Active),
                     settings,
                 )?;
-                match archived {
-                    true => Ok(()),
-                    false => bind(tx, created, writes.clone(), flagged),
+                let mut writes = state::Writes {
+                    save: 1,
+                    ..state::Writes::default()
+                };
+                if read.lines.state == Some(ItemState::Archived) {
+                    writes.queued.push(state::Queued {
+                        id: queue_archive(tx, item_id)?.id,
+                        save: writes.save,
+                        line: None,
+                        default: false,
+                    });
                 }
+                // Before the links: a link naming a default's target must not add a second edge.
+                Self::queue_default_edges(
+                    tx,
+                    &file.key,
+                    item_id,
+                    settings,
+                    Some((&document.front, edge_types)),
+                    &mut refused_edges,
+                )?
+                .add_to(&mut writes);
+                let form = Self::form_in(tx, item_id, &document, edge_types)?;
+                self.place_in(tx, item_id, &file.key, form, withheld)?;
+                let made_from = file.id.clone().filter(|named| named != item_id);
+                // folder-files/id-line-names-other-note: a later save carries the line of the item it named.
+                let line = file.line.filter(|_| made_from.is_some());
+                let kept = Kept {
+                    writes,
+                    bases: Some(Bases {
+                        made_from,
+                        ..recorded(
+                            None,
+                            Some((sending(&created.id, 0, line, &file.hash), None)),
+                        )
+                    }),
+                    ..Kept::default()
+                };
+                Self::bind_in(tx, file, item_id, Default::default(), Vec::new(), kept)
             });
         let created = match created {
             Err(error) if !taken && local_admission_refusal(&error) => {
@@ -566,37 +578,14 @@ impl Folder {
             }
             other => other?,
         };
+        flagged.append(&mut refused_edges);
+        landing::crash_if_named(&file.path, "crash-after-item-made");
         let item_id = named_item(&created, &file.key)?;
-        if archived {
-            #[cfg(debug_assertions)]
-            crate::fault::hold(|| format!("folder-initial-archive:{}", file.key));
-            let archive = self.core.transition_item_from(
-                item_id,
-                ItemState::Archived,
-                Some(ItemState::Active),
-            );
-            match archive {
-                Ok(queued) => writes.queued.push(state::Queued {
-                    id: queued.id,
-                    save: writes.save,
-                    line: None,
-                    default: false,
-                }),
-                // A removal's hold is kept with the refusals, and sent once it ends.
-                Err(error) if state_conflict(&error) || removal_holds(&error) => {
-                    record_refused_state(file, ItemState::Archived, &error, &mut writes, flagged);
-                }
-                Err(error) => return Err(error),
-            }
-            self.core
-                .queueing(|tx| bind(tx, &created, writes, flagged))?;
-        }
         work.push(self.edge_work(file, item_id, None)?);
         Ok(true)
     }
 
-    /// Where a removal holds the new item, or it left the copy's live rows before its first writes, the placement is kept as still to make, so that its file is bound.
-    pub(super) fn place_created(
+    pub(super) fn place_refused(
         &self,
         conn: &Connection,
         item_id: &str,
@@ -606,11 +595,7 @@ impl Folder {
         writes: &mut state::Writes,
     ) -> Result<()> {
         match self.place_in(conn, item_id, path, form, withheld) {
-            Err(error)
-                if removal_holds(&error)
-                    || (writes.refused_state().is_some() || writes.placement_refused())
-                        && matches!(&error, CoreError::NotFound { server: None, code, .. } if code == "item_not_found") =>
-            {
+            Err(error) if removal_holds(&error) => {
                 writes.keep_refused(state::Refused {
                     write: None,
                     change: state::Change::InitialPlacement,
@@ -726,32 +711,39 @@ impl Folder {
         flagged: &mut Vec<Flagged>,
     ) -> Result<()> {
         let draft = file_item_draft(file, file_type, settings, catalog);
-        let created = self.core.create_file_item_from(
-            &file.path,
-            file.source
-                .as_deref()
-                .ok_or_else(|| CoreError::Io("file not captured".into()))?,
-            &draft,
-        )?;
-        let item_id = named_item(&created, &file.key)?;
-        let mut kept = Kept {
-            bytes: true,
-            blob: file.source.as_deref().map(crate::blob::name_of),
-            bases: Some(recorded(
-                None,
-                Some((sending(&created.id, 0, None, &file.hash), None)),
-            )),
-            ..Kept::default()
-        };
-        #[cfg(debug_assertions)]
-        crate::fault::hold(|| format!("folder-file-made:{}", file.key));
-        self.core.queueing(|tx| {
-            Self::record_made_outside(tx, item_id, ItemState::Active, settings)?;
-            Self::queue_default_edges(tx, &file.key, item_id, settings, None, flagged)?
+        let source = file
+            .source
+            .as_deref()
+            .ok_or_else(|| CoreError::Io("file not captured".into()))?;
+        let mut refused_edges = Vec::new();
+        self.core
+            .create_file_item_from(&file.path, source, &draft, |tx, created| {
+                let item_id = named_item(created, &file.key)?;
+                let mut kept = Kept {
+                    bytes: true,
+                    blob: Some(crate::blob::name_of(source)),
+                    bases: Some(recorded(
+                        None,
+                        Some((sending(&created.id, 0, None, &file.hash), None)),
+                    )),
+                    ..Kept::default()
+                };
+                Self::record_made_outside(tx, item_id, ItemState::Active, settings)?;
+                Self::queue_default_edges(
+                    tx,
+                    &file.key,
+                    item_id,
+                    settings,
+                    None,
+                    &mut refused_edges,
+                )?
                 .add_to(&mut kept.writes);
-            self.place_created(tx, item_id, &file.key, None, withheld, &mut kept.writes)?;
-            Self::bind_in(tx, file, item_id, Default::default(), Vec::new(), kept)
-        })
+                self.place_in(tx, item_id, &file.key, None, withheld)?;
+                Self::bind_in(tx, file, item_id, Default::default(), Vec::new(), kept)
+            })?;
+        flagged.append(&mut refused_edges);
+        landing::crash_if_named(&file.path, "crash-after-item-made");
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -190,6 +190,14 @@ When an unbound document names an ID absent from the copy, a device MUST replace
 
 **Tests:** `device/folders-identity.test.ts › gives a fresh id to a file whose id names nothing`.
 
+### `folder-files/new-file-scan-stopped`
+
+If a scan stops at any point while it takes in a new file, then a device MUST make no more than one item for the file across that scan and the scans after it.
+
+**Reason:** a second item would put a second file beside the first, under a numbered name, and stopping a large first sync is enough to cause it.
+
+**Tests:** `device/folders-identity.test.ts › makes one item for a new file whose scan a crash cut off: %s`.
+
 ### `folder-files/id-system-ignored`
 
 When an unbound document names a hidden item (`items/hidden-types`) as its ID, a device MUST create a separate document item.

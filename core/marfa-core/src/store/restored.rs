@@ -3529,6 +3529,93 @@ pub(crate) fn record_lost(conn: &Connection, write: &QueuedWrite) -> Result<bool
     )
 }
 
+/// The edits of the item that wait to become conflicted copies, or for the server to prove what they name: the copy shows each over the server's item.
+pub(crate) fn waiting_copies(conn: &Connection, item: &str) -> Result<Vec<QueuedWrite>, CoreError> {
+    if in_folder(conn)? {
+        return Ok(Vec::new());
+    }
+    super::queue::read_writes(
+        conn,
+        &format!("WHERE item_id = ?1 AND {WAITS_AS_COPY}"),
+        [item],
+    )
+}
+
+/// Whether a restore or a release keeps the write in a way of its own.
+pub(crate) fn kept_otherwise(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (SELECT 1 FROM recoveries WHERE write_id = ?1 AND phase <> 'unproven')",
+        [write_id],
+        |row| row.get(0),
+    )?)
+}
+
+pub(crate) fn names_unshown(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
+    Ok(super::write_state::exact_unshown(conn, write_id)?
+        || conn.query_row_cached(
+            "SELECT EXISTS (SELECT 1 FROM recoveries WHERE write_id = ?1 AND copy IS NOT NULL
+                                                       AND phase IN ('unproven', 'copy'))",
+            [write_id],
+            |row| row.get(0),
+        )?)
+}
+
+pub(crate) fn waits_as_copy(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        &format!("SELECT EXISTS (SELECT 1 FROM queue WHERE id = ?1 AND {WAITS_AS_COPY})"),
+        [write_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// The version an item is shown at: minus the server's while an edit of it waits to become a conflicted copy, since that version does not hold the text the copy shows. A save made on that text names it, and is refused once the copy is made or the server's item moves.
+pub(crate) fn at_version_shown(conn: &Connection, items: &mut [Item]) -> Result<(), CoreError> {
+    let any: bool = conn.query_row_cached(
+        "SELECT EXISTS (SELECT 1 FROM recoveries)
+                 OR EXISTS (SELECT 1 FROM meta
+                             WHERE key >= 'refused_when_moved/' AND key < 'refused_when_moved0')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !any || in_folder(conn)? {
+        return Ok(());
+    }
+    let waiting: HashSet<String> = conn
+        .prepare_cached(&format!("SELECT item_id FROM queue WHERE {WAITS_AS_COPY}"))?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for item in items {
+        if waiting.contains(&item.id) && !super::is_system(&item.r#type) {
+            item.version = -item.version;
+        }
+    }
+    Ok(())
+}
+
+// An exact edit made over such text waits to be refused.
+const WAITS_AS_COPY: &str = "kind = 'update_item'
+    AND (verdict IS NULL OR verdict IN ('blocked', 'dead'))
+    AND (EXISTS (SELECT 1 FROM recoveries
+                  WHERE recoveries.write_id = queue.id AND recoveries.copy IS NOT NULL
+                    AND recoveries.phase IN ('unproven', 'copy'))
+         OR EXISTS (SELECT 1 FROM meta
+                     WHERE meta.key = 'refused_when_moved/' || queue.id AND meta.value = 'unshown'))";
+
+/// Whether an edit made over text that waits to become a conflicted copy must wait with it: the server refused that copy.
+pub(crate) fn behind_refused_copy(conn: &Connection, row: &QueuedWrite) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (
+           SELECT 1 FROM queue AS behind
+             JOIN recoveries AS own ON own.write_id = behind.id AND own.phase = 'unproven'
+             JOIN queue AS ahead ON ahead.item_id = behind.item_id AND ahead.seq < behind.seq
+                                AND ahead.kind = 'update_item' AND ahead.verdict IN ('blocked', 'dead')
+             JOIN recoveries AS asked ON asked.write_id = ahead.id AND asked.phase = 'copy'
+            WHERE behind.id = ?1 AND behind.kind = 'update_item')",
+        [&row.id],
+        |row| row.get(0),
+    )?)
+}
+
 pub(crate) fn set_phase(conn: &Connection, write_id: &str, phase: Phase) -> Result<(), CoreError> {
     conn.prepare_cached("UPDATE recoveries SET phase = ?2 WHERE write_id = ?1")?
         .execute(params![write_id, phase.as_str()])?;
