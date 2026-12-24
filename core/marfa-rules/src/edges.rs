@@ -25,6 +25,15 @@ impl OnDelete {
             _ => OnDelete::Orphan,
         }
     }
+
+    /// The end that can go to the bin when the other is deleted.
+    pub fn takes(self) -> Option<End> {
+        match self {
+            OnDelete::Cascade => Some(End::To),
+            OnDelete::WithHosts => Some(End::From),
+            OnDelete::Orphan | OnDelete::Block => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -606,6 +615,24 @@ mod tests {
                 full_end(&held, &edge_type("x", cardinality), &edge),
                 Ok(full),
                 "{cardinality} {source} to {target}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_delete_takes_the_end_its_edge_type_says_it_takes() {
+        for kind in ["parent-of", "attached-to", "pins", "about"] {
+            let held = graph(&[(kind, "a", "b")], &[]);
+            let gone = |named: &str| closure(&held, &ids(&[named])).expect("in memory").ordered;
+            let taken = match held.on_delete(kind).takes() {
+                Some(End::From) => (vec!["a"], vec!["a", "b"]),
+                Some(End::To) => (vec!["b", "a"], vec!["b"]),
+                None => (vec!["a"], vec!["b"]),
+            };
+            assert_eq!(
+                (gone("a"), gone("b")),
+                (ids(&taken.0), ids(&taken.1)),
+                "{kind}"
             );
         }
     }

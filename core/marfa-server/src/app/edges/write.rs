@@ -17,7 +17,7 @@ use super::{Edge, not_found};
 use crate::app::App;
 use crate::app::access::{Caller, Level};
 use crate::app::base::Base;
-use crate::app::blobs::references::{self, Naming, Row as Referencing};
+use crate::app::blobs::references::{self, Naming, Row as Referencing, Unproved};
 use crate::app::catalog::{self, Catalog, Snapshot as Reading};
 use crate::app::events::{self, Event};
 use crate::app::idempotency::{self, Claim, Need};
@@ -380,17 +380,32 @@ impl<'c> Writing<'_, '_, 'c> {
             .require_item_type(&row.type_id, &row.source, Level::Write)
     }
 
-    pub(super) fn row_as_from(&self, id: &str) -> Result<Item> {
+    fn reached_from(&self, id: &str) -> Result<Item> {
         self.note(Need::Reach);
         self.caller().require_reach()?;
-        self.readable_item(id)?
-            .filter(|row| !lifecycle::bin_refuses(&row.state, BinWrite::EdgeFrom))
-            .ok_or_else(|| from_missing(id))
+        self.readable_item(id)?.ok_or_else(|| from_missing(id))
+    }
+
+    fn reached_to(&self, id: &str) -> Result<Item> {
+        self.readable_item(id)?.ok_or_else(|| to_missing(id))
+    }
+
+    fn require_drawing(&self, from: &Item, edge_type: &str) -> Result<()> {
+        self.require_row_write(from)?;
+        self.require_edge_write(edge_type)
+    }
+
+    pub(super) fn row_as_from(&self, id: &str) -> Result<Item> {
+        let row = self.reached_from(id)?;
+        if lifecycle::bin_refuses(&row.state, BinWrite::EdgeFrom) {
+            return Err(from_missing(id));
+        }
+        Ok(row)
     }
 
     /// A row in the bin takes only a part arriving late, or a copy's link to it as its original.
     fn row_as_to(&self, kind: &EdgeType, id: &str, by: By) -> Result<Item> {
-        let row = self.readable_item(id)?.ok_or_else(|| to_missing(id))?;
+        let row = self.reached_to(id)?;
         let to = BinWrite::EdgeTo(OnDelete::of(Some(&kind.cascade_on_delete)));
         if lifecycle::bin_refuses(&row.state, to) && by != By::Link {
             return Err(to_missing(id));
@@ -482,17 +497,18 @@ impl<'c> Writing<'_, '_, 'c> {
         }
         self.judge_properties(kind, properties, by)?;
         let to = self.row_as_to(kind, to_id, by)?;
-        self.judge_cascade(kind, (&to).into())?;
+        self.judge_taken(kind, (&to).into())?;
         self.judge_ends(kind, from, (&to).into())
     }
 
-    fn judge_cascade(&self, kind: &EdgeType, to: Endpoint<'_>) -> Result<()> {
-        if OnDelete::of(Some(&kind.cascade_on_delete)) == OnDelete::Cascade {
+    fn judge_taken(&self, kind: &EdgeType, to: Endpoint<'_>) -> Result<()> {
+        // An edge that takes its from item needs no more: drawing it asks for write on that item.
+        if OnDelete::of(Some(&kind.cascade_on_delete)).takes() == Some(End::To) {
             self.note(Need::CascadeTo {
                 name: to.type_id.to_string(),
                 under: Some(to.source.to_string()),
             });
-            self.caller().require_cascade_onto(to.type_id, to.source)?;
+            self.caller().require_taken_under(to.type_id, to.source)?;
         }
         Ok(())
     }
@@ -580,8 +596,7 @@ impl<'c> Writing<'_, '_, 'c> {
         }
         let from = self.row_as_from(&create.from_id)?;
         if by != By::Link {
-            self.require_row_write(&from)?;
-            self.require_edge_write(&create.edge_type)?;
+            self.require_drawing(&from, &create.edge_type)?;
         }
         items::require_version(&from, create.from_version)?;
         let held = match &create.id {
@@ -658,7 +673,12 @@ impl<'c> Writing<'_, '_, 'c> {
         Ok(Wrote::Created(edge))
     }
 
-    pub(crate) fn restore(&self, line: &Value) -> Result<Option<String>> {
+    pub(crate) fn restore(
+        &self,
+        line: &Value,
+        believed: impl Fn(&str, &str, &str) -> bool,
+        unproved: &Unproved,
+    ) -> Result<Option<String>> {
         let skip = |reason: &str| Ok(Some(reason.to_string()));
         let Some(edge) = line.get("edge").and_then(Value::as_object) else {
             return skip("malformed");
@@ -685,7 +705,8 @@ impl<'c> Writing<'_, '_, 'c> {
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
-        if let Err(refusal) = self.judge_restored(edge_type, &from, &to, &properties) {
+        let believed = believed(edge_type, from_id, to_id);
+        if let Err(refusal) = self.judge_restored(edge_type, &from, &to, &properties, believed) {
             return skip(refusal.code.wire());
         }
         let instant = |key: &str| {
@@ -710,18 +731,7 @@ impl<'c> Writing<'_, '_, 'c> {
             edge.get("version").and_then(Value::as_i64).unwrap_or(1),
             &updated_at,
         )?;
-        let lent = line
-            .get("lending_blobs")
-            .and_then(Value::as_array)
-            .map(|listed| {
-                listed
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
-        references::archived(&properties, &lent)
+        references::archived(&properties, &unproved.lent(line.get("lending_blobs")))
             .apply(self.tx(), Referencing::Edge(written.seq()))?;
         announce(self.unit, "edge.created", &written, &from, None)?;
         Ok(None)
@@ -733,7 +743,11 @@ impl<'c> Writing<'_, '_, 'c> {
         from: &Item,
         to: &Item,
         properties: &Map<String, Value>,
+        believed: bool,
     ) -> Result<()> {
+        if !believed {
+            self.require_drawing(&self.reached_from(&from.id)?, edge_type)?;
+        }
         if from.id == to.id {
             return Err(Refusal::new(
                 Code::EdgeCycle,
@@ -749,6 +763,11 @@ impl<'c> Writing<'_, '_, 'c> {
         let store = self.store();
         let held = edges::duplicate(&store, &proposed)?.is_some();
         let Some(kind) = self.catalog.edge_kind(edge_type) else {
+            // A later registration can make the edges it holds take either end to the bin.
+            if !believed {
+                let to = self.reached_to(&to.id)?;
+                self.caller().require_taken_under(&to.type_id, &to.source)?;
+            }
             return if held {
                 Err(duplicate(edge_type, &from.id, &to.id))
             } else {
@@ -757,6 +776,9 @@ impl<'c> Writing<'_, '_, 'c> {
         };
         if kind.id == FOLDER_EDGE {
             judge_folder(properties)?;
+        }
+        if !believed {
+            self.judge_taken(kind, (&self.reached_to(&to.id)?).into())?;
         }
         judge_restored_ends(self.catalog, kind, (&from.id, &from.type_id), &to.type_id)?;
         if held {
@@ -1322,11 +1344,11 @@ pub(crate) fn inline_gates(
         return Err(unknown_type(item.type_id));
     }
     for (kind, to) in &ends {
-        writing.judge_cascade(kind, to.into())?;
+        writing.judge_taken(kind, to.into())?;
         writing.judge_ends(kind, (item.id, item.type_id), to.into())?;
     }
     for (_, kind, from) in &incoming {
-        writing.judge_cascade(kind, item)?;
+        writing.judge_taken(kind, item)?;
         writing.judge_ends(kind, (&from.id, &from.type_id), item)?;
     }
     Ok(())

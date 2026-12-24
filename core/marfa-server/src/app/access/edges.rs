@@ -15,9 +15,9 @@ impl Caller {
         self.level_on(Axis::Edge, edge_type) >= Level::Read
     }
 
-    /// A cascading edge puts its target in reach of every move of its source to the bin,
-    /// so it takes what writing that row takes. The reserved namespaces fence the item doors, not this one.
-    pub fn require_cascade_to(&self, to_type: &str) -> Result<()> {
-        self.require_type_map(to_type, Level::Write)
+    /// An edge that can take an item to the bin with another asks what writing that item asks.
+    /// The reserved namespaces fence the item doors, not this one.
+    pub fn require_taken(&self, type_id: &str) -> Result<()> {
+        self.require_type_map(type_id, Level::Write)
     }
 }

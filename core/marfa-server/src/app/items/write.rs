@@ -537,7 +537,9 @@ pub(super) fn refuse_undeclared(
         Some((id, _)) => Refusal::new(
             Code::InvalidProperties,
             format!(
-                "Item {id} sets a property no type declares, which strict mode refuses for {type_id}."
+                "Item {id} sets a property no type declares, which strict mode refuses for {type_id}. \
+                 To restore this archive, turn strict mode off for {type_id}, restore it, then turn \
+                 strict mode on again."
             ),
         )
         .with_detail("item_id", id),
@@ -3142,7 +3144,13 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             OwnerAct::Trash | OwnerAct::Restore => self.caller().require_local()?,
         }
         let row = self.gate().owner_row(&id)?;
-        let summary = summary_of(self.unit.tx(), &self.catalog, &row, &self.unit.links)?;
+        let summary = summary_of(
+            self.unit.tx(),
+            &self.catalog,
+            &row,
+            &self.unit.links,
+            self.caller(),
+        )?;
         if row.version != version {
             let conflict = Done {
                 status: 409,

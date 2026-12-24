@@ -124,6 +124,7 @@ impl App {
         let mut received = self
             .receive_backup(&destination, instance, name, &manifest)
             .await?;
+        received.own_backup = true;
         drop(restoring);
         drop(reading);
         if let Destination::Folder(folder) = &destination {

@@ -3888,7 +3888,7 @@ If a `GET /search` query contains a NUL character, then the server MUST answer `
 
 When a caller holding `items.purge` calls `GET /trash`, the server MUST return a page of summaries containing `id`, `type`, `version`, `name`, `source`, `created_at`, `web_url`, `app_url`, `trashed_at`, `trashed_by` and `eligible_for_deletion_at`, with `retention_days` beside the page.
 
-**Tests:** `compliance/owner-trash.test.ts › lists a trashed item as a summary with its fields and retention_days beside the page`.
+**Tests:** `compliance/owner-trash.test.ts › lists a trashed item as a summary with its fields and retention_days beside the page`, `compliance/item-summaries.test.ts › names a part after a host only for a credential that reads the host's type, in the summaries, the bin and a q match`.
 
 ### `items/owner-trash-selection`
 
@@ -3912,7 +3912,7 @@ When `GET /trash` names `type`, the server MUST list only items whose type is ex
 
 When `GET /trash` names `q`, the server MUST list only items whose name contains `q`, trimmed, without regard to case.
 
-**Tests:** `compliance/owner-trash.test.ts › matches q as a case-insensitive substring of the name alone, with the query trimmed`.
+**Tests:** `compliance/owner-trash.test.ts › matches q as a case-insensitive substring of the name alone, with the query trimmed`, `compliance/item-summaries.test.ts › names a part after a host only for a credential that reads the host's type, in the summaries, the bin and a q match`.
 
 ### `items/owner-trash-search-page`
 
