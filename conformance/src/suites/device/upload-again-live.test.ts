@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
@@ -15,6 +15,7 @@ import { fileOf, requireBinary } from "./harness.js";
 
 let server: FreshServer;
 let operator: MarfaClient;
+let local: MarfaClient;
 let working: MarfaClient;
 const stores: string[] = [];
 
@@ -26,7 +27,7 @@ beforeAll(async () => {
     ...DISK_ONLY,
     MARFA_BLOB_CLEANUP_GRACE_SECONDS: "0",
   });
-  ({ operator, working } = clientsFor(server));
+  ({ local, operator, working } = clientsFor(server));
   await quiet(server, ["blob-orphans", "blob-replicate"], signal);
 }, FRESH_SERVER_TIMEOUT_MS);
 
@@ -119,6 +120,63 @@ it(
     const read = await working.downloadBlob(hash!);
     expect(read.status).toBe(200);
     expect(new TextDecoder().decode(read.data as ArrayBuffer)).toBe(bytes);
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);
+
+it(
+  "keeps the bytes of a file whose item the server refused, through a clearing and a budget of zero, until the item is discarded",
+  async () => {
+    const type = "user.scan";
+    const fields = {
+      blob_ref: { type: "string" },
+      mime_type: { type: "string" },
+      title: { type: "string" },
+    } as const;
+    const registered = await local.registerType({ id: type, fields });
+    expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
+    const store = newStore("refused-file");
+    stores.push(store);
+    const device = new CliDevice({
+      binary: requireBinary(),
+      store,
+      url: server.apiUrl,
+      key: server.workingKey,
+    });
+    value(await device.hydrate(["core.note", type], "library"));
+    const bytes = `the only copy ${String(Date.now())}\n`;
+    const queued = value(
+      await device.addFile(fileOf("scan.txt", bytes), { type }),
+    );
+    const hash = queued.find((write) => write.kind === "upload_blob")?.blob;
+    expect(hash, JSON.stringify(queued)).toBeTruthy();
+    const held = `${store}.blobs/${hash!.slice("sha256:".length)}`;
+
+    const replaced = await local.replaceType(type, {
+      id: type,
+      fields: { ...fields, room: { type: "string", required: true } },
+    });
+    expect(replaced.ok, JSON.stringify(replaced.error)).toBe(true);
+    value(await device.drain());
+    const answered = value(await device.queue());
+    expect(answered.map((write) => [write.verdict, write.reason])).toEqual([
+      ["accepted", null],
+      ["refused", "invalid_properties"],
+    ]);
+    expect((await working.downloadBlob(hash!)).status).toBe(404);
+
+    value(await device.fileBudget("0"));
+    expect(existsSync(held), "a trim took the only copy").toBe(true);
+    value(await device.forget());
+    value(await device.fileBudget("0"));
+    expect(existsSync(held), "a clearing let a trim take it").toBe(true);
+    expect(readFileSync(held, "utf8")).toBe(bytes);
+
+    // The witness: with the refused item gone, the same trim takes them.
+    const create = answered.find((write) => write.kind === "create_item");
+    value(await device.discard(create!.id));
+    value(await device.fileBudget("0"));
+    expect(existsSync(held)).toBe(false);
   },
   FRESH_SERVER_TIMEOUT_MS,
 );

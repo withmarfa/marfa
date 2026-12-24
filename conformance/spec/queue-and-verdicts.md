@@ -2288,9 +2288,9 @@ If a withdraw refuses a write while a drain runs, then a device MUST keep that r
 
 ### `queue-and-verdicts/clear-answered`
 
-When a caller clears the answered writes, a device MUST take out of the queue each write that was answered `accepted`, `merged` or `conflicted`, or that the server refused carrying no content, and that no unanswered, `blocked`, `dead` or unsent `refused` write depends on, other than a write whose read after its answer has failed or, for a create refused onto an item its natural key names, has not yet found that item.
+When a caller clears the answered writes, a device MUST take out of the queue each write that was answered `accepted`, `merged` or `conflicted`, or that the server refused carrying no content, and that no unanswered, `blocked`, `dead` or unsent `refused` write depends on, other than an upload whose bytes `device/file-trim-keeps-queued` keeps, and a write whose read after its answer has failed or, for a create refused onto an item its natural key names, has not yet found that item.
 
-**Tests:** `device/queue.test.ts › keeps a refused write's body through a clearing, until it is discarded by id`, `device/classification.test.ts › clears with the answered writes those only a withdrawn write was keeping, but for one carrying content`.
+**Tests:** `device/queue.test.ts › keeps a refused write's body through a clearing, until it is discarded by id`, `device/classification.test.ts › clears with the answered writes those only a withdrawn write was keeping, but for one carrying content`, `device/upload-again-live.test.ts › keeps the bytes of a file whose item the server refused, through a clearing and a budget of zero, until the item is discarded`.
 
 ### `queue-and-verdicts/clear-keeps-content`
 

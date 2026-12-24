@@ -4224,11 +4224,11 @@ When a device takes bytes away to fit the file budget, a device MUST NOT take an
 
 ### `device/file-trim-keeps-queued`
 
-When a device takes bytes away to fit the file budget, a device MUST NOT take bytes a queued upload names while that upload has not been taken, a write that depends on it can still be sent, or a write that depends on it is refused with `blob_not_found`.
+When a device takes bytes away to fit the file budget, a device MUST NOT take bytes a queued upload names while that upload has not been taken, or while a write in the queue that the server has not taken, whatever its verdict or reason, depends on that upload or names those bytes in its body.
 
-**Reason:** an upload can outlive the server's orphan grace before the write naming it lands, so a dependent write may need the bytes again even after the upload was taken. A refusal with `blob_not_found` can leave the device holding the only copy.
+**Reason:** an upload can outlive the server's orphan grace before the write naming it lands, so that write may need the bytes again even after the upload was taken. A write the server refused leaves no item naming the bytes there, so the device can hold the only copy until a person discards the write.
 
-**Tests:** `device/file-cache.test.ts › keeps the bytes a queued upload names, under a budget of zero`.
+**Tests:** `device/file-cache.test.ts › keeps the bytes a queued upload names, under a budget of zero`, `device/upload-again-live.test.ts › keeps the bytes of a file whose item the server refused, through a clearing and a budget of zero, until the item is discarded`.
 
 ### `device/file-trim-keeps-read`
 
@@ -4253,6 +4253,14 @@ When a device takes bytes away to fit the file budget, a device MUST NOT count a
 **Reason:** the bytes are read, or a queued upload names them, so no trim can take them. Counting them would take every other file for bytes that stay, and the next trim, once nothing protects them, takes them first.
 
 **Tests:** `device/large-files.test.ts › keeps the other files the budget holds, and takes the large one first at the next trim`.
+
+### `device/file-trim-protected-past-budget`
+
+If the files no larger than the budget that a trim must keep come to more than the budget together, then a device MUST NOT count their bytes against the budget in that trim.
+
+**Reason:** no trim can make such files fit. Counted, they would take every file fetched since the last trim, at each trim, for as long as a refused file waits to be discarded.
+
+**Tests:** `device/file-cache.test.ts › keeps the fetched files the budget holds when queued uploads alone pass it`.
 
 ### `device/file-trim-counts-partials`
 

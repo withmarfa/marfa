@@ -387,6 +387,7 @@ impl Cache {
             return Ok(0);
         };
         let mut held = Vec::new();
+        let mut staying = 0;
         // Each lock stays until its file is unlinked.
         let mut locks = Vec::new();
         for entry in found {
@@ -402,7 +403,14 @@ impl Cache {
                 held.push(entry);
             } else if entry.size > most {
                 total -= entry.size;
+            } else {
+                staying += entry.size;
             }
+        }
+        // Counted, bytes that stay and pass the budget alone would take every
+        // other file at each trim, and still not fit.
+        if staying > most {
+            total -= staying;
         }
         // Bytes larger than the budget go first: they can never fit, so a
         // trim that kept them for being read lately would take every smaller

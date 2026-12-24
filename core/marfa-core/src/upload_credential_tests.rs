@@ -350,7 +350,7 @@ fn keeps_the_bytes_of_a_file_update_refused_with_a_dead_create_until_it_is_relea
 }
 
 #[test]
-fn lets_go_the_bytes_of_a_file_update_refused_behind_a_withdrawn_create() {
+fn keeps_the_bytes_of_a_file_update_refused_behind_a_withdrawn_create_until_it_is_discarded() {
     let server = Scripted::start();
     let dir = tempfile::tempdir().unwrap();
     let UpdatedFile {
@@ -373,11 +373,16 @@ fn lets_go_the_bytes_of_a_file_update_refused_behind_a_withdrawn_create() {
     assert_eq!(queued(&core, &update).verdict, Some(Verdict::Refused));
     assert!(!core.release(&update).unwrap());
 
+    core.forget_answered().unwrap();
     core.set_file_budget(crate::FileBudget::Bytes(0)).unwrap();
     assert!(
-        !core.blob_held(&second).unwrap(),
-        "a trim kept bytes for a refused update no release can send"
+        core.blob_held(&second).unwrap(),
+        "a trim took the only copy of what a refused update in the queue names"
     );
+
+    assert!(core.discard(&update).unwrap());
+    core.trim_files().unwrap();
+    assert!(!core.blob_held(&second).unwrap());
 }
 
 #[test]
