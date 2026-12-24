@@ -391,7 +391,8 @@ stays because that thing is what it checks.
   holds a read snapshot of a database in SQLite from the fixture's own process
   through a start, and "stores nothing in a blob folder put in place of the one the
   server took" moves the blob folder away while the server runs and puts a folder holding its marker
-  at the path. No door or fault does either.
+  at the path, as "strikes no copy while other folders stand in for the blob folder and the backup
+  folder's files" does with both. No door or fault does either.
 - `compliance/backup-folder.test.ts`, "keeps the claim of an adopt for another
   store", removes the marker from the files folder and writes an adopt's claim
   there while the server is stopped, then reads the claim's file. Only an adopt
@@ -468,6 +469,10 @@ stays because that thing is what it checks.
   schema version back to 18 (`asStoreBeforeFingerprints`), so that the next
   open upgrades a copy a build before fingerprints wrote. No command can make
   an earlier schema's store.
+- `device/server-restored-shown-live.test.ts`, "lets go of a row and a table an
+  earlier release left set aside at the next catch-up, and sends the row write
+  they held", writes the rows of a device's store that such a release left. No
+  command makes them, because this build lets them go.
 - `device/folders-unproven-restores.test.ts` drops the `bases` column of a
   folder's own store and sets its schema version back to 19
   (`asStoreBeforeFolderBases`), so that the next open seeds the record of

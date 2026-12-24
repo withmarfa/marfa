@@ -731,6 +731,26 @@ fn a_row_read_again_from_a_restored_server_is_kept_as_this_device_left_it() {
     assert_eq!(recovered(&copy, Some("before")), [put("mine")]);
 }
 
+#[test]
+fn a_row_no_event_showed_read_again_from_a_restored_server_is_kept_as_this_device_left_it() {
+    let copy = holding(Some("before"));
+    copy.server.on("/events", vec![replay(vec![], "10")]);
+    sent(&copy, "11", &put("mine"), TEN);
+    lists(&copy, Some("before"));
+    crate::tables::take_again(
+        &copy.core,
+        "n1",
+        STEPS,
+        &[R.into()],
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    // No restore is found: only the write no event showed has the table compared.
+    dropped(&copy, "a failed read");
+    filled(&copy);
+    assert_eq!(kept(&copy.core), [put("mine")]);
+}
+
 /// Records the answer to a write sent before, as a drain does.
 fn answered(copy: &Copy, write: &crate::QueuedWrite, result: Value) {
     let conn = copy.core.conn().unwrap();

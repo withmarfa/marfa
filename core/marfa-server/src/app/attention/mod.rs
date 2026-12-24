@@ -171,6 +171,9 @@ fn backing(health: &BackupHealth) -> Vec<Concern> {
                 "macOS does not let Marfa use the backup folder".to_string()
             }
             StoreFault::Refused => format!("Files are waiting for their copy in the {place}"),
+            StoreFault::Unmarked => {
+                "The object store is not the one the server keeps copies in".to_string()
+            }
             StoreFault::Unusable => "The backup destination cannot be used".to_string(),
         };
         let waiting = backups["copies_waiting"].as_u64().unwrap_or(0);

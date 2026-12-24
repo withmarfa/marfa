@@ -1,5 +1,6 @@
 //! The restore places file bytes before committing the archive to the database.
 
+mod connected;
 pub mod intake;
 mod untar;
 mod write;
@@ -24,11 +25,11 @@ use crate::app::catalog::{self, Catalog, Snapshot};
 use crate::app::faults::HOLD_RESTORE_SETTINGS;
 use crate::app::mcp::guard::{Guard, Halt};
 use crate::app::refusal::{Code, Refusal, Result};
-use crate::app::{connector_settings, edge_types, plugins, stored, types};
+use crate::app::{edge_types, plugins, stored, types};
 use crate::app::{provenance, restore_running};
 use crate::db::Write;
 use crate::settings::registry;
-use intake::{Intake, Received, Registrations};
+use intake::{Intake, Received};
 use write::{Archive, Commit};
 
 pub const NOT_RESTORED: [(&str, &str); 9] = [
@@ -154,17 +155,6 @@ pub(crate) fn previous_instance(kept_here: Option<Kept>, id: &str) -> Value {
         "message": message,
     })
 }
-pub(crate) fn conflicting(ids: Vec<String>) -> Refusal {
-    Refusal::new(
-        Code::Conflict,
-        format!(
-            "The archive registers {} this instance holds differently: {}",
-            ids.len(),
-            ids.join(", ")
-        ),
-    )
-    .with_detail("conflicting_ids", ids)
-}
 
 /// Refuses a restore of a backup that names files neither this instance nor `kept`, where the
 /// backups were read from, holds whole. Of `lacking`, `archived` are held there in an archived
@@ -287,18 +277,10 @@ fn plan_registered(
     types: &[types::write::Archived],
     edge_types: &[Obj],
 ) -> Result<(types::write::Restoring, edge_types::Restoring)> {
-    let types_plan = types::write::plan_restored(before, types)?;
-    let edges_plan = edge_types::plan_restored(before, edge_types)?;
-    let conflicts: Vec<String> = types_plan
-        .conflicts
-        .iter()
-        .chain(&edges_plan.conflicts)
-        .cloned()
-        .collect();
-    if !conflicts.is_empty() {
-        return Err(conflicting(conflicts));
-    }
-    Ok((types_plan, edges_plan))
+    Ok((
+        types::write::plan_restored(before, types)?,
+        edge_types::plan_restored(before, edge_types)?,
+    ))
 }
 
 /// Shares the registration checks before file placement and inside the restore write.
@@ -306,9 +288,10 @@ fn judge(
     tx: &Transaction<'_>,
     app: &App,
     caller: &Caller,
-    registrations: &Registrations,
+    archive: &Archive,
     at: &str,
 ) -> Result<(Arc<Catalog>, types::write::Restoring, edge_types::Restoring)> {
+    let registrations = &archive.registrations;
     caller.require_settings_restore(&stored::restoring(
         tx,
         app,
@@ -317,23 +300,18 @@ fn judge(
         registrations.enforcement.as_ref(),
         registrations.exported_at.as_deref(),
     )?)?;
-    let (connected, named) = connector_settings::restoring(
-        tx,
-        &registrations.connector_settings,
-        &registrations.plugins,
-    )?;
-    caller.require_connector_restore(&connected, &named, &registrations.mapped())?;
     let before = catalog::current(&app.catalog_handle(), tx, Snapshot::Pending)?;
-    let definitions: Vec<Obj> = registrations
-        .types
-        .iter()
-        .filter_map(|held| held.definition.as_object().cloned())
-        .collect();
-    plugins::judge_restored(&before, &definitions, &registrations.plugins)?;
-    let (types_plan, edges_plan) =
+    connected::judge(tx, caller, archive, &before)?;
+    plugins::judge_restored(tx, caller, &registrations.plugins)?;
+    let (types_plan, mut edges_plan) =
         plan_registered(&before, &registrations.types, &registrations.edge_types)?;
     caller.require_restored_vendors(tx, types_plan.ids())?;
     types_plan.require_guidance(caller, at)?;
+    if archive.own_backup {
+        edges_plan.leave_out_refused(tx, caller)?;
+    } else {
+        edges_plan.require_stored_taken(tx, caller)?;
+    }
     Ok((before, types_plan, edges_plan))
 }
 
@@ -413,7 +391,8 @@ impl App {
                 unreadable,
             } = Known::of(&app, &received, whole);
             let (archive, carried) = Archive::split(received);
-            app.judge_before_placing(&caller, &archive.registrations, &started_at)
+            let archive = Arc::new(archive);
+            app.judge_before_placing(&caller, &archive, &started_at)
                 .await?;
             let placed = app
                 .place_files(carried, absent, &needed, kept_here.as_ref())
@@ -438,22 +417,22 @@ impl App {
             .map_err(|error| Refusal::internal(&format!("a restore did not finish: {error}")))?
     }
 
-    /// Judges the archive's registrations on the writer, before any file is placed.
+    /// Judges the archive on the writer, before any file is placed.
     async fn judge_before_placing(
         self: &Arc<App>,
         caller: &Caller,
-        registrations: &Arc<Registrations>,
+        archive: &Arc<Archive>,
         started_at: &str,
     ) -> Result<()> {
-        let judging = (self.clone(), caller.clone(), registrations.clone());
+        let judging = (self.clone(), caller.clone(), archive.clone());
         self.faults.hold(HOLD_RESTORE_SETTINGS, None).await;
         let judged_at = started_at.to_string();
         // On the writer, so every write admitted before the hold has landed.
         self.db
             .write(Write::own().unsynced(), move |tx| {
-                let (app, caller, registrations) = judging;
+                let (app, caller, archive) = judging;
                 let caller = caller.current(tx, &app.clock.stamp())?;
-                judge(tx, &app, &caller, &registrations, &judged_at).map(drop)
+                judge(tx, &app, &caller, &archive, &judged_at).map(drop)
             })
             .await?;
         Ok(())

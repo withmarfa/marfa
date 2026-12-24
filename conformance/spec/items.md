@@ -796,6 +796,14 @@ When a write names a property whose value is a whole number written with the sho
 
 **Tests:** `compliance/exact-integers.test.ts › keeps %s as the number a float holds`, `› leaves the digits of a string alone`, `device/property-validation-live.test.ts › keeps %s on both paths as the same stored number`, `› keeps a large number in the digits a float is served as inside an array and a nested object on both paths`, `› holds the digits %s as written on the server and in the local item, before and after a drain`.
 
+### `items/property-named-as-own-field`
+
+While an item holds a property whose name `types/field-shadows-item` lists, the server MUST answer the item's own field under that name at the top level of the item, and the property under `properties`.
+
+**Reason:** a type stored before a release reserved a name keeps its field of that name (`types/replace-reserved-name-held`). A filter and a sort name the property as `properties.<name>`, so the two never meet.
+
+**Tests:** `compliance/restore-definitions.test.ts › answers an item's own field apart from a property of the same name, and filters by the property`.
+
 ### `items/property-name-empty`
 
 If a write names a property with no characters, other than an archive restore, then the server MUST answer `400 validation_error`.
@@ -3880,7 +3888,7 @@ If a `GET /search` query contains a NUL character, then the server MUST answer `
 
 When a caller holding `items.purge` calls `GET /trash`, the server MUST return a page of summaries containing `id`, `type`, `version`, `name`, `source`, `created_at`, `web_url`, `app_url`, `trashed_at`, `trashed_by` and `eligible_for_deletion_at`, with `retention_days` beside the page.
 
-**Tests:** `compliance/owner-trash.test.ts › lists a trashed item as a summary with its fields and retention_days beside the page`.
+**Tests:** `compliance/owner-trash.test.ts › lists a trashed item as a summary with its fields and retention_days beside the page`, `compliance/item-summaries.test.ts › names a part after a host only for a credential that reads the host's type, in the summaries, the bin and a q match`.
 
 ### `items/owner-trash-selection`
 
@@ -3904,7 +3912,7 @@ When `GET /trash` names `type`, the server MUST list only items whose type is ex
 
 When `GET /trash` names `q`, the server MUST list only items whose name contains `q`, trimmed, without regard to case.
 
-**Tests:** `compliance/owner-trash.test.ts › matches q as a case-insensitive substring of the name alone, with the query trimmed`.
+**Tests:** `compliance/owner-trash.test.ts › matches q as a case-insensitive substring of the name alone, with the query trimmed`, `compliance/item-summaries.test.ts › names a part after a host only for a credential that reads the host's type, in the summaries, the bin and a q match`.
 
 ### `items/owner-trash-search-page`
 

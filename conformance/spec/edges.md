@@ -1722,7 +1722,7 @@ Where one registration meets more than one rule of this section, `edges/types-re
 
 ### `edges/types-register-order`
 
-When `POST /edge-types` meets more than one of the answers this chapter gives it, the server MUST give the first in this order: a key without `metadata.edge_types:write`; a missing field; a shipped `id`; an `id` that is not an edge type identifier; an `id` or `reverse_name` the key's edge map does not grant; `extends`; a key the edge type does not define; an `id` a registered edge type holds; write on the to items of the stored edges of the `id`, for an edge type that cascades on delete.
+When `POST /edge-types` meets more than one of the answers this chapter gives it, the server MUST give the first in this order: a key without `metadata.edge_types:write`; a missing field; a shipped `id`; an `id` that is not an edge type identifier; an `id` or `reverse_name` the key's edge map does not grant; `extends`; a key the edge type does not define; an `id` a registered edge type holds; write on the items that `edges/types-register-cascade-to` or `edges/types-register-hosts-from` asks for.
 
 **Tests:** `compliance/edge-types.test.ts › refuses a key without metadata.edge_types:write before it answers a shipped id`, `› answers a shipped id as a conflict before it refuses extends`, `› answers a shipped id as a conflict before it asks the key's edge map`, `› refuses an id that is not an edge type identifier before it asks the key's edge map`, `› refuses an id the key's edge map does not grant before it refuses extends`, `› refuses extends before a key the edge type does not define`, `› refuses a key the edge type does not define before it answers an id a registered edge type holds`, `compliance/edge-cascade-to.test.ts › answers an id a registered edge type holds as a conflict before it asks for write on the stored to items`.
 
@@ -1734,13 +1734,21 @@ If a key sends `POST /edge-types` for an edge type whose `cascade_on_delete` is 
 
 **Tests:** `compliance/edge-cascade-to.test.ts › refuses a registration over a stored edge to a type the key may not write, without naming the type`, `› registers a cascading edge type over stored edges whose to items the key may write`.
 
+### `edges/types-register-hosts-from`
+
+If a key sends `POST /edge-types` for an edge type whose `cascade_on_delete` is `with-hosts`, and a stored edge of that `id` has a from item whose type the key may not write, then the server MUST answer `403 type_not_permitted` and register nothing.
+
+**Reason:** the registration makes the from item of every one of those edges a part, which goes to the bin with its hosts (`edges/parts-trash`). Drawing such an edge needs write on its from item (`edges/write-from-type`).
+
+**Tests:** `compliance/edge-cascade-to.test.ts › refuses a registration that would send a stored edge's from item, of a type the key may not write, to the bin with its hosts, without naming the type`, `› registers an edge type whose from items go with their hosts over stored edges from items the key may write, and draws one from its own item to an item it may only read`.
+
 ### `edges/types-register-cascade-unnamed`
 
-When the server refuses `POST /edge-types` under `edges/types-register-cascade-to`, the server MUST NOT name the to item's type or item in its answer.
+When the server refuses `POST /edge-types` under `edges/types-register-cascade-to` or `edges/types-register-hosts-from`, the server MUST NOT name in its answer the item the key may not write or that item's type.
 
-**Reason:** the to item can be an item whose type the key may not read.
+**Reason:** it can be an item whose type the key may not read.
 
-**Tests:** `compliance/edge-cascade-to.test.ts › refuses a registration over a stored edge to a type the key may not write, without naming the type`.
+**Tests:** `compliance/edge-cascade-to.test.ts › refuses a registration over a stored edge to a type the key may not write, without naming the type`, `› refuses a registration that would send a stored edge's from item, of a type the key may not write, to the bin with its hosts, without naming the type`.
 
 ### `edges/types-shipped`
 
@@ -2092,7 +2100,7 @@ When `POST /restore` carries an edge type with a property that `edges/types-regi
 
 ### `edges/types-restore-property-type`
 
-If `POST /restore` carries an edge type with a property whose `type` is not a field type a type's `fields` take, then the server MUST answer `400 invalid_schema` with `details.errors` naming `/property_schema/<name>/type`, and register no edge type of the archive.
+If `POST /restore` would register an edge type with a property whose `type` is not a field type a type's `fields` take, then the server MUST answer `400 invalid_schema` with `details.errors` naming `/property_schema/<name>/type`, and register no edge type of the archive.
 
 **Reason:** a restore refuses only this and a `format` that does not suit its property (`edges/types-restore-format-fit`), and keeps every fault `edges/types-restore-properties-kept` names.
 
@@ -2426,7 +2434,7 @@ When `POST /restore` carries an edge type that declares a `string` property with
 
 ### `edges/types-restore-format-fit`
 
-If `POST /restore` carries an edge type that declares a `format` on a property whose `type` the format does not suit, then the server MUST answer `400 invalid_schema` with `details.errors` naming `/property_schema/<name>/format`.
+If `POST /restore` would register an edge type that declares a `format` on a property whose `type` the format does not suit, then the server MUST answer `400 invalid_schema` with `details.errors` naming `/property_schema/<name>/format`.
 
 **Reason:** restore applies the same format checks as registration (`edges/types-register-format-fit`).
 

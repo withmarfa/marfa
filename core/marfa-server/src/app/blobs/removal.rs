@@ -297,7 +297,7 @@ impl App {
             return Ok(Dropped::Removed(Bytes::Kept));
         }
         Ok(Dropped::Removed(
-            match self.finish_deletion(&store, hash).await {
+            match self.delete_queued(&store, hash).await {
                 Ok(()) => Bytes::Deleted,
                 Err(failure) => {
                     tracing::warn!(?failure, "A dropped copy's bytes wait for a later run");

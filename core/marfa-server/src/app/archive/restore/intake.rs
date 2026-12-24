@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::sync::Arc;
 
+use bytes::Bytes;
 use flate2::write::MultiGzDecoder;
 use marfa_rules::schema::{Obj, icon_issue};
 use marfa_rules::time;
@@ -17,8 +18,10 @@ use crate::app::archive::{
     VERSION, VERSIONS, checks,
 };
 use crate::app::blobs::Hash;
+use crate::app::blobs::references::listing;
 use crate::app::blobs::restore::{Arriving, Named, Sealed, Spool};
 use crate::app::catalog::{Catalog, Origin};
+use crate::app::items::restored::restored_source;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::{plugins, sources, stored, types};
 
@@ -52,6 +55,13 @@ fn too_long(file: LineFile, row: usize, cap: usize) -> Refusal {
     ))
     .with_detail("entry", file.name())
     .with_detail("line", row)
+}
+
+/// An archived item's type, and the source it is restored under: empty where the line gives none.
+pub(super) fn sort_of(item: &Value) -> Option<(String, String)> {
+    let text = |key: &str| item.get(key).and_then(Value::as_str);
+    let source = restored_source(text("source").unwrap_or_default());
+    Some((text("type")?.to_string(), source))
 }
 
 #[derive(Default)]
@@ -168,10 +178,17 @@ impl Registrations {
 
 pub struct Received {
     pub manifest: Manifest,
+    // Read back from this instance's own backup destination, each part checked, never sent.
+    pub own_backup: bool,
+    // The digests a line lends that `files.ndjson.gz` does not list.
+    pub unlisted: BTreeSet<Hash>,
+    // Each type and source an item line gives.
+    pub sorts: BTreeSet<(String, String)>,
     pub registrations: Registrations,
     pub spools: [crate::app::blobs::Scratch; LINE_FILES.len()],
     pub snapshots: Ids,
     pub mark_types: HashMap<String, String>,
+    pub item_ids: Ids,
     pub carried: Vec<(Sealed, String)>,
     pub skipped: Vec<String>,
     pub unknown_kinds: Vec<String>,
@@ -256,6 +273,8 @@ struct Rows {
     setting_keys: HashSet<String>,
     type_names: Vec<String>,
     snapshots: Ids,
+    unlisted: BTreeSet<Hash>,
+    sorts: BTreeSet<(String, String)>,
     read: [usize; LINE_FILES.len()],
     kinds: [u64; KINDS.len()],
     unknown_kinds: Vec<String>,
@@ -376,6 +395,36 @@ fn kind_of(line: &Value) -> Option<usize> {
 }
 
 impl Rows {
+    fn new(committed: Arc<Catalog>, cap: usize, line_cap: usize) -> Rows {
+        Rows {
+            committed,
+            cap,
+            line_cap,
+            catalog: None,
+            registrations: Registrations::default(),
+            files: BTreeMap::new(),
+            icon_types: HashSet::new(),
+            items_held: HashMap::new(),
+            marked_with: HashSet::new(),
+            type_ids: HashSet::new(),
+            edge_type_ids: HashSet::new(),
+            setting_keys: HashSet::new(),
+            type_names: Vec::new(),
+            snapshots: Ids::default(),
+            unlisted: BTreeSet::new(),
+            sorts: BTreeSet::new(),
+            read: [0; LINE_FILES.len()],
+            kinds: [0; KINDS.len()],
+            unknown_kinds: Vec::new(),
+            kinds_seen: HashSet::new(),
+            last_row: None,
+            last_version: None,
+            version: VERSION,
+            plugin_names: HashSet::new(),
+            connector_setting_names: HashSet::new(),
+        }
+    }
+
     fn line(&mut self, file: LineFile, text: &[u8]) -> Result<()> {
         let row = self.counted(file);
         *row += 1;
@@ -673,10 +722,9 @@ impl Rows {
                     .then(|| icon.as_str().unwrap_or_default().to_string());
                 registrations.icons.push((type_id.to_string(), drawn));
             }
-            "source" => registrations.sources.push(sources::archived(
-                body,
-                crate::app::items::restored::restored_source,
-            )?),
+            "source" => registrations
+                .sources
+                .push(sources::archived(body, restored_source)?),
             "setting" => {
                 let (key, text) = stored::archived(body)?;
                 if !self.setting_keys.insert(key.clone()) {
@@ -808,6 +856,8 @@ impl Rows {
         let item = &line["item"];
         let id = item.get("id").and_then(Value::as_str);
         let version = item.get("version").and_then(Value::as_i64).unwrap_or(0);
+        self.lending(line);
+        self.sorts.extend(sort_of(item));
         if let (Some(held), Some(type_id)) =
             (id.and_then(bits), item.get("type").and_then(Value::as_str))
         {
@@ -838,6 +888,20 @@ impl Rows {
         Ok(())
     }
 
+    fn lending(&mut self, line: &Value) {
+        let extensions = line
+            .get("lending_extensions")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(Map::values);
+        for listed in line.get("lending_blobs").into_iter().chain(extensions) {
+            let unlisted = listing(Some(listed))
+                .filter(|digest| !self.files.contains_key(*digest))
+                .filter_map(|digest| Hash::parse(digest).ok());
+            self.unlisted.extend(unlisted);
+        }
+    }
+
     fn mark_types(&self) -> HashMap<String, String> {
         self.marked_with
             .iter()
@@ -850,6 +914,7 @@ impl Rows {
     }
 
     fn edge_line(&mut self, line: &Value, row: usize) -> Result<()> {
+        self.lending(line);
         let Some(catalog) = &self.catalog else {
             return Ok(());
         };
@@ -945,6 +1010,15 @@ struct Splitter {
 }
 
 impl Splitter {
+    fn new(file: LineFile, rows: Rows) -> Splitter {
+        Splitter {
+            file,
+            rows,
+            pending: Vec::new(),
+            failed: None,
+        }
+    }
+
     fn take(&mut self, line: &[u8]) -> io::Result<()> {
         if line.is_empty() {
             return Ok(());
@@ -1047,31 +1121,7 @@ impl Intake {
             stage: 0,
             disorder: None,
             manifest: None,
-            rows: Some(Rows {
-                committed,
-                cap,
-                line_cap,
-                catalog: None,
-                registrations: Registrations::default(),
-                files: BTreeMap::new(),
-                icon_types: HashSet::new(),
-                items_held: HashMap::new(),
-                marked_with: HashSet::new(),
-                type_ids: HashSet::new(),
-                edge_type_ids: HashSet::new(),
-                setting_keys: HashSet::new(),
-                type_names: Vec::new(),
-                snapshots: Ids::default(),
-                read: [0; LINE_FILES.len()],
-                kinds: [0; KINDS.len()],
-                unknown_kinds: Vec::new(),
-                kinds_seen: HashSet::new(),
-                last_row: None,
-                last_version: None,
-                version: VERSION,
-                plugin_names: HashSet::new(),
-                connector_setting_names: HashSet::new(),
-            }),
+            rows: Some(Rows::new(committed, cap, line_cap)),
             spools,
             carried: Vec::new(),
             blob_entries: 0,
@@ -1135,12 +1185,7 @@ impl Intake {
                 .ok_or_else(|| Refusal::internal("a restore's spool was lost"))?;
             let spool = BufWriter::new(scratch.file().try_clone().map_err(spooled)?);
             self.entry = Entry::Lines {
-                decoder: Box::new(MultiGzDecoder::new(Splitter {
-                    file,
-                    rows,
-                    pending: Vec::new(),
-                    failed: None,
-                })),
+                decoder: Box::new(MultiGzDecoder::new(Splitter::new(file, rows))),
                 spool,
             };
             return Ok(());
@@ -1197,15 +1242,7 @@ impl Intake {
             Entry::Lines { decoder, spool } => {
                 self.spool.room(bytes.len() as u64)?;
                 spool.write_all(bytes).map_err(spooled)?;
-                if decoder.write_all(bytes).is_err() {
-                    let file = decoder.get_ref().file;
-                    return Err(decoder
-                        .get_mut()
-                        .failed
-                        .take()
-                        .unwrap_or_else(|| not_gzip(file)));
-                }
-                Ok(())
+                decode(decoder, bytes)
             }
             Entry::Blob { arriving, .. } => arriving.append(&self.spool, bytes),
         }
@@ -1224,26 +1261,7 @@ impl Intake {
             }
             Entry::Lines { decoder, mut spool } => {
                 spool.flush().map_err(spooled)?;
-                let mut decoder = *decoder;
-                if decoder.try_finish().is_err() {
-                    let file = decoder.get_ref().file;
-                    return Err(decoder
-                        .get_mut()
-                        .failed
-                        .take()
-                        .unwrap_or_else(|| not_gzip(file)));
-                }
-                let mut splitter = decoder
-                    .finish()
-                    .map_err(|_| Refusal::internal("a line file did not finish"))?;
-                let last = std::mem::take(&mut splitter.pending);
-                if splitter.take(&last).is_err() {
-                    return Err(splitter
-                        .failed
-                        .take()
-                        .unwrap_or_else(|| Refusal::internal("a line was refused")));
-                }
-                self.rows = Some(splitter.rows);
+                self.rows = Some(decoded(*decoder)?);
                 Ok(())
             }
             Entry::Blob {
@@ -1346,15 +1364,67 @@ impl Intake {
         };
         Ok(Received {
             manifest,
+            own_backup: false,
+            unlisted: rows.unlisted,
+            sorts: rows.sorts,
             registrations,
             spools: [files, instance, items, versions, edges, row_lines],
             snapshots: rows.snapshots,
             mark_types,
+            item_ids: Ids(rows.items_held.into_keys().collect()),
             carried: std::mem::take(&mut self.carried),
             skipped: std::mem::take(&mut self.skipped),
             unknown_kinds: rows.unknown_kinds,
         })
     }
+}
+
+fn decode(decoder: &mut MultiGzDecoder<Splitter>, bytes: &[u8]) -> Result<()> {
+    decoder.write_all(bytes).map_err(|_| why_undecoded(decoder))
+}
+
+fn decoded(mut decoder: MultiGzDecoder<Splitter>) -> Result<Rows> {
+    if decoder.try_finish().is_err() {
+        return Err(why_undecoded(&mut decoder));
+    }
+    let mut splitter = decoder
+        .finish()
+        .map_err(|_| Refusal::internal("a line file did not finish"))?;
+    let last = std::mem::take(&mut splitter.pending);
+    if splitter.take(&last).is_err() {
+        return Err(splitter
+            .failed
+            .take()
+            .unwrap_or_else(|| Refusal::internal("a line was refused")));
+    }
+    Ok(splitter.rows)
+}
+
+fn why_undecoded(decoder: &mut MultiGzDecoder<Splitter>) -> Refusal {
+    let file = decoder.get_ref().file;
+    let failed = decoder.get_mut().failed.take();
+    failed.unwrap_or_else(|| not_gzip(file))
+}
+
+pub fn definitions_kept(
+    committed: Arc<Catalog>,
+    line_cap: usize,
+    archive: &[u8],
+    instance: &[Bytes],
+) -> Result<(Vec<String>, Vec<String>)> {
+    let mut rows = Rows::new(committed, 0, line_cap);
+    rows.version = manifest(archive)?.version;
+    let mut decoder = MultiGzDecoder::new(Splitter::new(LineFile::Instance, rows));
+    for part in instance {
+        decode(&mut decoder, part)?;
+    }
+    let rows = decoded(decoder)?;
+    let (types, edge_types) = super::plan_registered(
+        &rows.committed,
+        &rows.registrations.types,
+        &rows.registrations.edge_types,
+    )?;
+    Ok((types.kept, edge_types.kept))
 }
 
 fn spooled(error: io::Error) -> Refusal {

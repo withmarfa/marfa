@@ -44,11 +44,11 @@ When a caller authorized by `instance.read` or local authority sends `GET /blobs
 
 ### `stores/list-error`
 
-When a caller authorized by `instance.read` or local authority sends `GET /blobs/stores`, the server MUST answer each store's `error` as `null`, except that of an attached object store while `instance/object-store-refused-unusable` holds for it, which is the text `GET /health` answers in `backups.store_error`.
+When a caller authorized by `instance.read` or local authority sends `GET /blobs/stores`, the server MUST answer each store's `error` as `null`, except that of an attached object store while `instance/object-store-refused-unusable` or `instance/object-store-unmarked` holds for it, which is the text `GET /health` answers in `backups.store_error`.
 
 **Reason:** health and the store list say the same thing about whether the store in use can be used, so an owner who reads either is not told two things.
 
-**Tests:** `compliance/store-address-refused.test.ts › keeps an object store it attached before attached while the address rules refuse it, says why in health, attention and the store list, purges nothing, and uses the store again once its host is public`, `› names the credentials fetch, not the store's address, when the address rules refuse it for an object store with no access key, and keeps that store attached`.
+**Tests:** `compliance/store-address-refused.test.ts › keeps an object store it attached before attached while the address rules refuse it, says why in health, attention and the store list, purges nothing, and uses the store again once its host is public`, `› names the credentials fetch, not the store's address, when the address rules refuse it for an object store with no access key, and keeps that store attached`, `compliance/blob-store-bounds.test.ts › says in health, attention and the store list that the bucket lost the store's marker, purges nothing, still puts a backup, and clears once the marker is back`.
 
 ### `stores/list-needs-instance-read`
 
@@ -422,7 +422,7 @@ If an object store answers for a copy's object with an object whose `marfa-store
 
 While an attached object store does not answer with the `.marfa-store` marker of the store the server attached, the server MUST NOT change the copy record on that store's answers.
 
-**Reason:** an endpoint or proxy reaching another bucket cannot establish whether the attached store holds a copy. The server checks the marker before integrity's first answer from the store and after an answer used to record a copy, confirm a drop or strike a missing copy; a marker mismatch counts as unreachable.
+**Reason:** an endpoint or proxy reaching another bucket cannot establish whether the attached store holds a copy. The server checks the marker before integrity's first answer from the store and after an answer used to record a copy, confirm a drop or strike a copy; a marker mismatch counts as unreachable.
 
 **Tests:** `compliance/blob-store-bounds.test.ts › changes no copy on the answers of an object store that holds another store's marker`.
 
@@ -682,11 +682,11 @@ If a caller authorized by `blobs.manage` or local authority sends `DELETE /blobs
 
 ### `stores/drop-refused-store`
 
-While `instance/object-store-refused-unusable` holds for an attached object store, if a caller authorized by `blobs.manage` or local authority sends `DELETE /blobs/{hash}/copies/{store}` naming that store, where the copy record names a copy of the blob, then the server MUST answer `503 blob_store_unavailable` without changing any copy.
+While `instance/object-store-refused-unusable` or `instance/object-store-unmarked` holds for an attached object store, if a caller authorized by `blobs.manage` or local authority sends `DELETE /blobs/{hash}/copies/{store}` naming that store, where the copy record names a copy of the blob, then the server MUST answer `503 blob_store_unavailable` without changing any copy.
 
 **Reason:** the server cannot read which of the store's backups name the blob, so it cannot tell whether the copy is held (`stores/drop-held-by-backup`), and `404 blob_copy_not_found` would say the store holds no copy.
 
-**Tests:** `compliance/store-address-refused.test.ts › keeps an object store it attached before attached while the address rules refuse it, says why in health, attention and the store list, purges nothing, and uses the store again once its host is public`.
+**Tests:** `compliance/store-address-refused.test.ts › keeps an object store it attached before attached while the address rules refuse it, says why in health, attention and the store list, purges nothing, and uses the store again once its host is public`, `compliance/blob-store-bounds.test.ts › refuses a drop of the bucket's copy, thins no backup and deletes no part while the bucket lost the store's marker, and does each once it is back`.
 
 ### `stores/drop-not-attached`
 
@@ -716,11 +716,11 @@ If a caller authorized by `blobs.manage` or local authority sends `DELETE /blobs
 
 ### `stores/drop-order`
 
-When `DELETE /blobs/{hash}/copies/{store}` meets more than one of the answers this chapter gives it, the server MUST give the first in this order: no credential, `401 unauthorized`; a key or app token lacking `blobs.manage`, `403 forbidden`; a malformed hash, `400 validation_error`; a hash no blob holds, `404 blob_not_found`; a write or a deletion of the blob's bytes that is still out (`stores/drop-unfinished`), `503 blob_store_unavailable`; a store that is not attached or holds no copy, `404 blob_copy_not_found`; a store the address rules refuse (`stores/drop-refused-store`), `503 blob_store_unavailable`; a copy a backup kept in that store names (`stores/drop-held-by-backup`), `409 copy_held_by_backup`; a stored `blob_min_copies` outside the values it accepts (`stores/drop-unreadable-minimum`), `500 internal_error`; fewer than `min_copies` live copies left, or fewer confirmed by their stores (`stores/drop-confirms-copies`), `409 copies_below_minimum`.
+When `DELETE /blobs/{hash}/copies/{store}` meets more than one of the answers this chapter gives it, the server MUST give the first in this order: no credential, `401 unauthorized`; a key or app token lacking `blobs.manage`, `403 forbidden`; a malformed hash, `400 validation_error`; a hash no blob holds, `404 blob_not_found`; a write or a deletion of the blob's bytes that is still out (`stores/drop-unfinished`), `503 blob_store_unavailable`; a store that is not attached or holds no copy, `404 blob_copy_not_found`; a store the address rules refuse or one without its marker (`stores/drop-refused-store`), `503 blob_store_unavailable`; a copy a backup kept in that store names (`stores/drop-held-by-backup`), `409 copy_held_by_backup`; a stored `blob_min_copies` outside the values it accepts (`stores/drop-unreadable-minimum`), `500 internal_error`; fewer than `min_copies` live copies left, or fewer confirmed by their stores (`stores/drop-confirms-copies`), `409 copies_below_minimum`.
 
 **Reason:** the copy record is read before any store is asked, so a drop that the copy record alone refuses is answered without waiting on a store. A write or a deletion still out comes before the copy record's answers because the store can still be changing the blob's bytes, so a store that is not attached is also answered `503` while one is out.
 
-**Tests:** `compliance/blob-rules.test.ts › answers the drop door's refusals in their order`, `compliance/blob-store-settings.test.ts › refuses a drop 500 while blob_min_copies does not read, ahead of the minimum's 409, and keeps the copy`, `compliance/key-management.test.ts › refuses a key that may not use a door 403 before it reads the request`, `compliance/declared-refusals.test.ts › is refused 400 on the key and blob-copy doors`, `compliance/blob-store-silent.test.ts › answers 503 blob_store_unavailable at once, keeps the copy, and drops it once the store answers`.
+**Tests:** `compliance/blob-rules.test.ts › answers the drop door's refusals in their order`, `compliance/blob-store-settings.test.ts › refuses a drop 500 while blob_min_copies does not read, ahead of the minimum's 409, and keeps the copy`, `compliance/key-management.test.ts › refuses a key that may not use a door 403 before it reads the request`, `compliance/declared-refusals.test.ts › is refused 400 on the key and blob-copy doors`, `compliance/blob-store-silent.test.ts › answers 503 blob_store_unavailable at once, keeps the copy, and drops it once the store answers`, `compliance/blob-store-bounds.test.ts › refuses a drop of the bucket's copy, thins no backup and deletes no part while the bucket lost the store's marker, and does each once it is back`.
 
 ### `stores/drop-unfinished`
 
@@ -742,7 +742,7 @@ The `blob-integrity` housekeeping job checks the copies the copy record names.
 
 ### `stores/integrity-result`
 
-When a caller authorized by `instance.maintain` or local authority runs `blob-integrity`, the server MUST answer the run's `result` as `verified`, the copies it found intact, `struck`, the copies it struck, `bytes`, the total size of the blobs whose copies it checked, counted once per copy whether it read the copy, asked the object store about it or found it missing, and `unreachable`, the attached stores it could not reach or took no answer from as the store's own.
+When a caller authorized by `instance.maintain` or local authority runs `blob-integrity`, the server MUST answer the run's `result` as `verified`, the copies it found intact, `struck`, the copies it struck, `bytes`, the total size of the blobs whose copies it checked, counted once per copy whether it read the copy, asked the object store about it or found it missing, and of those whose bytes it read under `stores/integrity-last-copy-found` and `stores/cleanup-keeps-last`, and `unreachable`, the attached stores it could not reach or took no answer from as the store's own.
 
 **Tests:** `compliance/blob-store-folders.test.ts › stamps each intact copy with the time of the check, and moves the stamp on the next check`, `› strikes a copy found altered or missing, counts it, keeps the bytes of the altered one and names them in attention, and removes the file of the missing one`.
 
@@ -813,6 +813,22 @@ When a run of `blob-integrity` cannot reach a store, such as a disk store whose 
 **Reason:** a store that cannot be reached is not evidence that its copies are missing. A folder that went away, a drive that did not mount and a mount point left empty each answer that every name is absent. Striking those copies would leave the blobs unreadable through the server after the store returns, with nothing to bring them back.
 
 **Tests:** `compliance/blob-store-folders.test.ts › strikes nothing, answers 503 for the blob while no store can, and serves it again when the folder returns`, `› strikes nothing while an empty folder stands where the store was, as a mount point does without its drive`, `compliance/blob-store-silent.test.ts › finishes, counts each silent store as unreachable, strikes nothing, and checks the copies once the stores answer`.
+
+### `stores/integrity-folder-replaced`
+
+While the path of the blob folder or of the backup folder's files names a folder other than the one the server took for that store, even one that holds the store's marker, when a run of `blob-integrity` checks the copies, the server MUST take that store as one it cannot reach (`stores/integrity-unreachable-keeps`, `stores/integrity-unreachable-reported`).
+
+**Reason:** what another folder lacks says nothing of the folder the server took. A copy struck for it would answer `404` once that folder is back, and the deletion queued with the strike would then remove the file from it.
+
+**Tests:** `compliance/one-server.test.ts › strikes no copy while other folders stand in for the blob folder and the backup folder's files, and finds every copy whole once they are back`.
+
+### `stores/integrity-last-copy-found`
+
+When a run of `blob-integrity` finds, in the blob folder or the backup folder, bytes that hash to the name of a registered blob of which the copy record names no copy the server wrote in an attached store, the server MUST record the copy again and leave the bytes.
+
+**Reason:** a copy struck by mistake can be the file's last one, as when the server was started on an older folder and its own was put back later. A run looks for up to 500 such blobs, in no order, so that a later run reaches those it leaves. Bytes it read and found altered are not read again until the file changes or the server restarts.
+
+**Tests:** `compliance/blob-store-folders.test.ts › records a struck copy again when its bytes prove whole and no other copy is recorded`.
 
 ### `stores/integrity-archived-kept`
 
@@ -904,7 +920,7 @@ When a run of `blob-integrity` has copies to check, the server MUST check at mos
 
 ### `stores/integrity-byte-bound`
 
-When a run of `blob-integrity` has copies to check, the server MUST stop before the copy whose blob's size would push the run's `bytes` past 1073741824 bytes.
+When a run of `blob-integrity` has checked a copy the copy record names, the server MUST stop before the copy whose blob's size would push the run's `bytes` past 1073741824 bytes.
 
 **Tests:** `compliance/blob-store-bounds.test.ts › stops before the copy that would push the bytes read past the bound`.
 
@@ -913,6 +929,14 @@ When a run of `blob-integrity` has copies to check, the server MUST stop before 
 When a run of `blob-integrity` has a copy larger than 1073741824 bytes to check as its first, the server MUST check it and no more.
 
 **Tests:** `compliance/blob-store-bounds.test.ts › checks a copy larger than the bound when it is the run's first, and nothing more`.
+
+### `stores/integrity-search-bound`
+
+When a run of `blob-integrity` has read the bytes of a blob under `stores/integrity-last-copy-found` or `stores/cleanup-keeps-last`, the server MUST NOT read those of another in that run whose size would push the run's `bytes` past 536870912 bytes.
+
+**Reason:** a run looks for files that lost their copy before it checks the copies on the record. Half of the run's bytes, and a first copy whatever its size (`stores/integrity-byte-bound`), are left for the check, so a long search does not hold it back.
+
+**Tests:** `compliance/blob-store-folders.test.ts › finds struck files again and checks the recorded copies in the same run, each with its share of the bytes`.
 
 ## The orphan report and the purge
 
@@ -1270,11 +1294,19 @@ When a digest sits in the filter, the tags or another input of a queued or in-pr
 
 ### `stores/cleanup-retried`
 
-If a store cannot delete the bytes of a copy the server dropped, struck or purged, then the server MUST retry the deletion on a later run once the store can.
+If a store cannot delete the bytes of a copy the server dropped, struck or purged, then the server MUST retry the deletion on a later run once the store can, except where `stores/cleanup-keeps-last` keeps them.
 
 **Reason:** the copy left the copy record when it was dropped, struck or purged, so only the retry removes bytes that nothing names. The bytes of a struck copy that `stores/struck-altered-kept` keeps are not deleted, so they have no deletion to retry until `stores/kept-bytes-replaced` or a purge queues one.
 
 **Tests:** `compliance/blob-cleanup-faults.test.ts › are deleted on a later run once the store can, when it could not delete them at the drop`.
+
+### `stores/cleanup-keeps-last`
+
+If the bytes of a registered blob wait in a store for the retry of `stores/cleanup-retried`, and no other attached store has just answered, as itself, that it holds a copy the server wrote of the blob at the blob's size, then the server MUST leave the bytes in the store.
+
+**Reason:** the copy record can name a copy that is gone, such as one in a bucket that was emptied or that no longer holds the store's marker, so these bytes can be the last. Whole bytes are recorded as the store's copy again, and altered ones are kept as `stores/struck-altered-kept` keeps them.
+
+**Tests:** `compliance/blob-store-bounds.test.ts › keeps whole bytes whose deletion waits when the bucket lost their other copy, whether or not it lost the store's marker too`.
 
 ### `stores/cleanup-isolated`
 

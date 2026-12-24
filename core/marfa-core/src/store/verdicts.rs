@@ -567,8 +567,7 @@ pub fn release_tracking_instance_changes(
         return Ok(false);
     }
     // Released, a row whose dependency was withdrawn would wait for a write
-    // the queue no longer holds, which a drain holds forever. `kept_uploads`
-    // keeps bytes for a refused row on these same two tests.
+    // the queue no longer holds, which a drain holds forever.
     if refused_by_dependency && waits_for_withdrawn(conn, id)? {
         return Ok(false);
     }
@@ -733,7 +732,7 @@ fn dependants_refused_with(conn: &Connection, id: &str) -> Result<Vec<String>, C
 }
 
 /// Clearing keeps every row such a row waits for, so a missing one was withdrawn.
-pub(super) fn waits_for_withdrawn(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+fn waits_for_withdrawn(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(conn.query_row_cached(
         "WITH RECURSIVE chain(id) AS (
            SELECT ?1

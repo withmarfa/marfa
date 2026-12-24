@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use super::App;
 use super::items;
 use super::refusal::{Refusal, Result};
+use super::whole::whole_of;
 
 const GENERATION: &str = "catalog_generation";
 
@@ -69,6 +70,7 @@ pub struct Catalog {
     pub provenance: HashMap<String, Provenance>,
     pub unreadable: Vec<String>,
     pub edge_types: Vec<Obj>,
+    pub unread_edge_names: Vec<String>,
     pub rules: Rules,
 }
 
@@ -80,6 +82,7 @@ impl Catalog {
             provenance: HashMap::new(),
             unreadable: Vec::new(),
             edge_types: Vec::new(),
+            unread_edge_names: Vec::new(),
             edge_kinds: HashMap::new(),
             rules: Rules::empty(),
         }
@@ -91,6 +94,14 @@ impl Catalog {
 
     pub fn is_unreadable(&self, id: &str) -> bool {
         self.unreadable.iter().any(|held| held == id)
+    }
+
+    pub fn version_of(&self, type_id: &str) -> i64 {
+        self.types
+            .get(type_id)
+            .and_then(|definition| definition.get("version"))
+            .and_then(|version| version.as_i64().or_else(|| whole_of(version)))
+            .unwrap_or(0)
     }
 
     pub fn link_field(&self, type_id: &str) -> Option<&str> {
@@ -127,6 +138,7 @@ impl Catalog {
             provenance: HashMap::new(),
             unreadable: Vec::new(),
             edge_types: Vec::new(),
+            unread_edge_names: Vec::new(),
             edge_kinds: edge_kinds_of(&[]).unwrap_or_default(),
         }
     }
@@ -165,6 +177,7 @@ impl Catalog {
             unreadable: self.unreadable.clone(),
             edge_kinds: edge_kinds_of(&registered)?,
             edge_types: registered,
+            unread_edge_names: self.unread_edge_names.clone(),
         })
     }
 
@@ -251,14 +264,20 @@ fn load(tx: &Transaction<'_>, generation: i64) -> Result<Catalog> {
         }
     }
     let mut edge_types = Vec::new();
-    let mut statement = tx.prepare("SELECT id, definition FROM edge_types ORDER BY id")?;
+    let mut unread_edge_names = Vec::new();
+    let mut statement =
+        tx.prepare("SELECT id, definition, reverse_name FROM edge_types ORDER BY id")?;
     let mut found = statement.query([])?;
     while let Some(row) = found.next()? {
         let id: String = row.get(0)?;
         let definition: String = row.get(1)?;
         match serde_json::from_str::<Value>(&definition) {
             Ok(Value::Object(definition)) => edge_types.push(definition),
-            _ => tracing::error!(edge_type = %id, "A stored edge type does not read"),
+            _ => {
+                tracing::error!(edge_type = %id, "A stored edge type does not read");
+                unread_edge_names.extend(row.get::<_, Option<String>>(2)?);
+                unread_edge_names.push(id);
+            }
         }
     }
     let rules = rules_of(&rows);
@@ -269,6 +288,7 @@ fn load(tx: &Transaction<'_>, generation: i64) -> Result<Catalog> {
         provenance,
         unreadable,
         edge_types,
+        unread_edge_names,
         edge_kinds,
         rules,
     })
@@ -325,6 +345,16 @@ pub fn current(
         });
     }
     Ok(loaded)
+}
+
+// `None` is a type the instance does not hold, `Some(None)` one that no plugin brought.
+pub fn bringer_of(tx: &Transaction<'_>, id: &str) -> Result<Option<Option<String>>> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT CASE origin WHEN 'plugin' THEN plugin_name END FROM types WHERE id = ?1",
+        )?
+        .query_row([id], |row| row.get(0))
+        .optional()?)
 }
 
 pub fn reconcile(tx: &Transaction<'_>, at: &str) -> Result<()> {
