@@ -7,7 +7,11 @@ import {
   type World,
 } from "./server-restored.shared.js";
 
-async function linkConflict(label: string): Promise<{
+async function linkConflict(
+  label: string,
+  edit: Record<string, string> = { url: "mine" },
+  other = "theirs",
+): Promise<{
   w: World;
   id: string;
   shown(): Promise<unknown>;
@@ -30,10 +34,10 @@ async function linkConflict(label: string): Promise<{
   expect(made.ok, JSON.stringify(made.error)).toBe(true);
   const id = made.data.item.id;
   value(await w.device.hydrate([type], "library"));
-  value(await w.device.update(id, { properties: { url: "mine" }, version: 1 }));
+  value(await w.device.update(id, { properties: edit, version: 1 }));
   const theirs = await w
     .client()
-    .updateItem(id, { version: 1, properties: { url: "theirs" } });
+    .updateItem(id, { version: 1, properties: { url: other } });
   expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
   value(await w.device.drain());
   return {
@@ -68,6 +72,25 @@ it(
     value(await w.device.update(id, { properties: { url: "mine" }, version }));
     value(await w.device.drain());
     expect([await shown(), await held()]).toEqual(["mine", "mine"]);
+  },
+  TIMEOUT,
+);
+
+it(
+  "lands a queued edit's other fields where both writers set the same link",
+  async () => {
+    const { w, id } = await linkConflict(
+      "link-same-live",
+      { url: "mine", notes: "my notes" },
+      "mine",
+    );
+    expect((await queue(w.device)).map((write) => write.verdict)).toEqual([
+      "conflicted",
+    ]);
+    expect((await w.client().getItem(id)).data.item.properties).toEqual({
+      url: "mine",
+      notes: "my notes",
+    });
   },
   TIMEOUT,
 );

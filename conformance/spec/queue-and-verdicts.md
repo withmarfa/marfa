@@ -1194,7 +1194,7 @@ When the server answers a write `2xx` with a `conflict_resolution` that names a 
 
 **Reason:** the answer is the only place the copy set aside is named, and without it the losing edit exists and nothing reaches it.
 
-**Tests:** `device/verdicts.test.ts › tells the three successful verdicts apart by the resolution the answer carries`, `› conflicted: names the sibling the server wrote`.
+**Tests:** `device/verdicts.test.ts › tells the three successful verdicts apart by the resolution the answer carries`, `› conflicted: names the sibling the server wrote`, `device/link-conflict-live.test.ts › lands a queued edit's other fields where both writers set the same link`.
 
 ### `queue-and-verdicts/upsert-repeat-accepted`
 

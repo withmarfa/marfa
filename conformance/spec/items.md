@@ -3670,11 +3670,11 @@ If a write under `?conflict=auto` would resolve into a keep-both copy of an item
 
 ### `items/link-keep-both-collision`
 
-If a stale write under `?conflict=auto` sets or clears its type's `link_field`, another writer changed that field since the version the write names, and the field resolves under `keep_both_copies`, then the server MUST answer `409 version_conflict` and write neither the change nor a copy.
+If a stale write under `?conflict=auto` changes or clears its type's `link_field` from the value at the version it names, another writer has since given that field a different value from both, and the field resolves under `keep_both_copies`, then the server MUST answer `409 version_conflict` and write neither the change nor a copy. "Value" here includes no value, for a link the other writer cleared.
 
 **Reason:** a keep-both copy holds no link (`items/link-keep-both`), so a resolution would lose the link the writer sent and answer that it was kept. Refused, the writer still has it and can decide.
 
-**Tests:** `compliance/links.test.ts › refuses a stale write whose link collides where the type keeps both links, and changes nothing`, `device/link-conflict-live.test.ts › keeps a queued edit of a link another writer changed, until a person withdraws it or sets the link again on the item as it now stands`.
+**Tests:** `compliance/links.test.ts › refuses a stale write whose link collides where the type keeps both links, and changes nothing`, `› resolves a stale write that sets the link another writer set, or repeats the link it read, where the type keeps both links`, `device/link-conflict-live.test.ts › lands a queued edit's other fields where both writers set the same link`, `› keeps a queued edit of a link another writer changed, until a person withdraws it or sets the link again on the item as it now stands`.
 
 ### `items/conflicted-copy-references`
 
