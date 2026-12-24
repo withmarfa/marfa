@@ -258,7 +258,7 @@ impl Folder {
                     reason,
                 }),
                 Missing::Deleted => confirmed.deleted += 1,
-                Missing::Gone | Missing::Carried | Missing::BoundAt(_) => {}
+                Missing::Gone | Missing::Carried | Missing::BoundAt(_) | Missing::Unwalked => {}
             }
         }
         Ok(waiting)

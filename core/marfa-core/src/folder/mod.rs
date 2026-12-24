@@ -304,6 +304,7 @@ impl ScanReport {
         self.updated += quick.updated;
         self.renamed += quick.renamed;
         self.requeued += quick.requeued;
+        self.moved_away += quick.moved_away;
         self.flagged = merged_flagged(&self.flagged, &quick.flagged);
     }
 

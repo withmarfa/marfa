@@ -2922,7 +2922,7 @@ While a file in the directory that the scan holds for a clash with another file'
 
 While a file in the directory that the scan holds for a clash with another file's name, or does not send, and whose name is not the missing file's name followed by a suffix, carries the missing file's identity or the ID of its item, when a folder watch runs a pass that looks only at the paths its events named, a device MUST NOT queue deletion of the missing file's item.
 
-**Reason:** a quick pass reads only the files its events named, so it cannot see that a file it did not look at carries the item. It keeps what the last full look found, and walks the directory before it journals a missing file that no journal entry covers, before it binds a file at the path of another item that no file it looked at carries, and before it sends a new file at a carried item's path as a new item.
+**Reason:** a quick pass reads only the files its events named, so it cannot see that a file it did not look at carries the item. It keeps what the last full look found, and walks the directory before it journals a missing file that no journal entry covers, before it queues the deletion of a missing file's item, before it binds a file at the path of another item that no file it looked at carries, and before it sends a new file at a carried item's path as a new item.
 
 **Tests:** `device/folders-contract-b.test.ts › trashes no item a watch's quick passes meet while a file the folder does not send carries it`.
 

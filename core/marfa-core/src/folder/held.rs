@@ -138,7 +138,7 @@ impl Folder {
             };
             match missing {
                 Missing::Deleted => settled.trashed.push(path.clone()),
-                Missing::Gone => settled.gone.push(path.clone()),
+                Missing::Gone | Missing::Unwalked => settled.gone.push(path.clone()),
                 Missing::Moved | Missing::Arriving => settled.moved.push(path.clone()),
                 Missing::Changed(reason) => not_settled(reason.into()),
                 Missing::Carried => {

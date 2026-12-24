@@ -221,11 +221,15 @@ pub(super) enum Missing {
     Gone,
     Carried,
     BoundAt(String),
+    // Only a walk can tell that no file of the item is in the folder.
+    Unwalked,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Letting {
     Sweep,
+    // Read only the files events named, so lets no item go.
+    Quick,
     Confirmed,
     Trash,
 }
@@ -2312,7 +2316,18 @@ impl Folder {
         if !incomplete && self.root_gone().is_none() {
             scan.report.swept = true;
             if scan.journal == Journal::Sweep {
-                self.sweep_journal(&scan.settings, peers, scan.full, &mut scan.report)?;
+                let letting = if quick {
+                    Letting::Quick
+                } else {
+                    Letting::Sweep
+                };
+                scan.walk_again = !self.sweep_journal(
+                    &scan.settings,
+                    peers,
+                    scan.full,
+                    letting,
+                    &mut scan.report,
+                )?;
             }
         } else {
             self.note_kept_look_passed()?;
@@ -3900,8 +3915,9 @@ impl Folder {
         settings: &Settings,
         peers: &Peers<'_>,
         full: bool,
+        letting: Letting,
         report: &mut ScanReport,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let (journaled, of) = {
             let conn = self.core.conn()?;
             (state::journaled(&conn)?, state::bound_count(&conn)?)
@@ -3914,7 +3930,7 @@ impl Folder {
             state::set_paused(&*self.core.conn()?, state::Removal::Disk, &paths)?;
             report.paused = paths.len();
             self.note_kept_look_passed()?;
-            return Ok(());
+            return Ok(true);
         }
         state::set_paused(&*self.core.conn()?, state::Removal::Disk, &[])?;
         let look = full || self.kept_look_due()?;
@@ -3954,7 +3970,8 @@ impl Folder {
         self.decide_changed(&due, settings, &sweep)?;
         let mut kept = false;
         for (path, item_id) in due {
-            match self.let_go_missing(&path, &item_id, settings, peers, &sweep, Letting::Sweep)? {
+            match self.let_go_missing(&path, &item_id, settings, peers, &sweep, letting)? {
+                Missing::Unwalked => return Ok(false),
                 Missing::Moved => report.moved_away += 1,
                 Missing::Arriving => kept = true,
                 Missing::Changed(_) => {}
@@ -3976,7 +3993,7 @@ impl Folder {
                 .map_err(|_| CoreError::Store("the kept look's record was poisoned".into()))? =
                 Some(crate::clock::now());
         }
-        Ok(())
+        Ok(true)
     }
 
     fn note_kept_look_passed(&self) -> Result<()> {
@@ -4253,6 +4270,9 @@ impl Folder {
                                 "its item changed while Marfa was deciding",
                             ));
                         }
+                        if letting == Letting::Quick && self.core.refuse_removing(item_id).is_ok() {
+                            return Ok(Missing::Unwalked);
+                        }
                         #[cfg(debug_assertions)]
                         crate::fault::hold(|| format!("folder-sweep-decided:{item_id}"));
                         // Restoring a file changes neither its item nor its edges, so the queued delete would not notice.
@@ -4303,6 +4323,9 @@ impl Folder {
         } else {
             Missing::Gone
         };
+        if letting == Letting::Quick && matches!(missing, Missing::Gone) {
+            return Ok(Missing::Unwalked);
+        }
         // Before the binding goes, so a failure leaves it for the next pass.
         if leaves {
             self.end_placement(item_id, path)?;
