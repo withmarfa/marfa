@@ -2086,9 +2086,11 @@ describe("a refused write's content is kept", () => {
     });
 
     const shownBefore = await harness.device.get(HELD.id);
-    const discarded = await harness.device.discard(edited.value.id);
-    expect(discarded.ok).toBe(true);
-    if (discarded.ok) expect(discarded.value).toBe(true);
+    const discarded = await harness.device.text(["discard", edited.value.id]);
+    expect(discarded).toMatchObject({
+      ok: true,
+      value: `discarded ${edited.value.id} and what it carried`,
+    });
     expect(await queueOf(harness.device)).toEqual([]);
     expect(
       await harness.device.get(HELD.id),

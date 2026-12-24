@@ -174,6 +174,9 @@ pub struct PullReport {
     /// The limit a download or a read of the pull met. It asked for no file's bytes after it, and counts each such file in `absent`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limited: Option<super::Limited>,
+    /// The pull marked a file for the next scan to send, which nothing else asks a watch to run.
+    #[serde(skip)]
+    pub marked: bool,
     /// Why the pull wrote nothing, where the folder's directory is gone.
     pub root_gone: Option<String>,
 }
@@ -200,6 +203,7 @@ impl PullReport {
         self.purged += other.purged;
         self.relinked += other.relinked;
         self.unrelinked += other.unrelinked;
+        self.marked |= other.marked;
         super::turns::tell_first(&mut self.flagged, other.told_once());
     }
 
@@ -1337,7 +1341,12 @@ impl Folder {
                     && (bound.content_hash == hash
                         || self.behind_by_its_line_alone(item, bound, rendering)?);
                 if !in_place && misread(bound, &found) {
-                    state::untake(&*self.core.conn()?, &item.id)?;
+                    if !bound.writes.misread {
+                        let mut marked = bound.clone();
+                        marked.writes.misread = true;
+                        rendering.bind(&*self.core.conn()?, &marked)?;
+                        report.marked = true;
+                    }
                     return left(
                         report,
                         "the file holds text its item does not, and the next scan sends it or says why it cannot",
@@ -1504,6 +1513,7 @@ impl Folder {
             .map(|bound| bound.writes.clone())
             .unwrap_or_default();
         writes.deferred_title = None;
+        writes.misread = false;
         let mut edit_line = bound.as_ref().and_then(|bound| bound.edit_line);
         if carries_frontmatter(Path::new(&want)) && !waiting.is_empty() {
             let mut lifted = false;
@@ -2178,7 +2188,7 @@ impl Folder {
         if row.held.is_some() || row.holds_refusal() {
             return Ok(Some(MENDING));
         }
-        if state::untaken(&row.content_hash) {
+        if row.untaken() {
             return Ok(Some(WAITING));
         }
         let conn = self.core.conn()?;

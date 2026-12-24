@@ -322,6 +322,11 @@ impl Core {
         }
     }
 
+    /// Whether the store is a synced directory's, whose files a pull writes.
+    pub fn of_synced_directory(&self) -> Result<bool> {
+        Ok(store::meta_get(&*self.conn()?, crate::folder::settings_file::META_FOLDER)?.is_some())
+    }
+
     /// `false` for a row that is not refused or one a write still waits on, unless it is a create refused onto a row no read has found: the writes waiting on it are refused unsent. A create's discard first waits for a drain already running.
     pub fn discard(&self, id: &str) -> Result<bool> {
         self.lock.refuse_unless_writer()?;

@@ -344,6 +344,6 @@ Every surface names a core error by `CoreError::code`: the `code` in the binary'
 
 ## The Swift package
 
-`withdraw(id:)` returns `[String]` containing every withdrawn write ID, including the other writes in a table batch. It returns an empty list when the queued write is ineligible; an unknown ID raises an error.
+`withdraw(id:)` returns `[String]` containing every withdrawn write ID, including the other writes in a table batch. It returns an empty list when the queued write is ineligible; an unknown ID raises an error. `discard(id:)` returns whether the write was one that a discard takes out of the queue. In a synced directory's store, a discard also lets go of what the file holds and the server refused: the next pull writes the item over the file, or removes the file where its item has left the folder.
 
 `bindings/swift/build.sh` builds the XCFramework and its glue for macOS, iOS and the simulator. `withmarfa/marfa-swift` runs it at the commit it pins.

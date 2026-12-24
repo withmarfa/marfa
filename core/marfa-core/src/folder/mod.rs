@@ -1632,7 +1632,7 @@ impl Folder {
         let embeds = bound.map(|bound| bound.embeds.clone()).unwrap_or_default();
         let lines = bound.map(|bound| bound.lines.clone()).unwrap_or_default();
         let mut writes = bound.map(|bound| bound.writes.clone()).unwrap_or_default();
-        writes.save += i64::from(bound.is_none_or(|bound| bound.content_hash != file.hash));
+        writes.save += i64::from(bound.is_none_or(|bound| !bound.took(&file.hash)));
         let kept = Kept {
             edit_line: bound.and_then(|bound| bound.edit_line),
             tags: None,

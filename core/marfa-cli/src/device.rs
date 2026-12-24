@@ -2287,9 +2287,15 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
             })
         }
         DeviceCommand::Discard { id } => {
-            let discarded = store.open(None)?.discard(&id)?;
+            let core = store.open(None)?;
+            let discarded = core.discard(&id)?;
+            let synced = core.of_synced_directory()?;
             output::report(&discarded, json, || {
-                if discarded {
+                if discarded && synced {
+                    format!(
+                        "discarded {id} and what it carried; the next pull writes the item over the file, or removes the file where its item has left the folder"
+                    )
+                } else if discarded {
                     format!("discarded {id} and what it carried")
                 } else {
                     format!(

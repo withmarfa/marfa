@@ -53,6 +53,9 @@ pub struct Writes {
     /// The item bound at the path until this held file replaced it, given a file beside once judging takes the file as its own item's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beside: Option<String>,
+    /// A pull read text in the recorded bytes that the record does not say, so they are sent as an edit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub misread: bool,
 }
 
 impl Writes {
@@ -173,6 +176,16 @@ pub struct Queued {
 }
 
 impl Bound {
+    /// Whether the file's bytes, or what they say, are still to be sent.
+    pub fn untaken(&self) -> bool {
+        self.content_hash == UNTAKEN || self.writes.misread
+    }
+
+    /// Whether bytes of this hash are the recorded ones, with nothing in them still to be sent.
+    pub fn took(&self, hash: &str) -> bool {
+        self.content_hash == hash && !self.writes.misread
+    }
+
     pub fn holds_refusal(&self) -> bool {
         self.writes
             .refused
@@ -274,10 +287,6 @@ pub fn hash(bytes: &[u8]) -> String {
 
 /// A `content_hash` no file's bytes hash to: the file holds a save the server did not take.
 pub const UNTAKEN: &str = "untaken";
-
-pub fn untaken(content_hash: &str) -> bool {
-    content_hash == UNTAKEN
-}
 
 /// Marks each file of the item as holding a save the server did not take, so its bytes are sent again.
 pub(crate) fn untake(conn: &Connection, item_id: &str) -> Result<(), CoreError> {

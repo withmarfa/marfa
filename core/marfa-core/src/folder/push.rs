@@ -826,7 +826,7 @@ impl Folder {
             _ => standing,
         };
         if let (Some(bound), Standing::Unproven(identified)) = (bound, &standing)
-            && bound.content_hash != file.hash
+            && !bound.took(&file.hash)
         {
             self.hold_unproven(
                 item_id,
@@ -969,10 +969,9 @@ impl Folder {
             _ => unchanged,
         };
         let in_step = unchanged && changes.is_empty()
-            || bound
-                .is_some_and(|bound| bound.content_hash == file.hash && !held_until_reread(bound));
+            || bound.is_some_and(|bound| bound.took(&file.hash) && !held_until_reread(bound));
         let mut writes = bound.map(|bound| bound.writes.clone()).unwrap_or_default();
-        let fresh = bound.is_none_or(|bound| bound.content_hash != file.hash);
+        let fresh = bound.is_none_or(|bound| !bound.took(&file.hash));
         if fresh {
             writes.save += 1;
         }
@@ -1195,7 +1194,7 @@ impl Folder {
                 named,
                 body: bound
                     .filter(|_| in_step)
-                    .filter(|bound| bound.content_hash == file.hash)
+                    .filter(|bound| bound.took(&file.hash))
                     .and_then(|bound| Some(bound.presentation.as_ref()?.body().to_string())),
                 bytes: false,
                 blob: bound.and_then(|bound| bound.blob.clone()),
@@ -1661,7 +1660,10 @@ impl Folder {
                 lines,
                 edit_line: kept.edit_line,
                 held: kept.held,
-                writes: kept.writes,
+                writes: state::Writes {
+                    misread: false,
+                    ..kept.writes
+                },
                 bases: kept.bases.unwrap_or_else(super::bases::Bases::fresh),
             },
         )

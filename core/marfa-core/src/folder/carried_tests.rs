@@ -659,7 +659,7 @@ fn a_carried_items_answers_land_on_its_record() {
             }
             "untaken" => {
                 untake_latest_save(&folder.core.conn().unwrap(), &edit, &a).unwrap();
-                assert!(state::untaken(&record().record().content_hash));
+                assert!(record().record().untaken());
                 settled_queue(&folder);
                 rename(dir.path(), "note.bin", "back.md");
                 folder.scan().unwrap();

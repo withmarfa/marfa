@@ -127,7 +127,7 @@ impl Folder {
                     .opened
                     .get(*path)
                     .and_then(|captured| captured.read().ok())
-                    .is_none_or(|bytes| state::hash(&bytes) != row.content_hash)
+                    .is_none_or(|bytes| !row.took(&state::hash(&bytes)))
             };
             // A moved file that also changed is named as both, so the steps never move the original onto its changed text.
             if let Some(from) = from.filter(|from| **from != row.path) {
@@ -159,7 +159,7 @@ impl Folder {
                 .opened
                 .get(*path)
                 .and_then(|captured| captured.read().ok())
-                .is_none_or(|bytes| state::hash(&bytes) != record.record().content_hash);
+                .is_none_or(|bytes| !record.record().took(&state::hash(&bytes)));
             if created(item) {
                 files.push(file(UnsentChange::New, record.carrier()));
             } else if kinds.contains_key(item) || differs {

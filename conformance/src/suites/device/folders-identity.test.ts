@@ -2448,12 +2448,13 @@ describe("what a discard does for the file of a refused write", () => {
         ? queue.value.filter((row) => row.verdict === "refused")
         : [];
       expect(refusals.map((row) => row.kind)).toEqual([kind]);
-      expect(await made.folder.device().discard(refusals[0]!.id)).toMatchObject(
-        {
-          ok: true,
-          value: true,
-        },
-      );
+      const refusedWrite = refusals[0]!.id;
+      expect(
+        await made.folder.device().text(["discard", refusedWrite]),
+      ).toMatchObject({
+        ok: true,
+        value: `discarded ${refusedWrite} and what it carried; the next pull writes the item over the file, or removes the file where its item has left the folder`,
+      });
       expect(await flag()).toBeFalsy();
       expect((await made.folder.pull()).ok).toBe(true);
       expect(read(made, "mine.md")).toBe(agreed);
