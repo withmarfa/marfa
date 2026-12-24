@@ -1850,7 +1850,7 @@ When the server has put a backup, the server MUST keep, of its own backups taken
 
 **Reason:** the days kept are the days that hold a backup, not a span back on the clock. A server that was off for weeks keeps the newest backup of each of its last 31 backup days after its first new one. A clock jump does not add days with no backups to the count.
 
-**Tests:** `compliance/backup-thinning.test.ts › keeps the last day and the newest of each of the 31 older days that hold a backup, and deletes nothing that is not a listed backup of this instance`, `› keeps every backup when one is put 40 days after the last, and when the next comes six weeks later`.
+**Tests:** `compliance/backup-thinning.test.ts › keeps the last day and the newest of each of the 31 older days that hold a backup, and deletes nothing that is not a listed backup of this instance`, `› keeps every backup when one is put 40 days after the last, and when the next comes six weeks later`, `compliance/blob-store-bounds.test.ts › refuses a drop of the bucket's copy, thins no backup and deletes no part while the bucket lost the store's marker, and does each once it is back`.
 
 ### `instance/backup-thinning-newest`
 
@@ -1882,7 +1882,7 @@ Where `object_store_bucket` or `backup_path` is set, when the server has put a b
 
 **Reason:** a part that no backup names restores nothing, and thinning leaves such parts behind.
 
-**Tests:** `compliance/backup-parts.test.ts › deletes the parts no listed backup names once it has read every manifest, and none while one does not read`.
+**Tests:** `compliance/backup-parts.test.ts › deletes the parts no listed backup names once it has read every manifest, and none while one does not read`, `compliance/blob-store-bounds.test.ts › refuses a drop of the bucket's copy, thins no backup and deletes no part while the bucket lost the store's marker, and does each once it is back`.
 
 ### `instance/backup-parts-kept`
 

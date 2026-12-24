@@ -23,6 +23,14 @@ pub const MARKER: &str = ".marfa-store";
 pub const PENDING: &str = ".marfa-store.pending";
 pub(super) const TMP: &str = "tmp";
 
+// A copy that keeps its modification time still moves the time of the file's last change.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Look {
+    pub size: u64,
+    modified: (i128, i128),
+    changed: (i128, i128),
+}
+
 #[derive(Debug)]
 pub struct Disk {
     id: String,
@@ -1085,9 +1093,17 @@ impl Disk {
     }
 
     pub fn judged_size(&self, hash: &Hash) -> io::Result<Option<u64>> {
+        Ok(self.judged_look(hash)?.map(|look| look.size))
+    }
+
+    pub fn judged_look(&self, hash: &Hash) -> io::Result<Option<Look>> {
         self.judged(
             |dir| match rustix::fs::statat(dir, file_in(hash), AtFlags::empty()) {
-                Ok(found) => Ok(Some(found.st_size.try_into().map_err(io::Error::other)?)),
+                Ok(found) => Ok(Some(Look {
+                    size: found.st_size.try_into().map_err(io::Error::other)?,
+                    modified: (i128::from(found.st_mtime), i128::from(found.st_mtime_nsec)),
+                    changed: (i128::from(found.st_ctime), i128::from(found.st_ctime_nsec)),
+                })),
                 Err(rustix::io::Errno::NOENT) => Ok(None),
                 Err(error) => Err(error.into()),
             },

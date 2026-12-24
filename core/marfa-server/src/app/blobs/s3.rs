@@ -463,8 +463,8 @@ impl S3 {
         })
     }
 
-    /// Whether the last answer about the marker was that the bucket holds none, or another
-    /// store's. A request that failed says neither.
+    // The last answer about the marker: the bucket holds none, or another store's. A request that
+    // failed says neither.
     pub fn unmarked(&self) -> bool {
         self.unmarked.load(Ordering::Acquire)
     }

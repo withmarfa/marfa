@@ -2574,7 +2574,7 @@ Each entry names what it records in `action`. The first table gives the `action`
 | `keys.purged`                | The credential clean-up removes keys revoked long ago.                          | `housekeeping` |
 | `blob.purge`                 | The blob orphan sweep purges a blob no item holds.                              | `housekeeping` |
 | `blob.copy_struck`           | The server strikes a copy of a blob that a store lost or damaged.               | `housekeeping` |
-| `blob.copy_found`            | The server finds a copy it had struck whole in its store, and records it again. | `housekeeping` |
+| `blob.copy_found`            | The server finds a blob's last copy whole in its store, and records it again.   | `housekeeping` |
 | `blob.copy_dropped`          | A caller with `blobs.manage` drops a blob's copy from a store.                  | `housekeeping` |
 | `blob.copy_replicated`       | The server places a copy of a blob in another store.                            | `housekeeping` |
 | `auth.grants.purged`         | The credential clean-up removes grants withdrawn long ago.                      | `housekeeping` |

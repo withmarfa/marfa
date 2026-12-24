@@ -100,8 +100,7 @@ impl Destination {
         }
     }
 
-    /// Whether this is a bucket that answers without the store's marker, so that what it lists is
-    /// not what the server kept there.
+    // What a bucket without the store's marker lists is not what the server kept there.
     pub(super) async fn astray(&self, app: &App) -> bool {
         let Destination::Bucket(s3) = self else {
             return false;

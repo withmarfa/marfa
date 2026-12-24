@@ -269,6 +269,7 @@ pub struct Blobs {
     folders: Folders,
     refused: Arc<tokio::sync::Notify>,
     gate: Arc<Gate>,
+    altered: upkeep::Altered,
     faults: Arc<Faults>,
     signer: link::Signer,
 }
@@ -617,6 +618,7 @@ impl Blobs {
             folders,
             refused: Arc::default(),
             gate: Arc::new(Gate::default()),
+            altered: upkeep::Altered::default(),
             faults,
             signer,
         })
@@ -1027,14 +1029,13 @@ impl Blobs {
         }
     }
 
-    /// Whether the store is the object store in use and its bucket holds no marker of it.
     fn astray(&self, store_id: &str) -> bool {
         self.s3()
             .is_some_and(|s3| s3.id() == store_id && s3.unmarked())
     }
 
-    /// Asks an attached object store for its marker, and answers its id unless it is itself. A
-    /// request that passes ends a refusal by the address rules.
+    // Answers the object store's id unless it is itself. A request that passes ends a refusal by
+    // the address rules.
     async fn ask_marker(&self) -> Option<String> {
         let s3 = self.s3()?;
         let id = s3.id().to_string();
@@ -1225,13 +1226,6 @@ async fn owned<T: Send + 'static>(
 
 fn failed(refused: Refusal) -> Failed {
     Failed::Io(io::Error::other(refused))
-}
-
-fn refusal_in(failure: &Failed) -> Option<Refusal> {
-    match failure {
-        Failed::Io(error) => error.get_ref()?.downcast_ref::<Refusal>().cloned(),
-        Failed::Late => None,
-    }
 }
 
 /// Bytes on the disk that no record names yet, locked against deletion until it is dropped, once the record's write has ended.
@@ -1656,14 +1650,6 @@ impl App {
         if self.blobs.gate.unfinished(&hash) {
             return Err(unavailable());
         }
-        let disk = Store::Disk(self.blobs.disk.clone());
-        if let Err(failure) = self.finish_deletion(&disk, &hash).await {
-            tracing::warn!(
-                ?failure,
-                "A queued deletion of an upload's bytes did not finish"
-            );
-            return Err(refusal_in(&failure).unwrap_or_else(unavailable));
-        }
         let (queued, at) = (hash.clone(), self.clock.stamp());
         let disk_id = self.blobs.disk.id().to_string();
         self.db
@@ -1744,8 +1730,9 @@ impl App {
         .await
     }
 
-    /// The caller holds the blob's lock.
-    async fn finish_deletion(&self, store: &Store, hash: &Hash) -> std::result::Result<(), Failed> {
+    // The caller holds the blob's lock, and knows that the blob is purged, that these bytes are
+    // not there or that another store holds it.
+    async fn delete_queued(&self, store: &Store, hash: &Hash) -> std::result::Result<(), Failed> {
         let (blob, id) = (hash.clone(), store.id().to_string());
         let queued = self
             .db
