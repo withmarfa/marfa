@@ -18,12 +18,20 @@ enum Known {
     Unknown,
 }
 
+impl Known {
+    fn is_item(&self, id: Option<&str>) -> bool {
+        matches!(self, Known::Held(Some(held)) if id == Some(held.id.as_str()))
+    }
+}
+
 type Key = (String, String, String);
 
 pub(super) struct Lookups {
     keys: HashMap<Key, Known>,
     // `None` until learned; `Some(None)` where the server names none.
     pub(super) own: Option<Option<String>>,
+    // The source an answer showed, where the server names none.
+    stamped: Option<String>,
 }
 
 impl Lookups {
@@ -31,14 +39,34 @@ impl Lookups {
         Lookups {
             keys: HashMap::new(),
             own: None,
+            stamped: None,
         }
     }
 
-    fn source(&self, body: &serde_json::Value) -> Option<String> {
+    pub(super) fn source(&self, body: &serde_json::Value) -> Option<String> {
         match body.get("source").and_then(serde_json::Value::as_str) {
             Some(source) => Some(source.into()),
-            None => self.own.clone().flatten(),
+            None => self.own.clone().flatten().or(self.stamped.clone()),
         }
+    }
+
+    // `found` is the item the server made of `create`, or the one it landed on.
+    pub(super) fn learn_from(
+        &mut self,
+        core: &Core,
+        http: &Http,
+        create: &serde_json::Value,
+        found: &serde_json::Value,
+    ) -> Result<()> {
+        if self.source(create).is_some() {
+            return Ok(());
+        }
+        if let Some(source) = source_stamped(create, found) {
+            let credential = store::credential_digest(&http.authorization());
+            store::learn_stamped(&*core.conn()?, &credential, &source)?;
+            self.stamped = Some(source);
+        }
+        Ok(())
     }
 
     pub(super) fn forget(&mut self, body: &serde_json::Value) {
@@ -50,14 +78,24 @@ impl Lookups {
         }
     }
 
-    pub(super) fn forget_edges_of(&mut self, edge: &QueuedWrite) {
-        let from = [
-            edge.item_id.as_deref(),
-            edge.body.get("from_id").and_then(serde_json::Value::as_str),
-        ];
-        self.keys.retain(|_, known| {
-            !matches!(known, Known::Held(Some(held)) if from.contains(&Some(held.id.as_str())))
-        });
+    // What `row`, just sent, can have changed of the answers held.
+    pub(super) fn forget_changed_by(&mut self, row: &QueuedWrite) {
+        let named = |key: &str| row.body.get(key).and_then(serde_json::Value::as_str);
+        match row.kind {
+            WriteKind::CreateItem => self.forget(&row.body),
+            // An edit can move the item onto another key, and off its own.
+            WriteKind::UpdateItem if let Some(source_id) = named("source_id") => {
+                self.keys.retain(|(_, _, held_id), known| {
+                    held_id != source_id && !known.is_item(row.item_id.as_deref())
+                });
+            }
+            WriteKind::CreateEdge | WriteKind::UpdateEdge | WriteKind::DeleteEdge => {
+                self.keys.retain(|_, known| {
+                    !known.is_item(row.item_id.as_deref()) && !known.is_item(named("from_id"))
+                });
+            }
+            _ => {}
+        }
     }
 
     fn known(&self, key: &Key, edges: bool) -> Option<&Known> {
@@ -65,6 +103,17 @@ impl Lookups {
             .get(key)
             .filter(|known| !edges || !matches!(known, Known::Held(None)))
     }
+}
+
+// A keyed create naming no source and no ID resolves only an item under the credential's own source.
+fn source_stamped(create: &serde_json::Value, found: &serde_json::Value) -> Option<String> {
+    let named = |key: &str| create.get(key).is_some();
+    let item = found.get("item")?;
+    let own = named("source_id")
+        && !named("source")
+        && !named("id")
+        && item.get("source_id") == create.get("source_id");
+    own.then(|| item.get("source")?.as_str().map(str::to_string))?
 }
 
 fn edges_named(body: &serde_json::Value) -> Option<&serde_json::Map<String, serde_json::Value>> {
@@ -97,9 +146,9 @@ pub(super) fn payload_to_send(
             .and_then(serde_json::Value::as_str)
             .map(str::to_string)
     };
-    let (Some(r#type), Some(source_id)) = (text("type"), text("source_id")) else {
+    if text("type").is_none() || text("source_id").is_none() {
         return Ok(Ok(payload));
-    };
+    }
     // Learned for every send: under another credential, the source it was stamped with is where a read finds what it made.
     if text("source").is_none()
         && let Err(error) = own_source(core, http, stop, lookups)?
@@ -113,13 +162,69 @@ pub(super) fn payload_to_send(
         }
         store::chosen_tier(&conn, &row.id)?
     };
-    let named = edges_named(&body);
-    if chosen.is_none() && named.is_none() {
+    if chosen.is_none() && edges_named(&body).is_none() {
         return Ok(Ok(payload));
     }
-    let known = match lookups.source(&body) {
+    let (known, served) = match look_up(core, http, stop, &body, all, lookups)? {
+        Ok(found) => found,
+        Err(error) => return Ok(Err(error)),
+    };
+    // Read again: the item's time can have been cleared from the body while the server was asked.
+    let mut conn = core.conn()?;
+    let tx = conn.transaction()?;
+    let payload = store::payload_of(&tx, &row.id)?;
+    let mut body: serde_json::Value = serde_json::from_str(&payload)?;
+    let edges = store::decide_edges(
+        &tx,
+        &row.id,
+        &body,
+        lookups.source(&body).as_deref(),
+        &served,
+    )?;
+    let Some(object) = body.as_object_mut() else {
+        return Ok(Ok(payload));
+    };
+    if let Some(tier) = chosen {
+        if matches!(known, Known::Unheld) {
+            object.insert("tier".into(), tier.as_str().into());
+        } else {
+            object.shift_remove("tier");
+        }
+    }
+    if let Some(edges) = edges {
+        edges.record(&tx, &row.id)?;
+        object.insert("edges".into(), edges.edges);
+        object.insert("read_edges".into(), edges.read_edges);
+    }
+    let decided = body.to_string();
+    if decided != payload {
+        store::set_unsent_payload(&tx, &row.id, &decided)?;
+        tx.commit()?;
+        crate::row_writes::note_changed_in_place();
+    }
+    Ok(Ok(decided))
+}
+
+// What the server holds under the key of the create `body`, and the item's edges of the types it names.
+fn look_up(
+    core: &Core,
+    http: &Http,
+    stop: &AtomicBool,
+    body: &serde_json::Value,
+    all: &[QueuedWrite],
+    lookups: &mut Lookups,
+) -> Result<std::result::Result<(Known, Vec<WireEdge>), CoreError>> {
+    let text = |key: &str| {
+        body.get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    };
+    let named = edges_named(body);
+    let known = match (text("type"), lookups.source(body), text("source_id")) {
         // The lookup's schema refuses an empty value.
-        Some(source) if !source.is_empty() && !source_id.is_empty() => {
+        (Some(r#type), Some(source), Some(source_id))
+            if !source.is_empty() && !source_id.is_empty() =>
+        {
             let key = (r#type, source, source_id);
             if lookups.known(&key, named.is_some()).is_none() {
                 let asked = keys_to_ask(core, all, &key, named.is_some(), lookups)?;
@@ -137,40 +242,68 @@ pub(super) fn payload_to_send(
         _ => Known::Unknown,
     };
     let served = match (&known, named) {
-        (Known::Held(Some(held)), Some(named)) => match whole_edges(http, stop, held, named)? {
-            Ok(served) => served,
-            Err(error) => return Ok(Err(error)),
-        },
+        // A create lands on no item in the bin, and one it makes in its place takes none of its edges.
+        (Known::Held(Some(held)), Some(named)) if held.state != "trashed" => {
+            match whole_edges(http, stop, held, named)? {
+                Ok(served) => served,
+                Err(error) => return Ok(Err(error)),
+            }
+        }
         _ => Vec::new(),
     };
-    // Read again: the item's time can have been cleared from the body while the server was asked.
-    let mut conn = core.conn()?;
-    let tx = conn.transaction()?;
-    let payload = store::payload_of(&tx, &row.id)?;
-    let mut body: serde_json::Value = serde_json::from_str(&payload)?;
-    let read = edges_named(&body)
-        .map(|named| store::edges_read(&tx, &row.id, named, &served))
-        .transpose()?;
-    let Some(object) = body.as_object_mut() else {
-        return Ok(Ok(payload));
+    Ok(Ok((known, served)))
+}
+
+pub(super) struct EdgesNow {
+    // They are what the create leaves.
+    pub(super) landed: bool,
+    // The create would name others than it did.
+    pub(super) moved: bool,
+}
+
+// For a create the server refused for its `read_edges`.
+pub(super) fn edges_now(
+    core: &Core,
+    http: &Http,
+    stop: &AtomicBool,
+    row: &QueuedWrite,
+    body: &serde_json::Value,
+    all: &[QueuedWrite],
+    lookups: &mut Lookups,
+) -> Result<std::result::Result<EdgesNow, CoreError>> {
+    lookups.forget(body);
+    let (known, served) = match look_up(core, http, stop, body, all, lookups)? {
+        Ok(found) => found,
+        Err(error) => return Ok(Err(error)),
     };
-    if let Some(tier) = chosen {
-        if matches!(known, Known::Unheld) {
-            object.insert("tier".into(), tier.as_str().into());
-        } else {
-            object.shift_remove("tier");
-        }
-    }
-    if let Some(read) = read {
-        object.insert("read_edges".into(), read);
-    }
-    let decided = body.to_string();
-    if decided != payload {
-        store::set_unsent_payload(&tx, &row.id, &decided)?;
-        tx.commit()?;
-        crate::row_writes::note_changed_in_place();
-    }
-    Ok(Ok(decided))
+    let source = lookups.source(body);
+    let decided = store::decide_edges(&*core.conn()?, &row.id, body, source.as_deref(), &served)?;
+    Ok(Ok(EdgesNow {
+        landed: matches!(known, Known::Held(Some(_))) && leaves(body, &served),
+        moved: decided.is_some_and(|decided| !decided.sent_in(body)),
+    }))
+}
+
+fn leaves(body: &serde_json::Value, served: &[WireEdge]) -> bool {
+    let listed =
+        |key: &str, edge_type: &str| body[key][edge_type].as_array().cloned().unwrap_or_default();
+    edges_named(body).is_some_and(|named| {
+        named.keys().all(|edge_type| {
+            let targets = listed("edges", edge_type);
+            let read = listed("read_edges", edge_type);
+            let stands: Vec<&WireEdge> = served
+                .iter()
+                .filter(|edge| edge.edge_type == *edge_type)
+                .collect();
+            targets
+                .iter()
+                .all(|to| stands.iter().any(|edge| *to == *edge.to_id))
+                && !stands.iter().any(|edge| {
+                    read.iter().any(|read| read["id"] == *edge.id)
+                        && !targets.iter().any(|to| *to == *edge.to_id)
+                })
+        })
+    })
 }
 
 // A refused listing leaves edges out, and the server then refuses the create, which names fewer than it holds.
@@ -236,6 +369,7 @@ fn own_source(
         return Ok(Ok(()));
     }
     let credential = store::credential_digest(&http.authorization());
+    lookups.stamped = store::stamped_source(&*core.conn()?, &credential)?;
     if let Some(learned) = store::learned_source(&*core.conn()?, &credential)? {
         lookups.own = Some(learned);
         return Ok(Ok(()));

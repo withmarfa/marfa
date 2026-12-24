@@ -275,18 +275,23 @@ pub(crate) fn queue_create(
     catalog.refuse_over_request_limit(&payload)?;
     let mut row = draft.wire(&id);
     row.tier = shown_tier.map(|tier| tier.as_str().into());
-    let mut under_key = Vec::new();
-    if let Some(source_id) = draft.source_id.as_deref().filter(|_| !inline.is_empty()) {
-        if let Some(source) = &key_source {
-            under_key = store::items_under_key(tx, source, source_id)?;
-        }
-        // A create naming no source is shown under a stand-in until its answer.
-        for id in store::items_under_key(tx, &row.source, source_id)? {
-            if store::held_version(tx, &id)? == Some(0) {
-                under_key.push(id);
+    let under_key = match &draft.source_id {
+        Some(source_id) => {
+            let stand_in = draft.source.is_none().then_some(row.source.as_str());
+            // A known source whose key holds nothing is not searched twice.
+            let searched = if key_source.is_none() || target.is_some() {
+                Some(key_source.as_deref())
+            } else {
+                stand_in.map(Some)
+            };
+            match searched {
+                Some(source) => store::items_under_key(tx, source, source_id, stand_in)?,
+                None => Vec::new(),
             }
         }
-    }
+        None => Vec::new(),
+    };
+    let shown = store::shown_of(tx, draft, &under_key)?;
     store::upsert_item(
         tx,
         &row,
@@ -329,8 +334,8 @@ pub(crate) fn queue_create(
     if let Some(tier) = chosen {
         store::choose_tier(tx, &queued.id, tier)?;
     }
-    if !under_key.is_empty() {
-        store::record_shown_edges(tx, &queued.id, &under_key)?;
+    if !shown.is_empty() {
+        store::record_shown(tx, &queued.id, shown)?;
     }
     if let (Some(source), Some(source_id)) = (&key_source, &draft.source_id) {
         store::follow_row_under_key(tx, &queued, source, source_id)?;

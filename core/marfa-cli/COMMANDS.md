@@ -4097,7 +4097,7 @@ marfa device items create [OPTIONS] --type <TYPE> --properties <JSON>
 | `--state <STATE>` | The state to create it in; the default is active. One of `active`, `archived`, `trashed`, `revoked`. |
 | `--capture-latitude <DEGREES>` | Where it was captured: the latitude, in degrees. Needs `--capture-longitude`. |
 | `--capture-longitude <DEGREES>` | Where it was captured: the longitude, in degrees. Needs `--capture-latitude`. |
-| `--edges <JSON>` | Edges to make with it, as a JSON object of edge type to a list of the ids of the items they point to. Queued and sent as one write with the item: if the server refuses any, it makes none of them and the item stays in the queue as refused. Where `--source-id` names an item the server holds, each list replaces the item's edges of its type. The server refuses the item with `version_conflict` instead of deleting an edge that the working copy did not show when the item was queued. |
+| `--edges <JSON>` | Edges to make with it, as a JSON object of edge type to a list of the ids of the items they point to. Queued and sent as one write with the item: if the server refuses any, it makes none of them and the item stays in the queue as refused. Where `--source-id` names an item the server holds, each list replaces the item's edges of its type, but an edge that the working copy did not show when the item was queued stays. Of a type that lets an item hold one edge, such an edge makes the server refuse the item with `version_conflict`. |
 | `--source <SOURCE>` | The source to stamp it with. |
 | `--source-id <SOURCE_ID>` | The id this item has in the system it came from. |
 | `--occurred-at <OCCURRED_AT>` | The item's own time, RFC 3339. Defaults to now. |

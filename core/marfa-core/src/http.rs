@@ -59,11 +59,13 @@ pub const LOOKUP_EDGES_LIMIT: usize = BULK_GET_LIMIT;
 /// Well under the server's default JSON body cap; a server that caps lower answers `413` and the keys are asked again in halves.
 pub const LOOKUP_BODY_BYTES: usize = 256 * 1024;
 
-/// The item a lookup found under a natural key. `edges` is empty where the lookup did not ask for them.
+// `edges` is empty where the lookup did not ask for them.
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 pub(crate) struct KeyHeld {
     #[serde(default)]
     pub(crate) id: String,
+    #[serde(default)]
+    pub(crate) state: String,
     #[serde(default)]
     pub(crate) edges: std::collections::BTreeMap<String, WireEdgeBlock>,
 }

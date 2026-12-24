@@ -484,7 +484,7 @@ pub fn release(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     release_by_id(conn, id, &mut HashSet::new())
 }
 
-/// `release_tracking_instance_changes` for one write the caller named, which also moves a delete blocked `conflict_unresolved` onto the item its refusal showed (`queue-and-verdicts/delete-released-current`).
+/// `release_tracking_instance_changes` for one write the caller named, which also moves a delete blocked `conflict_unresolved` onto the item or edge its refusal showed (`queue-and-verdicts/delete-released-current`).
 pub fn release_by_id(
     conn: &Connection,
     id: &str,
@@ -492,10 +492,10 @@ pub fn release_by_id(
 ) -> Result<bool, CoreError> {
     let current = match queued_write(conn, id)? {
         Some(write)
-            if write.kind.deletes_item()
+            if (write.kind.deletes_item() || write.kind == WriteKind::DeleteEdge)
                 && write.blocked_reason() == Some(BlockedReason::ConflictUnresolved) =>
         {
-            conflict_current(write.answer.as_deref(), write.item_id.as_deref())
+            conflict_current(write.answer.as_deref(), write.subject_id())
         }
         _ => None,
     };
@@ -506,11 +506,11 @@ pub fn release_by_id(
     Ok(released)
 }
 
-/// The version and fingerprint of `item` that a `409 version_conflict` answer carried as `current`.
-fn conflict_current(answer: Option<&str>, item: Option<&str>) -> Option<(i64, Option<String>)> {
+/// The version and fingerprint of `subject` that a `409 version_conflict` answer carried as `current`.
+fn conflict_current(answer: Option<&str>, subject: Option<&str>) -> Option<(i64, Option<String>)> {
     let body: serde_json::Value = serde_json::from_str(answer?).ok()?;
     let current = body.get("current")?;
-    if current.get("id")?.as_str()? != item? {
+    if current.get("id")?.as_str()? != subject? {
         return None;
     }
     let version = current
@@ -626,7 +626,7 @@ pub fn release_tracking_instance_changes(
         && let Some(write) = queued_write(conn, id)?
         && write.body.get("read_edges").is_some()
     {
-        super::record_shown_edges(conn, id, write.item_id.as_slice())?;
+        super::under_key::record_shown_now(conn, &write)?;
         mark_unsent(conn, id)?;
     }
     if fresh_key_on_release(verdict, reason.as_deref()) {

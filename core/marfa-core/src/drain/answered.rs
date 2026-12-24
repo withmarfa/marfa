@@ -3,20 +3,31 @@ use super::classify::{
     refused_when_moved, tell,
 };
 use super::ends::{Failed, ends_taking_an_answer, failed};
+use super::lookups::edges_now;
 use super::outgoing::Sent;
 use super::read_back::Unreadable;
-use super::resend::{self, Judged};
+use super::resend;
 use super::rows;
 use super::send::{Pass, answer_fault, park_for_credential};
 use super::settle::{
-    Settled, committed, finish_counted, found_answer, receipt_key, settle, verdict_of,
+    Settled, committed, finish_counted, found_answer, receipt_key, same_attempt, settle, verdict_of,
 };
 use super::stuck::{Met, Suspect, Turn, count_failure, set_aside};
 use super::walk::{Flow, Going, Step, Walk, step};
+use crate::error::CoreError;
 use crate::http::Answer;
 use crate::model::{BlockedReason, QueuedWrite, Verdict, WriteKind};
 use crate::store;
 use crate::{Core, Result, telemetry};
+
+// How often a pass sends one create again for edges that moved.
+const EDGE_READS: usize = 3;
+
+// The item a create refused for its `read_edges` landed on.
+fn landed_on(answer: &Answer) -> Option<String> {
+    let body: serde_json::Value = serde_json::from_str(&answer.body).ok()?;
+    Some(body.pointer("/current/id")?.as_str()?.to_string())
+}
 
 impl Walk<'_> {
     pub(super) fn take(
@@ -27,7 +38,16 @@ impl Walk<'_> {
         turn: &Turn,
     ) -> Step<()> {
         let row = &going.row;
-        let sent = step!(self.landed_before(pass, going, sent)?);
+        if row.kind == WriteKind::CreateItem
+            && let Ok(answer) = &sent.answer
+            && answer.is_success()
+            && self.lookups.source(&going.body).is_none()
+            && let Ok(made) = serde_json::from_str(&answer.body)
+        {
+            self.lookups
+                .learn_from(pass.core, pass.http, &going.body, &made)?;
+        }
+        let sent = step!(self.edges_moved(pass, going, sent, turn)?);
         if let Ok(answer) = &sent.answer {
             pass.report.waited(answer.retry_after_seconds);
         }
@@ -76,6 +96,17 @@ impl Walk<'_> {
                 self.answers
                     .insert(row.id.clone(), Some(Verdict::Conflicted));
                 pass.report.answered += 1;
+                if let Some(copied) = store::queued_write(&*pass.core.conn()?, &row.id)? {
+                    let settled = Settled {
+                        conflicted_copy_id: copied.conflicted_copy_id.clone(),
+                        ..Settled::plain(copied.verdict, None, copied.refusals)
+                    };
+                    put_verdict(
+                        pass.report,
+                        turn.replacing(),
+                        verdict_of(&copied, &settled, None),
+                    );
+                }
                 return Ok(Err(Flow::Next));
             }
             crate::recovery::Answered::Met => {
@@ -161,56 +192,94 @@ impl Walk<'_> {
         Ok(Ok(()))
     }
 
-    // A create that names the edges it read, sent again once the server keeps no answer under its key, meets the edges its own first send made.
-    fn landed_before(&mut self, pass: &mut Pass<'_>, going: &Going, sent: Sent) -> Step<Sent> {
-        let stale = sent
-            .answer
-            .as_ref()
-            .is_ok_and(|answer| answer.status == 409 && answer.code == "version_conflict");
-        if !stale
-            || !sent.resent
-            || going.row.kind != WriteKind::CreateItem
-            || going.body.get("read_edges").is_none()
-        {
+    // Another writer can draw an edge after the lookup, and a create sent again once the server keeps no answer under its key meets the edges its own first send made.
+    fn edges_moved(
+        &mut self,
+        pass: &mut Pass<'_>,
+        going: &Going,
+        sent: Sent,
+        turn: &Turn,
+    ) -> Step<Sent> {
+        let (row, body) = (&going.row, &going.body);
+        let stale = match &sent.answer {
+            Ok(answer) if answer.status == 409 && answer.code == "version_conflict" => answer,
+            _ => return Ok(Ok(sent)),
+        };
+        if row.kind != WriteKind::CreateItem || body.get("read_edges").is_none() {
             return Ok(Ok(sent));
         }
-        // Read by its natural key, so that all the create sent is compared.
-        let mut keyed = going.body.clone();
-        if let Some(body) = keyed.as_object_mut() {
-            body.shift_remove("id");
+        let unsourced = self.lookups.source(body).is_none();
+        let found = match landed_on(stale).filter(|_| sent.resent || unsourced) {
+            Some(id) => match resend::item_found(pass.http, pass.stop, &id) {
+                Ok(found) => found,
+                Err(error) => match failed(error) {
+                    Failed::Fatal(error) => return Err(error),
+                    Failed::Unanswered(error) => return self.unread(pass, row, &error),
+                    Failed::Refused(_) => None,
+                },
+            },
+            None => None,
+        };
+        if let Some(found) = &found {
+            self.lookups.learn_from(pass.core, pass.http, body, found)?;
         }
-        let own = self.lookups.own.clone().flatten();
-        let judged = resend::judge(
+        let now = match edges_now(
             pass.core,
             pass.http,
             pass.stop,
-            pass.reach,
-            &going.row,
-            &keyed,
-            own.as_deref(),
-        );
-        match judged {
-            Ok(Judged::Applied(Some(found))) => {
-                let (answer, shape) = found_answer(&going.row, sent.shape, Some(found));
-                Ok(Ok(Sent {
-                    answer: Ok(answer),
-                    shape,
-                    resent: true,
-                    applied: true,
-                }))
-            }
-            Ok(_) => Ok(Ok(sent)),
-            Err(error) => match failed(error) {
-                Failed::Fatal(error) => Err(error),
-                Failed::Unanswered(error) => {
-                    telemetry::degraded!(&error);
-                    pass.report.unavailable_for(Unreadable::by(&error));
-                    self.postpone(pass, &going.row.id);
-                    Ok(Err(Flow::Next))
-                }
-                Failed::Refused(_) => Ok(Ok(sent)),
-            },
+            row,
+            body,
+            self.all,
+            &mut self.lookups,
+        )? {
+            Ok(now) => now,
+            Err(error) => return self.unread(pass, row, &error),
+        };
+        if sent.resent
+            && now.landed
+            && let Some(found) = found
+            && resend::upserted(body, &found)
+        {
+            let (answer, shape) = found_answer(row, sent.shape, Some(found));
+            return Ok(Ok(Sent {
+                answer: Ok(answer),
+                shape,
+                resent: true,
+                applied: true,
+            }));
         }
+        let again = self.edges_again.entry(row.id.clone()).or_default();
+        if !now.moved || *again == EDGE_READS {
+            return Ok(Ok(sent));
+        }
+        *again += 1;
+        let mut conn = pass.core.conn()?;
+        let tx = conn.transaction()?;
+        same_attempt(&tx, row)?;
+        // The server keeps the refusal under the key it was sent with.
+        crate::row_writes::spend_key(&tx, &row.id)?;
+        store::mark_unsent(&tx, &row.id)?;
+        // An earlier send may have landed, and another writer written since.
+        if sent.resent
+            && let Some(version) = store::sent_at_version(&tx, &row.id)?
+        {
+            store::record_resent_at_version(&tx, &row.id, version)?;
+        }
+        tx.commit()?;
+        drop(conn);
+        if matches!(turn, Turn::Resend(_)) {
+            self.postpone(pass, &row.id);
+        } else {
+            self.turn_again(row, turn);
+        }
+        Ok(Err(Flow::Next))
+    }
+
+    fn unread<T>(&mut self, pass: &mut Pass<'_>, row: &QueuedWrite, error: &CoreError) -> Step<T> {
+        telemetry::degraded!(error);
+        pass.report.unavailable_for(Unreadable::by(error));
+        self.postpone(pass, &row.id);
+        Ok(Err(Flow::Next))
     }
 
     fn go_again(&mut self, pass: &mut Pass<'_>, row: &QueuedWrite, settled: Settled, turn: &Turn) {
@@ -238,7 +307,7 @@ impl Walk<'_> {
         pass: &mut Pass<'_>,
         row: &QueuedWrite,
         settled: &mut Settled,
-        answer: &std::result::Result<Answer, crate::error::CoreError>,
+        answer: &std::result::Result<Answer, CoreError>,
         turn: &Turn,
     ) -> Result<()> {
         let report = &mut *pass.report;
@@ -400,7 +469,7 @@ fn tell_committed(
 fn count_untaken(
     core: &Core,
     row: &QueuedWrite,
-    answer: &std::result::Result<Answer, crate::error::CoreError>,
+    answer: &std::result::Result<Answer, CoreError>,
     reason: String,
 ) -> Result<Settled> {
     let envelope = answer.as_ref().ok().map(|answer| answer.body.clone());

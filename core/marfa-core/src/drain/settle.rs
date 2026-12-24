@@ -18,7 +18,7 @@ use crate::store;
 use crate::telemetry;
 use crate::wire::{WireEdgeAnswer, WireItem, WireWriteAnswer};
 use crate::{Core, Result};
-use marfa_rules::conflict::Strategy;
+use marfa_rules::conflict::{Strategy, same};
 use marfa_rules::time::projected;
 
 pub(super) struct AnsweredAt<'a> {
@@ -27,11 +27,20 @@ pub(super) struct AnsweredAt<'a> {
     pub(super) made: Option<i64>,
     /// The fingerprint of `version`, as the answer gave it.
     pub(super) print: Option<String>,
-    // Where a create landed by its natural key on an item it may not have made: the fingerprint of the item as the copy showed it.
-    pub(super) shown: Option<String>,
+    pub(super) landed: Option<Landed>,
 }
 
-/// Behind a create, only edits based on 0 move: the placeholder an unanswered create holds, which the server never mints. A create acknowledged as a repeat answers the row as it stands now, so the edits behind it go on 1.
+// A create landed by its natural key on an item it may not have made.
+pub(super) struct Landed {
+    // The fingerprint of the item as the copy showed the create.
+    pub(super) shown: Option<String>,
+    // Each set of properties the copy showed of the item itself when the create was queued.
+    pub(super) held: Vec<Properties>,
+}
+
+type Properties = serde_json::Map<String, serde_json::Value>;
+
+/// Behind a create, only edits based on 0 move: the placeholder an unanswered create holds, which the server never mints. A create acknowledged under the id it named answers the row as it stands now, so the edits behind it go on 1.
 pub(super) fn move_edits_behind(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,
@@ -42,6 +51,12 @@ pub(super) fn move_edits_behind(
 ) -> Result<()> {
     let version = at.version;
     let landed = matches!(verdict, Verdict::Accepted | Verdict::Merged);
+    // The item as the edits ahead leave it.
+    let mut stands = at
+        .item
+        .filter(|_| at.landed.is_some())
+        .map(|item| item.properties.clone())
+        .unwrap_or_default();
     for (id, base) in store::edits_behind(conn, row, subject)? {
         // An exact edit moves only onto the version the write ahead made from
         // what the edit read, never onto one merged with another writer's
@@ -53,7 +68,7 @@ pub(super) fn move_edits_behind(
                     continue;
                 }
                 match row.base_version {
-                    _ if acknowledged && at.shown.is_none() => 1,
+                    _ if acknowledged && at.landed.is_none() => 1,
                     // Another device can have changed the row since the
                     // create, and an edit that read none of it must not
                     // overwrite it.
@@ -77,10 +92,10 @@ pub(super) fn move_edits_behind(
                     }
                     // Version 1 alone would let the server take the edit over a value that
                     // stands since version 1 and that the copy never showed.
-                    _ if let Some(shown) = &at.shown
-                        && !holds(conn, &id, at)? =>
+                    _ if let Some(landed) = &at.landed
+                        && !covers_shown(conn, &id, exact, &mut stands, &landed.held)? =>
                     {
-                        store::move_edit_printed(conn, &id, 1, None, Some(shown))?;
+                        store::move_edit_printed(conn, &id, 1, None, landed.shown.as_deref())?;
                         continue;
                     }
                     _ => version,
@@ -122,6 +137,143 @@ pub(super) fn move_edits_behind(
     Ok(())
 }
 
+// Whether every value the edit replaces in `stands` is one the copy showed, laying the edit over it where so. An edit that is not exact also replaces a value with itself.
+fn covers_shown(
+    conn: &rusqlite::Connection,
+    id: &str,
+    exact: bool,
+    stands: &mut Properties,
+    held: &[Properties],
+) -> Result<bool> {
+    let Some(read) = store::read_of(conn, id)? else {
+        return Ok(false);
+    };
+    let read: serde_json::Value = serde_json::from_str(&read)?;
+    let body: serde_json::Value = serde_json::from_str(&store::payload_of(conn, id)?)?;
+    let null = serde_json::Value::Null;
+    let mut laid = stands.clone();
+    for (key, was) in read
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        // A whole edit removes what it leaves out.
+        let sent = sent_value(&body, key).unwrap_or(&null);
+        if same(sent, was) {
+            continue;
+        }
+        let now = stands.get(key).unwrap_or(&null);
+        let shown = same(now, was)
+            || held
+                .iter()
+                .any(|held| held.get(key).is_some_and(|held| same(now, held)))
+            || !exact && same(now, sent);
+        if !shown {
+            return Ok(false);
+        }
+        if sent.is_null() {
+            laid.shift_remove(key);
+        } else {
+            laid.insert(key.clone(), sent.clone());
+        }
+    }
+    *stands = laid;
+    Ok(true)
+}
+
+// Each becomes a conflicted copy unless the server proves `base`, as a released edit does. Only while the copy holds the item, which a conflicted copy is made from: with none, the edit would be moved onto what the item holds now.
+pub(crate) fn decide_edits_behind(
+    conn: &rusqlite::Connection,
+    row: &QueuedWrite,
+    item: &str,
+    base: &Base,
+) -> Result<()> {
+    if !store::item_held(conn, item)? || store::restored::in_folder(conn)? {
+        return Ok(());
+    }
+    for (id, version) in store::edits_behind(conn, row, item)? {
+        if base.is_of(conn, &id, version)?
+            && !store::refused_when_moved(conn, &id)?
+            && let Some(edit) = store::queued_write(conn, &id)?
+            && edit.verdict.is_none()
+        {
+            store::restored::keep_unproven(conn, &edit)?;
+        }
+    }
+    Ok(())
+}
+
+// What an edit names where the item holds a value its person never saw.
+pub(crate) struct Base {
+    pub(crate) version: i64,
+    pub(crate) print: Option<String>,
+}
+
+impl Base {
+    fn is_of(&self, conn: &rusqlite::Connection, id: &str, version: Option<i64>) -> Result<bool> {
+        Ok(version == Some(self.version) && store::base_fingerprint(conn, id)? == self.print)
+    }
+}
+
+// `copy` is what the server took `row` as, and `base` what `row` named.
+pub(crate) fn move_edits_behind_copy(
+    conn: &rusqlite::Connection,
+    row: &QueuedWrite,
+    copy: &crate::model::Item,
+    copy_id: &str,
+    item: &WireItem,
+    base: &Base,
+) -> Result<()> {
+    if store::restored::in_folder(conn)? {
+        return Ok(());
+    }
+    if let Some(read) = store::read_of(conn, &row.id)? {
+        let read: serde_json::Value = serde_json::from_str(&read)?;
+        // The server gives the copy no link (`items/link-keep-both`).
+        let link = store::link_field(conn, &item.r#type)?;
+        let null = serde_json::Value::Null;
+        let copied = read
+            .get("properties")
+            .and_then(serde_json::Value::as_object)
+            .into_iter()
+            .flatten()
+            .map(|(key, was)| (key, was, copy.properties.get(key).unwrap_or(&null)))
+            .filter(|(_, was, kept)| !same(was, kept))
+            .map(|(key, _, kept)| {
+                let kept = if link.as_ref() == Some(key) {
+                    &null
+                } else {
+                    kept
+                };
+                (key.clone(), kept.clone())
+            })
+            .collect();
+        follow_copy(conn, row, &item.id, copy_id, copied)?;
+    }
+    let mut stands = item.properties.clone();
+    for (id, version) in store::edits_behind(conn, row, &item.id)? {
+        let exact = store::refused_when_moved(conn, &id)?;
+        let moved = base.is_of(conn, &id, version)?;
+        if covers_shown(conn, &id, exact, &mut stands, &[])? {
+            if moved {
+                store::restored::forget_recovery(conn, &id)?;
+                let print = item.fingerprint();
+                store::move_edit_printed(
+                    conn,
+                    &id,
+                    item.version,
+                    Some(&item.properties),
+                    print.as_deref(),
+                )?;
+            }
+        } else if !moved {
+            store::move_edit_printed(conn, &id, base.version, None, base.print.as_deref())?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn move_edits_to_copy(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,
@@ -142,7 +294,7 @@ pub(super) fn move_edits_to_copy(
     // The server gives the copy no link (`items/link-keep-both`).
     let link = store::link_field(conn, &answer.item.r#type)?;
     let sent: serde_json::Value = serde_json::from_str(&store::payload_of(conn, &row.id)?)?;
-    let mut copied: serde_json::Map<String, serde_json::Value> = resolution
+    let copied = resolution
         .strategy
         .iter()
         .filter(|(_, strategy)| strategy.as_str() == Some(keep_both))
@@ -155,11 +307,21 @@ pub(super) fn move_edits_to_copy(
             held.map(|value| (field.clone(), value.clone()))
         })
         .collect();
+    follow_copy(conn, row, &answer.item.id, copy, copied)
+}
+
+fn follow_copy(
+    conn: &rusqlite::Connection,
+    row: &QueuedWrite,
+    item: &str,
+    copy: &str,
+    mut copied: Properties,
+) -> Result<()> {
     if copied.is_empty() {
         return Ok(());
     }
     let mut moved = None;
-    for (id, _) in store::edits_behind(conn, row, &answer.item.id)? {
+    for (id, _) in store::edits_behind(conn, row, item)? {
         let Some(changed) = continues(conn, &id, &copied)? else {
             continue;
         };
@@ -167,6 +329,7 @@ pub(super) fn move_edits_to_copy(
             continue;
         };
         store::readdress_item_edit(conn, &id, copy)?;
+        store::restored::forget_recovery(conn, &id)?;
         store::move_edit(conn, &id, 1, None)?;
         moved.get_or_insert(before);
         copied.extend(changed);
@@ -724,9 +887,10 @@ pub(super) fn settle_success(
                                 item: None,
                                 made,
                                 print: Some(parsed.edge.fingerprint()),
-                                shown: None,
+                                landed: None,
                             },
                         )?;
+                        store::move_edge_deletes_behind(tx, row, &parsed.edge)?;
                     }
                     apply_read_back_unchecked(tx, &read)?;
                     false
@@ -797,11 +961,15 @@ pub(super) fn land_item_answer(
         && named("source_id").is_some()
         && !created
         && !(parsed.acknowledged && named("id") == Some(&parsed.item.id));
-    let shown = if may_be_anothers {
-        shown_print(conn, row, &parsed.item)?
+    let landed = if may_be_anothers {
+        Some(Landed {
+            shown: shown_print(conn, row, &parsed.item)?,
+            held: store::properties_shown(conn, &row.id, &parsed.item.source)?,
+        })
     } else {
         None
     };
+    let shown = landed.as_ref().map(|landed| landed.shown.clone());
     // Only a row this copy minted and holds as the answer settles: an answer
     // naming another id landed on a row made elsewhere.
     let mut made_here = None;
@@ -838,7 +1006,7 @@ pub(super) fn land_item_answer(
             item: Some(&parsed.item),
             made,
             print: parsed.item.fingerprint(),
-            shown,
+            landed,
         },
     )?;
     if matches!(verdict, Verdict::Accepted | Verdict::Merged) {
@@ -854,6 +1022,10 @@ pub(super) fn land_item_answer(
     // against the exact pre-adoption pin set while this transaction held
     // the writer.
     apply_read_back_unchecked(conn, read)?;
+    // Only once the copy holds the item, which a conflicted copy is made from.
+    if let Some(print) = shown {
+        decide_edits_behind(conn, row, &parsed.item.id, &Base { version: 1, print })?;
+    }
     if let Some(version) = made_here
         && store::held_version(conn, &parsed.item.id)?.is_some()
     {

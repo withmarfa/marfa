@@ -1,0 +1,294 @@
+//! What the copy showed under a create's natural key when it was queued, kept as what the create read. `queue-and-verdicts/keyed-create-keeps-edges` and `queue-and-verdicts/keyed-create-edit-shown` judge by it.
+
+use super::stamps::beneath_item;
+use super::verdicts::{payload_of, read_of, record_read};
+use crate::error::CoreError;
+use crate::model::{Draft, QueuedWrite};
+use crate::wire::WireEdge;
+use marfa_rules::catalog::End;
+use marfa_rules::conflict::same;
+use rusqlite::{Connection, params};
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+
+pub(crate) struct UnderKey {
+    id: String,
+    // `None` for one shown under a stand-in.
+    source: Option<String>,
+}
+
+// With no `source` known, those of every source. `stand_in` is the source the copy shows a create naming none under until its answer.
+pub(crate) fn items_under_key(
+    conn: &Connection,
+    source: Option<&str>,
+    source_id: &str,
+    stand_in: Option<&str>,
+) -> Result<Vec<UnderKey>, CoreError> {
+    let read = |sql: &str, source: Option<&str>| -> Result<Vec<UnderKey>, CoreError> {
+        let mut statement = conn.prepare_cached(sql)?;
+        let rows = statement
+            .query_map(params![source_id, source], |row| {
+                let (id, held, version): (String, String, i64) =
+                    (row.get(0)?, row.get(1)?, row.get(2)?);
+                let unsourced = version == 0 && stand_in == Some(held.as_str());
+                Ok(UnderKey {
+                    id,
+                    source: (!unsourced).then_some(held),
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    };
+    let of_source = "SELECT id, source, version FROM items WHERE source = ?2 AND source_id = ?1";
+    let Some(source) = source else {
+        return read(
+            "SELECT id, source, version FROM items WHERE source_id = ?1 AND ?2 IS NULL",
+            None,
+        );
+    };
+    let mut held = read(of_source, Some(source))?;
+    if let Some(stand_in) = stand_in.filter(|stand_in| *stand_in != source) {
+        held.extend(
+            read(of_source, Some(stand_in))?
+                .into_iter()
+                .filter(|item| item.source.is_none()),
+        );
+    }
+    Ok(held)
+}
+
+// Read before the create `named` is laid over an item it names by ID. What it names itself is left out, since every edit behind it read that.
+pub(crate) fn shown_of(
+    conn: &Connection,
+    named: &Draft,
+    items: &[UnderKey],
+) -> Result<Vec<Value>, CoreError> {
+    let mut held = Vec::new();
+    for item in items {
+        let mut shown = Vec::new();
+        let laid: Option<String> = conn
+            .prepare_cached("SELECT properties FROM items WHERE id = ?1")?
+            .query_row([&item.id], |row| row.get(0))?;
+        // Properties that do not read were not shown.
+        shown.extend(laid.and_then(|laid| serde_json::from_str::<Map<String, Value>>(&laid).ok()));
+        shown.extend(beneath_item(conn, &item.id)?.map(|beneath| beneath.properties));
+        for properties in &mut shown {
+            properties.retain(|key, _| !named.properties.contains_key(key));
+        }
+        shown.dedup();
+        held.push(json!({
+            "source": item.source,
+            "properties": shown,
+            "edges": edges_shown(conn, &item.id, named)?,
+        }));
+    }
+    Ok(held)
+}
+
+pub(crate) fn record_shown(
+    conn: &Connection,
+    create: &str,
+    held: Vec<Value>,
+) -> Result<(), CoreError> {
+    let mut read = read_value(conn, create)?;
+    read["held"] = held.into();
+    record_read(conn, create, &read)
+}
+
+pub(super) fn record_shown_now(conn: &Connection, create: &QueuedWrite) -> Result<(), CoreError> {
+    let named = Draft::from_payload(&payload_of(conn, &create.id)?)?;
+    let items: Vec<UnderKey> = create
+        .item_id
+        .iter()
+        .map(|id| UnderKey {
+            id: id.clone(),
+            source: None,
+        })
+        .collect();
+    record_shown(conn, &create.id, shown_of(conn, &named, &items)?)
+}
+
+fn edges_shown(
+    conn: &Connection,
+    item: &str,
+    named: &Draft,
+) -> Result<BTreeMap<String, Vec<Value>>, CoreError> {
+    let mut shown: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    if named.edges.is_empty() {
+        return Ok(shown);
+    }
+    let mut statement = conn.prepare_cached(
+        "SELECT edge_type, to_id, properties FROM edges WHERE from_id = ?1
+         UNION ALL
+         SELECT json_extract(row, '$.edge_type'), json_extract(row, '$.to_id'),
+                json_extract(row, '$.properties')
+           FROM beneath
+          WHERE subject = 'edge' AND json_valid(row)
+            AND json_extract(row, '$.from_id') = ?1",
+    )?;
+    let mut rows = statement.query([item])?;
+    while let Some(row) = rows.next()? {
+        let edge_type: String = row.get(0)?;
+        if let Ok(properties) = serde_json::from_str::<Value>(&row.get::<_, String>(2)?)
+            && named.edges.contains_key(&edge_type)
+        {
+            shown.entry(edge_type).or_default().push(json!({
+                "to_id": row.get::<_, String>(1)?,
+                "properties": properties,
+            }));
+        }
+    }
+    Ok(shown)
+}
+
+fn read_value(conn: &Connection, create: &str) -> Result<Value, CoreError> {
+    Ok(match read_of(conn, create)? {
+        Some(read) => serde_json::from_str(&read)?,
+        None => json!({}),
+    })
+}
+
+fn listed(value: Option<&Value>) -> impl Iterator<Item = &Value> {
+    value.and_then(Value::as_array).into_iter().flatten()
+}
+
+fn held_of<'a>(read: &'a Value, source: Option<&'a str>) -> impl Iterator<Item = &'a Value> {
+    listed(read.get("held")).filter(move |held| {
+        let of = held["source"].as_str();
+        of.is_none() || of == source
+    })
+}
+
+pub(crate) fn properties_shown(
+    conn: &Connection,
+    create: &str,
+    source: &str,
+) -> Result<Vec<Map<String, Value>>, CoreError> {
+    let read = read_value(conn, create)?;
+    Ok(held_of(&read, Some(source))
+        .flat_map(|held| listed(held.get("properties")))
+        .filter_map(Value::as_object)
+        .cloned()
+        .collect())
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct EdgesDecided {
+    pub(crate) edges: Value,
+    pub(crate) read_edges: Value,
+    // The to items of edges the copy never showed, which `edges` lists so that they stay.
+    kept: Value,
+}
+
+impl EdgesDecided {
+    pub(crate) fn sent_in(&self, body: &Value) -> bool {
+        body.get("edges") == Some(&self.edges) && body.get("read_edges") == Some(&self.read_edges)
+    }
+
+    pub(crate) fn record(&self, conn: &Connection, create: &str) -> Result<(), CoreError> {
+        let mut read = read_value(conn, create)?;
+        if read.get("kept").unwrap_or(&json!({})) == &self.kept {
+            return Ok(());
+        }
+        read["kept"] = self.kept.clone();
+        record_read(conn, create, &read)
+    }
+}
+
+pub(crate) fn decide_edges(
+    conn: &Connection,
+    create: &str,
+    body: &Value,
+    source: Option<&str>,
+    served: &[WireEdge],
+) -> Result<Option<EdgesDecided>, CoreError> {
+    let Some(named) = body.get("edges").and_then(Value::as_object) else {
+        return Ok(None);
+    };
+    let read = read_value(conn, create)?;
+    let (mut edges, mut read_edges, mut kept) = (Map::new(), Map::new(), Map::new());
+    for (edge_type, targets) in named {
+        let before: Vec<&Value> = listed(read["kept"].get(edge_type)).collect();
+        let mut targets: Vec<Value> = listed(Some(targets))
+            .filter(|to| !before.contains(to))
+            .cloned()
+            .collect();
+        let shown: Vec<&Value> = held_of(&read, source)
+            .flat_map(|held| listed(held["edges"].get(edge_type)))
+            .collect();
+        let (mut known, unseen): (Vec<&WireEdge>, Vec<&WireEdge>) = served
+            .iter()
+            .filter(|edge| edge.edge_type == *edge_type)
+            .partition(|edge| {
+                targets.iter().any(|to| *to == *edge.to_id)
+                    || shown.iter().any(|shown| {
+                        shown["to_id"] == *edge.to_id
+                            && same(
+                                &shown["properties"],
+                                &Value::Object(edge.properties.clone()),
+                            )
+                    })
+            });
+        // An item holds one edge of such a type, so the person's and the unseen one cannot both stand, and the server is left to refuse the create.
+        if !unseen.is_empty() && !one_from_each(conn, edge_type)? {
+            let stay: Vec<Value> = unseen
+                .iter()
+                .map(|edge| edge.to_id.clone().into())
+                .collect();
+            targets.extend(stay.iter().cloned());
+            kept.insert(edge_type.clone(), stay.into());
+            known.extend(unseen);
+        }
+        read_edges.insert(
+            edge_type.clone(),
+            known
+                .iter()
+                .map(|edge| json!({ "id": edge.id, "version": edge.version }))
+                .collect(),
+        );
+        edges.insert(edge_type.clone(), targets.into());
+    }
+    Ok((!edges.is_empty()).then(|| EdgesDecided {
+        edges: edges.into(),
+        read_edges: read_edges.into(),
+        kept: kept.into(),
+    }))
+}
+
+fn one_from_each(conn: &Connection, edge_type: &str) -> Result<bool, CoreError> {
+    Ok(crate::catalog::edge_types(conn)?
+        .iter()
+        .any(|held| held.id == edge_type && held.one_at(End::From)))
+}
+
+pub(super) fn readdress_shown(
+    conn: &Connection,
+    create: &str,
+    local: &str,
+    answered: &str,
+) -> Result<(), CoreError> {
+    if read_of(conn, create)?.is_none() {
+        return Ok(());
+    }
+    let mut read = read_value(conn, create)?;
+    let mut moved = false;
+    for edge in read
+        .get_mut("held")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(|held| held["edges"].as_object_mut())
+        .flat_map(|types| types.values_mut())
+        .filter_map(Value::as_array_mut)
+        .flatten()
+    {
+        if edge["to_id"] == local {
+            edge["to_id"] = answered.into();
+            moved = true;
+        }
+    }
+    if moved {
+        record_read(conn, create, &read)?;
+    }
+    Ok(())
+}

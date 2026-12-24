@@ -1,14 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { rmSync } from "node:fs";
 import { dirname } from "node:path";
-import { Readable } from "node:stream";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
 import { CliDevice, newStore } from "../../device/cli-adapter.js";
 import type { Outcome, QueuedWrite } from "../../device/protocol.js";
+import {
+  type CreateProxy,
+  createProxy,
+  type Fate,
+} from "../../utils/create-proxy.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -22,6 +24,12 @@ import {
   runJob,
 } from "../../utils/moved-clock.js";
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
+import {
+  connect,
+  issuerOrigin,
+  registerApp,
+  signIn,
+} from "../../utils/signed-in.js";
 import { requireBinary } from "./harness.js";
 
 const TYPE = "references";
@@ -35,8 +43,8 @@ let a: string;
 let b: string;
 let c: string;
 const stores: string[] = [];
-const proxies: Server[] = [];
-let fresh: FreshServer | undefined;
+const proxies: CreateProxy[] = [];
+const servers: FreshServer[] = [];
 
 beforeAll(async () => {
   ({ client, ctx, apiUrl, apiKey } = await createTestContext(
@@ -52,13 +60,10 @@ afterEach(() => {
     rmSync(dirname(store), { recursive: true, force: true });
 });
 afterAll(async () => {
-  for (const proxy of proxies) {
-    proxy.closeAllConnections();
-    await new Promise<void>((resolve) => proxy.close(() => resolve()));
-  }
-  if (fresh) await fresh.stop();
+  for (const proxy of proxies) await proxy.stop();
+  for (const server of servers) await server.stop();
   if (ctx) await cleanup(ctx);
-}, FRESH_SERVER_TIMEOUT_MS);
+}, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 function value<T>(outcome: Outcome<T>): T {
   expect(outcome.ok, JSON.stringify(outcome)).toBe(true);
@@ -158,89 +163,37 @@ async function served(id: string) {
   };
 }
 
-interface SentCreate {
-  body: string;
-  replayed: boolean;
-  code: string | null;
-}
-
-/** A way to `target` that loses the answer to each create of one item while `fate.lose` is set, after the server has taken it. */
-async function losing(
-  target: string,
-  fate: { lose: boolean },
-): Promise<{ url: string; sent: SentCreate[] }> {
-  const sent: SentCreate[] = [];
-  const listener = createServer((request, response) => {
-    void (async () => {
-      const chunks: Buffer[] = [];
-      for await (const chunk of request) chunks.push(Buffer.from(chunk));
-      const body = Buffer.concat(chunks);
-      const headers = new Headers();
-      for (const [name, held] of Object.entries(request.headers))
-        if (
-          held !== undefined &&
-          !["host", "connection", "content-length"].includes(name)
-        )
-          headers.set(name, Array.isArray(held) ? held.join(", ") : held);
-      const upstream = await fetch(`${target}${request.url}`, {
-        method: request.method,
-        headers,
-        ...(body.length === 0 ? {} : { body }),
-        redirect: "manual",
-      });
-      if (request.method === "POST" && request.url === "/items") {
-        sent.push({
-          body: body.toString(),
-          replayed: upstream.headers.get("idempotency-replayed") === "true",
-          code: upstream.headers.get("x-error-code"),
-        });
-        if (fate.lose) {
-          await upstream.arrayBuffer();
-          request.socket.destroy();
-          return;
-        }
-      }
-      const returned: Record<string, string> = {};
-      upstream.headers.forEach((kept, name) => {
-        if (
-          !["content-length", "content-encoding", "transfer-encoding"].includes(
-            name,
-          )
-        )
-          returned[name] = kept;
-      });
-      response.writeHead(upstream.status, returned);
-      if (upstream.body === null) {
-        response.end();
-        return;
-      }
-      const stream = Readable.fromWeb(upstream.body as never);
-      stream.on("error", () => response.destroy());
-      response.on("close", () => stream.destroy());
-      stream.pipe(response);
-    })().catch(() => response.destroy());
-  });
-  await new Promise<void>((resolve) =>
-    listener.listen(0, "127.0.0.1", resolve),
-  );
-  proxies.push(listener);
-  const { port } = listener.address() as AddressInfo;
-  return { url: `http://127.0.0.1:${String(port)}`, sent };
+async function proxied(
+  ...args: Parameters<typeof createProxy>
+): Promise<CreateProxy> {
+  const proxy = await createProxy(...args);
+  proxies.push(proxy);
+  return proxy;
 }
 
 const REFUSED = ["refused", "version_conflict"];
 const ACCEPTED = ["accepted", null];
 
-it("deletes no edge the copy did not show with a create by natural key, and refuses the create", async () => {
-  for (const tier of [undefined, "feed"] as const) {
-    const unheld = await linked("feed", a, b);
+it("keeps each edge the copy did not show with a create by natural key, and lands the rest of the create and the edits behind it", async () => {
+  for (const tier of [undefined, "library"] as const) {
+    const at = `tier ${tier ?? "not named"}`;
     const device = await deviceOf();
+    const unheld = await linked("library", a, b);
     const saved = await save(device, unheld.key, [c], tier ? { tier } : {});
+    value(
+      await device.update(saved.item_id ?? "", {
+        version: 0,
+        properties: { body: "typed offline" },
+      }),
+    );
     value(await device.drain());
-    expect(await verdictOf(device, saved.id), tier).toEqual(REFUSED);
-    expect(await served(unheld.id), tier).toEqual({
-      title: "theirs",
-      links: [a, b].sort(),
+    expect(value(await device.queue()), at).toMatchObject([
+      { verdict: "accepted" },
+      { verdict: "accepted" },
+    ]);
+    expect(await served(unheld.id), at).toEqual({
+      title: "saved here",
+      links: [a, b, c].sort(),
     });
 
     const held = await linked("library", a);
@@ -249,13 +202,25 @@ it("deletes no edge the copy did not show with a create by natural key, and refu
     await draw(held.id, b);
     const again = await save(device, held.key, [c], tier ? { tier } : {});
     value(await device.drain());
-    expect(await verdictOf(device, again.id), tier).toEqual(REFUSED);
-    expect(await served(held.id), tier).toEqual({
-      title: "theirs",
-      links: [a, b].sort(),
+    expect(await verdictOf(device, again.id), at).toEqual(ACCEPTED);
+    expect(await served(held.id), at).toEqual({
+      title: "saved here",
+      links: [b, c].sort(),
     });
   }
 }, 60_000);
+
+it("keeps an edge the copy did not show to an item in the bin", async () => {
+  const device = await deviceOf();
+  const target = await note();
+  const item = await linked("library", target);
+  const removed = await client.deleteItem(target);
+  expect(removed.ok, JSON.stringify(removed.error)).toBe(true);
+  const saved = await save(device, item.key, [c]);
+  value(await device.drain());
+  expect(await verdictOf(device, saved.id)).toEqual(ACCEPTED);
+  expect((await served(item.id)).links).toEqual([c, target].sort());
+});
 
 it("takes a create by natural key that names every edge its item holds, with or without another, whether or not the copy holds the item", async () => {
   for (const tier of ["feed", "library"] as const)
@@ -289,7 +254,7 @@ it("removes an edge the copy showed when a create by natural key left it out", a
   }
 }, 60_000);
 
-it("deletes no edge another writer changed since the copy showed it with a create by natural key", async () => {
+it("keeps an edge another writer changed since the copy showed it with a create by natural key", async () => {
   const key = `linked-${randomUUID()}`;
   const id = await note({ source_id: key });
   const edge = await draw(id, a);
@@ -301,11 +266,13 @@ it("deletes no edge another writer changed since the copy showed it with a creat
   });
   expect(changed.ok, JSON.stringify(changed.error)).toBe(true);
   value(await device.drain());
-  expect(await verdictOf(device, saved.id)).toEqual(REFUSED);
-  expect((await served(id)).links).toEqual([a]);
+  expect(await verdictOf(device, saved.id)).toEqual(ACCEPTED);
+  expect((await served(id)).links).toEqual([a, c].sort());
+  const kept = await client.getEdge(edge.id);
+  expect(kept.data.edge.properties).toEqual({ note: "their note" });
 });
 
-it("keeps the edges of the device that drained first where two save one natural key offline with different edges", async () => {
+it("keeps the edges of both devices where two save one natural key offline with different edges", async () => {
   const key = `linked-${randomUUID()}`;
   const [first, second] = [await deviceOf(), await deviceOf()];
   const one = await save(first, key, [a]);
@@ -313,10 +280,10 @@ it("keeps the edges of the device that drained first where two save one natural 
   value(await first.drain());
   value(await second.drain());
   expect(await verdictOf(first, one.id)).toEqual(ACCEPTED);
-  expect(await verdictOf(second, two.id)).toEqual(REFUSED);
+  expect(await verdictOf(second, two.id)).toEqual(ACCEPTED);
   const landed = value(await first.queue()).at(0)?.item_id ?? "";
   trackItem(ctx, landed);
-  expect((await served(landed)).links).toEqual([a]);
+  expect((await served(landed)).links).toEqual([a, b].sort());
 });
 
 it("takes a create by natural key behind this device's own writes to the edges it replaces", async () => {
@@ -371,13 +338,13 @@ it("reads every edge of an item that holds more than one page of them before it 
   });
 }, 60_000);
 
-it("replaces the edges of an item with a create by its natural key made again once the copy shows them", async () => {
+it("removes an edge it kept with a create by natural key made again once the copy shows it", async () => {
   const item = await linked("library", a);
   const device = await deviceOf();
   await draw(item.id, b);
-  const refused = await save(device, item.key, [c]);
+  await save(device, item.key, [c]);
   value(await device.drain());
-  expect(await verdictOf(device, refused.id)).toEqual(REFUSED);
+  expect((await served(item.id)).links).toEqual([b, c].sort());
 
   value(await device.catchUp());
   const again = await save(device, item.key, [c]);
@@ -386,39 +353,187 @@ it("replaces the edges of an item with a create by its natural key made again on
   expect((await served(item.id)).links).toEqual([c]);
 }, 60_000);
 
-it("judges a create blocked for the edges of the item it names by what the copy shows when it is released", async () => {
-  const item = await linked("library", a);
+it("refuses a create by natural key whose edge cannot stand beside one the copy did not show, until the copy shows it", async () => {
+  // An item holds one edge of this type.
+  const one = "excerpt-of";
+  const links = async (id: string) =>
+    (await client.listItemEdges(id, { edge_type: one })).data.data.map(
+      (edge) => edge.to_id,
+    );
+  for (const named of [false, true]) {
+    const item = await linked("library");
+    const device = await deviceOf();
+    const drawn = await client.createEdge({
+      from_id: item.id,
+      to_id: a,
+      edge_type: one,
+    });
+    expect(drawn.ok, JSON.stringify(drawn.error)).toBe(true);
+    const make = async () =>
+      value(
+        await device.create({
+          type: "core.note",
+          source: ctx.source,
+          sourceId: item.key,
+          properties: { title: "saved here" },
+          edges: { [one]: [b] },
+          ...(named ? { id: item.id } : {}),
+        }),
+      );
+    const saved = await make();
+    value(await device.drain());
+    expect(await verdictOf(device, saved.id)).toEqual(
+      named ? ["blocked", "conflict_unresolved"] : REFUSED,
+    );
+    expect(await links(item.id)).toEqual([a]);
+
+    value(await device.catchUp());
+    if (named) value(await device.release({ id: saved.id }));
+    const last = named ? saved : await make();
+    value(await device.drain());
+    expect(await verdictOf(device, last.id)).toEqual(ACCEPTED);
+    expect(await links(item.id)).toEqual([b]);
+  }
+}, 60_000);
+
+it("reads the edges again and sends a create by natural key again where another writer draws one after the read, and stops after four sends", async () => {
+  let drawing = 0;
+  let item = "";
+  const proxy = await proxied(apiUrl, async (body): Promise<Fate> => {
+    if (drawing > 0 && body.read_edges !== undefined) {
+      drawing -= 1;
+      await draw(item, await note());
+    }
+    return "pass";
+  });
+  for (const [races, verdict] of [
+    [1, ACCEPTED],
+    [3, ACCEPTED],
+    [4, REFUSED],
+  ] as const) {
+    const held = await linked("library", a);
+    item = held.id;
+    const device = await deviceOf(proxy.url);
+    const saved = await save(device, held.key, [c]);
+    drawing = races;
+    const before = proxy.sent.length;
+    value(await device.drain());
+    drawing = 0;
+    expect(await verdictOf(device, saved.id), String(races)).toEqual(verdict);
+    expect(proxy.sent.length - before, String(races)).toBe(
+      Math.min(races + 1, 4),
+    );
+    const { links } = await served(held.id);
+    expect(links, String(races)).toHaveLength(races + 1);
+    expect(links.includes(a), String(races)).toBe(verdict === REFUSED);
+  }
+}, 60_000);
+
+it("reads the edges under a natural key again once an edit in the queue ahead has moved another item onto it", async () => {
   const device = await deviceOf();
-  await draw(item.id, b);
-  const saved = await save(device, item.key, [c], { id: item.id });
-  value(await device.drain());
-  const blocked = ["blocked", "conflict_unresolved"];
-  expect(await verdictOf(device, saved.id)).toEqual(blocked);
-
+  const item = await linked("library", a);
   value(await device.catchUp());
-  value(await device.release({ id: saved.id }));
-  await draw(item.id, (await linked("library")).id);
-  value(await device.drain());
-  expect(await verdictOf(device, saved.id)).toEqual(blocked);
-  expect((await served(item.id)).links).toHaveLength(3);
-
-  value(await device.catchUp());
-  value(await device.release({ id: saved.id }));
+  const [first, onto] = [`linked-${randomUUID()}`, `linked-${randomUUID()}`];
+  const ahead = await save(device, first, [a]);
+  value(
+    await device.attempt([
+      ...["items", "update", item.id, "--version", "1"],
+      ...["--properties", "{}", "--source-id", onto],
+    ]),
+  );
+  const saved = await save(device, onto, [c]);
   value(await device.drain());
   expect(await verdictOf(device, saved.id)).toEqual(ACCEPTED);
   expect((await served(item.id)).links).toEqual([c]);
+  const made = value(await device.queue()).find(({ id }) => id === ahead.id);
+  trackItem(ctx, made?.item_id ?? "");
 }, 60_000);
 
+it("replaces the edges the copy showed with a create queued before the device knew its key's source", async () => {
+  const item = await linked("library", a);
+  const device = await deviceOf();
+  await draw(item.id, b);
+  const saved = value(
+    await device.attempt([
+      ...["items", "create", "--type", "core.note", "--source-id", item.key],
+      ...["--properties", '{"title":"saved here"}'],
+      ...["--edges", JSON.stringify({ [TYPE]: [c] })],
+    ]),
+  ) as QueuedWrite;
+  value(await device.drain());
+  expect(await verdictOf(device, saved.id)).toEqual(ACCEPTED);
+  expect((await served(item.id)).links).toEqual([b, c].sort());
+});
+
+it(
+  "saves an item by natural key under an app's token, which the server names no source for, keeping the edges the copy did not show",
+  async () => {
+    // A server of its own: an app is registered with the instance.
+    const server = await bootFreshServer("device-create-edges-app");
+    servers.push(server);
+    const writer = new MarfaClient({
+      baseUrl: server.apiUrl,
+      apiKey: server.workingKey,
+    });
+    const made = async () =>
+      (
+        await writer.createItem({
+          type: "core.note",
+          tier: "library",
+          properties: { title: "target" },
+        })
+      ).data.item.id;
+    const [one, two, three] = [await made(), await made(), await made()];
+    const origin = await issuerOrigin(server);
+    const cookie = await signIn(server, origin);
+    const scope = "content:read content:write edge.*:read edge.*:write";
+    const app = await registerApp(server, scope);
+    const token =
+      (await connect(server, origin, cookie, app, scope)).access_token ?? "";
+    const saveIn = async (device: CliDevice, targets: string[]) => {
+      const write = value(
+        await device.create({
+          type: "core.note",
+          sourceId: "saved",
+          properties: { title: "saved here" },
+          edges: { [TYPE]: targets },
+        }),
+      );
+      value(await device.drain());
+      value(await device.catchUp());
+      expect(await verdictOf(device, write.id)).toEqual(ACCEPTED);
+      const id = value(await device.queue()).at(-1)?.item_id ?? "";
+      const links = await writer.listItemEdges(id, { edge_type: TYPE });
+      return { id, links: links.data.data.map((edge) => edge.to_id).sort() };
+    };
+    const first = await deviceOf(server.apiUrl, token);
+    const { id } = await saveIn(first, [one]);
+    expect((await saveIn(first, [one])).links).toEqual([one]);
+
+    // This copy never saw an answer that names the app's source.
+    const second = await deviceOf(server.apiUrl, token);
+    const drawn = await writer.createEdge({
+      from_id: id,
+      to_id: two,
+      edge_type: TYPE,
+    });
+    expect(drawn.ok, JSON.stringify(drawn.error)).toBe(true);
+    expect((await saveIn(second, [three])).links).toEqual([two, three].sort());
+    expect((await saveIn(second, [three])).links).toEqual([three]);
+  },
+  2 * FRESH_SERVER_TIMEOUT_MS,
+);
+
 it("sends a create by natural key whose answer was lost again as it first went, and it is taken", async () => {
-  const fate = { lose: true };
-  const { url, sent } = await losing(apiUrl, fate);
+  let lose = true;
+  const { url, sent } = await proxied(apiUrl, () => (lose ? "lose" : "pass"));
   const item = await linked("feed", a);
   const device = await deviceOf(url);
-  const saved = await save(device, item.key, [a, b]);
+  const saved = await save(device, item.key, [b]);
   value(await device.drain());
   expect(await verdictOf(device, saved.id)).toEqual([null, null]);
   await draw(item.id, c);
-  fate.lose = false;
+  lose = false;
   value(await device.drain());
   expect(await verdictOf(device, saved.id)).toEqual(ACCEPTED);
   expect(sent.map((one) => [one.body, one.replayed])).toEqual([
@@ -435,8 +550,11 @@ it(
   "accepts a create by natural key sent again once the server keeps no answer under its key, where the item holds what the create sent, and refuses one another writer overtook",
   async ({ signal }) => {
     // A server of its own: it sets the event log's retention and runs its cleanup, which are the instance's.
-    fresh = await bootFreshServer("device-create-edges-read", QUIET_SCHEDULE);
-    const server = fresh;
+    const server = await bootFreshServer(
+      "device-create-edges-read",
+      QUIET_SCHEDULE,
+    );
+    servers.push(server);
     await quiet(server, ["event-log-cleanup"], signal);
     const writer = new MarfaClient({
       baseUrl: server.apiUrl,
@@ -452,36 +570,51 @@ it(
       expect(item.ok, JSON.stringify(item.error)).toBe(true);
       return item.data.item.id;
     };
-    const targets = [await made(), await made(), await made()];
+    const targets = [await made(), await made()] as const;
     const linksOf = async (id: string) =>
       (await writer.listItemEdges(id, { edge_type: TYPE })).data.data.map(
         (edge) => edge.to_id,
       );
-    const fate = { lose: true };
-    const { url, sent } = await losing(server.apiUrl, fate);
+    let lose = true;
+    const { url, sent } = await proxied(server.apiUrl, () =>
+      lose ? "lose" : "pass",
+    );
     const lost = [];
-    for (const key of ["stands", "overtaken"]) {
-      const id = await made(key);
+    for (const [key, held] of [
+      ["stands", true],
+      // The server takes no place on an item a create lands on.
+      ["stands with a place", false],
+      ["drawn to since", true],
+      ["retitled since", true],
+    ] as const) {
+      const early = held ? await made(key) : "";
       const device = await deviceOf(url, server.workingKey);
+      const id = early || (await made(key));
       const write = value(
         await device.create({
           type: "core.note",
           sourceId: key,
           properties: { title: "saved here" },
-          edges: { [TYPE]: [targets[0] ?? ""] },
+          edges: { [TYPE]: [targets[0]] },
+          ...(held ? {} : { captureLatitude: 51.5, captureLongitude: -0.1 }),
         }),
       );
       value(await device.drain());
       expect(await verdictOf(device, write.id)).toEqual([null, null]);
       expect(await linksOf(id)).toEqual([targets[0]]);
-      lost.push({ id, device, write });
+      lost.push({ key, id, device, write });
     }
     const drawn = await writer.createEdge({
-      from_id: lost[1]?.id ?? "",
-      to_id: targets[1] ?? "",
+      from_id: lost[2]?.id ?? "",
+      to_id: targets[1],
       edge_type: TYPE,
     });
     expect(drawn.ok, JSON.stringify(drawn.error)).toBe(true);
+    const retitled = await writer.updateItem(lost[3]?.id ?? "", {
+      version: 2,
+      properties: { title: "theirs since" },
+    });
+    expect(retitled.ok, JSON.stringify(retitled.error)).toBe(true);
 
     // The server keeps the answers under an Idempotency-Key only as long as the event log.
     const set = await writer.patchConfig({ event_log_retention_days: 1 });
@@ -490,21 +623,28 @@ it(
     const swept = await runJob(server, "event-log-cleanup", signal);
     expect(swept.outcome, String(swept.error)).toBe("succeeded");
 
-    fate.lose = false;
+    lose = false;
     const verdicts = [];
-    for (const { device, write } of lost) {
+    for (const { key, device, write } of lost) {
+      const before = sent.length;
       value(await device.drain());
-      verdicts.push(await verdictOf(device, write.id));
+      verdicts.push([key, await verdictOf(device, write.id)]);
+      expect(
+        [sent[before]?.replayed, sent[before]?.code],
+        `the server answered ${key} from a kept answer, so nothing below is about a create meeting its own edges`,
+      ).toEqual([false, "version_conflict"]);
     }
-    expect(
-      sent.slice(2).map((one) => [one.replayed, one.code]),
-      "the server answered from a kept answer, so nothing below is about a create meeting its own edges",
-    ).toEqual([
-      [false, "version_conflict"],
-      [false, "version_conflict"],
+    expect(verdicts).toEqual([
+      ["stands", ACCEPTED],
+      ["stands with a place", ACCEPTED],
+      ["drawn to since", ACCEPTED],
+      ["retitled since", REFUSED],
     ]);
-    expect(verdicts).toEqual([ACCEPTED, REFUSED]);
-    expect(await linksOf(lost[1]?.id ?? "")).toHaveLength(2);
+    expect((await linksOf(lost[2]?.id ?? "")).sort()).toEqual(
+      [...targets].sort(),
+    );
+    const kept = await writer.getItem(lost[3]?.id ?? "");
+    expect(kept.data.item.properties.title).toBe("theirs since");
   },
   4 * FRESH_SERVER_TIMEOUT_MS,
 );

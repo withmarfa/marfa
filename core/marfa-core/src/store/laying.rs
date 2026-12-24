@@ -65,16 +65,20 @@ pub fn readdress_edge_writes(
     for row in &waiting {
         let mut base = row.base_version;
         let mut payload = payload_of(conn, &row.id)?;
-        let fingerprint = if let Some(served) = served
-            && row.kind == WriteKind::UpdateEdge
-            && base == Some(0)
-        {
+        // The copy showed the edge with no properties, so another writer's
+        // are refused rather than replaced or removed.
+        let drawn = served.filter(|_| match row.kind {
+            WriteKind::UpdateEdge => base == Some(0),
+            WriteKind::DeleteEdge => base.is_none(),
+            _ => false,
+        });
+        let fingerprint = if let Some(served) = drawn {
             base = Some(1);
-            let mut body: Value = serde_json::from_str(&payload)?;
-            body["version"] = Value::from(1);
-            payload = body.to_string();
-            // The copy showed the edge with no properties, so another writer's
-            // are refused rather than replaced.
+            if row.kind == WriteKind::UpdateEdge {
+                let mut body: Value = serde_json::from_str(&payload)?;
+                body["version"] = Value::from(1);
+                payload = body.to_string();
+            }
             Some(crate::fingerprints::of_edge(
                 &served.edge_type,
                 &served.from_id,
@@ -94,6 +98,23 @@ pub fn readdress_edge_writes(
         )?;
     }
     Ok(!waiting.is_empty())
+}
+
+// Only a delete of an edge a create drew names a version.
+pub(crate) fn move_edge_deletes_behind(
+    conn: &Connection,
+    edit: &QueuedWrite,
+    answered: &WireEdge,
+) -> Result<(), CoreError> {
+    if edit.kind != WriteKind::UpdateEdge {
+        return Ok(());
+    }
+    for (id, base) in unsent_writes_behind(conn, edit, &answered.id, WriteKind::DeleteEdge)? {
+        if base == Some(answered.version - 1) {
+            super::queue::set_base(conn, &id, answered.version, Some(&answered.fingerprint()))?;
+        }
+    }
+    Ok(())
 }
 
 pub fn refuse_edge_writes(conn: &Connection, id: &str, reason: &str) -> Result<(), CoreError> {

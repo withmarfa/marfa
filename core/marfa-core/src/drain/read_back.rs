@@ -491,6 +491,19 @@ pub(super) fn restore_settled_overlay(
     Ok(())
 }
 
+pub(crate) fn let_go_outside_slice(
+    conn: &rusqlite::Connection,
+    catalog: &marfa_rules::catalog::Catalog,
+    item: &WireItem,
+) -> Result<bool> {
+    let let_go =
+        !store::slice_holds(conn, catalog, item)? && !store::waiting_write_names(conn, &item.id)?;
+    if let_go {
+        store::evict_item(conn, &item.id, &store::whole_edge_types(conn)?)?;
+    }
+    Ok(let_go)
+}
+
 pub(super) fn apply_read_back_unchecked(
     conn: &rusqlite::Connection,
     read: &ReadBack,
@@ -540,10 +553,7 @@ pub(super) fn apply_read_back_unchecked(
                 return Ok(());
             }
             let catalog = crate::catalog::load(conn)?;
-            let let_go = !store::slice_holds(conn, &catalog, item)?
-                && !store::waiting_write_names(conn, &item.id)?;
-            if let_go {
-                store::evict_item(conn, &item.id, &store::whole_edge_types(conn)?)?;
+            if let_go_outside_slice(conn, &catalog, item)? {
                 return Ok(());
             }
             if store::take_server_item(conn, item, Some(&held.metadata.tags), &catalog)? {

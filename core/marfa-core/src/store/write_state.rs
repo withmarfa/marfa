@@ -88,6 +88,35 @@ pub fn learned_source(
         .map(|learned| learned.source))
 }
 
+const META_STAMPED_SOURCE: &str = "stamped_source";
+
+// Kept apart from `learn_source`, which holds what the server says of the credential itself: for an app's token, nothing. A resend compares that with what it recorded at the first send.
+pub(crate) fn learn_stamped(
+    conn: &Connection,
+    credential: &str,
+    source: &str,
+) -> Result<(), CoreError> {
+    meta_set(
+        conn,
+        META_STAMPED_SOURCE,
+        &serde_json::to_string(&CredentialSource {
+            credential: credential.into(),
+            source: Some(source.into()),
+        })?,
+    )
+}
+
+pub(crate) fn stamped_source(
+    conn: &Connection,
+    credential: &str,
+) -> Result<Option<String>, CoreError> {
+    Ok(meta_get(conn, META_STAMPED_SOURCE)?
+        .map(|text| serde_json::from_str::<CredentialSource>(&text))
+        .transpose()?
+        .filter(|learned| learned.credential == credential)
+        .and_then(|learned| learned.source))
+}
+
 const SENT_AS: &str = "sent_as/";
 const SENT_SOURCE: &str = "sent_source/";
 
@@ -106,6 +135,9 @@ pub fn move_sent_as(conn: &Connection, from: &str, to: &str) -> Result<(), CoreE
         "UPDATE meta SET value = ?2 WHERE key >= ?3 AND key < ?4 AND value = ?1",
         params![from, to, SENT_AS, super::meta::prefix_end(SENT_AS)],
     )?;
+    if let Some(source) = stamped_source(conn, from)? {
+        learn_stamped(conn, to, &source)?;
+    }
     Ok(())
 }
 
@@ -277,7 +309,10 @@ pub fn source_of(
     let Some(credential) = credential else {
         return Ok(None);
     };
-    Ok(learned_source(conn, credential)?.flatten())
+    match learned_source(conn, credential)?.flatten() {
+        Some(source) => Ok(Some(source)),
+        None => stamped_source(conn, credential),
+    }
 }
 
 pub fn unsent(conn: &Connection, id: &str) -> Result<bool, CoreError> {

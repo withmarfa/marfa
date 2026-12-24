@@ -33,10 +33,13 @@ pub(crate) use flush::Flushed;
 #[cfg(test)]
 pub(crate) use flush::TEST_AFTER_FLUSH;
 use read_back::ReachChange;
-pub(crate) use read_back::{ReadBack, apply_read_back, finds_made, read_back, withdraw_read_backs};
+pub(crate) use read_back::{
+    ReadBack, apply_read_back, finds_made, let_go_outside_slice, read_back, withdraw_read_backs,
+};
 pub(crate) use report::Cut;
 pub use report::{DrainReport, DrainVerdict};
 use send::{Pass, send_queue};
+pub(crate) use settle::{Base, decide_edits_behind, move_edits_behind_copy};
 
 fn judged(conn: &rusqlite::Connection, row: &QueuedWrite) -> Result<bool> {
     let (WriteKind::WriteRows, Some(item), Some(table)) =

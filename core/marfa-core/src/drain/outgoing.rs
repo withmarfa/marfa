@@ -422,13 +422,7 @@ impl Walk<'_> {
             step!(self.mark_sent(pass, going, &judgment.credential, judgment.resent_at, turn)?);
         let resent = marked.resent;
         let (answer, shape) = transmit(pass, row, sendable, marked)?;
-        match row.kind {
-            WriteKind::CreateItem => self.lookups.forget(&row.body),
-            WriteKind::CreateEdge | WriteKind::UpdateEdge | WriteKind::DeleteEdge => {
-                self.lookups.forget_edges_of(row);
-            }
-            _ => {}
-        }
+        self.lookups.forget_changed_by(row);
         let answer = unless_it_ends_the_pass(pass, row, resent, answer)?;
         Ok(Ok(Sent {
             answer,

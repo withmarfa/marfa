@@ -6,12 +6,13 @@ use std::sync::atomic::AtomicBool;
 use rusqlite::Connection;
 
 use crate::catch_up::ask_unless_stopped;
+use crate::drain::{Base, decide_edits_behind, let_go_outside_slice, move_edits_behind_copy};
 use crate::error::CoreError;
 use crate::http::{Answer, Http};
 use crate::model::{
     BlockedReason, Draft, EdgeDraft, Edit, Item, ItemState, QueuedWrite, WriteKind,
 };
-use crate::store::restored::{Base, Phase, Receipt, Recovery};
+use crate::store::restored::{self, Phase, Receipt, Recovery};
 use crate::store::{self};
 use crate::wire::{WireItem, WireItemWithMetadata};
 use crate::{Core, Result};
@@ -335,7 +336,7 @@ fn chain_base(
         return None;
     }
     for _ in 0..content.len() {
-        let Base::Proven {
+        let restored::Base::Proven {
             version,
             fingerprint,
         } = &at.base
@@ -676,8 +677,8 @@ fn copied(
         .as_deref()
         .filter(|found| recovery.copy.as_ref().is_some_and(|copy| copy.id != *found));
     let original = match (elsewhere, &recovery.copy) {
-        (Some(found), _) => read_item(http, stop, found)?,
-        (None, Some(copy)) => read_item(http, stop, &copy.id)?,
+        (Some(found), _) => read_whole(http, stop, found)?,
+        (None, Some(copy)) => read_whole(http, stop, &copy.id)?,
         (None, None) => None,
     };
     let written: Option<WireItem> = serde_json::from_str::<serde_json::Value>(&answer.body)
@@ -713,8 +714,33 @@ fn copied(
             &catalog.indexing(&written.r#type),
         )?;
     }
-    if let Some(original) = &original {
+    if let Some((original, read)) = &original {
+        let edited = match (row.kind, row.base_version, &recovery.copy) {
+            (WriteKind::UpdateItem, Some(version), Some(copy)) => Some((
+                copy,
+                Base {
+                    version,
+                    print: store::base_fingerprint(&tx, &row.id)?,
+                },
+            )),
+            _ => None,
+        };
+        if let Some((copy, base)) = &edited {
+            move_edits_behind_copy(&tx, row, copy, &recovery.copy_id, original, base)?;
+        }
         store::take_server_item(&tx, original, None, &catalog)?;
+        if let Some((_, base)) = &edited {
+            decide_edits_behind(&tx, row, &original.id, base)?;
+        }
+        if let Some(listed) = read.get("listed").and_then(serde_json::Value::as_bool) {
+            crate::reach::set_listed(&tx, &original.id, listed)?;
+        }
+        // Held for the write alone, neither would be caught up again.
+        if let_go_outside_slice(&tx, &catalog, original)?
+            && let Some(written) = &written
+        {
+            let_go_outside_slice(&tx, &catalog, written)?;
+        }
     }
     if let (Some(_), Some(copy)) = (elsewhere, &recovery.copy) {
         store::forget_item(&tx, &copy.id)?;
