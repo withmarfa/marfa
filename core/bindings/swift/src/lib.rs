@@ -2399,6 +2399,7 @@ guarded! {
         }
 
         /// Takes a refused write out of the queue, with the content it carried.
+        /// In a synced directory's store, the next pull then writes the item over the file, or removes the file where its item has left the folder.
         pub fn discard(&self, id: String) -> Result<bool, MarfaError> {
             Ok(self.inner.discard(&id)?)
         }

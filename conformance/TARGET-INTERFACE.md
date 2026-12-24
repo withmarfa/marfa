@@ -457,6 +457,10 @@ stays because that thing is what it checks.
   row, and the file, to end a binding while its item stays in the directory's
   query, so that a file put back is judged as the item: no door ends a binding
   that way.
+- `device/folders-frontmatter.test.ts` writes a file of a folder and records its
+  bytes in the `folder_files` row beside the shorter body the row already holds,
+  as a build left it that read the closing fence of the file's frontmatter as
+  text. No command of this build records a body its file does not hold.
 - `device/store-upgrade.test.ts` loads `fixtures/store-v*.sql`, text dumps of
   stores published releases wrote, into a device's store file, and reads that
   file's version, store id and queue before and after the device opens it. No

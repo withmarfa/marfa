@@ -153,6 +153,7 @@ impl MarfaCore {
 
     /// Takes a refused write out of the queue, with the content it carried.
     /// Answers whether the row was one a discard takes: refused, and with no write still waiting on it, or a create refused onto a row its natural key names that no read has found.
+    /// In a synced directory's store, the next pull then writes the item over the file, or removes the file where its item has left the folder.
     #[napi(ts_return_type = "Promise<boolean>")]
     pub fn discard(&self, id: String) -> AsyncTask<Discard> {
         AsyncTask::new(Discard {
