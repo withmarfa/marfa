@@ -83,6 +83,36 @@ struct Rendering<'a> {
     peers: &'a Peers<'a>,
     members: &'a HashSet<String>,
     pick: Option<&'a Pick>,
+    in_place: InPlace<'a>,
+}
+
+// Let go of together, because each letting go reads the whole queue.
+struct InPlace<'a> {
+    core: &'a crate::Core,
+    blobs: std::cell::RefCell<Vec<String>>,
+}
+
+impl<'a> InPlace<'a> {
+    fn of(core: &'a crate::Core) -> Self {
+        InPlace {
+            core,
+            blobs: Default::default(),
+        }
+    }
+
+    fn found(&self, blob: &str) {
+        self.blobs.borrow_mut().push(blob.into());
+    }
+
+    fn let_go(&self) {
+        self.core.let_go_blobs(&self.blobs.take());
+    }
+}
+
+impl Drop for InPlace<'_> {
+    fn drop(&mut self) {
+        self.let_go();
+    }
 }
 
 impl Rendering<'_> {
@@ -953,6 +983,7 @@ impl Folder {
             peers: &peers,
             members: &members,
             pick: pick.as_ref(),
+            in_place: InPlace::of(&self.core),
         };
         let mut refused = HashSet::new();
         let removing: HashSet<String> = state::taken(&*self.core.conn()?)?
@@ -1109,8 +1140,11 @@ impl Folder {
         &self,
         blob: &str,
         limited: Option<super::Limited>,
+        in_place: &InPlace<'_>,
     ) -> Result<std::fs::File> {
         if limited.is_none() {
+            // A fetch is refused where the volume has too little room for it.
+            in_place.let_go();
             return self.core.blob_file(blob);
         }
         self.core
@@ -1171,11 +1205,11 @@ impl Folder {
                     });
                 match on_disk {
                     Some(found) => {
-                        self.core.let_go_blob(blob);
+                        rendering.in_place.found(blob);
                         (found, Default::default(), Vec::new())
                     }
                     None => match self
-                        .pulled_blob_file(blob, report.limited)
+                        .pulled_blob_file(blob, report.limited, &rendering.in_place)
                         .map(|file| read_file(&file))
                     {
                         Ok(Ok(found)) => (found, Default::default(), Vec::new()),
@@ -1700,7 +1734,8 @@ impl Folder {
         drop(conn);
         self.forget_read(&want);
         if let Some(blob) = bytes_of(item, catalog) {
-            self.core.let_go_blob(blob);
+            rendering.in_place.found(blob);
+            rendering.in_place.let_go();
         }
         {
             let conn = self.core.conn()?;
@@ -3308,6 +3343,7 @@ mod tests {
                 peers: &Peers::of(&folder, None),
                 members: &HashSet::new(),
                 pick: None,
+                in_place: InPlace::of(&folder.core),
             };
             let entry = Placing {
                 item: &item,
@@ -3460,6 +3496,7 @@ mod tests {
                 peers: &Peers::of(&folder, None),
                 members: &HashSet::new(),
                 pick: None,
+                in_place: InPlace::of(&folder.core),
             };
             let entry = Placing {
                 item: &item,

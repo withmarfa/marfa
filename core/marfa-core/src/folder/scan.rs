@@ -398,10 +398,12 @@ impl Folder {
         self.give_replaced_beside(&scan, &replaced)?;
         #[cfg(debug_assertions)]
         crate::fault::gate("gate-folder-scan-read");
+        let taking = self.core.taking_many();
         let work = match self.queue_scanned(&mut scan, claims, waiting)? {
             ControlFlow::Break(()) => return Ok(scan.report),
             ControlFlow::Continue(work) => work,
         };
+        drop(taking);
         self.queue_edge_work(&mut scan, work)?;
         self.give_judged_beside()?;
         self.send_forms(
@@ -1542,7 +1544,7 @@ impl Folder {
                     None => self.form_for(item_id, &file.document(), edge_types)?,
                 };
                 self.core.queueing(|tx| {
-                    self.place_created(tx, item_id, &file.key, form, &withheld, &mut bound.writes)
+                    self.place_refused(tx, item_id, &file.key, form, &withheld, &mut bound.writes)
                 })?;
                 // Kept by item: the path the claim names is the one the file left, which another item's file can have now.
                 let conn = self.core.conn()?;

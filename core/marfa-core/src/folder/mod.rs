@@ -1892,6 +1892,8 @@ mod edge_refusal_tests;
 mod embed_tests;
 #[cfg(test)]
 mod file_item_tests;
+#[cfg(test)]
+mod first_sync_tests;
 #[cfg(all(test, unix))]
 mod forget_tests;
 #[cfg(test)]
