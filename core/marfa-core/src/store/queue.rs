@@ -442,6 +442,27 @@ pub fn items_awaiting_their_write(conn: &Connection) -> Result<HashSet<String>, 
     Ok(items)
 }
 
+/// The items an edit is held of for a conflict.
+pub fn items_in_conflict(
+    conn: &Connection,
+) -> Result<std::collections::BTreeSet<String>, CoreError> {
+    let mut statement = conn.prepare(
+        "SELECT item_id FROM queue
+          WHERE kind = ?1 AND item_id IS NOT NULL AND verdict = ?2 AND reason = ?3",
+    )?;
+    let items = statement
+        .query_map(
+            [
+                WriteKind::UpdateItem.as_str(),
+                Verdict::Blocked.as_str(),
+                crate::model::BlockedReason::ConflictUnresolved.as_str(),
+            ],
+            |row| row.get(0),
+        )?
+        .collect::<Result<_, _>>()?;
+    Ok(items)
+}
+
 pub fn unanswered_keyed_create(conn: &Connection, item: &Item) -> Result<bool, CoreError> {
     if item.version != 0 {
         return Ok(false);

@@ -5622,6 +5622,31 @@ marfa folders held [OPTIONS] <DIR>
 | `--write-back` | Write each kept file again at once where the folder's query holds its item. A file whose path another item's file took stays held. |
 | `--yes` | Confirm the trash without asking, for scripts. Without it, a trash asks at a terminal, and is refused with `--json` or anywhere else. |
 
+### marfa folders conflicts
+
+List the files in conflict, and choose which text each one takes.
+
+A file is in conflict where its item changed somewhere else too and Marfa can't keep both texts, as with an item whose type requires its link. Marfa then holds the file's change, and the item keeps the other text until you choose.
+
+With `--use-item`, each named file takes its item's text. Marfa first keeps the file's own text under a name that starts with `.marfa-kept-`, which `folders kept` lists and `folders kept --discard` deletes. Where the server can be reached, the text is the item's latest.
+
+With `--use-file`, the change held for each named file replaces the item's text at the next push. The item's versions keep the text it replaces. If the item changes again first, the file is in conflict again.
+
+A watch holding the directory lets it go while this runs.
+
+```text
+marfa folders conflicts [OPTIONS] <DIR>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<DIR>` | The directory. |
+
+| Option | Description |
+| --- | --- |
+| `--use-item <PATH>...` | Write each item's text to these files, by their paths in the directory. |
+| `--use-file <PATH>...` | Send the text of these files, by their paths in the directory. |
+
 ### marfa folders forget
 
 Forget a directory that other folders on this computer remember.

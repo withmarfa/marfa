@@ -249,6 +249,34 @@ pub struct HeldFile {
     pub missing_since: String,
     pub reason: String,
 }
+#[napi(object)]
+pub struct ConflictedFile {
+    pub path: String,
+    pub item: String,
+    pub reason: String,
+}
+/// Which text a file in conflict takes.
+#[napi(string_enum = "snake_case")]
+pub enum ConflictText {
+    /// The item's; the file's own text is kept for `kept` to list.
+    Item,
+    /// The file's, which replaces the item's at the next sync.
+    File,
+}
+#[napi(object)]
+pub struct ConflictsSettled {
+    pub took_item: Vec<TookItem>,
+    pub took_file: Vec<String>,
+    pub not_settled: Vec<UnsureFile>,
+}
+#[napi(object)]
+pub struct TookItem {
+    pub path: String,
+    /// Where the file's own text is kept. Absent where no file was at the path.
+    pub kept: Option<String>,
+    /// Whether the file holds the item's text already; otherwise the next sync writes it.
+    pub written: bool,
+}
 /// The folders on this computer that remember a directory, as read once.
 /// Pass it unchanged to `forgetRemembered`.
 #[napi(object)]
@@ -550,6 +578,30 @@ impl Folders {
             dir,
             paths,
             settle: marfa_core::Settle::Keep { write_back },
+            server: self.server.clone(),
+            failed: None,
+        })
+    }
+
+    #[napi(ts_return_type = "Promise<Array<ConflictedFile>>")]
+    pub fn conflicts(&self, dir: String) -> AsyncTask<ReadConflicts> {
+        AsyncTask::new(ReadConflicts { dir, failed: None })
+    }
+
+    #[napi(ts_return_type = "Promise<ConflictsSettled>")]
+    pub fn settle_conflicts(
+        &self,
+        dir: String,
+        paths: Vec<String>,
+        take: ConflictText,
+    ) -> AsyncTask<SettleConflicts> {
+        AsyncTask::new(SettleConflicts {
+            dir,
+            paths,
+            take: match take {
+                ConflictText::Item => marfa_core::ConflictText::Item,
+                ConflictText::File => marfa_core::ConflictText::File,
+            },
             server: self.server.clone(),
             failed: None,
         })
@@ -1313,6 +1365,80 @@ impl Task for SettleHeld {
     }
     fn resolve(&mut self, _: Env, report: Self::Output) -> Result<Self::JsValue> {
         Ok(report)
+    }
+}
+
+pub struct ReadConflicts {
+    dir: String,
+    failed: Option<CoreError>,
+}
+#[napi]
+impl Task for ReadConflicts {
+    type Output = Vec<ConflictedFile>;
+    type JsValue = Vec<ConflictedFile>;
+    fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+        Err(rejected(env, self.failed.take(), error, &self.dir))
+    }
+    fn compute(&mut self) -> Result<Self::Output> {
+        marfa_core::Folder::conflicted_of(&self.dir)
+            .map(|files| {
+                files
+                    .into_iter()
+                    .map(|file| ConflictedFile {
+                        path: file.path,
+                        item: file.item,
+                        reason: file.reason,
+                    })
+                    .collect()
+            })
+            .map_err(|error| record(&mut self.failed, error))
+    }
+    fn resolve(&mut self, _: Env, files: Self::Output) -> Result<Self::JsValue> {
+        Ok(files)
+    }
+}
+
+pub struct SettleConflicts {
+    dir: String,
+    paths: Vec<String>,
+    take: marfa_core::ConflictText,
+    server: Option<marfa_core::Server>,
+    failed: Option<CoreError>,
+}
+#[napi]
+impl Task for SettleConflicts {
+    type Output = ConflictsSettled;
+    type JsValue = ConflictsSettled;
+    fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+        Err(rejected(env, self.failed.take(), error, &self.dir))
+    }
+    fn compute(&mut self) -> Result<Self::Output> {
+        working(&self.dir, self.server.clone())
+            .and_then(|folder| folder.settle_conflicts(&self.paths, self.take))
+            .map(|settled| ConflictsSettled {
+                took_item: settled
+                    .took_item
+                    .into_iter()
+                    .map(|took| TookItem {
+                        path: took.path,
+                        kept: took.kept,
+                        written: took.written,
+                    })
+                    .collect(),
+                took_file: settled.took_file,
+                not_settled: settled
+                    .not_settled
+                    .into_iter()
+                    .map(|file| UnsureFile {
+                        path: file.path,
+                        reason: file.reason,
+                    })
+                    .collect(),
+            })
+            .map_err(|error| record(&mut self.failed, error))
+    }
+    fn resolve(&mut self, _: Env, settled: Self::Output) -> Result<Self::JsValue> {
+        Ok(settled)
     }
 }
 

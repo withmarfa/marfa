@@ -310,6 +310,33 @@ pub enum FoldersCommand {
         #[arg(long, requires = "trash")]
         yes: bool,
     },
+    /// List the files in conflict, and choose which text each one takes.
+    ///
+    /// A file is in conflict where its item changed somewhere else too and
+    /// Marfa can't keep both texts, as with an item whose type requires its
+    /// link. Marfa then holds the file's change, and the item keeps the other
+    /// text until you choose.
+    ///
+    /// With `--use-item`, each named file takes its item's text. Marfa first
+    /// keeps the file's own text under a name that starts with
+    /// `.marfa-kept-`, which `folders kept` lists and `folders kept --discard`
+    /// deletes. Where the server can be reached, the text is the item's latest.
+    ///
+    /// With `--use-file`, the change held for each named file replaces the
+    /// item's text at the next push. The item's versions keep the text it
+    /// replaces. If the item changes again first, the file is in conflict again.
+    ///
+    /// A watch holding the directory lets it go while this runs.
+    Conflicts {
+        /// The directory.
+        dir: PathBuf,
+        /// Write each item's text to these files, by their paths in the directory.
+        #[arg(long, num_args = 1.., value_name = "PATH", conflicts_with = "use_file")]
+        use_item: Vec<String>,
+        /// Send the text of these files, by their paths in the directory.
+        #[arg(long, num_args = 1.., value_name = "PATH")]
+        use_file: Vec<String>,
+    },
     /// Forget a directory that other folders on this computer remember.
     ///
     /// Confirm only when the directory is gone for good. If its volume is
@@ -471,6 +498,7 @@ pub fn run(
         | FoldersCommand::Unmatched { dir, .. }
         | FoldersCommand::Kept { dir, .. }
         | FoldersCommand::Held { dir, .. }
+        | FoldersCommand::Conflicts { dir, .. }
         | FoldersCommand::Watch { dir: Some(dir), .. } => Some(dir.clone()),
         _ => None,
     };
@@ -1118,6 +1146,12 @@ fn run_command(
             yes,
         } => held_files(&dir, &trash, &keep, write_back, yes, named, json)
             .map(|limited| exit = limited_exit(Exit::Done, limited)),
+        FoldersCommand::Conflicts {
+            dir,
+            use_item,
+            use_file,
+        } => conflicts(&dir, &use_item, &use_file, named, json)
+            .map(|limited| exit = limited_exit(Exit::Done, limited)),
         FoldersCommand::Forget { dir, yes } => forget_remembered(&dir, yes, json).map(|left| {
             if left {
                 exit = Exit::Environment;
@@ -1510,6 +1544,64 @@ fn held_files(
         },
     )
     .and_then(|()| ended(stopped))
+    .map(|()| done.limited)
+}
+
+fn conflicts(
+    dir: &Path,
+    use_item: &[String],
+    use_file: &[String],
+    named: &Named,
+    json: bool,
+) -> Result<Option<Limited>, CliError> {
+    let (paths, taking) = match (use_item.is_empty(), use_file.is_empty()) {
+        (true, true) => {
+            let files = Folder::conflicted_of(dir)?;
+            return output::report(&serde_json::json!({ "conflicts": files }), json, || {
+                if files.is_empty() {
+                    return "no file is in conflict".into();
+                }
+                files
+                    .iter()
+                    .map(|file| format!("{}: {}", printable(&file.path), printable(&file.reason)))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .map(|()| None);
+        }
+        (false, _) => (use_item, marfa_core::ConflictText::Item),
+        (true, false) => (use_file, marfa_core::ConflictText::File),
+    };
+    let folder = working(dir, named.session_if_named()?)?;
+    let done = folder.settle_conflicts(paths, taking)?;
+    output::report(&done, json, || {
+        let took = done.took_item.iter().map(|file| {
+            let took = match file.written {
+                true => "holds its item's text",
+                false => "takes its item's text at the next pull",
+            };
+            let kept = file
+                .kept
+                .as_ref()
+                .map(|kept| format!("; the text it held is in {}", printable(kept)))
+                .unwrap_or_default();
+            format!("{} {took}{kept}", printable(&file.path))
+        });
+        let sent = done.took_file.iter().map(|path| {
+            format!(
+                "{} replaces its item's text at the next push",
+                printable(path)
+            )
+        });
+        let left = done.not_settled.iter().map(|file| {
+            format!(
+                "{} is left as it was: {}",
+                printable(&file.path),
+                printable(&file.reason)
+            )
+        });
+        took.chain(sent).chain(left).collect::<Vec<_>>().join("\n")
+    })
     .map(|()| done.limited)
 }
 
@@ -2218,7 +2310,7 @@ pub fn flagged_lines(flagged: &[marfa_core::folder::Flagged]) -> Vec<String> {
                 printable(&file.reason)
             ),
             "behind" => format!("{}: {}", printable(&file.path), printable(&file.reason)),
-            "unproven" | "judging" => format!(
+            "unproven" | "judging" | marfa_core::folder::CONFLICT => format!(
                 "{} is held, not sent: {}",
                 printable(&file.path),
                 printable(&file.reason)

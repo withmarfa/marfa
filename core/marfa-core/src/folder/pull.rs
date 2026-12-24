@@ -1,4 +1,5 @@
 use super::bases::{self, Bases, Generation, Since};
+use super::basing;
 use super::selective::{Pick, Selection};
 use super::shown;
 use super::{
@@ -1497,7 +1498,12 @@ impl Folder {
         }
         if in_place && let Some(bound) = bound {
             let found = self.found_as_written(item, bound, Found::InPlace(&hash), rendering)?;
-            let left = self.left_in_place(item, found.as_ref().unwrap_or(bound), &hash)?;
+            let left = self.left_in_place(
+                item,
+                found.as_ref().unwrap_or(bound),
+                &hash,
+                (catalog, rendering.edge_types),
+            )?;
             return self.stay(
                 item,
                 left.as_ref().or(found.as_ref()).unwrap_or(bound),
@@ -1579,10 +1585,17 @@ impl Folder {
             }
             _ => Since::Content,
         };
+        let apart = basing::laid_over(
+            &*self.core.conn()?,
+            item,
+            (&want, &bases, presentation.as_ref()),
+            (catalog, rendering.edge_types),
+        )?;
         bases.add_written(
             Generation {
                 bytes: Some(hash.clone()),
                 read_back: true,
+                apart,
                 ..Generation::written(item.version, print, line)
             },
             since,
@@ -2930,6 +2943,7 @@ impl Folder {
         item: &Item,
         bound: &state::Bound,
         rendered: &str,
+        types: (&Catalog, &EdgeTypes),
     ) -> Result<Option<state::Bound>> {
         let line = if !carries_frontmatter(Path::new(&bound.path)) {
             None
@@ -2950,11 +2964,18 @@ impl Folder {
         {
             return Ok(None);
         }
+        let apart = basing::laid_over(
+            &conn,
+            item,
+            (&bound.path, &bound.bases, bound.presentation.as_ref()),
+            types,
+        )?;
         let mut recorded = bound.clone();
         recorded.bases.add_written(
             Generation {
                 bytes: Some(bound.content_hash.clone()),
                 read_back: true,
+                apart,
                 ..Generation::written(item.version, print, line)
             },
             Since::Nothing,

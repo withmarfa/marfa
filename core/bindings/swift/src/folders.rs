@@ -441,6 +441,43 @@ pub struct SettledHeld {
     pub not_settled: Vec<UnsureFile>,
 }
 
+/// A file whose edit is held because its item changed somewhere else too and Marfa can't keep both texts.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ConflictedFile {
+    pub path: String,
+    pub item: String,
+    pub reason: String,
+}
+
+/// Which text a file in conflict takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ConflictText {
+    /// The item's; the file's own text is kept for `Folders::kept` to list.
+    Item,
+    /// The file's, which replaces the item's at the next sync.
+    File,
+}
+
+/// What settling files in conflict did.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ConflictsSettled {
+    pub took_item: Vec<TookItem>,
+    /// Files whose text replaces their items' at the next sync.
+    pub took_file: Vec<String>,
+    /// Named files left as they were, each with why.
+    pub not_settled: Vec<UnsureFile>,
+}
+
+/// A file that takes its item's text.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TookItem {
+    pub path: String,
+    /// Where the file's own text is kept. None where no file was at the path.
+    pub kept: Option<String>,
+    /// Whether the file holds the item's text already; otherwise the next sync writes it.
+    pub written: bool,
+}
+
 /// The folders on this computer that remember a directory, as `Folders::remembering` read them once.
 /// Pass it unchanged to `forget_remembered`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -834,6 +871,55 @@ guarded! {
             Ok(settled_held(
                 folder.settle_held(&paths, marfa_core::Settle::Keep { write_back })?,
             ))
+        }
+
+        /// The folder's files in conflict, in path order. Asks no watch for the folder.
+        pub fn conflicts(&self, dir: String) -> Result<Vec<ConflictedFile>, MarfaError> {
+            Ok(marfa_core::Folder::conflicted_of(&dir)?
+                .into_iter()
+                .map(|file| ConflictedFile {
+                    path: file.path,
+                    item: file.item,
+                    reason: file.reason,
+                })
+                .collect())
+        }
+
+        /// Gives each named file in conflict the text the person chose.
+        pub fn settle_conflicts(
+            &self,
+            dir: String,
+            paths: Vec<String>,
+            take: ConflictText,
+        ) -> Result<ConflictsSettled, MarfaError> {
+            let folder = working(&dir, self.server(), self.renewal.as_ref())?;
+            let settled = folder.settle_conflicts(
+                &paths,
+                match take {
+                    ConflictText::Item => marfa_core::ConflictText::Item,
+                    ConflictText::File => marfa_core::ConflictText::File,
+                },
+            )?;
+            Ok(ConflictsSettled {
+                took_item: settled
+                    .took_item
+                    .into_iter()
+                    .map(|took| TookItem {
+                        path: took.path,
+                        kept: took.kept,
+                        written: took.written,
+                    })
+                    .collect(),
+                took_file: settled.took_file,
+                not_settled: settled
+                    .not_settled
+                    .into_iter()
+                    .map(|file| UnsureFile {
+                        path: file.path,
+                        reason: file.reason,
+                    })
+                    .collect(),
+            })
         }
 
         /// Takes the folder off this machine: its state under `.marfa` goes and its files stay.

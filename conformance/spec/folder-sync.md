@@ -1126,6 +1126,56 @@ When a conflicted write belongs to an item with no file in the watched or pushed
 
 **Tests:** `device/folders.test.ts › does not name a conflict on a write that is no file of the folder's, in a push`, `device/folders.test.ts › does not name a conflict on a write that is no file of the folder's, in a watch`.
 
+## Files in conflict
+
+A file is in conflict while an edit from it is blocked `conflict_unresolved`: another writer changed the same field, and the server keeps no conflicted copy, as where the item's type requires its link (`items/link-keep-both-required`).
+
+### `folder-sync/conflict-held-flag`
+
+While a file is in conflict, a device MUST list it in the folder's status with the flag `conflict` and a reason that names the file, says the item changed somewhere else too and gives the `marfa folders conflicts` commands that settle it.
+
+**Tests:** `device/folders-second-save-live.test.ts › says how to settle it, and settles as the person chooses, with a watch running: %s`.
+
+### `folder-sync/conflict-held-report`
+
+When a `folders push` or a `folders watch` pass that sends ends with a file in conflict, the CLI MUST name the file and give the commands that settle it in its text output.
+
+**Tests:** `device/folders-second-save-live.test.ts › says how to settle it, and settles as the person chooses, with a watch running: %s`.
+
+### `folder-sync/conflict-held-list`
+
+A device MUST list, in `folders conflicts` and through a binding, each file in conflict with its path, its item and the reason the status gives.
+
+**Tests:** `device/folders-second-save-live.test.ts › says how to settle it, and settles as the person chooses, with a watch running: %s`, `› is listed and settled through a binding, which takes the text of the %s`.
+
+### `folder-sync/conflict-use-item`
+
+When a person takes the item's text for a file in conflict, with `folders conflicts --use-item` or through a binding, a device MUST withdraw the held edit and write to the file the item as the server holds it, or as the copy holds it where the server cannot be reached.
+
+**Tests:** `device/folders-second-save-live.test.ts › says how to settle it, and settles as the person chooses, with a watch running: %s`, `› is listed and settled through a binding, which takes the text of the %s`.
+
+### `folder-sync/conflict-use-item-kept`
+
+When a person takes the item's text for a file in conflict, a device MUST keep the file's own text in the file's directory under a name of the form `.marfa-kept-<id>.tmp`, listed by `folders kept`, until the owner discards it.
+
+**Reason:** the text is on no server, so the choice can be undone only from this copy.
+
+**Tests:** `device/folders-second-save-live.test.ts › says how to settle it, and settles as the person chooses, with a watch running: %s`, `› is listed and settled through a binding, which takes the text of the %s`.
+
+### `folder-sync/conflict-use-file`
+
+When a person takes the file's text for a file in conflict, with `folders conflicts --use-file` or through a binding, a device MUST send the fields in conflict again, based on the item as the server holds it, or as the copy holds it where the server cannot be reached.
+
+**Reason:** the person has chosen to replace the other writer's text, which stays in the item's history. The held edit's other changes go on the version they were made from, so a value the person never touched replaces nothing.
+
+**Tests:** `device/folders-second-save-live.test.ts › says how to settle it, and settles as the person chooses, with a watch running: %s`, `› is listed and settled through a binding, which takes the text of the %s`.
+
+### `folder-sync/conflict-settle-other`
+
+When a person names a path that is not in conflict to `folders conflicts` or a binding, a device MUST leave the file as it is and answer the path with a reason.
+
+**Tests:** `device/folders-second-save-live.test.ts › says how to settle it, and settles as the person chooses, with a watch running: %s`.
+
 ## Sending without pulling
 
 A send-only run is `folders push --send-only`.

@@ -6286,9 +6286,14 @@ describe("writing", () => {
     const mended = await harness!.folder.push();
     expect(mended.ok, JSON.stringify(mended)).toBe(true);
     expect(
-      sentUpdates(harness!).at(-1)?.body.version,
-      "a dead edit's line, lifted by a pull written over a later edit the server refused, stayed spent, so the mended save went over another machine's change unmerged",
-    ).toBe(lineOf(buffer));
+      sentUpdates(harness!).at(-1)?.body.properties,
+      "a dead edit's line, lifted by a pull written over a later edit the server refused, stayed spent, so the mended save went over another machine's change",
+    ).toEqual({ body: "first\nsecond, mended\n" });
+    expect(door.rows.get(id)?.properties).toMatchObject({
+      extra: "theirs",
+      later: "theirs too",
+      body: "first\nsecond, mended\n",
+    });
   });
 
   it("keeps the line a pull wrote over an edit queued outside the file spent, once that edit lands", async () => {

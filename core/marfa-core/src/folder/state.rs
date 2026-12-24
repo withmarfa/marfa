@@ -98,6 +98,20 @@ pub struct DeferredTitle {
     pub shown: serde_json::Value,
 }
 
+/// Leaves one queued entry of the writes `first` and `later`, now one write.
+pub(super) fn fold_queued(writes: &mut Writes, first: &str, later: &[String]) {
+    let folds = |queued: &Queued| later.contains(&queued.id);
+    let last = writes.queued.iter().rfind(|queued| folds(queued)).cloned();
+    writes.queued.retain(|queued| !folds(queued));
+    if let (Some(last), Some(left)) = (
+        last,
+        writes.queued.iter_mut().find(|queued| queued.id == first),
+    ) {
+        left.save = last.save;
+        left.line = last.line;
+    }
+}
+
 /// A write bound before its bytes land, so a write a crash cut off can be undone.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Landing {
@@ -2193,17 +2207,16 @@ mod tests {
         }
     }
 
-    // What a person writes into an item that the record keeps: the names and values of the fields an edit sent.
+    // What a person writes into an item that the record keeps: the names of the fields a file shows apart.
     fn kept_from_a_person(text: &str) -> super::super::bases::Bases {
-        use super::super::bases::{Bases, Generation};
-        let kept: serde_json::Map<String, serde_json::Value> = [
-            (text.to_string(), serde_json::json!(text)),
-            ("kind".into(), serde_json::json!(text)),
-        ]
-        .into_iter()
-        .collect();
+        use super::super::bases::{Apart, Bases, Generation};
+        let apart = Apart {
+            version: 1,
+            fingerprint: None,
+            owed: false,
+        };
         Bases::of(Generation {
-            kept: Some(kept),
+            apart: [(text.to_string(), apart)].into(),
             ..Generation::written(1, None, Some(1))
         })
     }

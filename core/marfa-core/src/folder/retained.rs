@@ -169,6 +169,11 @@ fn left_without_record(left: &str) -> String {
 }
 
 pub(super) fn retained_reason(path: &str, retained: &landing::Retained) -> String {
+    if retained.lasting {
+        return format!(
+            "it holds your text of {path} from before the file took its item's text, and Marfa keeps it until you discard it"
+        );
+    }
     let set_aside =
         format!("Marfa replaced or removed {path} and set the file it held aside under this name");
     match retained.writers {
@@ -634,7 +639,9 @@ impl Folder {
                             state::put_kept(&conn, &file.path, &file.reason)?;
                         }
                         Ok(row) => {
-                            if let Some(open) = self.retained_open(&conn, row, now, &mut places)? {
+                            if let Some(open) = self.retained_open(&conn, row, now, &mut places)?
+                                && (discard || !row.retained.lasting)
+                            {
                                 opened.push((row, open));
                             }
                         }
@@ -1913,6 +1920,7 @@ mod tests {
                         changed: None,
                         since: landing::seconds(crate::clock::system_time()),
                         writers: None,
+                        lasting: false,
                     },
                     base: None,
                 },

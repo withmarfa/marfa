@@ -1490,6 +1490,12 @@ export interface HeldSettled {
   declined: boolean;
 }
 
+export interface ConflictsSettled {
+  took_item: Array<{ path: string; kept: string | null; written: boolean }>;
+  took_file: string[];
+  not_settled: Array<{ path: string; reason: string }>;
+}
+
 export interface FolderLeft {
   dir: string;
   reason: string;
@@ -1769,6 +1775,27 @@ export class CliFolder {
       "--keep",
       ...paths,
       ...(options.writeBack === true ? ["--write-back"] : []),
+    ]);
+  }
+
+  async conflicts(): Promise<
+    Outcome<{
+      conflicts: Array<{ path: string; item: string; reason: string }>;
+    }>
+  > {
+    return this.run(["folders", "conflicts", this.dir]);
+  }
+
+  async settleConflicts(
+    choice: "--use-item" | "--use-file",
+    ...paths: string[]
+  ): Promise<Outcome<ConflictsSettled>> {
+    return this.device().rootReport<ConflictsSettled>([
+      "folders",
+      "conflicts",
+      this.dir,
+      choice,
+      ...paths,
     ]);
   }
 

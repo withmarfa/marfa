@@ -1,11 +1,14 @@
-use super::bases::{self, Bases, Generation};
+use super::bases::{self, Generation};
+use super::basing;
+use super::edge_types::EdgeTypes;
 use super::judge::Judging;
 use super::{
-    Folder, HashSet, Hold, Result, Serialize, Value, WriteKind, default_edges,
+    Catalog, Folder, HashMap, HashSet, Hold, Result, Serialize, Value, WriteKind, default_edges,
     local_admission_refusal, local_refusal_reason, over_limit_held, removal_holds, state,
     waited_on,
 };
 use crate::drain::Cut;
+use crate::wire::WireWriteAnswer;
 
 /// folder-documents/version-ancestor-unproven: in the transaction that blocks `row`, its file is held from the pull and the unsent writes of that save and later ones are withdrawn. Gives the withdrawn writes' ids.
 pub(crate) fn hold_unproven_edit(
@@ -87,61 +90,86 @@ pub(crate) fn untake_latest_save(
 /// The answer the server gave a send; a send with no answer and no row was withdrawn.
 fn answer_sent(
     conn: &rusqlite::Connection,
-    bases: &mut Bases,
+    bound: &mut state::Bound,
     write: &str,
-    taken: bool,
+    types: (&Catalog, &EdgeTypes),
 ) -> Result<()> {
-    let Some((receipt, body)) = crate::store::restored::answer_of(conn, write)? else {
-        bases.remove_sent(write);
+    let answered = match crate::store::restored::answer_of(conn, write)? {
+        Some((receipt, body)) => receipt.version.map(|version| (receipt, body, version)),
+        None => None,
+    };
+    let Some((receipt, body, version)) = answered else {
+        bound.bases.remove_sent(write);
         return Ok(());
     };
-    let Some(version) = receipt.version else {
-        bases.remove_sent(write);
-        return Ok(());
-    };
+    let row = crate::store::queued_write(conn, write)?;
+    let answer: Option<WireWriteAnswer> = row
+        .as_ref()
+        .and_then(|row| serde_json::from_str(row.answer.as_deref()?).ok());
     // A repeated create answers the item as it stands, which may have moved on elsewhere: the file holds version 1.
-    let acknowledged = crate::store::queued_write(conn, write)?.is_some_and(|row| {
-        row.kind == WriteKind::CreateItem
-            && row
-                .answer
-                .as_deref()
-                .and_then(|answer| serde_json::from_str::<Value>(answer).ok())
-                .is_some_and(|answer| answer["acknowledged"] == Value::Bool(true))
-    });
-    if acknowledged {
+    if row
+        .as_ref()
+        .is_some_and(|row| row.kind == WriteKind::CreateItem)
+        && answer.as_ref().is_some_and(|answer| answer.acknowledged)
+    {
         let print = match version {
             1 => receipt.fingerprint.clone(),
             _ => None,
         };
-        bases.answer(write, 1, print, None);
+        bound.bases.answer(write, 1, print, Default::default());
         return Ok(());
     }
-    let fingerprint = match receipt.fingerprint {
+    let print = match receipt.fingerprint {
         Some(print) => Some(print),
         None => bases::print_at(conn, &receipt.id, version)?,
     };
-    let merged = taken
-        && match &receipt.base {
-            crate::store::restored::Base::Proven { version: base, .. } => version > base + 1,
-            crate::store::restored::Base::Unproven => crate::store::queued_write(conn, write)?
-                .and_then(|row| row.base_version)
-                .is_some_and(|base| version > base + 1),
-            crate::store::restored::Base::Absent => false,
-        };
-    // folder-documents/version-merged-unproven: with no body to keep, the answer proves nothing.
-    let (fingerprint, kept) = if merged {
-        match body
-            .as_deref()
-            .and_then(|body| serde_json::from_str::<Value>(body).ok())
-            .and_then(|body| body.get("properties").and_then(Value::as_object).cloned())
-        {
-            Some(kept) => (fingerprint, Some(kept)),
-            None => (None, None),
+    if receipt.kind == Some(WriteKind::CreateItem) {
+        bound
+            .bases
+            .answer(write, version, print, Default::default());
+        return Ok(());
+    }
+    let base = match &receipt.base {
+        crate::store::restored::Base::Proven {
+            version,
+            fingerprint,
+        } => Some((*version, Some(fingerprint.clone()))),
+        crate::store::restored::Base::Unproven => {
+            row.as_ref().and_then(|row| Some((row.base_version?, None)))
         }
-    } else {
-        (fingerprint, None)
+        crate::store::restored::Base::Absent => None,
     };
-    bases.answer(write, version, fingerprint, kept);
+    let merged = base.as_ref().is_some_and(|(base, _)| version > base + 1);
+    let item = match answer {
+        Some(answer) => Some(crate::model::Item::from_wire(answer.item, Vec::new())?),
+        None => basing::server_item(conn, &receipt.id)?.filter(|item| item.version == version),
+    };
+    // folder-documents/version-merged-unproven: with no body to keep, the answer proves nothing.
+    if merged && body.is_none() {
+        bound.bases.answer(write, version, None, Default::default());
+        return Ok(());
+    }
+    let sent = body
+        .as_deref()
+        .and_then(|body| serde_json::from_str::<Value>(body).ok())
+        .unwrap_or_default();
+    let apart = basing::answered(
+        conn,
+        bound,
+        &basing::Answer {
+            write,
+            sent: &sent,
+            base,
+            at: (version, print.clone()),
+            item: item.as_ref(),
+            conflicts_with_own: row
+                .as_ref()
+                .is_some_and(|row| row.verdict == Some(crate::model::Verdict::Conflicted))
+                && bound.content_hash == state::UNTAKEN,
+        },
+        types,
+    )?;
+    bound.bases.answer(write, version, print, apart);
     Ok(())
 }
 
@@ -323,6 +351,19 @@ impl Folder {
             self.keep_wait(&report)?;
             self.settle_generations()?;
             self.hold_refused()?;
+            let mut folded = HashMap::new();
+            if self.fold_held(&mut folded)? {
+                self.drain_remaking(&one, &mut report)?;
+                self.settle_generations()?;
+                self.hold_refused()?;
+                self.fold_held(&mut folded)?;
+            }
+            for verdict in &mut report.verdicts {
+                if let Some(first) = folded.get(&verdict.id) {
+                    verdict.id.clone_from(first);
+                }
+            }
+            flagged.extend(self.conflict_flags()?);
             Ok(gave_way)
         })();
         let drained = |report, (gave_way, withdrawn), flagged| Drained {
@@ -367,7 +408,13 @@ impl Folder {
     pub(super) fn settle_generations(&self) -> Result<()> {
         use crate::model::Verdict;
         let conn = self.core.conn()?;
-        for mut record in state::records_sending(&conn)? {
+        let records = state::records_sending(&conn)?;
+        if records.is_empty() {
+            return Ok(());
+        }
+        let (catalog, edge_types) = (crate::catalog::load(&conn)?, EdgeTypes::load(&conn)?);
+        let types = (&catalog, &edge_types);
+        for mut record in records {
             let bound = &mut record.bound;
             let before = bound.bases.clone();
             let settled = bound.bases.sent_writes();
@@ -376,23 +423,29 @@ impl Folder {
                     Some(row) => match row.verdict {
                         None | Some(Verdict::Blocked) => {}
                         Some(Verdict::Refused) => {
+                            let changed = basing::refused(&conn, bound, &row, types)?;
                             bound.bases.remove_sent(&write);
+                            // Where a whole save is still sent, it carries what the refused one changed.
+                            if bound
+                                .bases
+                                .latest()
+                                .is_some_and(|left| left.is_sent() || !left.apart.is_empty())
+                            {
+                                bound.bases.owe(changed);
+                            }
                         }
                         Some(Verdict::Dead) => {
                             bound.bases.mark_dead(&write);
                         }
-                        Some(Verdict::Accepted | Verdict::Merged) => {
-                            answer_sent(&conn, &mut bound.bases, &write, true)?;
-                        }
-                        // The server kept its own: the answer is a base, and the save kept nothing.
-                        Some(Verdict::Conflicted) => {
-                            answer_sent(&conn, &mut bound.bases, &write, false)?;
+                        Some(Verdict::Accepted | Verdict::Merged | Verdict::Conflicted) => {
+                            answer_sent(&conn, bound, &write, types)?;
                         }
                     },
-                    None => answer_sent(&conn, &mut bound.bases, &write, true)?,
+                    None => answer_sent(&conn, bound, &write, types)?,
                 }
             }
-            for queued in &bound.writes.queued {
+            for at in 0..bound.writes.queued.len() {
+                let queued = bound.writes.queued[at].clone();
                 let Some(line) = queued.line else {
                     continue;
                 };
@@ -413,7 +466,7 @@ impl Folder {
                     let mut generation = Generation::sent(&queued.id, 0, Some(line), false);
                     generation.read_back = true;
                     bound.bases.add_sent(generation, None);
-                    answer_sent(&conn, &mut bound.bases, &queued.id, true)?;
+                    answer_sent(&conn, bound, &queued.id, types)?;
                 }
             }
             if bound.bases != before {

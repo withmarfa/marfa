@@ -525,6 +525,9 @@ impl Folder {
                     "its current write reached the refusal limit and remains held",
                 );
             }
+            if super::conflicts::in_conflict(row) {
+                entry = entry.because(super::CONFLICT, self.in_conflict_said(&bound.path));
+            }
             if let Some(refusal) = &row.refusal {
                 let code = refusal.code.as_deref().unwrap_or(&refusal.reason);
                 let message = refusal.message.as_deref().unwrap_or(code);

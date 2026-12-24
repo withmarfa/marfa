@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 30] = [
+const SHAPES: [&str; 31] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -885,6 +885,7 @@ const SHAPES: [&str; 30] = [
     "855c9e23c705550d",
     "2a9b3318c6ec6bf4",
     "76cfadcb6bfa732a",
+    "3b848280ddcba93c",
     "3b848280ddcba93c",
 ];
 
@@ -2084,6 +2085,40 @@ fn a_folder_store_upgraded_from_schema_21_proves_the_line_an_items_one_binding_c
         None,
         "a store made at this schema keeps no record of an item no pull wrote"
     );
+}
+
+#[test]
+fn a_merged_answer_of_schema_30_proves_nothing_once_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    let conn = open(&path).unwrap();
+    let mut answer = crate::folder::bases::Bases::fresh();
+    answer.add_written(
+        crate::folder::bases::Generation::written(3, Some("f3".into()), Some(1)),
+        crate::folder::bases::Since::Nothing,
+    );
+    let plain = serde_json::to_value(&answer).unwrap();
+    let mut merged = plain.clone();
+    merged["held"][0]["kept"] = serde_json::json!({ "body": "mine" });
+    for (path, bases) in [("Merged.md", merged), ("Plain.md", plain)] {
+        conn.execute(
+            "INSERT INTO folder_files (path, item_id, content_hash, links, edge_lines, seen_at, bases)
+               VALUES (?1, ?1, 'h', '[]', '[]', '', ?2)",
+            [path, &bases.to_string()],
+        )
+        .unwrap();
+    }
+    conn.pragma_update(None, "user_version", 30).unwrap();
+    drop(conn);
+    let conn = open(&path).unwrap();
+    let print = |path: &str| -> Option<String> {
+        let held = crate::folder::state::bound_at(&conn, path)
+            .unwrap()
+            .unwrap();
+        held.bases.held[0].fingerprint.clone()
+    };
+    assert_eq!(print("Merged.md"), None);
+    assert_eq!(print("Plain.md").as_deref(), Some("f3"));
 }
 
 #[test]
