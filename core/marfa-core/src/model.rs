@@ -580,6 +580,16 @@ pub struct TagCount {
     pub count: u64,
 }
 
+/// Which of the ids named a local list holds, in its order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedAmong {
+    pub ids: Vec<String>,
+    /// True where a change to the items named can change whether the list
+    /// holds one that is not named, so the caller reads the whole list again.
+    pub everything: bool,
+    pub completeness: Completeness,
+}
+
 /// The rows a local list or search answers, and whether the copy was whole.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rows<T> {

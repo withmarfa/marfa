@@ -1,11 +1,14 @@
+use std::collections::HashSet;
+
 use rusqlite::Connection;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::Result;
 use crate::error::CoreError;
 use crate::filter;
 use crate::model::{Item, ItemState, ListFilters, Sort, SortDirection, SortField, TagCount};
 use crate::store::{self, Unreadable};
+use marfa_rules::RuleError;
 use marfa_rules::catalog::Catalog;
 use marfa_rules::query as rules;
 use marfa_rules::query::escape_like;
@@ -47,6 +50,39 @@ pub(crate) fn list_ids(
 ) -> Result<Vec<String>> {
     let selection = selection(conn, catalog, filters, sort)?;
     selection.ids(conn)
+}
+
+const MOST_AMONG: usize = 1_000;
+
+pub(crate) fn list_ids_among(
+    conn: &Connection,
+    catalog: &Catalog,
+    ids: &[String],
+    filters: &ListFilters,
+    sort: Option<Sort>,
+) -> Result<(Vec<String>, bool)> {
+    if ids.len() > MOST_AMONG {
+        return Err(RuleError::validation(format!("Maximum {MOST_AMONG} ids per call")).into());
+    }
+    if filters.limit.is_some() || filters.offset.is_some() {
+        let named: HashSet<&String> = ids.iter().collect();
+        let mut listed = list_ids(conn, catalog, filters, sort)?;
+        listed.retain(|id| named.contains(id));
+        return Ok((listed, true));
+    }
+    let anywhere = ListFilters {
+        beneath: None,
+        ..filters.clone()
+    };
+    let mut selection = selection(conn, catalog, &anywhere, sort)?;
+    if let Some(root) = &filters.beneath {
+        selection.where_sql.push_str(" AND ");
+        selection.where_sql.push_str(&filter::is_beneath_sql());
+        selection.values.push(Value::String(root.clone()));
+    }
+    let ids = json!(ids).to_string();
+    let everything = filter::moves_unnamed(conn, filters, &ids)?;
+    Ok((selection.ids_among(conn, ids)?, everything))
 }
 
 fn selection(
@@ -293,6 +329,10 @@ fn selection_where(
     })
 }
 
+// Not `items.id IN (...)`: SQLite 3.54.1 then walks an index on the state, the whole list.
+const AMONG: &str = "(SELECT DISTINCT value AS named_id FROM json_each(?))
+    CROSS JOIN items ON items.id = named_id";
+
 struct Selection {
     where_sql: String,
     order_sql: String,
@@ -315,10 +355,24 @@ impl Selection {
     fn ids(&self, conn: &Connection) -> Result<Vec<String>> {
         store::ids_where(
             conn,
+            "items",
             &self.where_sql,
             &self.order_sql,
             &self.limit_sql,
             &self.values,
+        )
+    }
+
+    fn ids_among(&self, conn: &Connection, ids: String) -> Result<Vec<String>> {
+        let mut values = vec![Value::String(ids)];
+        values.extend_from_slice(&self.values);
+        store::ids_where(
+            conn,
+            AMONG,
+            &self.where_sql,
+            &self.order_sql,
+            &self.limit_sql,
+            &values,
         )
     }
 }
@@ -431,8 +485,6 @@ pub(crate) fn narrow_by_tags(
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
     use crate::model::{ItemState, SortDirection, SortField, Tier};
     use crate::store::testing::*;
