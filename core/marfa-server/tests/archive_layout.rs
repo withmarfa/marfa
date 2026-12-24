@@ -1964,7 +1964,7 @@ impl Instance {
             .await
     }
 
-    /// The database as an earlier release left it, which no request to this one can.
+    // No request to this build can leave the database so.
     fn left_by_an_earlier_release(&self, statements: &str) {
         let db = rusqlite::Connection::open(self.data.path().join("marfa.db")).unwrap();
         db.execute_batch(statements).unwrap();

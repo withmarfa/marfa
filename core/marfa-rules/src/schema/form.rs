@@ -19,7 +19,7 @@ enum Form {
     List(&'static Form),
     Members(&'static [Member]),
     Named(&'static Form),
-    /// Named by what appears in an address and in the SQL that sorts by a column.
+    // These names reach an address, and the SQL that sorts by a column.
     ApiNamed(&'static Form),
 }
 
@@ -166,7 +166,6 @@ static COLUMN: Form = Members(&[
     may("searchable", Flag),
 ]);
 
-/// `definition` with only the members Marfa reads, or every part of it no client could read.
 pub(super) fn read(definition: &Obj) -> Result<Obj, Vec<Issue>> {
     let mut issues = Vec::new();
     let read = TYPE.read(&Value::Object(definition.clone()), "", &mut issues);
@@ -275,7 +274,6 @@ mod tests {
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
-    /// A schema of the document as `described` writes a form, following `$ref` and a described `allOf`.
     fn documented(document: &Value, schema: &Value) -> Value {
         if let Some(named) = schema.get("$ref").and_then(Value::as_str) {
             let pointer = named.strip_prefix('#').unwrap();
@@ -353,7 +351,6 @@ mod tests {
         assert_eq!(described(&TYPE), wanted);
     }
 
-    /// One type that holds every member the form knows.
     fn every_member() -> Value {
         json!({
             "id": "user.every", "label": "Every", "plural": "Everies", "description": "d",
@@ -380,7 +377,6 @@ mod tests {
         })
     }
 
-    /// Every place in `value`, as a pointer.
     fn places(value: &Value, at: &str, out: &mut Vec<String>) {
         if !at.is_empty() {
             out.push(at.to_string());
@@ -407,7 +403,6 @@ mod tests {
             .clone()])
     }
 
-    /// Whether `value` is one the document gives `form`, written as `documented` writes it.
     fn holds(form: &Value, value: &Value) -> bool {
         if let Some(words) = form.get("word") {
             return words.as_array().unwrap().contains(value);

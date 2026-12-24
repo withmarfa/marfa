@@ -1175,7 +1175,7 @@ mod explanations {
     }
 }
 
-/// Loops over the constant, so the next name reserved is held to the same.
+// Loops over the constant, so the next name reserved is held to the same.
 #[test]
 fn a_name_reserved_later_is_refused_new_and_kept_where_a_type_already_holds_it() {
     let base = registry_with(&[]);
