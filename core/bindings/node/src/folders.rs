@@ -110,6 +110,8 @@ pub struct FileStatus {
     pub flag: Option<String>,
     pub reason: Option<String>,
     pub warning: Option<String>,
+    /// The directory that is a link, or whose volume is away, where that holds the file.
+    pub directory: Option<String>,
 }
 #[napi(object)]
 pub struct FolderPaused {
@@ -248,6 +250,8 @@ pub struct HeldFile {
     pub item: String,
     pub missing_since: String,
     pub reason: String,
+    /// The directory that is a link, or whose volume is away, where that holds the file. `trashHeld` and `keepHeld` take it for every held file beneath it.
+    pub directory: Option<String>,
 }
 /// The folders on this computer that remember a directory, as read once.
 /// Pass it unchanged to `forgetRemembered`.
@@ -309,6 +313,8 @@ pub struct SettledHeld {
     pub gone: Vec<String>,
     pub moved: Vec<String>,
     pub kept: Vec<String>,
+    /// The kept files that were away, whose items keep their place in the folder.
+    pub left_in_place: Vec<String>,
     pub written_back: Vec<String>,
     pub not_written_back: Vec<FlaggedFile>,
     pub not_settled: Vec<UnsureFile>,
@@ -755,6 +761,7 @@ impl Task for ReadFolderStatus {
                             flag: file.flag.map(str::to_string),
                             reason: file.reason,
                             warning: file.warning,
+                            directory: file.directory,
                         })
                     })
                     .collect::<marfa_core::Result<_>>()?,
@@ -1182,6 +1189,7 @@ fn held_file(file: marfa_core::HeldFile) -> HeldFile {
         item: file.item,
         missing_since: file.missing_since,
         reason: file.reason,
+        directory: file.directory,
     }
 }
 
@@ -1252,6 +1260,7 @@ fn shown(remembered: Remembered) -> marfa_core::Remembered {
                             item: held.item,
                             missing_since: held.missing_since,
                             reason: held.reason,
+                            directory: None,
                         },
                         still_waits_on: held.still_waits_on.into_iter().map(Into::into).collect(),
                     })
@@ -1293,6 +1302,7 @@ impl Task for SettleHeld {
                 gone: settled.gone,
                 moved: settled.moved,
                 kept: settled.kept,
+                left_in_place: settled.left_in_place,
                 written_back: settled.written_back,
                 not_written_back: settled
                     .not_written_back

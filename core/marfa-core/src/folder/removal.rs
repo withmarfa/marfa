@@ -123,15 +123,15 @@ impl Folder {
                 super::pull::TakenAway::Ended(_) => confirmed.removed += 1,
                 super::pull::TakenAway::Kept => {}
                 super::pull::TakenAway::Refused(reason) | super::pull::TakenAway::Held(reason) => {
-                    confirmed.refused.push(Unsure {
-                        path: path.clone(),
-                        reason: format!("Marfa left the file rather than remove it: {reason}"),
-                    })
+                    confirmed.refused.push(Unsure::why(
+                        path,
+                        format!("Marfa left the file rather than remove it: {reason}"),
+                    ))
                 }
-                super::pull::TakenAway::Busy(reason) => confirmed.refused.push(Unsure {
-                    path: path.clone(),
-                    reason: format!("Marfa left the file for now: {reason}"),
-                }),
+                super::pull::TakenAway::Busy(reason) => confirmed.refused.push(Unsure::why(
+                    path,
+                    format!("Marfa left the file for now: {reason}"),
+                )),
             }
         }
         {
@@ -193,28 +193,25 @@ impl Folder {
                 Ok(true) => continue,
                 Ok(false) if !scanned.swept => {
                     waiting.push(path.clone());
-                    confirmed.unsure.push(Unsure {
-                        path: path.clone(),
-                        reason: unread.clone(),
-                    });
+                    confirmed.unsure.push(Unsure::why(path, &unread));
                     continue;
                 }
                 _ if in_grace => {
                     waiting.push(path.clone());
-                    confirmed.unsure.push(Unsure {
-                        path: path.clone(),
-                        reason: "it went missing less than the rename grace ago, so its removal stays paused for a later confirm or scan to decide".into(),
-                    });
+                    confirmed.unsure.push(Unsure::why(
+                        path,
+                        "it went missing less than the rename grace ago, so its removal stays paused for a later confirm or scan to decide",
+                    ));
                     continue;
                 }
                 Err(error) if unseen => {
                     waiting.push(path.clone());
-                    confirmed.unsure.push(Unsure {
-                        path: path.clone(),
-                        reason: format!(
+                    confirmed.unsure.push(Unsure::why(
+                        path,
+                        format!(
                             "its path cannot be checked ({error}), and no scan that read it has found it missing for the rename grace, so its removal stays paused for a later confirm or scan to decide"
                         ),
-                    });
+                    ));
                     continue;
                 }
                 Err(error) => state::Unsure::why(format!("its path cannot be checked ({error})")),
@@ -230,14 +227,14 @@ impl Folder {
             let conn = self.core.conn()?;
             let tx = conn.unchecked_transaction()?;
             state::journal_missing(&tx, path, item_id)?;
-            let reason = unsure.reason.clone();
+            let held = Unsure {
+                directory: unsure.away.clone(),
+                ..Unsure::why(path, &unsure.reason)
+            };
             state::journal_keep(&tx, path, item_id, Some(&state::Kept::Unsure(unsure)))?;
             tx.commit()?;
             drop(conn);
-            confirmed.unsure.push(Unsure {
-                path: path.clone(),
-                reason,
-            });
+            confirmed.unsure.push(held);
         }
         let peers = self.peers();
         let sweep = Sweep::default();
@@ -253,10 +250,7 @@ impl Folder {
             )? {
                 Missing::Moved => confirmed.moved += 1,
                 Missing::Arriving | Missing::Changed(_) => {}
-                Missing::Unsure(reason) => confirmed.unsure.push(Unsure {
-                    path: path.clone(),
-                    reason,
-                }),
+                Missing::Unsure(reason) => confirmed.unsure.push(Unsure::why(path, reason)),
                 Missing::Deleted => confirmed.deleted += 1,
                 Missing::Gone | Missing::Carried | Missing::BoundAt(_) | Missing::Unwalked => {}
             }

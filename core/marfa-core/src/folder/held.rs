@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::Path;
 
 use serde::Serialize;
@@ -16,6 +16,9 @@ pub struct HeldFile {
     /// When this folder first found it missing.
     pub missing_since: String,
     pub reason: String,
+    /// The directory that is a link, or whose volume is away, where that holds the file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
 }
 
 /// What the person decides for a held file.
@@ -24,7 +27,9 @@ pub enum Settle {
     /// Send its item's delete, checked against the item's version.
     Trash,
     /// Keep its item and let the folder's file of it go; with `write_back`,
-    /// write the file again where the folder's query holds the item.
+    /// write the file again where the folder's query holds the item. A file
+    /// that is away stops syncing on this computer only, and keeps its place
+    /// in the folder.
     Keep { write_back: bool },
 }
 
@@ -38,6 +43,8 @@ pub struct Settled {
     pub moved: Vec<String>,
     /// Files whose items stay, and which this folder lets go.
     pub kept: Vec<String>,
+    /// The kept files that were away, whose items keep their place in the folder.
+    pub left_in_place: Vec<String>,
     /// Kept files the pull wrote again.
     pub written_back: Vec<String>,
     /// Kept files the pull did not write again, each with why.
@@ -49,6 +56,11 @@ pub struct Settled {
     pub limited: Option<super::Limited>,
     /// Named files left as they were, each with why.
     pub not_settled: Vec<Unsure>,
+}
+
+fn names_held(name: &str, held: &str) -> bool {
+    let name = name.trim_end_matches('/');
+    name == held || super::detached::beneath(held, name)
 }
 
 impl Folder {
@@ -63,57 +75,62 @@ impl Folder {
         let conn = self.core.conn()?;
         let mut files = Vec::new();
         for row in state::journaled(&conn)? {
-            let Some(state::Kept::Unsure(state::Unsure { reason, .. })) = row.kept else {
+            let Some(state::Kept::Unsure(unsure)) = row.kept else {
                 continue;
             };
             files.push(HeldFile {
                 path: row.path,
                 item: row.item_id,
                 missing_since: row.missing_since,
-                reason,
+                reason: unsure.reason,
+                directory: unsure.away,
             });
         }
         Ok(files)
     }
 
-    /// Settles each held file of `paths` as the person decides. A file now at
-    /// its path, or a path that is not held, is left as it is and said.
+    /// The held files that `paths` name: a held file, or every held file
+    /// beneath a directory.
+    pub fn held_named(&self, paths: &[String]) -> Result<Vec<HeldFile>> {
+        let mut held = self.held_files()?;
+        held.retain(|file| paths.iter().any(|path| names_held(path, &file.path)));
+        Ok(held)
+    }
+
+    /// Settles each held file that `paths` name, as `held_named` reads them, as
+    /// the person decides. A file now at its path, or a path that names no held
+    /// file, is left as it is and said.
     pub fn settle_held(&self, paths: &[String], settle: Settle) -> Result<Settled> {
         self.refuse_if_gone()?;
         self.refuse_while_stopped()?;
         self.read_own_writes()?;
-        let mut held: HashMap<String, Vec<String>> = HashMap::new();
-        for file in self.held_files()? {
-            held.entry(file.path).or_default().push(file.item);
-        }
+        let held = self.held_named(paths)?;
         let mut settled = Settled::default();
-        let mut chosen = Vec::new();
-        for path in paths {
-            let not = |reason: &str| Unsure {
-                path: path.clone(),
-                reason: reason.into(),
-            };
-            let Some(items) = held.get(path) else {
-                settled.not_settled.push(not("its deletion is not held"));
-                continue;
-            };
-            let at = self.file_at(&self.root.join(path));
-            let bound = state::bound_at(&*self.core.conn()?, path)?;
-            for item_id in items {
-                let taken = bound
-                    .as_ref()
-                    .is_some_and(|bound| &bound.item_id != item_id);
-                match &at {
-                    Ok(false) => chosen.push((path.clone(), item_id.clone())),
-                    Ok(true) if taken => chosen.push((path.clone(), item_id.clone())),
-                    Ok(true) => settled.not_settled.push(not(
-                        "a file is at its path again, so Marfa leaves it, and the next scan reads it",
-                    )),
-                    Err(error) => settled.not_settled.push(Unsure {
-                        path: path.clone(),
-                        reason: format!("its path cannot be checked ({error})"),
-                    }),
+        let mut chosen: Vec<(String, String)> = Vec::new();
+        let mut looked = HashSet::new();
+        for name in paths {
+            if !held.iter().any(|file| names_held(name, &file.path)) {
+                let not = Unsure::why(name, "its deletion is not held");
+                settled.not_settled.push(not);
+            }
+            for file in &held {
+                if !names_held(name, &file.path) || !looked.insert((&file.path, &file.item)) {
+                    continue;
                 }
+                let bound = state::bound_at(&*self.core.conn()?, &file.path)?;
+                let taken = bound.is_some_and(|bound| bound.item_id != file.item);
+                let why = match self.file_at(&self.root.join(&file.path)) {
+                    Ok(there) if !there || taken => {
+                        chosen.push((file.path.clone(), file.item.clone()));
+                        continue;
+                    }
+                    Ok(_) => {
+                        "a file is at its path again, so Marfa leaves it, and the next scan reads it"
+                            .into()
+                    }
+                    Err(error) => format!("its path cannot be checked ({error})"),
+                };
+                settled.not_settled.push(Unsure::why(&file.path, why));
             }
         }
         match settle {
@@ -130,12 +147,8 @@ impl Folder {
         for (path, item_id) in chosen {
             let missing =
                 self.let_go_missing(path, item_id, &settings, &peers, &sweep, Letting::Trash)?;
-            let mut not_settled = |reason| {
-                settled.not_settled.push(Unsure {
-                    path: path.clone(),
-                    reason,
-                });
-            };
+            let mut not_settled =
+                |reason: String| settled.not_settled.push(Unsure::why(path, reason));
             match missing {
                 Missing::Deleted => settled.trashed.push(path.clone()),
                 Missing::Gone | Missing::Unwalked => settled.gone.push(path.clone()),
@@ -167,7 +180,21 @@ impl Folder {
         };
         let mut marked = Vec::new();
         for (path, item_id) in chosen {
-            let at = state::bound_at(&*self.core.conn()?, path)?;
+            let (away, carried) = {
+                let conn = self.core.conn()?;
+                let held = state::journaled_at(&conn, path, item_id)?;
+                (
+                    held.is_some_and(|held| held.away().is_some()),
+                    state::carried(&conn, item_id)?,
+                )
+            };
+            // The folder's place for a carried item is where it was bound.
+            let place = carried.as_ref().map_or(path, |carried| &carried.home);
+            let at = state::bound_at(&*self.core.conn()?, place)?;
+            let taken = at.as_ref().is_some_and(|bound| &bound.item_id != item_id);
+            let record = at
+                .filter(|_| !taken)
+                .or_else(|| carried.as_ref().map(|carried| carried.at(&carried.home)));
             let writes = write_back && {
                 let conn = self.core.conn()?;
                 members.contains(item_id)
@@ -175,18 +202,27 @@ impl Folder {
                         .pop()
                         .is_some_and(|item| settings.holds_state(item.state))
             };
-            if writes && at.as_ref().is_some_and(|bound| &bound.item_id != item_id) {
-                settled.not_settled.push(Unsure {
-                    path: path.clone(),
-                    reason: "another item's file is at its path, so it cannot be written again there: `--keep` without `--write-back` keeps its item".into(),
-                });
+            let refused = if !writes {
+                None
+            } else if taken {
+                Some("another item's file is at its path")
+            } else if !super::plainly_inside(&self.root_dir, place) {
+                Some("its path leads out of the folder through a symbolic link")
+            } else {
+                None
+            };
+            if let Some(why) = refused {
+                settled.not_settled.push(Unsure::why(
+                    path,
+                    format!("{why}, so it cannot be written again there: `--keep` without `--write-back` keeps its item"),
+                ));
                 continue;
             }
             settled.kept.push(path.clone());
             if writes {
                 let conn = self.core.conn()?;
                 let tx = conn.unchecked_transaction()?;
-                if let Some(bound) = at {
+                if let Some(bound) = record {
                     state::bind(
                         &tx,
                         &state::Bound {
@@ -211,12 +247,23 @@ impl Folder {
                     over_limit: false,
                 });
             }
-            self.end_placement(item_id, path)?;
+            if away {
+                settled.left_in_place.push(path.clone());
+            } else {
+                self.end_placement(item_id, path)?;
+            }
             let conn = self.core.conn()?;
             let tx = conn.unchecked_transaction()?;
-            if state::bound_at(&tx, path)?.is_some_and(|bound| &bound.item_id == item_id) {
-                state::unbind(&tx, path)?;
+            if away {
+                let passed = state::Passed {
+                    path: place.clone(),
+                    at: path.clone(),
+                    volume: record.and_then(|bound| bound.volume),
+                };
+                state::set_passed(&tx, item_id, &passed)?;
             }
+            Self::unbind_item_at(&tx, path, item_id)?;
+            state::end_carried(&tx, item_id)?;
             state::journal_clear(&tx, path, item_id)?;
             tx.commit()?;
         }

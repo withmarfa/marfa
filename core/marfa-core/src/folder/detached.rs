@@ -1,179 +1,259 @@
-use std::collections::{BTreeMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::sync::Arc;
 
-use super::{Flagged, Folder, Result, Walked, device, identity, state};
+use super::{Captured, Flagged, Folder, Result, device, state};
 use crate::directory::{Directory, FileType};
 
-const LINK: &str = "link";
-const VOLUME: &str = "volume";
-const VOLUMES: &str = "folder_volumes";
-const HELD: &str =
-    "so the files that were in it are held until they are back or `folders held` settles them";
-
-// Each directory where the folder crosses onto another volume, with that volume's `volume_mark`.
-pub(super) type Volumes = BTreeMap<String, String>;
-
-// Without the device number, which changes when a volume is mounted again and can pass to another volume.
-pub(super) fn volume_mark(top: &Directory) -> String {
-    top.metadata()
-        .map(|metadata| {
-            let (_, inode) = super::landing::identity(&metadata);
-            let born = identity::born(&metadata).unwrap_or_default();
-            format!("{inode}:{born}")
-        })
-        .unwrap_or_default()
-}
-
-fn recorded(conn: &rusqlite::Connection) -> Result<Volumes> {
-    Ok(crate::store::meta_get(conn, VOLUMES)?
-        .and_then(|volumes| serde_json::from_str(&volumes).ok())
-        .unwrap_or_default())
-}
+/// The flag of a directory that is a link, or whose volume is away, where that holds files.
+pub const AWAY: &str = "away";
 
 pub(super) fn beneath(path: &str, dir: &str) -> bool {
     path.strip_prefix(dir)
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
-fn is_detached(dir: &Flagged) -> bool {
-    matches!(dir.flag, LINK | VOLUME)
+// By device number, which another volume can take once this one is gone, so kept no longer than a scan.
+#[derive(Default)]
+pub(super) struct Volumes(RefCell<HashMap<u64, String>>);
+
+impl Volumes {
+    fn id(&self, device: u64, directory: &Directory) -> String {
+        self.0
+            .borrow_mut()
+            .entry(device)
+            .or_insert_with(|| volume_id(directory).unwrap_or_else(|_| format!("device {device}")))
+            .clone()
+    }
 }
 
-fn why_held(dir: &Flagged, volumes: &Volumes) -> String {
-    let what = match (dir.flag, volumes.contains_key(&dir.path)) {
-        (LINK, _) => format!("{} became a symbolic link", dir.path),
-        (_, true) => format!("another volume was mounted at {}", dir.path),
-        (_, false) => format!("the volume at {} was not connected", dir.path),
-    };
-    format!("{what}, so Marfa cannot tell whether the file was deleted")
+#[cfg(all(test, unix))]
+fn volume_id(directory: &Directory) -> std::io::Result<String> {
+    match super::foreign_volume(directory) {
+        Some((_, name)) => Ok(name),
+        None => directory.volume(),
+    }
+}
+
+#[cfg(not(all(test, unix)))]
+fn volume_id(directory: &Directory) -> std::io::Result<String> {
+    directory.volume()
+}
+
+// The volume a directory of the folder is on, followed down from the folder's own directory.
+#[derive(Clone)]
+pub(super) struct On {
+    own: Option<u64>,
+    device: Option<u64>,
+    pub(super) volume: Option<Arc<state::Volume>>,
+}
+
+impl On {
+    pub(super) fn root(root: &Directory) -> On {
+        let own = device(root);
+        On {
+            own,
+            device: own,
+            volume: None,
+        }
+    }
+
+    pub(super) fn enter(&self, child: &Directory, at: &str, volumes: &Volumes) -> On {
+        let on = device(child);
+        let volume = if on == self.device {
+            self.volume.clone()
+        } else {
+            on.filter(|_| on != self.own).map(|device| {
+                Arc::new(state::Volume {
+                    id: volumes.id(device, child),
+                    at: at.to_string(),
+                })
+            })
+        };
+        On {
+            own: self.own,
+            device: on,
+            volume,
+        }
+    }
+}
+
+// What stands now where a file was: the first link on its path, or the volume of the nearest directory that exists.
+#[derive(Clone)]
+struct Place {
+    link: Option<String>,
+    volume: Option<Arc<state::Volume>>,
+}
+
+pub(super) struct Places<'a> {
+    folder: &'a Folder,
+    volumes: &'a Volumes,
+    unread: bool,
+    seen: RefCell<HashMap<String, Place>>,
+}
+
+impl Places<'_> {
+    fn of(&self, path: &str) -> Place {
+        let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        if let Some(place) = self.seen.borrow().get(dir) {
+            return place.clone();
+        }
+        let place = self.look(dir);
+        self.seen
+            .borrow_mut()
+            .insert(dir.to_string(), place.clone());
+        place
+    }
+
+    fn look(&self, dir: &str) -> Place {
+        let mut directory = self.folder.root_dir.clone();
+        let mut on = On::root(&directory);
+        let mut link = None;
+        for (end, name) in dir
+            .split('/')
+            .scan(0, |end, name| {
+                let at = *end + name.len();
+                *end = at + 1;
+                Some((at, name))
+            })
+            .filter(|(_, name)| !name.is_empty())
+        {
+            let at = &dir[..end];
+            let name = Path::new(name);
+            let Ok(child) = directory.child(name, false) else {
+                if matches!(directory.entry_kind(name), Ok(FileType::Symlink)) {
+                    link = Some(at.to_string());
+                }
+                break;
+            };
+            on = on.enter(&child, at, self.volumes);
+            directory = child;
+        }
+        Place {
+            link,
+            volume: on.volume,
+        }
+    }
+
+    pub(super) fn volume(&self, path: &str) -> Option<state::Volume> {
+        self.of(path).volume.as_deref().cloned()
+    }
+
+    // Why a missing file cannot be told from one the person deleted: the place it was last read at cannot be read now, or not on the volume it was read on.
+    pub(super) fn away(&self, path: &str, read: Option<&state::Volume>) -> Option<state::Unsure> {
+        let Place { link, volume } = self.of(path);
+        let held = |dir: &str, reason: String| state::Unsure {
+            away: Some(dir.to_string()),
+            ..state::Unsure::why(reason)
+        };
+        if let Some(dir) = link {
+            return Some(held(
+                &dir,
+                format!("{dir} became a symbolic link, which the folder does not follow"),
+            ));
+        }
+        if self.unread || volume.as_ref().map(|now| &now.id) == read.map(|read| &read.id) {
+            return None;
+        }
+        Some(match (volume.as_deref(), read) {
+            (Some(now), read) if read.is_none_or(|read| read.at == now.at) => {
+                held(&now.at, format!("another volume was mounted at {}", now.at))
+            }
+            (_, read) => {
+                let dir = &read?.at;
+                held(dir, format!("the volume at {dir} was not connected"))
+            }
+        })
+    }
 }
 
 impl Folder {
-    pub(super) fn find_detached<'a>(
+    pub(super) fn places<'a>(&'a self, volumes: &'a Volumes) -> Result<Places<'a>> {
+        Ok(Places {
+            folder: self,
+            volumes,
+            unread: state::volumes_unread(&*self.core.conn()?)?,
+            seen: RefCell::default(),
+        })
+    }
+
+    pub(super) fn away_now(
         &self,
-        walked: &mut Walked,
-        missing: impl Iterator<Item = &'a str>,
+        path: &str,
+        read: Option<&state::Volume>,
+    ) -> Result<Option<state::Unsure>> {
+        Ok(self.places(&Volumes::default())?.away(path, read))
+    }
+
+    pub(super) fn volume_now(&self, path: &str) -> Result<Option<state::Volume>> {
+        Ok(self.places(&Volumes::default())?.volume(path))
+    }
+
+    // `whole`: every file of the folder was looked for. In a store from before volumes were recorded, a file missing then counts as last read where its path leads, so it is deleted or not as if it had been.
+    pub(super) fn record_volumes<'a>(
+        &self,
+        places: &Places<'_>,
+        captured: impl Fn(&str) -> Option<&'a Captured>,
+        crossed: bool,
+        whole: bool,
     ) -> Result<()> {
-        let recorded = recorded(&*self.core.conn()?)?;
-        let mut looked = HashSet::new();
-        for path in missing {
-            let Some((dir, _)) = path.rsplit_once('/') else {
-                continue;
-            };
-            if looked.insert(dir)
-                && !walked.passed_over(path)
-                && let Some(detached) = self.detached(dir, &recorded, &walked.volumes)
-            {
-                walked.directories.push(detached);
-            }
-        }
-        Ok(())
-    }
-
-    fn detached(&self, dir: &str, recorded: &Volumes, mounted: &Volumes) -> Option<Flagged> {
-        let ends = dir.match_indices('/').map(|(at, _)| at).chain([dir.len()]);
-        for at in ends.map(|end| &dir[..end]) {
-            let now = mounted.get(at);
-            let (flag, what) = if recorded.get(at) != now {
-                let what = match now {
-                    Some(_) => "has another volume mounted on it",
-                    None => "is on a volume that is not connected",
-                };
-                (VOLUME, what)
-            } else if self.links_at(at) {
-                (
-                    LINK,
-                    "is now a symbolic link, which the folder does not follow",
-                )
-            } else {
-                continue;
-            };
-            return Some(Flagged {
-                path: at.into(),
-                flag,
-                reason: format!("{what}, {HELD}"),
-                item: None,
-                over_limit: false,
-            });
-        }
-        None
-    }
-
-    fn links_at(&self, dir: &str) -> bool {
-        matches!(
-            self.root_dir.entry_kind(Path::new(dir)),
-            Ok(FileType::Symlink)
-        )
-    }
-
-    // One transaction: with the volumes recorded and the files not yet held, the next scan would read the files as deleted.
-    pub(super) fn hold_detached(&self, walked: &Walked, missing: &[&state::Bound]) -> Result<()> {
+        let first = places.unread && whole;
         let conn = self.core.conn()?;
-        let before = recorded(&conn)?;
-        let mut volumes = walked.volumes.clone();
-        for (dir, mark) in &before {
-            if !volumes.contains_key(dir)
-                && (walked.incomplete() || missing.iter().any(|row| beneath(&row.path, dir)))
-            {
-                volumes.insert(dir.clone(), mark.clone());
-            }
-        }
-        let detached: Vec<&Flagged> = walked
-            .directories
-            .iter()
-            .filter(|dir| is_detached(dir))
-            .collect();
-        if detached.is_empty() && volumes == before {
+        if !crossed && !first && !state::any_volume(&conn)? {
             return Ok(());
         }
-        let held: HashSet<(String, String)> = state::journaled(&conn)?
-            .into_iter()
-            .filter(state::Journaled::held)
-            .map(|row| (row.path, row.item_id))
-            .collect();
         let tx = conn.unchecked_transaction()?;
-        for row in missing {
-            let Some(dir) = detached.iter().find(|dir| beneath(&row.path, &dir.path)) else {
-                continue;
+        for file in state::file_volumes(&tx)? {
+            let now = match captured(&file.path) {
+                Some(captured) => captured.volume.as_deref().cloned(),
+                None if first => places.volume(&file.path),
+                None => continue,
             };
-            if row.content_hash == super::removal::PUT_BACK
-                || held.contains(&(row.path.clone(), row.item_id.clone()))
-            {
-                continue;
+            if now != file.volume {
+                state::set_volume(&tx, &file, now.as_ref())?;
             }
-            state::journal_missing(&tx, &row.path, &row.item_id)?;
-            let unsure = state::Unsure::on(
-                why_held(dir, &walked.volumes),
-                vec![self.root.join(&dir.path)],
-            );
-            let kept = state::Kept::Unsure(unsure);
-            state::journal_keep(&tx, &row.path, &row.item_id, Some(&kept))?;
         }
-        if volumes != before {
-            let volumes = serde_json::to_string(&volumes)
-                .map_err(|error| crate::CoreError::Store(error.to_string()))?;
-            crate::store::meta_set(&tx, VOLUMES, &volumes)?;
+        if first {
+            state::set_volumes_read(&tx)?;
         }
         tx.commit()?;
         Ok(())
     }
 
-    // Mounting a volume need not raise a file event.
-    pub(super) fn attached_again(&self, dir: &Flagged) -> bool {
-        match dir.flag {
-            LINK => !self.links_at(&dir.path),
-            VOLUME => self
-                .root_dir
-                .child(Path::new(&dir.path), false)
-                .is_ok_and(|child| device(&child) != device(&self.root_dir)),
-            _ => false,
+    // The items whose files the person stopped syncing here while they are away, by the path the folder places each at. A record ends once its file could be read again.
+    pub(super) fn passed_over(&self) -> Result<HashMap<String, String>> {
+        let volumes = Volumes::default();
+        let places = self.places(&volumes)?;
+        let conn = self.core.conn()?;
+        let mut passed = HashMap::new();
+        for (item_id, file) in state::passed(&conn)? {
+            if !state::item_in_folder(&conn, &item_id)?
+                && places.away(&file.at, file.volume.as_ref()).is_some()
+            {
+                passed.insert(item_id, file.path);
+            } else {
+                state::clear_passed(&conn, &item_id)?;
+            }
+        }
+        Ok(passed)
+    }
+}
+
+pub(super) fn directories<'a>(
+    held: impl IntoIterator<Item = &'a state::Unsure>,
+) -> impl Iterator<Item = Flagged> {
+    let mut found: BTreeMap<&str, &str> = BTreeMap::new();
+    for unsure in held {
+        if let Some(dir) = &unsure.away {
+            found.entry(dir).or_insert(&unsure.reason);
         }
     }
-
-    pub(super) fn held_detached(&self, unsure: &state::Unsure) -> bool {
-        unsure.waits_on.as_ref().is_some_and(|dirs| {
-            dirs.iter()
-                .any(|dir| dir != &self.root && dir.starts_with(&self.root))
-        })
-    }
+    found.into_iter().map(|(dir, reason)| Flagged {
+        path: dir.into(),
+        flag: AWAY,
+        reason: reason.into(),
+        item: None,
+        over_limit: false,
+    })
 }

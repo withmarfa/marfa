@@ -138,6 +138,9 @@ impl Directory {
     pub(crate) fn same(&self, _: &Self) -> io::Result<bool> {
         unsupported()
     }
+    pub(crate) fn volume(&self) -> io::Result<String> {
+        unsupported()
+    }
 }
 
 #[cfg(test)]

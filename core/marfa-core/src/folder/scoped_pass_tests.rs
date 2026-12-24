@@ -684,7 +684,7 @@ fn a_quick_pass_walks_while_the_scan_enters_a_directory_on_another_volume() {
     let mut all = names(12);
     all.push("shared/plan.md".into());
     let (dir, folder, _server, mut passes) = watched(&all);
-    let volume = OnAnotherVolume::at(&dir.path().join("shared"));
+    let volume = OnAnotherVolume::at(&dir.path().join("shared"), "shared");
     passes.run(&folder, true).unwrap();
     for _ in 0..3 {
         passes.run(&folder, false).unwrap();

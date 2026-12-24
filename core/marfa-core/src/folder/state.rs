@@ -15,6 +15,8 @@ pub struct Bound {
     pub path: String,
     pub item_id: String,
     pub identity: Option<String>,
+    /// The volume the file was last read on; `None` is the folder's own.
+    pub volume: Option<Volume>,
     pub content_hash: String,
     pub presentation: Option<super::document::Presentation>,
     pub blob: Option<String>,
@@ -28,6 +30,13 @@ pub struct Bound {
     pub held: Option<super::Hold>,
     pub writes: Writes,
     pub bases: super::bases::Bases,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Volume {
+    pub id: String,
+    /// The directory of the folder it was mounted on.
+    pub at: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -317,8 +326,8 @@ fn bind_in_step(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
         [&bound.item_id, &bound.path],
     )?;
     conn.execute_cached(
-        "INSERT INTO folder_files (path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, writes, presentation, blob, seen_at, embeds, bases, hold, hold_detail)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+        "INSERT INTO folder_files (path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, writes, presentation, blob, seen_at, embeds, bases, hold, hold_detail, volume)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
          ON CONFLICT (path) DO UPDATE SET
            item_id = excluded.item_id,
            identity = excluded.identity,
@@ -334,7 +343,8 @@ fn bind_in_step(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
            embeds = excluded.embeds,
            bases = excluded.bases,
            hold = excluded.hold,
-           hold_detail = excluded.hold_detail",
+           hold_detail = excluded.hold_detail,
+           volume = excluded.volume",
         params![
             bound.path,
             bound.item_id,
@@ -351,7 +361,8 @@ fn bind_in_step(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
             serde_json::to_string(&bound.embeds).unwrap_or_else(|_| "[]".into()),
             bases_column(&bound.bases),
             bound.held.as_ref().map(super::Hold::kind),
-            bound.held.as_ref().and_then(super::Hold::detail)
+            bound.held.as_ref().and_then(super::Hold::detail),
+            volume_column(bound.volume.as_ref())?
         ],
     )?;
     super::shown::floor(conn, bound)?;
@@ -823,10 +834,10 @@ pub fn release_edge_end(conn: &Connection, id: &str, made: bool) -> Result<(), C
 }
 
 /// In the order `read_bound` reads and `bindings` digests; `seen_at` is left out because every scan rewrites it.
-const BOUND_COLUMNS: &str = "path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, writes, presentation, blob, embeds, bases, hold, hold_detail";
+const BOUND_COLUMNS: &str = "path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, writes, presentation, blob, embeds, bases, hold, hold_detail, volume";
 
 /// As `BOUND_COLUMNS`, with the carrying file's path for the binding's.
-const CARRIED_COLUMNS: &str = "carrier, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, writes, presentation, blob, embeds, bases, hold, hold_detail, home, since";
+const CARRIED_COLUMNS: &str = "carrier, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, writes, presentation, blob, embeds, bases, hold, hold_detail, volume, home, since";
 
 /// An item whose only file in the folder is one the scan holds for its name or does not send.
 #[derive(Debug, Clone, PartialEq)]
@@ -879,8 +890,8 @@ impl Carried {
 
 fn read_carried(row: &rusqlite::Row<'_>) -> rusqlite::Result<Carried> {
     Ok(Carried {
-        home: row.get(15)?,
-        since: row.get(16)?,
+        home: row.get(16)?,
+        since: row.get(17)?,
         record: read_bound(row)?,
     })
 }
@@ -1010,7 +1021,7 @@ fn keep_carried(conn: &Connection, record: &Bound) -> Result<(), CoreError> {
         "UPDATE folder_carried SET
            identity = ?2, content_hash = ?3, written_hash = ?4, links = ?5, edge_lines = ?6,
            edit_line = ?7, writes = ?8, presentation = ?9, blob = ?10, embeds = ?11, bases = ?12,
-           hold = ?13, hold_detail = ?14
+           hold = ?13, hold_detail = ?14, volume = ?15
          WHERE item_id = ?1",
         params![
             record.item_id,
@@ -1030,7 +1041,8 @@ fn keep_carried(conn: &Connection, record: &Bound) -> Result<(), CoreError> {
             serde_json::to_string(&record.embeds)?,
             bases_column(&record.bases),
             record.held.as_ref().map(super::Hold::kind),
-            record.held.as_ref().and_then(super::Hold::detail)
+            record.held.as_ref().and_then(super::Hold::detail),
+            volume_column(record.volume.as_ref())?
         ],
     )?;
     Ok(())
@@ -1064,6 +1076,101 @@ pub(crate) fn adopt_record(
     Ok(())
 }
 
+/// Set while no scan has recorded the volumes of a store's files.
+const VOLUMES_UNREAD: &str = "folder_volumes_unread";
+
+pub(crate) fn volumes_unread(conn: &Connection) -> Result<bool, CoreError> {
+    Ok(crate::store::meta_get(conn, VOLUMES_UNREAD)?.is_some())
+}
+
+pub(crate) fn set_volumes_read(conn: &Connection) -> Result<(), CoreError> {
+    crate::store::meta_delete(conn, VOLUMES_UNREAD)
+}
+
+pub(crate) fn any_volume(conn: &Connection) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (SELECT 1 FROM folder_files WHERE volume IS NOT NULL)
+             OR EXISTS (SELECT 1 FROM folder_carried WHERE volume IS NOT NULL)",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+/// The volume recorded for a binding's file or, with `carried`, for the file that carries an item.
+pub(crate) struct FileVolume {
+    pub(crate) path: String,
+    item_id: String,
+    pub(crate) volume: Option<Volume>,
+    carried: bool,
+}
+
+pub(crate) fn file_volumes(conn: &Connection) -> Result<Vec<FileVolume>, CoreError> {
+    let mut statement = conn.prepare(
+        "SELECT path, item_id, volume, 0 FROM folder_files
+         UNION ALL SELECT carrier, item_id, volume, 1 FROM folder_carried",
+    )?;
+    let rows = statement.query_map([], |row| {
+        let path: String = row.get(0)?;
+        Ok(FileVolume {
+            item_id: row.get(1)?,
+            volume: row
+                .get::<_, Option<String>>(2)?
+                .map(|volume| read_as(&volume, 2, &path))
+                .transpose()?,
+            carried: row.get(3)?,
+            path,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn set_volume(
+    conn: &Connection,
+    file: &FileVolume,
+    volume: Option<&Volume>,
+) -> Result<(), CoreError> {
+    let sql = if file.carried {
+        "UPDATE folder_carried SET volume = ?3 WHERE carrier = ?1 AND item_id = ?2"
+    } else {
+        "UPDATE folder_files SET volume = ?3 WHERE path = ?1 AND item_id = ?2"
+    };
+    conn.execute_cached(
+        sql,
+        params![file.path, file.item_id, volume_column(volume)?],
+    )?;
+    Ok(())
+}
+
+const PASSED: &str = "folder_passed:";
+
+/// A file the person stopped syncing here while it was away: the folder's place for it, and where and on what volume it was last read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Passed {
+    pub(crate) path: String,
+    pub(crate) at: String,
+    pub(crate) volume: Option<Volume>,
+}
+
+pub(crate) fn set_passed(
+    conn: &Connection,
+    item_id: &str,
+    passed: &Passed,
+) -> Result<(), CoreError> {
+    let value = serde_json::to_string(passed)?;
+    crate::store::meta_set(conn, &format!("{PASSED}{item_id}"), &value)
+}
+
+pub(crate) fn clear_passed(conn: &Connection, item_id: &str) -> Result<(), CoreError> {
+    crate::store::meta_delete(conn, &format!("{PASSED}{item_id}"))
+}
+
+pub(crate) fn passed(conn: &Connection) -> Result<Vec<(String, Passed)>, CoreError> {
+    under(conn, PASSED)?
+        .into_iter()
+        .map(|(item, value)| Ok((item, serde_json::from_str(&value)?)))
+        .collect()
+}
+
 /// The item's file is gone under every name: it is missing at the path it was bound at, its grace starting now.
 pub(crate) fn release_home(conn: &Connection, carried: &Carried) -> Result<(), CoreError> {
     bind(conn, &carried.at(&carried.home))?;
@@ -1077,8 +1184,18 @@ pub(crate) fn release_unsure(
     carried: &Carried,
     reason: &str,
 ) -> Result<(), CoreError> {
+    end_carried(conn, carried.item_id())?;
+    hold_carried(conn, carried, &carried.home, Unsure::why(reason))
+}
+
+/// Holds the delete of a carried item at `path`, which no binding names.
+pub(crate) fn hold_carried(
+    conn: &Connection,
+    carried: &Carried,
+    path: &str,
+    unsure: Unsure,
+) -> Result<(), CoreError> {
     let item_id = carried.item_id();
-    end_carried(conn, item_id)?;
     conn.execute_cached(
         "INSERT INTO folder_journal (path, item_id, missing_since, identity, content_hash)
          VALUES (?1, ?2, ?3, ?4, ?5)
@@ -1086,19 +1203,14 @@ pub(crate) fn release_unsure(
            missing_since = excluded.missing_since, identity = excluded.identity,
            content_hash = excluded.content_hash",
         params![
-            carried.home,
+            path,
             item_id,
             crate::store::iso_at(crate::clock::system_time()),
             carried.record.identity,
             carried.record.content_hash
         ],
     )?;
-    journal_keep(
-        conn,
-        &carried.home,
-        item_id,
-        Some(&Kept::Unsure(Unsure::why(reason))),
-    )
+    journal_keep(conn, path, item_id, Some(&Kept::Unsure(unsure)))
 }
 
 /// What the folder records of an item, at whichever file is the item's: read and kept by item, never by path.
@@ -1197,6 +1309,17 @@ pub fn bound_at(conn: &Connection, path: &str) -> Result<Option<Bound>, CoreErro
             &format!("SELECT {BOUND_COLUMNS} FROM folder_files WHERE path = ?1"),
             [path],
             read_bound,
+        )
+        .optional()?)
+}
+
+/// When the binding at `path` was last written.
+pub(crate) fn seen_at(conn: &Connection, path: &str) -> Result<Option<String>, CoreError> {
+    Ok(conn
+        .query_row_cached(
+            "SELECT seen_at FROM folder_files WHERE path = ?1",
+            [path],
+            |row| row.get(0),
         )
         .optional()?)
 }
@@ -1422,6 +1545,10 @@ fn read_bound(row: &rusqlite::Row<'_>) -> rusqlite::Result<Bound> {
     Ok(Bound {
         item_id: row.get(1)?,
         identity: row.get(2)?,
+        volume: row
+            .get::<_, Option<String>>(15)?
+            .map(|volume| read_as(&volume, 15, &path))
+            .transpose()?,
         content_hash: row.get(3)?,
         written_hash: row.get(4)?,
         presentation: row
@@ -1466,6 +1593,10 @@ fn hold_of(
         })
 }
 
+fn volume_column(volume: Option<&Volume>) -> Result<Option<String>, CoreError> {
+    Ok(volume.map(serde_json::to_string).transpose()?)
+}
+
 /// An unseeded record stays NULL, so the upgrade's seeding finds it.
 pub(super) fn bases_column(bases: &super::bases::Bases) -> Option<String> {
     bases
@@ -1480,7 +1611,15 @@ fn recorded<T: serde::de::DeserializeOwned>(
     at: usize,
     path: &str,
 ) -> rusqlite::Result<T> {
-    serde_json::from_str(&row.get::<_, String>(at)?).map_err(|error| {
+    read_as(&row.get::<_, String>(at)?, at, path)
+}
+
+fn read_as<T: serde::de::DeserializeOwned>(
+    text: &str,
+    at: usize,
+    path: &str,
+) -> rusqlite::Result<T> {
+    serde_json::from_str(text).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(
             at,
             rusqlite::types::Type::Text,
@@ -1550,10 +1689,28 @@ pub fn journal_clear(conn: &Connection, path: &str, item_id: &str) -> Result<(),
     Ok(())
 }
 
+/// Ends the holds of the item whose file was away.
+pub(crate) fn journal_clear_away(conn: &Connection, item_id: &str) -> Result<(), CoreError> {
+    conn.execute_cached(
+        "DELETE FROM folder_journal WHERE item_id = ?1 AND kept = 'unsure' AND away IS NOT NULL",
+        [item_id],
+    )?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kept {
     Arriving,
     Unsure(Unsure),
+}
+
+impl Kept {
+    pub fn away(&self) -> Option<&Unsure> {
+        match self {
+            Kept::Unsure(unsure) if unsure.away.is_some() => Some(unsure),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1562,6 +1719,8 @@ pub struct Unsure {
     pub waits_on: Option<Vec<PathBuf>>,
     // A folder it waits on did not answer in time, so a later pass decides it again.
     pub unanswered: bool,
+    /// The directory that is a link, or whose volume is away, where that is what holds the file.
+    pub away: Option<String>,
 }
 
 impl Unsure {
@@ -1570,6 +1729,7 @@ impl Unsure {
             reason: reason.into(),
             waits_on: Some(Vec::new()),
             unanswered: false,
+            away: None,
         }
     }
 
@@ -1578,6 +1738,7 @@ impl Unsure {
             reason: reason.into(),
             waits_on: Some(waits_on),
             unanswered: false,
+            away: None,
         }
     }
 
@@ -1615,6 +1776,10 @@ impl Journaled {
     pub fn held(&self) -> bool {
         matches!(self.kept, Some(Kept::Unsure(_)))
     }
+
+    pub fn away(&self) -> Option<&Unsure> {
+        self.kept.as_ref().and_then(Kept::away)
+    }
 }
 
 // The create of the copy `bound` names, while this queue holds it unanswered.
@@ -1651,8 +1816,8 @@ pub fn journal_keep(
     item_id: &str,
     kept: Option<&Kept>,
 ) -> Result<(), CoreError> {
-    let (kind, reason, waits_on, unanswered) = match kept {
-        Some(Kept::Arriving) => (Some("arriving"), None, None, false),
+    let (kind, reason, waits_on, unanswered, away) = match kept {
+        Some(Kept::Arriving) => (Some("arriving"), None, None, false, None),
         Some(Kept::Unsure(unsure)) => (
             Some("unsure"),
             Some(unsure.reason.as_str()),
@@ -1663,13 +1828,14 @@ pub fn journal_keep(
                 .transpose()
                 .map_err(|error| CoreError::Store(error.to_string()))?,
             unsure.unanswered,
+            unsure.away.as_deref(),
         ),
-        None => (None, None, None, false),
+        None => (None, None, None, false, None),
     };
     conn.execute_cached(
-        "UPDATE folder_journal SET kept = ?3, reason = ?4, waits_on = ?5, unanswered = ?6
+        "UPDATE folder_journal SET kept = ?3, reason = ?4, waits_on = ?5, unanswered = ?6, away = ?7
          WHERE path = ?1 AND item_id = ?2",
-        params![path, item_id, kind, reason, waits_on, unanswered],
+        params![path, item_id, kind, reason, waits_on, unanswered, away],
     )?;
     Ok(())
 }
@@ -1687,8 +1853,7 @@ pub fn journaled_at(
         .optional()?)
 }
 
-const JOURNALED: &str =
-    "path, item_id, missing_since, kept, reason, identity, content_hash, waits_on, unanswered";
+const JOURNALED: &str = "path, item_id, missing_since, kept, reason, identity, content_hash, waits_on, unanswered, away";
 
 fn journaled_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Journaled> {
     let reason: Option<String> = row.get(4)?;
@@ -1705,6 +1870,7 @@ fn journaled_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Journaled> {
                     .get::<_, Option<String>>(7)?
                     .map(|json| serde_json::from_str(&json).unwrap_or_default()),
                 unanswered: row.get(8)?,
+                away: row.get(9)?,
             })),
             None => None,
         },
@@ -1753,7 +1919,7 @@ pub fn record_digest(conn: &Connection) -> Result<[u8; 32], CoreError> {
         Ok(())
     };
     take(
-        "SELECT path, item_id, identity, content_hash, presentation, blob, written_hash, links, edge_lines, edit_line, writes, bases, hold, hold_detail FROM folder_files ORDER BY path",
+        "SELECT path, item_id, identity, content_hash, presentation, blob, written_hash, links, edge_lines, edit_line, writes, bases, hold, hold_detail, volume FROM folder_files ORDER BY path",
         &[],
     )?;
     take(
@@ -2168,6 +2334,7 @@ mod tests {
             path: path.into(),
             item_id: path.into(),
             identity: None,
+            volume: None,
             content_hash: "h".into(),
             presentation: None,
             blob: None,

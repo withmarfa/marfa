@@ -6,11 +6,16 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type WireItemOptions } from "../../device/marfa-answers.js";
+import {
+  copyItemEvent,
+  wireItem,
+  type WireItemOptions,
+} from "../../device/marfa-answers.js";
 import { pastTheGrace } from "../../utils/core-waits.js";
 import { ON_MACOS } from "../../utils/platform.js";
 import { detachImage, detachImageAtCleanup } from "../../utils/temp-folder.js";
@@ -25,6 +30,7 @@ import { folderHarness, type FolderHarness } from "./harness.js";
 
 let harness: FolderHarness | undefined;
 let second: FolderHarness | undefined;
+let edges: EdgeDoor;
 
 afterEach(async () => {
   await harness?.stop();
@@ -42,11 +48,13 @@ const NOTES: WireItemOptions[] = ["Kept", "Archived", "Older"].map(
 const ARCHIVED = ["Archive/Archived.md", "Archive/Older.md"];
 
 async function synced(label: string): Promise<FolderHarness> {
+  edges = new EdgeDoor();
   harness = await folderHarness(label, {
     settings: { query: { types: ["core.note"] } },
     items: { "core.note": NOTES.map((item) => ({ item })) },
+    events: [edges.stream()],
   });
-  scriptFolderWrites(harness, { edges: new EdgeDoor() });
+  scriptFolderWrites(harness, { edges });
   expect((await harness.folder.pull()).ok).toBe(true);
   return harness;
 }
@@ -71,17 +79,35 @@ async function sweptTwice(h: FolderHarness) {
   return pushed(h);
 }
 
-async function expectHeld(h: FolderHarness, flag: string): Promise<void> {
+async function expectHeld(h: FolderHarness): Promise<void> {
   const scan = await sweptTwice(h);
   expect(scan.trashed).toEqual([]);
-  expect(scan.directories.map((dir) => [dir.path, dir.flag])).toEqual([
-    ["Archive", flag],
-  ]);
-  expect(await heldIn(h)).toEqual(ARCHIVED);
-  const status = await h.folder.status();
+  const listed = [["Archive", "away"]];
+  expect(scan.directories.map((dir) => [dir.path, dir.flag])).toEqual(listed);
+  const named = ARCHIVED.map((path) => [path, "Archive"]);
+  expect(scan.unsure.map((file) => [file.path, file.directory])).toEqual(named);
+  const held = await h.folder.held();
   expect(
-    status.ok && status.value.directories.map((dir) => [dir.path, dir.flag]),
-  ).toEqual([["Archive", flag]]);
+    held.ok && held.value.held.map((file) => [file.path, file.directory]),
+  ).toEqual(named);
+  const status = await h.folder.status();
+  if (!status.ok) throw new Error(JSON.stringify(status));
+  expect(status.value.directories.map((dir) => [dir.path, dir.flag])).toEqual(
+    listed,
+  );
+  expect(
+    status.value.files
+      .filter((file) => file.status === "held")
+      .map((file) => [file.path, file.directory]),
+  ).toEqual(named);
+}
+
+function linked(h: FolderHarness): { inside: string; outside: string } {
+  const inside = join(h.dir, "Archive");
+  const outside = `${h.dir}-moved`;
+  renameSync(inside, outside);
+  symlinkSync(outside, inside);
+  return { inside, outside };
 }
 
 async function expectBack(h: FolderHarness, sent: number): Promise<void> {
@@ -99,11 +125,8 @@ describe("files missing from their paths", () => {
     archive(h);
     await pushed(h);
     const sent = h.server.requests.length;
-    const inside = join(h.dir, "Archive");
-    const outside = `${h.dir}-moved`;
-    renameSync(inside, outside);
-    symlinkSync(outside, inside);
-    await expectHeld(h, "link");
+    const { inside, outside } = linked(h);
+    await expectHeld(h);
 
     rmSync(inside);
     expect((await sweptTwice(h)).trashed).toEqual([]);
@@ -147,18 +170,88 @@ describe("files missing from their paths", () => {
 
       detachImage(mount);
       expect(!existsSync(mount) || readdirSync(mount).length === 0).toBe(true);
-      await expectHeld(h, "volume");
+      await expectHeld(h);
       rmSync(mount, { recursive: true, force: true });
-      await expectHeld(h, "volume");
+      await expectHeld(h);
       attach();
       await expectBack(h, sent);
 
-      // The witness: a note deleted on the volume while it is mounted.
+      // The witness: a note deleted on the volume while it is mounted, whose top directory a sync tool gave other dates.
+      utimesSync(mount, 1_000_000_000, 1_000_000_000);
       rmSync(join(h.dir, ARCHIVED[0]!));
       expect((await sweptTwice(h)).trashed).toEqual([ARCHIVED[0]]);
       detachImage(mount);
     },
   );
+
+  it("stops syncing the notes held for a symbolic link on this computer only until the directory is back", async () => {
+    const h = await synced("detached-kept");
+    archive(h);
+    await pushed(h);
+    const sent = h.server.requests.length;
+    const { inside, outside } = linked(h);
+    await sweptTwice(h);
+    const said = await h.folder.pushText();
+    const lines = said.ok ? said.value.split("\n") : [];
+    const told = lines.filter((line) => line.includes("on hold"));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain("Deletion of 2 file(s) in Archive is on hold");
+    expect(said.ok && said.value).not.toContain(ARCHIVED[0]);
+
+    const written = await h.folder.keepHeld(["Archive"], { writeBack: true });
+    expect(
+      written.ok && written.value.not_settled.map((file) => file.path),
+    ).toEqual(ARCHIVED);
+    const kept = await h.folder.keepHeld(["Archive/"]);
+    expect(kept.ok && kept.value.left_in_place).toEqual(ARCHIVED);
+    expect(await heldIn(h)).toEqual([]);
+    for (let pass = 0; pass < 2; pass++) {
+      const push = await h.folder.push();
+      if (!push.ok) throw new Error(JSON.stringify(push));
+      expect(push.value.pull?.flagged).toEqual([]);
+      expect(push.value.pull?.written).toBe(0);
+    }
+    const ended = h.server.requests
+      .slice(sent)
+      .filter((r) => r.method !== "GET" && r.pathname.startsWith("/edges"));
+    expect(ended).toEqual([]);
+
+    rmSync(inside);
+    renameSync(outside, inside);
+    await expectBack(h, sent);
+
+    // The witness: the same notes held again, and trashed by their directory.
+    linked(h);
+    await sweptTwice(h);
+    const trashed = await h.folder.trashHeld(["Archive"]);
+    expect(trashed.ok && trashed.value.trashed).toEqual(ARCHIVED);
+  });
+
+  it("makes no new item of a note whose item went to the bin while its file was away", async () => {
+    const h = await synced("detached-binned");
+    archive(h);
+    await pushed(h);
+    const sent = h.server.requests.length;
+    const { inside, outside } = linked(h);
+    await sweptTwice(h);
+    edges.events.push(
+      copyItemEvent(
+        String(edges.events.length + 2),
+        "item.trashed",
+        wireItem({ ...NOTES[1]!, state: "trashed" }),
+      ),
+    );
+    await sweptTwice(h);
+    rmSync(inside);
+    renameSync(outside, inside);
+    await sweptTwice(h);
+    expect(createsSince(h.server, sent)).toEqual([]);
+    const status = await h.folder.status();
+    const file = status.ok
+      ? status.value.files.find((found) => found.path === ARCHIVED[0])
+      : undefined;
+    expect(file?.item_id).toBe(NOTES[1]!.id);
+  });
 
   it("lets go of a note held for a symbolic link once another folder has its file", async () => {
     const onOneMac = oneMacKeeping((made, which) => {
@@ -176,7 +269,7 @@ describe("files missing from their paths", () => {
     const between = `${a.dir}-moving`;
     renameSync(inside, between);
     symlinkSync(join(b.dir, "Archive"), inside);
-    await expectHeld(a, "link");
+    await expectHeld(a);
 
     renameSync(between, join(b.dir, "Archive"));
     expect((await pushed(a)).moved_away).toBe(ARCHIVED.length);

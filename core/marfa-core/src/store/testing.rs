@@ -62,7 +62,20 @@ pub fn folder_shown_from_21(conn: &Connection, owns: &[(&str, &str)]) {
     crate::folder::shown::upgrade(conn).unwrap();
 }
 
+pub fn as_schema_30(path: &std::path::Path) {
+    Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE folder_files DROP COLUMN volume;
+             ALTER TABLE folder_carried DROP COLUMN volume;
+             ALTER TABLE folder_journal DROP COLUMN away;
+             PRAGMA user_version = 30;",
+        )
+        .unwrap();
+}
+
 pub fn as_schema_29(path: &std::path::Path) {
+    as_schema_30(path);
     Connection::open(path)
         .unwrap()
         .execute_batch(

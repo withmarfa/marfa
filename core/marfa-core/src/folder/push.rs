@@ -1382,6 +1382,7 @@ impl Folder {
                 .as_ref()
                 .and_then(identity::of)
                 .map(|found| found.key()),
+            volume: file.volume.clone(),
             linked: metadata.as_ref().is_some_and(identity::hard_linked),
             born: metadata.as_ref().and_then(identity::born),
             id: file.id.clone(),
@@ -1635,6 +1636,7 @@ impl Folder {
                 path: file.key.clone(),
                 item_id: item_id.to_string(),
                 identity: file.recorded_mark(),
+                volume: file.volume.clone(),
                 content_hash: file.hash.clone(),
                 presentation: (file.unreadable.is_none() && !kept.bytes).then(|| {
                     let presentation = file.document().presentation();

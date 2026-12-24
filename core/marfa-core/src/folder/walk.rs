@@ -1,10 +1,10 @@
 use std::cell::Cell;
 use std::io::Read;
 
-use super::detached::{Volumes, beneath, volume_mark};
+use super::detached::{On, Volumes, beneath};
 use super::{
     Directory, Duration, Flagged, HashMap, Lists, Path, PathBuf, RefCell, STATE_DIR, SystemTime,
-    device, identity, landing, lists, require_birth,
+    identity, landing, lists, require_birth,
 };
 
 pub(super) fn captured_identities(
@@ -39,6 +39,7 @@ pub(super) struct Walked {
     pub(super) secrets: Vec<String>,
     pub(super) left: Vec<(WalkRoute, PathBuf)>,
     pub(super) kept: Vec<(WalkRoute, String)>,
+    pub(super) crossed: bool,
     pub(super) volumes: Volumes,
 }
 
@@ -201,6 +202,7 @@ pub(super) struct Captured {
     name: std::ffi::OsString,
     pub(super) metadata: RefCell<std::fs::Metadata>,
     pub(super) looked: Cell<(SystemTime, SystemTime)>,
+    pub(super) volume: Option<std::sync::Arc<super::state::Volume>>,
 }
 
 fn stat_timed(
@@ -275,7 +277,7 @@ pub(super) fn walk(
     };
     walk_at(
         (root, dir, directory, &route),
-        device(directory),
+        &On::root(directory),
         lists,
         walked,
     );
@@ -283,7 +285,7 @@ pub(super) fn walk(
 
 fn walk_at(
     (root, dir, directory, route): (&Path, &Path, &Directory, &WalkRoute),
-    volume: Option<u64>,
+    on: &On,
     lists: &Lists,
     walked: &mut Walked,
 ) {
@@ -321,10 +323,8 @@ fn walk_at(
                     continue;
                 }
             };
-            let on = device(&child);
-            if volume.is_some() && on != volume {
-                walked.volumes.insert(relative.clone(), volume_mark(&child));
-            }
+            let within = on.enter(&child, &relative, &walked.volumes);
+            walked.crossed |= within.volume.is_some();
             if child
                 .child(Path::new(STATE_DIR), false)
                 .is_ok_and(|state| state.entry_identity(Path::new("core.sqlite")).is_ok())
@@ -341,7 +341,7 @@ fn walk_at(
                 });
             } else {
                 match route.child(&name, &child) {
-                    Ok(route) => walk_at((root, &path, &child, &route), on, lists, walked),
+                    Ok(route) => walk_at((root, &path, &child, &route), &within, lists, walked),
                     Err(error) => walked.unreadable(root, &path, &error),
                 }
             }
@@ -349,6 +349,7 @@ fn walk_at(
             take_file(
                 (root, dir, directory, route),
                 (&name, path, relative),
+                on,
                 lists,
                 walked,
             );
@@ -359,6 +360,7 @@ fn walk_at(
 pub(super) fn take_file(
     (root, dir, directory, route): (&Path, &Path, &Directory, &WalkRoute),
     (name, path, relative): (&std::ffi::OsString, PathBuf, String),
+    on: &On,
     lists: &Lists,
     walked: &mut Walked,
 ) {
@@ -377,6 +379,7 @@ pub(super) fn take_file(
                 looked: Cell::new(looked),
                 route: route.clone(),
                 name: name.clone(),
+                volume: on.volume.clone(),
             })
         }) {
             Ok(captured) => {

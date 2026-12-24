@@ -660,6 +660,7 @@ impl Folder {
             .into_iter()
             .filter_map(|row| Some(((row.path, row.item_id), row.kept?)))
             .collect();
+        let passed = self.passed_over()?;
         let mut held_paths: HashMap<String, placement::Rank> = HashMap::new();
         for (item, unmatched) in &work {
             if item.version == 0 {
@@ -763,6 +764,12 @@ impl Folder {
                 );
                 continue;
             };
+            if passed
+                .get(&item.id)
+                .is_some_and(|path| marfa_rules::names::same(path, &want))
+            {
+                continue;
+            }
             if let Some(reason) = self.not_writing_at(&lists, &want) {
                 report.not_written(NotWritten::Outside, &item.id, &want, reason);
                 continue;
@@ -1407,6 +1414,7 @@ impl Folder {
             // A buffer read before the folder took the file can carry its line, with lines this record never saw.
             let taken = written_record(Some(item.version), &[])
                 .map(|taken| taken.proving_only(record.as_ref(), item.version));
+            let volume = self.volume_now(&want)?;
             let conn = self.core.conn()?;
             refuse_unless_held(&conn, &item.id)?;
             let tx = conn.unchecked_transaction()?;
@@ -1419,6 +1427,7 @@ impl Folder {
                     path: want.clone(),
                     item_id: item.id.clone(),
                     identity: None,
+                    volume,
                     content_hash: hash.clone(),
                     presentation: presentation.clone(),
                     blob: bytes_of(item, catalog).map(str::to_string),
@@ -1546,10 +1555,13 @@ impl Folder {
             },
             since,
         );
+        // Its directory is made, where it has none, on the volume of the nearest one that stands.
+        let volume = self.volume_now(&want)?;
         let binding = |identity: Option<String>| state::Bound {
             path: want.clone(),
             item_id: item.id.clone(),
             identity,
+            volume: volume.clone(),
             content_hash: hash.clone(),
             presentation: presentation.clone(),
             blob: bytes_of(item, catalog).map(str::to_string),
@@ -2174,7 +2186,7 @@ impl Folder {
                 Departing::Kept
             }
             Ok(_) => Departing::Yes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound || beyond_a_link(&error) => {
                 if row.content_hash == super::removal::PUT_BACK {
                     Departing::Unwritten
                 } else {
@@ -3354,6 +3366,7 @@ mod tests {
                     path: "x/a.md".into(),
                     item_id: "note".into(),
                     identity: None,
+                    volume: None,
                     content_hash: state::hash(b"---\ntitle: a\n---\nbody\n"),
                     presentation: None,
                     blob: None,

@@ -48,6 +48,7 @@ fn a_move_of_an_edge_whose_stored_properties_cannot_be_read_still_names_its_type
         path: "to.md".into(),
         item_id: to,
         identity: None,
+        volume: None,
         content_hash: "hash".into(),
         presentation: None,
         blob: None,

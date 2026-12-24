@@ -5,9 +5,10 @@ use crate::Seen;
 
 use super::beneath::PendingBeneath;
 use super::default_edges::default_edges_of;
+use super::detached::{self, Places, Volumes};
 use super::elsewhere::Taken;
 use super::push::{admission_hold, file_item_draft, new_document};
-use super::scoped::{Guard, Inventory, Looked, Plan, Reading, linked_elsewhere};
+use super::scoped::{self, Guard, Inventory, Looked, Plan, Reading, linked_elsewhere};
 use super::settings::OutsideQuery;
 use super::{
     Among, BTreeMap, BoundFiles, Captured, Carriers, Catalog, ControlFlow, CoreError, Duration,
@@ -166,6 +167,7 @@ struct ScanState {
     found: HashSet<String>,
     // Carried items whose file a complete walk did not find.
     gone: HashSet<String>,
+    away: scoped::Away,
     removing: super::pull::Removing<String>,
 }
 
@@ -240,6 +242,18 @@ enum Carry {
     Elsewhere,
     // A write or a removal at one of its paths is not settled, or one of its paths cannot be reached.
     Unsettled,
+}
+
+fn note_away(
+    away: &mut scoped::Away,
+    held: &state::Unsure,
+    path: &str,
+    read: Option<&state::Volume>,
+) {
+    if let Some(dir) = &held.away {
+        away.entry(dir.clone())
+            .or_insert_with(|| (path.to_string(), read.cloned()));
+    }
 }
 
 fn unsettled_path(carrier: &str) -> String {
@@ -442,7 +456,7 @@ impl Folder {
     }
 
     fn leave_inventory(&self, scan: &mut ScanState) {
-        if !scan.walked.volumes.is_empty() {
+        if scan.walked.crossed {
             self.forget_inventory();
             return;
         }
@@ -491,6 +505,7 @@ impl Folder {
                 index: embeds::Files::of(&scan.keys),
                 keys: std::mem::take(&mut scan.seen),
                 directories: scan.walked.directories.clone(),
+                away: std::mem::take(&mut scan.away),
                 secrets: scan.walked.secrets.clone(),
             },
         };
@@ -577,7 +592,7 @@ impl Folder {
         let began = plan
             .as_ref()
             .map_or_else(std::time::SystemTime::now, |plan| plan.began);
-        let (mut walked, scoped) = match plan {
+        let (walked, scoped) = match plan {
             Some(plan) => {
                 let Plan {
                     inventory,
@@ -636,6 +651,7 @@ impl Folder {
         // Before the files are read, so nothing the scan sends was read before a stopped removal settled.
         let removing = self.settle_taken(|| walked.met().filter(|_| scoped.is_none()))?;
         report.flagged.extend(self.kept_report(&walked.kept)?);
+        report.directories = walked.directories.clone();
         report.secrets = walked.secrets.clone();
         let unanswered = crate::store::items_awaiting_their_write(&*self.core.conn()?)?;
         let (mut snapshot, seen, paths, keys, scope) = match scoped {
@@ -666,29 +682,11 @@ impl Folder {
             }
         };
         let records = state::every_carried(&*self.core.conn()?)?;
-        for (at, key) in self.respelled(&snapshot, &seen, &keys, &walked) {
+        for (at, key) in self.respelled(&snapshot, &seen, &keys, &walked)? {
             if removing.get(&snapshot[at].path).is_none() {
                 snapshot[at] = state::respell(&*self.core.conn()?, &snapshot[at], key)?;
             }
         }
-        if scope.is_none() {
-            let missing: Vec<&state::Bound> = snapshot
-                .iter()
-                .filter(|row| {
-                    !seen.contains(&row.path)
-                        && removing.get(&row.path).is_none()
-                        && lists.takes(&row.path)
-                })
-                .collect();
-            let carriers = records
-                .iter()
-                .map(state::Carried::carrier)
-                .filter(|path| !seen.contains(*path));
-            let paths = missing.iter().map(|row| row.path.as_str());
-            self.find_detached(&mut walked, paths.chain(carriers))?;
-            self.hold_detached(&walked, &missing)?;
-        }
-        report.directories = walked.directories.clone();
         Ok(ControlFlow::Continue(ScanState {
             began,
             full: reads.every,
@@ -724,6 +722,7 @@ impl Folder {
             records,
             found: HashSet::new(),
             gone: HashSet::new(),
+            away: scoped::Away::new(),
             removing,
         }))
     }
@@ -1054,6 +1053,10 @@ impl Folder {
                 mark: identities.get(&path).map(|found| found.key()),
                 linked: metadata.as_ref().is_some_and(identity::hard_linked),
                 born: metadata.as_ref().and_then(identity::born),
+                volume: walked
+                    .opened
+                    .get(&path)
+                    .and_then(|captured| captured.volume.as_deref().cloned()),
                 executable: self
                     .keeps_permissions()
                     .then(|| metadata.as_ref().is_some_and(executable::of)),
@@ -1176,6 +1179,13 @@ impl Folder {
                 }
             }
         }
+        let volumes = Volumes::default();
+        let places = self.places(&volumes)?;
+        let held: HashSet<String> = state::journaled(&*self.core.conn()?)?
+            .into_iter()
+            .filter(|row| row.away().is_some())
+            .map(|row| row.item_id)
+            .collect();
         for at in 0..scan.records.len() {
             let record = &scan.records[at];
             let item_id = record.item_id().to_string();
@@ -1187,7 +1197,12 @@ impl Folder {
                     state::follow_carrier(&*self.core.conn()?, record, found.key, found.identity)?;
                 scan.records[at] = followed;
                 scan.found.insert(item_id);
-            } else if self.carrier_gone(scan, record) {
+            } else if self.carrier_gone(scan, record)
+                && !held.contains(&item_id)
+                && places
+                    .away(record.carrier(), record.record().volume.as_ref())
+                    .is_none()
+            {
                 scan.gone.insert(item_id);
             }
         }
@@ -2161,6 +2176,15 @@ impl Folder {
         let mut incomplete = scan.incomplete;
         let mut carriers: Option<Carriers> = None;
         let mut uncarried = 0;
+        let volumes = std::mem::take(&mut scan.walked.volumes);
+        let places = self.places(&volumes)?;
+        let captured = |path: &str| scan.walked.opened.get(&self.root.join(path));
+        self.record_volumes(
+            &places,
+            captured,
+            scan.walked.crossed,
+            !quick && !incomplete,
+        )?;
         // Journaled rather than deleted: the first half of a rename looks exactly like a delete.
         let bound = state::bound_paths(&*self.core.conn()?)?;
         let journaled: HashMap<(String, String), Option<state::Kept>> = {
@@ -2178,6 +2202,7 @@ impl Folder {
         for (path, item_id) in bound {
             let row = journaled.get(&(path.clone(), item_id.clone()));
             let held = row.is_some();
+            let held_away = row.and_then(Option::as_ref).and_then(state::Kept::away);
             let stands = scan.seen.contains(&path);
             if stands && !held {
                 continue;
@@ -2222,6 +2247,10 @@ impl Folder {
                 let conn = self.core.conn()?;
                 state::unbind(&conn, &path)?;
                 state::journal_clear(&conn, &path, &item_id)?;
+                continue;
+            }
+            // A quick pass learns nothing new of it, and walks once its place can be read again.
+            if quick && held_away.is_some() {
                 continue;
             }
             // An unread part of the inventory may hold a file moved from any path, so no missing path proves a deletion this pass.
@@ -2278,6 +2307,21 @@ impl Folder {
                 }
                 continue;
             }
+            let away = places.away(&path, bound.volume.as_ref());
+            if held_away.is_some() || away.is_some() && matches!(row, None | Some(None)) {
+                if let Some(away) = away {
+                    note_away(&mut scan.away, &away, &path, bound.volume.as_ref());
+                    if held_away != Some(&away) {
+                        let conn = self.core.conn()?;
+                        let tx = conn.unchecked_transaction()?;
+                        state::journal_missing(&tx, &path, &item_id)?;
+                        let kept = state::Kept::Unsure(away);
+                        state::journal_keep(&tx, &path, &item_id, Some(&kept))?;
+                        tx.commit()?;
+                    }
+                }
+                continue;
+            }
             if quick && !held {
                 scan.walk_again = true;
                 continue;
@@ -2310,7 +2354,7 @@ impl Folder {
             return Ok(ControlFlow::Continue(()));
         }
         if !incomplete && !quick && self.root_gone().is_none() {
-            scan.report.missing += self.settle_records(scan, carriers)?;
+            scan.report.missing += self.settle_records(scan, carriers, &places)?;
         }
         scan.report.carried = state::every_carried(&*self.core.conn()?)?.len() + uncarried;
         if !incomplete && self.root_gone().is_none() {
@@ -2350,8 +2394,21 @@ impl Folder {
     }
 
     // Runs once every file of the pass is bound. Latest first: of two items carried from one path, the last one bound there is missing there.
-    fn settle_records(&self, scan: &ScanState, carriers: Option<Carriers>) -> Result<usize> {
+    fn settle_records(
+        &self,
+        scan: &mut ScanState,
+        carriers: Option<Carriers>,
+        places: &Places<'_>,
+    ) -> Result<usize> {
         let mut missing = 0;
+        let mut held: HashMap<String, state::Journaled> = state::journaled(&*self.core.conn()?)?
+            .into_iter()
+            .filter(|row| row.away().is_some())
+            .map(|row| (row.item_id.clone(), row))
+            .collect();
+        for item_id in scan.found.iter().filter(|item| held.contains_key(*item)) {
+            state::journal_clear_away(&*self.core.conn()?, item_id)?;
+        }
         let mut records: Vec<state::Carried> = state::every_carried(&*self.core.conn()?)?
             .into_iter()
             .filter(|record| !scan.found.contains(record.item_id()))
@@ -2371,12 +2428,28 @@ impl Folder {
         for record in records {
             let item_id = record.item_id();
             if let Some(found) = carriers.carrying(&record) {
-                state::follow_carrier(&*self.core.conn()?, &record, found.key, found.identity)?;
+                let conn = self.core.conn()?;
+                state::follow_carrier(&conn, &record, found.key, found.identity)?;
+                state::journal_clear_away(&conn, item_id)?;
                 continue;
             }
             if !self.carrier_gone(scan, &record)
                 || self.waits_elsewhere(scan, item_id, record.identity())
             {
+                continue;
+            }
+            let carrier = record.carrier();
+            let read = record.record().volume.as_ref();
+            let away = places.away(carrier, read);
+            let held = held.remove(item_id);
+            if let Some(away) = away {
+                note_away(&mut scan.away, &away, carrier, read);
+                if held.as_ref().and_then(state::Journaled::away) != Some(&away) {
+                    state::hold_carried(&*self.core.conn()?, &record, carrier, away)?;
+                }
+                continue;
+            }
+            if held.is_some() {
                 continue;
             }
             let standing = scan
@@ -2599,14 +2672,14 @@ impl Folder {
         Ok(waiting)
     }
 
-    // Bindings, by place in `snapshot`, whose file is gone and at whose path the volume finds an unbound file of `keys`. A bound file renamed there is followed by its identity instead.
+    // Bindings, by place in `snapshot`, whose file is gone and at whose path the volume finds an unbound file of `keys`: of several, one that is not held, then the one bound last. A bound file renamed there is followed by its identity instead.
     pub(super) fn respelled(
         &self,
         snapshot: &[state::Bound],
         seen: &HashSet<String>,
         keys: &[String],
         walked: &Walked,
-    ) -> Vec<(usize, String)> {
+    ) -> Result<Vec<(usize, String)>> {
         let mut missing: HashMap<String, Vec<usize>> = HashMap::new();
         for (at, row) in snapshot.iter().enumerate() {
             if !seen.contains(&row.path) {
@@ -2615,7 +2688,7 @@ impl Folder {
             }
         }
         if missing.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let bound: HashSet<&str> = snapshot.iter().map(|row| row.path.as_str()).collect();
         let known: HashSet<&str> = snapshot
@@ -2629,17 +2702,36 @@ impl Folder {
                 .and_then(|captured| identity::of(&captured.metadata.borrow()))
                 .is_some_and(|found| known.contains(found.key().as_str()))
         };
-        keys.iter()
-            .filter(|key| !bound.contains(key.as_str()))
-            .filter_map(|key| {
-                let rows = missing.get(&marfa_rules::names::folded(key))?;
-                let at = rows
-                    .iter()
-                    .copied()
-                    .find(|at| self.one_name_on_volume(&snapshot[*at].path, key))?;
-                (!own(key)).then(|| (at, key.clone()))
-            })
-            .collect()
+        let mut respelled = Vec::new();
+        for key in keys.iter().filter(|key| !bound.contains(key.as_str())) {
+            let Some(rows) = missing.get(&marfa_rules::names::folded(key)) else {
+                continue;
+            };
+            let mut rows: Vec<usize> = rows
+                .iter()
+                .copied()
+                .filter(|at| self.one_name_on_volume(&snapshot[*at].path, key))
+                .collect();
+            if rows.len() > 1 {
+                let conn = self.core.conn()?;
+                let mut ranked = Vec::new();
+                for at in rows {
+                    let row = &snapshot[at];
+                    let held = state::journaled_at(&conn, &row.path, &row.item_id)?
+                        .is_some_and(|row| row.held());
+                    let seen = state::seen_at(&conn, &row.path)?;
+                    ranked.push((held, std::cmp::Reverse(seen), at));
+                }
+                ranked.sort();
+                rows = ranked.into_iter().map(|(.., at)| at).collect();
+            }
+            if let Some(at) = rows.first()
+                && !own(key)
+            {
+                respelled.push((*at, key.clone()));
+            }
+        }
+        Ok(respelled)
     }
 
     fn one_name_on_volume(&self, moved: &str, key: &str) -> bool {
@@ -3049,6 +3141,7 @@ impl Folder {
                             path: file.key.clone(),
                             item_id: item.id,
                             identity: None,
+                            volume: file.volume.clone(),
                             content_hash: file.hash.clone(),
                             presentation: None,
                             blob: None,
@@ -3083,6 +3176,7 @@ impl Folder {
                         path: file.key.clone(),
                         item_id: item.id,
                         identity: None,
+                        volume: file.volume.clone(),
                         content_hash: file.hash.clone(),
                         presentation: None,
                         blob,
@@ -3922,8 +4016,30 @@ impl Folder {
             let conn = self.core.conn()?;
             (state::journaled(&conn)?, state::bound_count(&conn)?)
         };
+        let sweep = Sweep::default();
         let (held, journaled): (Vec<state::Journaled>, Vec<state::Journaled>) =
             journaled.into_iter().partition(state::Journaled::held);
+        let (away, held): (Vec<state::Journaled>, Vec<state::Journaled>) =
+            held.into_iter().partition(|row| row.away().is_some());
+        report.directories.extend(detached::directories(
+            away.iter().filter_map(state::Journaled::away),
+        ));
+        for row in away {
+            // Only a full scan looks for it in the other folders.
+            let moved = full
+                && matches!(
+                    self.let_go_missing(&row.path, &row.item_id, settings, peers, &sweep, letting)?,
+                    Missing::Moved
+                );
+            if moved {
+                report.moved_away += 1;
+            } else if let Some(unsure) = row.away() {
+                report.unsure.push(Unsure {
+                    directory: unsure.away.clone(),
+                    ..Unsure::why(&row.path, &unsure.reason)
+                });
+            }
+        }
         if settings.removal_threshold.exceeded(journaled.len(), of) {
             let mut paths: Vec<String> = journaled.into_iter().map(|row| row.path).collect();
             paths.dedup();
@@ -3935,7 +4051,6 @@ impl Folder {
         state::set_paused(&*self.core.conn()?, state::Removal::Disk, &[])?;
         let look = full || self.kept_look_due()?;
         let now = crate::store::millis_at(crate::clock::system_time());
-        let sweep = Sweep::default();
         let mut due = Vec::new();
         for row in held {
             let Some(state::Kept::Unsure(unsure)) = row.kept else {
@@ -3947,14 +4062,10 @@ impl Folder {
             )?
             .pop()
             .is_none_or(|item| item.state == ItemState::Trashed);
-            let again = unsure.unanswered && look || full && self.held_detached(&unsure);
-            if left || again {
+            if left || unsure.unanswered && look {
                 due.push((row.path, row.item_id));
             } else {
-                report.unsure.push(Unsure {
-                    path: row.path,
-                    reason: unsure.reason,
-                });
+                report.unsure.push(Unsure::why(row.path, unsure.reason));
             }
         }
         for row in journaled {
@@ -3977,7 +4088,7 @@ impl Folder {
                 Missing::Changed(_) => {}
                 Missing::Unsure(reason) => {
                     kept = true;
-                    report.unsure.push(Unsure { path, reason });
+                    report.unsure.push(Unsure::why(path, reason));
                 }
                 Missing::Deleted => {
                     report.deleted += 1;
@@ -4103,7 +4214,13 @@ impl Folder {
     ) -> Result<Missing> {
         let (held, bound, journaled) = {
             let conn = self.core.conn()?;
-            if state::is_carried(&conn, item_id)? {
+            let journaled = state::journaled_at(&conn, path, item_id)?;
+            if state::is_carried(&conn, item_id)?
+                && journaled
+                    .as_ref()
+                    .and_then(state::Journaled::away)
+                    .is_none()
+            {
                 return Ok(Missing::Carried);
             }
             // The item has its file at another path, or misses it there too: either way this path is no question of its own.
@@ -4120,9 +4237,14 @@ impl Folder {
             (
                 crate::store::items_by_ids(&conn, &[item_id.to_string()])?.pop(),
                 state::bound_at(&conn, path)?.filter(|bound| bound.item_id == item_id),
-                state::journaled_at(&conn, path, item_id)?,
+                journaled,
             )
         };
+        let trash = letting == Letting::Trash;
+        let away = journaled
+            .as_ref()
+            .and_then(state::Journaled::away)
+            .filter(|_| !trash);
         if let Some(bound) = bound
             .as_ref()
             .filter(|bound| bound.bases.copy_of.is_some() && bound.bases.waiting())
@@ -4156,16 +4278,11 @@ impl Folder {
                     content_hash: None,
                 },
             };
-            let trash = letting == Letting::Trash;
             let among = if trash { Among::Readable } else { Among::Every };
-            let detached = journaled.as_ref().and_then(|row| match &row.kept {
-                Some(state::Kept::Unsure(unsure)) if self.held_detached(unsure) => Some(unsure),
-                _ => None,
-            });
-            let look = match (peers.moved_to(&lost, holds, file_item, among), detached) {
+            let look = match (peers.moved_to(&lost, holds, file_item, among), away) {
                 (Look::Moved, _) => Look::Moved,
+                (_, Some(away)) => Look::Unsure(away.clone()),
                 (Look::Unsure(_), _) if trash => Look::Nowhere,
-                (_, Some(unsure)) if !trash => Look::Unsure(unsure.clone()),
                 (look, _) => look,
             };
             match look {
@@ -4195,11 +4312,16 @@ impl Folder {
                     let mut decided = sweep.decided.borrow_mut().remove(item_id);
                     let mut attempts = 0;
                     let put_back = || -> Result<Option<Missing>> {
-                        if bound.is_none() {
+                        let Some(bound) = &bound else {
                             return Ok(None);
-                        }
+                        };
                         match self.file_at(&self.root.join(path)) {
-                            Ok(false) => Ok(None),
+                            Ok(false) if trash => Ok(None),
+                            // Its place can go away while the sweep decides.
+                            Ok(false) => match self.away_now(path, bound.volume.as_ref())? {
+                                Some(away) => self.hold_missing(path, item_id, away).map(Some),
+                                None => Ok(None),
+                            },
                             Ok(true) if trash => {
                                 Ok(Some(Missing::Changed("a file is at its path again")))
                             }
@@ -4320,6 +4442,9 @@ impl Folder {
                     }
                 }
             }
+        // With no binding, the file would come back as a new item.
+        } else if let Some(away) = away {
+            return Ok(Missing::Unsure(away.reason.clone()));
         } else {
             Missing::Gone
         };
@@ -4334,6 +4459,7 @@ impl Folder {
         let tx = conn.unchecked_transaction()?;
         state::journal_clear(&tx, path, item_id)?;
         Self::unbind_item_at(&tx, path, item_id)?;
+        state::end_carried(&tx, item_id)?;
         tx.commit()?;
         Ok(missing)
     }

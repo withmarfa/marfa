@@ -99,6 +99,95 @@ impl Directory {
         self.file.metadata()
     }
 
+    /// What names the mounted volume the directory is on, the same each time it is mounted. A copy made block by block shares it.
+    #[cfg(target_vendor = "apple")]
+    pub(crate) fn volume(&self) -> io::Result<String> {
+        #[repr(C, packed(4))]
+        struct Answer {
+            length: u32,
+            uuid: [u8; 16],
+        }
+        let mounted = fs::fstatfs(self.file())?;
+        let mut asked = libc::attrlist {
+            bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+            reserved: 0,
+            commonattr: 0,
+            volattr: libc::ATTR_VOL_INFO | libc::ATTR_VOL_UUID,
+            dirattr: 0,
+            fileattr: 0,
+            forkattr: 0,
+        };
+        let mut answer = Answer {
+            length: 0,
+            uuid: [0; 16],
+        };
+        // SAFETY: the path is the NUL-terminated name the kernel gave, and the kernel writes no more than `answer` holds.
+        let asked = unsafe {
+            libc::getattrlist(
+                mounted.f_mntonname.as_ptr(),
+                (&raw mut asked).cast(),
+                (&raw mut answer).cast(),
+                std::mem::size_of::<Answer>(),
+                0,
+            )
+        };
+        let uuid = answer.uuid;
+        // A network share gives none.
+        if asked == 0 && uuid != [0; 16] {
+            return Ok(uuid::Uuid::from_bytes(uuid).to_string());
+        }
+        // SAFETY: the kernel ends both names with a NUL.
+        let name = |name: &[libc::c_char]| unsafe {
+            std::ffi::CStr::from_ptr(name.as_ptr())
+                .to_string_lossy()
+                .into_owned()
+        };
+        Ok(format!(
+            "{} {}",
+            name(&mounted.f_fstypename),
+            name(&mounted.f_mntfromname)
+        ))
+    }
+
+    /// What names the mounted volume the directory is on, the same each time it is mounted. A copy made block by block shares it.
+    // ext4 and btrfs give `statvfs` an ID made from their UUID. XFS and FAT give it the device number, which another volume can take, so udev's record of UUIDs is read first.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn volume(&self) -> io::Result<String> {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::MetadataExt;
+        let device = self.metadata()?.dev();
+        let known = std::fs::read_dir("/dev/disk/by-uuid")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .find(|entry| std::fs::metadata(entry.path()).is_ok_and(|disk| disk.rdev() == device));
+        if let Some(known) = known {
+            return Ok(known.file_name().to_string_lossy().into_owned());
+        }
+        let id = fs::fstatvfs(self.file())?.f_fsid;
+        if id != 0 {
+            return Ok(format!("{id:016x}"));
+        }
+        // NFS and FUSE give no ID.
+        let opened =
+            std::fs::read_to_string(format!("/proc/self/fdinfo/{}", self.file().as_raw_fd()))?;
+        let mount = opened
+            .lines()
+            .find_map(|line| line.strip_prefix("mnt_id:"))
+            .map(str::trim);
+        std::fs::read_to_string("/proc/self/mountinfo")?
+            .lines()
+            .find(|line| line.split(' ').next() == mount)
+            .and_then(|line| line.split_once(" - "))
+            .map(|(_, source)| source.splitn(3, ' ').take(2).collect::<Vec<_>>().join(" "))
+            .ok_or_else(|| io::Error::other("the volume is not in the mount table"))
+    }
+
+    #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+    pub(crate) fn volume(&self) -> io::Result<String> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     pub(crate) fn child(&self, relative: &Path, create: bool) -> io::Result<Self> {
         let mut made = Vec::new();
         self.reach(relative, create.then_some(&mut made))
@@ -433,6 +522,25 @@ fn invalid_path() -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn directories_name_their_volume_alike_and_another_volume_otherwise() {
+        let volume = |path: &str| Directory::open(Path::new(path)).unwrap().volume().unwrap();
+        let root = volume("/");
+        assert!(!root.is_empty());
+        assert_eq!(volume("/"), root);
+        // Neither has a UUID.
+        let kernel = if cfg!(target_os = "linux") {
+            "/proc"
+        } else {
+            "/dev"
+        };
+        assert_ne!(volume(kernel), root);
+        assert_eq!(volume(kernel), volume(kernel));
+        #[cfg(target_os = "macos")]
+        assert!(uuid::Uuid::parse_str(&root).is_ok(), "{root}");
+    }
+
     #[test]
     fn admission_traverses_parent_components_without_skipping_links() {
         let temp = tempfile::tempdir().unwrap();

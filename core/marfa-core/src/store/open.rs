@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 30;
+pub const SCHEMA_VERSION: i64 = 31;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -37,7 +37,18 @@ pub(super) const UPGRADES: &[&str] = &[
     JOURNAL_UNANSWERED,
     FILL_ASIDE,
     ASIDE_ROWS,
+    FILE_VOLUMES,
 ];
+
+// A store with files has not recorded their volumes until a scan reads the whole folder.
+const FILE_VOLUMES: &str = "
+ALTER TABLE folder_files ADD COLUMN volume TEXT;
+ALTER TABLE folder_carried ADD COLUMN volume TEXT;
+ALTER TABLE folder_journal ADD COLUMN away TEXT;
+INSERT INTO meta (key, value)
+  SELECT 'folder_volumes_unread', '1'
+  WHERE EXISTS (SELECT 1 FROM folder_files) OR EXISTS (SELECT 1 FROM folder_carried);
+";
 
 const ASIDE_ROWS: &str = "
 CREATE TABLE aside_rows (

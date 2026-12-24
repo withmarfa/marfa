@@ -395,7 +395,6 @@ pub(super) fn set_item_state(folder: &Folder, id: &str, state: &str) {
         .unwrap();
 }
 
-#[cfg(debug_assertions)]
 pub(super) fn trashed_elsewhere(folder: &Folder, item_id: &str) {
     folder
         .core
@@ -557,21 +556,21 @@ pub(super) fn commits_during(folder: &Folder, work: impl FnOnce()) -> usize {
 }
 
 #[cfg(unix)]
-pub(super) struct OnAnotherVolume;
+pub(super) struct OnAnotherVolume(u64);
 
 #[cfg(unix)]
 impl OnAnotherVolume {
-    pub(super) fn at(directory: &Path) -> OnAnotherVolume {
+    pub(super) fn at(directory: &Path, name: &str) -> OnAnotherVolume {
         use std::os::unix::fs::MetadataExt;
         let inode = std::fs::metadata(directory).unwrap().ino();
-        FOREIGN_VOLUME.with(|foreign| foreign.borrow_mut().push(inode));
-        OnAnotherVolume
+        FOREIGN_VOLUMES.with(|foreign| foreign.borrow_mut().push((inode, name.into())));
+        OnAnotherVolume(inode)
     }
 }
 
 #[cfg(unix)]
 impl Drop for OnAnotherVolume {
     fn drop(&mut self) {
-        FOREIGN_VOLUME.with(|foreign| foreign.borrow_mut().clear());
+        FOREIGN_VOLUMES.with(|foreign| foreign.borrow_mut().retain(|(inode, _)| *inode != self.0));
     }
 }

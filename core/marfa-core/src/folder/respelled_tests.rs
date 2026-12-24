@@ -1,5 +1,5 @@
 use super::test_support::{
-    ScannedDir, bound_paths, deletes_queued, keeps_case_apart, landed, past_the_grace,
+    ScannedDir, bound_paths, deletes_queued, id_at, keeps_case_apart, landed, past_the_grace,
     queued_kinds, scanned_folder,
 };
 use super::*;
@@ -82,26 +82,36 @@ fn files_made_again_in_a_directory_renamed_by_case_keep_their_items() {
 }
 
 #[test]
-fn of_two_bindings_whose_names_the_volume_reads_as_one_a_new_file_takes_one() {
-    let (dir, folder, item) = synced("Report.PDF");
-    if keeps_case_apart(dir.path()) {
-        return;
+fn of_two_bindings_the_volume_reads_as_one_name_the_file_goes_to_the_one_not_held_then_the_last_read()
+ {
+    for (held, winner) in [(None, 1), (Some(1), 0), (Some(0), 1)] {
+        let (dir, folder, item) = synced("Report.PDF");
+        if keeps_case_apart(dir.path()) {
+            return;
+        }
+        std::fs::write(dir.path().join("other.pdf"), "other words\n").unwrap();
+        folder.scan().unwrap();
+        let items = [item, landed(&folder, "other.pdf")];
+        std::fs::remove_file(dir.path().join("other.pdf")).unwrap();
+        let paths = ["Report.PDF", "REPORT.PDF"];
+        {
+            let conn = folder.core.conn().unwrap();
+            let bound = state::bound_at(&conn, "other.pdf").unwrap().unwrap();
+            state::respell(&conn, &bound, paths[1].into()).unwrap();
+            conn.execute(
+                "UPDATE folder_files SET seen_at = '2020-01-01T00:00:00.000Z' WHERE path = ?1",
+                [paths[0]],
+            )
+            .unwrap();
+            if let Some(held) = held {
+                let kept = state::Kept::Unsure(state::Unsure::why("a test holds it"));
+                state::journal_missing(&conn, paths[held], &items[held]).unwrap();
+                state::journal_keep(&conn, paths[held], &items[held], Some(&kept)).unwrap();
+            }
+        }
+        made_again(dir.path(), "Report.PDF", "report.pdf", "new words\n");
+        assert_eq!(folder.scan().unwrap().created, 0);
+        assert_eq!(id_at(&folder, "report.pdf"), items[winner], "{held:?}");
+        assert_eq!(bound_paths(&folder).len(), 2);
     }
-    std::fs::write(dir.path().join("other.pdf"), "other words\n").unwrap();
-    folder.scan().unwrap();
-    let other = landed(&folder, "other.pdf");
-    std::fs::remove_file(dir.path().join("other.pdf")).unwrap();
-    {
-        let conn = folder.core.conn().unwrap();
-        let bound = state::bound_at(&conn, "other.pdf").unwrap().unwrap();
-        state::respell(&conn, &bound, "REPORT.PDF".into()).unwrap();
-    }
-    made_again(dir.path(), "Report.PDF", "report.pdf", "new words\n");
-    let report = folder.scan().unwrap();
-    assert_eq!((report.created, report.missing), (0, 1), "{report:?}");
-    let mut bound: Vec<String> = bound_paths(&folder).into_iter().map(|(_, id)| id).collect();
-    bound.sort();
-    let mut both = vec![item, other];
-    both.sort();
-    assert_eq!(bound, both);
 }

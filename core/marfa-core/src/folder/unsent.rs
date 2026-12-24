@@ -80,19 +80,16 @@ impl Folder {
             Some(item) => super::Settings::of(&item)?.lists()?,
             None => self.settings()?.lists()?,
         };
-        let mut walked = self.walked(&lists);
-        let missing = bound
-            .iter()
-            .map(|row| row.path.as_str())
-            .chain(carried.iter().map(state::Carried::carrier))
-            .filter(|path| lists.takes(path) && !self.exists(self.root.join(path)));
-        self.find_detached(&mut walked, missing)?;
+        let walked = self.walked(&lists);
+        let places = self.places(&walked.volumes)?;
         let mut on_disk = HashMap::new();
         for path in &walked.files {
             on_disk.insert(identity::relative(&self.root, path)?, path);
         }
         // A file the walk could not reach is not known to be gone.
-        let unreached = |path: &str| !lists.takes(path) || walked.passed_over(path);
+        let unreached = |path: &str, read: Option<&state::Volume>| {
+            !lists.takes(path) || walked.passed_over(path) || places.away(path, read).is_some()
+        };
         let mut files = Vec::new();
         let mut bound_paths = HashSet::new();
         let mut bound_items = HashSet::new();
@@ -115,7 +112,7 @@ impl Folder {
             }
             let from = held_at(&row.item_id);
             let Some(path) = present else {
-                if !unreached(&row.path) {
+                if !unreached(&row.path, row.volume.as_ref()) {
                     files.push(file(UnsentChange::Deleted, from.unwrap_or(&row.path), None));
                 }
                 continue;
@@ -148,7 +145,7 @@ impl Folder {
                 item: Some(item.to_string()),
             };
             let Some(path) = on_disk.get(record.carrier()) else {
-                if !created(item) && !unreached(record.carrier()) {
+                if !created(item) && !unreached(record.carrier(), record.record().volume.as_ref()) {
                     files.push(file(UnsentChange::Deleted, &record.home));
                 }
                 continue;
