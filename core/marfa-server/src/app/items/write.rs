@@ -1150,15 +1150,6 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         .with_detail("allowed", allowed))
     }
 
-    fn schema_version(&self, type_id: &str) -> i64 {
-        self.catalog
-            .types
-            .get(type_id)
-            .and_then(|definition| definition.get("version"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0)
-    }
-
     fn policy_of(&self, type_id: &str) -> MergePolicy {
         let mut chain = Vec::new();
         let mut at = Some(type_id);
@@ -1599,7 +1590,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 source_id: put.source_id.as_deref(),
                 properties: &number::object(&properties),
                 title_key: key.as_deref(),
-                schema_version: self.schema_version(&put.type_id),
+                schema_version: self.catalog.version_of(&put.type_id),
                 occurred_at: put.occurred_at.as_deref().unwrap_or(at),
                 at,
                 trashed_at: (state == "trashed").then_some(at),
@@ -1721,7 +1712,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 source_id: None,
                 properties: &number::object(&properties),
                 title_key: key.as_deref(),
-                schema_version: self.schema_version(&put.type_id),
+                schema_version: self.catalog.version_of(&put.type_id),
                 occurred_at: put.occurred_at.as_deref().unwrap_or(at),
                 at,
                 trashed_at: None,
@@ -2043,7 +2034,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 .occurred_at
                 .as_deref()
                 .is_none_or(|at| at == row.occurred_at)
-            && self.schema_version(resulting) == row.schema_version)
+            && self.catalog.version_of(resulting) == row.schema_version)
     }
 
     fn settled(&self, row: &Item, resulting: &str, writing: &Writing) -> Result<Settled> {
@@ -2266,7 +2257,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 source_id: None,
                 properties: &number::object(&properties),
                 title_key: key.as_deref(),
-                schema_version: self.schema_version(&row.type_id),
+                schema_version: self.catalog.version_of(&row.type_id),
                 occurred_at: at,
                 at,
                 trashed_at: None,
@@ -2431,7 +2422,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 link: link.as_deref(),
                 properties: &number::object(&settled.properties),
                 title_key: key.as_deref(),
-                schema_version: self.schema_version(resulting),
+                schema_version: self.catalog.version_of(resulting),
                 occurred_at: fields.occurred_at.as_deref().unwrap_or(&row.occurred_at),
                 at,
                 writer: writer.as_ref(),

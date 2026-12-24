@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use super::App;
 use super::items;
 use super::refusal::{Refusal, Result};
+use super::whole::whole_of;
 
 const GENERATION: &str = "catalog_generation";
 
@@ -91,6 +92,14 @@ impl Catalog {
 
     pub fn is_unreadable(&self, id: &str) -> bool {
         self.unreadable.iter().any(|held| held == id)
+    }
+
+    pub fn version_of(&self, type_id: &str) -> i64 {
+        self.types
+            .get(type_id)
+            .and_then(|definition| definition.get("version"))
+            .and_then(|version| version.as_i64().or_else(|| whole_of(version)))
+            .unwrap_or(0)
     }
 
     pub fn link_field(&self, type_id: &str) -> Option<&str> {

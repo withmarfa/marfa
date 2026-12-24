@@ -415,10 +415,9 @@ fn field(kind: &str, definition: &Value, value: &Value) -> Result<Option<Problem
     };
     let invalid = |message: &str| Some(Problem::new(field_code::INVALID_VALUE, message));
     let limit = |key, default| {
-        definition
-            .get(key)
-            .and_then(Value::as_u64)
-            .unwrap_or(default)
+        crate::schema::number(definition.get(key))
+            .filter(|limit| crate::schema::whole(*limit))
+            .map_or(default, |limit| limit as u64)
     };
     let bounded = |text: &str| {
         let max = limit("max_length", STRING_MAX_LENGTH);

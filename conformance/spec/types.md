@@ -1456,6 +1456,14 @@ When a replacement of a type gives a number that is the same as the one the stor
 
 **Tests:** `compliance/type-number-forms.test.ts › keeps its stored form when a replacement writes the same value, so the revision stays`.
 
+### `types/numbers-whole`
+
+Where a type gives its `version`, a window or the `max_versions` of its `version_policy`, the `feed_days` of its `retention_policy`, or a field's `max_length` or `max_items` as a whole number with a fraction of zero, such as `30.0`, the server MUST apply it as that whole number.
+
+**Reason:** an app's JSON writer may emit a whole number with a fraction, and a read answers it without one, so nobody would see that it was not applied.
+
+**Tests:** `compliance/type-number-forms.test.ts › is applied as the whole number it is when written with a fraction of zero, as a limit and as a version`, `compliance/plugin-windows.test.ts › takes a window written with a fraction of zero as the whole number it is, in an update and in the jobs`.
+
 ## Evolving a type without schema.write
 
 A connector's key holds `metadata.types:write` and not `schema.write`, so that a leaked key cannot remove its types.

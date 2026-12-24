@@ -11,6 +11,7 @@ use super::super::clock::{Unread, readable};
 use super::super::housekeeping::{DAY_MS, Report, Run, ago};
 use super::super::refusal::{Code, Result};
 use super::super::unit::Unit;
+use super::super::whole::whole_of;
 use super::plan::{Act, Asked, Gate, plan};
 use super::sweep::alone;
 use super::write::{announce, moved_to_bin};
@@ -40,11 +41,7 @@ pub fn window_in(types: &Registry, type_id: &str) -> Option<i64> {
             return None;
         }
     };
-    schema
-        .get("retention_policy")?
-        .get("feed_days")?
-        .as_i64()
-        .filter(|days| *days > 0)
+    whole_of(schema.get("retention_policy")?.get("feed_days")?).filter(|days| *days > 0)
 }
 
 fn cutoff_of(app: &App, catalog: &Catalog, type_id: &str) -> Option<String> {

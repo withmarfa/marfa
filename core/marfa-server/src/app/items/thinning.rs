@@ -7,7 +7,7 @@ use std::sync::Arc;
 use marfa_rules::schema::{Registry, resolve};
 use marfa_rules::time;
 use rusqlite::{OptionalExtension, Transaction, params};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::super::access::Caller;
 use super::super::blobs::references;
@@ -18,6 +18,7 @@ use super::super::refusal::Result;
 use super::super::unit::Unit;
 use super::super::{App, stored};
 use crate::app::clock::{Stamp, Unread};
+use crate::app::whole::whole_of;
 use crate::settings::registry::{
     Seeds, VERSION_DAILY_SNAPSHOT_DAYS, VERSION_MAX_VERSIONS, VERSION_RECENT_DAYS,
     VERSION_WEEKLY_SNAPSHOT_DAYS,
@@ -207,7 +208,7 @@ pub fn policy_in(defaults: Policy, types: &Registry, type_id: &str) -> Option<Po
     let field = |name: &str, default: i64| {
         declared
             .and_then(|policy| policy.get(name))
-            .and_then(Value::as_i64)
+            .and_then(whole_of)
             .unwrap_or(default)
     };
     Some(Policy {

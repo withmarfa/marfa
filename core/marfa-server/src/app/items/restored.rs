@@ -165,14 +165,7 @@ pub fn restore(
         .get("schema_version")
         .and_then(Value::as_i64)
         .filter(|held| *held >= 0)
-        .unwrap_or_else(|| {
-            catalog
-                .types
-                .get(type_id)
-                .and_then(|definition| definition.get("version"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-        });
+        .unwrap_or_else(|| catalog.version_of(type_id));
     let writer = writer_of(line.get("writer"));
     let trashed_by = writer_of(line.get("trashed_by"));
     let state_writer = writer_of(line.get("state_writer"));

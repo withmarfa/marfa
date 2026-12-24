@@ -43,14 +43,19 @@ afterAll(stopFreshServers, BOOT_HOOK_MS);
 const thing = (name: string) => `${name}.thing`;
 const part = (name: string) => `${name}.thing.part`;
 
+// `JSON.stringify` writes `30.0` as `30`, so the fraction goes into the text.
+const withFractions = (body: string) =>
+  body.replace(/("(?:\w+_days|max_versions)":\d+)/g, "$1.0");
+
 function send(
   name: string,
   minor: number,
   top: Policies,
   below: Policies = {},
+  written = (body: string) => body,
 ) {
   const fields = { title: { type: "string" } };
-  return owner.installPlugin({
+  const bundle = {
     format: 1,
     name,
     title: "Things",
@@ -70,16 +75,22 @@ function send(
       },
     ],
     edge_types: [],
-  } as never);
+  };
+  return owner.rawRequest("/plugins", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: written(JSON.stringify(bundle)),
+  });
 }
 
 async function takes(
   name: string,
   minor: number,
   top: Policies,
-  below: Policies = {},
+  below?: Policies,
+  written?: (body: string) => string,
 ): Promise<void> {
-  const sent = await send(name, minor, top, below);
+  const sent = await send(name, minor, top, below, written);
   expect(sent.status, JSON.stringify(sent.error)).toBe(minor === 0 ? 201 : 200);
 }
 
@@ -372,5 +383,39 @@ describe("the windows of a plugin's types through a newer version", () => {
       await takes(name, at + 1, next);
       expect(await policies(thing(name))).toEqual(next);
     }
+  });
+
+  it("takes a window written with a fraction of zero as the whole number it is, in an update and in the jobs", async ({
+    signal,
+  }) => {
+    const name = `fraction${fresh()}`;
+    const top = {
+      version_policy: { recent_days: 365, max_versions: 600 },
+      retention_policy: { feed_days: 30 },
+    };
+    const below = { version_policy: { max_versions: 3 } };
+    await takes(name, 0, top, below, withFractions);
+    await takes(name, 1, top, below);
+    await takes(name, 2, top, below, withFractions);
+
+    const recent = await item(owner, thing(name));
+    await update(owner, recent, 5);
+    const capped = await item(owner, part(name));
+    await update(owner, capped, 5);
+    const fed = await owner.createItem({
+      type: thing(name),
+      tier: "feed",
+      properties: { title: "expires" },
+    });
+    expect(fed.status, JSON.stringify(fed.error)).toBe(201);
+
+    await movedClock(server).advance(40 * DAY_MS);
+    await thin(server, signal);
+    await runJob(server, "feed-expiry", signal);
+    expect(await history(owner, recent)).toHaveLength(5);
+    expect(await history(owner, capped)).toHaveLength(3);
+    expect((await owner.getItem(fed.data.item.id, "any")).data.item.state).toBe(
+      "trashed",
+    );
   });
 });
