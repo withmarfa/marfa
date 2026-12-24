@@ -991,8 +991,7 @@ pub(crate) fn release_purged(
         _ => false,
     };
     if released {
-        conn.prepare_cached("DELETE FROM held_back WHERE subject = ?1 AND id = ?2")?
-            .execute(params![subject_name(subject), id])?;
+        let_go_of_row(conn, subject, id)?;
     }
     Ok(released)
 }
@@ -1156,6 +1155,61 @@ pub(crate) fn any_unseen(conn: &Connection) -> Result<bool, CoreError> {
     Ok(rows.is_some() || !unseen_receipts(conn, i64::MAX)?.is_empty())
 }
 
+const WAITS_FOR_ITEM: &str = "waits_for_item/";
+
+const WAITING_FOR_ITEM: &str = "EXISTS (
+  SELECT 1 FROM meta WHERE key = 'waits_for_item/' || answer_receipts.write_id)";
+
+pub(crate) fn waits_for_item(conn: &Connection, receipt: &Receipt) -> Result<bool, CoreError> {
+    Ok(super::meta_get(conn, &format!("{WAITS_FOR_ITEM}{}", receipt.write_id))?.is_some())
+}
+
+/// `folder-setup/restored-item-not-given`: a server that gives no item proves nothing of an answer to it or of the row set aside.
+pub(crate) fn wait_for_item(conn: &Connection, receipt: &Receipt) -> Result<(), CoreError> {
+    super::meta_set(
+        conn,
+        &format!("{WAITS_FOR_ITEM}{}", receipt.write_id),
+        "true",
+    )?;
+    let_go_of_row(conn, receipt.subject, &receipt.id)
+}
+
+// An answer guards the text of the files bound to its item, so none waits without one.
+fn stop_waiting_unbound(conn: &Connection) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "DELETE FROM meta
+          WHERE key >= ?1 AND key < ?2
+            AND NOT EXISTS (
+              SELECT 1 FROM answer_receipts r
+               WHERE r.write_id = substr(meta.key, length(?1) + 1) AND r.seen = 0
+                 AND (EXISTS (SELECT 1 FROM folder_files WHERE item_id = r.id)
+                      OR EXISTS (SELECT 1 FROM folder_carried WHERE item_id = r.id)))",
+    )?
+    .execute(params![
+        WAITS_FOR_ITEM,
+        super::meta::prefix_end(WAITS_FOR_ITEM)
+    ])?;
+    Ok(())
+}
+
+/// Leaves each answer a later answered write of this device was made from to that later one, which the server holds only where it held the earlier.
+pub(crate) fn leave_to_later(conn: &Connection) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "UPDATE answer_receipts AS earlier SET seen = 1
+          WHERE seen = 0 AND removal = 0
+            AND EXISTS (
+              SELECT 1 FROM answer_receipts later
+               WHERE later.subject = earlier.subject AND later.id = earlier.id
+                 AND later.kind IN ('update_item', 'update_edge')
+                 AND later.version IS NOT NULL AND later.fingerprint IS NOT NULL
+                 AND later.base_version = earlier.version
+                 AND later.base_fingerprint = earlier.fingerprint
+                 AND (later.answered_at, later.write_id) > (earlier.answered_at, earlier.write_id))",
+    )?
+    .execute([])?;
+    Ok(())
+}
+
 /// What the answers of the receipts `r` in `which` name (`device/shown-set-aside`).
 fn named(
     conn: &Connection,
@@ -1231,17 +1285,24 @@ pub(crate) fn receipt_types(
     Ok((types, edge_types))
 }
 
+/// The answers a catch-up reads, without those that wait for an item (`folder-setup/restored-item-not-given`).
 pub(crate) fn unseen_receipts(conn: &Connection, before: i64) -> Result<Vec<Receipt>, CoreError> {
     receipts_where(
         conn,
-        "WHERE seen = 0 AND answered_at < ?1 ORDER BY answered_at",
+        &format!(
+            "WHERE seen = 0 AND answered_at < ?1 AND NOT {WAITING_FOR_ITEM} ORDER BY answered_at"
+        ),
         [before],
     )
 }
 
+pub(crate) fn unshown_receipts(conn: &Connection) -> Result<Vec<Receipt>, CoreError> {
+    receipts_where(conn, "WHERE seen = 0 ORDER BY answered_at", [])
+}
+
 pub(crate) fn unseen_count(conn: &Connection) -> Result<usize, CoreError> {
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM answer_receipts WHERE seen = 0",
+        &format!("SELECT COUNT(*) FROM answer_receipts WHERE seen = 0 AND NOT {WAITING_FOR_ITEM}"),
         [],
         |row| row.get(0),
     )?;
@@ -1272,6 +1333,45 @@ pub(crate) fn set_aside(conn: &Connection, subject: Subject, id: &str) -> Result
 pub(crate) fn receipt_confirmed(conn: &Connection, receipt: &Receipt) -> Result<(), CoreError> {
     mark_seen(conn, &receipt.write_id)?;
     let_go_shown_of(conn, receipt.subject, &receipt.id)
+}
+
+/// Records what a fill found the server to hold, and lets go of the row set aside where it is that write's outcome or the writes made from it lead there.
+pub(crate) fn receipt_judged(conn: &Connection, receipt: &Receipt) -> Result<(), CoreError> {
+    mark_seen(conn, &receipt.write_id)?;
+    let Some((version, print)) = receipt.content_answered() else {
+        return Ok(());
+    };
+    let held = match receipt.subject {
+        Subject::Item => held_item(conn, &receipt.id)?.map(|item| RowAt::of_item(&item)),
+        Subject::Edge => held_edge(conn, &receipt.id)?.map(|edge| RowAt::of_edge(&edge)),
+    };
+    if let Some(held) = held
+        && ((held.version, held.fingerprint.as_deref()) == (version, Some(print))
+            || made_from(
+                conn,
+                (receipt.subject, &receipt.id),
+                (version, Some(print)),
+                &held,
+            )?)
+    {
+        let_go_of_row(conn, receipt.subject, &receipt.id)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn let_go_of_row(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+) -> Result<(), CoreError> {
+    conn.prepare_cached("DELETE FROM held_back WHERE subject = ?1 AND id = ?2")?
+        .execute(params![subject_name(subject), id])?;
+    Ok(())
+}
+
+pub(crate) fn rows_set_aside(conn: &Connection) -> Result<usize, CoreError> {
+    let count: i64 = conn.query_row("SELECT COUNT(*) FROM held_back", [], |row| row.get(0))?;
+    Ok(usize::try_from(count).unwrap_or_default())
 }
 
 /// `device/set-aside-let-go`: whether a write of this device that no event has shown gave the row content.
@@ -1359,12 +1459,17 @@ pub(crate) fn hold_before_taking(
 
 pub(crate) fn forget_receipts(conn: &Connection) -> Result<(), CoreError> {
     conn.execute("DELETE FROM answer_receipts", [])?;
+    super::meta_delete_under(conn, WAITS_FOR_ITEM)?;
     forget_events_taken(conn)?;
     crate::restored_rows::forget(conn)
 }
 
 pub(crate) fn forget_change_receipts(conn: &Connection) -> Result<(), CoreError> {
-    conn.execute("UPDATE answer_receipts SET seen = 1 WHERE seen = 0", [])?;
+    stop_waiting_unbound(conn)?;
+    conn.execute(
+        &format!("UPDATE answer_receipts SET seen = 1 WHERE seen = 0 AND NOT {WAITING_FOR_ITEM}"),
+        [],
+    )?;
     super::meta_delete_under(conn, READ_AHEAD)?;
     crate::restored_rows::forget_changes(conn)
 }
@@ -1954,7 +2059,13 @@ fn hold<T: serde::Serialize + serde::de::DeserializeOwned>(
         .execute(params![subject_name(subject), id, text])?;
     if added == 0
         && let Some(held) = held_row::<T>(conn, subject, id)?
-        && made_from(conn, (subject, id), &at(row), &at(&held))?
+        && let now = at(row)
+        && made_from(
+            conn,
+            (subject, id),
+            (now.version, now.fingerprint.as_deref()),
+            &at(&held),
+        )?
     {
         conn.prepare_cached("UPDATE held_back SET row = ?3 WHERE subject = ?1 AND id = ?2")?
             .execute(params![subject_name(subject), id, text])?;
@@ -1966,10 +2077,10 @@ fn hold<T: serde::Serialize + serde::de::DeserializeOwned>(
 fn made_from(
     conn: &Connection,
     (subject, id): (Subject, &str),
-    now: &RowAt,
+    now: (i64, Option<&str>),
     held: &RowAt,
 ) -> Result<bool, CoreError> {
-    if now.version <= held.version {
+    if now.0 <= held.version {
         return Ok(false);
     }
     let receipts = receipts_where(
@@ -1977,7 +2088,7 @@ fn made_from(
         "WHERE subject = ?1 AND id = ?2 AND removal = 0",
         params![subject_name(subject), id],
     )?;
-    let mut reached = (now.version, now.fingerprint.as_deref());
+    let mut reached = now;
     while reached.0 > held.version {
         let base = receipts
             .iter()

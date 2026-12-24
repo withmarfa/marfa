@@ -672,12 +672,12 @@ fn attempt(
         // Read before the transaction, which holds the store: a row the
         // filled copy does not hold is asked of the server. The answers come
         // first: the comparison lets go of those of a row whose read says nothing.
-        let unshown = crate::restored::unshown(core, &context.http(http), stop)?;
-        let lost = match unshown.lost {
+        let write_lost = crate::restored::unshown_lost(core, &context.http(http), stop)?;
+        let lost = match write_lost {
             true => None,
             false => crate::restored::compare(core, &context.http(http), stop)?,
         };
-        if unshown.lost || lost.as_ref().is_some_and(crate::restored::Lost::went_back) {
+        if write_lost || lost.as_ref().is_some_and(crate::restored::Lost::went_back) {
             let mut conn = core.conn()?;
             let tx = conn.transaction()?;
             if let Some(stopped) = store::restored::rolled_back(&tx)? {
@@ -692,9 +692,6 @@ fn attempt(
             let catalog = crate::catalog::load(&tx)?;
             if store::restored::in_folder(&tx)? {
                 crate::restored::keep_taken(&tx, &catalog, lost)?;
-                for id in &unshown.unproven {
-                    crate::folder::hold_to_judge(&tx, id)?;
-                }
             } else {
                 crate::restored::keep(&tx, &catalog, lost)?;
             }

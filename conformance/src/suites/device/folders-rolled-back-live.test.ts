@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
+import { MarfaClient } from "../../client/api.js";
 import { CliFolder } from "../../device/cli-adapter.js";
 import type { Outcome } from "../../device/protocol.js";
 import { tempFolder } from "../../utils/temp-folder.js";
@@ -894,9 +895,9 @@ describe("a folder that still owes the read of an edit the server answered", () 
     TIMEOUT,
   );
 
-  /** Another client edits the note four times, and the server then thins every version of it but the last it left. */
-  async function thinned(w: World, id: string): Promise<void> {
-    await editedElsewhere(w, id, 4);
+  /** Another client edits each note four times, and the server then thins every version of it but the last it left. */
+  async function thinned(w: World, ...ids: string[]): Promise<void> {
+    for (const id of ids) await editedElsewhere(w, id, 4);
     const config = (await w.operator().getConfig()).data as Record<
       string,
       unknown
@@ -906,8 +907,10 @@ describe("a folder that still owes the read of an edit the server answered", () 
       .updateConfig({ ...config, version_max_versions: 1 });
     expect(set.status, JSON.stringify(set.error)).toBe(200);
     await runJob(w.operator(), "version-thinning", AbortSignal.timeout(30_000));
-    const left = await w.client().getVersions(id);
-    expect(left.data.data).toHaveLength(1);
+    for (const id of ids) {
+      const left = await w.client().getVersions(id);
+      expect(left.data.data).toHaveLength(1);
+    }
   }
 
   it.each(["edited", "thinned"])(
@@ -961,6 +964,116 @@ describe("a folder that still owes the read of an edit the server answered", () 
       ).toContain("after the image\n");
     },
     TIMEOUT,
+  );
+
+  const ownerOf = (w: World): MarfaClient =>
+    new MarfaClient({ baseUrl: w.upstream(), controlSocket: w.socket() });
+
+  // Few answered writes are read a row at a time before a send, and many from the log.
+  it.each([3, 12])(
+    "writes no other text over any of %s edits that the thinned history does not show, where a send came first",
+    async (count) => {
+      const w = await world(`send-first-thinned-${String(count)}`);
+      const { a } = await followed(w, `send-first-thinned-${String(count)}`);
+      const image = await editedPastImage(w, a, count);
+      const names = notesNamed(count);
+      await w.restore(image);
+      await thinned(w, ...names.map((name) => idOf(a, name)));
+      expect(value(await a.pushSendOnly()).drain.answered).toBe(1);
+      value(await a.pullCatchingUp());
+      const held = files(a.dir);
+      expect(
+        names.filter((name) => !held[name]?.includes("after the image")),
+      ).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "writes no other text over an edit at a refill where another client purged the note, the owner restored an archive from before the edit and the history was thinned",
+    async () => {
+      const w = await world("owed-read-purged");
+      const { a } = await followed(w, "owed-read-purged");
+      const id = idOf(a);
+      const owner = ownerOf(w);
+      const archive = await w.client().exportArchive();
+      await sentUnread(w, a, "before the image", "after the archive");
+      w.answerInstead(() => undefined);
+      expect((await w.client().deleteItem(id)).ok).toBe(true);
+      expect((await owner.purgeItem(id, { version: 2 })).ok).toBe(true);
+      const restored = await owner.restoreArchive(archive.data);
+      expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
+      await thinned(w, id);
+      expect(await stops(a, "hydrate")).toBe(false);
+      value(await a.pullCatchingUp());
+      expect(files(a.dir)["Note.md"]).toContain("after the archive");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "stops at the push that brings the note back, where the key lost its reach of notes after the server was put back",
+    async () => {
+      const w = await world("owed-read-reach");
+      const made = await w.client().createFolder({
+        title: "owed-read-reach",
+        query: {},
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      const a = mac(w, "owed-read-reach").at("A");
+      value(await a.add(made.data.item.id));
+      writeFileSync(join(a.dir, "Note.md"), note("Note", "before the image"));
+      value(await a.push());
+      const id = idOf(a);
+      const image = await w.original.image();
+      await sentUnread(w, a, "before the image", "after the image");
+      await w.restore(image);
+      w.answerInstead(() => undefined);
+      await editedElsewhere(w, id, 2);
+      const key = (await w.client().getCurrentKey()).data;
+      const reads = async (notes: "none" | "write"): Promise<void> => {
+        const set = await ownerOf(w).updateKey(key.id, {
+          type_permissions: { ...key.type_permissions, "core.note": notes },
+        });
+        expect(set.ok, JSON.stringify(set.error)).toBe(true);
+      };
+      await reads("none");
+      expect((await w.client().getItem(id)).status).toBe(404);
+      expect(await stops(a, "hydrate")).toBe(false);
+      value(await a.push());
+      expect(files(a.dir)["Note.md"]).toContain("after the image");
+      await reads("write");
+      expect(await stops(a, "push")).toBe(true);
+      expect(files(a.dir)["Note.md"]).toContain("after the image");
+    },
+    TIMEOUT,
+  );
+
+  // The server's clock moves on and its log loses events, which a second run against the same image could not undo.
+  it(
+    "writes no other text over an edit the folder read back, where the log then aged past it and the history was thinned",
+    { retry: 0, timeout: TIMEOUT },
+    async ({ signal }) => {
+      const w = await world("shown-edit-aged");
+      const { a } = await followed(w, "shown-edit-aged");
+      const id = idOf(a);
+      const image = await w.original.image();
+      edit(a, "before the image", "after the image");
+      value(await a.push());
+      const cursor = value(await a.push()).catch_up.caught_up?.cursor;
+      expect(cursor).toBeDefined();
+      await w.restore(image);
+      await thinned(w, id);
+      await editedElsewhere(w, id, 2);
+      await ageLogPast(w, image, cursor!, signal);
+      const pushed = value(await a.push());
+      expect(pushed.catch_up.hydrated, "no refill ran").not.toBeNull();
+      expect(files(a.dir)["Note.md"]).toContain("after the image");
+      value(await a.push());
+      const texts = Object.values(files(a.dir)).join("\n");
+      expect(texts).toContain("after the image");
+      expect(texts).toContain("theirs 1");
+    },
   );
 });
 

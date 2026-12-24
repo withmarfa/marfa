@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 
 use rusqlite::Connection;
@@ -245,10 +245,11 @@ pub(crate) fn went_back(
         match judged(http, stop, &receipt, folder)? {
             Judged::Lost => return Err(CoreError::expired(format!("{LOST_WRITE}, {RESTORED}"))),
             found @ (Judged::Held | Judged::Unproven) => {
-                if found == Judged::Unproven && matches!(read, LogRead::Taken) {
+                let taken = matches!(read, LogRead::Taken);
+                if found == Judged::Unproven && taken {
                     crate::folder::hold_to_judge(&*core.conn()?, &receipt.id)?;
                 }
-                if read.marks() {
+                if taken || (read.marks() && found == Judged::Held) {
                     store::restored::receipt_confirmed(&*core.conn()?, &receipt)?;
                 }
             }
@@ -310,17 +311,13 @@ impl Judged {
 fn judged(http: &Http, stop: &AtomicBool, receipt: &Receipt, folder: bool) -> Result<Judged> {
     match receipt.subject {
         Subject::Item => match heard(read_item(http, stop, &receipt.id))? {
-            Some(row) => {
-                let server = row.map(|row| HeldItem {
-                    stamp: Stamp {
-                        version: row.item.version,
-                        updated_at: row.item.updated_at.clone(),
-                    },
-                    trashed: row.item.state == ItemState::Trashed.as_str(),
-                    fingerprint: row.item.fingerprint(),
-                });
-                item_judged(http, stop, receipt, folder, server)
-            }
+            Some(row) => item_judged(
+                http,
+                stop,
+                receipt,
+                folder,
+                row.map(|row| HeldItem::read(&row)),
+            ),
             None => Ok(Judged::Unheard),
         },
         Subject::Edge => Ok(match heard(read_edge(http, stop, &receipt.id))? {
@@ -349,8 +346,8 @@ fn item_judged(
     match (lost, server, receipt.content_answered()) {
         // The history holds only versions the item has left.
         (true, Some(server), Some((version, print))) if server.stamp.version > version => {
-            let held = heard(history_holds(http, stop, &receipt.id, version, print))?;
-            Ok(match held {
+            let held = heard(history_holds(http, stop, &receipt.id, &[(version, print)]))?;
+            Ok(match held.map(|held| held[0]) {
                 None | Some(None) if folder => Judged::Unproven,
                 None => Judged::Unheard,
                 Some(held) => Judged::lost(held != Some(true)),
@@ -372,116 +369,178 @@ fn edge_judged(receipt: &Receipt, folder: bool, server: Option<HeldEdge>) -> Jud
     )
 }
 
-/// What a folder's answers that no event has shown say of the server its copy was filled from.
-#[derive(Default)]
-pub(crate) struct Unshown {
-    pub(crate) lost: bool,
-    /// Items whose file waits to be judged (`folder-setup/restored-history-silent`).
-    pub(crate) unproven: HashSet<String>,
-}
-
-/// `folder-setup/restored-refill-judged`
-pub(crate) fn unshown(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Unshown> {
-    let mut receipts = {
-        let conn = core.conn()?;
+/// `folder-setup/restored-refill-judged`: whether the server a folder's copy was filled from again lost a write no event has shown. What the server is found to hold is recorded at once, so a fill that a limit ends asks for less the next time.
+pub(crate) fn unshown_lost(core: &Core, http: &Http, stop: &AtomicBool) -> Result<bool> {
+    let mut open = Vec::new();
+    {
+        let mut conn = core.conn()?;
         if !store::restored::in_folder(&conn)? {
-            return Ok(Unshown::default());
+            return Ok(false);
         }
-        store::restored::unseen_receipts(&conn, i64::MAX)?
-    };
-    // Another client's restore from the bin reads as a removal lost, where no event before it was taken.
-    receipts.retain(|receipt| !receipt.removal);
-    let mut unproven = Vec::new();
-    for receipt in receipts {
-        if store::restored::edge_write_followed(&*core.conn()?, &receipt)? {
+        let tx = conn.transaction()?;
+        store::restored::leave_to_later(&tx)?;
+        for receipt in store::restored::unshown_receipts(&tx)? {
+            // Another client's restore from the bin reads as a removal lost, where no event before it was taken.
+            if receipt.removal || store::restored::edge_write_followed(&tx, &receipt)? {
+                continue;
+            }
+            match filled(&tx, &receipt)? {
+                Filled::Judged(Judged::Lost) => return Ok(true),
+                Filled::Judged(_) => store::restored::receipt_judged(&tx, &receipt)?,
+                Filled::Absent if store::restored::waits_for_item(&tx, &receipt)? => {}
+                Filled::Absent | Filled::Later => open.push(receipt),
+            }
+        }
+        tx.commit()?;
+    }
+    let log = read_since(core, http, stop, &open)?;
+    let (shown, open): (Vec<_>, Vec<_>) = open.into_iter().partition(|receipt| log.shows(receipt));
+    {
+        let mut conn = core.conn()?;
+        let tx = conn.transaction()?;
+        for receipt in &shown {
+            store::restored::receipt_judged(&tx, receipt)?;
+        }
+        tx.commit()?;
+    }
+    let mut items: BTreeMap<String, Vec<Receipt>> = BTreeMap::new();
+    for receipt in open {
+        if receipt.subject == Subject::Item {
+            items.entry(receipt.id.clone()).or_default().push(receipt);
             continue;
         }
-        let filled = filled_since(&*core.conn()?, &receipt)?;
-        let found = match filled {
-            Some(Filled::Item(server)) => item_judged(http, stop, &receipt, true, Some(server))?,
-            Some(Filled::Edge(server)) => edge_judged(&receipt, true, Some(server)),
-            None => judged(http, stop, &receipt, true)?,
+        let found = match log.removed(Subject::Edge, &receipt.id) {
+            true => Judged::Held,
+            false => judged(http, stop, &receipt, true)?,
         };
+        let conn = core.conn()?;
         match found {
-            Judged::Held => {}
-            Judged::Lost => {
-                return Ok(Unshown {
-                    lost: true,
-                    ..Unshown::default()
-                });
-            }
-            Judged::Unproven => unproven.push(receipt),
+            Judged::Lost => return Ok(true),
             Judged::Unheard => {
-                store::restored::set_aside(&*core.conn()?, receipt.subject, &receipt.id)?;
+                store::restored::set_aside(&conn, Subject::Edge, &receipt.id)?;
+            }
+            _ => store::restored::receipt_judged(&conn, &receipt)?,
+        }
+    }
+    for (id, answers) in items {
+        // A write answered since the fill read its row can have left an earlier one.
+        let filled = filled_item(&*core.conn()?, &id)?.filter(|item| {
+            answers
+                .iter()
+                .all(|answer| answer.version <= Some(item.version))
+        });
+        let server = match filled {
+            Some(item) => Some(HeldItem::of(&item)),
+            None if log.removed(Subject::Item, &id) => None,
+            None => match heard(read_item(http, stop, &id))? {
+                Some(row) => row.map(|row| HeldItem::read(&row)),
+                None => {
+                    store::restored::set_aside(&*core.conn()?, Subject::Item, &id)?;
+                    continue;
+                }
+            },
+        };
+        match server {
+            Some(server) => {
+                if item_answers_lost(core, http, stop, &server, &answers)? {
+                    return Ok(true);
+                }
+            }
+            None => {
+                let conn = core.conn()?;
+                for answer in &answers {
+                    store::restored::wait_for_item(&conn, answer)?;
+                }
             }
         }
     }
-    if !unproven.is_empty() {
-        let shown = shown_in_log(core, http, stop, &unproven)?;
-        unproven.retain(|receipt| !shown.contains(&receipt.write_id));
-    }
-    Ok(Unshown {
-        lost: false,
-        unproven: unproven.into_iter().map(|receipt| receipt.id).collect(),
-    })
+    Ok(false)
 }
 
-enum Filled {
-    Item(HeldItem),
-    Edge(HeldEdge),
-}
-
-// The row as the fill brought it, where it stands in for a read: a write answered since the fill read its row can have left an earlier one.
-fn filled_since(conn: &Connection, receipt: &Receipt) -> Result<Option<Filled>> {
-    let Some((version, _)) = receipt.content_answered() else {
-        return Ok(None);
-    };
-    Ok(match receipt.subject {
-        Subject::Item => filled_item(conn, &receipt.id)?
-            .filter(|item| item.version >= version)
-            .map(|item| Filled::Item(HeldItem::of(&item))),
-        Subject::Edge => filled_edge(conn, &receipt.id)?
-            .filter(|edge| edge.version >= version)
-            .map(|edge| Filled::Edge(HeldEdge::of(&edge))),
-    })
-}
-
-// Which of the writes an event past the copy's cursor shows, where the log still holds that cursor's event; a read that fails shows no more than it read.
-fn shown_in_log(
+/// Judges the answers to one item, and the row set aside for it, by one read of its history.
+fn item_answers_lost(
     core: &Core,
     http: &Http,
     stop: &AtomicBool,
-    receipts: &[Receipt],
-) -> Result<HashSet<String>> {
-    let mut shown = HashSet::new();
-    let Some(check) = store::restored::log_check(&*core.conn()?)? else {
-        return Ok(shown);
-    };
-    let named = |subject: Subject, id: &str| {
-        receipts
-            .iter()
-            .any(|receipt| receipt.subject == subject && receipt.id == id)
-    };
-    let read = read_log_naming(http, stop, &check, &named, &mut |logged| {
-        match logged {
-            Logged::Afresh => shown.clear(),
-            Logged::Event(kind, payload) => {
-                let conn = core.conn()?;
-                shown.extend(
-                    store::restored::shown_by(&conn, &kind, &payload, None)?
-                        .into_iter()
-                        .map(|receipt| receipt.write_id),
-                );
+    server: &HeldItem,
+    answers: &[Receipt],
+) -> Result<bool> {
+    let id = &answers[0].id;
+    let row = store::restored::held_item(&*core.conn()?, id)?
+        .and_then(|row| Some((row.version, row.fingerprint()?)))
+        .filter(|(version, _)| *version < server.stamp.version);
+    let mut asked: Vec<(i64, &str)> = Vec::new();
+    for receipt in answers {
+        match (item_lost(receipt, Some(server)), receipt.content_answered()) {
+            (false, _) => {}
+            (true, Some((version, print))) if version < server.stamp.version => {
+                asked.push((version, print));
             }
+            (true, _) => return Ok(true),
         }
-        Ok(())
-    });
-    match read {
-        Err(CoreError::Canceled) => return Err(CoreError::Canceled),
-        Err(error) => crate::telemetry::degraded!(&error),
-        Ok(()) => {}
     }
-    Ok(shown)
+    let answered = asked.len();
+    asked.extend(
+        row.as_ref()
+            .map(|(version, print)| (*version, print.as_str())),
+    );
+    let held = match answered {
+        0 => Vec::new(),
+        _ => heard(history_holds(http, stop, id, &asked))?.unwrap_or(vec![None; asked.len()]),
+    };
+    if held.contains(&Some(false)) {
+        return Ok(true);
+    }
+    let mut conn = core.conn()?;
+    let tx = conn.transaction()?;
+    let row_unproven = match (&row, held.get(answered)) {
+        (Some((version, print)), Some(None)) => answered_as(&tx, id, *version, print)?,
+        _ => false,
+    };
+    if row_unproven || held[..answered].contains(&None) {
+        crate::folder::hold_to_judge(&tx, id)?;
+    }
+    for receipt in answers {
+        store::restored::receipt_judged(&tx, receipt)?;
+    }
+    if held.len() > answered {
+        store::restored::let_go_of_row(&tx, Subject::Item, id)?;
+    }
+    tx.commit()?;
+    Ok(false)
+}
+
+enum Filled {
+    Judged(Judged),
+    /// Brought at a later version, or at none that settles the write.
+    Later,
+    Absent,
+}
+
+fn filled(conn: &Connection, receipt: &Receipt) -> Result<Filled> {
+    Ok(match receipt.subject {
+        Subject::Item => match filled_item(conn, &receipt.id)? {
+            Some(item) if !item_lost(receipt, Some(&HeldItem::of(&item))) => {
+                Filled::Judged(Judged::Held)
+            }
+            Some(item)
+                if receipt
+                    .content_answered()
+                    .is_some_and(|(at, _)| at == item.version) =>
+            {
+                Filled::Judged(Judged::Lost)
+            }
+            Some(_) => Filled::Later,
+            None => Filled::Absent,
+        },
+        Subject::Edge => match filled_edge(conn, &receipt.id)? {
+            Some(edge) if receipt.version <= Some(edge.version) => {
+                Filled::Judged(edge_judged(receipt, true, Some(HeldEdge::of(&edge))))
+            }
+            Some(_) => Filled::Later,
+            None => Filled::Absent,
+        },
+    })
 }
 
 struct HeldItem {
@@ -491,6 +550,17 @@ struct HeldItem {
 }
 
 impl HeldItem {
+    fn read(row: &WireItemWithMetadata) -> Self {
+        Self {
+            stamp: Stamp {
+                version: row.item.version,
+                updated_at: row.item.updated_at.clone(),
+            },
+            trashed: row.item.state == ItemState::Trashed.as_str(),
+            fingerprint: row.item.fingerprint(),
+        }
+    }
+
     fn of(item: &Item) -> Self {
         Self {
             stamp: Stamp {
@@ -520,14 +590,15 @@ impl HeldEdge {
     }
 }
 
-/// Whether the server's history holds `version` with `fingerprint`, read oldest first up to it (`device/restored-same-content`); `None` where it holds no snapshot of that version.
+/// Whether the server's history holds each version `asked` with its fingerprint, read oldest first up to the latest (`device/restored-same-content`); `None` where it holds no snapshot of that version.
 fn history_holds(
     http: &Http,
     stop: &AtomicBool,
     id: &str,
-    version: i64,
-    fingerprint: &str,
-) -> Result<Option<bool>> {
+    asked: &[(i64, &str)],
+) -> Result<Vec<Option<bool>>> {
+    let latest = asked.iter().map(|(version, _)| *version).max();
+    let mut held = vec![None; asked.len()];
     let mut cursor: Option<String> = None;
     loop {
         let (id, after) = (id.to_string(), cursor.clone());
@@ -535,20 +606,19 @@ fn history_holds(
             http.version_page(&id, after.as_deref())
         })?;
         let Some(page) = page else {
-            return Ok(None);
+            return Ok(held);
         };
-
         for snapshot in &page.data {
-            if snapshot.version == version {
-                return Ok(Some(snapshot.fingerprint().as_deref() == Some(fingerprint)));
-            }
-            if snapshot.version > version {
-                return Ok(None);
+            for ((version, print), held) in asked.iter().zip(&mut held) {
+                if snapshot.version == *version {
+                    *held = Some(snapshot.fingerprint().as_deref() == Some(*print));
+                }
             }
         }
+        let past = page.data.last().map(|snapshot| snapshot.version) >= latest;
         match page.next_cursor {
-            Some(next) => cursor = Some(next),
-            None => return Ok(None),
+            Some(next) if !past => cursor = Some(next),
+            _ => return Ok(held),
         }
     }
 }
@@ -695,14 +765,13 @@ fn item_against(
     if server.version <= held.version {
         return Ok(Some(Against::Behind));
     }
+    let asked = [(held.version, print.as_str())];
     Ok(
-        heard(history_holds(http, stop, &held.id, held.version, &print))?.map(
-            |holds| match holds {
-                Some(true) => Against::Later,
-                Some(false) => Against::Behind,
-                None => Against::Unheld,
-            },
-        ),
+        heard(history_holds(http, stop, &held.id, &asked))?.map(|holds| match holds[0] {
+            Some(true) => Against::Later,
+            Some(false) => Against::Behind,
+            None => Against::Unheld,
+        }),
     )
 }
 
@@ -993,12 +1062,34 @@ impl Unfilled {
     }
 }
 
+/// What the log after the copy's last event shows of the rows asked about, where it was read to its head.
+#[derive(Default)]
+struct Since {
+    /// The writes shown since the last event that removed their row.
+    shown: HashMap<(Subject, String), HashSet<String>>,
+    /// The rows whose last event removed them.
+    removed: HashSet<(Subject, String)>,
+}
+
+impl Since {
+    fn shows(&self, receipt: &Receipt) -> bool {
+        self.shown
+            .get(&(receipt.subject, receipt.id.clone()))
+            .is_some_and(|shown| shown.contains(&receipt.write_id))
+    }
+
+    fn removed(&self, subject: Subject, id: &str) -> bool {
+        self.removed.contains(&(subject, id.to_string()))
+    }
+}
+
 // `device/restored-purge-read`: a read that fails or proves nothing leaves what was set aside.
-fn release_purged_since(core: &Core, http: &Http, stop: &AtomicBool) -> Result<()> {
-    let (check, unfilled) = {
+fn read_since(core: &Core, http: &Http, stop: &AtomicBool, open: &[Receipt]) -> Result<Since> {
+    let mut since = Since::default();
+    let (check, unfilled, folder) = {
         let conn = core.conn()?;
         let Some(check) = store::restored::log_check(&conn)? else {
-            return Ok(());
+            return Ok(since);
         };
         let (items, edges) = store::restored::held_back(&conn)?;
         let mut unfilled = Unfilled::default();
@@ -1014,18 +1105,25 @@ fn release_purged_since(core: &Core, http: &Http, stop: &AtomicBool) -> Result<(
                 unfilled.edges.insert(edge.id, at);
             }
         }
-        (check, unfilled)
+        (check, unfilled, store::restored::in_folder(&conn)?)
     };
-    if unfilled.items.is_empty() && unfilled.edges.is_empty() {
-        return Ok(());
+    if open.is_empty() && unfilled.items.is_empty() && unfilled.edges.is_empty() {
+        return Ok(since);
     }
-    let mut shown = Vec::new();
+    let asked: HashSet<(Subject, &str)> = open
+        .iter()
+        .map(|receipt| (receipt.subject, receipt.id.as_str()))
+        .collect();
+    let mut purges = Vec::new();
     let mut held_shown = HashSet::new();
-    let named = |subject: Subject, id: &str| unfilled.get(subject, id).is_some();
-    let read = read_log_naming(http, stop, &check, &named, &mut |logged| {
+    let named = |subject: Subject, id: &str| {
+        asked.contains(&(subject, id)) || unfilled.get(subject, id).is_some()
+    };
+    let read = read_log_naming(core, http, stop, check, &named, &mut |logged| {
         let (kind, payload) = match logged {
             Logged::Afresh => {
-                shown.clear();
+                since = Since::default();
+                purges.clear();
                 held_shown.clear();
                 return Ok(());
             }
@@ -1036,38 +1134,56 @@ fn release_purged_since(core: &Core, http: &Http, stop: &AtomicBool) -> Result<(
             (None, Some(edge)) => (Subject::Edge, edge.id.clone()),
             (None, None) => return Ok(()),
         };
+        let removes = store::restored::removes_row(&kind);
+        if removes {
+            since.shown.remove(&row);
+            since.removed.insert(row.clone());
+        } else if asked.contains(&(row.0, row.1.as_str())) {
+            since.removed.remove(&row);
+            let shown = store::restored::shown_by(&*core.conn()?, &kind, &payload, None)?;
+            let writes = shown.into_iter().map(|receipt| receipt.write_id);
+            since.shown.entry(row.clone()).or_default().extend(writes);
+        }
         let (Some(held), Some(carried)) = (
             unfilled.get(row.0, &row.1),
             store::restored::RowAt::carried(&payload),
         ) else {
             return Ok(());
         };
-        if store::restored::removes_row(&kind) {
+        if removes {
             let shown_first = held_shown.contains(&row);
-            shown.push((kind, *payload, shown_first));
+            purges.push((kind, *payload, shown_first));
         } else if held.same_as(&carried) {
             held_shown.insert(row);
         }
         Ok(())
     });
     match read {
-        Err(CoreError::Canceled) => return Err(CoreError::Canceled),
-        Err(error) => crate::telemetry::degraded!(&error),
-        Ok(()) => {}
+        Ok(true) => {}
+        // A purge can stand in the part not read.
+        Ok(false) => since = Since::default(),
+        Err(error) if matches!(error, CoreError::Canceled) || error.is_rate_limited() => {
+            return Err(error);
+        }
+        Err(error) => {
+            crate::telemetry::degraded!(&error);
+            since = Since::default();
+        }
     }
-    if shown.is_empty() {
-        return Ok(());
+    if purges.is_empty() {
+        return Ok(since);
     }
     let mut conn = core.conn()?;
     let tx = conn.transaction()?;
-    for (kind, payload, held_shown) in &shown {
+    for (kind, payload, held_shown) in &purges {
         let life = store::restored::life_before(&tx, kind, payload)?;
-        if store::restored::release_purged(&tx, kind, payload, *held_shown)? {
+        // `folder-setup/restored-item-not-given`: in a folder a purge shows no write.
+        if store::restored::release_purged(&tx, kind, payload, *held_shown)? && !folder {
             store::restored::receipts_seen_in(&tx, kind, payload, life.as_deref())?;
         }
     }
     tx.commit()?;
-    Ok(())
+    Ok(since)
 }
 
 #[derive(serde::Deserialize)]
@@ -1131,41 +1247,50 @@ enum Logged {
     Event(String, Box<EventPayload>),
 }
 
-// Only events after the copy's own last event, read in one stream that starts with it, prove anything.
+// Only events after the copy's own last event prove anything, read in one stream that starts with it, or in several that each start with the last event of the one before. Answers whether it read the log to its head.
 fn read_log_naming(
+    core: &Core,
     http: &Http,
     stop: &AtomicBool,
-    check: &store::restored::LogCheck,
+    mut check: store::restored::LogCheck,
     named: &dyn Fn(Subject, &str) -> bool,
     tell: &mut dyn FnMut(Logged) -> Result<()>,
-) -> Result<()> {
+) -> Result<bool> {
     #[cfg(debug_assertions)]
     if crate::fault::fails(|| "restore-check-log-read")
         || crate::fault::named("restore-check-log-read").is_some()
     {
         return Err(CoreError::Network("restore-check-log-read".into()));
     }
+    let bound = LOG_READ_TIMEOUT.min(crate::catch_up::whole_stream(core));
     let mut renewed = false;
     'read: loop {
-        tell(Logged::Afresh)?;
         let asked = (check.anchor - 1).to_string();
         let reader = ask_unless_stopped(stop, http, move |http| {
-            http.open_events(Some(&asked), None, LOG_READ_TIMEOUT)
+            http.open_events(Some(&asked), None, bound)
         })?;
+        let mut last = None;
         let opened_under = http.authorization();
         let mut frames = crate::sse::Frames::new(std::io::BufReader::new(reader));
         let mut head = None;
         let mut anchored = false;
         loop {
             crate::catch_up::refuse_if_stopped(stop)?;
-            let frame = frames
-                .next_frame()
-                .map_err(|error| CoreError::Network(error.to_string()))?;
+            let frame = match frames.next_frame() {
+                Ok(frame) => frame,
+                Err(error) => match last {
+                    Some(read) if crate::catch_up::past_its_bound(&error) => {
+                        check = read_to(read)?;
+                        continue 'read;
+                    }
+                    _ => return Err(CoreError::Network(error.to_string())),
+                },
+            };
             crate::catch_up::refuse_if_stopped(stop)?;
             let (id, name, data) = match frame {
                 Some(crate::sse::Frame::Event { id, name, data }) => (id, name, data),
                 Some(_) => continue,
-                None => return Ok(()),
+                None => return Ok(false),
             };
             let Some(at) = id.as_deref() else {
                 let payload = crate::reach::event_payload(name.as_deref(), None, &data)?;
@@ -1188,16 +1313,19 @@ fn read_log_naming(
                         }
                         crate::catch_up::renew_for_ended_stream(http, stop, opened_under, ended)?;
                         renewed = true;
+                        if let Some(read) = last {
+                            check = read_to(read)?;
+                        }
                         continue 'read;
                     }
-                    // Live, aged out, behind or reached anew: what was proved stands.
-                    _ => return Ok(()),
+                    // Aged out, behind or reached anew, where it is not live.
+                    _ => return Ok(kind == "stream_live"),
                 }
             };
             let at = crate::reach::cursor(at).ok_or_else(crate::reach::invalid)?;
             let head = head.ok_or_else(crate::reach::invalid)?;
             if at > head {
-                return Ok(());
+                return Ok(anchored);
             }
             if !anchored {
                 let payload = crate::reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
@@ -1208,33 +1336,46 @@ fn read_log_naming(
                         &store::restored::event_print(kind, &payload),
                     )
                 {
-                    return Ok(());
+                    tell(Logged::Afresh)?;
+                    return Ok(false);
                 }
                 anchored = true;
                 continue;
             }
             // An event the copy would have taken: this log is not the one it read.
             if at <= check.cursor {
-                return tell(Logged::Afresh);
+                tell(Logged::Afresh)?;
+                return Ok(false);
             }
             // Decoding every frame of a long log costs more than reading it.
-            if name.as_deref().is_some_and(|name| {
-                !name.starts_with("item.")
-                    && !name.starts_with("edge.")
-                    && name != "metadata.changed"
-            }) || !may_name(&data, named)
+            if name.as_deref().is_none_or(|name| {
+                name.starts_with("item.") || name.starts_with("edge.") || name == "metadata.changed"
+            }) && may_name(&data, named)
             {
-                continue;
+                let payload = crate::reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
+                let kind = name.clone().unwrap_or_else(|| payload.event_type.clone());
+                tell(Logged::Event(kind, Box::new(payload)))?;
             }
-            let payload = crate::reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
-            let kind = name.unwrap_or_else(|| payload.event_type.clone());
-            tell(Logged::Event(kind, Box::new(payload)))?;
+            last = Some((at, name, data));
         }
     }
 }
 
+fn read_to((at, name, data): (u64, Option<String>, String)) -> Result<store::restored::LogCheck> {
+    let payload = crate::reach::event_payload(name.as_deref(), Some(&at.to_string()), &data)?;
+    let kind = name.as_deref().unwrap_or(&payload.event_type);
+    Ok(store::restored::LogCheck {
+        cursor: at,
+        anchor: at,
+        print: store::restored::event_print(kind, &payload),
+    })
+}
+
 pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Option<Lost>> {
-    release_purged_since(core, http, stop)?;
+    let folder = store::restored::in_folder(&*core.conn()?)?;
+    if !folder {
+        read_since(core, http, stop, &[])?;
+    }
     let (held_items, held_edges, removals, restored) = {
         let conn = core.conn()?;
         if !store::restored::comparing(&conn)? {
@@ -1273,6 +1414,16 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
             unheard(Subject::Item, &held.id)?;
             continue;
         };
+        if folder && against != Against::Behind {
+            let conn = core.conn()?;
+            if against == Against::Unheld
+                && let Some(print) = held.fingerprint()
+                && answered_as(&conn, &held.id, held.version, &print)?
+            {
+                crate::folder::hold_to_judge(&conn, &held.id)?;
+            }
+            store::restored::let_go_of_row(&conn, Subject::Item, &held.id)?;
+        }
         match (against, server) {
             (Against::Same | Against::Later, Some(server))
                 if metadata_lost(&*core.conn()?, &held, &server)? =>
@@ -1433,6 +1584,12 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
         }
     }
     Ok(Some(lost))
+}
+
+/// Whether the server answered a write of this device with this version of the item.
+fn answered_as(conn: &Connection, id: &str, version: i64, print: &str) -> Result<bool> {
+    let own = store::restored::receipt_fingerprint(conn, Subject::Item, id, version)?;
+    Ok(own.as_deref() == Some(print))
 }
 
 fn removal_waits(conn: &Connection, id: &str, kind: WriteKind) -> Result<bool> {
