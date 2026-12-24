@@ -886,7 +886,7 @@ When a caller the operation admits sends `POST /restore` with an archive that `G
 
 ### `archive/restore-counts`
 
-When `POST /restore` succeeds, the server MUST carry the counts `imported`, `duplicates`, `edges_imported`, `edges_skipped`, `edges_skipped_reasons`, `blobs_imported`, `types_registered`, `types_skipped`, `edge_types_registered`, `edge_types_skipped`, `type_icons_added`, `type_icons_skipped`, `type_icons_skipped_reasons`, `sources_added`, `sources_skipped`, `sources_skipped_reasons`, `settings_added`, `settings_skipped`, `settings_dropped`, `secrets_to_set`, `connector_secrets_to_set`, `connector_states_added`, `connector_states_skipped`, `connector_agreements_added`, `connector_agreements_skipped`, `app_vendors_added`, `app_vendors_skipped`, `connector_mappings_added`, `connector_mappings_skipped`, `rows_imported` and `rows_skipped`, each for the kind of thing it counts, the list `settings_stored`, naming the settings `settings_added` counts, the list `settings_kept` (`archive/restore-settings-kept`), the lists `types_kept` and `edge_types_kept` (`archive/restore-definition-kept`, `archive/restore-edge-type-name-held`), and the lists `enforcement_added` and `enforcement_skipped`, each naming the enforcement settings it counts.
+When `POST /restore` succeeds, the server MUST carry the counts `imported`, `duplicates`, `edges_imported`, `edges_skipped`, `edges_skipped_reasons`, `blobs_imported`, `types_registered`, `types_skipped`, `edge_types_registered`, `edge_types_skipped`, `type_icons_added`, `type_icons_skipped`, `type_icons_skipped_reasons`, `sources_added`, `sources_skipped`, `sources_skipped_reasons`, `settings_added`, `settings_skipped`, `settings_dropped`, `secrets_to_set`, `connector_secrets_to_set`, `connector_states_added`, `connector_states_skipped`, `connector_agreements_added`, `connector_agreements_skipped`, `app_vendors_added`, `app_vendors_skipped`, `connector_mappings_added`, `connector_mappings_skipped`, `rows_imported` and `rows_skipped`, each for the kind of thing it counts, the list `settings_stored`, naming the settings `settings_added` counts, the list `settings_kept` (`archive/restore-settings-kept`), the list `links_taken` (`archive/restore-link-shared`), the lists `types_kept` and `edge_types_kept` (`archive/restore-definition-kept`, `archive/restore-edge-type-name-held`), and the lists `enforcement_added` and `enforcement_skipped`, each naming the enforcement settings it counts.
 
 **Tests:** `compliance/restore-archive.test.ts › answers the restore result fields on the first restore and on a repeat`.
 
@@ -1030,11 +1030,19 @@ When `POST /restore` reads an edge whose endpoint is an item in the bin, the ser
 
 ### `archive/restore-duplicate`
 
-When an archived item holds an id or a natural key that an item on the instance already holds, or a link that an item of its type already holds, the server MUST count it in `duplicates`.
+When an archived item holds an id or a natural key that an item on the instance already holds, or a link that an item of its type already holds, other than an item of the archive (`archive/restore-link-shared`), the server MUST count it in `duplicates`.
 
 **Reason:** a link is one item's within its type (`items/link-taken`).
 
 **Tests:** `compliance/restore-archive.test.ts › round-trips: archive export then restore accepts the same payload`, `› answers the restore result fields on the first restore and on a repeat`, `compliance/links.test.ts › counts an archived item whose link another item holds as a duplicate`.
+
+### `archive/restore-link-shared`
+
+When the only thing that keeps an archived item from being written is that another item of the same archive holds its link on the instance, the server MUST name it in `links_taken`, with its ID as `item_id` and the other item's as `held_by`, and not in the count `duplicates`.
+
+**Reason:** a type may gain a `link_field` after the archive was made, and two archived items may then share a link that only one can hold. The instance does not have the item left out, so counting it as a duplicate would say the opposite of what happened.
+
+**Tests:** `compliance/restore-definitions.test.ts › leaves out an archived item whose link another item of the archive has, and names both`.
 
 ### `archive/restore-duplicate-kept`
 
@@ -1148,7 +1156,7 @@ When `POST /restore` registers a type from a `type` line whose `description`, a 
 
 When an archive registers a type or an edge type that the instance holds with another definition, the server MUST leave the instance's definition as it is and name the type in `types_kept`, or the edge type in `edge_types_kept`.
 
-**Reason:** a type changes under its items, and replaying a backup must not overwrite work made since it (`archive/restore-duplicate-kept`). The archived items need no older definition (`archive/restore-items-shape-free`). The rule is the same for an archive another instance wrote, as when someone moves to an instance that already has a newer version of a plugin. A type the instance holds is not judged, so nothing in its archived definition refuses the archive.
+**Reason:** a type changes under its items, and replaying a backup must not overwrite work made since it (`archive/restore-duplicate-kept`). The archived items need no older definition (`archive/restore-items-shape-free`). The rule is the same for an archive another instance wrote, as when someone moves to an instance that already has a newer version of a plugin. A type the instance holds is not judged, so nothing in its archived definition refuses the archive. Archived rows of a table that the instance's type does not declare are kept too: `rows_imported` counts them, no read shows them, and an export carries them (`tables/archive-rows`).
 
 **Tests:** `compliance/restore-definitions.test.ts › restores the items of a type and an edge type changed since the backup, keeping and naming the instance's own`, `compliance/restore-types-any-order.test.ts › merges registrations into a non-empty store (kept: %s)`, `compliance/type-number-forms.test.ts › does not make an archived type differ from the one the instance holds`.
 
@@ -1286,11 +1294,11 @@ If `POST /restore` reads a `plugin` line that holds no `bundle` object, whose `n
 
 ### `archive/restore-plugin-bundle`
 
-If `POST /restore` reads a `plugin` line for a plugin that the instance has no record of, and its bundle holds no list of `types` or of `edge_types` whose every entry names its `id`, holds a type that `plugins/install-reserved-root` refuses, or holds a `connector` that the server cannot read, whose `source` or `edge_types` installing would refuse, or a kind of which names a `type` that is not the bundle's own or that the instance holds from anything but that plugin, then the server MUST answer `400 validation_error` with `details.entry` `instance.ndjson.gz`, `details.line` the line's number, `details.name` the plugin and `details.errors` naming each fault, and restore nothing of the archive.
+If `POST /restore` reads a `plugin` line for a plugin that the instance has no record of, and its bundle holds no list of `types` or of `edge_types` whose every entry names its `id`, holds a type that `plugins/install-reserved-root` refuses, or holds a `connector` that the server cannot read, whose `source` or `edge_types` installing would refuse, or a kind of which names a `type` that is not the bundle's own or not a type identifier (`types/id-grammar`), then the server MUST answer `400 validation_error` with `details.entry` `instance.ndjson.gz`, `details.line` the line's number, `details.name` the plugin and `details.errors` naming each fault, and restore nothing of the archive.
 
-**Reason:** a connector's source, its kinds' types and its edge types decide what its key may write, so a restore holds them to what an install does and is not a way around it. No other rule of installing holds a restore (`archive/restore-plugin-history`).
+**Reason:** a connector's source, its kinds' types and its edge types decide what its key may write, so a restore holds them to what an install does. A type that the instance holds from anything but the plugin refuses nothing: the record restores, and the connector's key does not write the type (`plugins/host-mint-holds`). No other rule of installing holds a restore (`archive/restore-plugin-history`).
 
-**Tests:** `compliance/restore-definitions.test.ts › refuses a plugin line whose connector would write more than an install lets it, naming each fault`.
+**Tests:** `compliance/restore-definitions.test.ts › refuses a plugin line whose connector would write more than an install lets it, naming each fault`, `› restores a backup whose plugin's type the owner has made their own since, with %s, and the connector's key does not write it`.
 
 ### `archive/restore-plugin-history`
 
@@ -1698,7 +1706,7 @@ If an archive records a snapshot ID that existing history already holds, then th
 
 Where `enforcement.strict_mode` names the type of an archived item that the restore would write, if the item sets a property that neither the instance's type nor, where the restore keeps one of the archive's types (`archive/restore-definition-kept`), the archive's declares, then the server MUST answer `400 invalid_properties`.
 
-**Reason:** a restore is not a way to plant an item that `POST /items` would refuse, and an item made before its type lost a field is one it took. An item whose ID, natural key or link the instance already holds is counted in `duplicates` and written nowhere, so the lever has nothing to judge. `types/strict-mode` states the lever and `types/strict-mode-code` the code it carries.
+**Reason:** a restore is not a way to plant an item that `POST /items` would refuse, and an item made before its type lost a field is one it took. An item whose ID, natural key or link is taken is written nowhere, so the lever has nothing to judge. `types/strict-mode` states the lever and `types/strict-mode-code` the code it carries.
 
 **Tests:** `compliance/schema-enforcement.test.ts › strict-on rejects the same unknown property arriving through the restore door`, `› strict-on counts a restored item the instance already holds as a duplicate`, `compliance/restore-definitions.test.ts › takes in strict mode a property the archive's definition of a kept type declares, and refuses one it does not`.
 

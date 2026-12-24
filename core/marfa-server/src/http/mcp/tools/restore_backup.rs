@@ -22,13 +22,13 @@ pub const NAME: &str = "marfa_restore_backup";
 const WAIT: Duration = Duration::from_secs(25);
 
 const KEPT_ROOM: usize = 4_000;
-const ROOM: usize = ANSWER_BUDGET_CHARS - 6_000 - 2 * KEPT_ROOM;
+const ROOM: usize = ANSWER_BUDGET_CHARS - 6_000 - 3 * KEPT_ROOM;
 
 const ADDS: &str = "A restore adds what this instance lacks and changes nothing it holds: an item, type, setting or file already here stays as it is.";
 const PREVIEW_NEXT: &str = "Nothing has been restored. Show the person what the backup holds and what a restore adds, and ask them; only if they agree, call marfa_restore_backup again with the same instance_id, name and allow_missing_files, and confirm.";
 const MISSING_NEXT: &str = "Nothing has been restored. The backup folder lacks files this backup names, listed in missing_files, so a restore with these arguments is refused. Ask the person to put them back in the backup folder, or, only if they agree to restore without them, preview again with allow_missing_files true.";
 const LEFT_OUT: &str = "The files listed in missing_files are left out: their items are restored without their bytes, and blobs_missing names them in the answer.";
-const RESTORED_NEXT: &str = "Restored. Tell the person what the restore added and skipped, which definitions types_kept and edge_types_kept say it kept here, which files blobs_missing names, and what not_restored says they must set again.";
+const RESTORED_NEXT: &str = "Restored. Tell the person what the restore added and skipped, which definitions types_kept and edge_types_kept say it kept here, which items links_taken says it left out, which files blobs_missing names, and what not_restored says they must set again.";
 const RUNNING_NEXT: &str = "The restore is still running, and goes on without this call. Call marfa_restore_backup again with the same arguments and confirm to get its outcome.";
 const REPEATED: &str = "This confirmation already restored the backup. This call changed nothing.";
 const STALE: &str = "This confirmation does not hold for this backup. This call changed nothing. Preview again to get a new confirmation.";
@@ -88,6 +88,9 @@ pub fn definition() -> Definition {
                 "blobs_missing": { "type": "array", "items": { "type": "string" },
                     "description": "Files the restore left out, whose items are restored without their bytes." },
                 "blobs_missing_left_out": { "type": "integer" },
+                "links_taken": { "type": "array", "items": { "type": "object" },
+                    "description": "Items the restore left out because another item of the backup has their link: each item_id, and the item it is held_by." },
+                "links_taken_left_out": { "type": "integer" },
                 "already_done": { "type": "boolean" },
                 "next": { "type": "string" },
             },
@@ -195,6 +198,7 @@ fn fit(answer: &mut Map<String, Value>) {
         ("blobs_missing", ROOM),
         ("types_kept", KEPT_ROOM),
         ("edge_types_kept", KEPT_ROOM),
+        ("links_taken", KEPT_ROOM),
     ] {
         let Some(Value::Array(names)) = answer.get_mut(key) else {
             continue;

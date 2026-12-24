@@ -17,7 +17,9 @@ import {
 } from "../../utils/fresh-server.js";
 import {
   connectorBundle,
+  connectorKey,
   fresh,
+  linkedHost,
   ownerKey,
 } from "../../utils/plugin-connector.js";
 import {
@@ -523,7 +525,131 @@ describe("definitions on an instance of their own", () => {
     });
   });
 
+  it("leaves out an archived item whose link another item of the archive has, and names both", async () => {
+    const id = `user.book_${fresh()}`;
+    const { client: writer } = await ownerKey(server, [
+      "schema.write",
+      "items.purge",
+    ]);
+    const fields = {
+      title: { type: "string" },
+      isbn: { type: "string" },
+    } as const;
+    expect((await writer.registerType({ id, fields })).status).toBe(201);
+    const book = async (title: string, isbn: string) => {
+      const properties = { title, isbn };
+      const made = await writer.createItem({ type: id, properties });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      return made.data.item.id;
+    };
+    const [first, second, other] = [
+      await book("first", "1"),
+      await book("second", "1"),
+      await book("other", "2"),
+    ];
+    const archive = (await writer.exportArchive({ type: id })).data;
+    for (const gone of [first, second, other]) {
+      expect((await writer.deleteItem(gone)).status).toBe(200);
+      expect((await writer.purgeItem(gone)).ok).toBe(true);
+    }
+    const gained = await writer.replaceType(id, {
+      id,
+      fields,
+      link_field: "isbn",
+    });
+    expect(gained.status, JSON.stringify(gained.error)).toBe(200);
+    // Another item on the instance has this link, so it is no repeat within the archive.
+    const holder = await book("holder", "2");
+
+    const restored = await local(server).restoreArchive(archive);
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    await expectMatchesSchema("POST", "/restore", 200, restored.data);
+    const [kept, left] =
+      (await writer.getItem(first)).status === 200
+        ? [first, second]
+        : [second, first];
+    expect((await writer.getItem(kept)).status).toBe(200);
+    expect((await writer.getItem(left)).status).toBe(404);
+    expect((await writer.getItem(other)).status).toBe(404);
+    expect((await writer.getItem(holder)).status).toBe(200);
+    expect(restored.data).toMatchObject({
+      imported: 1,
+      duplicates: 1,
+      links_taken: [{ item_id: left, held_by: kept }],
+    });
+
+    // The item that has the link is a duplicate now, and still one of the archive's.
+    const again = await local(server).restoreArchive(archive);
+    expect(again.data).toMatchObject({
+      imported: 0,
+      duplicates: 2,
+      links_taken: [{ item_id: left, held_by: kept }],
+    });
+  });
+
   describe("with a connector", () => {
+    it.each([
+      ["the same definition", {}],
+      ["another definition", { mine: { type: "string" } }],
+    ])(
+      "restores a backup whose plugin's type the owner has made their own since, with %s, and the connector's key does not write it",
+      async (_, more) => {
+        const part = fresh();
+        const name = `own-${part}`;
+        const held = connectorBundle(name, `own${part}`, `own${part}`);
+        const type = held.types[0]!.id as string;
+        const { client: writer } = await ownerKey(server, [
+          "schema.write",
+          "connectors.manage",
+          "items.purge",
+        ]);
+        expect((await writer.installPlugin(held)).status).toBe(201);
+        const note = await writer.createItem({
+          type: "core.note",
+          properties: { title: "kept" },
+        });
+        const archive = (await writer.exportArchive()).data;
+        expect((await writer.removePlugin(name)).status).toBe(200);
+        expect((await writer.deleteType(type)).status).toBe(200);
+        const own = await writer.registerType({
+          id: type,
+          description: "An entry a service holds.",
+          fields: { note: { type: "string" }, ...more },
+        } as never);
+        expect(own.status, JSON.stringify(own.error)).toBe(201);
+        const mine = await writer.createItem({
+          type,
+          properties: { note: "the owner's" },
+        });
+        expect(mine.status, JSON.stringify(mine.error)).toBe(201);
+        const lost = note.data.item.id;
+        expect((await writer.deleteItem(lost)).status).toBe(200);
+        expect((await writer.purgeItem(lost)).ok).toBe(true);
+
+        const restored = await local(server).restoreArchive(archive);
+        expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+        expect(restored.data).toMatchObject({ plugins_added: 1 });
+        expect((await writer.getItem(lost)).status).toBe(200);
+        const host = await linkedHost(server, `own ${part}`);
+        const minted = async () => {
+          const assigned = await writer.assignConnector(name, host.id);
+          expect(assigned.status, JSON.stringify(assigned.error)).toBe(200);
+          return (await connectorKey(server, host, name)).client;
+        };
+        const read = await (await minted()).getItem(mine.data.item.id);
+        expect(read.status).toBe(403);
+        expect(read.error?.error.code).toBe("type_not_permitted");
+
+        // The witness: once the plugin brings the type again, its key reads the item.
+        expect((await writer.removePlugin(name)).status).toBe(200);
+        expect((await writer.deleteType(type, true)).status).toBe(200);
+        expect((await writer.installPlugin(held)).status).toBe(201);
+        const again = await (await minted()).getItem(mine.data.item.id);
+        expect(again.status).toBe(200);
+      },
+      FRESH_SERVER_TIMEOUT_MS,
+    );
+
     const target = async () => {
       const id = `user.target_${fresh()}`;
       const { client: writer } = await ownerKey(origin, ["schema.write"]);
@@ -627,15 +753,6 @@ describe("definitions on an instance of their own", () => {
       const part = fresh();
       const name = `reach-${part}`;
       const owned = `user.owned_${part}`;
-      const other = `reach${part}.owned`;
-      const { client: writer } = await ownerKey(server, ["schema.write"]);
-      for (const id of [owned, other]) {
-        const registered = await writer.registerType({
-          id,
-          fields: { note: { type: "string" } },
-        });
-        expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-      }
       const held = connectorBundle(name, `reach${part}`, `reach${part}`);
       const connector = held.connector as Record<string, unknown>;
       const kinds = (type: string) => [
@@ -682,13 +799,16 @@ describe("definitions on an instance of their own", () => {
           { connector: { ...connector, kinds: kinds("core.note") } },
           "/connector/kinds/0/type",
         ],
-        [
-          {
-            types: [{ ...type, id: other }],
-            connector: { ...connector, kinds: kinds(other) },
-          },
-          "/connector/kinds",
-        ],
+        ...["*", "common.*"].map(
+          (id) =>
+            [
+              {
+                types: [{ ...type, id }],
+                connector: { ...connector, kinds: kinds(id) },
+              },
+              "/connector/kinds/0/type",
+            ] as const,
+        ),
         [
           { connector: { ...connector, edge_types: ["user.mine"] } },
           "/connector/edge_types/0",

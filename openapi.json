@@ -7762,7 +7762,7 @@
                 "$ref": "#/components/schemas/ConnectorProblems"
               },
               {
-                "description": "The source's current problems, by opaque key; `{}` if there are none."
+                "description": "The source's current problems, by opaque key; `{}` if there are none. Marfa adds one, keyed `type_not_brought:` and the type's ID, for each type of the connector's kinds that its plugin didn't bring, so its key can't write it."
               }
             ]
           },
@@ -16839,6 +16839,25 @@
           "error"
         ],
         "description": "An error response."
+      },
+      "RestoredLinkTaken": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The ID of the item Marfa left out.",
+            "example": "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "held_by": {
+            "type": "string",
+            "description": "The ID of the item that has the link."
+          }
+        },
+        "required": [
+          "item_id",
+          "held_by"
+        ],
+        "description": "An archived item that a restore left out, and the item that has its link."
       },
       "ConnectorSecretToSet": {
         "type": "object",
@@ -90181,7 +90200,14 @@
                     },
                     "duplicates": {
                       "type": "number",
-                      "description": "How many items Marfa skipped because their ID, natural key or link is already taken."
+                      "description": "How many items Marfa skipped because their ID, natural key or link is already taken on this instance. `links_taken` names those that share a link with another item of the archive, and they aren't counted here."
+                    },
+                    "links_taken": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RestoredLinkTaken"
+                      },
+                      "description": "The items Marfa left out because another item of the archive has their link. This happens when a type gained a `link_field` after the archive was made."
                     },
                     "edges_imported": {
                       "type": "number",
@@ -90388,7 +90414,7 @@
                     },
                     "rows_skipped": {
                       "type": "number",
-                      "description": "How many table rows Marfa skipped because their item was counted as a duplicate."
+                      "description": "How many table rows Marfa skipped because it wrote no item for them: the item is in `duplicates` or `links_taken`."
                     },
                     "not_restored": {
                       "type": "array",
@@ -90435,6 +90461,7 @@
                     "blobs_missing",
                     "entries_skipped",
                     "line_kinds_skipped",
+                    "links_taken",
                     "types_registered",
                     "types_skipped",
                     "types_kept",
@@ -90483,6 +90510,7 @@
                   "types_registered": 0,
                   "types_skipped": 3,
                   "types_kept": [],
+                  "links_taken": [],
                   "edge_types_registered": 0,
                   "edge_types_skipped": 0,
                   "edge_types_kept": [],
@@ -90551,7 +90579,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the body isn't an archive, lacks or repeats an entry, is from before 0.0.72 or a later version, or has an invalid line or one over 64 MiB.\n- `invalid_properties`: a `core` or `system` item breaks its type, or `strict_mode` refuses a property.\n- `invalid_schema`: an archived type or edge type has a part no client can read, named in `details.errors`.",
+            "description": "- `validation_error`: the body isn't an archive, lacks or repeats an entry, is from before 0.0.72 or a later version, or has an invalid line or one over 64 MiB.\n- `invalid_properties`: a `core` or `system` item breaks its type, or `strict_mode` refuses a property.\n- `invalid_schema`: an archived type or edge type has a part no client can read, or an `app.*` type has guidance.",
             "content": {
               "application/json": {
                 "schema": {
@@ -91679,7 +91707,14 @@
                     },
                     "duplicates": {
                       "type": "number",
-                      "description": "How many items Marfa skipped because their ID, natural key or link is already taken."
+                      "description": "How many items Marfa skipped because their ID, natural key or link is already taken on this instance. `links_taken` names those that share a link with another item of the archive, and they aren't counted here."
+                    },
+                    "links_taken": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RestoredLinkTaken"
+                      },
+                      "description": "The items Marfa left out because another item of the archive has their link. This happens when a type gained a `link_field` after the archive was made."
                     },
                     "edges_imported": {
                       "type": "number",
@@ -91886,7 +91921,7 @@
                     },
                     "rows_skipped": {
                       "type": "number",
-                      "description": "How many table rows Marfa skipped because their item was counted as a duplicate."
+                      "description": "How many table rows Marfa skipped because it wrote no item for them: the item is in `duplicates` or `links_taken`."
                     },
                     "not_restored": {
                       "type": "array",
@@ -91953,6 +91988,7 @@
                     "blobs_missing",
                     "entries_skipped",
                     "line_kinds_skipped",
+                    "links_taken",
                     "types_registered",
                     "types_skipped",
                     "types_kept",
@@ -92002,6 +92038,7 @@
                   "types_registered": 0,
                   "types_skipped": 1,
                   "types_kept": [],
+                  "links_taken": [],
                   "edge_types_registered": 0,
                   "edge_types_skipped": 0,
                   "edge_types_kept": [],
@@ -92062,7 +92099,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the backup doesn't read, lacks or repeats an entry, is from before 0.0.72 or a later version, or has an invalid line or one over 64 MiB.\n- `invalid_properties`: a `core` or `system` item breaks its type, or `strict_mode` refuses a property.\n- `invalid_schema`: an archived type or edge type has a part no client can read, named in `details.errors`.",
+            "description": "- `validation_error`: the backup doesn't read, lacks or repeats an entry, is from before 0.0.72 or a later version, or has an invalid line or one over 64 MiB.\n- `invalid_properties`: a `core` or `system` item breaks its type, or `strict_mode` refuses a property.\n- `invalid_schema`: an archived type or edge type has a part no client can read, or an `app.*` type has guidance.",
             "content": {
               "application/json": {
                 "schema": {

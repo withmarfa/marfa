@@ -20,6 +20,7 @@ const CONNECTION: &str = "system.connection";
 pub enum Restored {
     Written(i64),
     Duplicate,
+    LinkHeldBy(String),
 }
 
 /// The code a restored row of `source` is kept under: an app's source keeps no authority.
@@ -139,9 +140,9 @@ pub fn restore(
         None => None,
     };
     if let Some(link) = &link
-        && rows::link_holder(tx, type_id, link)?.is_some()
+        && let Some(holder) = rows::link_holder(tx, type_id, link)?
     {
-        return Ok(Restored::Duplicate);
+        return Ok(Restored::LinkHeldBy(holder));
     }
     super::write::refuse_undeclared(
         &unit.caller,

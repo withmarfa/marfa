@@ -1349,6 +1349,7 @@ describe("what a restore answers", () => {
         "blobs_imported",
         "blobs_missing",
         "duplicates",
+        "links_taken",
         "edge_types_registered",
         "edge_types_kept",
         "edge_types_skipped",
@@ -1406,6 +1407,7 @@ describe("what a restore answers", () => {
     expect(first.data).toEqual({
       imported: 2,
       duplicates: 0,
+      links_taken: [],
       edges_imported: 1,
       edges_skipped: 0,
       edges_skipped_reasons: {},
@@ -1466,6 +1468,7 @@ describe("what a restore answers", () => {
     expect(again.data).toEqual({
       imported: 0,
       duplicates: 2,
+      links_taken: [],
       edges_imported: 0,
       edges_skipped: 3,
       edges_skipped_reasons: {

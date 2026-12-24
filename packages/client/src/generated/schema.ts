@@ -11025,6 +11025,16 @@ export interface components {
                 };
             };
         };
+        /** @description An archived item that a restore left out, and the item that has its link. */
+        RestoredLinkTaken: {
+            /**
+             * @description The ID of the item Marfa left out.
+             * @example 0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            item_id: string;
+            /** @description The ID of the item that has the link. */
+            held_by: string;
+        };
         /** @description A secret setting of a plugin's connector to set again. */
         ConnectorSecretToSet: {
             /** @description The plugin whose connector declares the setting. */
@@ -52997,6 +53007,7 @@ export interface operations {
                      *       "types_registered": 0,
                      *       "types_skipped": 3,
                      *       "types_kept": [],
+                     *       "links_taken": [],
                      *       "edge_types_registered": 0,
                      *       "edge_types_skipped": 0,
                      *       "edge_types_kept": [],
@@ -53057,8 +53068,10 @@ export interface operations {
                     "application/json": {
                         /** @description How many items Marfa wrote. */
                         imported: number;
-                        /** @description How many items Marfa skipped because their ID, natural key or link is already taken. */
+                        /** @description How many items Marfa skipped because their ID, natural key or link is already taken on this instance. `links_taken` names those that share a link with another item of the archive, and they aren't counted here. */
                         duplicates: number;
+                        /** @description The items Marfa left out because another item of the archive has their link. This happens when a type gained a `link_field` after the archive was made. */
+                        links_taken: components["schemas"]["RestoredLinkTaken"][];
                         /** @description How many edges Marfa wrote. */
                         edges_imported: number;
                         /** @description How many edges Marfa skipped. */
@@ -53139,7 +53152,7 @@ export interface operations {
                         app_vendors_skipped: number;
                         /** @description How many table rows Marfa wrote. */
                         rows_imported: number;
-                        /** @description How many table rows Marfa skipped because their item was counted as a duplicate. */
+                        /** @description How many table rows Marfa skipped because it wrote no item for them: the item is in `duplicates` or `links_taken`. */
                         rows_skipped: number;
                         /** @description Each kind of thing an archive never holds, so the owner sets it up again on this instance: the owner's sign-in, keys, apps, webhooks, inbound endpoints, connector keys, the instance's addresses and name, and the logs. Then `enforcement` when the instance that wrote the archive couldn't read its enforcement settings, so the archive doesn't hold them. */
                         not_restored: components["schemas"]["NotRestored"][];
@@ -53158,7 +53171,7 @@ export interface operations {
             /**
              * @description - `validation_error`: the body isn't an archive, lacks or repeats an entry, is from before 0.0.72 or a later version, or has an invalid line or one over 64 MiB.
              *     - `invalid_properties`: a `core` or `system` item breaks its type, or `strict_mode` refuses a property.
-             *     - `invalid_schema`: an archived type or edge type has a part no client can read, named in `details.errors`.
+             *     - `invalid_schema`: an archived type or edge type has a part no client can read, or an `app.*` type has guidance.
              */
             400: {
                 headers: {
@@ -53825,6 +53838,7 @@ export interface operations {
                      *       "types_registered": 0,
                      *       "types_skipped": 1,
                      *       "types_kept": [],
+                     *       "links_taken": [],
                      *       "edge_types_registered": 0,
                      *       "edge_types_skipped": 0,
                      *       "edge_types_kept": [],
@@ -53877,8 +53891,10 @@ export interface operations {
                     "application/json": {
                         /** @description How many items Marfa wrote. */
                         imported: number;
-                        /** @description How many items Marfa skipped because their ID, natural key or link is already taken. */
+                        /** @description How many items Marfa skipped because their ID, natural key or link is already taken on this instance. `links_taken` names those that share a link with another item of the archive, and they aren't counted here. */
                         duplicates: number;
+                        /** @description The items Marfa left out because another item of the archive has their link. This happens when a type gained a `link_field` after the archive was made. */
+                        links_taken: components["schemas"]["RestoredLinkTaken"][];
                         /** @description How many edges Marfa wrote. */
                         edges_imported: number;
                         /** @description How many edges Marfa skipped. */
@@ -53959,7 +53975,7 @@ export interface operations {
                         app_vendors_skipped: number;
                         /** @description How many table rows Marfa wrote. */
                         rows_imported: number;
-                        /** @description How many table rows Marfa skipped because their item was counted as a duplicate. */
+                        /** @description How many table rows Marfa skipped because it wrote no item for them: the item is in `duplicates` or `links_taken`. */
                         rows_skipped: number;
                         /** @description Each kind of thing an archive never holds, so the owner sets it up again on this instance: the owner's sign-in, keys, apps, webhooks, inbound endpoints, connector keys, the instance's addresses and name, and the logs. Then `enforcement` when the instance that wrote the archive couldn't read its enforcement settings, so the archive doesn't hold them. */
                         not_restored: components["schemas"]["NotRestored"][];
@@ -53989,7 +54005,7 @@ export interface operations {
             /**
              * @description - `validation_error`: the backup doesn't read, lacks or repeats an entry, is from before 0.0.72 or a later version, or has an invalid line or one over 64 MiB.
              *     - `invalid_properties`: a `core` or `system` item breaks its type, or `strict_mode` refuses a property.
-             *     - `invalid_schema`: an archived type or edge type has a part no client can read, named in `details.errors`.
+             *     - `invalid_schema`: an archived type or edge type has a part no client can read, or an `app.*` type has guidance.
              */
             400: {
                 headers: {

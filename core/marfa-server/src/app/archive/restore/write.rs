@@ -82,6 +82,7 @@ pub(super) struct Archive {
     spools: [Scratch; LINE_FILES.len()],
     snapshots: Ids,
     mark_types: HashMap<String, String>,
+    item_ids: Ids,
     skipped: Vec<String>,
     unknown_kinds: Vec<String>,
     version: u64,
@@ -95,6 +96,7 @@ impl Archive {
             spools,
             snapshots,
             mark_types,
+            item_ids,
             carried,
             skipped,
             unknown_kinds,
@@ -105,6 +107,7 @@ impl Archive {
             spools,
             snapshots,
             mark_types,
+            item_ids,
             skipped,
             unknown_kinds,
             version: manifest.version,
@@ -154,6 +157,7 @@ struct Configured {
 struct Items {
     imported: usize,
     duplicates: usize,
+    links_taken: Vec<Value>,
     written: HashMap<u128, i64>,
 }
 
@@ -421,6 +425,7 @@ impl Commit {
         let retained_from = self.settings.clock.latest();
         let held = restored::held_snapshots(tx, self.archive.snapshots.each())?;
         let (mut imported, mut duplicates) = (0usize, 0usize);
+        let mut links_taken = Vec::new();
         let mut written: HashMap<u128, i64> = HashMap::new();
         for (row, line) in lines(&spools[LineFile::Items.slot()])?.enumerate() {
             let line = line?;
@@ -444,7 +449,13 @@ impl Commit {
                         written.insert(id, seq);
                     }
                 }
-                Restored::Duplicate => duplicates += 1,
+                Restored::LinkHeldBy(holder) if self.archive.item_ids.contains(&holder) => {
+                    links_taken.push(json!({
+                        "item_id": line.pointer("/item/id"),
+                        "held_by": holder,
+                    }));
+                }
+                Restored::Duplicate | Restored::LinkHeldBy(_) => duplicates += 1,
             }
             if (row + 1) % SETTLE_EVERY == 0 {
                 restored::settle(tx, catalog)?;
@@ -461,6 +472,7 @@ impl Commit {
         Ok(Items {
             imported,
             duplicates,
+            links_taken,
             written,
         })
     }
@@ -600,6 +612,7 @@ impl Commit {
             "line_kinds_skipped": self.archive.unknown_kinds,
         });
         // One literal of every member passes the macro's recursion limit.
+        answer["links_taken"] = json!(items.links_taken);
         answer["types_kept"] = json!(registered.types_kept);
         answer["edge_types_kept"] = json!(registered.edge_types_kept);
         if !unwritable.is_empty() {
