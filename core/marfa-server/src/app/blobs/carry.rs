@@ -9,6 +9,7 @@ use serde_json::json;
 use super::disk::Scratch;
 use super::rows::{self, Held};
 use super::store::{self, Answer, ByteStream, Failed, Hasher, Store};
+use super::upkeep::Spent;
 use super::{App, Blob, Hash, unavailable};
 use crate::app::access::Caller;
 use crate::app::faults::{FAIL_BLOB_READ, FAIL_BLOB_READ_SHORT, HOLD_BLOB_READ, Lie};
@@ -179,6 +180,9 @@ impl App {
                 return Ok(());
             }
         };
+        if !self.blobs.is_itself(&store).await {
+            return Ok(());
+        }
         let (hash, id, kind) = (blob.hash.clone(), store.id().to_string(), store.kind());
         self.write(&Caller::Server, "blob.copy_struck", move |unit| {
             if rows::strike_copy(unit.tx(), &hash, &id, &object, Some(found), &unit.at)? {
@@ -191,14 +195,22 @@ impl App {
             Ok(())
         })
         .await?;
-        if let Err(failure) = self.finish_deletion(&store, &blob.hash).await {
+        if let Err(failure) = self
+            .finish_deletion(&store, &blob.hash, &mut Spent::default())
+            .await
+        {
             tracing::warn!(?failure, "A struck copy's bytes wait for a later run");
         }
         Ok(())
     }
 
     // A read that fails, or finds no bytes, is an error, not an answer.
-    async fn reread(&self, store: &Store, object: &str, blob: &Blob) -> io::Result<Option<u64>> {
+    pub(super) async fn reread(
+        &self,
+        store: &Store,
+        object: &str,
+        blob: &Blob,
+    ) -> io::Result<Option<u64>> {
         let read = async {
             self.faults.hold(HOLD_BLOB_READ, None).await;
             if self.faults.fail(FAIL_BLOB_READ, None) {
@@ -226,7 +238,8 @@ impl App {
                 Store::S3(s3) => {
                     let size = match self.blobs.answer_of(store, &blob.hash, object).await {
                         Ok(Answer::Holds(size) | Answer::Foreign(size)) => size,
-                        Ok(Answer::Missing | Answer::Archived(_)) => {
+                        Ok(Answer::Missing) => return Err(io::ErrorKind::NotFound.into()),
+                        Ok(Answer::Archived(_)) => {
                             return Err(io::Error::other(
                                 "the store answered with no bytes to read",
                             ));

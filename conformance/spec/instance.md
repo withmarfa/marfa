@@ -90,7 +90,7 @@ While the object store or the backup folder does not take the copies that wait f
 
 ### `instance/attention-backup-store-title`
 
-While the object store or the backup folder does not take the copies that wait for it, when `GET /attention` completes its checks, the server MUST title the entry with the reference `store` `The backup folder is not there` while the disk of the backup folder is not there, `The backup folder is not answering` while a look at it does not answer, and, except where `instance/attention-backup-folder-held` or `instance/attention-backup-folder-access` names the title, otherwise `Files are waiting for their copy in the object store` or `Files are waiting for their copy in the backup folder`.
+While the object store or the backup folder does not take the copies that wait for it, when `GET /attention` completes its checks, the server MUST title the entry with the reference `store` `The backup folder is not there` while the disk of the backup folder is not there, `The backup folder is not answering` while a look at it does not answer, and, except where `instance/attention-backup-folder-held`, `instance/attention-backup-folder-access` or `instance/object-store-unmarked-title` names the title, otherwise `Files are waiting for their copy in the object store` or `Files are waiting for their copy in the backup folder`.
 
 **Reason:** a run that copied nothing because one file was refused is not a store that is gone, and the title says what is known.
 
@@ -1846,11 +1846,11 @@ When the server has put a backup, the server MUST keep every backup of its own t
 
 ### `instance/backup-thinning-daily`
 
-When the server has put a backup, the server MUST keep, of its own backups taken more than 24 hours before that backup, the newest of each of the 31 most recent UTC days that hold one, and delete the others.
+When the server has put a backup, the server MUST keep, of its own backups taken more than 24 hours before that backup, the newest of each of the 31 most recent UTC days that hold one, and delete the others unless `instance/object-store-unmarked` holds.
 
 **Reason:** the days kept are the days that hold a backup, not a span back on the clock. A server that was off for weeks keeps the newest backup of each of its last 31 backup days after its first new one. A clock jump does not add days with no backups to the count.
 
-**Tests:** `compliance/backup-thinning.test.ts › keeps the last day and the newest of each of the 31 older days that hold a backup, and deletes nothing that is not a listed backup of this instance`, `› keeps every backup when one is put 40 days after the last, and when the next comes six weeks later`.
+**Tests:** `compliance/backup-thinning.test.ts › keeps the last day and the newest of each of the 31 older days that hold a backup, and deletes nothing that is not a listed backup of this instance`, `› keeps every backup when one is put 40 days after the last, and when the next comes six weeks later`, `compliance/blob-store-bounds.test.ts › refuses a drop of the bucket's copy, thins no backup and deletes no part while the bucket lost the store's marker, and does each once it is back`.
 
 ### `instance/backup-thinning-newest`
 
@@ -1878,11 +1878,11 @@ While a backup that the server did not record putting is listed directly under `
 
 ### `instance/backup-parts-removed`
 
-Where `object_store_bucket` or `backup_path` is set, when the server has put a backup and has read the manifest of each backup listed directly under `<root>/backups/<instance id>/` and of each backup it records putting there, where `<root>` is `<object_store_prefix>` or `<backup_path>` and `<instance id>` is its own, the server MUST delete each part under `<root>/backup-parts/<instance id>/` that none of those manifests names and `instance/backup-parts-found-kept` does not keep.
+Where `object_store_bucket` or `backup_path` is set, when the server has put a backup and has read the manifest of each backup listed directly under `<root>/backups/<instance id>/` and of each backup it records putting there, where `<root>` is `<object_store_prefix>` or `<backup_path>` and `<instance id>` is its own, the server MUST delete each part under `<root>/backup-parts/<instance id>/` that none of those manifests names and `instance/backup-parts-found-kept` does not keep, unless `instance/object-store-unmarked` holds.
 
 **Reason:** a part that no backup names restores nothing, and thinning leaves such parts behind.
 
-**Tests:** `compliance/backup-parts.test.ts › deletes the parts no listed backup names once it has read every manifest, and none while one does not read`.
+**Tests:** `compliance/backup-parts.test.ts › deletes the parts no listed backup names once it has read every manifest, and none while one does not read`, `compliance/blob-store-bounds.test.ts › refuses a drop of the bucket's copy, thins no backup and deletes no part while the bucket lost the store's marker, and does each once it is back`.
 
 ### `instance/backup-parts-kept`
 
@@ -4482,6 +4482,28 @@ When the address rules let through a request to an attached object store after r
 **Reason:** the last copy run's refusal says what the store did then, so health that kept repeating it would name an address rule that no longer refuses. A later run of `blob-replicate` that fails for another reason still gives its own error in `backups.store_error`.
 
 **Tests:** `compliance/store-address-refused.test.ts › keeps an object store it attached before attached while the address rules refuse it, says why in health, attention and the store list, purges nothing, and uses the store again once its host is public`.
+
+### `instance/object-store-unmarked`
+
+When an attached object store answers a run of `blob-integrity`, `blob-replicate` or `blob-orphans`, or a backup, without the `.marfa-store` marker of the store the server attached, the server MUST answer `GET /health` with `backups.status` `failing` and a `backups.store_error` that says the bucket does not hold this store's marker, until that store answers with the marker.
+
+**Reason:** a bucket that was emptied, or an address that reaches another bucket, holds none of the copies the copy record names, and `stores/object-store-itself` keeps those copies on the record, so nothing else tells the owner. A request the store refuses or leaves unanswered shows neither that the marker is gone nor that it is back. A backup is still put, since refusing it would leave the owner with none newer, but it thins no backup and deletes no part there. A restart takes a bucket that holds no marker as a new store.
+
+**Tests:** `compliance/blob-store-bounds.test.ts › says in health, attention and the store list that the bucket lost the store's marker, purges nothing, still puts a backup, and clears once the marker is back`.
+
+### `instance/object-store-unmarked-title`
+
+While `instance/object-store-unmarked` holds, when `GET /attention` completes its checks, the server MUST include one entry of kind `backup` with the reference `store` and the title `The object store is not the one the server keeps copies in`.
+
+**Tests:** `compliance/blob-store-bounds.test.ts › says in health, attention and the store list that the bucket lost the store's marker, purges nothing, still puts a backup, and clears once the marker is back`.
+
+### `instance/object-store-unmarked-no-purge`
+
+While `instance/object-store-unmarked` holds, the server MUST NOT purge a blob.
+
+**Reason:** the server cannot read which files the backups in the store it attached name.
+
+**Tests:** `compliance/blob-store-bounds.test.ts › says in health, attention and the store list that the bucket lost the store's marker, purges nothing, still puts a backup, and clears once the marker is back`.
 
 ### `instance/object-store-refused-credentials`
 

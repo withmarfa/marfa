@@ -772,30 +772,23 @@ describe("a writer while a restore writes", () => {
     FRESH_SERVER_TIMEOUT_MS * 2 + 60_000,
   );
 
-  it("refuses an upload that finishes a queued deletion of its bytes while the restore runs, at once and naming the restore", async ({
+  it("refuses an upload that waits to be recorded when the restore starts, at once and naming the restore", async ({
     signal,
   }) => {
     const bytes = new TextEncoder().encode(
-      `an upload whose first attempt failed, ${uuidv7()}`,
+      `an upload not yet recorded, ${uuidv7()}`,
     );
     const hash = blobHash(bytes);
-    // A placing that fails leaves the deletion of its bytes queued, which the
-    // next upload of the same bytes finishes first.
-    await server.setFault("fail:blob-write");
-    const failed = await working.uploadBlob(bytes, "application/octet-stream");
-    expect(failed.status, JSON.stringify(failed.error)).toBe(507);
-    await server.clearFault();
-
-    await server.setFault("hold:blob-delete");
+    await server.setFault("hold:write=blob.upload");
     const uploading = working.uploadBlob(bytes, "application/octet-stream");
-    await server.waitForHold("hold:blob-delete", signal);
+    await server.waitForHold("hold:write", signal);
     const rows = carrying();
     await server.setFault("hold:restore:before-commit");
     const restoring = ownerClient().restoreArchive(rows.archive);
     await server.waitForHold("hold:restore:before-commit", signal);
     try {
       const started = performance.now();
-      await server.clearFault("hold:blob-delete");
+      await server.clearFault("hold:write");
       expectRefusedForTheRestore(
         "POST /blobs",
         await uploading,

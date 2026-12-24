@@ -203,7 +203,6 @@ impl App {
                 return Err(unavailable());
             }
         }
-        let disk = Store::Disk(self.blobs.disk.clone());
         let disk_id = self.blobs.disk.id().to_string();
         let mut copies = Vec::new();
         let mut placing = Vec::new();
@@ -233,13 +232,6 @@ impl App {
                     replaces: None,
                 });
                 continue;
-            }
-            if let Err(failure) = self.finish_deletion(&disk, &blob.hash).await {
-                tracing::warn!(
-                    ?failure,
-                    "A queued deletion of restored bytes did not finish"
-                );
-                return Err(unavailable());
             }
             placing.push((sealed.staged, blob, recorded));
         }

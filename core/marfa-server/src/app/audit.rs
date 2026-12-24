@@ -11,7 +11,7 @@ use super::refusal::{Refusal, Result};
 
 pub use expiry::{UNREAD, expire};
 
-const HOUSEKEEPING: [&str; 12] = [
+const HOUSEKEEPING: [&str; 13] = [
     "items.trash_purged",
     "items.feed_expired",
     "item.versions_thinned",
@@ -22,6 +22,7 @@ const HOUSEKEEPING: [&str; 12] = [
     "keys.purged",
     "blob.purge",
     "blob.copy_struck",
+    "blob.copy_found",
     "blob.copy_dropped",
     "blob.copy_replicated",
 ];
