@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use marfa_rules::catalog;
 use marfa_rules::edges::{Graph, Link, OnDelete};
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{OptionalExtension, Row, Transaction, params, params_from_iter};
@@ -252,11 +253,19 @@ pub(super) fn holds_type_under(
     Ok(false)
 }
 
-pub(super) fn to_types(tx: &Transaction<'_>, edge_type: &str) -> Result<Vec<String>> {
-    let mut statement = tx.prepare(
-        "SELECT DISTINCT i.type FROM edges e JOIN items i ON i.id = e.to_id \
-         WHERE e.edge_type = ?1 ORDER BY i.type",
-    )?;
+pub(super) fn types_at(
+    tx: &Transaction<'_>,
+    edge_type: &str,
+    end: catalog::End,
+) -> Result<Vec<String>> {
+    let column = match end {
+        catalog::End::From => "from_id",
+        catalog::End::To => "to_id",
+    };
+    let mut statement = tx.prepare(&format!(
+        "SELECT DISTINCT i.type FROM edges e JOIN items i ON i.id = e.{column} \
+         WHERE e.edge_type = ?1 ORDER BY i.type"
+    ))?;
     let found = statement.query_map([edge_type], |row| row.get(0))?;
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }

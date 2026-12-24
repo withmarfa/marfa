@@ -639,12 +639,11 @@ async fn an_upload_waits_on_a_late_deletion_of_its_bytes_and_answers_503_until_i
 
     instance.arm("store-check-deadline", Some("200"));
     instance.arm("hold:blob-delete", None);
-    let late = instance.put(&bytes).await;
-    assert_eq!(late.status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(late.code(), "blob_store_unavailable");
+    instance.run("blob-orphans").await;
     instance.when_held().await;
     let unfinished = instance.put(&bytes).await;
     assert_eq!(unfinished.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(unfinished.code(), "blob_store_unavailable");
 
     instance.app.faults.clear(Some("hold:blob-delete"));
     let began = Instant::now();
@@ -1296,14 +1295,44 @@ async fn an_object_store_reaching_another_bucket_takes_no_copy_and_the_blob_surv
 }
 
 #[tokio::test]
+async fn only_an_answer_about_the_marker_says_or_unsays_that_the_bucket_lost_it() {
+    let s3 = FakeS3::start().await;
+    let env = s3.settings(BUCKET, "blobs");
+    let instance = Instance::start(&pairs(&env)).await;
+    instance.replicated(&s3, b"kept in the first bucket").await;
+    let marker = marker_key("blobs");
+    let checked = async || {
+        let run = instance.run("blob-integrity").await;
+        assert_eq!(run["struck"], 0, "{run}");
+        let health = instance.call(Method::GET, "/health", None).await;
+        let error = health.body["backups"]["store_error"].as_str();
+        (
+            run["unreachable"] == 1,
+            error.is_some_and(|error| error.contains("does not hold this store's marker")),
+        )
+    };
+    s3.fail_gets(&marker, StatusCode::FORBIDDEN, "AccessDenied");
+    assert_eq!(checked().await, (true, false));
+    s3.answer_gets(&marker);
+    assert_eq!(checked().await, (false, false));
+
+    s3.swap_buckets();
+    assert_eq!(checked().await, (true, true));
+    s3.fail_gets(&marker, StatusCode::FORBIDDEN, "AccessDenied");
+    assert_eq!(checked().await, (true, true));
+    s3.answer_gets(&marker);
+    s3.swap_buckets();
+    assert_eq!(checked().await, (false, false));
+}
+
+#[tokio::test]
 async fn a_copy_written_to_another_bucket_than_the_one_answering_after_is_not_recorded() {
     let s3 = FakeS3::start().await;
     let env = s3.settings(BUCKET, "blobs");
     let instance = Instance::start(&pairs(&env)).await;
     let hash = instance.stored(b"written where the marker is not").await;
 
-    s3.swap_buckets();
-    s3.set_mode(Mode::SwapAfterPut);
+    s3.set_mode(Mode::NextPutElsewhere);
     let run = instance.failed_run("blob-replicate").await;
     assert_eq!(run["copied"], 0, "{run}");
     assert_eq!(instance.copies(&hash).await.len(), 1);
@@ -1445,9 +1474,17 @@ async fn replaced_during_integrity(kept: bool) -> (Instance, FakeS3, Value, Stri
     let s3 = FakeS3::start().await;
     let env = s3.settings(BUCKET, "blobs");
     let instance = Instance::start(&pairs(&env)).await;
-    let hash = instance
-        .replicated(&s3, b"replaced while integrity runs")
-        .await;
+    // The run reads both from the record, then waits at the one it checks first.
+    let mut hashes = [
+        instance
+            .replicated(&s3, b"replaced while integrity runs")
+            .await,
+        instance
+            .replicated(&s3, b"checked before or after it")
+            .await,
+    ];
+    hashes.sort();
+    let [first, hash] = hashes;
     let copies = instance.copies(&hash).await;
     let id = copies.iter().find(|copy| copy["kind"] == "s3").unwrap()["store_id"]
         .as_str()
@@ -1456,7 +1493,7 @@ async fn replaced_during_integrity(kept: bool) -> (Instance, FakeS3, Value, Stri
     let key = object_key(&s3, "blobs", &hash);
     let replaced = s3.stored(&key).unwrap();
 
-    let (release, arrived) = s3.hold_marker();
+    let (release, arrived) = s3.hold_next(&object_key(&s3, "blobs", &first));
     let control = instance.control.clone();
     let integrity = tokio::spawn(async move {
         let run = Request::builder()
@@ -1510,7 +1547,7 @@ async fn a_copy_replaced_during_an_integrity_run_is_not_struck_for_the_object_it
 #[tokio::test]
 async fn a_copy_replaced_during_an_integrity_run_is_not_stamped_for_the_object_it_replaced() {
     let (instance, _s3, result, hash, id) = replaced_during_integrity(true).await;
-    assert_eq!(result["verified"], 1, "{result}");
+    assert_eq!(result["verified"], 3, "{result}");
     unchecked_until_the_next_run(&instance, &hash, &id).await;
 }
 
@@ -2522,4 +2559,184 @@ async fn a_bucket_with_a_tenant_is_reached_under_its_name_with_the_colon_escaped
             .all(|path| path == "/tenant%3Abucket" || path.starts_with("/tenant%3Abucket/")),
         "{sent:?}"
     );
+}
+
+impl Instance {
+    async fn dropped_with_its_bytes_left(&self, hash: &str, kind: &str) {
+        let copies = self.copies(hash).await;
+        let copy = copies.iter().find(|copy| copy["kind"] == kind).unwrap();
+        let store = copy["store_id"].as_str().unwrap();
+        self.arm("fail:blob-delete", None);
+        let path = format!("/blobs/{hash}/copies/{store}");
+        let dropped = self.call(Method::DELETE, &path, None).await;
+        assert_eq!(dropped.status, StatusCode::OK, "{}", dropped.body);
+        self.app.faults.clear(Some("fail:blob-delete"));
+    }
+
+    async fn holds_only(&self, hash: &str, kind: &str) -> bool {
+        let copies = self.copies(hash).await;
+        copies.len() == 1 && copies[0]["kind"] == kind
+    }
+}
+
+#[tokio::test]
+async fn a_waiting_deletion_leaves_whole_bytes_the_backup_folder_no_longer_holds() {
+    let backup = TempDir::new().unwrap();
+    let path = backup.path().to_str().unwrap();
+    let instance = Instance::start(&[("MARFA_BACKUP_PATH", path)]).await;
+    let hash = instance.stored(b"whole on the disk alone").await;
+    instance.run("blob-replicate").await;
+    instance.dropped_with_its_bytes_left(&hash, "disk").await;
+    let listed = instance.call(Method::GET, "/blobs/stores", None).await;
+    let stores = listed.body["data"].as_array().unwrap();
+    let folder = stores.iter().find(|store| store["kind"] == "folder");
+    let hex = hash.strip_prefix("sha256:").unwrap();
+    let copy = Path::new(folder.unwrap()["locator"].as_str().unwrap())
+        .join(&hex[0..4])
+        .join(hex);
+    std::fs::remove_file(copy).unwrap();
+
+    let run = instance.run("blob-integrity").await;
+    assert_eq!(run["struck"], 1, "{run}");
+    assert!(instance.file(&hash).is_file());
+    assert!(instance.holds_only(&hash, "disk").await);
+}
+
+#[tokio::test]
+async fn a_waiting_deletion_leaves_whole_bytes_in_the_bucket_that_the_disk_no_longer_holds() {
+    for job in ["blob-integrity", "blob-replicate"] {
+        let s3 = FakeS3::start().await;
+        let env = s3.settings(BUCKET, "blobs");
+        let instance = Instance::start(&pairs(&env)).await;
+        let bytes = b"whole in the bucket alone";
+        let hash = instance.replicated(&s3, bytes).await;
+        instance.dropped_with_its_bytes_left(&hash, "s3").await;
+
+        std::fs::remove_file(instance.file(&hash)).unwrap();
+        instance.run(job).await;
+        object_key(&s3, "blobs", &hash);
+        instance.run("blob-integrity").await;
+        assert!(instance.holds_only(&hash, "s3").await, "{job}");
+        assert_eq!(instance.fetch(&hash).await.bytes, bytes);
+    }
+}
+
+#[tokio::test]
+async fn copies_a_bucket_does_not_take_leave_one_object_and_one_deletion_a_file() {
+    let s3 = FakeS3::start().await;
+    let env = s3.settings(BUCKET, "blobs");
+    let instance = Instance::start(&pairs(&env)).await;
+    let hash = instance.stored(b"tried again and again").await;
+    let under = objects_of("blobs", &hash);
+    let waiting = "SELECT count(*) FROM blob_pending_deletions";
+
+    s3.refuse_writes(&under);
+    for _ in 0..2 {
+        instance.failed_run("blob-replicate").await;
+        assert_eq!(instance.count(waiting), 1);
+    }
+    s3.allow_writes();
+    // Each write lands, and the answer about it does not name the store.
+    s3.set_mode(Mode::StripMetadata);
+    for _ in 0..2 {
+        instance.failed_run("blob-replicate").await;
+        assert_eq!(s3.objects_under(&under).len(), 1);
+        assert_eq!(instance.count(waiting), 1);
+    }
+
+    s3.set_mode(Mode::Normal);
+    instance.run("blob-replicate").await;
+    object_key(&s3, "blobs", &hash);
+    assert_eq!(instance.copies(&hash).await.len(), 2);
+    assert_eq!(instance.count(waiting), 0);
+}
+
+#[tokio::test]
+async fn a_waiting_deletion_keeps_altered_bytes_while_no_other_store_holds_the_file() {
+    let s3 = FakeS3::start().await;
+    let env = s3.settings(BUCKET, "blobs");
+    let instance = Instance::start(&pairs(&env)).await;
+    let hash = instance.replicated(&s3, b"altered on the disk").await;
+    instance.dropped_with_its_bytes_left(&hash, "disk").await;
+    std::fs::write(instance.file(&hash), b"ALTERED on the disk").unwrap();
+
+    s3.remove_object(&object_key(&s3, "blobs", &hash));
+    for _ in 0..2 {
+        instance.run("blob-integrity").await;
+        assert!(instance.file(&hash).is_file());
+    }
+    assert_eq!(instance.count("SELECT count(*) FROM blob_damaged_kept"), 1);
+    assert!(instance.copies(&hash).await.is_empty());
+}
+
+#[tokio::test]
+async fn an_upload_that_is_not_placed_leaves_the_bytes_whose_deletion_waits() {
+    let s3 = FakeS3::start().await;
+    let env = s3.settings(BUCKET, "blobs");
+    let instance = Instance::start(&pairs(&env)).await;
+    let bytes = b"uploaded again while its deletion waits";
+    let hash = instance.replicated(&s3, bytes).await;
+    instance.dropped_with_its_bytes_left(&hash, "disk").await;
+
+    instance.arm("fail:blob-write", None);
+    let refused = instance.put(bytes).await;
+    assert!(refused.status.is_server_error(), "{}", refused.body);
+    assert!(instance.file(&hash).is_file());
+}
+
+#[tokio::test]
+async fn an_altered_file_with_no_copy_is_read_again_only_once_it_changes() {
+    let instance = Instance::start(&[]).await;
+    let hash = instance.stored(b"altered, then put right").await;
+    let file = instance.file(&hash);
+    let whole = instance.dir.path().join("whole");
+    std::fs::copy(&file, &whole).unwrap();
+    std::fs::write(&file, b"ALTERED, then put right").unwrap();
+    let struck = instance.run("blob-integrity").await;
+    assert_eq!(struck["struck"], 1, "{struck}");
+
+    let first = instance.run("blob-integrity").await;
+    assert_eq!(first["bytes"], 23, "{first}");
+    let second = instance.run("blob-integrity").await;
+    assert_eq!(second["bytes"], 0, "{second}");
+
+    // The whole file comes back with the modification time the altered one had.
+    let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+    let back = std::fs::File::open(&whole).unwrap();
+    back.set_modified(modified).unwrap();
+    std::fs::rename(&whole, &file).unwrap();
+    let found = instance.run("blob-integrity").await;
+    assert_eq!(found["verified"], 1, "{found}");
+    assert_eq!(instance.fetch(&hash).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_file_purged_while_its_bytes_are_read_is_not_said_to_be_found() {
+    let instance = Instance::start(&[("MARFA_BLOB_CLEANUP_GRACE_SECONDS", "0")]).await;
+    let hash = instance.stored(b"purged while it is found again").await;
+    let away = instance.dir.path().join("away");
+    std::fs::rename(instance.file(&hash), &away).unwrap();
+    instance.run("blob-integrity").await;
+    std::fs::rename(&away, instance.file(&hash)).unwrap();
+    instance.run("blob-orphans").await;
+    instance.app.clock.advance(1).unwrap();
+
+    instance.arm("hold:blob-read", None);
+    let looking = instance.run("blob-integrity");
+    let purging = async {
+        instance.when_held().await;
+        let release = async {
+            let began = Instant::now();
+            while instance.count("SELECT count(*) FROM blobs") > 0 {
+                assert!(began.elapsed() < Duration::from_secs(4), "not purged");
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            instance.app.faults.clear(Some("hold:blob-read"));
+        };
+        tokio::join!(instance.run("blob-orphans"), release);
+    };
+    tokio::join!(looking, purging);
+    assert!(!instance.file(&hash).exists());
+    let said = "SELECT count(*) FROM audit_log WHERE action = 'blob.copy_found'";
+    assert_eq!(instance.count(said), 0);
 }

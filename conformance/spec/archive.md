@@ -640,17 +640,25 @@ If a caller without `connectors.manage` sends `POST /restore` with an archive ho
 
 ### `archive/restore-connector-permission-once`
 
-If a restore needs `connectors.manage` under more than one of `plugins/restore-connector-permission`, `archive/restore-connector-settings-permission` and `archive/restore-connector-mapping-permission`, then the server MUST answer one `403 forbidden` whose `details.plugins`, `details.connector_settings` and `details.connector_mappings` each name what its own statement names.
+If a restore needs `connectors.manage` under more than one of `plugins/restore-connector-permission`, `archive/restore-connector-settings-permission`, `archive/restore-connector-mapping-permission`, `archive/restore-connector-state-permission`, `archive/restore-connector-agreement-permission`, `archive/restore-connector-item-linked`, `archive/restore-connector-item-mapped` and `archive/restore-connector-item-owners`, then the server MUST answer one `403 forbidden` whose `details.plugins`, `details.connector_settings`, `details.connector_mappings`, `details.connector_states`, `details.connector_agreements` and `details.connector_types` each name what its own statement names.
 
 **Reason:** the caller learns from one answer everything the restore needs `connectors.manage` for.
 
-**Tests:** `compliance/connector-mapping.test.ts › keeps the mapping through an export and a restore, restores a version 2 archive, and refuses a mapping line to a key without connectors.manage`.
+**Tests:** `compliance/connector-mapping.test.ts › keeps the mapping through an export and a restore, restores a version 2 archive, and refuses a mapping line to a key without connectors.manage`, `compliance/restore-connector-records-permission.test.ts › names each source once, in order, and at most 100 sources of agreements`.
 
 ### `archive/restore-connector-state`
 
 When `POST /restore` reads a `connector_state` line, the server MUST store that state document only where the instance holds none for the source, and replace none it holds.
 
 **Tests:** `compliance/export-instance-lines.test.ts › restores the settings, connector state and agreements the instance lacks, and replaces none it holds or cleared since`.
+
+### `archive/restore-connector-state-permission`
+
+If an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `connectors.manage`, sends that restore for an archive that holds a `connector_state` line for a source the instance holds no state document for, then the server MUST answer `403 forbidden` with `details.required_scope` `connectors.manage` and `details.connector_states` naming each such source.
+
+**Reason:** a connector acts at its service by its state, and only the connector's own key writes it (`connectors/state-own-key-only`).
+
+**Tests:** `compliance/restore-connector-records-permission.test.ts › refuses an app without connectors.manage an archive that would store a connector's state, writing no item, file or state, which an app holding it restores`, `› names each source once, in order, and at most 100 sources of agreements`.
 
 ### `archive/archive-connector-agreements`
 
@@ -665,6 +673,52 @@ When the credential requesting `GET /export?format=archive` holds `connectors.ma
 When `POST /restore` reads a `connector_agreement` line whose item the instance holds once the archive's items are written, the server MUST store that agreement only where the instance holds none for the source and the item, and replace none it holds.
 
 **Tests:** `compliance/export-instance-lines.test.ts › restores the settings, connector state and agreements the instance lacks, and replaces none it holds or cleared since`.
+
+### `archive/restore-connector-agreement-permission`
+
+If an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `connectors.manage`, sends that restore for an archive that holds a `connector_agreement` line for an item the instance or the archive holds, where the instance holds no agreement for the line's source and item, then the server MUST answer `403 forbidden` with `details.required_scope` `connectors.manage` and `details.connector_agreements` naming the source of each such agreement, up to 100 sources.
+
+**Reason:** an agreement decides which record at the service an item stands for, so a connector that reads one changes that record.
+
+**Tests:** `compliance/restore-connector-records-permission.test.ts › refuses an app without connectors.manage an archive that would store an agreement for an item the archive carries, writing no item, file or agreement, which an app holding it restores`, `› refuses an app without connectors.manage an archive that would store an agreement for an item the instance holds and the archive does not carry`, `› names each source once, in order, and at most 100 sources of agreements`, `› holds a backup restore to the same rule: it restores while the instance holds the backup's agreements, and needs connectors.manage once one is gone`.
+
+### `archive/restore-connector-item-linked`
+
+If an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `connectors.manage`, sends that restore for an archive that holds an item, which the instance holds under neither its ID, its natural key nor its link, of a type that names a `link_field` on the instance, or in the archive where the instance does not hold the type, that a plugin could register (`plugins/install-reserved-root`) and that the token may not write, then the server MUST answer `403 forbidden` with `details.required_scope` `connectors.manage` and `details.connector_types` naming each such type, up to 100 types.
+
+**Reason:** a type names a `link_field` to hold a service's own ID (`types/link-field`), and a connector that finds an item of its own type acts on the service's record by it. Only a plugin registers a connector's own type, so a type under `core`, `system`, `marfa`, `app` or `user` needs nothing here.
+
+**Tests:** `compliance/restore-connector-records-permission.test.ts › refuses an app that may not write the type an item of a type with a link_field the instance lacks, whatever its source, and restores it for one that may or that holds connectors.manage`, `› refuses it where the archive registers the type, and registers nothing`, `› asks nothing for a type the instance holds with no link_field, whatever the archive's own definition names`.
+
+### `archive/restore-connector-item-mapped`
+
+If an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `connectors.manage`, sends that restore for an archive that holds an item, which the instance holds under neither its ID, its natural key nor its link, under the source of an installed plugin's connector and of a type its key reaches through the mapping (`plugins/reach-target-own-source`) for a kind whose `direction` is not `in` and whose own type names a `link_field`, then the server MUST answer `403 forbidden` with `details.required_scope` `connectors.manage` and `details.connector_types` naming each such type, up to 100 types.
+
+**Reason:** the connector takes the item for one of its own, and no app writes an item under a connector's source, whatever types it may write.
+
+**Tests:** `compliance/restore-connector-records-permission.test.ts › refuses an item on a type a two-way connector's mapping names where the connector reaches it, and no other item of that type`.
+
+### `archive/restore-connector-item-owners`
+
+If an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `connectors.manage`, sends that restore for an archive that holds an item, which the instance holds under neither its ID, its natural key nor its link, that an installed plugin's connector reaches as one of the owner's items through a kind whose own type names a `link_field` (`plugins/reach-owner-write`), and of a type the token may not write, then the server MUST answer `403 forbidden` with `details.required_scope` `connectors.manage` and `details.connector_types` naming each such type, up to 100 types.
+
+**Reason:** the connector carries the owner's items of that type to its service, so the item would be written there.
+
+**Tests:** `compliance/restore-connector-records-permission.test.ts › refuses an item on a type a two-way connector's mapping names where the connector reaches it, and no other item of that type`.
+
+### `archive/restore-connector-records-unwritten`
+
+When the server refuses a restore under `archive/restore-connector-state-permission`, `archive/restore-connector-agreement-permission`, `archive/restore-connector-item-linked`, `archive/restore-connector-item-mapped` or `archive/restore-connector-item-owners`, the server MUST write none of the archive's items, types, files, states and agreements.
+
+**Tests:** `compliance/restore-connector-records-permission.test.ts › refuses an app that may not write the type an item of a type with a link_field the instance lacks, whatever its source, and restores it for one that may or that holds connectors.manage`, `› refuses it where the archive registers the type, and registers nothing`, `compliance/restore-connector-records-permission.test.ts › refuses an app without connectors.manage an archive that would store a connector's state, writing no item, file or state, which an app holding it restores`, `› refuses an app without connectors.manage an archive that would store an agreement for an item the archive carries, writing no item, file or agreement, which an app holding it restores`, `› refuses an app without connectors.manage an archive that would store an agreement for an item the instance holds and the archive does not carry`, `› holds a backup restore to the same rule: it restores while the instance holds the backup's agreements, and needs connectors.manage once one is gone`.
+
+### `archive/restore-connector-records-none`
+
+When an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `connectors.manage`, sends that restore for an archive that `archive/restore-connector-state-permission`, `archive/restore-connector-agreement-permission`, `archive/restore-connector-item-linked`, `archive/restore-connector-item-mapped` and `archive/restore-connector-item-owners` name nothing in, the server MUST restore the archive as it would for a token that also holds `connectors.manage`.
+
+**Reason:** such an archive stores nothing a connector acts by, whatever it holds that the instance holds too.
+
+**Tests:** `compliance/restore-connector-records-permission.test.ts › restores for an app without connectors.manage an archive whose states and agreements the instance holds, or whose agreements name an item neither holds, and changes none`, `› holds a backup restore to the same rule: it restores while the instance holds the backup's agreements, and needs connectors.manage once one is gone`, `› restores an item of a type with a link_field under a root no plugin's type sits under, from an archive and from a backup, for an app that may not write the type`.
 
 ### `archive/archive-no-webhooks`
 
@@ -886,7 +940,7 @@ When a caller the operation admits sends `POST /restore` with an archive that `G
 
 ### `archive/restore-counts`
 
-When `POST /restore` succeeds, the server MUST carry the counts `imported`, `duplicates`, `edges_imported`, `edges_skipped`, `edges_skipped_reasons`, `blobs_imported`, `types_registered`, `types_skipped`, `edge_types_registered`, `edge_types_skipped`, `type_icons_added`, `type_icons_skipped`, `type_icons_skipped_reasons`, `sources_added`, `sources_skipped`, `sources_skipped_reasons`, `settings_added`, `settings_skipped`, `settings_dropped`, `secrets_to_set`, `connector_secrets_to_set`, `connector_states_added`, `connector_states_skipped`, `connector_agreements_added`, `connector_agreements_skipped`, `app_vendors_added`, `app_vendors_skipped`, `connector_mappings_added`, `connector_mappings_skipped`, `rows_imported` and `rows_skipped`, each for the kind of thing it counts, the list `settings_stored`, naming the settings `settings_added` counts, the list `settings_kept` (`archive/restore-settings-kept`), the list `links_taken` (`archive/restore-link-shared`), the lists `types_kept` and `edge_types_kept` (`archive/restore-definition-kept`, `archive/restore-edge-type-name-held`), and the lists `enforcement_added` and `enforcement_skipped`, each naming the enforcement settings it counts.
+When `POST /restore` succeeds, the server MUST carry the counts `imported`, `duplicates`, `edges_imported`, `edges_skipped`, `edges_skipped_reasons`, `blobs_imported`, `blobs_not_lent`, `types_registered`, `types_skipped`, `edge_types_registered`, `edge_types_skipped`, `edge_types_skipped_reasons`, `type_icons_added`, `type_icons_skipped`, `type_icons_skipped_reasons`, `sources_added`, `sources_skipped`, `sources_skipped_reasons`, `settings_added`, `settings_skipped`, `settings_dropped`, `secrets_to_set`, `connector_secrets_to_set`, `connector_states_added`, `connector_states_skipped`, `connector_agreements_added`, `connector_agreements_skipped`, `app_vendors_added`, `app_vendors_skipped`, `connector_mappings_added`, `connector_mappings_skipped`, `rows_imported` and `rows_skipped`, each for the kind of thing it counts, the list `settings_stored`, naming the settings `settings_added` counts, the list `settings_kept` (`archive/restore-settings-kept`), the list `links_taken` (`archive/restore-link-shared`), the lists `types_kept` and `edge_types_kept` (`archive/restore-definition-kept`, `archive/restore-edge-type-name-held`), and the lists `enforcement_added` and `enforcement_skipped`, each naming the enforcement settings it counts.
 
 **Tests:** `compliance/restore-archive.test.ts › answers the restore result fields on the first restore and on a repeat`.
 
@@ -1004,9 +1058,85 @@ When `POST /restore` answers `503 blob_store_unavailable`, the server MUST NOT w
 
 When `POST /restore` skips an edge, the server MUST count it in `edges_skipped_reasons` under exactly one of these reasons: `already_present` when the instance already holds the edge, `endpoint_missing` when, once the archive's items are written, the instance holds no item under an endpoint's id, in the bin or out of it, `malformed` when the line does not give both endpoints and the edge type as strings, and otherwise the error code that `POST /edges` would answer for the edge, other than `edge_type_not_found`, which a restore does not give (`archive/restore-edges-unregistered`).
 
-**Reason:** a restore judges each edge as `POST /edges` does, except where `archive/restore-edges-bin`, `archive/restore-edges-unregistered`, `archive/restore-edges-end-unregistered` and `edges/properties-restore-kept` say otherwise and for an `in-folder` edge to a revoked folder, which it keeps as the folder kept it (`edges/folder-revoked-keeps`). It skips an edge it refuses rather than refusing the archive.
+**Reason:** a restore judges each edge as `POST /edges` does, except where `archive/restore-edge-access-own`, `archive/restore-edge-access-backup`, `archive/restore-edge-access-unregistered`, `archive/restore-edges-bin`, `archive/restore-edges-unregistered`, `archive/restore-edges-end-unregistered` and `edges/properties-restore-kept` say otherwise and for an `in-folder` edge to a revoked folder, which it keeps as the folder kept it (`edges/folder-revoked-keeps`). It skips an edge it refuses rather than refusing the archive.
 
-**Tests:** `compliance/restore-archive.test.ts › answers the restore result fields on the first restore and on a repeat`, `› counts an edge that POST /edges would refuse under the code of its refusal, and keeps one whose type nothing registers`, `compliance/archive-scalars.test.ts › refuses an invalid edge version even when its endpoint is missing`.
+**Tests:** `compliance/restore-archive.test.ts › answers the restore result fields on the first restore and on a repeat`, `› counts an edge that POST /edges would refuse under the code of its refusal, and keeps one whose type nothing registers`, `compliance/archive-scalars.test.ts › refuses an invalid edge version even when its endpoint is missing`, `compliance/restore-edge-access.test.ts › is skipped under the code POST /edges answers the caller, and is drawn for a caller POST /edges admits`.
+
+### `archive/restore-edge-access`
+
+When `POST /restore` reads an edge with an end that is an item the restore did not write, the server MUST skip the edge where the caller lacks the access that `POST /edges` needs to its from item, its edge type or its to item, `edges/write-cascade-to` included for an edge type the archive registers.
+
+**Reason:** an edge can take an item to the bin with another (`edges/cascade-hidden-children`), so a restore draws one onto an item the instance held only for a caller that could draw it. An item the restore counts in `duplicates` is one it did not write.
+
+**Tests:** `compliance/restore-edge-access.test.ts › is skipped under the code POST /edges answers the caller, and is drawn for a caller POST /edges admits`, `› takes no item to the bin that the caller may not write, where an edge the caller may draw does`, `› needs write on the to item's type for a cascading edge type the archive registers`, `› is skipped where only one end is an item the restore wrote, and a duplicate the instance kept is no item it wrote`, `› between two items it wrote, for a caller that may write neither, and between two held items for the local command`.
+
+### `archive/restore-edge-access-unregistered`
+
+When `POST /restore` reads an edge whose edge type is not registered once the archive's own edge types are, with an end that is an item the restore did not write, the server MUST skip the edge under `type_not_permitted` where the caller may read the to item and may not write its type.
+
+**Reason:** a later registration can make every stored edge of that ID one that takes either item to the bin with the other, so the restore asks for write on both: on the from item as for any edge, and on the to item as `edges/write-cascade-to` does.
+
+**Tests:** `compliance/restore-edge-access.test.ts › takes no item to the bin that the caller may only read, whose edge an earlier archive carried with its edge type unregistered`.
+
+### `archive/restore-edge-access-backup`
+
+When `POST /backups/{instance_id}/{name}/restore` reads an edge that `archive/restore-edge-access-cascade-gained` does not name, the server MUST NOT skip the edge for the caller's access to either item or to the edge type.
+
+**Reason:** the server reads the backup from the destination its settings name and checks each part against the backup's manifest, so the caller chooses a backup and sends no edge.
+
+**Tests:** `compliance/restore-edge-access.test.ts › are drawn whatever the caller reaches, where the same edges in an archive the caller sends are skipped`, `› come back from an app's own item for a sign-in that reaches no app's types`, `› are drawn whatever the caller reaches where their edge type takes the same end in the backup and here`.
+
+### `archive/restore-edge-access-cascade-gained`
+
+When `POST /backups/{instance_id}/{name}/restore` reads an edge with an end that is an item the restore did not write, whose edge type the instance registers with a `cascade_on_delete` of `cascade` or `with-hosts` that the backup does not register it with, the server MUST skip the edge where the caller lacks the access that `POST /edges` needs to its from item, its edge type or its to item.
+
+**Reason:** a backup shows that the edge stood, and that a delete took one of its ends with the other only where the backup's own edge type says so. Drawing it as such an edge is a new act, which follows the caller's own access.
+
+**Tests:** `compliance/restore-edge-access.test.ts › take no item to the bin that the caller may only read, where the edge type did not take that end in the backup, whether the backup holds the type or not`.
+
+### `archive/restore-edge-access-own`
+
+When `POST /restore` reads an edge between two items the restore wrote, the server MUST NOT skip the edge for the caller's access to either item or to the edge type.
+
+**Reason:** a restore adds items outside the caller's maps, and the edges between them are part of what it adds.
+
+**Tests:** `compliance/restore-edge-access.test.ts › between two items it wrote, for a caller that may write neither, and between two held items for the local command`.
+
+### `archive/restore-edge-type-stored`
+
+If a caller sends `POST /restore` for an archive that registers an edge type that `edges/types-register-cascade-to` or `edges/types-register-hosts-from` refuses at `POST /edge-types`, then the server MUST answer `403 type_not_permitted` with `details.edge_type` naming the edge type.
+
+**Reason:** a restore registers an edge type over the edges stored under its ID as `POST /edge-types` does, so it asks for the same access.
+
+**Tests:** `compliance/restore-edge-access.test.ts › is refused where a stored edge of its ID would take an item the caller may not write, writing nothing of the archive, and registered for a caller that may`.
+
+### `archive/restore-edge-type-stored-unwritten`
+
+When the server refuses a restore under `archive/restore-edge-type-stored`, the server MUST write none of the archive's items and edge types.
+
+**Tests:** `compliance/restore-edge-access.test.ts › is refused where a stored edge of its ID would take an item the caller may not write, writing nothing of the archive, and registered for a caller that may`.
+
+### `archive/restore-edge-type-stored-unnamed`
+
+When the server refuses a restore under `archive/restore-edge-type-stored`, the server MUST NOT name in its answer the item the caller may not write or that item's type.
+
+**Reason:** it can be an item whose type the caller may not read.
+
+**Tests:** `compliance/restore-edge-access.test.ts › is refused where a stored edge of its ID would take an item the caller may not write, writing nothing of the archive, and registered for a caller that may`.
+
+### `archive/restore-edge-type-backup`
+
+When `POST /backups/{instance_id}/{name}/restore` meets an edge type that `archive/restore-edge-type-stored` would refuse in an archive the caller sends, the server MUST leave that edge type unregistered and restore the rest of the backup.
+
+**Reason:** a forced delete keeps the edges of an edge type (`edges/types-delete-force-keeps`), so an ordinary backup can hold a type the instance stores edges of. Registering it over them is a new act, which follows the caller's own access, and it is no reason to refuse the backup.
+
+**Tests:** `compliance/restore-edge-access.test.ts › is left out of a backup's restore and counted, where the rest of the backup is restored`.
+
+### `archive/restore-edge-type-skips`
+
+When `POST /restore` or `POST /backups/{instance_id}/{name}/restore` skips an edge type, the server MUST count it in `edge_types_skipped_reasons` under exactly one of these reasons: `already_registered` when the instance registers it identically, and `type_not_permitted` when `archive/restore-edge-type-backup` leaves it out.
+
+**Tests:** `compliance/restore-archive.test.ts › answers the restore result fields on the first restore and on a repeat`, `compliance/restore-edge-access.test.ts › is left out of a backup's restore and counted, where the rest of the backup is restored`.
 
 ### `archive/restore-items-kept`
 
@@ -1296,9 +1426,25 @@ If `POST /restore` reads a `plugin` line that holds no `bundle` object, whose `n
 
 If `POST /restore` reads a `plugin` line for a plugin that the instance has no record of, and its bundle holds no list of `types` or of `edge_types` whose every entry names its `id`, holds a type that `plugins/install-reserved-root` refuses, or holds a `connector` that the server cannot read, whose `source` or `edge_types` installing would refuse, or a kind of which names a `type` that is not the bundle's own or not a type identifier (`types/id-grammar`), then the server MUST answer `400 validation_error` with `details.entry` `instance.ndjson.gz`, `details.line` the line's number, `details.name` the plugin and `details.errors` naming each fault, and restore nothing of the archive.
 
-**Reason:** a connector's source, its kinds' types and its edge types decide what its key may write, so a restore holds them to what an install does. A type that the instance holds from anything but the plugin refuses nothing: the record restores, and the connector's key does not write the type (`plugins/host-mint-holds`). No other rule of installing holds a restore (`archive/restore-plugin-history`).
+**Reason:** a connector's source, its kinds' types and its edge types decide what its key may write, so a restore holds them to what an install does. A type that the instance holds from anything but the plugin refuses nothing: the record restores for a caller that may write the type (`archive/restore-plugin-types`), and the connector's key does not write it (`plugins/host-mint-holds`). No other rule of installing holds a restore (`archive/restore-plugin-history`).
 
 **Tests:** `compliance/restore-definitions.test.ts › refuses a plugin line whose connector would write more than an install lets it, naming each fault`, `› restores a backup whose plugin's type the owner has made their own since, with %s, and the connector's key does not write it`.
+
+### `archive/restore-plugin-types`
+
+If a caller sends `POST /restore` or `POST /backups/{instance_id}/{name}/restore` for an archive that holds a `plugin` line for a plugin that the instance has no record of, and the caller may not write the type that a kind of its connector names, whether the instance holds the type or not, then the server MUST answer `403 type_not_permitted` with `details.plugin` naming the plugin and restore nothing of the archive.
+
+**Reason:** a connector's key writes its kinds' types, so installing its plugin needs write on each (`plugins/install-permission`), and a restore is not a way around it.
+
+**Tests:** `compliance/restore-connector-records-permission.test.ts › refuses an app that may not write one of them, whether the instance holds the type or not, storing nothing, and restores the record for an app that may write each`, `› holds a backup restore to the same rule`.
+
+### `archive/restore-plugin-edge-types`
+
+If a caller sends `POST /restore` or `POST /backups/{instance_id}/{name}/restore` for an archive that holds a `plugin` line, with a connector, for a plugin that the instance has no record of, and the caller's edge map does not grant write on an edge type of its bundle, then the server MUST answer `403 edge_type_not_permitted` with `details.plugin` naming the plugin and restore nothing of the archive.
+
+**Reason:** a connector's key writes the edge types its bundle brings, so installing its plugin needs write on each (`plugins/install-edge-write`), and a restore is not a way around it.
+
+**Tests:** `compliance/restore-connector-records-permission.test.ts › refuses an app that may not write an edge type its bundle brings, from an archive and from a backup, storing nothing, and restores the record for an app that may`.
 
 ### `archive/restore-plugin-history`
 
@@ -1594,7 +1740,7 @@ The server MUST NOT hold a restored snapshot's properties to the current shape o
 
 When `POST /restore` writes an item that is not of a `core` or `system` type that this build ships, the server MUST NOT refuse it because its properties lack a field its type requires or hold a value its type's field does not accept.
 
-**Reason:** a type gains a required field while its items stand (`types/field-gained`), so an archive that an export wrote can hold an item that its type no longer accepts, and an export that the same build cannot restore is not a usable backup (`archive/restore-no-count-limit`). The current items are held to the shape they had as a snapshot's properties are (`archive/restore-history-shape-free`). A `core` or `system` type that this build ships is read by the server's own code and cannot be deleted or replaced, so its items keep to it. A property that no type declares is still refused where strict mode names the type (`archive/restore-strict`), an event's schedule and a task's `recurrence` are still judged (`occurrences/schedule-unreadable`), and so are the `columns` of an item of a type below `core.table` (`tables/own-restore-columns`).
+**Reason:** a type gains a required field while its items stand (`types/field-gained`), so an archive that an export wrote can hold an item that its type no longer accepts, and an export that the same build cannot restore is not a usable backup (`archive/restore-no-count-limit`). The current items are held to the shape they had as a snapshot's properties are (`archive/restore-history-shape-free`). A `core` or `system` type that this build ships is read by the server's own code and cannot be deleted or replaced, so its items keep to it. A property that no type declares is still refused in an archive the caller sends where strict mode names the type (`archive/restore-strict`), an event's schedule and a task's `recurrence` are still judged (`occurrences/schedule-unreadable`), and so are the `columns` of an item of a type below `core.table` (`tables/own-restore-columns`).
 
 **Tests:** `compliance/restore-items-shape.test.ts › restores an item that lacks a field its type now requires, as the archive holds it, and still holds an ordinary write to the type`.
 
@@ -1656,7 +1802,7 @@ When `POST /restore` writes an edge whose edge type is not registered once the a
 
 ### `archive/restore-edges-unregistered-judged`
 
-When `POST /restore` meets an edge whose edge type is not registered once the archive's own edge types are, the server MUST skip it, under the reason that `archive/restore-edge-skips` gives, where an endpoint is missing, an edge already holds its ID or its triple, or it runs from an item to itself.
+When `POST /restore` meets an edge whose edge type is not registered once the archive's own edge types are, the server MUST skip it, under the reason that `archive/restore-edge-skips` gives, where an endpoint is missing, an edge already holds its ID or its triple, it runs from an item to itself, or `archive/restore-edge-access` or `archive/restore-edge-access-unregistered` skips it.
 
 **Reason:** with no edge type there is no constraint, cardinality or property schema to hold the edge to, and every edge type with a cycle check is shipped, so these are the refusals that need no edge type. An edge whose edge type the archive registers, or that is shipped, is judged by it.
 
@@ -1704,11 +1850,27 @@ If an archive records a snapshot ID that existing history already holds, then th
 
 ### `archive/restore-strict`
 
-Where `enforcement.strict_mode` names the type of an archived item that the restore would write, if the item sets a property that neither the instance's type nor, where the restore keeps one of the archive's types (`archive/restore-definition-kept`), the archive's declares, then the server MUST answer `400 invalid_properties`.
+Where `enforcement.strict_mode` names the type of an archived item that `POST /restore` would write, if the item sets a property that neither the instance's type nor, where the restore keeps one of the archive's types (`archive/restore-definition-kept`), the archive's declares, then the server MUST answer `400 invalid_properties`.
 
 **Reason:** a restore is not a way to plant an item that `POST /items` would refuse, and an item made before its type lost a field is one it took. An item whose ID, natural key or link is taken is written nowhere, so the lever has nothing to judge. `types/strict-mode` states the lever and `types/strict-mode-code` the code it carries.
 
 **Tests:** `compliance/schema-enforcement.test.ts › strict-on rejects the same unknown property arriving through the restore door`, `› strict-on counts a restored item the instance already holds as a duplicate`, `compliance/restore-definitions.test.ts › takes in strict mode a property the archive's definition of a kept type declares, and refuses one it does not`.
+
+### `archive/restore-strict-way-round`
+
+When the server refuses a restore under `archive/restore-strict`, the server MUST say in `error.message` that turning strict mode off for the item's type lets the archive restore.
+
+**Reason:** a type may have lost a field since the item was made, and the owner's own export must have a way back.
+
+**Tests:** `compliance/restore-definitions.test.ts › restores from a backup, in strict mode, an item whose type has lost a field it sets, and refuses it in an archive the caller sends, saying that turning strict mode off is the way round`.
+
+### `archive/restore-strict-backup`
+
+Where `enforcement.strict_mode` names the type of an item in a backup, when `POST /backups/{instance_id}/{name}/restore` writes the item, the server MUST take a property that no type declares.
+
+**Reason:** the server reads the backup from the destination its settings name, so the caller plants nothing, and an item made before its type lost a field is one it took.
+
+**Tests:** `compliance/restore-definitions.test.ts › restores from a backup, in strict mode, an item whose type has lost a field it sets, and refuses it in an archive the caller sends, saying that turning strict mode off is the way round`.
 
 ### `archive/restore-strict-off`
 
@@ -1974,7 +2136,7 @@ While a restore runs, from when it begins to place the archive's files until it 
 
 **Reason:** the restore holds the write lock until it commits, which can take a minute at 250,000 items, and the files it carries until then. A write that reached the lock or a file after the restore began would wait for all of it. A write that waited out the five-second write wait first would spend that wait on each retry and learn nothing about the cause. A device retries any `5xx` without counting it against the write (`queue-and-verdicts/environmental-uncounted`), so the code stays the one it retries.
 
-**Tests:** `compliance/restore-faults.test.ts › refuses each kind of write at once, naming the restore, while reads and the restore itself go on`, `compliance/restore-faults.test.ts › refuses an upload of bytes the restore carries at once, rather than waiting for the restore`, `compliance/restore-faults.test.ts › refuses a write at once while the restore places its files, before its own write starts`, `› takes writes and uploads while the archive is still arriving, and refuses a write at once once the restore writes`, `› refuses a housekeeping run asked for while the restore runs, at once and naming the restore`, `› refuses an upload that finishes a queued deletion of its bytes while the restore runs, at once and naming the restore`, `› refuses a backup asked for while the restore runs, at once and naming the restore`, `compliance/restore-concurrent.test.ts › answers each write 201 or 503 restore_running, and keeps every item it answered 201`.
+**Tests:** `compliance/restore-faults.test.ts › refuses each kind of write at once, naming the restore, while reads and the restore itself go on`, `compliance/restore-faults.test.ts › refuses an upload of bytes the restore carries at once, rather than waiting for the restore`, `compliance/restore-faults.test.ts › refuses a write at once while the restore places its files, before its own write starts`, `› takes writes and uploads while the archive is still arriving, and refuses a write at once once the restore writes`, `› refuses a housekeeping run asked for while the restore runs, at once and naming the restore`, `› refuses an upload that waits to be recorded when the restore starts, at once and naming the restore`, `› refuses a backup asked for while the restore runs, at once and naming the restore`, `compliance/restore-concurrent.test.ts › answers each write 201 or 503 restore_running, and keeps every item it answered 201`.
 
 ### `archive/restore-writers-retry-after`
 

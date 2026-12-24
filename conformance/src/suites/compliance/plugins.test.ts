@@ -310,6 +310,81 @@ describe("installing a plugin", () => {
     expect(taken.status, JSON.stringify(taken.error)).toBe(201);
   });
 
+  it("refuses 403 a new plugin and a newer version whose edge type would take an item the key may not write to the bin with another, naming the edge type and not the item's type, and takes each from a key that may write it", async () => {
+    const make = async (type: string) => {
+      const made = await owner.createItem({
+        type,
+        properties: { title: "Held" },
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      return made.data.item.id;
+    };
+    for (const [cascade_on_delete, end] of [
+      ["cascade", "to"],
+      ["with-hosts", "from"],
+    ] as const) {
+      for (const newer of [false, true]) {
+        const part = fresh();
+        const kind = {
+          id: `takes-${part}`,
+          cardinality: "many-to-many" as const,
+        };
+        const [other, taken] = [
+          await make("core.note"),
+          await make("core.task"),
+        ];
+        expect((await owner.registerEdgeType(kind as never)).status).toBe(201);
+        const [from_id, to_id] = end === "to" ? [other, taken] : [taken, other];
+        const edge = await owner.createEdge({
+          from_id,
+          to_id,
+          edge_type: kind.id,
+        });
+        expect(edge.status, JSON.stringify(edge.error)).toBe(201);
+        expect((await owner.deleteEdgeType(kind.id, true)).status).toBe(200);
+
+        const held = { [`takes${part}.*`]: "write", "core.note": "write" };
+        const narrow = await ownerKey(origin, ["schema.write"], {
+          ...held,
+          "core.task": "read",
+        });
+        const wide = await ownerKey(origin, ["schema.write"], {
+          ...held,
+          "core.task": "write",
+        });
+        const [name, thing] = [`takes-${part}`, `takes${part}.thing`];
+        if (newer) {
+          const first = await narrow.installPlugin(single(name, thing));
+          expect(first.status, JSON.stringify(first.error)).toBe(201);
+        }
+        const bringing = single(name, thing, {
+          version: "1.1.0",
+          edge_types: [{ ...kind, cascade_on_delete }],
+        });
+        const refused = await narrow.installPlugin(bringing);
+        expect(refused.status, `${cascade_on_delete} ${newer}`).toBe(403);
+        expect(refused.error?.error).toMatchObject({
+          code: "type_not_permitted",
+          details: { edge_type: kind.id },
+        });
+        expect(JSON.stringify(refused.error)).not.toContain("core.task");
+        expect((await narrow.deleteItem(other)).status).toBe(200);
+        expect((await owner.getItem(taken)).data.item.state).toBe("active");
+
+        // The witness: installed, the edge type takes the task with the note.
+        expect((await narrow.restoreItem(other)).status).toBe(200);
+        const installed = await wide.installPlugin(bringing);
+        expect(installed.status, JSON.stringify(installed.error)).toBe(
+          newer ? 200 : 201,
+        );
+        expect((await narrow.deleteItem(other)).status).toBe(200);
+        expect((await owner.getItem(taken, "any")).data.item.state).toBe(
+          "trashed",
+        );
+      }
+    }
+  });
+
   it("answers the first refusal in order: the bundle's shape before a reserved root, and a reserved root before the permission", async () => {
     const lacking = await ownerKey(origin, ["backups.manage"]);
     const both = await lacking.installPlugin({

@@ -522,6 +522,16 @@
       "preview": "The note's text."
     },
     {
+      "description": "leaves out front matter whose closing line ends in white space",
+      "type": "core.note",
+      "properties": {
+        "title": "Slipped",
+        "body": "---\ntitle: Slipped\n--- \t\nFirst.\n\n---\n\nSecond."
+      },
+      "name": "Slipped",
+      "preview": "First. Second."
+    },
+    {
       "description": "names a note by the first line after its front matter",
       "type": "core.note",
       "properties": {

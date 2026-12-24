@@ -158,6 +158,13 @@ pub(crate) fn plugin_holding(tx: &Transaction<'_>, source: &str) -> Result<Optio
         .optional()?)
 }
 
+pub(crate) fn plugin_sources(tx: &Transaction<'_>) -> Result<Vec<String>> {
+    let mut statement =
+        tx.prepare_cached("SELECT source FROM plugin_connectors ORDER BY source")?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub(crate) fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
     let mut statement = tx.prepare_cached(
         "SELECT source FROM plugin_connectors \

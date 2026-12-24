@@ -723,17 +723,29 @@ pub fn strike_copy(
         (None, _) => return Ok(false),
         (Some(false), _) => {}
         (Some(true), Some(found)) => {
-            let found = i64::try_from(found).map_err(|_| unread("blob size"))?;
-            tx.prepare_cached(
-                "INSERT INTO blob_damaged_kept (hash, store_id, object, size_bytes, kept_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (hash, store_id, object) \
-                 DO UPDATE SET size_bytes = excluded.size_bytes",
-            )?
-            .execute(params![hash.as_str(), store_id, object, found, at])?;
+            keep_altered(tx, hash, store_id, object, found, at)?;
         }
         (Some(true), None) => queue_deletion(tx, hash, store_id, object, at)?,
     }
     Ok(true)
+}
+
+pub fn keep_altered(
+    tx: &Transaction<'_>,
+    hash: &Hash,
+    store_id: &str,
+    object: &str,
+    found: u64,
+    at: &str,
+) -> Result<()> {
+    let found = i64::try_from(found).map_err(|_| unread("blob size"))?;
+    tx.prepare_cached(
+        "INSERT INTO blob_damaged_kept (hash, store_id, object, size_bytes, kept_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (hash, store_id, object) \
+         DO UPDATE SET size_bytes = excluded.size_bytes",
+    )?
+    .execute(params![hash.as_str(), store_id, object, found, at])?;
+    Ok(())
 }
 
 pub fn kept_bytes(tx: &Transaction<'_>, hash: &Hash, store_id: &str, object: &str) -> Result<u64> {
@@ -933,6 +945,33 @@ pub fn pending_deletions(
     for row in rows {
         let (hash, store_id) = row?;
         found.push((hash_of(&hash)?, store_id));
+    }
+    Ok(found)
+}
+
+// In no order, so that more of them than `limit` are all reached in time.
+pub fn copyless(tx: &Transaction<'_>, limit: u64) -> Result<Vec<Blob>> {
+    let mut statement = tx.prepare_cached(
+        "SELECT b.hash, b.mime_type, b.size_bytes FROM blobs b WHERE NOT EXISTS \
+         (SELECT 1 FROM blob_copies c JOIN stores s ON s.id = c.store_id \
+          WHERE c.hash = b.hash AND c.written = 1 AND s.detached_at IS NULL) \
+         ORDER BY random() LIMIT ?1",
+    )?;
+    let rows = statement.query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, i64>(2)?,
+        ))
+    })?;
+    let mut found = Vec::new();
+    for row in rows {
+        let (hash, mime_type, size) = row?;
+        found.push(Blob {
+            hash: hash_of(&hash)?,
+            mime_type,
+            size_bytes: size_of(size)?,
+        });
     }
     Ok(found)
 }
