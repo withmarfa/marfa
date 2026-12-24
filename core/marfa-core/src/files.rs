@@ -203,45 +203,15 @@ impl Core {
         let file = std::fs::File::open(path).map_err(|error| {
             CoreError::Invalid(format!("{} cannot be read: {error}", path.display()))
         })?;
-        self.create_file_item_from(path, file, draft)
+        self.create_file_item_from(path, file, draft, |_, _| Ok(()))
     }
 
+    // `then` runs in the create's transaction, as in `write_create`.
     pub(crate) fn create_file_item_from(
         &self,
         path: &Path,
         reader: impl std::io::Read,
         draft: &Draft,
-    ) -> Result<QueuedWrite> {
-        refuse_invalid_names(&draft.tags, &draft.properties)?;
-        self.refuse_unwritable_type(&draft.r#type)?;
-        let mime_type = blob::mime_type_for(path, None);
-        let credential = self.credential();
-        self.with_upload_reader(path, reader, &mime_type, |tx, catalog, upload, taken| {
-            let mut draft = draft.clone();
-            name_bytes(
-                &mut draft.properties,
-                catalog,
-                &draft.r#type,
-                taken,
-                &mime_type,
-            );
-            queue_create(
-                tx,
-                catalog,
-                &draft,
-                std::slice::from_ref(&upload.id),
-                credential.as_deref(),
-            )
-        })
-    }
-
-    /// As `create_conflicted_copy`, of a file item whose create waits on its bytes' upload.
-    pub(crate) fn create_conflicted_file_copy(
-        &self,
-        path: &Path,
-        reader: impl std::io::Read,
-        draft: &Draft,
-        original: &str,
         then: impl FnOnce(&Connection, &QueuedWrite) -> Result<()>,
     ) -> Result<QueuedWrite> {
         refuse_invalid_names(&draft.tags, &draft.properties)?;
@@ -257,7 +227,6 @@ impl Core {
                 taken,
                 &mime_type,
             );
-            let tags = std::mem::take(&mut draft.tags);
             let queued = queue_create(
                 tx,
                 catalog,
@@ -265,9 +234,26 @@ impl Core {
                 std::slice::from_ref(&upload.id),
                 credential.as_deref(),
             )?;
-            crate::write::as_copy(tx, &queued, original, &tags)?;
             then(tx, &queued)?;
             Ok(queued)
+        })
+    }
+
+    /// As `create_conflicted_copy`, of a file item whose create waits on its bytes' upload.
+    pub(crate) fn create_conflicted_file_copy(
+        &self,
+        path: &Path,
+        reader: impl std::io::Read,
+        draft: &Draft,
+        original: &str,
+        then: impl FnOnce(&Connection, &QueuedWrite) -> Result<()>,
+    ) -> Result<QueuedWrite> {
+        let mut draft = draft.clone();
+        let tags = std::mem::take(&mut draft.tags);
+        refuse_invalid_names(&tags, &draft.properties)?;
+        self.create_file_item_from(path, reader, &draft, |tx, queued| {
+            crate::write::as_copy(tx, queued, original, &tags)?;
+            then(tx, queued)
         })
     }
 
@@ -386,13 +372,11 @@ impl Core {
             // bytes from a trim.
             let _held = cache.hold();
             let taken = cache.take_reader(path, file)?;
-            let mut conn = self.conn()?;
-            let catalog = crate::catalog::load(&conn)?;
-            let tx = conn.transaction()?;
-            let upload = queue_upload(&tx, &taken.hash, mime_type)?;
-            let queued = then(&tx, &catalog, &upload, &taken)?;
-            tx.commit()?;
-            queued
+            store::with_journals_in_memory(&mut *self.conn()?, |tx| {
+                let catalog = crate::catalog::load(tx)?;
+                let upload = queue_upload(tx, &taken.hash, mime_type)?;
+                then(tx, &catalog, &upload, &taken)
+            })?
         };
         self.trim_blobs();
         Ok(queued)

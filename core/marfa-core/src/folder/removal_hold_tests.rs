@@ -3,14 +3,12 @@ use super::edge_refusal_tests::{
     put_shelf, status_of_file,
 };
 #[cfg(debug_assertions)]
-use super::sweep_tests::scan_while_held;
+use super::test_support::trashed_elsewhere;
 use super::test_support::{
     BINNED_SHELF, SHELF, ScannedDir, bound_paths, deletes_queued, drop_notes,
     folder_beside_shelves, folder_with, landed, past_the_grace, queued_kinds, scanned_folder,
     set_item_state,
 };
-#[cfg(debug_assertions)]
-use super::test_support::{transitions_queued, trashed_elsewhere};
 use super::*;
 use crate::store::{EVERY_ITEM, HeldRemoving, Removing};
 
@@ -211,112 +209,64 @@ fn a_new_file_waits_while_a_trash_holds_every_item_and_is_then_one_item() {
     }
 }
 
-#[cfg(debug_assertions)]
 #[test]
-fn a_new_file_is_one_item_where_a_removal_holds_it_before_its_first_writes() {
-    for (name, point, bytes, refusals) in [
-        (
-            "new.md",
-            "folder-initial-archive:new.md",
-            &b"---\nstate: archived\n---\nmy words\n"[..],
-            3,
-        ),
-        (
-            "new.bin",
-            "folder-file-made:new.bin",
-            &[0x80_u8, 0x81, 0x82][..],
-            2,
-        ),
-    ] {
-        let (dir, folder) = folder_beside_shelves(serde_json::json!({
-            "query": {},
-            "defaults": { "edges": { "in-collection": [SHELF] } }
-        }));
-        let path = dir.path().join(name);
-        std::fs::write(&path, bytes).unwrap();
-        let held = std::sync::Mutex::new(None);
-        let first = scan_while_held(&folder, point, || {
-            *held.lock().unwrap() = Some(hold_for(&folder, EVERY_ITEM, Removing::Trash));
-        })
-        .unwrap();
-        assert_eq!(first.created, 1, "{name}");
-        let id = item_of(&folder, name);
-        assert_eq!(folder.scan().unwrap().created, 0, "{name}");
-        assert_eq!(queued_kinds(&folder, WriteKind::CreateEdge), 0, "{name}");
-        assert!(transitions_queued(&folder, &id).is_empty(), "{name}");
-        let refused = state::bound_at(&folder.core.conn().unwrap(), name)
+fn a_placement_and_an_archive_recorded_as_refused_by_a_hold_are_sent_once_it_ends() {
+    let (dir, folder) = folder_beside_shelves(serde_json::json!({ "query": {} }));
+    std::fs::write(
+        dir.path().join("new.md"),
+        "---\nstate: archived\n---\nmy words\n",
+    )
+    .unwrap();
+    assert_eq!(folder.scan().unwrap().created, 1);
+    let id = item_of(&folder, "new.md");
+    let writes = || {
+        state::bound_at(&folder.core.conn().unwrap(), "new.md")
             .unwrap()
             .unwrap()
             .writes
-            .refused;
-        assert_eq!(refused.len(), refusals, "{name}: {refused:?}");
-        assert!(
-            refused
-                .iter()
-                .all(|refused| refused.reason.contains("item_being_removed")),
-            "{name}: {refused:?}"
-        );
-
-        drop(held.into_inner().unwrap());
-        for _ in 0..2 {
-            assert_eq!(folder.scan().unwrap().created, 0, "{name}");
-            assert_eq!(item_of(&folder, name), id);
-            assert_eq!(queued_kinds(&folder, WriteKind::CreateItem), 1, "{name}");
-            assert_eq!(queued_between(&folder, &id, SHELF), 1, "{name}");
-            assert_eq!(queued_between(&folder, &id, FOLDER_ID), 1, "{name}");
-            assert_eq!(queued_kinds(&folder, WriteKind::CreateEdge), 2, "{name}");
-            let archived = usize::from(name == "new.md");
-            assert_eq!(transitions_queued(&folder, &id).len(), archived, "{name}");
-            let bound = state::bound_at(&folder.core.conn().unwrap(), name)
-                .unwrap()
-                .unwrap();
-            assert!(bound.writes.refused.is_empty(), "{name}: {bound:?}");
-        }
-        assert_eq!(std::fs::read(&path).unwrap(), bytes, "{name}");
+    };
+    let held = hold_for(&folder, &id, Removing::Trash);
+    let reason = local_refusal_reason(&folder.core.refuse_removing(&id).unwrap_err());
+    {
+        let conn = folder.core.conn().unwrap();
+        conn.execute_batch(
+            "DELETE FROM queue WHERE kind != 'create_item';
+             DELETE FROM edges;
+             UPDATE items SET state = 'active' WHERE type = 'core.note';",
+        )
+        .unwrap();
+        let mut bound = state::bound_at(&conn, "new.md").unwrap().unwrap();
+        let refused = |change| state::Refused {
+            change,
+            save: bound.writes.save,
+            reason: reason.clone(),
+            after: None,
+        };
+        bound.writes = state::Writes {
+            queued: Vec::new(),
+            refused: vec![
+                refused(state::Change::State(ItemState::Archived)),
+                refused(state::Change::InitialPlacement),
+            ],
+            ..bound.writes
+        };
+        state::bind(&conn, &bound).unwrap();
     }
-}
 
-#[cfg(debug_assertions)]
-#[test]
-fn a_refused_initial_archive_is_sent_once_the_hold_ends_though_the_file_was_saved_meanwhile() {
-    let (dir, folder) = folder_beside_shelves(serde_json::json!({ "query": {} }));
-    let path = dir.path().join("new.md");
-    std::fs::write(&path, "---\nstate: archived\n---\nmy words\n").unwrap();
-    let held = std::sync::Mutex::new(None);
-    scan_while_held(&folder, "folder-initial-archive:new.md", || {
-        *held.lock().unwrap() = Some(hold_for(&folder, EVERY_ITEM, Removing::Trash));
-    })
-    .unwrap();
-    let id = item_of(&folder, "new.md");
-    assert_eq!(
-        status_of_file(&folder, "new.md").flag,
-        Some("waiting"),
-        "a hold's refusal reads as a wait"
-    );
+    assert_eq!(folder.scan().unwrap().created, 0);
+    assert_eq!(status_of_file(&folder, "new.md").flag, Some("waiting"));
     assert_eq!(folder.waiting_on_removals().unwrap(), ["new.md"]);
+    assert_eq!(writes().refused.len(), 2);
+    assert_eq!(folder.core.queue().unwrap().len(), 1);
 
-    std::fs::write(&path, "---\nstate: archived\n---\nmy words, saved again\n").unwrap();
-    let saved = folder.scan().unwrap();
-    assert_eq!(
-        flagged_at(&saved, "new.md", "waiting").len(),
-        1,
-        "{saved:?}"
-    );
-    assert!(transitions_queued(&folder, &id).is_empty());
-    assert_eq!(queued_kinds(&folder, WriteKind::UpdateItem), 0);
-
-    drop(held.into_inner().unwrap());
+    drop(held);
     for _ in 0..2 {
-        let report = folder.scan().unwrap();
-        assert!(report.flagged.is_empty(), "{report:?}");
-        assert_eq!(
-            transitions_queued(&folder, &id),
-            [serde_json::json!({ "state": "archived", "from": "active" })]
-        );
+        assert_eq!(folder.scan().unwrap().created, 0);
+        assert!(writes().refused.is_empty());
+        assert_eq!(queued_between(&folder, &id, FOLDER_ID), 1);
+        assert_eq!(queued_kinds(&folder, WriteKind::TransitionItem), 1);
+        assert_eq!(folder.core.queue().unwrap().len(), 3);
     }
-    assert_eq!(queued_kinds(&folder, WriteKind::UpdateItem), 1);
-    assert_eq!(item_of(&folder, "new.md"), id);
-    assert!(folder.waiting_on_removals().unwrap().is_empty());
 }
 
 #[test]

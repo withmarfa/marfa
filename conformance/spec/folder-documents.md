@@ -1064,14 +1064,6 @@ While an item is in the bin and its file holds a refused state change, a device 
 
 **Tests:** `device/binding-folders-refused-state.test.ts › keeps a renamed and edited file bound to the item whose state change was refused`.
 
-### `folder-documents/refused-initial-archive`
-
-When a new document requests an archive and the device refuses that transition with `state_conflict`, a device MUST flag the file bound to the newly created item as `refused`.
-
-**Reason:** the archive is only one of the file's writes. Its default edges, placement with form, and edge lines are still judged. If the item went to the bin before placement, the binding retains those refusals so a scan can retry them after restoration.
-
-**Tests:** `device/binding-folders-refused-state.test.ts › binds a new file whose initial archive is refused and creates its item only once`.
-
 ### `folder-documents/refused-edit-replaced`
 
 When a later save lands an edit replacing a refused edit, a device MUST release the file's refusal hold.

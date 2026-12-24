@@ -1542,7 +1542,7 @@ impl Folder {
                     None => self.form_for(item_id, &file.document(), edge_types)?,
                 };
                 self.core.queueing(|tx| {
-                    self.place_created(tx, item_id, &file.key, form, &withheld, &mut bound.writes)
+                    self.place_refused(tx, item_id, &file.key, form, &withheld, &mut bound.writes)
                 })?;
                 // Kept by item: the path the claim names is the one the file left, which another item's file can have now.
                 let conn = self.core.conn()?;
