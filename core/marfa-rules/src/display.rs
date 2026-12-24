@@ -6,6 +6,8 @@ use std::iter::{Enumerate, Peekable};
 
 use serde_json::{Map, Value};
 
+use crate::body::closes_front_matter;
+
 const NAME_POINTS: usize = 120;
 const PREVIEW_POINTS: usize = 240;
 const SETEXT_POINTS: usize = 1_000;
@@ -336,7 +338,7 @@ fn front_matter_end(text: &str) -> Option<usize> {
         return None;
     }
     for (at, line) in rest.enumerate() {
-        if line == "---" {
+        if closes_front_matter(line) {
             return Some(at + 1);
         }
         if !yaml_line(line) {

@@ -324,3 +324,110 @@ fn a_pull_writes_into_a_present_file_changed_elsewhere() {
     assert_eq!(pulled.unwritten, 0, "{pulled:?}");
     assert!(read(dir.path(), "a.md").unwrap().contains("from b"));
 }
+
+/// A settled note whose file is saved with `closing` for its closing fence, above a body that holds a rule.
+fn saved_closing(closing: &str) -> (super::test_support::ScannedDir, Folder, String) {
+    let (dir, folder) = settled_notes(&["a.md"]);
+    let item_id = landed(&folder, "a.md");
+    folder
+        .core
+        .conn()
+        .unwrap()
+        .execute("DELETE FROM queue", [])
+        .unwrap();
+    folder.pull().unwrap();
+    folder.scan().unwrap();
+    let shown = read(dir.path(), "a.md").unwrap();
+    let (front, _) = shown.rsplit_once("---\n").unwrap();
+    std::fs::write(
+        dir.path().join("a.md"),
+        format!("{front}{closing}\n{RULED}"),
+    )
+    .unwrap();
+    (dir, folder, item_id)
+}
+
+const RULED: &str = "First.\n\n---\n\nSecond.\n";
+
+#[test]
+fn a_file_an_earlier_build_read_short_sends_its_whole_body_and_is_not_written_over_first() {
+    for (closing, readable) in [("--- ", true), ("...", false)] {
+        for pulled_first in [false, true] {
+            let (dir, folder, item_id) = saved_closing("---");
+            folder.scan().unwrap();
+            // As the earlier build left it: the item and the binding hold the text below the rule alone.
+            let slipped =
+                read(dir.path(), "a.md")
+                    .unwrap()
+                    .replacen("\n---\n", &format!("\n{closing}\n"), 1);
+            std::fs::write(dir.path().join("a.md"), &slipped).unwrap();
+            {
+                let conn = folder.core.conn().unwrap();
+                conn.execute("DELETE FROM queue", []).unwrap();
+                conn.execute(
+                    "UPDATE items SET properties = json_set(properties, '$.body', '\nSecond.\n') WHERE id = ?1",
+                    [&item_id],
+                )
+                .unwrap();
+                let bound = state::bound_at(&conn, "a.md").unwrap().unwrap();
+                let hash = state::hash(slipped.as_bytes());
+                state::bind(
+                    &conn,
+                    &state::Bound {
+                        content_hash: hash.clone(),
+                        written_hash: Some(hash),
+                        presentation: bound
+                            .presentation
+                            .clone()
+                            .map(|shown| shown.with_body("\nSecond.\n")),
+                        writes: state::Writes::default(),
+                        ..bound
+                    },
+                )
+                .unwrap();
+                crate::store::meta_delete(&conn, "folder_files_read_again").unwrap();
+                conn.execute(
+                    "INSERT INTO tags (item_id, tag, position) VALUES (?1, 'phone', 0)",
+                    [&item_id],
+                )
+                .unwrap();
+            }
+            let case = format!("{closing:?}, pulled first: {pulled_first}");
+            if pulled_first {
+                folder.pull().unwrap();
+                assert_eq!(
+                    read(dir.path(), "a.md").as_deref(),
+                    Some(slipped.as_str()),
+                    "{case}"
+                );
+            }
+            let scanned = folder.scan().unwrap();
+            assert_eq!(
+                scanned.updated,
+                usize::from(readable),
+                "{case}: {scanned:?}"
+            );
+            if readable {
+                assert_eq!(body_of(&folder, "a.md"), RULED, "{case}");
+            } else {
+                assert_eq!(scanned.flagged[0].flag, "unreadable", "{case}");
+            }
+            let pulled = folder.pull().unwrap();
+            assert!(
+                read(dir.path(), "a.md")
+                    .unwrap()
+                    .ends_with(&format!("\n{closing}\n{RULED}")),
+                "{case}: {pulled:?}"
+            );
+            super::test_support::trashed_elsewhere(&folder, &item_id);
+            folder
+                .core
+                .conn()
+                .unwrap()
+                .execute("DELETE FROM queue", [])
+                .unwrap();
+            let pulled = folder.pull().unwrap();
+            assert_eq!(pulled.kept, usize::from(!readable), "{case}: {pulled:?}");
+        }
+    }
+}

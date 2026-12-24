@@ -6141,6 +6141,84 @@ describe("what frontmatter says", () => {
     expect(read(harness, "Link.md")).toBe(retyped);
   });
 
+  const ruled = "First.\n\n---\n\nSecond.\n";
+
+  async function pulledNote(label: string) {
+    const id = "01a00000-0000-7000-8000-000000001412";
+    const pulled = await folderHarness(label, {
+      items: {
+        "core.note": [
+          { item: { id, properties: { title: "Held", body: "as it was\n" } } },
+        ],
+      },
+    });
+    harness = pulled;
+    const rows = scriptFolderWrites(pulled);
+    expect((await pulled.folder.pull()).ok).toBe(true);
+    const saveClosing = (closing: string) => {
+      const front = read(pulled, "Held.md").split("\n---\n")[0]!;
+      put(pulled, "Held.md", `${front}\n${closing}\n${ruled}`);
+      return read(pulled, "Held.md");
+    };
+    return { pulled, rows, id, saveClosing };
+  }
+
+  it("reads the whole body below a closing fence with trailing white space, in a new file and in an edit of a pulled note", async () => {
+    const { pulled, rows, id, saveClosing } =
+      await pulledNote("folder-fence-space");
+    saveClosing("---\t ");
+    const crlf = (text: string) => text.replaceAll("\n", "\r\n");
+    const files: Array<[string, string, string]> = [
+      ["Exact", `---\ntitle: Exact\n---\n${ruled}`, ruled],
+      ["Space", `---\ntitle: Space\n--- \n${ruled}`, ruled],
+      ["Lines", crlf(`---\ntitle: Lines\n--- \n${ruled}`), crlf(ruled)],
+      ["Mark", `\u{feff}---\ntitle: Mark\n--- \n${ruled}`, ruled],
+    ];
+    for (const [name, text] of files) put(pulled, `${name}.md`, text);
+
+    const pushed = await pulled.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(rows.get(id)?.properties.body).toBe(ruled);
+    const sent = [...rows.values()].map((row) => [
+      row.properties.title,
+      row.properties.body,
+    ]);
+    for (const [name, , body] of files)
+      expect(sent).toContainEqual([name, body]);
+
+    expect((await pulled.folder.pull()).ok).toBe(true);
+    expect(read(pulled, "Held.md")).toContain(`\n---\t \n${ruled}`);
+    const written = read(pulled, "Space.md");
+    expect(written).toContain("marfa_id: ");
+    expect(written).toContain(`\n--- \n${ruled}`);
+  });
+
+  it("holds a file whose frontmatter holds more than one YAML document, new or edited", async () => {
+    const { pulled, rows, id, saveClosing } = await pulledNote(
+      "folder-two-yaml-documents",
+    );
+    const edited = saveClosing("...");
+    put(pulled, "New.md", `---\ntitle: New\n...\n${ruled}`);
+    // The witness: an end marker with nothing after it leaves one document.
+    put(pulled, "One.md", `---\ntitle: One\n...\n---\n${ruled}`);
+
+    const pushed = await pulled.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    if (!pushed.ok) return;
+    expect([sentUpdates(pulled).length, sentTitles(pulled)]).toEqual([
+      0,
+      ["One"],
+    ]);
+    expect(
+      pushed.value.scan.flagged.map((file) => [file.path, file.flag]),
+    ).toEqual([
+      ["Held.md", "unreadable"],
+      ["New.md", "unreadable"],
+    ]);
+    expect(read(pulled, "Held.md")).toBe(edited);
+    expect(rows.get(id)?.properties.body).toBe("as it was\n");
+  });
+
   it("holds a file whose frontmatter does not parse", async () => {
     const id = "01a00000-0000-7000-8000-000000001411";
     harness = await folderHarness("folder-unreadable-frontmatter", {
