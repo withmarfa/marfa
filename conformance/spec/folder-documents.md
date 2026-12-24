@@ -332,6 +332,14 @@ When a file is renamed only in case or Unicode normalization, a device MUST NOT 
 
 **Tests:** `device/folders-contract-b.test.ts › does not send a placement for an equivalent rename to %s`.
 
+### `folder-documents/file-made-again-same-name`
+
+When a scan finds a bound file missing and the file system holds, as the same name, an unbound file whose path differs from the missing file's only in case or Unicode normalization, a device MUST bind that file to the missing file's item.
+
+**Reason:** a program can delete a file and make it again under the new spelling, as Git does when a commit renames a file only by case. Read as two files, the new one would become a second item and the first item would go to the bin.
+
+**Tests:** `device/folders-detached.test.ts › keeps the item of a file made again under another %s of its name`.
+
 ### `folder-documents/lookup-any-normalization`
 
 When a folder asks the server to resolve a title, a device MUST ask for the name once, as typed.

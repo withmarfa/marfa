@@ -172,7 +172,7 @@ impl Folder {
         let lists = settings.lists()?;
         let mut walked = walked.unwrap_or_else(|| self.walked(&lists));
         let waiting = self.displaced_paths()?;
-        let (snapshot, disk, pull, unmatched, added, outside) = {
+        let (mut snapshot, disk, pull, unmatched, added, outside) = {
             let conn = self.core.conn()?;
             (
                 // As the next scan settles any write a crash cut off.
@@ -207,6 +207,9 @@ impl Folder {
         let mut named = ScanReport::default();
         let on_disk: HashSet<String> = found.iter().cloned().collect();
         let (paths, keys) = one_per_name(&walked.files, found, &snapshot, &mut named);
+        for (at, key) in self.respelled(&snapshot, &on_disk, &keys, &walked) {
+            snapshot[at].path = key;
+        }
         let missing = snapshot
             .iter()
             .map(|row| row.path.as_str())

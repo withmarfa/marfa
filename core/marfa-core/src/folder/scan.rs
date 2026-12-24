@@ -634,7 +634,7 @@ impl Folder {
         report.flagged.extend(self.kept_report(&walked.kept)?);
         report.secrets = walked.secrets.clone();
         let unanswered = crate::store::items_awaiting_their_write(&*self.core.conn()?)?;
-        let (snapshot, seen, paths, keys, scope) = match scoped {
+        let (mut snapshot, seen, paths, keys, scope) = match scoped {
             Some((mut inventory, vanished, keys, snapshot)) => {
                 let seen = std::mem::take(&mut inventory.keys);
                 let paths = walked.files.clone();
@@ -662,6 +662,11 @@ impl Folder {
             }
         };
         let records = state::every_carried(&*self.core.conn()?)?;
+        for (at, key) in self.respelled(&snapshot, &seen, &keys, &walked) {
+            if removing.get(&snapshot[at].path).is_none() {
+                snapshot[at] = state::respell(&*self.core.conn()?, &snapshot[at], key)?;
+            }
+        }
         if scope.is_none() {
             let missing: Vec<&state::Bound> = snapshot
                 .iter()
@@ -2577,6 +2582,49 @@ impl Folder {
             }
         }
         Ok(waiting)
+    }
+
+    // Bindings, by place in `snapshot`, whose file is gone and at whose path the volume finds an unbound file of `keys`. A bound file renamed there is followed by its identity instead.
+    pub(super) fn respelled(
+        &self,
+        snapshot: &[state::Bound],
+        seen: &HashSet<String>,
+        keys: &[String],
+        walked: &Walked,
+    ) -> Vec<(usize, String)> {
+        let mut missing: HashMap<String, Vec<usize>> = HashMap::new();
+        for (at, row) in snapshot.iter().enumerate() {
+            if !seen.contains(&row.path) {
+                let name = marfa_rules::names::folded(&row.path);
+                missing.entry(name).or_default().push(at);
+            }
+        }
+        if missing.is_empty() {
+            return Vec::new();
+        }
+        let bound: HashSet<&str> = snapshot.iter().map(|row| row.path.as_str()).collect();
+        let known: HashSet<&str> = snapshot
+            .iter()
+            .filter_map(|row| row.identity.as_deref())
+            .collect();
+        let own = |key: &str| {
+            walked
+                .opened
+                .get(&self.root.join(key))
+                .and_then(|captured| identity::of(&captured.metadata.borrow()))
+                .is_some_and(|found| known.contains(found.key().as_str()))
+        };
+        keys.iter()
+            .filter(|key| !bound.contains(key.as_str()))
+            .filter_map(|key| {
+                let rows = missing.get(&marfa_rules::names::folded(key))?;
+                let at = rows
+                    .iter()
+                    .copied()
+                    .find(|at| self.one_name_on_volume(&snapshot[*at].path, key))?;
+                (!own(key)).then(|| (at, key.clone()))
+            })
+            .collect()
     }
 
     fn one_name_on_volume(&self, moved: &str, key: &str) -> bool {

@@ -6,6 +6,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -182,4 +183,30 @@ describe("files missing from their paths", () => {
     expect(await heldIn(a)).toEqual([]);
     expect(deletesOf(a.server, NOTES[1]!.id)).toBe(0);
   });
+
+  it.each([
+    ["letter case", "Plan.md", "plan.md"],
+    ["Unicode form", "Café.md", "Café.md"],
+  ])(
+    "keeps the item of a file made again under another %s of its name",
+    ON_MACOS,
+    async (_, old, name) => {
+      const h = await synced("made-again");
+      const item = NOTES[0]!.id;
+      renameSync(join(h.dir, "Kept.md"), join(h.dir, old));
+      await pushed(h);
+      const sent = h.server.requests.length;
+      rmSync(join(h.dir, old));
+      writeFileSync(join(h.dir, name), "words made again\n");
+      const scan = await sweptTwice(h);
+      expect([scan.created, scan.trashed]).toEqual([0, []]);
+      expect(createsSince(h.server, sent)).toEqual([]);
+      expect(idIn(h, name)).toBe(item);
+      expect(readdirSync(h.dir)).toContain(name);
+      const edges = h.server.requests
+        .slice(sent)
+        .filter((r) => r.method !== "GET" && r.pathname.startsWith("/edges"));
+      expect(edges).toEqual([]);
+    },
+  );
 });

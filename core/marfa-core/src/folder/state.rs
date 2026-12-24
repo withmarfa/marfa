@@ -367,6 +367,20 @@ fn bind_in_step(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
     Ok(())
 }
 
+pub fn respell(conn: &Connection, bound: &Bound, path: String) -> Result<Bound, CoreError> {
+    let respelled = Bound {
+        path,
+        ..bound.clone()
+    };
+    let tx = conn.unchecked_transaction()?;
+    // Bound anew first, so the item is never without a binding.
+    bind(&tx, &respelled)?;
+    unbind(&tx, &bound.path)?;
+    journal_clear(&tx, &bound.path, &bound.item_id)?;
+    tx.commit()?;
+    Ok(respelled)
+}
+
 /// Also ends any removal record at `path`, which belongs to the binding.
 pub fn unbind(conn: &Connection, path: &str) -> Result<(), CoreError> {
     let before = bound_at(conn, path)?;
