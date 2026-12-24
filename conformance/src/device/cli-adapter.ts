@@ -521,6 +521,7 @@ export class CliDevice implements DeviceUnderTest {
     if (edit.asRead === true) args.push("--as-read");
     if (edit.exact === true) args.push("--exact");
     if (edit.type !== undefined) args.push("--type", edit.type);
+    if (edit.sourceId !== undefined) args.push("--source-id", edit.sourceId);
     if (edit.tier !== undefined) args.push("--tier", edit.tier);
     if (edit.replace === true) args.push("--replace");
     if (edit.occurredAt !== undefined)

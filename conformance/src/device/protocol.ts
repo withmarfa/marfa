@@ -449,6 +449,7 @@ export interface Edit {
   asRead?: boolean;
   exact?: boolean;
   type?: string;
+  sourceId?: string;
   tier?: "library" | "feed";
   occurredAt?: string;
   clearOccurredAt?: boolean;

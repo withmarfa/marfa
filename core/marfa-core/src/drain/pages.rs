@@ -21,7 +21,7 @@ mod sending;
 #[cfg(test)]
 mod tests;
 
-use choosing::{Candidate, Found, candidates, hold_back, led, pages, sent_in_order};
+use choosing::{Candidate, Found, candidates, hold_back, led, pages, runs, sent_in_order};
 pub(super) use reading::{owed_by_a_page, settle_owed};
 use sending::{Sent, send_page};
 
@@ -144,7 +144,7 @@ pub(super) struct Standing<'a, 'b> {
     pub all: &'a [QueuedWrite],
     pub rows: &'a HashMap<&'a str, &'a QueuedWrite>,
     pub answers: &'b mut HashMap<String, Option<Verdict>>,
-    pub landing: &'a HashMap<String, String>,
+    pub landing: &'b HashMap<String, String>,
 }
 
 impl Standing<'_, '_> {
@@ -155,58 +155,128 @@ impl Standing<'_, '_> {
     }
 }
 
+/// The edge creates that go behind an unanswered create under a source key
+/// (`queue-and-verdicts/page-edge-after-keyed`), for the walk to send in pages
+/// when it comes to the first of each run.
+#[derive(Default)]
+pub(super) struct Runs<'a> {
+    by_first: HashMap<&'a str, Vec<&'a QueuedWrite>>,
+    /// What `led` gives, where the pass may leave creates for a later one.
+    led: Option<HashSet<&'a str>>,
+}
+
+impl<'a> Runs<'a> {
+    /// The ids of the creates left for a later pass, or `None` where no run
+    /// starts at `first`.
+    pub(super) fn send_from(
+        &mut self,
+        first: &str,
+        pass: &mut Pass<'_>,
+        standing: &mut Standing<'a, '_>,
+    ) -> Result<Option<HashSet<String>>> {
+        let Some(run) = self.by_first.remove(first) else {
+            return Ok(None);
+        };
+        let mut deferred = HashSet::new();
+        if !send_lane(
+            pass,
+            standing,
+            Lane::Edges,
+            run,
+            self.led.as_ref(),
+            &mut deferred,
+        )? {
+            self.by_first.clear();
+        }
+        Ok(Some(deferred))
+    }
+}
+
 /// Sends the creates of items, then of edges, that wait in pages, where at
 /// least `FLOOR` of a kind do. Edges go after every item page is settled, so
 /// an edge goes in a page only once both its ends are answered.
 ///
 /// With `defer`, the ids of the creates left for a later pass are returned:
-/// items that wait on their uploads, and edges (see `hold_back`).
-pub(super) fn send(
+/// items that wait on their uploads, and edges (see `hold_back`). The runs are
+/// for the walk to send.
+pub(super) fn send<'a>(
     pass: &mut Pass<'_>,
-    standing: &mut Standing<'_, '_>,
+    standing: &mut Standing<'a, '_>,
     defer: bool,
-) -> Result<HashSet<String>> {
+) -> Result<(HashSet<String>, Runs<'a>)> {
     let mut deferred = HashSet::new();
-    for lane in [Lane::Items, Lane::Edges] {
-        if pass.report.unavailable.is_some() || pass.reach.changed() {
-            return Ok(deferred);
+    let in_order = defer.then(|| sent_in_order(standing));
+    if !send_lane(
+        pass,
+        standing,
+        Lane::Items,
+        standing.all,
+        in_order.as_ref(),
+        &mut deferred,
+    )? {
+        return Ok((deferred, Runs::default()));
+    }
+    let led = defer.then(|| led(standing));
+    let (behind_none, by_first) = runs(standing);
+    let goes_on = send_lane(
+        pass,
+        standing,
+        Lane::Edges,
+        behind_none,
+        led.as_ref(),
+        &mut deferred,
+    )?;
+    let runs = if goes_on {
+        Runs { by_first, led }
+    } else {
+        Runs::default()
+    };
+    Ok((deferred, runs))
+}
+
+/// `false` where no page goes after these in the pass.
+fn send_lane<'a>(
+    pass: &mut Pass<'_>,
+    standing: &mut Standing<'a, '_>,
+    lane: Lane,
+    among: impl IntoIterator<Item = &'a QueuedWrite>,
+    in_order: Option<&HashSet<&str>>,
+    deferred: &mut HashSet<String>,
+) -> Result<bool> {
+    if pass.report.unavailable.is_some() || pass.reach.changed() {
+        return Ok(false);
+    }
+    let Found {
+        ready: mut waiting,
+        deferrable,
+    } = candidates(pass.core, lane, among, standing, in_order)?;
+    if waiting.len() + deferrable.len() < FLOOR || !pass.confirm()? {
+        return Ok(true);
+    }
+    // The root was read just now. A create over its limit meets the walk,
+    // so whether it goes does not depend on what else waits.
+    if let Some(limit) = store::request_limit(&*pass.core.conn()?)? {
+        waiting.retain(|candidate| candidate.size <= limit);
+        if waiting.len() + deferrable.len() < FLOOR {
+            return Ok(true);
         }
-        let in_order = defer.then(|| match lane {
-            Lane::Items => sent_in_order(standing),
-            Lane::Edges => led(standing),
-        });
-        let Found {
-            ready: mut waiting,
-            deferrable,
-        } = candidates(pass.core, lane, standing, in_order.as_ref())?;
-        if waiting.len() + deferrable.len() < FLOOR || !pass.confirm()? {
-            continue;
-        }
-        // The root was read just now. A create over its limit meets the walk,
-        // so whether it goes does not depend on what else waits.
-        if let Some(limit) = store::request_limit(&*pass.core.conn()?)? {
-            waiting.retain(|candidate| candidate.size <= limit);
-            if waiting.len() + deferrable.len() < FLOOR {
-                continue;
-            }
-            for candidate in &mut waiting {
-                if candidate.entry_size > limit {
-                    candidate.drop_tags();
-                }
-            }
-        }
-        if let Some(in_order) = &in_order {
-            deferred.extend(hold_back(lane, &mut waiting, &deferrable, in_order));
-        }
-        if waiting.len() >= FLOOR {
-            for page in pages(&waiting) {
-                if !send_divided(pass, standing, lane, page)? {
-                    return Ok(deferred);
-                }
+        for candidate in &mut waiting {
+            if candidate.entry_size > limit {
+                candidate.drop_tags();
             }
         }
     }
-    Ok(deferred)
+    if let Some(in_order) = in_order {
+        deferred.extend(hold_back(lane, &mut waiting, &deferrable, in_order));
+    }
+    if waiting.len() >= FLOOR {
+        for page in pages(&waiting) {
+            if !send_divided(pass, standing, lane, page)? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// Sends a page, and where the server refuses it whole, the parts of it

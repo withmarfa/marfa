@@ -8,7 +8,7 @@ use crate::error::CoreError;
 use crate::model::{BlockedReason, Item, QueuedWrite, Subject, Verdict, WriteKind};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 pub(super) const QUEUE_COLUMNS: &str = "id, kind, item_id, to_id, edge_id, namespace, tag, \
@@ -243,22 +243,6 @@ pub fn item_under_key(
     id.map(|id| item_by_id(conn, &id))
         .transpose()
         .map(Option::flatten)
-}
-
-/// The items of a source and type that the server has answered, by their source key.
-pub fn served_items_by_key(
-    conn: &Connection,
-    source: &str,
-    r#type: &str,
-) -> Result<HashMap<String, String>, CoreError> {
-    let mut statement = conn.prepare_cached(
-        "SELECT source_id, id FROM items
-          WHERE source = ?1 AND type = ?2 AND source_id IS NOT NULL AND version > 0",
-    )?;
-    let held = statement
-        .query_map([source, r#type], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<Result<_, _>>()?;
-    Ok(held)
 }
 
 pub fn follow_row_under_key(

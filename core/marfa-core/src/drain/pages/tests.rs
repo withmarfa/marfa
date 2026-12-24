@@ -1,6 +1,6 @@
 use std::sync::atomic::AtomicBool;
 
-use super::choosing::{Found, candidates, led, sent_in_order, tag_of};
+use super::choosing::{Found, candidates, led, runs, sent_in_order, tag_of};
 use super::reading::{Held, LISTING_PAGES, capture, found, read};
 use super::*;
 use crate::Core;
@@ -200,6 +200,7 @@ fn tags_behind_another_write_to_the_item_stay_on_their_own_doors() {
     let found = candidates(
         &core,
         Lane::Items,
+        &all,
         &Standing {
             all: &all,
             rows: &rows,
@@ -400,8 +401,8 @@ fn edges_waiting_on_creates_the_walk_sends_are_deferred_where_nothing_follows_th
     };
 
     let led = led(&standing);
-    let off = candidates(&core, Lane::Edges, &standing, None).unwrap();
-    let on = candidates(&core, Lane::Edges, &standing, Some(&led)).unwrap();
+    let off = candidates(&core, Lane::Edges, &all, &standing, None).unwrap();
+    let on = candidates(&core, Lane::Edges, &all, &standing, Some(&led)).unwrap();
 
     // The witness: the same rows are ready once their ends are answered.
     assert!(off.ready.is_empty() && off.deferrable.is_empty());
@@ -415,88 +416,70 @@ fn edges_waiting_on_creates_the_walk_sends_are_deferred_where_nothing_follows_th
     for end in ends {
         standing.answers.insert(end, Some(Verdict::Accepted));
     }
-    let answered = candidates(&core, Lane::Edges, &standing, Some(&led)).unwrap();
+    let answered = candidates(&core, Lane::Edges, &all, &standing, Some(&led)).unwrap();
     assert_eq!(answered.ready.len(), FLOOR + 1);
     assert!(answered.deferrable.is_empty());
 }
 
+/// `queue-and-verdicts/page-edge-after-keyed`: an edge waits only behind a
+/// create that names its type.
 #[test]
-fn an_edge_an_earlier_create_under_a_source_key_could_replace_goes_in_no_page() {
+fn edges_run_behind_the_last_create_under_a_source_key_that_names_their_type() {
     let server = Scripted::start();
-    let (_dir, core, _) = linking(&server, FLOOR + 1);
-    let note = |source_id: Option<&str>, source: Option<&str>, edges: &[(&str, &str)]| {
-        let draft = Draft {
+    let (_dir, core, before) = linking(&server, FLOOR);
+    let text = |row: &QueuedWrite, end: &str| row.body[end].as_str().unwrap().to_string();
+    let host = text(&before[0], "from_id");
+    let ends: Vec<String> = before.iter().map(|row| text(row, "to_id")).collect();
+    let save = || {
+        core.create_item(&Draft {
             r#type: "core.note".into(),
-            source: source.map(str::to_string),
-            source_id: source_id.map(str::to_string),
-            edges: edges
-                .iter()
-                .map(|(kind, to)| (kind.to_string(), vec![to.to_string()]))
-                .collect(),
-            ..Default::default()
-        };
-        core.create_item(&draft).unwrap().item_id.unwrap()
-    };
-    let [held, other, end] =
-        [Some("held"), Some("other"), None].map(|key| note(key, Some("app"), &[]));
-    core.conn()
-        .unwrap()
-        .execute(
-            "UPDATE items SET version = 1 WHERE id IN (?1, ?2)",
-            [&held, &other],
-        )
-        .unwrap();
-    let link = |from: &str, to: &str, edge_type: &str| {
-        core.create_edge(&crate::model::EdgeDraft {
-            from_id: from.into(),
-            to_id: to.into(),
-            edge_type: edge_type.into(),
+            source_id: Some("row".into()),
+            edges: [("references".to_string(), vec![host.clone()])].into(),
             ..Default::default()
         })
         .unwrap()
-        .id
     };
-    let saved =
-        |key: &str, source: Option<&str>| note(Some(key), source, &[("references", &other)]);
-
-    let before = link(&held, &other, "references");
-    saved("held", Some("app"));
-    let behind = link(&held, &end, "references");
-    let another_item = link(&other, &end, "references");
-    let another_type = link(&held, &end, "core.related");
-    saved("not held", Some("app"));
-    let behind_any = link(&end, &other, "references");
+    let links = |from: &str, edge_type: &str, count: usize| -> Vec<String> {
+        let links = ends.iter().filter(|end| *end != from).take(count);
+        links
+            .map(|end| {
+                let draft = crate::model::EdgeDraft {
+                    from_id: from.into(),
+                    to_id: end.clone(),
+                    edge_type: edge_type.into(),
+                    ..Default::default()
+                };
+                core.create_edge(&draft).unwrap().id
+            })
+            .collect()
+    };
+    save();
+    let another_type = links(&host, "core.related", 1);
+    let behind_one = [
+        links(&ends[0], "references", FLOOR - 1),
+        links(&ends[1], "references", 1),
+    ]
+    .concat();
+    save();
+    links(&ends[2], "references", FLOOR - 1);
 
     let all = store::queued_writes(&core.conn().unwrap()).unwrap();
-    // Every create but the two saves is answered, so each edge is ready.
-    let mut answers = all
-        .iter()
-        .map(|row| {
-            let save = row.kind == WriteKind::CreateItem && row.body.get("edges").is_some();
-            (
-                row.id.clone(),
-                (!save && row.kind == WriteKind::CreateItem).then_some(Verdict::Accepted),
-            )
-        })
-        .collect();
+    let mut answers = all.iter().map(|row| (row.id.clone(), None)).collect();
     let rows = all.iter().map(|row| (row.id.as_str(), row)).collect();
-    let landing = HashMap::new();
-    let standing = Standing {
+    let (behind_none, behind) = runs(&Standing {
         all: &all,
         rows: &rows,
         answers: &mut answers,
-        landing: &landing,
-    };
-    let found = candidates(&core, Lane::Edges, &standing, Some(&HashSet::new())).unwrap();
+        landing: &HashMap::new(),
+    });
 
-    let paged = |id: &String| found.ready.iter().any(|candidate| candidate.row.id == *id);
-    assert!(
-        [&before, &another_item, &another_type]
-            .into_iter()
-            .all(paged)
-    );
-    let deferred: Vec<&String> = found.deferrable.iter().map(|row| &row.id).collect();
-    assert_eq!(deferred, [&behind, &behind_any]);
+    let ids =
+        |rows: &[&QueuedWrite]| -> Vec<String> { rows.iter().map(|row| row.id.clone()).collect() };
+    let unheld: Vec<String> = before.iter().map(|row| row.id.clone()).collect();
+    assert_eq!(ids(&behind_none), [unheld, another_type].concat());
+    // The last run is one short of a page.
+    assert_eq!(behind.len(), 1);
+    assert_eq!(ids(&behind[behind_one[0].as_str()]), behind_one);
 }
 
 /// The edges deferred for the pass after, and the edges the later writes lead,
@@ -534,7 +517,7 @@ fn deferred_after(remove: impl FnOnce(&Core, &str)) -> (usize, usize) {
         landing: &landing,
     };
     let led = led(&standing);
-    let found = candidates(&core, Lane::Edges, &standing, Some(&led)).unwrap();
+    let found = candidates(&core, Lane::Edges, &all, &standing, Some(&led)).unwrap();
     let leading = edges
         .iter()
         .filter(|row| led.contains(row.id.as_str()))
@@ -619,7 +602,7 @@ fn held(total: usize, ready: usize, edited: &[usize]) -> (usize, usize) {
     let Found {
         ready: mut waiting,
         deferrable,
-    } = candidates(&core, Lane::Edges, &standing, Some(&led)).unwrap();
+    } = candidates(&core, Lane::Edges, &all, &standing, Some(&led)).unwrap();
     assert_eq!(waiting.len(), ready);
     let held = hold_back(Lane::Edges, &mut waiting, &deferrable, &led);
     for edit in edited {

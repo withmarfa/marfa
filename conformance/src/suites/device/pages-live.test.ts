@@ -288,13 +288,14 @@ it("lands an item made with links to a file waiting on its upload and to a note 
   for (const later of behind) await landsAheadOf(later, false);
 });
 
-it("keeps a link queued behind a create under its item's source key that names links of its type, with sixty other links in the queue", async () => {
+it("keeps each link queued behind a create under a source key that replaces links of its type, whichever item holds the key by the drain, with sixty other links in the queue", async () => {
   const run = newRunId();
+  const key = (title: string): string => `${title}-${run}`;
   const note = async (title: string): Promise<string> => {
     const made = await client.createItem({
       type: "core.note",
       source: ctx.source,
-      source_id: `${title}-${run}`,
+      source_id: key(title),
       tier: "library",
       properties: { title },
     });
@@ -302,13 +303,13 @@ it("keeps a link queued behind a create under its item's source key that names l
     trackItem(ctx, made.data.item.id);
     return made.data.item.id;
   };
-  const [linked, relinked, hub] = [
-    await note("Linked"),
-    await note("Relinked"),
-    await note("Hub"),
-  ];
+  const kept = await note("kept");
+  const relinked = await note("relinked");
+  const [moved, movedOnto] = [await note("moved"), await note("moved onto")];
+  const [taken, takenOnto] = [await note("taken"), await note("taken onto")];
+  const hub = await note("hub");
   const ends: string[] = [];
-  for (let at = 0; at < 60; at += 1) ends.push(await note(`End ${String(at)}`));
+  for (let at = 0; at < 60; at += 1) ends.push(await note(`end ${String(at)}`));
   const [first, second] = ends as [string, string];
   const drawn = await client.createEdge({
     from_id: relinked,
@@ -325,38 +326,65 @@ it("keeps a link queued behind a create under its item's source key that names l
     key: apiKey,
   });
   value(await device.hydrate(["core.note"], "library"));
-  const link = async (source: string, target: string): Promise<void> => {
-    value(await device.createEdge({ source, target, type: "references" }));
-  };
   value(await device.deleteEdge(drawn.data.edge.id));
-  for (const [title, item] of [
-    ["Linked", linked],
-    ["Relinked", relinked],
-  ] as const) {
+  for (const title of ["kept", "relinked", "moved", "taken"])
     value(
       await device.create({
         type: "core.note",
         source: ctx.source,
-        sourceId: `${title}-${run}`,
+        sourceId: key(title),
         properties: { title: "Saved" },
         edges: { references: [first] },
       }),
     );
-    await link(item, second);
+  for (const [item, sourceId] of [
+    [moved, key("moved off")],
+    [movedOnto, key("moved")],
+  ] as const)
+    value(
+      await device.update(item, {
+        properties: {},
+        version: 1,
+        asRead: true,
+        sourceId,
+      }),
+    );
+  const links = [
+    ...[kept, relinked, moved, takenOnto].map((from) => [from, second]),
+    ...ends.map((end) => [hub, end]),
+  ] as [string, string][];
+  for (const [source, target] of links)
+    value(await device.createEdge({ source, target, type: "references" }));
+  for (const [item, source_id] of [
+    [taken, key("taken off")],
+    [takenOnto, key("taken")],
+  ] as const) {
+    const moving = await client.updateItem(item, { version: 1, source_id });
+    expect(moving.ok, JSON.stringify(moving.error)).toBe(true);
   }
-  for (const end of ends) await link(hub, end);
   // Removed elsewhere too, so nothing on the server keeps the new link out of a page.
   const removed = await client.deleteEdge(drawn.data.edge.id);
   expect(removed.ok, JSON.stringify(removed.error)).toBe(true);
 
   value(await device.drain());
 
-  const creates = value(await device.queue()).filter(
-    (write) => write.kind !== "delete_edge",
+  const others = value(await device.queue()).filter(
+    (write) => write.kind !== "delete_edge" && write.verdict !== "accepted",
   );
-  expect(creates.filter((write) => write.verdict !== "accepted")).toEqual([]);
-  for (const item of [linked, relinked])
-    expect((await linksOf(item, "references")).sort()).toEqual(
-      [first, second].sort(),
-    );
+  expect(others).toEqual([]);
+  const held: Record<string, string[]> = {};
+  for (const [name, item] of Object.entries({
+    kept,
+    relinked,
+    moved,
+    takenOnto,
+  }))
+    held[name] = (await linksOf(item, "references")).sort();
+  const both = [first, second].sort();
+  expect(held).toEqual({
+    kept: both,
+    relinked: both,
+    moved: both,
+    takenOnto: both,
+  });
 });

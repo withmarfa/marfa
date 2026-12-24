@@ -926,12 +926,49 @@ describe("creates in pages", () => {
     expect(door.edges.size).toBe(110);
   });
 
-  it("sends the edges queued behind creates under source keys that name edges of their type in one page, after those creates", async () => {
-    const others = Array.from(
-      { length: 55 },
-      (_, at) => `01b00000-0000-7000-8000-${String(at).padStart(12, "0")}`,
+  const ends = Array.from(
+    { length: 60 },
+    (_, at) => `01b00000-0000-7000-8000-${String(at).padStart(12, "0")}`,
+  );
+
+  async function saveUnder(sourceId: string, end: string): Promise<void> {
+    value(
+      await harness!.device.create({
+        type: "core.note",
+        tier: "library",
+        source: "importer",
+        sourceId,
+        properties: { title: sourceId },
+        edges: { references: [end] },
+      }),
     );
-    const made = await start("pages-edges-behind-keyed", others);
+  }
+
+  async function linkAll(): Promise<QueuedWrite[]> {
+    const links: QueuedWrite[] = [];
+    for (const target of ends)
+      links.push(
+        value(
+          await harness!.device.createEdge({
+            source: HELD,
+            target,
+            type: "references",
+          }),
+        ),
+      );
+    return links;
+  }
+
+  /** The writes in the order they were sent. */
+  function sent(door: Door): string[] {
+    return ["/items", "/edges", "/edges/bulk"]
+      .flatMap((path) => door.requests("POST", path))
+      .sort((one, other) => one.seq - other.seq)
+      .map((request) => request.pathname);
+  }
+
+  it("sends the edges queued between two creates under source keys that name edges of their type in one page, between those creates", async () => {
+    const made = await start("pages-edges-between-keyed", ends);
     harness = made.harness;
     const { door } = made;
     door.single = (entry) => {
@@ -947,44 +984,36 @@ describe("creates in pages", () => {
       const references = { data: [wireEdge(drawn)], next_cursor: null };
       return answers.created({ ...item, edges: { references } });
     };
-    const saves: string[] = [];
-    for (let at = 0; at < 60; at += 1) {
-      const saved = await harness.device.create({
-        type: "core.note",
-        tier: "library",
-        source: "importer",
-        sourceId: `row-${String(at)}`,
-        properties: { title: `Row ${String(at)}` },
-        edges: { references: [HELD] },
-      });
-      saves.push(value(saved).item_id ?? "");
-    }
-    const links: [string, string][] = [
-      ...others.map((to): [string, string] => [HELD, to]),
-      ...saves.map((from, at): [string, string] => [from, others[at % 55]!]),
-    ];
-    const edges: QueuedWrite[] = [];
-    for (const [source, target] of links)
-      edges.push(
-        value(
-          await harness.device.createEdge({
-            source,
-            target,
-            type: "references",
-          }),
-        ),
-      );
+    await saveUnder("first", HELD);
+    const links = await linkAll();
+    await saveUnder("second", HELD);
 
     const drained = await drain(harness);
 
-    expect(drained.answered, JSON.stringify(drained)).toBe(175);
-    expect(paged(door, "edges")).toEqual([edges.map((edge) => edge.edge_id)]);
-    expect(door.requests("POST", "/edges")).toHaveLength(0);
-    const alone = door.requests("POST", "/items");
-    expect(alone).toHaveLength(60);
-    expect(door.requests("POST", "/edges/bulk")[0]?.seq).toBeGreaterThan(
-      Math.max(...alone.map((request) => request.seq)),
+    expect(drained.answered, JSON.stringify(drained)).toBe(62);
+    expect(sent(door)).toEqual(["/items", "/edges/bulk", "/items"]);
+    expect(paged(door, "edges")).toEqual([links.map((link) => link.edge_id)]);
+  });
+
+  it("sends the edges queued behind a create under a source key in one page of the drain that holds the create", async () => {
+    const made = await start("pages-edges-behind-held-keyed", ends);
+    harness = made.harness;
+    const { door } = made;
+    door.single = () => answers.keyReused();
+    const end = value(
+      await harness.device.create({
+        type: "core.note",
+        properties: { title: "End" },
+      }),
     );
+    await saveUnder("held", end.item_id ?? "");
+    const links = await linkAll();
+
+    const drained = await drain(harness);
+
+    expect(drained.held, JSON.stringify(drained)).toBe(1);
+    expect(sent(door)).toEqual(["/items", "/edges/bulk"]);
+    expect(paged(door, "edges")).toEqual([links.map((link) => link.edge_id)]);
   });
 
   it("sends an edge with an edit queued behind it on its own door, ahead of the edit, and pages the rest", async () => {

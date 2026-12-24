@@ -17,10 +17,9 @@ use crate::model::WriteKind;
 use crate::store;
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::collections::hash_map::Entry;
 
-/// The creates the walk would send unchanged, in queue order, each with the
-/// bytes it sends. Each is:
+/// The creates of `among` the walk would send unchanged, in queue order, each
+/// with the bytes it sends. Each is:
 /// - never sent, so a page is the first attempt and every later one goes on
 ///   its own door under its key (`queue-and-verdicts/page-never-sent`);
 /// - naming the id it minted, the only thing a page settles by;
@@ -29,12 +28,13 @@ use std::collections::hash_map::Entry;
 ///   server takes it does not depend on what else waits;
 /// - with nothing about it the walk decides on a write's own answer.
 ///
-/// A page goes before the writes queued ahead of its creates: an entry one of
-/// them would have changed is refused and goes on its own door after it. An
-/// edge an earlier create under a source key could replace is the exception.
+/// A page goes before the writes queued ahead of its creates, other than those
+/// `runs` puts it behind: an entry one of them would have changed is refused
+/// and goes on its own door after it.
 pub(super) fn candidates<'a>(
     core: &Core,
     lane: Lane,
+    among: impl IntoIterator<Item = &'a QueuedWrite>,
     standing: &Standing<'a, '_>,
     in_order: Option<&HashSet<&str>>,
 ) -> Result<Found<'a>> {
@@ -50,20 +50,7 @@ pub(super) fn candidates<'a>(
             }
         }
     }
-    let credential = core.credential();
-    let mut replaced = Replaced::default();
-    // Reading what the copy holds under a key costs a scan, for nothing where no page can form.
-    let edges_page = lane == Lane::Edges
-        && standing
-            .all
-            .iter()
-            .filter(|row| row.kind == WriteKind::CreateEdge && standing.unanswered(row))
-            .count()
-            >= FLOOR;
-    for row in standing.all {
-        if edges_page && standing.unanswered(row) {
-            replaced.by(&conn, row, credential.as_deref())?;
-        }
+    for row in among {
         if row.kind != lane.kind()
             || !standing.unanswered(row)
             || row.follows.is_some()
@@ -86,12 +73,7 @@ pub(super) fn candidates<'a>(
             held_back(&conn, row)?,
         );
         let held = match ready {
-            Readiness::Ready if lane == Lane::Items || !replaced.takes(row) => false,
-            Readiness::Ready
-                if in_order.is_some_and(|in_order| !in_order.contains(row.id.as_str())) =>
-            {
-                true
-            }
+            Readiness::Ready => false,
             Readiness::Held
                 if in_order
                     .is_some_and(|in_order| waits_for_answers(lane, row, standing, in_order)) =>
@@ -129,67 +111,37 @@ pub(super) fn candidates<'a>(
     })
 }
 
-/// The edges that the creates under a source key met so far could replace.
-#[derive(Default)]
-struct Replaced<'a> {
-    of_any_item: HashSet<&'a str>,
-    of_item: HashMap<&'a str, HashSet<String>>,
-    held: HashMap<(String, &'a str), HashMap<String, String>>,
+/// The unanswered edge creates that no create under a source key ahead of them
+/// could replace, and the others in runs, each by its first edge and behind the
+/// last such create. A run too short for a page is left out.
+pub(super) fn runs<'a>(
+    standing: &Standing<'a, '_>,
+) -> (Vec<&'a QueuedWrite>, HashMap<&'a str, Vec<&'a QueuedWrite>>) {
+    let mut behind_none = Vec::new();
+    let mut behind: HashMap<&str, Vec<&QueuedWrite>> = HashMap::new();
+    let mut replaced_by: HashMap<&str, &str> = HashMap::new();
+    for row in standing.all.iter().filter(|row| standing.unanswered(row)) {
+        if row.kind == WriteKind::CreateEdge {
+            match edge_type(row).and_then(|kind| replaced_by.get(kind)) {
+                Some(create) => behind.entry(create).or_default().push(row),
+                None => behind_none.push(row),
+            }
+        } else {
+            replaced_by.extend(edge_types_replaced(row).map(|kind| (kind, row.id.as_str())));
+        }
+    }
+    let runs = behind
+        .into_values()
+        .filter(|run| run.len() >= FLOOR)
+        .map(|run| (run[0].id.as_str(), run))
+        .collect();
+    (behind_none, runs)
 }
 
-impl<'a> Replaced<'a> {
-    fn by(
-        &mut self,
-        conn: &rusqlite::Connection,
-        row: &'a QueuedWrite,
-        credential: Option<&str>,
-    ) -> Result<()> {
-        let text = |key: &str| row.body.get(key).and_then(serde_json::Value::as_str);
-        let mut edge_types = edge_types_replaced(row).peekable();
-        if edge_types.peek().is_none() {
-            return Ok(());
-        }
-        let source = store::source_of(conn, text("source"), credential)?;
-        let held = match (source, text("type"), text("source_id")) {
-            (Some(source), Some(r#type), Some(source_id)) => {
-                let under = match self.held.entry((source, r#type)) {
-                    Entry::Occupied(read) => read.into_mut(),
-                    Entry::Vacant(unread) => {
-                        let read = store::served_items_by_key(conn, &unread.key().0, r#type)?;
-                        unread.insert(read)
-                    }
-                };
-                under.get(source_id)
-            }
-            _ => None,
-        };
-        for edge_type in edge_types {
-            match held {
-                Some(held) => {
-                    self.of_item
-                        .entry(edge_type)
-                        .or_default()
-                        .insert(held.clone());
-                }
-                None => {
-                    self.of_any_item.insert(edge_type);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn takes(&self, edge: &QueuedWrite) -> bool {
-        let text = |key: &str| edge.body.get(key).and_then(serde_json::Value::as_str);
-        text("edge_type").is_some_and(|edge_type| {
-            self.of_any_item.contains(edge_type)
-                || self
-                    .of_item
-                    .get(edge_type)
-                    .zip(text("from_id"))
-                    .is_some_and(|(items, from)| items.contains(from))
-        })
-    }
+fn edge_type(row: &QueuedWrite) -> Option<&str> {
+    row.body
+        .get("edge_type")
+        .and_then(serde_json::Value::as_str)
 }
 
 /// The types of the edges the write replaces on the item that holds its source key.
@@ -239,10 +191,7 @@ pub(super) fn led<'a>(standing: &Standing<'a, '_>) -> HashSet<&'a str> {
                 .chain(row.depends_on.iter().map(String::as_str)),
         );
         let (from, to) = (row.item_id.as_deref(), row.to_id.as_deref());
-        let edge_type = row
-            .body
-            .get("edge_type")
-            .and_then(serde_json::Value::as_str);
+        let edge_type = edge_type(row);
         if row.kind == WriteKind::CreateEdge {
             let named = bins
                 || edge_type.is_some_and(|kind| replaced.contains(kind))

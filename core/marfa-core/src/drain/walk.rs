@@ -58,6 +58,9 @@ pub(super) struct Walk<'a> {
     pub(super) tested: HashSet<String>,
     pub(super) cursor: usize,
     pub(super) uploads: usize,
+    // Creates held for the pass after this one.
+    deferred: HashSet<String>,
+    runs: pages::Runs<'a>,
 }
 
 pub(super) fn send_waiting(pass: &mut Pass<'_>) -> Result<()> {
@@ -84,16 +87,17 @@ pub(super) fn send_waiting(pass: &mut Pass<'_>) -> Result<()> {
         tested: pass.reach.unanswered.clone(),
         cursor: 0,
         uploads: 0,
+        deferred: HashSet::new(),
+        runs: pages::Runs::default(),
     };
-    let deferred = walk.send_pages(pass)?;
-    pass.reach.deferred = deferred.len();
+    walk.send_pages(pass)?;
     let began = crate::clock::now();
     loop {
         crate::catch_up::refuse_if_stopped(pass.stop)?;
         if pass.report.stopped.is_some() {
             break;
         }
-        if !deferred.is_empty() && walk.round_over(pass, began) {
+        if !walk.deferred.is_empty() && walk.round_over(pass, began) {
             pass.reach.cut_short = true;
             break;
         }
@@ -106,16 +110,16 @@ pub(super) fn send_waiting(pass: &mut Pass<'_>) -> Result<()> {
     pass.reach.unanswered = reached
         .chain(walk.tested.iter().map(String::as_str))
         .chain(walk.waiting.iter().map(String::as_str))
-        .filter(|id| matches!(walk.answers.get(*id), Some(None)) && !deferred.contains(*id))
+        .filter(|id| matches!(walk.answers.get(*id), Some(None)) && !walk.deferred.contains(*id))
         .map(str::to_string)
         .collect();
     Ok(())
 }
 
 impl Walk<'_> {
-    fn send_pages(&mut self, pass: &mut Pass<'_>) -> Result<HashSet<String>> {
+    fn send_pages(&mut self, pass: &mut Pass<'_>) -> Result<()> {
         if pass.report.unavailable.is_some() || pass.reach.changed() {
-            return Ok(HashSet::new());
+            return Ok(());
         }
         // No pass follows one that changes the reach, so what it held back would wait for the next drain.
         let defer = !pass.reach.closing
@@ -123,7 +127,7 @@ impl Walk<'_> {
                 .all
                 .iter()
                 .any(|row| matches!(self.answers.get(&row.id), Some(None)) && changes_reach(row));
-        let deferred = pages::send(
+        let (deferred, runs) = pages::send(
             pass,
             &mut pages::Standing {
                 all: self.all,
@@ -133,9 +137,34 @@ impl Walk<'_> {
             },
             defer,
         )?;
-        self.tested.extend(deferred.iter().cloned());
-        self.waiting.extend(deferred.iter().cloned());
-        Ok(deferred)
+        self.runs = runs;
+        self.defer(pass, deferred);
+        Ok(())
+    }
+
+    fn send_run(&mut self, pass: &mut Pass<'_>, first: &str) -> Result<bool> {
+        let sent = self.runs.send_from(
+            first,
+            pass,
+            &mut pages::Standing {
+                all: self.all,
+                rows: self.rows,
+                answers: &mut self.answers,
+                landing: &self.landing,
+            },
+        )?;
+        let Some(deferred) = sent else {
+            return Ok(false);
+        };
+        self.defer(pass, deferred);
+        Ok(true)
+    }
+
+    fn defer(&mut self, pass: &mut Pass<'_>, creates: HashSet<String>) {
+        self.tested.extend(creates.iter().cloned());
+        self.waiting.extend(creates.iter().cloned());
+        self.deferred.extend(creates);
+        pass.reach.deferred = self.deferred.len();
     }
 
     // Only where the next pass is sure to run: what this one did not come to is
@@ -184,6 +213,9 @@ impl Walk<'_> {
         let Some(row) = self.all.get(self.cursor) else {
             return Ok(Err(Flow::End));
         };
+        if self.send_run(pass, &row.id)? {
+            return Ok(Err(Flow::Next));
+        }
         self.cursor += 1;
         if self.tested.contains(&row.id) {
             return Ok(Err(Flow::Next));
