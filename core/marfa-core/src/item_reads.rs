@@ -8,8 +8,8 @@ use crate::edge_writes::conflicted_copies_in;
 use crate::fault;
 use crate::{
     BinPage, BodyLinks, CONFLICTED_COPY_EDGE, CONFLICTED_COPY_TAG, Core, CoreError, Edge, EdgePage,
-    End, Hydration, Item, LinkCandidates, ListFilters, Result, Rows, SearchFilters, SearchHit,
-    Shown, Sort, Status, TagCount, Thumbnail, body, query, search, store, telemetry,
+    End, Hydration, Item, LinkCandidates, ListFilters, ListedAmong, Result, Rows, SearchFilters,
+    SearchHit, Shown, Sort, Status, TagCount, Thumbnail, body, query, search, store, telemetry,
 };
 
 impl Core {
@@ -45,6 +45,26 @@ impl Core {
             let catalog = crate::catalog::load(conn)?;
             Ok(Rows {
                 rows: query::list_ids(conn, &catalog, filters, sort.clone())?,
+                completeness,
+            })
+        })
+    }
+
+    /// Which of `ids` `list_ids` answers for the same filters and sort, in its order, refused and marked as it is. More than 1,000 ids are refused `Validation`. An id the copy does not hold is left out, and one named twice is answered once.
+    pub fn list_ids_among(
+        &self,
+        ids: &[String],
+        filters: &ListFilters,
+        sort: impl Into<Option<Sort>>,
+    ) -> Result<ListedAmong> {
+        let sort = sort.into();
+        store::read_marked(&mut *self.conn()?, |conn, completeness| {
+            let catalog = crate::catalog::load(conn)?;
+            let (ids, everything) =
+                query::list_ids_among(conn, &catalog, ids, filters, sort.clone())?;
+            Ok(ListedAmong {
+                ids,
+                everything,
                 completeness,
             })
         })
