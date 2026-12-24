@@ -188,6 +188,30 @@ fn read_bench_times_the_reads() {
         || core.get_items_kept(&thousand, false).unwrap(),
     );
     assert_eq!(got.rows.len(), thousand.len());
+    let in_order = timed("list the active ids (list_ids)", rows, || {
+        core.list_ids(&ListFilters::default(), None).unwrap()
+    });
+    let some: Vec<String> = every_id
+        .iter()
+        .step_by(rows.div_ceil(200))
+        .cloned()
+        .collect();
+    let among = timed(
+        &format!("which of {} ids that list holds", some.len()),
+        rows,
+        || {
+            core.list_ids_among(&some, &ListFilters::default(), None)
+                .unwrap()
+        },
+    );
+    let some: std::collections::HashSet<&String> = some.iter().collect();
+    assert!(!among.ids.is_empty() && !among.everything);
+    assert!(
+        among
+            .ids
+            .iter()
+            .eq(in_order.rows.iter().filter(|id| some.contains(id)))
+    );
     let since = core.changes_since(None, 1000).unwrap().cursor;
     let quiet = timed("changes since a cursor, none", rows, || {
         core.changes_since(Some(&since), 1000).unwrap()

@@ -118,12 +118,13 @@ pub fn items_where(
 
 pub fn ids_where(
     conn: &Connection,
+    from_sql: &str,
     where_sql: &str,
     order_sql: &str,
     limit_sql: &str,
     values: &[Value],
 ) -> Result<Vec<String>, CoreError> {
-    let sql = format!("SELECT id FROM items WHERE {where_sql} {order_sql} {limit_sql}");
+    let sql = format!("SELECT id FROM {from_sql} WHERE {where_sql} {order_sql} {limit_sql}");
     let mut statement = conn.prepare(&sql)?;
     let params = values.iter().map(sql_value).collect::<Vec<_>>();
     let ids = statement

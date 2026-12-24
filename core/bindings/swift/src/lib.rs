@@ -420,6 +420,14 @@ pub struct IdListing {
     pub completeness: Completeness,
 }
 
+/// Which of the IDs named a local list holds, in its order. `everything` is true where a change to the items named can change whether the list holds one that is not named: read the whole list again.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ListedAmong {
+    pub ids: Vec<String>,
+    pub everything: bool,
+    pub completeness: Completeness,
+}
+
 /// A tag on active items and the number of items that carry it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TagCount {
@@ -1793,6 +1801,23 @@ guarded! {
             let listed = self.inner.list_ids(&filters, sort)?;
             Ok(IdListing {
                 ids: listed.rows,
+                completeness: listed.completeness.into(),
+            })
+        }
+
+        /// Which of `ids` `list_ids` answers for the same filters and sort, in its order. More than 1,000 are refused. An ID the copy does not hold is left out.
+        pub fn list_ids_among(
+            &self,
+            ids: Vec<String>,
+            filters: ListFilters,
+            sort: Option<Sort>,
+        ) -> Result<ListedAmong, MarfaError> {
+            let filters = filters.into();
+            let sort = sort.and_then(|sort| sort.named(&filters));
+            let listed = self.inner.list_ids_among(&ids, &filters, sort)?;
+            Ok(ListedAmong {
+                ids: listed.ids,
+                everything: listed.everything,
                 completeness: listed.completeness.into(),
             })
         }

@@ -211,7 +211,7 @@ fn list_ids_and_list_tags_cross_the_swift_boundary() {
     note("one", &["a", "b"]);
     note("two", &["a"]);
     let binned = note("three", &["a", "binned"]);
-    core.delete_item(binned).unwrap();
+    core.delete_item(binned.clone()).unwrap();
 
     for direction in [SortDirection::Ascending, SortDirection::Descending] {
         let sort = || {
@@ -231,6 +231,20 @@ fn list_ids_and_list_tags_cross_the_swift_boundary() {
         assert_eq!(ids.ids, listed);
         assert_eq!(ids.ids.len(), 2);
         assert_eq!(ids.completeness, Completeness::Complete);
+
+        let mut named = listed.clone();
+        named.sort();
+        named.push(binned.clone());
+        let page = ListFilters {
+            limit: Some(1),
+            ..ListFilters::default()
+        };
+        for (filters, held) in [(ListFilters::default(), 2), (page, 1)] {
+            let among = core.list_ids_among(named.clone(), filters, sort()).unwrap();
+            assert_eq!(among.ids, listed[..held]);
+            assert_eq!(among.everything, held == 1);
+            assert_eq!(among.completeness, Completeness::Complete);
+        }
     }
 
     let tags = core.list_tags().unwrap();
