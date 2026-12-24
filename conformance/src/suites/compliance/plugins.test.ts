@@ -1146,7 +1146,7 @@ describe("a version 2 archive's provenance and install records", () => {
     );
   });
 
-  it("refuses a plugin line whose times, installer, edge types, fingerprint or bundle definitions are not ones the server writes or installs", async () => {
+  it("refuses a plugin line whose times, installer, edge types, fingerprint or bundle are not ones the server writes", async () => {
     const part = fresh();
     const plugin = single(
       `archived-record-${part}`,
@@ -1170,18 +1170,12 @@ describe("a version 2 archive's provenance and install records", () => {
       { updated_at: "2026-11-01" },
       { installed_by: {} },
       { installed_by: { kind: "server", id: "server", name: "Marfa" } },
-      {
-        bundle: {
-          ...plugin,
-          types: [
-            { id: `archivedrecord${part}.thing`, description: "No fields." },
-          ],
-        },
-      },
+      { bundle: "none" },
+      { bundle: { ...plugin, version: "2.0.0" } },
+      { version: "1.0", bundle: { ...plugin, version: "1.0" } },
       { edge_types: "none" },
       { edge_types: [""] },
       { edge_types: ["NOT AN EDGE ID"] },
-      { edge_types: ["about"] },
       { fingerprint: "AB".repeat(32) },
       { fingerprint: "ab" },
       { fingerprint: null },
@@ -1197,7 +1191,7 @@ describe("a version 2 archive's provenance and install records", () => {
         [
           line({
             installed_by: { kind: "local", id: "local", name: "Local command" },
-            edge_types: [`gone-link-${part}`],
+            edge_types: [`gone-link-${part}`, "about"],
           }),
         ],
         1,

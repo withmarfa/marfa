@@ -16,21 +16,14 @@ use crate::catalog::{STATUS_GROUPS, api_name};
 #[derive(Clone, Copy)]
 pub(super) enum Stray<'a> {
     Refuse,
-    /// Taken as it is: a restore holds what an older server accepted, and an element type no field type names.
-    Take,
     /// Taken only where the definition at the same path of the held value keeps its type and its values.
     UnlessChanged(&'a Obj),
 }
 
 impl Stray<'_> {
-    fn takes_unnamed_items(self) -> bool {
-        matches!(self, Stray::Take)
-    }
-
     fn refuses(self, path: &str, definition: &Obj) -> bool {
         match self {
             Stray::Refuse => true,
-            Stray::Take => false,
             Stray::UnlessChanged(held) => {
                 !held_at(held, path).is_some_and(|held| keeps_values(definition, held))
             }
@@ -349,7 +342,6 @@ pub(super) fn validate_field_shape(
     }
     if let Some(items) = text(fd, "items_type")
         && !vocabulary.field_types.iter().any(|t| t == items)
-        && !shape.stray.takes_unnamed_items()
     {
         errors.push(issue(
             "items_type",

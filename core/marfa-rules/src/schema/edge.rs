@@ -61,6 +61,7 @@ pub fn edge_id(name: &str) -> bool {
         && characters.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
 
+/// JSON types and closed lists alone, which a restore asks too: a registration rule goes in [`edge_type_from_request`].
 /// `evolve_constraints` is allowed and belongs to the caller.
 pub fn request_shape(body: &Obj) -> Result<(), EdgeIssues> {
     for field in ["id", "cardinality"] {
@@ -279,20 +280,39 @@ pub fn edge_type_from_request(
             Some("reverse_name"),
         ));
     }
-    if text(body, "written_from") == Some("to") && reverse.is_none() {
+    if judging != Judging::Restore && text(body, "written_from") == Some("to") && reverse.is_none()
+    {
         return Err(invalid(
             "written_from: to needs a reverse_name, the name the file at the to end writes the edge under",
             Some("written_from"),
         ));
     }
-    if reverse == Some(id) {
-        return Err(EdgeIssues::Conflict {
-            message: "A reverse name cannot be the edge type's own id".into(),
-            field: Some("reverse_name"),
-            held_by: Some(id.to_string()),
-        });
+    // A restore leaves out an edge type whose name is taken rather than refuse the archive.
+    if judging != Judging::Restore {
+        if reverse == Some(id) {
+            return Err(EdgeIssues::Conflict {
+                message: "A reverse name cannot be the edge type's own id".into(),
+                field: Some("reverse_name"),
+                held_by: Some(id.to_string()),
+            });
+        }
+        names_free(id, reverse, taken)?;
     }
-    names_free(id, reverse, taken)?;
+    Ok(stored_edge_type(body, normalized))
+}
+
+/// An archived edge type as a restore stores it, or why no client could read it. `body` holds only the keys Marfa reads ([`super::read_edge_keys`]).
+pub fn restored_edge_type(body: &Obj) -> Result<Obj, EdgeIssues> {
+    request_shape(body)?;
+    let id = text(body, "id").unwrap_or_default();
+    if !edge_id(id) {
+        return Err(invalid("Invalid edge-type identifier", None));
+    }
+    edge_type_from_request(body, &|_| None, Judging::Restore)
+}
+
+fn stored_edge_type(body: &Obj, properties: Obj) -> Obj {
+    let id = text(body, "id").unwrap_or_default();
     let mut out = Map::new();
     out.insert("id".into(), json!(id));
     let label = text(body, "label")
@@ -320,8 +340,8 @@ pub fn edge_type_from_request(
             .cloned()
             .unwrap_or_else(|| json!("orphan")),
     );
-    out.insert("property_schema".into(), Value::Object(normalized));
-    if let Some(reverse) = reverse {
+    out.insert("property_schema".into(), Value::Object(properties));
+    if let Some(reverse) = text(body, "reverse_name") {
         out.insert("reverse_name".into(), json!(reverse));
     }
     out.insert(
@@ -330,7 +350,7 @@ pub fn edge_type_from_request(
             .cloned()
             .unwrap_or_else(|| json!("from")),
     );
-    Ok(out)
+    out
 }
 
 fn unrestricted(values: Option<&Value>) -> bool {

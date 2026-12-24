@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::sync::Arc;
 
+use bytes::Bytes;
 use flate2::write::MultiGzDecoder;
 use marfa_rules::schema::{Obj, icon_issue};
 use marfa_rules::time;
@@ -172,6 +173,7 @@ pub struct Received {
     pub spools: [crate::app::blobs::Scratch; LINE_FILES.len()],
     pub snapshots: Ids,
     pub mark_types: HashMap<String, String>,
+    pub item_ids: Ids,
     pub carried: Vec<(Sealed, String)>,
     pub skipped: Vec<String>,
     pub unknown_kinds: Vec<String>,
@@ -376,6 +378,34 @@ fn kind_of(line: &Value) -> Option<usize> {
 }
 
 impl Rows {
+    fn new(committed: Arc<Catalog>, cap: usize, line_cap: usize) -> Rows {
+        Rows {
+            committed,
+            cap,
+            line_cap,
+            catalog: None,
+            registrations: Registrations::default(),
+            files: BTreeMap::new(),
+            icon_types: HashSet::new(),
+            items_held: HashMap::new(),
+            marked_with: HashSet::new(),
+            type_ids: HashSet::new(),
+            edge_type_ids: HashSet::new(),
+            setting_keys: HashSet::new(),
+            type_names: Vec::new(),
+            snapshots: Ids::default(),
+            read: [0; LINE_FILES.len()],
+            kinds: [0; KINDS.len()],
+            unknown_kinds: Vec::new(),
+            kinds_seen: HashSet::new(),
+            last_row: None,
+            last_version: None,
+            version: VERSION,
+            plugin_names: HashSet::new(),
+            connector_setting_names: HashSet::new(),
+        }
+    }
+
     fn line(&mut self, file: LineFile, text: &[u8]) -> Result<()> {
         let row = self.counted(file);
         *row += 1;
@@ -945,6 +975,15 @@ struct Splitter {
 }
 
 impl Splitter {
+    fn new(file: LineFile, rows: Rows) -> Splitter {
+        Splitter {
+            file,
+            rows,
+            pending: Vec::new(),
+            failed: None,
+        }
+    }
+
     fn take(&mut self, line: &[u8]) -> io::Result<()> {
         if line.is_empty() {
             return Ok(());
@@ -1047,31 +1086,7 @@ impl Intake {
             stage: 0,
             disorder: None,
             manifest: None,
-            rows: Some(Rows {
-                committed,
-                cap,
-                line_cap,
-                catalog: None,
-                registrations: Registrations::default(),
-                files: BTreeMap::new(),
-                icon_types: HashSet::new(),
-                items_held: HashMap::new(),
-                marked_with: HashSet::new(),
-                type_ids: HashSet::new(),
-                edge_type_ids: HashSet::new(),
-                setting_keys: HashSet::new(),
-                type_names: Vec::new(),
-                snapshots: Ids::default(),
-                read: [0; LINE_FILES.len()],
-                kinds: [0; KINDS.len()],
-                unknown_kinds: Vec::new(),
-                kinds_seen: HashSet::new(),
-                last_row: None,
-                last_version: None,
-                version: VERSION,
-                plugin_names: HashSet::new(),
-                connector_setting_names: HashSet::new(),
-            }),
+            rows: Some(Rows::new(committed, cap, line_cap)),
             spools,
             carried: Vec::new(),
             blob_entries: 0,
@@ -1135,12 +1150,7 @@ impl Intake {
                 .ok_or_else(|| Refusal::internal("a restore's spool was lost"))?;
             let spool = BufWriter::new(scratch.file().try_clone().map_err(spooled)?);
             self.entry = Entry::Lines {
-                decoder: Box::new(MultiGzDecoder::new(Splitter {
-                    file,
-                    rows,
-                    pending: Vec::new(),
-                    failed: None,
-                })),
+                decoder: Box::new(MultiGzDecoder::new(Splitter::new(file, rows))),
                 spool,
             };
             return Ok(());
@@ -1197,15 +1207,7 @@ impl Intake {
             Entry::Lines { decoder, spool } => {
                 self.spool.room(bytes.len() as u64)?;
                 spool.write_all(bytes).map_err(spooled)?;
-                if decoder.write_all(bytes).is_err() {
-                    let file = decoder.get_ref().file;
-                    return Err(decoder
-                        .get_mut()
-                        .failed
-                        .take()
-                        .unwrap_or_else(|| not_gzip(file)));
-                }
-                Ok(())
+                decode(decoder, bytes)
             }
             Entry::Blob { arriving, .. } => arriving.append(&self.spool, bytes),
         }
@@ -1224,26 +1226,7 @@ impl Intake {
             }
             Entry::Lines { decoder, mut spool } => {
                 spool.flush().map_err(spooled)?;
-                let mut decoder = *decoder;
-                if decoder.try_finish().is_err() {
-                    let file = decoder.get_ref().file;
-                    return Err(decoder
-                        .get_mut()
-                        .failed
-                        .take()
-                        .unwrap_or_else(|| not_gzip(file)));
-                }
-                let mut splitter = decoder
-                    .finish()
-                    .map_err(|_| Refusal::internal("a line file did not finish"))?;
-                let last = std::mem::take(&mut splitter.pending);
-                if splitter.take(&last).is_err() {
-                    return Err(splitter
-                        .failed
-                        .take()
-                        .unwrap_or_else(|| Refusal::internal("a line was refused")));
-                }
-                self.rows = Some(splitter.rows);
+                self.rows = Some(decoded(*decoder)?);
                 Ok(())
             }
             Entry::Blob {
@@ -1350,11 +1333,60 @@ impl Intake {
             spools: [files, instance, items, versions, edges, row_lines],
             snapshots: rows.snapshots,
             mark_types,
+            item_ids: Ids(rows.items_held.into_keys().collect()),
             carried: std::mem::take(&mut self.carried),
             skipped: std::mem::take(&mut self.skipped),
             unknown_kinds: rows.unknown_kinds,
         })
     }
+}
+
+fn decode(decoder: &mut MultiGzDecoder<Splitter>, bytes: &[u8]) -> Result<()> {
+    decoder.write_all(bytes).map_err(|_| why_undecoded(decoder))
+}
+
+fn decoded(mut decoder: MultiGzDecoder<Splitter>) -> Result<Rows> {
+    if decoder.try_finish().is_err() {
+        return Err(why_undecoded(&mut decoder));
+    }
+    let mut splitter = decoder
+        .finish()
+        .map_err(|_| Refusal::internal("a line file did not finish"))?;
+    let last = std::mem::take(&mut splitter.pending);
+    if splitter.take(&last).is_err() {
+        return Err(splitter
+            .failed
+            .take()
+            .unwrap_or_else(|| Refusal::internal("a line was refused")));
+    }
+    Ok(splitter.rows)
+}
+
+fn why_undecoded(decoder: &mut MultiGzDecoder<Splitter>) -> Refusal {
+    let file = decoder.get_ref().file;
+    let failed = decoder.get_mut().failed.take();
+    failed.unwrap_or_else(|| not_gzip(file))
+}
+
+pub fn definitions_kept(
+    committed: Arc<Catalog>,
+    line_cap: usize,
+    archive: &[u8],
+    instance: &[Bytes],
+) -> Result<(Vec<String>, Vec<String>)> {
+    let mut rows = Rows::new(committed, 0, line_cap);
+    rows.version = manifest(archive)?.version;
+    let mut decoder = MultiGzDecoder::new(Splitter::new(LineFile::Instance, rows));
+    for part in instance {
+        decode(&mut decoder, part)?;
+    }
+    let rows = decoded(decoder)?;
+    let (types, edge_types) = super::plan_registered(
+        &rows.committed,
+        &rows.registrations.types,
+        &rows.registrations.edge_types,
+    )?;
+    Ok((types.kept, edge_types.kept))
 }
 
 fn spooled(error: io::Error) -> Refusal {
