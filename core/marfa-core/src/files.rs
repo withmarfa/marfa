@@ -714,7 +714,7 @@ impl Core {
         Ok((kept, attachments))
     }
 
-    /// While the answer is held, a file taken in lists the cache only where the budget may have been passed since it was last listed.
+    // While the answer is held, a file taken in lists the cache only where the budget may have been passed since it was last listed.
     pub(crate) fn taking_many(&self) -> TakingMany<'_> {
         if let Some(cache) = &self.cache {
             cache.take_many();

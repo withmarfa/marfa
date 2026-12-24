@@ -125,14 +125,12 @@ pub(crate) struct Counted {
 struct TakingMany {
     open: usize,
     listed: Option<Listed>,
-    /// Bytes were taken in since the last listing.
     unlisted: bool,
 }
 
-/// What a trim counts, as the last listing found it and the bytes taken in since left it.
 #[derive(Default)]
 struct Listed {
-    /// Each entry's size, and whether a trim must leave it.
+    // Each entry's size, and whether a trim must leave it.
     entries: HashMap<String, (u64, bool)>,
     held: u64,
     staying: u64,
@@ -153,7 +151,7 @@ impl Listed {
         }
     }
 
-    /// As `try_trim` counts: an entry that stays and passes the budget is left out, and so are all that stay once they pass it together.
+    // As `try_trim` counts: an entry that stays and passes the budget is left out, and so are all that stay once they pass it together.
     fn fits(&self, most: u64) -> bool {
         let loose = self.held - self.staying;
         if self.held <= most || loose == 0 {
@@ -323,12 +321,12 @@ impl Cache {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Until `took_many`, a listing is remembered, so `fits` answers for each file taken in without listing the cache again.
+    // Until `took_many`, a listing is remembered, so `fits` answers for each file taken in without listing the cache again.
     pub(crate) fn take_many(&self) {
         self.many().open += 1;
     }
 
-    /// Whether a trim is owed: what other calls let go of or fetched meanwhile is in no remembered listing.
+    // Whether a trim is owed: what other calls let go of or fetched meanwhile is in no remembered listing.
     pub(crate) fn took_many(&self) -> bool {
         let mut many = self.many();
         many.open -= 1;
@@ -339,7 +337,7 @@ impl Cache {
         std::mem::take(&mut many.unlisted)
     }
 
-    /// Called under `hold`.
+    // Called under `hold`.
     pub(crate) fn took(&self, taken: &Taken, queued: bool) {
         let mut many = self.many();
         many.unlisted = many.open > 0;
@@ -348,7 +346,7 @@ impl Cache {
         }
     }
 
-    /// Whether a trim would take nothing, as far as the remembered listing tells. Called under `hold`.
+    // Whether a trim would take nothing, as far as the remembered listing tells. Called under `hold`.
     pub(crate) fn fits(&self, budget: impl FnOnce(Counted) -> Option<u64>) -> bool {
         self.many().listed.as_ref().is_some_and(|listed| {
             budget(Counted {

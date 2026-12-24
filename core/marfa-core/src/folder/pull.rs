@@ -85,7 +85,7 @@ struct Rendering<'a> {
     in_place: InPlace<'a>,
 }
 
-/// Bytes the cache holds of files that are in place, let go of together: each letting go reads the queue whole.
+// Let go of together, because each letting go reads the whole queue.
 struct InPlace<'a> {
     core: &'a crate::Core,
     blobs: std::cell::RefCell<Vec<String>>,
