@@ -15,6 +15,7 @@ import { CliFolder } from "../../device/cli-adapter.js";
 import type { Outcome } from "../../device/protocol.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { withFault } from "../../utils/device-faults.js";
+import { runJob } from "../../utils/own-blob-server.js";
 import { pollUntil } from "../../utils/wait.js";
 import { requireBinary } from "./harness.js";
 import { TIMEOUT, ageLogPast, value, world } from "./server-restored.shared.js";
@@ -847,6 +848,117 @@ describe("a folder that still owes the read of an edit the server answered", () 
       expect(said).toContain("server_restored");
       expect(sentSince(w, since)).toEqual([]);
       expect(files(a.dir)["Note.md"]).toContain("after the image");
+    },
+    TIMEOUT,
+  );
+
+  /** Runs a step, and answers whether it stopped the folder. */
+  async function stops(a: CliFolder, step: string): Promise<boolean> {
+    const ran: Outcome<unknown> = await (step === "push"
+      ? a.push()
+      : step === "pull"
+        ? a.pullCatchingUp()
+        : a.hydrate());
+    const raw = ran.ok ? "" : ran.refusal.raw;
+    if (!raw.includes("server_restored")) value(ran);
+    return !ran.ok;
+  }
+
+  // One edit takes the restored note to the version of the folder's own edit, and two take it past.
+  it.each([
+    ["hydrate", "same", 1],
+    ["hydrate", "same", 2],
+    ["push", "moved", 1],
+    ["pull", "moved", 2],
+  ] as const)(
+    "stops at %s, with the key's reach %s, where another client then edited the note %s times on the server put back, and keeps the edit",
+    async (step, reach, edits) => {
+      const w = await world("owed-read-hidden");
+      const { a } = await followed(w, "owed-read-hidden");
+      const image = await w.original.image();
+      if (reach === "moved") {
+        await reachMoved(w);
+        value(await a.push());
+        value(await a.push());
+      }
+      await sentUnread(w, a, "before the image", "after the image");
+      await w.restore(image);
+      w.answerInstead(() => undefined);
+      await editedElsewhere(w, idOf(a), edits);
+      const since = w.writes.length;
+      expect(await stops(a, step)).toBe(true);
+      stopped(await a.pullCatchingUp());
+      expect(sentSince(w, since)).toEqual([]);
+      expect(files(a.dir)["Note.md"]).toContain("after the image");
+    },
+    TIMEOUT,
+  );
+
+  /** Another client edits the note four times, and the server then thins every version of it but the last it left. */
+  async function thinned(w: World, id: string): Promise<void> {
+    await editedElsewhere(w, id, 4);
+    const config = (await w.operator().getConfig()).data as Record<
+      string,
+      unknown
+    >;
+    const set = await w
+      .operator()
+      .updateConfig({ ...config, version_max_versions: 1 });
+    expect(set.status, JSON.stringify(set.error)).toBe(200);
+    await runJob(w.operator(), "version-thinning", AbortSignal.timeout(30_000));
+    const left = await w.client().getVersions(id);
+    expect(left.data.data).toHaveLength(1);
+  }
+
+  it.each(["edited", "thinned"])(
+    "takes another client's edit through a refill of a server not put back, where the note's history is then %s",
+    async (history) => {
+      const w = await world("owed-read-goes-on");
+      const { a } = await followed(w, "owed-read-goes-on");
+      const id = idOf(a);
+      await sentUnread(w, a, "before the image", "the folder's edit");
+      w.answerInstead(() => undefined);
+      await (history === "thinned"
+        ? thinned(w, id)
+        : editedElsewhere(w, id, 4));
+      expect(await stops(a, "hydrate")).toBe(false);
+      value(await a.pullCatchingUp());
+      expect(files(a.dir)).toEqual({
+        "Note.md": expect.stringContaining("theirs 3") as string,
+      });
+      expect(value(await a.push()).exit).toBe(0);
+      const listed = await w.client().listItems({ type: "core.note" });
+      expect(listed.data.data).toHaveLength(1);
+    },
+    TIMEOUT,
+  );
+
+  it.each(["hydrate", "pull"])(
+    "writes no other text over an edit that neither the thinned history nor the log shows at %s, and keeps it as a conflicted copy",
+    async (step) => {
+      const w = await world("owed-read-thinned");
+      const { a } = await followed(w, "owed-read-thinned");
+      const id = idOf(a);
+      const image = await w.original.image();
+      await sentUnread(w, a, "before the image", "after the image");
+      await w.restore(image);
+      w.answerInstead(() => undefined);
+      await thinned(w, id);
+      expect(await stops(a, step)).toBe(false);
+      value(await a.pullCatchingUp());
+      expect(files(a.dir)["Note.md"]).toContain("after the image");
+      value(await a.push());
+      value(await a.push());
+      const texts = Object.values(files(a.dir)).join("\n");
+      expect(texts).toContain("after the image");
+      expect(texts).toContain("theirs 3");
+      expect(await bodyOnServer(w, id)).toBe("theirs 3\n");
+      const listed = await w.client().listItems({ type: "core.note" });
+      expect(
+        listed.data.data.map(
+          (item) => (item.properties as Record<string, unknown>).body,
+        ),
+      ).toContain("after the image\n");
     },
     TIMEOUT,
   );

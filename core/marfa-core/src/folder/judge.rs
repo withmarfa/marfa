@@ -121,6 +121,17 @@ fn same_content(a: &document::Document, b: &document::Document, edge_types: &Edg
     })
 }
 
+/// Holds each file of the item, so that no pull writes over it, until judging compares it with what the server holds.
+pub(crate) fn hold_to_judge(conn: &rusqlite::Connection, item_id: &str) -> Result<()> {
+    for mut record in state::records_of(conn, item_id)? {
+        if !record.bound.unproven() {
+            record.bound.held = Some(Hold::BaseGone);
+            record.keep(conn)?;
+        }
+    }
+    Ok(())
+}
+
 impl Folder {
     /// folder-files/unproven-same-adopted and -different-copy: judges each file held for it. Answers whether it queued a write.
     pub(super) fn judge_held(
