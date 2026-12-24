@@ -258,4 +258,67 @@ describe("a store set aside while it holds writes a restored server lost", () =>
     },
     TIMEOUT,
   );
+
+  it(
+    "puts back whole on the next release a row patched without a base that another writer deleted, with the row sent beside it",
+    async () => {
+      const w = await world("aside-rows-gone");
+      const [read, lost] = [uuidv7(), uuidv7()];
+      const { type, items } = await steps(w.client(), "aside-rows-gone", [
+        [put(read, 1), put(lost, 1)],
+      ]);
+      const item = items[0] ?? "";
+      const hold = async () => {
+        value(await w.device.hydrate([type], "library"));
+        value(await w.device.holdTable(type, "steps"));
+        value(await w.device.fillTables());
+      };
+      await hold();
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      const patch = { op: "patch", id: lost, values: { note: "mine" } } as const;
+      value(await w.device.writeRows(item, "steps", [put(read, 2), patch]));
+      expect((await sent(w.device)).answered).toBe(1);
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      await hold();
+      const compared = (await serverRows(w.client(), item))[read];
+
+      change(w.device.store, `DELETE FROM row_bases WHERE id = '${lost}'`);
+      await setAsideDamaged(w, "table_rows");
+      await hold();
+      const removed = await w.client().writeRows(item, "steps", {
+        operations: [{ op: "delete", id: lost }],
+      });
+      expect(removed.status, JSON.stringify(removed.error)).toBe(200);
+      const from = w.rowWrites.length;
+      value(await w.device.release({ reason: "record_unread" }));
+      value(await w.device.drain());
+      expect(await keptBlocked(w.device)).toEqual([["write_rows", item]]);
+      expect(value(await w.device.release({ reason: "server_restored" }))).toBe(
+        1,
+      );
+      expect((await sent(w.device)).answered).toBe(1);
+
+      const guarded = { ...put(read, 2), ...named(compared) };
+      const whole = { count: 1, note: "mine" };
+      const sends = rowWritesTo(w, item, from);
+      expect(sends).toHaveLength(2);
+      expect(sends[0]).toHaveLength(2);
+      expect(sends[0]).toEqual(expect.arrayContaining([guarded, patch]));
+      expect(sends[1]).toHaveLength(2);
+      expect(sends[1]).toEqual(
+        expect.arrayContaining([
+          guarded,
+          { op: "put", id: lost, values: whole, version: 0 },
+        ]),
+      );
+      const rows = await serverRows(w.client(), item);
+      expect([rows[read]?.values.count, rows[lost]?.values]).toEqual([
+        2,
+        whole,
+      ]);
+    },
+    TIMEOUT,
+  );
 });

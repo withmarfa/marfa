@@ -543,3 +543,145 @@ fn a_released_row_write_with_a_base_that_does_not_read_is_held_and_then_sends_on
         ])
     );
 }
+
+const GONE: &str = "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f71";
+
+/// Releases a kept write that puts `R`, whose base reads, and patches `GONE`, whose base does not, until the server answers that `GONE` is not there.
+fn patch_without_a_base_of_a_row_gone(server: &Scripted, copy_holds: bool) -> (Arc<Core>, String) {
+    let core = copy(server);
+    let write = {
+        let conn = core.conn().unwrap();
+        if copy_holds {
+            conn.execute(
+                "INSERT INTO table_rows (item_id, name, id, body, updated_at, version)
+                 VALUES ('item', 'steps', ?1, '{\"count\":1}', ?2, 3)",
+                [GONE, AT],
+            )
+            .unwrap();
+        }
+        let ops = [
+            Op::Put {
+                id: R.into(),
+                values: values(json!({ "count": 9 })),
+            },
+            Op::Patch {
+                id: GONE.into(),
+                values: values(json!({ "note": "mine" })),
+            },
+        ];
+        let write = crate::row_writes::keep(&conn, "item", "steps", &ops)
+            .unwrap()
+            .remove(0);
+        crate::row_writes::lay_table(&conn, "item", "steps").unwrap();
+        for id in [R, GONE] {
+            let base = proven(3, json!({ "count": 1 }));
+            kept_rows::record(&conn, &write, id, &base, false).unwrap();
+        }
+        break_base(&conn, &write);
+        write
+    };
+    assert!(core.release(&write).unwrap());
+    assert_eq!(core.drain().unwrap().held, 1);
+    assert!(core.release(&write).unwrap());
+    server.on(
+        PATH,
+        vec![refused(
+            404,
+            "row_not_found",
+            json!({ "operation": 1, "id": GONE }),
+        )],
+    );
+    core.drain().unwrap();
+    assert_eq!(
+        sent(server)[0].0,
+        json!([guarded_put(), { "op": "patch", "id": GONE, "values": { "note": "mine" } }])
+    );
+    assert_eq!(state(&core, &write), blocked());
+    (core, write)
+}
+
+fn break_base(conn: &rusqlite::Connection, write: &str) {
+    let broken = conn
+        .execute(
+            "UPDATE row_bases SET expect = '{' WHERE write_id = ?1 AND id = ?2",
+            [write, GONE],
+        )
+        .unwrap();
+    assert_eq!(broken, 1);
+}
+
+fn guarded_put() -> Value {
+    json!({ "op": "put", "id": R, "values": { "count": 9 }, "version": 3, "fingerprint": print(json!({ "count": 1 })) })
+}
+
+#[test]
+fn a_patch_sent_without_a_base_of_a_row_gone_goes_on_the_next_release_as_a_put_of_the_whole_row() {
+    let server = Scripted::start();
+    let (core, write) = patch_without_a_base_of_a_row_gone(&server, true);
+    assert!(core.release(&write).unwrap());
+    server.on(
+        PATH,
+        vec![taken(json!([
+            { "id": R, "version": 4, "outcome": "replaced" },
+            { "id": GONE, "version": 1, "outcome": "created" }
+        ]))],
+    );
+    core.drain().unwrap();
+    assert_eq!(
+        sent(&server)[1].0,
+        json!([
+            guarded_put(),
+            { "op": "put", "id": GONE, "values": { "count": 1, "note": "mine" }, "version": 0 }
+        ]),
+        "device/restored-rows-patch-gone"
+    );
+    assert_eq!(state(&core, &write).0, Some(Verdict::Accepted));
+}
+
+#[test]
+fn a_patch_sent_without_a_base_of_a_row_gone_that_the_copy_lacks_holds_up_no_other_row() {
+    let server = Scripted::start();
+    let (core, write) = patch_without_a_base_of_a_row_gone(&server, false);
+    assert_eq!(
+        core.release_reason(BlockedReason::ServerRestored).unwrap(),
+        2
+    );
+    server.on(
+        PATH,
+        vec![taken(
+            json!([{ "id": R, "version": 4, "outcome": "replaced" }]),
+        )],
+    );
+    core.drain().unwrap();
+    let sends = sent(&server);
+    assert_eq!(sends.len(), 2, "device/restored-rows-absent-partial");
+    assert_eq!(sends[1].0, json!([guarded_put()]));
+    assert_eq!(state(&core, &write).0, Some(Verdict::Accepted));
+    let left: Vec<(Value, Option<String>)> = store::queued_writes(&core.conn().unwrap())
+        .unwrap()
+        .into_iter()
+        .filter(|queued| queued.verdict == Some(Verdict::Blocked))
+        .map(|queued| (queued.body["operations"].clone(), queued.reason))
+        .collect();
+    assert_eq!(
+        left,
+        vec![(
+            json!([{ "op": "patch", "id": GONE, "values": { "note": "mine" } }]),
+            blocked().1
+        )]
+    );
+}
+
+#[test]
+fn a_base_recorded_after_a_row_went_without_one_is_held_again_where_it_does_not_read() {
+    let server = Scripted::start();
+    let (core, write) = patch_without_a_base_of_a_row_gone(&server, true);
+    break_base(&core.conn().unwrap(), &write);
+    assert!(core.release(&write).unwrap());
+    assert_eq!(core.drain().unwrap().held, 1);
+    assert_eq!(sent(&server).len(), 1);
+    assert_eq!(
+        state(&core, &write).1.as_deref(),
+        Some(BlockedReason::RecordUnread.as_str())
+    );
+}

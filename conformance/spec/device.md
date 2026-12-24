@@ -2406,11 +2406,11 @@ If a device would send a `put` under `device/restored-rows-release-absent` of a 
 
 ### `device/restored-rows-patch-gone`
 
-If the server answers `404 row_not_found` to a `patch` released under `device/restored-rows-release` or `device/restored-rows-release-withheld`, then a device MUST keep the write blocked with the reason `server_restored` and record the row as absent as its base.
+If the server answers `404 row_not_found` to a `patch` released under `device/restored-rows-release`, `device/restored-rows-release-withheld` or `device/record-unread-rows-release`, then a device MUST keep the write blocked with the reason `server_restored` and record the row as absent as its base.
 
 **Reason:** the row went after the comparison and before the send, and a patch of a row the server does not hold is refused whatever it names. The next release sends it as a `put` naming `version: 0` (`device/restored-rows-release-absent`), so the person's row comes back only where no writer put it again.
 
-**Tests:** `device/server-restored-live.test.ts › keeps a released patch blocked where another writer deleted the row since, then puts the whole row back naming it absent`.
+**Tests:** `device/server-restored-live.test.ts › keeps a released patch blocked where another writer deleted the row since, then puts the whole row back naming it absent`, `device/server-restored-set-aside-live.test.ts › puts back whole on the next release a row patched without a base that another writer deleted, with the row sent beside it`.
 
 ### `device/restored-rows-release-withheld`
 
