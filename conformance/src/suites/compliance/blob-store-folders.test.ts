@@ -239,6 +239,41 @@ describe("the copy record on an instance with one disk store", () => {
 });
 
 describe("a blob that lost its last copy", () => {
+  it("records a struck copy again when its bytes prove whole and no other copy is recorded", async ({
+    signal,
+  }) => {
+    const sent = await working.uploadBlob(
+      bytesOf("struck while whole", 130),
+      "text/plain",
+    );
+    expect(sent.status, JSON.stringify(sent.error)).toBe(201);
+    const { hash } = sent.data;
+    const strike = async () => {
+      const struck = await runJob(operator, "blob-integrity", signal);
+      expect(struck.result).toMatchObject({ struck: 1 });
+      expect((await operator.downloadBlob(hash)).status).toBe(404);
+    };
+    const foundAgain = async () => {
+      await runJob(operator, "blob-integrity", signal);
+      expect((await operator.downloadBlob(hash)).status).toBe(200);
+      expect((await copies(hash))[0]!.verified_at).not.toBeNull();
+    };
+
+    // Struck while the file is away, so no deletion waits.
+    const path = diskPath(server!, hash);
+    renameSync(path, `${path}.away`);
+    await strike();
+    renameSync(`${path}.away`, path);
+    await foundAgain();
+
+    // Struck while the file is there, so its deletion waits.
+    await loseBlobs(server!, [hash]);
+    await server!.setFault("fail:blob-delete");
+    await strike();
+    await server!.clearFault();
+    await foundAgain();
+  });
+
   it("answers HEAD as GET does for a blob that lost its last copy", async ({
     signal,
   }) => {

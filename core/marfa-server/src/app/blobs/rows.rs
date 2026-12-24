@@ -937,6 +937,26 @@ pub fn pending_deletions(
     Ok(found)
 }
 
+/// Blobs with no copy the server wrote on the record, in no order, so that more of them than
+/// `limit` are all reached in time.
+pub fn copyless(tx: &Transaction<'_>, limit: u64) -> Result<Vec<(Hash, u64)>> {
+    let mut statement = tx.prepare_cached(
+        "SELECT b.hash, b.size_bytes FROM blobs b WHERE NOT EXISTS \
+         (SELECT 1 FROM blob_copies c JOIN stores s ON s.id = c.store_id \
+          WHERE c.hash = b.hash AND c.written = 1 AND s.detached_at IS NULL) \
+         ORDER BY random() LIMIT ?1",
+    )?;
+    let rows = statement.query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
+    let mut found = Vec::new();
+    for row in rows {
+        let (hash, size) = row?;
+        found.push((hash_of(&hash)?, size_of(size)?));
+    }
+    Ok(found)
+}
+
 #[derive(Debug)]
 pub struct ToCheck {
     pub hash: Hash,

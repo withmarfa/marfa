@@ -851,7 +851,7 @@ impl Blobs {
                         Some(Lie::Damaged) | None => {}
                     }
                     let hash = hash.clone();
-                    let size = disk.run(move |disk| disk.size_of(&hash)).await?;
+                    let size = disk.run(move |disk| disk.judged_size(&hash)).await?;
                     Ok(size.map_or(Answer::Missing, Answer::Holds))
                 }
                 Store::S3(s3) => s3.answer_for(object).await,
@@ -1037,13 +1037,9 @@ impl Blobs {
     }
 
     async fn is_itself(&self, store: &Store) -> bool {
-        let s3 = match store {
-            Store::Disk(_) => return true,
-            Store::Folder(disk) => {
-                let looked = disk.run(|disk| Ok(disk.reachable()));
-                return store::within(self.check(), looked).await.unwrap_or(false);
-            }
-            Store::S3(s3) => s3,
+        // A folder answers for its copies only as itself (`Disk::judged`).
+        let Store::S3(s3) = store else {
+            return true;
         };
         let answer = match tokio::time::timeout(self.check(), s3.is_itself()).await {
             Ok(answer) => answer,

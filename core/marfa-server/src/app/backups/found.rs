@@ -283,6 +283,8 @@ pub async fn survey_folder(app: &App) -> Result<()> {
     let Some(destination) = Destination::of(&app.blobs.attachment()) else {
         return Ok(());
     };
+    // A backup missing from another folder at the path is not gone.
+    let _lock = destination.lock().await?;
     let listed = destination.list_in(Area::Backups, &app.instance_id).await;
     let listed: Vec<String> = destination
         .told("listing this instance's backups", listed)

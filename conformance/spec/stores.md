@@ -814,6 +814,22 @@ When a run of `blob-integrity` cannot reach a store, such as a disk store whose 
 
 **Tests:** `compliance/blob-store-folders.test.ts › strikes nothing, answers 503 for the blob while no store can, and serves it again when the folder returns`, `› strikes nothing while an empty folder stands where the store was, as a mount point does without its drive`, `compliance/blob-store-silent.test.ts › finishes, counts each silent store as unreachable, strikes nothing, and checks the copies once the stores answer`.
 
+### `stores/integrity-folder-replaced`
+
+While the path of the blob folder or of the backup folder's files names a folder other than the one the server took for that store, even one that holds the store's marker, when a run of `blob-integrity` checks the copies, the server MUST take that store as one it cannot reach (`stores/integrity-unreachable-keeps`, `stores/integrity-unreachable-reported`).
+
+**Reason:** what another folder lacks says nothing of the folder the server took. A copy struck for it would answer `404` once that folder is back, and the deletion queued with the strike would then remove the file from it.
+
+**Tests:** `compliance/one-server.test.ts › strikes no copy while other folders stand in for the blob folder and the backup folder's files, and finds every copy whole once they are back`.
+
+### `stores/integrity-last-copy-found`
+
+When a run of `blob-integrity` finds, in the blob folder or the backup folder, bytes that hash to the name of a registered blob of which the copy record names no copy the server wrote in an attached store, the server MUST record the copy again and leave the bytes.
+
+**Reason:** a copy struck by mistake can be the file's last one, as when the server was started on an older folder and its own was put back later. A run looks for up to 500 such blobs, and before it deletes bytes for a deletion that waited.
+
+**Tests:** `compliance/blob-store-folders.test.ts › records a struck copy again when its bytes prove whole and no other copy is recorded`.
+
 ### `stores/integrity-archived-kept`
 
 When a run of `blob-integrity` checks an object-store copy whose object the store keeps archived, answering a `HEAD` of it with its size and `x-amz-storage-class` `GLACIER` or `DEEP_ARCHIVE`, or with `x-amz-archive-status`, and not with `x-amz-restore` of `ongoing-request="false"`, the server MUST leave the copy and its object as they were, and strike no copy and queue no deletion for it.
@@ -1270,7 +1286,7 @@ When a digest sits in the filter, the tags or another input of a queued or in-pr
 
 ### `stores/cleanup-retried`
 
-If a store cannot delete the bytes of a copy the server dropped, struck or purged, then the server MUST retry the deletion on a later run once the store can.
+If a store cannot delete the bytes of a copy the server dropped, struck or purged, then the server MUST retry the deletion on a later run once the store can, except where `stores/integrity-last-copy-found` keeps them.
 
 **Reason:** the copy left the copy record when it was dropped, struck or purged, so only the retry removes bytes that nothing names. The bytes of a struck copy that `stores/struck-altered-kept` keeps are not deleted, so they have no deletion to retry until `stores/kept-bytes-replaced` or a purge queues one.
 

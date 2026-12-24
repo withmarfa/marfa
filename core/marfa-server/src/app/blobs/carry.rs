@@ -179,6 +179,9 @@ impl App {
                 return Ok(());
             }
         };
+        if !self.blobs.is_itself(&store).await {
+            return Ok(());
+        }
         let (hash, id, kind) = (blob.hash.clone(), store.id().to_string(), store.kind());
         self.write(&Caller::Server, "blob.copy_struck", move |unit| {
             if rows::strike_copy(unit.tx(), &hash, &id, &object, Some(found), &unit.at)? {

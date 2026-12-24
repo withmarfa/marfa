@@ -1071,41 +1071,31 @@ impl Disk {
         }
     }
 
-    pub fn rehash(&self, hash: &Hash, changed: bool) -> io::Result<Option<(u64, Hash)>> {
-        self.rehash_opened(hash, changed, |path| File::open(path))
+    // The path can name another folder, or one whose drive went away, by the time a file in it is
+    // opened. So what the record changes on is read through the folder the server took, and only
+    // while that folder stands at the path before and after.
+    fn judged<T>(&self, look: impl FnOnce(&File) -> io::Result<T>) -> io::Result<T> {
+        let area = self.writable()?;
+        let found = look(area.dir())?;
+        if Arc::ptr_eq(&area, &self.writable()?) {
+            Ok(found)
+        } else {
+            Err(Disk::unreachable())
+        }
     }
 
-    fn rehash_opened(
-        &self,
-        hash: &Hash,
-        changed: bool,
-        open: impl FnOnce(&Path) -> io::Result<File>,
-    ) -> io::Result<Option<(u64, Hash)>> {
-        if !self.reachable() {
-            return Err(Disk::unreachable());
-        }
-        let mut file = match open(&self.path_of(hash)) {
-            Ok(file) => file,
-            // A drive that went away after the first look shows every file as missing.
-            Err(error) if error.kind() == io::ErrorKind::NotFound && !self.reachable() => {
-                return Err(Disk::unreachable());
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        let (mut hasher, mut size, mut buffer) = (Sha256::new(), 0u64, vec![0; 256 * 1024]);
-        loop {
-            let count = file.read(&mut buffer)?;
-            if count == 0 {
-                break;
-            }
-            if changed && size == 0 {
-                buffer[0] ^= 0xff;
-            }
-            hasher.update(&buffer[..count]);
-            size += count as u64;
-        }
-        Ok(Some((size, Hash::from_digest(&hasher.finalize()))))
+    pub fn judged_size(&self, hash: &Hash) -> io::Result<Option<u64>> {
+        self.judged(
+            |dir| match rustix::fs::statat(dir, file_in(hash), AtFlags::empty()) {
+                Ok(found) => Ok(Some(found.st_size.try_into().map_err(io::Error::other)?)),
+                Err(rustix::io::Errno::NOENT) => Ok(None),
+                Err(error) => Err(error.into()),
+            },
+        )
+    }
+
+    pub fn rehash(&self, hash: &Hash, changed: bool) -> io::Result<Option<(u64, Hash)>> {
+        self.judged(|dir| hashed_in(dir, hash, changed))
     }
 
     /// Removes each file in `tmp` staged before `before`, which only a process that ended left.
@@ -1180,9 +1170,35 @@ impl Disk {
     }
 }
 
-pub fn file_of(root: &Path, hash: &Hash) -> PathBuf {
+fn file_in(hash: &Hash) -> PathBuf {
     let hex = hash.hex();
-    root.join(&hex[0..4]).join(hex)
+    Path::new(&hex[0..4]).join(hex)
+}
+
+pub fn file_of(root: &Path, hash: &Hash) -> PathBuf {
+    root.join(file_in(hash))
+}
+
+fn hashed_in(dir: &File, hash: &Hash, changed: bool) -> io::Result<Option<(u64, Hash)>> {
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC;
+    let mut file = match rustix::fs::openat(dir, file_in(hash), flags, Mode::empty()) {
+        Ok(file) => File::from(file),
+        Err(rustix::io::Errno::NOENT) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let (mut hasher, mut size, mut buffer) = (Sha256::new(), 0u64, vec![0; 256 * 1024]);
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        if changed && size == 0 {
+            buffer[0] ^= 0xff;
+        }
+        hasher.update(&buffer[..count]);
+        size += count as u64;
+    }
+    Ok(Some((size, Hash::from_digest(&hasher.finalize()))))
 }
 
 fn open_at(dir: impl AsFd, name: &str, flags: OFlags) -> rustix::io::Result<File> {
@@ -2715,11 +2731,52 @@ mod tests {
         let disk = Disk::open(dir.path(), Place::Blobs, None).unwrap();
         let hash = Hash::from_digest(&Sha256::digest(b"never kept"));
         assert_eq!(disk.rehash(&hash, false).unwrap(), None);
-        let unmounted = disk.rehash_opened(&hash, false, |path| {
+        let unmounted = disk.judged(|held| {
             fs::remove_file(dir.path().join(MARKER))?;
-            File::open(path)
+            hashed_in(held, &hash, false)
         });
         assert!(unmounted.is_err(), "{unmounted:?}");
+    }
+
+    #[test]
+    fn a_copy_is_judged_by_the_folder_taken_however_the_path_changes_during_the_look() {
+        let parent = TempDir::new().unwrap();
+        let (root, away) = (parent.path().join("blobs"), parent.path().join("away"));
+        let disk = Disk::open(&root, Place::Blobs, None).unwrap();
+        let mut staged = disk.stage().unwrap();
+        staged.append(b"kept").unwrap();
+        let hash = staged.seal().unwrap();
+        disk.publish(&mut staged, &hash).unwrap();
+        let stand_in = || {
+            fs::rename(&root, &away).unwrap();
+            fs::create_dir(&root).unwrap();
+            fs::copy(away.join(MARKER), root.join(MARKER)).unwrap();
+        };
+        let put_back = || {
+            fs::remove_dir_all(&root).unwrap();
+            fs::rename(&away, &root).unwrap();
+        };
+
+        let through = disk.judged(|held| {
+            stand_in();
+            // The witness: the path holds no such file now.
+            assert!(!disk.path_of(&hash).exists());
+            let found = hashed_in(held, &hash, false);
+            put_back();
+            found
+        });
+        assert_eq!(through.unwrap(), Some((4, hash.clone())));
+
+        let left = disk.judged(|_| {
+            stand_in();
+            Ok(())
+        });
+        assert!(left.is_err());
+        assert!(disk.reachable());
+        assert!(disk.rehash(&hash, false).is_err());
+        assert!(disk.judged_size(&hash).is_err());
+        put_back();
+        assert_eq!(disk.judged_size(&hash).unwrap(), Some(4));
     }
 
     #[test]
