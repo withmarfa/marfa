@@ -1296,14 +1296,44 @@ async fn an_object_store_reaching_another_bucket_takes_no_copy_and_the_blob_surv
 }
 
 #[tokio::test]
+async fn only_an_answer_about_the_marker_says_or_unsays_that_the_bucket_lost_it() {
+    let s3 = FakeS3::start().await;
+    let env = s3.settings(BUCKET, "blobs");
+    let instance = Instance::start(&pairs(&env)).await;
+    instance.replicated(&s3, b"kept in the first bucket").await;
+    let marker = marker_key("blobs");
+    let checked = async || {
+        let run = instance.run("blob-integrity").await;
+        assert_eq!(run["struck"], 0, "{run}");
+        let health = instance.call(Method::GET, "/health", None).await;
+        let error = health.body["backups"]["store_error"].as_str();
+        (
+            run["unreachable"] == 1,
+            error.is_some_and(|error| error.contains("does not hold this store's marker")),
+        )
+    };
+    s3.fail_gets(&marker, StatusCode::FORBIDDEN, "AccessDenied");
+    assert_eq!(checked().await, (true, false));
+    s3.answer_gets(&marker);
+    assert_eq!(checked().await, (false, false));
+
+    s3.swap_buckets();
+    assert_eq!(checked().await, (true, true));
+    s3.fail_gets(&marker, StatusCode::FORBIDDEN, "AccessDenied");
+    assert_eq!(checked().await, (true, true));
+    s3.answer_gets(&marker);
+    s3.swap_buckets();
+    assert_eq!(checked().await, (false, false));
+}
+
+#[tokio::test]
 async fn a_copy_written_to_another_bucket_than_the_one_answering_after_is_not_recorded() {
     let s3 = FakeS3::start().await;
     let env = s3.settings(BUCKET, "blobs");
     let instance = Instance::start(&pairs(&env)).await;
     let hash = instance.stored(b"written where the marker is not").await;
 
-    s3.swap_buckets();
-    s3.set_mode(Mode::SwapAfterPut);
+    s3.set_mode(Mode::NextPutElsewhere);
     let run = instance.failed_run("blob-replicate").await;
     assert_eq!(run["copied"], 0, "{run}");
     assert_eq!(instance.copies(&hash).await.len(), 1);
@@ -1445,9 +1475,17 @@ async fn replaced_during_integrity(kept: bool) -> (Instance, FakeS3, Value, Stri
     let s3 = FakeS3::start().await;
     let env = s3.settings(BUCKET, "blobs");
     let instance = Instance::start(&pairs(&env)).await;
-    let hash = instance
-        .replicated(&s3, b"replaced while integrity runs")
-        .await;
+    // The run reads both from the record, then waits at the one it checks first.
+    let mut hashes = [
+        instance
+            .replicated(&s3, b"replaced while integrity runs")
+            .await,
+        instance
+            .replicated(&s3, b"checked before or after it")
+            .await,
+    ];
+    hashes.sort();
+    let [first, hash] = hashes;
     let copies = instance.copies(&hash).await;
     let id = copies.iter().find(|copy| copy["kind"] == "s3").unwrap()["store_id"]
         .as_str()
@@ -1456,7 +1494,7 @@ async fn replaced_during_integrity(kept: bool) -> (Instance, FakeS3, Value, Stri
     let key = object_key(&s3, "blobs", &hash);
     let replaced = s3.stored(&key).unwrap();
 
-    let (release, arrived) = s3.hold_marker();
+    let (release, arrived) = s3.hold_next(&object_key(&s3, "blobs", &first));
     let control = instance.control.clone();
     let integrity = tokio::spawn(async move {
         let run = Request::builder()
@@ -1510,7 +1548,7 @@ async fn a_copy_replaced_during_an_integrity_run_is_not_struck_for_the_object_it
 #[tokio::test]
 async fn a_copy_replaced_during_an_integrity_run_is_not_stamped_for_the_object_it_replaced() {
     let (instance, _s3, result, hash, id) = replaced_during_integrity(true).await;
-    assert_eq!(result["verified"], 1, "{result}");
+    assert_eq!(result["verified"], 3, "{result}");
     unchecked_until_the_next_run(&instance, &hash, &id).await;
 }
 

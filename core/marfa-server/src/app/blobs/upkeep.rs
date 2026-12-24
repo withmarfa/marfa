@@ -67,7 +67,10 @@ impl App {
             .read(move |tx| Ok((rows::find(tx, &looked)?, rows::holders(tx, &looked)?)))
             .await
             .map_err(failed)?;
-        let Some(blob) = blob.filter(|_| !held.iter().any(|held| held.written)) else {
+        let elsewhere = held
+            .iter()
+            .any(|held| held.written && !self.blobs.astray(&held.store_id));
+        let Some(blob) = blob.filter(|_| !elsewhere) else {
             return Ok(false);
         };
         let copy = rows::ToCheck {
@@ -395,7 +398,12 @@ pub async fn replicate_one(
                 Copy::Unreadable => Replicated::Unreadable,
                 _ => {
                     unreachable.insert(target_id.clone());
-                    Replicated::Failed(Some("the store did not answer in time".to_string()))
+                    let why = if app.blobs.astray(&target_id) {
+                        NOT_MARKED
+                    } else {
+                        "the store did not answer in time"
+                    };
+                    Replicated::Failed(Some(why.to_string()))
                 }
             };
             let (hash, to) = (hash.clone(), target_id.clone());
@@ -487,6 +495,7 @@ fn folder_said(act: Act, error: &io::Error) -> String {
 }
 
 const OBJECT_STORE: &str = "The object store";
+const NOT_MARKED: &str = "the bucket does not hold this store's marker";
 
 fn refusal_to_copy(store: &Store, why: Option<&str>) -> String {
     let place = match store {
@@ -508,10 +517,16 @@ pub(crate) fn refused_by_address(refused: Refused) -> String {
     told_at(OBJECT_STORE, Some(refused.reason()))
 }
 
-pub(crate) fn said_by_address(said: &str) -> bool {
-    [Refused::Bucket, Refused::Credentials]
-        .into_iter()
-        .any(|refused| said == refused_by_address(refused))
+fn not_marked() -> String {
+    told_at(OBJECT_STORE, Some(NOT_MARKED))
+}
+
+/// Whether a run said this of a state the store itself keeps, which can have ended since.
+pub(crate) fn said_by_state(said: &str) -> bool {
+    said == not_marked()
+        || [Refused::Bucket, Refused::Credentials]
+            .into_iter()
+            .any(|refused| said == refused_by_address(refused))
 }
 
 pub async fn replicate(app: Arc<App>, run: Run) -> Result<Report> {
@@ -553,7 +568,9 @@ async fn copy_missing(app: &Arc<App>, run: &Run) -> Result<Report> {
     let mut shared = None;
     let (mut copied, mut bytes) = (0u64, 0u64);
     let mut refused: BTreeMap<String, String> = BTreeMap::new();
-    if let Some(s3) = app.blobs.ask_refused().await
+    if let Some(s3) = app.blobs.s3()
+        && (s3.refused().is_some() || s3.unmarked() || !missing.is_empty())
+        && app.blobs.ask_marker().await.is_some()
         && let Some(why) = s3.refused()
     {
         unreachable.insert(s3.id().to_string());
@@ -570,6 +587,12 @@ async fn copy_missing(app: &Arc<App>, run: &Run) -> Result<Report> {
         let Some(target) = app.blobs.store(&pair.store_id) else {
             continue;
         };
+        if app.blobs.astray(target.id()) {
+            refused
+                .entry(target.id().to_string())
+                .or_insert_with(not_marked);
+            continue;
+        }
         if app.blobs.gate.unfinished(&pair.blob.hash) {
             refused.entry(target.id().to_string()).or_insert_with(|| {
                 refusal_to_copy(&target, Some("an earlier write to it has not finished"))
@@ -673,13 +696,12 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
         tuning.blob_integrity_batch,
         tuning.blob_integrity_batch_bytes,
     );
-    let mut unreachable = BTreeSet::new();
+    let mut unreachable: BTreeSet<String> = app.blobs.ask_marker().await.into_iter().collect();
     app.retry_deletions(&run, batch, false, &mut unreachable)
         .await?;
     app.find_copyless(&run, batch, &mut unreachable).await?;
     let (mut verified, mut struck, mut bytes, mut checked) = (0u64, 0u64, 0u64, 0u64);
     let mut seen = HashSet::new();
-    let mut marked = HashSet::new();
     'run: loop {
         let left_out: Vec<String> = unreachable.iter().cloned().collect();
         let limit = batch.saturating_add(seen.len() as u64);
@@ -703,12 +725,6 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
             let Some(store) = app.blobs.store(&copy.store_id) else {
                 continue;
             };
-            // A strike needs the marker both before and after the answer.
-            if !marked.contains(&copy.store_id) && !app.blobs.is_itself(&store).await {
-                unreachable.insert(copy.store_id.clone());
-                break;
-            }
-            marked.insert(copy.store_id.clone());
             if app.blobs.gate.unfinished(&copy.hash) {
                 continue;
             }
@@ -717,6 +733,7 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
                 continue;
             }
             let mut checked_now = check(&app, &store, &copy).await;
+            // The marker was there before the first answer, and a strike needs it after too.
             if matches!(checked_now, Checked::Missing | Checked::Damaged(_))
                 && !app.blobs.is_itself(&store).await
             {
@@ -816,7 +833,11 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
 /// copy where backups go stays.
 fn purgeable(tx: &rusqlite::Transaction<'_>, app: &App, surveyed: bool) -> Result<Vec<Hash>> {
     let named = Wanted::of(&app.settings.candidate(&stored::rows(tx)?));
-    if !app.blobs.settled() || !app.blobs.follows(&named) || app.blobs.refused().is_some() {
+    if !app.blobs.settled()
+        || !app.blobs.follows(&named)
+        || app.blobs.refused().is_some()
+        || app.blobs.s3().is_some_and(|s3| s3.unmarked())
+    {
         return Ok(Vec::new());
     }
     let mut found = past_grace(tx, app)?;
@@ -867,8 +888,7 @@ pub async fn orphans(app: Arc<App>, run: Run) -> Result<Report> {
     {
         tracing::warn!(%refused, "The stores in use could not be brought to the settings");
     }
-    app.blobs.ask_refused().await;
-    let mut unreachable = BTreeSet::new();
+    let mut unreachable: BTreeSet<String> = app.blobs.ask_marker().await.into_iter().collect();
     app.retry_deletions(&run, LEFTOVERS, true, &mut unreachable)
         .await?;
     let looked = app.clone();
@@ -999,18 +1019,18 @@ mod tests {
                 store: "S3",
                 source: Box::new(refused),
             });
-            assert!(said_by_address(&told_at(
+            assert!(said_by_state(&told_at(
                 OBJECT_STORE,
                 Some(object_store_said(&wrapped))
             )));
         }
         // The witness: the object store's other refusals are not.
         let denied = io::Error::from(io::ErrorKind::PermissionDenied);
-        assert!(!said_by_address(&told_at(
+        assert!(!said_by_state(&told_at(
             OBJECT_STORE,
             Some(object_store_said(&denied))
         )));
-        assert!(!said_by_address(&told_at(OBJECT_STORE, None)));
+        assert!(!said_by_state(&told_at(OBJECT_STORE, None)));
     }
 
     #[test]

@@ -16,7 +16,8 @@ pub enum Mode {
     Normal,
     /// Every answer leaves out the objects' `x-amz-meta-` headers, as a store that drops metadata does.
     StripMetadata,
-    SwapAfterPut,
+    /// The next object written lands in the other bucket.
+    NextPutElsewhere,
     SwapAfterHead,
     AllNotFound,
     Trickle(u64),
@@ -57,7 +58,7 @@ struct Held {
     requests: Vec<(Method, String)>,
     paths_as_sent: Vec<String>,
     late_delete: Option<Arc<Notify>>,
-    marker_held: Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
+    request_held: Option<(String, oneshot::Sender<()>, oneshot::Receiver<()>)>,
     landed: usize,
     late_next: Option<String>,
     late: Vec<(String, Object)>,
@@ -322,11 +323,12 @@ async fn answer(State(held): State<Arc<Mutex<Held>>>, request: Request) -> Respo
     let path = request.uri().path();
     held.lock().unwrap().paths_as_sent.push(path.to_string());
     let key = percent_decoded(path, false).unwrap_or_else(|| path.to_string());
-    let pause = key
-        .ends_with("/.marfa-store")
-        .then(|| held.lock().unwrap().marker_held.take())
-        .flatten();
-    if let Some((began, release)) = pause {
+    let pause = held
+        .lock()
+        .unwrap()
+        .request_held
+        .take_if(|(at, ..)| key.ends_with(at.as_str()));
+    if let Some((_, began, release)) = pause {
         let _ = began.send(());
         let _ = release.await;
     }
@@ -423,11 +425,11 @@ async fn answer(State(held): State<Arc<Mutex<Held>>>, request: Request) -> Respo
             let mut held = held.lock().unwrap();
             let object = held.written(body.to_vec(), metadata);
             let etag = object.etag.clone();
-            held.objects.insert(key, object);
-            if mode == Mode::SwapAfterPut {
-                let held = &mut *held;
-                std::mem::swap(&mut held.objects, &mut held.other);
+            if mode == Mode::NextPutElsewhere {
+                held.other.insert(key, object);
                 held.mode = Some(Mode::Normal);
+            } else {
+                held.objects.insert(key, object);
             }
             Response::builder()
                 .header(header::ETAG, etag)
@@ -627,9 +629,12 @@ impl FakeS3 {
     }
 
     pub fn hold_marker(&self) -> (oneshot::Sender<()>, oneshot::Receiver<()>) {
-        let (release, released) = oneshot::channel();
-        let (began, arrived) = oneshot::channel();
-        self.held.lock().unwrap().marker_held = Some((began, released));
+        self.hold_next("/.marfa-store")
+    }
+
+    pub fn hold_next(&self, key: &str) -> (oneshot::Sender<()>, oneshot::Receiver<()>) {
+        let ((began, arrived), (release, released)) = (oneshot::channel(), oneshot::channel());
+        self.held.lock().unwrap().request_held = Some((key.to_string(), began, released));
         (release, arrived)
     }
 

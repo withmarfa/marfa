@@ -25,7 +25,11 @@ import {
   runJob,
   whenCopied,
 } from "../../utils/own-blob-server.js";
-import { attentionOf } from "../../utils/backups.js";
+import {
+  attentionOf,
+  backupConcerns,
+  healthDetail,
+} from "../../utils/backups.js";
 import { damageBlobs, loseBlobs } from "../../utils/store-faults.js";
 import { getManagementClient } from "../../utils/setup.js";
 
@@ -911,6 +915,69 @@ describe("an object store that answers with another store's marker", () => {
       const dropped = await operator.deleteBlobCopy(first, disk.id);
       expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
       expect(await storesOf(first)).toEqual([s3.id]);
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "says in health, attention and the store list that the bucket lost the store's marker, purges nothing, still puts a backup, and clears once the marker is back",
+    async ({ signal }) => {
+      const { server, operator, working } = await boot("blob-store-unmarked", {
+        MARFA_BLOB_CLEANUP_GRACE_SECONDS: "0",
+      });
+      const s3 = await objectStoreOf(operator);
+      const Bucket = process.env.MARFA_OBJECT_STORE_BUCKET!;
+      const marked = { Bucket, Key: s3.marker };
+      const upload = await working.uploadBlob(
+        bytesOf("nothing names this file", 100),
+        "text/plain",
+      );
+      expect(upload.status, JSON.stringify(upload.error)).toBe(201);
+      await whenCopied(operator, [upload.data.hash], signal);
+      await runJob(operator, "blob-orphans", signal);
+      const said = async () => ({
+        health: (await healthDetail(server)).backups,
+        attention: (await backupConcerns(server)).filter(
+          (concern) => concern.reference === "store",
+        ),
+        listed: (await operator.listBlobStores()).data.data.find(
+          (store) => store.id === s3.id,
+        )!.error,
+      });
+      const quiet = { attention: [], listed: null };
+      expect(await said()).toMatchObject(quiet);
+
+      const marker = await (
+        await s3.objects.send(new GetObjectCommand(marked))
+      ).Body!.transformToByteArray();
+      await s3.objects.send(new DeleteObjectCommand(marked));
+      const checked = await runJob(operator, "blob-integrity", signal);
+      expect(checked.result).toMatchObject({ struck: 0, unreachable: 1 });
+      const told = await said();
+      expect(told.health.status).toBe("failing");
+      expect(told.health.store_error).toContain(
+        "does not hold this store's marker",
+      );
+      expect(told.listed).toBe(told.health.store_error);
+      expect(told.attention).toEqual([
+        expect.objectContaining({
+          title: "The object store is not the one the server keeps copies in",
+        }),
+      ]);
+      const swept = await runJob(operator, "blob-orphans", signal);
+      expect(swept.result).toMatchObject({ purged: 0 });
+      const backup = await operator.runBackup();
+      expect(backup.status, JSON.stringify(backup.error)).toBe(200);
+      expect((await said()).health.status).toBe("failing");
+
+      await s3.objects.send(new PutObjectCommand({ ...marked, Body: marker }));
+      const back = await runJob(operator, "blob-integrity", signal);
+      expect(back.result).toMatchObject({ verified: 2, unreachable: 0 });
+      const cleared = await said();
+      expect(cleared).toMatchObject(quiet);
+      expect(cleared.health.store_error).toBeNull();
+      const purged = await runJob(operator, "blob-orphans", signal);
+      expect(purged.result).toMatchObject({ purged: 1 });
     },
     FRESH_SERVER_TIMEOUT_MS,
   );

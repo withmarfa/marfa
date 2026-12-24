@@ -4295,7 +4295,7 @@ export interface components {
                  * @example 0
                  */
                 last_backup_files_waiting?: number | null;
-                /** @description Why the object store or backup folder isn't taking copies, or `null` while it does. It covers a backup folder whose disk isn't there and a destination that can't be used. Present only for a caller that holds `instance.read`. */
+                /** @description Why the object store or backup folder isn't taking copies, or `null` while it does. It covers a backup folder whose disk isn't there, a bucket without the store's marker, and a destination that can't be used. Present only with `instance.read`. */
                 store_error?: string | null;
                 /**
                  * @description Whether macOS keeps the backup folder from Marfa: `asking` when it may be asking, as the folder hasn't opened yet, `refused`, or `null`. `store_error` says what to do. Present only for a folder, to a caller that holds `instance.read`.
@@ -6495,7 +6495,7 @@ export interface components {
              */
             detached_at: string | null;
             /**
-             * @description Why the attached object store cannot be used while the address rules refuse the requests to it because `allow_private_addresses` is `false`, the same text as `backups.store_error` in `GET /health`, or `null`.
+             * @description Why the attached object store can't be used, as `backups.store_error` in `GET /health` says it, or `null`. The address rules refuse it while `allow_private_addresses` is `false`, or its bucket doesn't hold the store's marker.
              * @example The object store cannot be used: the object store's address is not public, and allow_private_addresses is false. Until it can, no file is copied there, no backup is taken and no file is purged.
              */
             error: string | null;

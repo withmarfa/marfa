@@ -44,11 +44,11 @@ When a caller authorized by `instance.read` or local authority sends `GET /blobs
 
 ### `stores/list-error`
 
-When a caller authorized by `instance.read` or local authority sends `GET /blobs/stores`, the server MUST answer each store's `error` as `null`, except that of an attached object store while `instance/object-store-refused-unusable` holds for it, which is the text `GET /health` answers in `backups.store_error`.
+When a caller authorized by `instance.read` or local authority sends `GET /blobs/stores`, the server MUST answer each store's `error` as `null`, except that of an attached object store while `instance/object-store-refused-unusable` or `instance/object-store-unmarked` holds for it, which is the text `GET /health` answers in `backups.store_error`.
 
 **Reason:** health and the store list say the same thing about whether the store in use can be used, so an owner who reads either is not told two things.
 
-**Tests:** `compliance/store-address-refused.test.ts › keeps an object store it attached before attached while the address rules refuse it, says why in health, attention and the store list, purges nothing, and uses the store again once its host is public`, `› names the credentials fetch, not the store's address, when the address rules refuse it for an object store with no access key, and keeps that store attached`.
+**Tests:** `compliance/store-address-refused.test.ts › keeps an object store it attached before attached while the address rules refuse it, says why in health, attention and the store list, purges nothing, and uses the store again once its host is public`, `› names the credentials fetch, not the store's address, when the address rules refuse it for an object store with no access key, and keeps that store attached`, `compliance/blob-store-bounds.test.ts › says in health, attention and the store list that the bucket lost the store's marker, purges nothing, still puts a backup, and clears once the marker is back`.
 
 ### `stores/list-needs-instance-read`
 
@@ -422,7 +422,7 @@ If an object store answers for a copy's object with an object whose `marfa-store
 
 While an attached object store does not answer with the `.marfa-store` marker of the store the server attached, the server MUST NOT change the copy record on that store's answers.
 
-**Reason:** an endpoint or proxy reaching another bucket cannot establish whether the attached store holds a copy. The server checks the marker before integrity's first answer from the store and after an answer used to record a copy, confirm a drop or strike a missing copy; a marker mismatch counts as unreachable.
+**Reason:** an endpoint or proxy reaching another bucket cannot establish whether the attached store holds a copy. The server checks the marker before integrity's first answer from the store and after an answer used to record a copy, confirm a drop or strike a copy; a marker mismatch counts as unreachable.
 
 **Tests:** `compliance/blob-store-bounds.test.ts › changes no copy on the answers of an object store that holds another store's marker`.
 
@@ -682,7 +682,7 @@ If a caller authorized by `blobs.manage` or local authority sends `DELETE /blobs
 
 ### `stores/drop-refused-store`
 
-While `instance/object-store-refused-unusable` holds for an attached object store, if a caller authorized by `blobs.manage` or local authority sends `DELETE /blobs/{hash}/copies/{store}` naming that store, where the copy record names a copy of the blob, then the server MUST answer `503 blob_store_unavailable` without changing any copy.
+While `instance/object-store-refused-unusable` or `instance/object-store-unmarked` holds for an attached object store, if a caller authorized by `blobs.manage` or local authority sends `DELETE /blobs/{hash}/copies/{store}` naming that store, where the copy record names a copy of the blob, then the server MUST answer `503 blob_store_unavailable` without changing any copy.
 
 **Reason:** the server cannot read which of the store's backups name the blob, so it cannot tell whether the copy is held (`stores/drop-held-by-backup`), and `404 blob_copy_not_found` would say the store holds no copy.
 
@@ -716,7 +716,7 @@ If a caller authorized by `blobs.manage` or local authority sends `DELETE /blobs
 
 ### `stores/drop-order`
 
-When `DELETE /blobs/{hash}/copies/{store}` meets more than one of the answers this chapter gives it, the server MUST give the first in this order: no credential, `401 unauthorized`; a key or app token lacking `blobs.manage`, `403 forbidden`; a malformed hash, `400 validation_error`; a hash no blob holds, `404 blob_not_found`; a write or a deletion of the blob's bytes that is still out (`stores/drop-unfinished`), `503 blob_store_unavailable`; a store that is not attached or holds no copy, `404 blob_copy_not_found`; a store the address rules refuse (`stores/drop-refused-store`), `503 blob_store_unavailable`; a copy a backup kept in that store names (`stores/drop-held-by-backup`), `409 copy_held_by_backup`; a stored `blob_min_copies` outside the values it accepts (`stores/drop-unreadable-minimum`), `500 internal_error`; fewer than `min_copies` live copies left, or fewer confirmed by their stores (`stores/drop-confirms-copies`), `409 copies_below_minimum`.
+When `DELETE /blobs/{hash}/copies/{store}` meets more than one of the answers this chapter gives it, the server MUST give the first in this order: no credential, `401 unauthorized`; a key or app token lacking `blobs.manage`, `403 forbidden`; a malformed hash, `400 validation_error`; a hash no blob holds, `404 blob_not_found`; a write or a deletion of the blob's bytes that is still out (`stores/drop-unfinished`), `503 blob_store_unavailable`; a store that is not attached or holds no copy, `404 blob_copy_not_found`; a store the address rules refuse or one without its marker (`stores/drop-refused-store`), `503 blob_store_unavailable`; a copy a backup kept in that store names (`stores/drop-held-by-backup`), `409 copy_held_by_backup`; a stored `blob_min_copies` outside the values it accepts (`stores/drop-unreadable-minimum`), `500 internal_error`; fewer than `min_copies` live copies left, or fewer confirmed by their stores (`stores/drop-confirms-copies`), `409 copies_below_minimum`.
 
 **Reason:** the copy record is read before any store is asked, so a drop that the copy record alone refuses is answered without waiting on a store. A write or a deletion still out comes before the copy record's answers because the store can still be changing the blob's bytes, so a store that is not attached is also answered `503` while one is out.
 

@@ -10,8 +10,8 @@ use super::records::{OMISSIONS, last_thinned, refused};
 use super::{Listing, parse};
 use crate::app::App;
 use crate::app::archive::FILES;
-use crate::app::blobs::Hash;
 use crate::app::blobs::folder::Area;
+use crate::app::blobs::{Hash, unavailable};
 use crate::app::clock::Stamp;
 use crate::app::refusal::Result;
 use crate::db::Write;
@@ -285,6 +285,9 @@ pub async fn survey_folder(app: &App) -> Result<()> {
     };
     // A backup missing from another folder at the path is not gone.
     let _lock = destination.lock().await?;
+    if destination.astray(app).await {
+        return Err(unavailable());
+    }
     let listed = destination.list_in(Area::Backups, &app.instance_id).await;
     let listed: Vec<String> = destination
         .told("listing this instance's backups", listed)

@@ -702,15 +702,6 @@ impl Blobs {
         self.s3().filter(|s3| s3.refused().is_some())
     }
 
-    /// Asks a refused object store again, which ends the refusal once its request passes.
-    pub async fn ask_refused(&self) -> Option<Arc<S3>> {
-        let s3 = self.refused()?;
-        if let Err(error) = tokio::time::timeout(self.check(), s3.is_itself()).await {
-            tracing::warn!(%error, "The refused object store did not answer in time");
-        }
-        s3.refused().is_some().then_some(s3)
-    }
-
     pub fn folder(&self) -> Option<Arc<Folder>> {
         self.attached.load().folder.clone()
     }
@@ -1036,7 +1027,21 @@ impl Blobs {
         }
     }
 
-    async fn is_itself(&self, store: &Store) -> bool {
+    /// Whether the store is the object store in use and its bucket holds no marker of it.
+    fn astray(&self, store_id: &str) -> bool {
+        self.s3()
+            .is_some_and(|s3| s3.id() == store_id && s3.unmarked())
+    }
+
+    /// Asks an attached object store for its marker, and answers its id unless it is itself. A
+    /// request that passes ends a refusal by the address rules.
+    async fn ask_marker(&self) -> Option<String> {
+        let s3 = self.s3()?;
+        let id = s3.id().to_string();
+        (!self.is_itself(&Store::S3(s3)).await).then_some(id)
+    }
+
+    pub(crate) async fn is_itself(&self, store: &Store) -> bool {
         // A folder answers for its copies only as itself (`Disk::judged`).
         let Store::S3(s3) = store else {
             return true;
@@ -1165,7 +1170,7 @@ pub(crate) fn unsettled() -> Refusal {
     )
 }
 
-fn unavailable() -> Refusal {
+pub(crate) fn unavailable() -> Refusal {
     Refusal::new(
         Code::BlobStoreUnavailable,
         "The blob store did not answer; try again later.",
@@ -2031,7 +2036,7 @@ impl App {
         caller.require(Permission::InstanceRead)?;
         let mut stores = self.db.read(rows::stores).await?;
         if let Some(s3) = self.blobs.s3()
-            && let Some(error) = s3.refusal()
+            && let Some(error) = s3.fault()
         {
             for store in &mut stores {
                 if store.id == s3.id() && store.detached_at.is_none() {

@@ -5,6 +5,7 @@
 use std::future::Future;
 use std::io;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -131,6 +132,7 @@ pub struct S3 {
     prefix: String,
     client: AmazonS3,
     guarded: Arc<Guarded>,
+    unmarked: AtomicBool,
 }
 
 fn etag(raw: &str) -> String {
@@ -439,6 +441,7 @@ impl S3 {
             prefix: settings.prefix.clone(),
             client: outbound::build(S3::builder(settings)?, Classed(connector)).map_err(failed)?,
             guarded,
+            unmarked: AtomicBool::new(false),
         })
     }
 
@@ -458,6 +461,31 @@ impl S3 {
                 refused.reason()
             )
         })
+    }
+
+    /// Whether the last answer about the marker was that the bucket holds none, or another
+    /// store's. A request that failed says neither.
+    pub fn unmarked(&self) -> bool {
+        self.unmarked.load(Ordering::Acquire)
+    }
+
+    pub fn unmarked_reason(&self) -> Option<String> {
+        self.unmarked().then(|| {
+            format!(
+                "The object store {} does not hold this store's marker, {}, so it is not the one \
+                 the server keeps copies and backups in: it was emptied, or its address reaches \
+                 another bucket. Correct the object store settings or put its contents back. If \
+                 they are gone, restart the server, which then takes the bucket as a new store \
+                 and copies every file to it. Until then no file is copied there and no file is \
+                 purged.",
+                self.locator,
+                self.marker_path()
+            )
+        })
+    }
+
+    pub fn fault(&self) -> Option<String> {
+        self.refusal().or_else(|| self.unmarked_reason())
     }
 
     fn marker_path(&self) -> Path {
@@ -505,7 +533,12 @@ impl S3 {
     }
 
     pub async fn is_itself(&self) -> io::Result<()> {
-        match self.marker().await {
+        let marker = self.marker().await;
+        if let Marker::Id(_) | Marker::None = &marker {
+            let own = matches!(&marker, Marker::Id(id) if *id == self.id);
+            self.unmarked.store(!own, Ordering::Release);
+        }
+        match marker {
             Marker::Id(id) if id == self.id => Ok(()),
             Marker::Id(_) => Err(io::Error::other("the store's marker names another store")),
             Marker::None => Err(io::Error::other("the store holds no marker")),
@@ -947,6 +980,7 @@ mod tests {
             prefix: settings.prefix.clone(),
             client,
             guarded: Arc::default(),
+            unmarked: AtomicBool::default(),
         };
         assert!(matches!(s3.marker().await, Marker::None));
         let sent = recorded.0.lock().unwrap().clone();
@@ -1220,6 +1254,7 @@ mod tests {
             prefix: "marfa".to_string(),
             client,
             guarded: Arc::default(),
+            unmarked: AtomicBool::default(),
         };
         let limit = Duration::from_millis(50);
         let link = s3.link("a/b", Duration::from_secs(60), limit);
