@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::io::Read;
 
+use super::detached::{Volumes, beneath, volume_mark};
 use super::{
     Directory, Duration, Flagged, HashMap, Lists, Path, PathBuf, RefCell, STATE_DIR, SystemTime,
     device, identity, landing, lists, require_birth,
@@ -38,8 +39,7 @@ pub(super) struct Walked {
     pub(super) secrets: Vec<String>,
     pub(super) left: Vec<(WalkRoute, PathBuf)>,
     pub(super) kept: Vec<(WalkRoute, String)>,
-    pub(super) volume: Option<u64>,
-    pub(super) crossed: bool,
+    pub(super) volumes: Volumes,
 }
 
 impl Walked {
@@ -54,12 +54,13 @@ impl Walked {
     }
 
     pub(super) fn passed_over(&self, relative: &str) -> bool {
-        self.directories.iter().any(|dir| {
-            dir.path.is_empty()
-                || relative
-                    .strip_prefix(&dir.path)
-                    .is_some_and(|rest| rest.starts_with('/'))
-        })
+        self.holder(relative).is_some()
+    }
+
+    pub(super) fn holder(&self, relative: &str) -> Option<&Flagged> {
+        self.directories
+            .iter()
+            .find(|dir| dir.path.is_empty() || beneath(relative, &dir.path))
     }
 
     fn unreadable(&mut self, root: &Path, dir: &Path, error: &std::io::Error) {
@@ -272,15 +273,17 @@ pub(super) fn walk(
         root: directory.clone(),
         steps: Vec::new(),
     };
-    walked.volume = device(directory);
-    walk_at(root, dir, directory, &route, lists, walked);
+    walk_at(
+        (root, dir, directory, &route),
+        device(directory),
+        lists,
+        walked,
+    );
 }
 
 fn walk_at(
-    root: &Path,
-    dir: &Path,
-    directory: &Directory,
-    route: &WalkRoute,
+    (root, dir, directory, route): (&Path, &Path, &Directory, &WalkRoute),
+    volume: Option<u64>,
     lists: &Lists,
     walked: &mut Walked,
 ) {
@@ -318,7 +321,10 @@ fn walk_at(
                     continue;
                 }
             };
-            walked.crossed |= walked.volume.is_some() && device(&child) != walked.volume;
+            let on = device(&child);
+            if volume.is_some() && on != volume {
+                walked.volumes.insert(relative.clone(), volume_mark(&child));
+            }
             if child
                 .child(Path::new(STATE_DIR), false)
                 .is_ok_and(|state| state.entry_identity(Path::new("core.sqlite")).is_ok())
@@ -335,7 +341,7 @@ fn walk_at(
                 });
             } else {
                 match route.child(&name, &child) {
-                    Ok(route) => walk_at(root, &path, &child, &route, lists, walked),
+                    Ok(route) => walk_at((root, &path, &child, &route), on, lists, walked),
                     Err(error) => walked.unreadable(root, &path, &error),
                 }
             }

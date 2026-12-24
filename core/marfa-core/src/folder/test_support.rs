@@ -555,3 +555,23 @@ pub(super) fn commits_during(folder: &Folder, work: impl FnOnce()) -> usize {
         .commit_hook(None::<fn() -> bool>);
     COMMITS.load(Ordering::SeqCst)
 }
+
+#[cfg(unix)]
+pub(super) struct OnAnotherVolume;
+
+#[cfg(unix)]
+impl OnAnotherVolume {
+    pub(super) fn at(directory: &Path) -> OnAnotherVolume {
+        use std::os::unix::fs::MetadataExt;
+        let inode = std::fs::metadata(directory).unwrap().ino();
+        FOREIGN_VOLUME.with(|foreign| foreign.borrow_mut().push(inode));
+        OnAnotherVolume
+    }
+}
+
+#[cfg(unix)]
+impl Drop for OnAnotherVolume {
+    fn drop(&mut self) {
+        FOREIGN_VOLUME.with(|foreign| foreign.borrow_mut().clear());
+    }
+}

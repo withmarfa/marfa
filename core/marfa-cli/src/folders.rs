@@ -279,10 +279,12 @@ pub enum FoldersCommand {
         yes: bool,
     },
     /// List the files whose deletion the directory holds because Marfa cannot
-    /// tell whether each was deleted or moved into another folder on this
-    /// computer, and settle them one by one. No scan or pull deletes a held
-    /// file's item or writes the file again, and a hold lasts until it is
-    /// settled. With `--trash`, the delete of each named file's item is
+    /// tell whether each was deleted, and settle them one by one. A file may
+    /// have moved into another folder on this computer, or be out of reach
+    /// because a subdirectory became a symbolic link or is on a volume that is
+    /// not connected. No scan or pull deletes a held file's item or writes the
+    /// file again, and a hold lasts until it is settled or the file is back.
+    /// With `--trash`, the delete of each named file's item is
     /// queued, checked against the version Marfa last read, and sent at the
     /// next push, after a confirmation at a terminal or `--yes`; a file that
     /// one other folder Marfa can read now holds keeps its item. With
@@ -2860,7 +2862,7 @@ fn describe_scan(report: &marfa_core::ScanReport) -> String {
             ),
             (
                 report.unreached,
-                "bound but not reached, where the lists no longer take them or a package or an unreadable directory holds them, so held rather than deleted",
+                "bound but not reached, where the lists no longer take them or they were in a package, a link, a volume that is not connected or a directory that cannot be read, so held rather than deleted",
             ),
             (
                 report.carried,

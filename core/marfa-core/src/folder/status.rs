@@ -170,7 +170,7 @@ impl Folder {
             })?
         };
         let lists = settings.lists()?;
-        let walked = walked.unwrap_or_else(|| self.walked(&lists));
+        let mut walked = walked.unwrap_or_else(|| self.walked(&lists));
         let waiting = self.displaced_paths()?;
         let (snapshot, disk, pull, unmatched, added, outside) = {
             let conn = self.core.conn()?;
@@ -205,7 +205,13 @@ impl Folder {
             .map(|path| identity::relative(&self.root, path))
             .collect::<Result<Vec<String>>>()?;
         let mut named = ScanReport::default();
+        let on_disk: HashSet<String> = found.iter().cloned().collect();
         let (paths, keys) = one_per_name(&walked.files, found, &snapshot, &mut named);
+        let missing = snapshot
+            .iter()
+            .map(|row| row.path.as_str())
+            .filter(|path| !on_disk.contains(*path) && lists.takes(path));
+        self.find_detached(&mut walked, missing)?;
         let by_path: HashMap<&str, &state::Bound> = snapshot
             .iter()
             .map(|row| (row.path.as_str(), row))
@@ -343,13 +349,7 @@ impl Folder {
             } else if !lists.takes(&bound.path) {
                 FileStatus::new(&bound.path, at, "unreached")
                     .because("lists", "the folder's lists no longer take it, so it is held rather than deleted")
-            } else if let Some(dir) = walked.directories.iter().find(|dir| {
-                dir.path.is_empty()
-                    || bound
-                        .path
-                        .strip_prefix(&dir.path)
-                        .is_some_and(|rest| rest.starts_with('/'))
-            }) {
+            } else if let Some(dir) = walked.holder(&bound.path) {
                 FileStatus::new(&bound.path, at, "unreached").because(
                     dir.flag,
                     format!("{} {}", display_dir(&dir.path), dir.reason),

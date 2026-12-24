@@ -80,21 +80,19 @@ impl Folder {
             Some(item) => super::Settings::of(&item)?.lists()?,
             None => self.settings()?.lists()?,
         };
-        let walked = self.walked(&lists);
+        let mut walked = self.walked(&lists);
+        let missing = bound
+            .iter()
+            .map(|row| row.path.as_str())
+            .chain(carried.iter().map(state::Carried::carrier))
+            .filter(|path| lists.takes(path) && !self.exists(self.root.join(path)));
+        self.find_detached(&mut walked, missing)?;
         let mut on_disk = HashMap::new();
         for path in &walked.files {
             on_disk.insert(identity::relative(&self.root, path)?, path);
         }
         // A file the walk could not reach is not known to be gone.
-        let unreached = |path: &str| {
-            !lists.takes(path)
-                || walked.directories.iter().any(|dir| {
-                    dir.path.is_empty()
-                        || path
-                            .strip_prefix(&dir.path)
-                            .is_some_and(|rest| rest.starts_with('/'))
-                })
-        };
+        let unreached = |path: &str| !lists.takes(path) || walked.passed_over(path);
         let mut files = Vec::new();
         let mut bound_paths = HashSet::new();
         let mut bound_items = HashSet::new();

@@ -5,6 +5,7 @@ pub(crate) mod bases;
 mod beneath;
 mod bounded;
 mod default_edges;
+mod detached;
 mod disk;
 pub mod document;
 mod drain;
@@ -1878,6 +1879,8 @@ mod addition_tests;
 mod answered_tests;
 #[cfg(test)]
 mod carried_tests;
+#[cfg(all(test, unix))]
+mod detached_tests;
 #[cfg(all(test, unix))]
 mod displaced_tests;
 #[cfg(test)]

@@ -438,7 +438,7 @@ impl Folder {
     }
 
     fn leave_inventory(&self, scan: &mut ScanState) {
-        if scan.walked.crossed {
+        if !scan.walked.volumes.is_empty() {
             self.forget_inventory();
             return;
         }
@@ -573,7 +573,7 @@ impl Folder {
         let began = plan
             .as_ref()
             .map_or_else(std::time::SystemTime::now, |plan| plan.began);
-        let (walked, scoped) = match plan {
+        let (mut walked, scoped) = match plan {
             Some(plan) => {
                 let Plan {
                     inventory,
@@ -632,7 +632,6 @@ impl Folder {
         // Before the files are read, so nothing the scan sends was read before a stopped removal settled.
         let removing = self.settle_taken(|| walked.met().filter(|_| scoped.is_none()))?;
         report.flagged.extend(self.kept_report(&walked.kept)?);
-        report.directories = walked.directories.clone();
         report.secrets = walked.secrets.clone();
         let unanswered = crate::store::items_awaiting_their_write(&*self.core.conn()?)?;
         let (snapshot, seen, paths, keys, scope) = match scoped {
@@ -663,6 +662,24 @@ impl Folder {
             }
         };
         let records = state::every_carried(&*self.core.conn()?)?;
+        if scope.is_none() {
+            let missing: Vec<&state::Bound> = snapshot
+                .iter()
+                .filter(|row| {
+                    !seen.contains(&row.path)
+                        && removing.get(&row.path).is_none()
+                        && lists.takes(&row.path)
+                })
+                .collect();
+            let carriers = records
+                .iter()
+                .map(state::Carried::carrier)
+                .filter(|path| !seen.contains(*path));
+            let paths = missing.iter().map(|row| row.path.as_str());
+            self.find_detached(&mut walked, paths.chain(carriers))?;
+            self.hold_detached(&walked, &missing)?;
+        }
+        report.directories = walked.directories.clone();
         Ok(ControlFlow::Continue(ScanState {
             began,
             full: reads.every,
@@ -3857,10 +3874,7 @@ impl Folder {
         let sweep = Sweep::default();
         let mut due = Vec::new();
         for row in held {
-            let Some(state::Kept::Unsure(state::Unsure {
-                reason, unanswered, ..
-            })) = row.kept
-            else {
+            let Some(state::Kept::Unsure(unsure)) = row.kept else {
                 continue;
             };
             let left = crate::store::items_by_ids(
@@ -3869,12 +3883,13 @@ impl Folder {
             )?
             .pop()
             .is_none_or(|item| item.state == ItemState::Trashed);
-            if left || unanswered && look {
+            let again = unsure.unanswered && look || full && self.held_detached(&unsure);
+            if left || again {
                 due.push((row.path, row.item_id));
             } else {
                 report.unsure.push(Unsure {
                     path: row.path,
-                    reason,
+                    reason: unsure.reason,
                 });
             }
         }
@@ -4078,9 +4093,15 @@ impl Folder {
             };
             let trash = letting == Letting::Trash;
             let among = if trash { Among::Readable } else { Among::Every };
-            let look = match peers.moved_to(&lost, holds, file_item, among) {
-                Look::Unsure(_) if trash => Look::Nowhere,
-                look => look,
+            let detached = journaled.as_ref().and_then(|row| match &row.kept {
+                Some(state::Kept::Unsure(unsure)) if self.held_detached(unsure) => Some(unsure),
+                _ => None,
+            });
+            let look = match (peers.moved_to(&lost, holds, file_item, among), detached) {
+                (Look::Moved, _) => Look::Moved,
+                (Look::Unsure(_), _) if trash => Look::Nowhere,
+                (_, Some(unsure)) if !trash => Look::Unsure(unsure.clone()),
+                (look, _) => look,
             };
             match look {
                 Look::Moved => {

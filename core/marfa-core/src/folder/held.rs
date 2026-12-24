@@ -8,7 +8,7 @@ use super::{Flagged, Folder, Missing, Sweep, Unsure, state};
 use crate::Result;
 
 /// A missing file whose deletion is held because Marfa cannot tell whether
-/// it was deleted or moved into another folder.
+/// it was deleted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HeldFile {
     pub path: String,

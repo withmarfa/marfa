@@ -1345,7 +1345,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_confirmed_removal_takes_a_file_under_a_directory_now_a_symbolic_link_as_gone() {
+    fn a_confirmed_removal_holds_a_file_under_a_directory_now_a_symbolic_link() {
         let (_, _registry) = registry::tests::own_registry();
         let paused = paused_over("01a00000-0000-7000-8000-00000000c606", &["sub/original.md"]);
         let Paused {
@@ -1360,9 +1360,10 @@ mod tests {
         .unwrap();
         std::os::unix::fs::symlink(away.path().join("sub"), dir.path().join("sub")).unwrap();
         let confirmed = folder.confirm().unwrap();
-        assert!(confirmed.unsure.is_empty(), "{confirmed:?}");
-        assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
-        assert_eq!(deletes_queued(folder).len(), 1);
+        assert_eq!(confirmed.unsure.len(), 1, "{confirmed:?}");
+        assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
+        assert!(deletes_queued(folder).is_empty());
+        assert_eq!(folder.held_files().unwrap().len(), 1);
     }
 
     fn kept(folder: &Folder) -> String {

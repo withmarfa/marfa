@@ -8,8 +8,8 @@ use unicode_normalization::UnicodeNormalization;
 use super::pull::PullReport;
 use super::settings::Settings;
 use super::{
-    Captured, Flagged, Folder, Lists, Result, STATE_DIR, Unchanged, WalkRoute, Walked, embeds,
-    identity, landing, lists, state, take_file,
+    Captured, Flagged, Folder, Lists, Result, STATE_DIR, Unchanged, WalkRoute, Walked, detached,
+    embeds, identity, landing, lists, state, take_file,
 };
 
 pub(super) const MOST_TOUCHED: usize = 256;
@@ -194,6 +194,13 @@ impl Folder {
         let Some(mut inventory) = self.inventory.lock().expect("inventory lock").take() else {
             return Ok(None);
         };
+        if inventory
+            .directories
+            .iter()
+            .any(|dir| self.attached_again(dir))
+        {
+            return Ok(None);
+        }
         let began = std::time::SystemTime::now();
         let (snapshot, carriers, journaled, lost) = {
             let conn = self.core.conn()?;
@@ -222,7 +229,12 @@ impl Folder {
         let (named, mut gone) = self.spelled(&inventory, scope);
         let mut active: BTreeSet<String> = named;
         active.extend(inventory.dirty.iter().cloned());
-        active.extend(journaled.into_iter().map(|row| row.path));
+        active.extend(journaled.into_iter().map(|row| row.path).filter(|path| {
+            !inventory
+                .directories
+                .iter()
+                .any(|dir| detached::beneath(path, &dir.path))
+        }));
         active.extend(
             snapshot
                 .iter()
@@ -459,6 +471,10 @@ impl Folder {
         use crate::directory::FileType;
         let known = inventory.keys.contains(key);
         let secret = inventory.secrets.iter().any(|held| held == key);
+        let holds_files = || {
+            let dir = format!("{key}/");
+            inventory.keys.iter().any(|held| held.starts_with(&dir))
+        };
         let relative = Path::new(key);
         let looked = match self.root_dir.entry_kind(relative) {
             Ok(FileType::RegularFile) => self.look_at_file(lists, known, key)?,
@@ -466,19 +482,14 @@ impl Folder {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 if known {
                     self.parent_stands(relative).then_some(Looked::Gone)?
-                } else if landing::left_behind(relative)
-                    || !inventory
-                        .keys
-                        .iter()
-                        .any(|held| held.starts_with(&format!("{key}/")))
-                {
+                } else if landing::left_behind(relative) || !holds_files() {
                     Looked::Ignored
                 } else {
                     return None;
                 }
             }
             Ok(_) => {
-                if known {
+                if known || holds_files() {
                     return None;
                 }
                 Looked::Ignored

@@ -55,6 +55,7 @@ export const SHARD_SECONDS: Readonly<Record<string, number>> = {
   "src/suites/device/folders-contract-a.test.ts": 45,
   "src/suites/device/folders-contract-b.test.ts": 105,
   "src/suites/device/folders-copy-shrink.test.ts": 35,
+  "src/suites/device/folders-detached.test.ts": 95,
   "src/suites/device/folders-form-live.test.ts": 30,
   "src/suites/device/folders-frontmatter.test.ts": 190,
   "src/suites/device/folders-handover.test.ts": 125,

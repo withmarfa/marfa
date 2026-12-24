@@ -1,4 +1,6 @@
 use super::health::tests::aged;
+#[cfg(unix)]
+use super::test_support::OnAnotherVolume;
 use super::test_support::{
     FILES_CAPTURED, FILES_READ, ScannedDir, deletes_queued, settle, unsynced_fixtures,
     watched_notes, watched_notes_in,
@@ -674,26 +676,6 @@ fn a_write_through_a_link_outside_the_folder_is_found_by_a_quick_pass_an_event_e
         .touching(&folder, &[&dir.path().join("n001.md")])
         .unwrap();
     assert_eq!(before, read_hash(&folder, "n002.md"), "no event named it");
-}
-
-#[cfg(unix)]
-struct OnAnotherVolume;
-
-#[cfg(unix)]
-impl OnAnotherVolume {
-    fn at(directory: &Path) -> OnAnotherVolume {
-        use std::os::unix::fs::MetadataExt;
-        let inode = std::fs::metadata(directory).unwrap().ino();
-        FOREIGN_VOLUME.with(|foreign| foreign.borrow_mut().push(inode));
-        OnAnotherVolume
-    }
-}
-
-#[cfg(unix)]
-impl Drop for OnAnotherVolume {
-    fn drop(&mut self) {
-        FOREIGN_VOLUME.with(|foreign| foreign.borrow_mut().clear());
-    }
 }
 
 #[cfg(unix)]
