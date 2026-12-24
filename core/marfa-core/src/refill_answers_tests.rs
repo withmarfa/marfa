@@ -216,9 +216,9 @@ fn a_refill_asks_nothing_for_a_write_whose_row_it_brought_as_the_answer_gave_it(
         let server = Scripted::start();
         let core = folder(&server, 100);
         let mut rows: Vec<Value> = (0..100).map(|at| titled(at, 1, "before")).collect();
-        for at in 0..unshown {
+        for (at, row) in rows.iter_mut().enumerate().take(unshown) {
             saved(&core, at, 3);
-            rows[at] = titled(at, 3, &mine(3));
+            *row = titled(at, 3, &mine(3));
         }
         log(&server, &core, Some(vec![]));
         listed(&server, rows);

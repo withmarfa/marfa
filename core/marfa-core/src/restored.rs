@@ -379,6 +379,8 @@ pub(crate) fn unshown_lost(core: &Core, http: &Http, stop: &AtomicBool) -> Resul
         }
         let tx = conn.transaction()?;
         store::restored::leave_to_later(&tx)?;
+        // A folder puts no edge back, and an edge set aside stops none.
+        store::restored::let_go_of_edges(&tx)?;
         for receipt in store::restored::unshown_receipts(&tx)? {
             // Another client's restore from the bin reads as a removal lost, where no event before it was taken.
             if receipt.removal || store::restored::edge_write_followed(&tx, &receipt)? {
@@ -1382,12 +1384,12 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
             return Ok(None);
         }
         let (items, edges) = store::restored::held_back(&conn)?;
-        (
-            items,
-            edges,
-            store::restored::removal_receipts(&conn)?,
-            store::restored::restore_held(&conn)?,
-        )
+        let removals = match folder {
+            true => Vec::new(),
+            false => store::restored::removal_receipts(&conn)?,
+        };
+        let restored = store::restored::restore_held(&conn)?;
+        (items, edges, removals, restored)
     };
     let mut lost = Lost {
         items: Vec::new(),

@@ -1335,27 +1335,24 @@ pub(crate) fn receipt_confirmed(conn: &Connection, receipt: &Receipt) -> Result<
     let_go_shown_of(conn, receipt.subject, &receipt.id)
 }
 
-/// Records what a fill found the server to hold, and lets go of the row set aside where it is that write's outcome or the writes made from it lead there.
+/// Records that a fill judged the write, and lets go of the item set aside where it is the write's outcome or the writes made from it lead there.
 pub(crate) fn receipt_judged(conn: &Connection, receipt: &Receipt) -> Result<(), CoreError> {
     mark_seen(conn, &receipt.write_id)?;
-    let Some((version, print)) = receipt.content_answered() else {
-        return Ok(());
-    };
-    let held = match receipt.subject {
-        Subject::Item => held_item(conn, &receipt.id)?.map(|item| RowAt::of_item(&item)),
-        Subject::Edge => held_edge(conn, &receipt.id)?.map(|edge| RowAt::of_edge(&edge)),
-    };
-    if let Some(held) = held
-        && ((held.version, held.fingerprint.as_deref()) == (version, Some(print))
-            || made_from(
-                conn,
-                (receipt.subject, &receipt.id),
-                (version, Some(print)),
-                &held,
-            )?)
+    let row = (receipt.subject, receipt.id.as_str());
+    if let Some((version, print)) = receipt.content_answered()
+        && row.0 == Subject::Item
+        && let Some(held) = held_item(conn, row.1)?.map(|item| RowAt::of_item(&item))
+        && let answered = (version, Some(print))
+        && (answered == (held.version, held.fingerprint.as_deref())
+            || made_from(conn, row, answered, &held)?)
     {
-        let_go_of_row(conn, receipt.subject, &receipt.id)?;
+        let_go_of_row(conn, row.0, row.1)?;
     }
+    Ok(())
+}
+
+pub(crate) fn let_go_of_edges(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute("DELETE FROM held_back WHERE subject = 'edge'", [])?;
     Ok(())
 }
 
