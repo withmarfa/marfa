@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import {
   closeSync,
   constants,
+  linkSync,
   openSync,
   readFileSync,
   renameSync,
@@ -9,6 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
 import { signInOwnerWithPassword } from "../../client/owner-session.js";
@@ -24,6 +26,7 @@ import {
   DISK_ONLY,
 } from "../../utils/own-blob-server.js";
 import { TEST_OWNER } from "../../utils/target.js";
+import { pollUntil } from "../../utils/wait.js";
 
 const WITHIN_MS = 10_000;
 
@@ -41,17 +44,35 @@ afterAll(async () => {
 }, FRESH_SERVER_TIMEOUT_MS);
 
 /** The blob folder does not answer until the function this gives is called. */
-function silence(): () => void {
+function silence(): (signal: AbortSignal) => Promise<void> {
   const marker = join(blobFolder(server), ".marfa-store");
   const store = readFileSync(marker, "utf8");
-  rmSync(marker);
+  const pipe = join(server.stateDir, "silent-marker");
   // Opening a FIFO to read waits until something opens it to write, so the server's work holds its thread, which a `hold` fault does not.
-  execFileSync("mkfifo", [marker]);
-  return () => {
-    const answers = openSync(marker, constants.O_RDWR | constants.O_NONBLOCK);
+  execFileSync("mkfifo", [pipe]);
+  rmSync(marker);
+  linkSync(pipe, marker);
+  return async (signal) => {
     writeFileSync(`${marker}.back`, store);
     renameSync(`${marker}.back`, marker);
-    closeSync(answers);
+    await pollUntil(
+      "the end of every read of the pipe",
+      async () => {
+        let writer: number;
+        try {
+          writer = openSync(pipe, constants.O_WRONLY | constants.O_NONBLOCK);
+        } catch (error) {
+          // No reader is left.
+          if ((error as NodeJS.ErrnoException).code === "ENXIO") return true;
+          throw error;
+        }
+        // A reader that has not run again before the writer closes goes on waiting on macOS.
+        await setTimeout(50);
+        closeSync(writer);
+        return undefined;
+      },
+      signal,
+    );
   };
 }
 
@@ -80,7 +101,7 @@ it(
   "answers what needs no file while the blob folder does not answer, however many health checks and file reads wait for it, and serves and takes files once it does",
   // The claim is a latency bound: a pass on the second try would pass a slow answer.
   { retry: 0, timeout: 180_000 },
-  async () => {
+  async ({ signal }) => {
     const content = bytesOf("read while the folder is silent", 300_000);
     const upload = await working.uploadBlob(content, "text/plain");
     expect(upload.status, JSON.stringify(upload.error)).toBe(201);
@@ -132,7 +153,7 @@ it(
         error: { code: "blob_store_unavailable" },
       });
     } finally {
-      answer();
+      await answer(signal);
     }
 
     await server.clearFault();
