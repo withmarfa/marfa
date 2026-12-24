@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use marfa_rules::schema::resolve;
+use marfa_rules::schema::{Registry, resolve};
 use rusqlite::{Transaction, params};
 use serde_json::{Value, json};
 
@@ -11,6 +11,7 @@ use super::super::clock::{Unread, readable};
 use super::super::housekeeping::{DAY_MS, Report, Run, ago};
 use super::super::refusal::{Code, Result};
 use super::super::unit::Unit;
+use super::super::whole::whole_of;
 use super::plan::{Act, Asked, Gate, plan};
 use super::sweep::alone;
 use super::write::{announce, moved_to_bin};
@@ -26,7 +27,11 @@ fn window(catalog: &Catalog, type_id: &str) -> Option<i64> {
     if is_system(type_id) || catalog.is_unreadable(type_id) {
         return None;
     }
-    let schema = match resolve(&catalog.types, type_id, false) {
+    window_in(&catalog.types, type_id)
+}
+
+pub fn window_in(types: &Registry, type_id: &str) -> Option<i64> {
+    let schema = match resolve(types, type_id, false) {
         Ok(schema) => schema?,
         Err(_) => {
             tracing::warn!(
@@ -36,11 +41,7 @@ fn window(catalog: &Catalog, type_id: &str) -> Option<i64> {
             return None;
         }
     };
-    schema
-        .get("retention_policy")?
-        .get("feed_days")?
-        .as_i64()
-        .filter(|days| *days > 0)
+    whole_of(schema.get("retention_policy")?.get("feed_days")?).filter(|days| *days > 0)
 }
 
 fn cutoff_of(app: &App, catalog: &Catalog, type_id: &str) -> Option<String> {

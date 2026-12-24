@@ -40,11 +40,11 @@ When `GET /attention` completes its checks, the server MUST include degraded or 
 
 ### `instance/attention-connector-problems`
 
-Where a connector reports problems, when `GET /attention` completes its checks, the server MUST give in the description of that connector's entry the words of each of its first three problems, in the order the connector stored them, except as `instance/attention-problem-cut` and `instance/attention-problem-no-text` say, and the number of problems past those three.
+Where a connector has problems, when `GET /attention` completes its checks, the server MUST give in the description of that connector's entry the words of each of its first three problems, those of `connectors/problems-type-not-written` first and then its own in the order it stored them, except as `instance/attention-problem-cut` and `instance/attention-problem-no-text` say, and the number of problems past those three.
 
 **Reason:** the owner reads what is wrong from the entry itself, without asking the connector, and three problems keep the entry short enough to read at a glance. The description is a sentence for a person, so the server lays out a problem's white space and final full stop to fit it, and the words are what the entry keeps.
 
-**Tests:** `cli/attention.test.ts › names a connector's problems in its attention entry, up to three, and says how many more`.
+**Tests:** `cli/attention.test.ts › names a connector's problems in its attention entry, up to three, and says how many more`, `compliance/connector-hosts.test.ts › takes a type its plugin brought out of a connector's key when the type is deleted, so neither that key nor the next reaches the owner's type of the same ID`, `› lists a type its plugin brought that a connector's key does not hold, until the owner revokes the key and the host mints another`.
 
 ### `instance/attention-problem-no-text`
 

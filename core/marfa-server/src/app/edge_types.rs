@@ -1,7 +1,10 @@
+use std::collections::HashSet;
+
 use marfa_rules::builtin;
+use marfa_rules::number::same_object;
 use marfa_rules::schema::{
     EdgeIssues, Issue, Judging, Obj, constraint_evolution_changes, edge_id, edge_type_from_request,
-    request_shape, unread_edge_keys,
+    read_edge_keys, request_shape, restored_edge_type, unread_edge_keys,
 };
 use rusqlite::params;
 use serde_json::Value;
@@ -298,7 +301,7 @@ pub async fn delete(app: &App, caller: &Caller, id: String, force: bool) -> Resu
 pub struct Restoring {
     fresh: Vec<Obj>,
     pub skipped: usize,
-    pub conflicts: Vec<String>,
+    pub kept: Vec<String>,
 }
 
 impl Restoring {
@@ -315,54 +318,41 @@ pub fn plan_restored(catalog: &Catalog, archived: &[Obj]) -> Result<Restoring> {
     let mut plan = Restoring {
         fresh: Vec::new(),
         skipped: 0,
-        conflicts: Vec::new(),
+        kept: Vec::new(),
     };
-    let mut named: Vec<(String, String)> = Vec::new();
+    let mut taken: HashSet<String> = all(catalog)?.iter().flat_map(names_of).collect();
+    taken.extend(catalog.unread_edge_names.iter().cloned());
     for body in archived {
-        let id = text_of(body, "id").unwrap_or_default().to_string();
-        if shipped(&id)? {
-            return Err(Refusal::new(
-                Code::Conflict,
-                format!("The archive carries {id}, a core edge type, which cannot be redefined"),
-            ));
-        }
-        let unread = unread_edge_keys(body);
-        if !unread.is_empty() {
-            return Err(refusal_of(EdgeIssues::Schema(unread)));
-        }
-        request_shape(body).map_err(refusal_of)?;
-        if !edge_id(&id) {
-            return Err(Refusal::validation("Invalid edge-type identifier"));
-        }
-        if body.contains_key("extends") || body.contains_key("evolve_constraints") {
-            return Err(Refusal::validation(
-                "A registered edge type does not support `extends` or `evolve_constraints`",
-            ));
-        }
-        let existing = catalog.edge_type(&id);
-        let taken = |name: &str| {
-            named
-                .iter()
-                .find(|(held, _)| held == name)
-                .map(|(_, owner)| owner.clone())
-                .or_else(|| {
-                    holder_of(catalog, name).filter(|owner| *owner != id || existing.is_none())
-                })
-        };
-        let built = edge_type_from_request(body, &taken, Judging::Restore).map_err(refusal_of)?;
-        match existing {
-            Some(held) if *held == built => plan.skipped += 1,
-            Some(_) => plan.conflicts.push(id),
-            None => {
-                named.push((id.clone(), id.clone()));
-                if let Some(reverse) = text_of(&built, "reverse_name") {
-                    named.push((reverse.to_string(), id.clone()));
-                }
-                plan.fresh.push(built);
+        let body = read_edge_keys(body);
+        let names = names_of(&body);
+        let id = text_of(&body, "id").unwrap_or_default();
+        if edge_id(id)
+            && (names.iter().any(|name| taken.contains(name))
+                || names.iter().skip(1).any(|name| name == id))
+        {
+            let held = catalog.edge_type(id).map(read_edge_keys);
+            let restored = |edge: &Obj| restored_edge_type(edge).unwrap_or_else(|_| edge.clone());
+            if held.is_some_and(|held| same_object(&restored(&held), &restored(&body))) {
+                plan.skipped += 1;
+            } else {
+                plan.kept.push(id.to_string());
             }
+            continue;
         }
+        plan.fresh
+            .push(restored_edge_type(&body).map_err(refusal_of)?);
+        taken.extend(names);
     }
     Ok(plan)
+}
+
+// The ID comes first, which `plan_restored` counts on.
+fn names_of(edge: &Obj) -> Vec<String> {
+    ["id", "reverse_name"]
+        .iter()
+        .filter_map(|key| text_of(edge, key))
+        .map(str::to_string)
+        .collect()
 }
 
 pub fn write_restored(unit: &Unit<'_, '_>, plan: Restoring) -> Result<()> {
@@ -400,26 +390,6 @@ pub fn require_install_names(
         require_names(caller, id, text_of(body, "reverse_name"))?;
         if let Some(held) = catalog.edge_type(id) {
             require_names(caller, id, text_of(held, "reverse_name"))?;
-        }
-    }
-    Ok(())
-}
-
-pub fn judge_bundle(definitions: &[Obj]) -> Result<()> {
-    let mut named: Vec<(String, String)> = Vec::new();
-    for body in definitions {
-        let id = text_of(body, "id").unwrap_or_default().to_string();
-        let taken = |name: &str| {
-            named
-                .iter()
-                .find(|(held, _)| held == name)
-                .map(|(_, owner)| owner.clone())
-        };
-        let built = marfa_rules::plugin::judge_edge_type(body, &taken)
-            .map_err(|issues| refusal_of(issues).with_detail("edge_type", id.as_str()))?;
-        named.push((id.clone(), id.clone()));
-        if let Some(reverse) = text_of(&built, "reverse_name") {
-            named.push((reverse.to_string(), id.clone()));
         }
     }
     Ok(())

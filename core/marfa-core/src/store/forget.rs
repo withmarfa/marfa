@@ -1,4 +1,4 @@
-use super::attachments::BYTES_ABSENT;
+use super::attachments::answered_uploads_needed;
 use super::covered::effect_key;
 use super::laying::put_back;
 use super::marks::{item_held, pinned, unpin};
@@ -8,10 +8,7 @@ use super::reach::{edge_write_ends, let_go_of_ends};
 use super::rows::remove_item;
 use super::stamps::{Owed, owe_read_back, settle_read_back};
 use super::verdicts::{RECEIPT_PENDING, held_for, take_out};
-use super::write_state::{
-    READ_REVISION, REFUSED_WHEN_MOVED, RESENT_AT_VERSION, SENT_AS, SENT_AT_VERSION, SENT_SOURCE,
-    forget_write_state,
-};
+use super::write_state::{WRITE_STATE, forget_write_state};
 use crate::error::CoreError;
 use crate::model::{EdgeDraft, Subject, Verdict, WriteKind};
 use rusqlite::{Connection, named_params, params};
@@ -178,18 +175,7 @@ pub(super) fn forget_answered_inner(
         let pass = forget_answered_once(conn, only, except)?;
         if pass == 0 {
             if clean_effects {
-                for prefix in [
-                    "dead_effect/",
-                    "chosen_tier/",
-                    SENT_AS,
-                    SENT_SOURCE,
-                    SENT_AT_VERSION,
-                    RESENT_AT_VERSION,
-                    READ_REVISION,
-                    REFUSED_WHEN_MOVED,
-                    "cleared_time/",
-                    "bytes_sent_again/",
-                ] {
+                for prefix in WRITE_STATE.into_iter().chain(["dead_effect/"]) {
                     conn.execute(
                         "DELETE FROM main.meta
                           WHERE key >= :prefix AND key < :end
@@ -239,6 +225,11 @@ fn forget_answered_once(
             ":dead": Verdict::Dead.as_str(),
         },
     )?;
+    let needed = serde_json::to_string(
+        &answered_uploads_needed(conn)?
+            .into_keys()
+            .collect::<Vec<_>>(),
+    )?;
     Ok(unreleasable
         + conn.execute(
             &format!(
@@ -249,13 +240,12 @@ fn forget_answered_once(
             AND verdict IN (:accepted, :merged, :conflicted, :refused)
             AND NOT (verdict = :refused AND sent = 0)
             AND NOT (verdict = :refused AND kind NOT IN ({free}))
+            AND queue.id NOT IN (SELECT value FROM json_each(:needed))
             AND NOT EXISTS (
               SELECT 1 FROM queue AS waiting
                WHERE (waiting.verdict IS NULL
                       OR waiting.verdict IN (:blocked, :dead)
-                      OR (waiting.verdict = :refused AND waiting.sent = 0)
-                      OR (waiting.verdict = :refused AND waiting.reason = :bytes_absent
-                          AND queue.kind = :upload))
+                      OR (waiting.verdict = :refused AND waiting.sent = 0))
                  AND waiting.depends_on LIKE '%' || queue.id || '%'
             )"
             ),
@@ -268,8 +258,7 @@ fn forget_answered_once(
                 ":refused": Verdict::Refused.as_str(),
                 ":blocked": Verdict::Blocked.as_str(),
                 ":dead": Verdict::Dead.as_str(),
-                ":bytes_absent": BYTES_ABSENT,
-                ":upload": WriteKind::UploadBlob.as_str(),
+                ":needed": needed,
             },
         )?)
 }

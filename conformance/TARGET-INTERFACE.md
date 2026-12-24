@@ -469,6 +469,10 @@ stays because that thing is what it checks.
   schema version back to 18 (`asStoreBeforeFingerprints`), so that the next
   open upgrades a copy a build before fingerprints wrote. No command can make
   an earlier schema's store.
+- `device/server-restored-shown-live.test.ts`, "lets go of a row and a table an
+  earlier release left set aside at the next catch-up, and sends the row write
+  they held", writes the rows of a device's store that such a release left. No
+  command makes them, because this build lets them go.
 - `device/folders-unproven-restores.test.ts` drops the `bases` column of a
   folder's own store and sets its schema version back to 19
   (`asStoreBeforeFolderBases`), so that the next open seeds the record of
@@ -504,7 +508,10 @@ stays because that thing is what it checks.
   blocked reason a set-aside gives, and `device/binding-remove-store.test.ts`
   damages a store's first page or its rows, for the same reason, as does
   `device/queue-number.test.ts` to show a set-aside carries how far the queue
-  has numbered. `binding-remove-store.test.ts` also
+  has numbered, and `device/server-restored-set-aside-live.test.ts` to show it
+  carries what a kept write is sent against, which also cuts one such record
+  short and deletes one, as damage that leaves the rest of the table readable
+  does. `binding-remove-store.test.ts` also
   changes the body or the verdict of a queued write under the same id: no
   door changes one write's stored content and leaves the rest of the queue as
   it was.
