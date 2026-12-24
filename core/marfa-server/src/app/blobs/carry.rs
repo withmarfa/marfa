@@ -278,7 +278,7 @@ impl App {
     pub async fn scratch(&self) -> Result<Scratch> {
         self.blobs
             .disk
-            .within(self.blobs.check(), 0, Disk::scratch)
+            .unless_silent(self.blobs.check(), 0, Disk::scratch)
             .await
             .map_err(super::no_working_file)
     }

@@ -4,13 +4,13 @@ use std::time::Duration;
 
 use tokio::runtime::Handle;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 use super::disk::Place;
-use super::store::{CHECK_DEADLINE, write_deadline};
+use super::store::{CHECK_DEADLINE, stall_limit, write_deadline};
 
-// Half of the runtime's blocking threads. With fewer, a small read waits behind the uploads of a
-// slow disk.
+// As many as the connections one address may hold by default, so that a small read seldom waits
+// behind the uploads of a slow disk, and half of the blocking threads a tokio 1 runtime has.
 const BLOB_THREADS: usize = 256;
 const BACKUP_THREADS: usize = 16;
 
@@ -22,10 +22,16 @@ pub struct Threads(Arc<Shared>);
 #[derive(Debug)]
 struct Shared {
     free: Arc<Semaphore>,
-    // When a thread was last taken or given back.
-    moved: Mutex<Instant>,
+    moves: Mutex<Moves>,
     patience: Duration,
     runtime: Option<Handle>,
+}
+
+// When a thread was last taken, and when one last came back.
+#[derive(Clone, Copy, Debug)]
+struct Moves {
+    taken: Instant,
+    back: Instant,
 }
 
 #[derive(Debug)]
@@ -36,7 +42,7 @@ pub struct Thread {
 
 impl Thread {
     fn taken(threads: &Threads, permit: OwnedSemaphorePermit) -> Thread {
-        *threads.moved() = Instant::now();
+        threads.moves().taken = Instant::now();
         Thread {
             threads: threads.clone(),
             _permit: permit,
@@ -58,7 +64,7 @@ impl Thread {
 
 impl Drop for Thread {
     fn drop(&mut self) {
-        *self.threads.moved() = Instant::now();
+        self.threads.moves().back = Instant::now();
     }
 }
 
@@ -76,29 +82,44 @@ impl Threads {
     }
 
     fn new(count: usize, patience: Duration) -> Threads {
+        let (taken, back) = (Instant::now(), Instant::now());
         Threads(Arc::new(Shared {
             free: Arc::new(Semaphore::new(count)),
-            moved: Mutex::new(Instant::now()),
+            moves: Mutex::new(Moves { taken, back }),
             patience,
             runtime: Handle::try_current().ok(),
         }))
     }
 
-    fn moved(&self) -> MutexGuard<'_, Instant> {
-        self.0.moved.lock().unwrap_or_else(PoisonError::into_inner)
+    fn moves(&self) -> MutexGuard<'_, Moves> {
+        self.0.moves.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    // Refused only while the folder is silent: every thread is taken, and none has come back for
-    // `silence`. A slow disk gives them back while others wait.
-    pub async fn take(&self, silence: Duration) -> io::Result<Thread> {
-        let mut free = Box::pin(self.0.free.clone().acquire_owned());
+    // Ends once no thread has come back for `silence`, counted from `from` at the earliest, or
+    // from when the last one was taken.
+    async fn silent(&self, silence: Duration, from: Option<Instant>) {
         loop {
-            let moved = *self.moved();
-            match timeout_at(moved + silence, &mut free).await {
-                Ok(permit) => return Ok(Thread::taken(self, permit.map_err(io::Error::other)?)),
-                Err(_) if *self.moved() != moved => {}
-                Err(_) => return Err(late()),
+            let moves = *self.moves();
+            let since = from.unwrap_or(moves.taken).max(moves.back);
+            if since.elapsed() >= silence {
+                return;
             }
+            sleep_until(since + silence).await;
+        }
+    }
+
+    // Refused only while the folder is silent. A slow disk gives threads back while others wait.
+    pub async fn take(&self, silence: Duration) -> io::Result<Thread> {
+        let free = self.0.free.clone();
+        if let Ok(permit) = free.clone().try_acquire_owned() {
+            return Ok(Thread::taken(self, permit));
+        }
+        tokio::select! {
+            biased;
+            permit = free.acquire_owned() => {
+                Ok(Thread::taken(self, permit.map_err(io::Error::other)?))
+            }
+            () = self.silent(silence, None) => Err(late()),
         }
     }
 
@@ -123,7 +144,32 @@ impl Threads {
             .unwrap_or_else(|_| Err(late()))
     }
 
-    // `within` for work on a thread of something else, such as the database's, which it blocks.
+    // Ends when to give up work on `size` bytes that begins now: once it has had its time and the
+    // folder is silent, or after four times as long while other work ends, as a slow disk's does.
+    pub async fn given_up(&self, check: Duration, size: u64) {
+        let (begun, limit) = (Instant::now(), write_deadline(check, size));
+        let silent = async {
+            sleep(limit).await;
+            self.silent(check, Some(begun)).await;
+        };
+        let _ = timeout(stall_limit(limit), silent).await;
+    }
+
+    pub async fn unless_silent<T: Send + 'static>(
+        &self,
+        check: Duration,
+        size: u64,
+        work: impl FnOnce() -> io::Result<T> + Send + 'static,
+    ) -> io::Result<T> {
+        let thread = self.take(check).await?;
+        tokio::select! {
+            biased;
+            ended = thread.run(work) => ended,
+            () = self.given_up(check, size) => Err(late()),
+        }
+    }
+
+    // `unless_silent` for work on a thread of something else, such as the database's, which it blocks.
     // Never for work on one of these threads, which would wait for another of them.
     pub fn wait<T: Send + 'static>(
         &self,
@@ -135,7 +181,8 @@ impl Threads {
         };
         let (threads, (answer, answered)) = (self.clone(), mpsc::channel());
         runtime.spawn(async move {
-            let _ = answer.send(threads.within(threads.0.patience, size, work).await);
+            let patience = threads.0.patience;
+            let _ = answer.send(threads.unless_silent(patience, size, work).await);
         });
         // A runtime that stops drops the task, which ends this wait.
         answered.recv().unwrap_or_else(|_| Err(late()))
@@ -221,29 +268,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn work_that_has_begun_is_given_up_only_past_a_limit_that_grows_with_its_size() {
+    async fn work_that_has_begun_is_given_up_past_a_limit_that_grows_with_its_size_and_with_silence()
+     {
         let (limit, a_second_more) = (SOON * 10, 256 * 1024);
-        for (size, takes, ends) in [
-            (0, SOON * 6, true),
-            (0, SOON * 20, false),
-            (a_second_more, SOON * 20, true),
+        for (size, takes, others_end, strictly, unless_silent) in [
+            (0, SOON * 6, false, true, true),
+            (0, SOON * 20, false, false, false),
+            (a_second_more, SOON * 20, false, true, true),
+            (0, SOON * 20, true, false, true),
         ] {
             let work = move || {
                 std::thread::sleep(takes);
                 Ok(())
             };
-            let threads = Threads::new(1, limit);
-            // The time spent behind other work is not the work's own.
-            let before = threads.take(limit).await.unwrap();
-            let after = async {
-                tokio::time::sleep(SOON * 8).await;
-                drop(before);
+            let threads = Threads::new(2, limit);
+            let other = async {
+                // The time spent behind other work is not the work's own.
+                let held = [threads.take(limit).await, threads.take(limit).await];
+                sleep(SOON * 8).await;
+                drop(held);
+                loop {
+                    sleep(SOON).await;
+                    if others_end {
+                        threads.run(|| Ok(())).await.unwrap();
+                    }
+                }
             };
-            let (ended, ()) = tokio::join!(threads.within(limit, size, work), after);
-            let blocking = Threads::new(1, limit);
-            let waited = tokio::task::spawn_blocking(move || blocking.wait(size, work));
-            let ended = [ended, waited.await.unwrap()].map(|ended| ended.is_ok());
-            assert_eq!(ended, [ends; 2], "{size} bytes in {takes:?}");
+            let waiting = threads.clone();
+            let ended = async {
+                sleep(SOON).await;
+                let strict = threads.within(limit, size, work).await;
+                let patient = threads.unless_silent(limit, size, work).await;
+                let waited = tokio::task::spawn_blocking(move || waiting.wait(size, work));
+                [strict, patient, waited.await.unwrap()].map(|ended| ended.is_ok())
+            };
+            let ended = tokio::select! {
+                ended = ended => ended,
+                () = other => return,
+            };
+            let expected = [strictly, unless_silent, unless_silent];
+            assert_eq!(ended, expected, "{size} bytes in {takes:?}, {others_end}");
         }
     }
 }

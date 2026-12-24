@@ -1031,14 +1031,18 @@ impl Blobs {
     }
 
     /// Writes a blob's bytes to a store on a task that outlasts the wait for it.
-    async fn writing<W>(&self, hash: &Hash, size: u64, work: W) -> std::result::Result<(), Failed>
+    async fn writing<W>(
+        &self,
+        hash: &Hash,
+        given_up: impl Future<Output = ()>,
+        work: W,
+    ) -> std::result::Result<(), Failed>
     where
         W: Future<Output = io::Result<()>> + Send + 'static,
     {
         let faults = self.faults.clone();
-        let deadline = store::write_deadline(self.check(), size);
         self.gate
-            .outlast(hash, deadline, async move {
+            .outlast(hash, given_up, async move {
                 faults.hold(HOLD_BLOB_WRITE, None).await;
                 if faults.fail(FAIL_BLOB_WRITE, None) {
                     return Err(io::ErrorKind::StorageFull.into());
@@ -1069,7 +1073,7 @@ impl Blobs {
             }
         };
         self.gate
-            .outlast(hash, deadline, async move {
+            .outlast(hash, tokio::time::sleep(deadline), async move {
                 faults.hold(HOLD_BLOB_DELETE, None).await;
                 if faults.fail(FAIL_BLOB_DELETE, None) {
                     return Err(io::Error::other("the store failed the delete"));
@@ -1566,7 +1570,7 @@ impl App {
         let staged = self
             .blobs
             .disk
-            .within(self.blobs.check(), 0, move |disk| {
+            .unless_silent(self.blobs.check(), 0, move |disk| {
                 Ok(room(&faults, disk, reserve, declared.unwrap_or(0))
                     .and_then(|()| disk.stage().map_err(unwritable)))
             })
@@ -1666,7 +1670,8 @@ impl App {
 
     // Moves a sealed file to its blob's place. The caller holds the blob's lock.
     async fn publish(&self, mut staged: Staged, hash: &Hash, size: u64) -> Result<()> {
-        let turn = self.blobs.disk.turn(self.blobs.check()).await;
+        let (disk, check) = (&self.blobs.disk, self.blobs.check());
+        let turn = disk.turn(check).await;
         let (turn, placed, faults) = (turn.map_err(unwritable)?, hash.clone(), self.faults.clone());
         let placing = async move {
             let name = placed.clone();
@@ -1675,7 +1680,8 @@ impl App {
             faults.heal(name.as_str(), true);
             Ok(())
         };
-        let written = self.blobs.writing(hash, size, placing).await;
+        let given_up = disk.given_up(check, size);
+        let written = self.blobs.writing(hash, given_up, placing).await;
         written.map_err(|failure| match failure {
             Failed::Late => unavailable(),
             Failed::Io(error) => unwritable(error),
@@ -1939,7 +1945,7 @@ impl App {
                     let (faults, size) = (self.faults.clone(), found.blob.size_bytes);
                     self.blobs
                         .disk
-                        .within(self.blobs.check(), 0, move |disk| {
+                        .unless_silent(self.blobs.check(), 0, move |disk| {
                             Ok(room(&faults, disk, reserve, size))
                         })
                         .await

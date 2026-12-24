@@ -29,8 +29,8 @@ import { TEST_OWNER } from "../../utils/target.js";
 import { pollUntil } from "../../utils/wait.js";
 
 const WITHIN_MS = 10_000;
-// More than the threads a server gives the folder.
-const MANY = 300;
+// The server takes 256 connections from one address.
+const MANY = 200;
 
 // Boots a server of its own: the case takes its whole blob folder out of reach.
 let server: FreshServer;
@@ -69,12 +69,13 @@ function silence(): (signal: AbortSignal) => Promise<void> {
           if ((error as NodeJS.ErrnoException).code === "ENXIO") return true;
           throw error;
         }
-        // A reader that has not run again before the writer closes goes on waiting on macOS.
-        await setTimeout(50);
+        // On macOS a writer releases a reader or two each time it opens the pipe, however long it stays.
+        await setTimeout(5);
         closeSync(writer);
         return undefined;
       },
       signal,
+      5,
     );
     rmSync(pipe);
   };
@@ -113,6 +114,15 @@ function write(body: string) {
   return working.createItem({ type: "core.note", properties: { body } });
 }
 
+/** Reads that the silent folder leaves unanswered keep every thread the server gives it. */
+async function takeEveryThread(hash: string): Promise<void> {
+  for (let wave = 0; wave < 3; wave += 1) {
+    expect(
+      await together(MANY, () => ask(`/blobs/${hash}`, server.workingKey)),
+    ).toEqual(new Set([503]));
+  }
+}
+
 it(
   "answers what needs no file while the blob folder does not answer, however many health checks and file reads wait for it, and serves and takes files once it does",
   // The claim is a latency bound: a pass on the second try would pass a slow answer.
@@ -126,7 +136,7 @@ it(
     await server.setFault("store-check-deadline=1000");
     const answer = silence();
     try {
-      expect(await together(MANY, file)).toEqual(new Set([503]));
+      await takeEveryThread(hash);
       for (let wave = 0; wave < 6; wave += 1) {
         expect(await together(100, () => ask("/health"))).toEqual(
           new Set([200]),
@@ -205,13 +215,13 @@ it(
       });
       expect((await write("written after the restore")).status).toBe(201);
 
-      const file = () => ask(`/blobs/${hash}`, server.workingKey);
-      expect(await together(MANY, file)).toEqual(new Set([503]));
+      await takeEveryThread(hash);
       await server.clearFault("hold:export-page");
-      expect(await exported).toMatchObject({
-        status: 503,
-        error: { error: { code: "blob_store_unavailable" } },
-      });
+      const refused = await exported;
+      expect(refused.status).toBe(503);
+      expect(refused.headers.get("x-error-code")).toBe(
+        "blob_store_unavailable",
+      );
     } finally {
       await answer(signal);
     }

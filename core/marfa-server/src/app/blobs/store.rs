@@ -196,7 +196,7 @@ impl Gate {
     pub async fn outlast<T, W>(
         self: &Arc<Gate>,
         hash: &Hash,
-        deadline: Duration,
+        given_up: impl Future<Output = ()>,
         work: W,
     ) -> Result<T, Failed>
     where
@@ -218,9 +218,10 @@ impl Gate {
             hash: hash.clone(),
             phase,
         };
-        let joined = match tokio::time::timeout(deadline, &mut task).await {
-            Ok(joined) => joined,
-            Err(_) => {
+        let joined = tokio::select! {
+            biased;
+            joined = &mut task => joined,
+            () = given_up => {
                 if waiting.leave() {
                     return Err(Failed::Late);
                 }
@@ -383,6 +384,7 @@ pub async fn place_on_disk(
 #[cfg(test)]
 mod tests {
     use tokio::sync::oneshot;
+    use tokio::time::sleep;
 
     use super::*;
 
@@ -398,7 +400,9 @@ mod tests {
             Ok(())
         };
 
-        let late = gate.outlast(&hash, Duration::from_millis(20), work).await;
+        let late = gate
+            .outlast(&hash, sleep(Duration::from_millis(20)), work)
+            .await;
         assert!(matches!(late, Err(Failed::Late)));
         assert!(gate.unfinished(&hash));
 
@@ -426,7 +430,7 @@ mod tests {
 
         let waited = tokio::time::timeout(
             Duration::from_millis(20),
-            gate.outlast(&hash, Duration::from_secs(60), work),
+            gate.outlast(&hash, sleep(Duration::from_secs(60)), work),
         )
         .await;
         assert!(waited.is_err());
@@ -446,13 +450,13 @@ mod tests {
         let gate = Arc::new(Gate::default());
         let hash = Hash::from_digest(&Sha256::digest(b"quick"));
         let answer = gate
-            .outlast(&hash, Duration::from_secs(5), async { Ok(7) })
+            .outlast(&hash, sleep(Duration::from_secs(5)), async { Ok(7) })
             .await;
         assert!(matches!(answer, Ok(7)));
         assert!(!gate.unfinished(&hash));
 
         let failed = gate
-            .outlast(&hash, Duration::from_secs(5), async {
+            .outlast(&hash, sleep(Duration::from_secs(5)), async {
                 Err::<(), _>(io::Error::other("refused"))
             })
             .await;
@@ -469,7 +473,7 @@ mod tests {
             std::future::pending::<io::Result<()>>(),
         );
         let late = gate
-            .outlast(&hash, Duration::from_millis(20), stalled)
+            .outlast(&hash, sleep(Duration::from_millis(20)), stalled)
             .await;
         assert!(matches!(late, Err(Failed::Late)));
         let began = std::time::Instant::now();

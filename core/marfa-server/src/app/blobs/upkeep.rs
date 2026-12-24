@@ -403,6 +403,7 @@ async fn copy_to(
         };
         let (mut bytes, owed) = store::given(store::idle_limited(bytes, blobs.check()));
         let (hash, size, mime_type) = (blob.hash.clone(), blob.size_bytes, blob.mime_type.clone());
+        let deadline = store::write_deadline(blobs.check(), size);
         let (written, object) = match target {
             Store::Disk(disk) | Store::Folder(disk) => {
                 let (kept, store_id) = (hash.clone(), target.id().to_string());
@@ -438,7 +439,7 @@ async fn copy_to(
                 let healed = matches!(target, Store::Disk(_));
                 let (disk, faults) = (disk.clone(), app.faults.clone());
                 let written = blobs
-                    .writing(&blob.hash, size, async move {
+                    .writing(&blob.hash, tokio::time::sleep(deadline), async move {
                         let name = hash.clone();
                         store::place_on_disk(disk, hash, size, bytes).await?;
                         if healed {
@@ -461,7 +462,7 @@ async fn copy_to(
                 let (s3, named) = (s3.clone(), object.clone());
                 let limit = store::stall_limit(store::write_deadline(blobs.check(), size));
                 let written = blobs
-                    .writing(&blob.hash, size, async move {
+                    .writing(&blob.hash, tokio::time::sleep(deadline), async move {
                         s3.write(&named, &hash, &mime_type, size, bytes, limit)
                             .await
                     })

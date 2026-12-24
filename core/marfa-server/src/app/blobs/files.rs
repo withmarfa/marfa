@@ -51,6 +51,21 @@ impl Files {
         self.0.threads().within(check, size, work).await
     }
 
+    pub async fn unless_silent<T: Send + 'static>(
+        &self,
+        check: Duration,
+        size: u64,
+        work: impl FnOnce(&Disk) -> io::Result<T> + Send + 'static,
+    ) -> io::Result<T> {
+        let disk = self.0.clone();
+        let work = move || work(&disk);
+        self.0.threads().unless_silent(check, size, work).await
+    }
+
+    pub async fn given_up(&self, check: Duration, size: u64) {
+        self.0.threads().given_up(check, size).await;
+    }
+
     pub fn wait<T: Send + 'static>(
         &self,
         size: u64,
@@ -140,7 +155,7 @@ impl FolderFile {
             Ok(read)
         };
         self.threads
-            .within(CHECK_DEADLINE, left.min(CHUNK as u64), read)
+            .unless_silent(CHECK_DEADLINE, left.min(CHUNK as u64), read)
             .await
     }
 

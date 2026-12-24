@@ -197,6 +197,14 @@ pub fn stored_size(tx: &rusqlite::Transaction<'_>, hash: &Hash) -> Result<Option
     Ok(rows::find(tx, hash)?.map(|blob| blob.size_bytes))
 }
 
+async fn hashes(mut bytes: store::ByteStream, blob: &Blob) -> std::result::Result<(), Failed> {
+    let mut hasher = store::Hasher::default();
+    while let Some(chunk) = bytes.next().await {
+        hasher.update(&chunk?);
+    }
+    Ok(hasher.matches(&blob.hash, blob.size_bytes)?)
+}
+
 impl App {
     pub fn restore_spool(&self) -> Spool {
         Spool {
@@ -212,7 +220,7 @@ impl App {
             faults,
             reserve,
         } = self.restore_spool();
-        disk.within(self.blobs.check(), 0, move |disk| {
+        disk.unless_silent(self.blobs.check(), 0, move |disk| {
             Ok(room(&faults, disk, reserve, declared))
         })
         .await
@@ -290,8 +298,8 @@ impl App {
                 .await?;
         }
         for (staged, blob, _) in placing {
-            // The bytes are on the disk already, so a large file takes no longer than a small one,
-            // and every write to the instance waits.
+            // The bytes are on the disk already, so a large file takes no longer to move, and every
+            // write to the instance waits for this one.
             self.publish(staged, &blob.hash, 0).await?;
             copies.push(Copy {
                 blob,
@@ -322,16 +330,21 @@ impl App {
         })
     }
 
-    // Every write to the instance waits for this, so a disk that stops partway is given up at once
-    // whatever the size of the file.
+    // Every write to the instance waits for this, so it reads the file in pieces, each of which a
+    // silence ends.
     async fn disk_holds_whole(&self, blob: &Blob) -> Result<bool> {
         let disk = Store::Disk(self.blobs.disk.clone());
-        let answer = match self.copy_hashes(&disk, blob, "").await {
-            Ok(()) => self.blobs.answer_of(&disk, &blob.hash, "").await,
-            Err(failure) => Err(failure),
+        let size = blob.size_bytes;
+        let answer = async {
+            let bytes = self
+                .blobs
+                .open_bytes(&disk, &blob.hash, "", 0, size)
+                .await?;
+            hashes(bytes, blob).await?;
+            self.blobs.answer_of(&disk, &blob.hash, "").await
         };
-        match answer {
-            Ok(answer) => Ok(answer == Answer::Holds(blob.size_bytes)),
+        match answer.await {
+            Ok(answer) => Ok(answer == Answer::Holds(size)),
             Err(Failed::Late) => Err(unavailable()),
             Err(Failed::Io(_)) => Ok(false),
         }
@@ -456,12 +469,7 @@ impl App {
                 .blobs
                 .open_bytes(store, &blob.hash, object, 0, blob.size_bytes)
                 .await?;
-            let mut bytes = store::idle_limited(opened, self.blobs.check());
-            let mut hasher = store::Hasher::default();
-            while let Some(chunk) = bytes.next().await {
-                hasher.update(&chunk?);
-            }
-            Ok(hasher.matches(&blob.hash, blob.size_bytes)?)
+            hashes(store::idle_limited(opened, self.blobs.check()), blob).await
         };
         checked.await.inspect_err(|failure| {
             tracing::warn!(
