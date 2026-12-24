@@ -1823,7 +1823,7 @@ fn describe_held(files: &[marfa_core::HeldFile]) -> String {
         let named = if directory.is_empty() { "." } else { directory };
         let named = printable(named);
         lines.push(format!(
-            "{}: {} file(s){}, because {}. They sync again once they are back. `--trash {named}` sends their items to the bin on every device{}",
+            "{}: {} file(s){}, because {}. They sync again once they are back. `--trash {named}` sends the items of every held file beneath it to the bin on every device{}",
             directory_named(directory),
             files.len(),
             if kept { " that you keep" } else { "" },
@@ -1831,7 +1831,7 @@ fn describe_held(files: &[marfa_core::HeldFile]) -> String {
             if kept {
                 String::new()
             } else {
-                format!(". `--keep {named}` leaves them as they are, and says no more of them")
+                format!(". `--keep {named}` leaves all of those as they are, and says no more of them")
             }
         ));
         lines.extend(
