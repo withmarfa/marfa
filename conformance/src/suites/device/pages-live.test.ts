@@ -287,3 +287,76 @@ it("lands an item made with links to a file waiting on its upload and to an olde
 it("lands an item made with links to a file waiting on its upload and to a note made offline too, and each kind of write queued behind it", async () => {
   for (const later of behind) await landsAheadOf(later, false);
 });
+
+it("keeps a link queued behind a create under its item's source key that names links of its type, with sixty other links in the queue", async () => {
+  const run = newRunId();
+  const note = async (title: string): Promise<string> => {
+    const made = await client.createItem({
+      type: "core.note",
+      source: ctx.source,
+      source_id: `${title}-${run}`,
+      tier: "library",
+      properties: { title },
+    });
+    expect(made.ok, JSON.stringify(made.error)).toBe(true);
+    trackItem(ctx, made.data.item.id);
+    return made.data.item.id;
+  };
+  const [linked, relinked, hub] = [
+    await note("Linked"),
+    await note("Relinked"),
+    await note("Hub"),
+  ];
+  const ends: string[] = [];
+  for (let at = 0; at < 60; at += 1) ends.push(await note(`End ${String(at)}`));
+  const [first, second] = ends as [string, string];
+  const drawn = await client.createEdge({
+    from_id: relinked,
+    to_id: second,
+    edge_type: "references",
+  });
+  expect(drawn.ok, JSON.stringify(drawn.error)).toBe(true);
+  const store = newStore("pages-behind-keyed");
+  stores.push(store);
+  const device = new CliDevice({
+    binary: requireBinary(),
+    store,
+    url: apiUrl,
+    key: apiKey,
+  });
+  value(await device.hydrate(["core.note"], "library"));
+  const link = async (source: string, target: string): Promise<void> => {
+    value(await device.createEdge({ source, target, type: "references" }));
+  };
+  value(await device.deleteEdge(drawn.data.edge.id));
+  for (const [title, item] of [
+    ["Linked", linked],
+    ["Relinked", relinked],
+  ] as const) {
+    value(
+      await device.create({
+        type: "core.note",
+        source: ctx.source,
+        sourceId: `${title}-${run}`,
+        properties: { title: "Saved" },
+        edges: { references: [first] },
+      }),
+    );
+    await link(item, second);
+  }
+  for (const end of ends) await link(hub, end);
+  // Removed elsewhere too, so nothing on the server keeps the new link out of a page.
+  const removed = await client.deleteEdge(drawn.data.edge.id);
+  expect(removed.ok, JSON.stringify(removed.error)).toBe(true);
+
+  value(await device.drain());
+
+  const creates = value(await device.queue()).filter(
+    (write) => write.kind !== "delete_edge",
+  );
+  expect(creates.filter((write) => write.verdict !== "accepted")).toEqual([]);
+  for (const item of [linked, relinked])
+    expect((await linksOf(item, "references")).sort()).toEqual(
+      [first, second].sort(),
+    );
+});

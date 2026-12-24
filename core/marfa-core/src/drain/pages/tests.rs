@@ -420,6 +420,85 @@ fn edges_waiting_on_creates_the_walk_sends_are_deferred_where_nothing_follows_th
     assert!(answered.deferrable.is_empty());
 }
 
+#[test]
+fn an_edge_an_earlier_create_under_a_source_key_could_replace_goes_in_no_page() {
+    let server = Scripted::start();
+    let (_dir, core, _) = linking(&server, FLOOR + 1);
+    let note = |source_id: Option<&str>, source: Option<&str>, edges: &[(&str, &str)]| {
+        let draft = Draft {
+            r#type: "core.note".into(),
+            source: source.map(str::to_string),
+            source_id: source_id.map(str::to_string),
+            edges: edges
+                .iter()
+                .map(|(kind, to)| (kind.to_string(), vec![to.to_string()]))
+                .collect(),
+            ..Default::default()
+        };
+        core.create_item(&draft).unwrap().item_id.unwrap()
+    };
+    let [held, other, end] =
+        [Some("held"), Some("other"), None].map(|key| note(key, Some("app"), &[]));
+    core.conn()
+        .unwrap()
+        .execute(
+            "UPDATE items SET version = 1 WHERE id IN (?1, ?2)",
+            [&held, &other],
+        )
+        .unwrap();
+    let link = |from: &str, to: &str, edge_type: &str| {
+        core.create_edge(&crate::model::EdgeDraft {
+            from_id: from.into(),
+            to_id: to.into(),
+            edge_type: edge_type.into(),
+            ..Default::default()
+        })
+        .unwrap()
+        .id
+    };
+    let saved =
+        |key: &str, source: Option<&str>| note(Some(key), source, &[("references", &other)]);
+
+    let before = link(&held, &other, "references");
+    saved("held", Some("app"));
+    let behind = link(&held, &end, "references");
+    let another_item = link(&other, &end, "references");
+    let another_type = link(&held, &end, "core.related");
+    saved("not held", Some("app"));
+    let behind_any = link(&end, &other, "references");
+
+    let all = store::queued_writes(&core.conn().unwrap()).unwrap();
+    // Every create but the two saves is answered, so each edge is ready.
+    let mut answers = all
+        .iter()
+        .map(|row| {
+            let save = row.kind == WriteKind::CreateItem && row.body.get("edges").is_some();
+            (
+                row.id.clone(),
+                (!save && row.kind == WriteKind::CreateItem).then_some(Verdict::Accepted),
+            )
+        })
+        .collect();
+    let rows = all.iter().map(|row| (row.id.as_str(), row)).collect();
+    let landing = HashMap::new();
+    let standing = Standing {
+        all: &all,
+        rows: &rows,
+        answers: &mut answers,
+        landing: &landing,
+    };
+    let found = candidates(&core, Lane::Edges, &standing, Some(&HashSet::new())).unwrap();
+
+    let paged = |id: &String| found.ready.iter().any(|candidate| candidate.row.id == *id);
+    assert!(
+        [&before, &another_item, &another_type]
+            .into_iter()
+            .all(paged)
+    );
+    let deferred: Vec<&String> = found.deferrable.iter().map(|row| &row.id).collect();
+    assert_eq!(deferred, [&behind, &behind_any]);
+}
+
 /// The edges deferred for the pass after, and the edges the later writes lead,
 /// where a note that is no end of any edge is then removed by `remove`.
 fn deferred_after(remove: impl FnOnce(&Core, &str)) -> (usize, usize) {
