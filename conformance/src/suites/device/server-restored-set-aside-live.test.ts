@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { v7 as uuidv7 } from "uuid";
 import { describe, expect, it } from "vitest";
 import { damageTable } from "./harness.js";
@@ -24,6 +25,17 @@ async function setAsideDamaged(w: World, table: string) {
   damageTable(w.device.store, table);
   return value(await w.device.setAside());
 }
+
+function change(store: string, sql: string): void {
+  const db = new DatabaseSync(store);
+  try {
+    expect(db.prepare(sql).run().changes).toBe(1);
+  } finally {
+    db.close();
+  }
+}
+
+const CUT_SHORT = "UPDATE recoveries SET copy = substr(copy, 1, 20)";
 
 async function keptEdit(label: string): Promise<{ w: World; id: string }> {
   const w = await world(label);
@@ -147,6 +159,102 @@ describe("a store set aside while it holds writes a restored server lost", () =>
         (await queue(w.device)).map((write) => [write.item_id, write.reason]),
       ).toEqual([[id, "record_unread"]]);
       expect(await title(w.client(), id)).toBe("first");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "holds a carried edit whose record of what it was compared with is cut short, and sends it once released",
+    async () => {
+      const { w, id } = await keptEdit("aside-edit-cut");
+      change(w.device.store, CUT_SHORT);
+      const aside = await setAsideDamaged(w, "table_rows");
+      expect([aside.carried, aside.whole, aside.record_unread]).toEqual([
+        1,
+        false,
+        1,
+      ]);
+      value(await w.device.hydrate(["core.note"], "library"));
+      value(await w.device.release({ reason: "record_unread" }));
+      expect((await sent(w.device)).answered).toBe(1);
+      expect(await title(w.client(), id)).toBe("mine");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "holds a released edit again where the record of what it was compared with does not read at a drain",
+    async () => {
+      const { w, id } = await keptEdit("drain-edit-cut");
+      change(w.device.store, CUT_SHORT);
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      const [held] = await queue(w.device);
+      expect([held?.item_id, held?.verdict, held?.reason]).toEqual([
+        id,
+        "blocked",
+        "record_unread",
+      ]);
+      expect(await title(w.client(), id)).toBe("first");
+
+      const write = held?.id ?? "";
+      expect(value(await w.device.withdraw(write))).toEqual([write]);
+      expect(await queue(w.device)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "sends without its base only the row whose base did not read when a carried row write is released",
+    async () => {
+      const w = await world("aside-rows-one-base");
+      const [read, lost] = [uuidv7(), uuidv7()];
+      const { type, items } = await steps(w.client(), "aside-rows-one-base", [
+        [put(read, 1), put(lost, 1)],
+      ]);
+      const item = items[0] ?? "";
+      const hold = async () => {
+        value(await w.device.hydrate([type], "library"));
+        value(await w.device.holdTable(type, "steps"));
+        value(await w.device.fillTables());
+      };
+      await hold();
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(
+        await w.device.writeRows(item, "steps", [put(read, 2), put(lost, 2)]),
+      );
+      expect((await sent(w.device)).answered).toBe(1);
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      await hold();
+      expect(await keptBlocked(w.device)).toEqual([["write_rows", item]]);
+      const compared = (await serverRows(w.client(), item))[read];
+
+      change(w.device.store, `DELETE FROM row_bases WHERE id = '${lost}'`);
+      const aside = await setAsideDamaged(w, "table_rows");
+      expect([aside.carried, aside.whole, aside.record_unread]).toEqual([
+        1,
+        false,
+        1,
+      ]);
+      await hold();
+      const from = w.rowWrites.length;
+      value(await w.device.release({ reason: "record_unread" }));
+      expect((await sent(w.device)).answered).toBe(1);
+
+      const [operations] = rowWritesTo(w, item, from);
+      expect(operations).toHaveLength(2);
+      expect(operations).toEqual(
+        expect.arrayContaining([
+          { ...put(read, 2), ...named(compared) },
+          put(lost, 2),
+        ]),
+      );
+      const rows = await serverRows(w.client(), item);
+      expect([rows[read]?.values.count, rows[lost]?.values.count]).toEqual([
+        2, 2,
+      ]);
     },
     TIMEOUT,
   );

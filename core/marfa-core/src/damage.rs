@@ -45,7 +45,7 @@ const META_SET_ASIDE_MAKING: &str = "set_aside_making";
 const META_KEEPS: &str = "set_aside_keeps/";
 
 // Unread records block only the write kinds whose sending they govern.
-pub(crate) const BY_WRITE: [(&str, &[WriteKind]); 10] = [
+pub(crate) const BY_WRITE: [(&str, &[WriteKind]); 12] = [
     ("chosen_tier/", &[WriteKind::CreateItem]),
     ("cleared_time/", &[WriteKind::CreateItem]),
     ("dead_effect/", &[]),
@@ -59,6 +59,8 @@ pub(crate) const BY_WRITE: [(&str, &[WriteKind]); 10] = [
         &[WriteKind::WriteExtension, WriteKind::DeleteExtension],
     ),
     ("refused_when_moved/", &[]),
+    ("bases_unread/", &[]),
+    ("bytes_sent_again/", &[]),
 ];
 
 const VERSION_NAMED: &[WriteKind] = &[
@@ -67,6 +69,17 @@ const VERSION_NAMED: &[WriteKind] = &[
     WriteKind::RemoveTag,
     WriteKind::TransitionItem,
     WriteKind::RestoreItem,
+];
+
+const RECOVERED: &[WriteKind] = &[
+    WriteKind::CreateItem,
+    WriteKind::UpdateItem,
+    WriteKind::DeleteItem,
+    WriteKind::TrashNamedItem,
+    WriteKind::RestoreItem,
+    WriteKind::TransitionItem,
+    WriteKind::UpdateEdge,
+    WriteKind::DeleteEdge,
 ];
 
 const FINGERPRINTS_SINCE: i64 = 19;
@@ -83,20 +96,7 @@ pub(crate) const TABLES_BY_WRITE: [(&str, &[WriteKind], i64); 4] = [
         &[WriteKind::CreateItem, WriteKind::UpdateItem],
         store::OLDEST_UPGRADED,
     ),
-    (
-        "recoveries",
-        &[
-            WriteKind::CreateItem,
-            WriteKind::UpdateItem,
-            WriteKind::DeleteItem,
-            WriteKind::TrashNamedItem,
-            WriteKind::RestoreItem,
-            WriteKind::TransitionItem,
-            WriteKind::UpdateEdge,
-            WriteKind::DeleteEdge,
-        ],
-        FINGERPRINTS_SINCE,
-    ),
+    ("recoveries", RECOVERED, FINGERPRINTS_SINCE),
     ("row_bases", &[WriteKind::WriteRows], FINGERPRINTS_SINCE),
 ];
 
@@ -587,14 +587,11 @@ fn carry(path: &Path, made: &Path, aside: &Path) -> Result<(), CoreError> {
         if found.is_some_and(|found| found < since) {
             continue;
         }
-        let (copied, read_whole) = old.map_or((BTreeSet::new(), false), |old| {
+        let copied = old.map_or_else(Copied::default, |old| {
             copy_by_write(old, &tx, table, &carried)
         });
-        if read_whole {
-            continue;
-        }
         for (id, kind) in &carried {
-            if !copied.contains(id) {
+            if copied.refused.contains(id) || !(copied.whole || copied.taken.contains(id)) {
                 whole = false;
                 if guarded(guards, *kind) {
                     unchecked.push(id.clone());
@@ -603,10 +600,21 @@ fn carry(path: &Path, made: &Path, aside: &Path) -> Result<(), CoreError> {
         }
     }
     store::fill_recovery_activity(&tx)?;
-    let unread_bases = crate::kept_rows::let_go_unread(&tx, carried.keys())?;
-    if !unread_bases.is_empty() {
-        whole = false;
-        unchecked.extend(unread_bases);
+    // An older store kept no records, so a write without one there lost none.
+    let recorded = found.is_none_or(|found| found >= FINGERPRINTS_SINCE);
+    for (id, kind) in &carried {
+        let guarded = guarded(RECOVERED, *kind);
+        let mut unread = store::restored::let_go_unread(&tx, id)?;
+        let mut unread_bases = false;
+        // A write whose own body does not parse is carried as it is, and never ends the set-aside.
+        if let Ok(Some(write)) = store::queued_write(&tx, id) {
+            unread |= recorded && guarded && store::restored::record_lost(&tx, &write)?;
+            unread_bases = crate::kept_rows::let_go_unread(&tx, &write)?;
+        }
+        whole &= !(unread || unread_bases);
+        if unread && guarded || unread_bases {
+            unchecked.push(id.clone());
+        }
     }
     if let Some(old) = old {
         let _ = copy_rows(old, &tx, "declared_types");
@@ -1091,45 +1099,55 @@ fn by_key_index(old: &Connection, table: &str, column: &str) -> Vec<String> {
         .collect()
 }
 
-// A damaged index must not hide readable records.
+#[derive(Default)]
+struct Copied {
+    taken: BTreeSet<String>,
+    refused: BTreeSet<String>,
+    whole: bool,
+}
+
+// A damaged index must not hide readable records, nor one bad row the rows after it.
 fn copy_by_write(
     old: &Connection,
     new: &Connection,
     table: &str,
     carried: &BTreeMap<String, Option<WriteKind>>,
-) -> (BTreeSet<String>, bool) {
-    let mut copied = BTreeSet::new();
+) -> Copied {
+    let mut copied = Copied::default();
     let Ok(columns) = columns(new, table) else {
-        return (copied, false);
+        return copied;
     };
     let Some(write_at) = columns.iter().position(|column| column == "write_id") else {
-        return (copied, false);
+        return copied;
     };
     let Ok(mut insert) = new.prepare(&insert_into(table, &columns)) else {
-        return (copied, false);
+        return copied;
     };
-    let mut taken = true;
-    let whole = scan(
+    copied.whole = scan(
         old,
         &format!("SELECT {} FROM \"{table}\" NOT INDEXED", list(&columns)),
         |row| {
+            let write: String = row.get(write_at)?;
+            if !carried.contains_key(&write) {
+                return Ok(());
+            }
             let values = (0..columns.len())
                 .map(|at| row.get::<_, Value>(at))
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            if let Value::Text(write) = &values[write_at]
-                && carried.contains_key(write)
-            {
-                let write = write.clone();
-                if insert.execute(rusqlite::params_from_iter(values))? == 0 {
-                    taken = false;
-                } else {
-                    copied.insert(write);
-                }
+                .collect::<rusqlite::Result<Vec<_>>>();
+            let taken = match values {
+                Ok(values) => insert.execute(rusqlite::params_from_iter(values))? > 0,
+                Err(error) if error.sqlite_error_code().is_none() => false,
+                Err(error) => return Err(error),
+            };
+            if taken {
+                copied.taken.insert(write);
+            } else {
+                copied.refused.insert(write);
             }
             Ok(())
         },
     );
-    (copied, whole && taken)
+    copied
 }
 
 fn copy_rows(old: &Connection, new: &Connection, table: &str) -> rusqlite::Result<()> {

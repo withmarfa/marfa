@@ -494,3 +494,52 @@ fn a_kept_row_write_queued_before_the_store_kept_bases_names_the_row_the_copy_ho
         );
     }
 }
+
+#[test]
+fn a_released_row_write_with_a_base_that_does_not_read_is_held_and_then_sends_only_that_row_unguarded()
+ {
+    const OTHER: &str = "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f71";
+    let server = Scripted::start();
+    let core = copy(&server);
+    let write = {
+        let conn = core.conn().unwrap();
+        let ops = [R, OTHER].map(|id| Op::Put {
+            id: id.into(),
+            values: values(json!({ "count": 9 })),
+        });
+        let write = crate::row_writes::keep(&conn, "item", "steps", &ops)
+            .unwrap()
+            .remove(0);
+        for id in [R, OTHER] {
+            let base = proven(3, json!({ "count": 1 }));
+            kept_rows::record(&conn, &write, id, &base, false).unwrap();
+        }
+        conn.execute("UPDATE row_bases SET expect = '{' WHERE id = ?1", [OTHER])
+            .unwrap();
+        write
+    };
+    assert!(core.release(&write).unwrap());
+    assert_eq!(core.drain().unwrap().held, 1);
+    assert!(sent(&server).is_empty());
+    assert_eq!(
+        state(&core, &write).1.as_deref(),
+        Some(BlockedReason::RecordUnread.as_str())
+    );
+
+    assert!(core.release(&write).unwrap());
+    server.on(
+        PATH,
+        vec![taken(json!([
+            { "id": R, "version": 4, "outcome": "updated" },
+            { "id": OTHER, "version": 4, "outcome": "updated" }
+        ]))],
+    );
+    core.drain().unwrap();
+    assert_eq!(
+        sent(&server)[0].0,
+        json!([
+            { "op": "put", "id": R, "values": { "count": 9 }, "version": 3, "fingerprint": print(json!({ "count": 1 })) },
+            { "op": "put", "id": OTHER, "values": { "count": 9 } }
+        ])
+    );
+}

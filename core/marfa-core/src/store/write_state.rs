@@ -88,8 +88,8 @@ pub fn learned_source(
         .map(|learned| learned.source))
 }
 
-pub(super) const SENT_AS: &str = "sent_as/";
-pub(super) const SENT_SOURCE: &str = "sent_source/";
+const SENT_AS: &str = "sent_as/";
+const SENT_SOURCE: &str = "sent_source/";
 
 /// The server holds an idempotency key, and credits an upload, to the credential that sent it (`items/idempotency-credential`).
 pub fn record_sent_as(conn: &Connection, id: &str, credential: &str) -> Result<(), CoreError> {
@@ -127,8 +127,8 @@ pub fn sent_source(conn: &Connection, id: &str) -> Result<Option<Option<String>>
         .transpose()?)
 }
 
-pub(super) const SENT_AT_VERSION: &str = "sent_at_version/";
-pub(super) const RESENT_AT_VERSION: &str = "resent_at_version/";
+const SENT_AT_VERSION: &str = "sent_at_version/";
+const RESENT_AT_VERSION: &str = "resent_at_version/";
 
 pub fn record_sent_at_version(conn: &Connection, id: &str, version: i64) -> Result<(), CoreError> {
     meta_set(
@@ -183,7 +183,7 @@ pub(crate) fn forget_read_tags(conn: &Connection, id: &str) -> Result<(), CoreEr
     Ok(())
 }
 
-pub(super) const READ_REVISION: &str = "read_revision/";
+const READ_REVISION: &str = "read_revision/";
 
 pub(crate) fn record_read_revision(
     conn: &Connection,
@@ -201,7 +201,7 @@ pub(crate) fn forget_read_revision(conn: &Connection, id: &str) -> Result<(), Co
     super::meta::meta_delete(conn, &format!("{READ_REVISION}{id}"))
 }
 
-pub(super) const REFUSED_WHEN_MOVED: &str = "refused_when_moved/";
+const REFUSED_WHEN_MOVED: &str = "refused_when_moved/";
 
 pub(crate) fn refuse_when_moved(conn: &Connection, id: &str) -> Result<(), CoreError> {
     meta_set(conn, &format!("{REFUSED_WHEN_MOVED}{id}"), "1")
@@ -209,6 +209,23 @@ pub(crate) fn refuse_when_moved(conn: &Connection, id: &str) -> Result<(), CoreE
 
 pub(crate) fn refused_when_moved(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(meta_get(conn, &format!("{REFUSED_WHEN_MOVED}{id}"))?.is_some())
+}
+
+const BASES_UNREAD: &str = "bases_unread/";
+
+/// The rows of a kept row write whose base did not read, which a release sends without one.
+pub(crate) fn unread_bases(conn: &Connection, id: &str) -> Result<Vec<String>, CoreError> {
+    Ok(meta_get(conn, &format!("{BASES_UNREAD}{id}"))?
+        .and_then(|rows| serde_json::from_str(&rows).ok())
+        .unwrap_or_default())
+}
+
+pub(crate) fn record_unread_bases(
+    conn: &Connection,
+    id: &str,
+    rows: &str,
+) -> Result<(), CoreError> {
+    meta_set(conn, &format!("{BASES_UNREAD}{id}"), rows)
 }
 
 fn version_at(conn: &Connection, key: &str) -> Result<Option<i64>, CoreError> {
@@ -222,7 +239,7 @@ fn version_at(conn: &Connection, key: &str) -> Result<Option<i64>, CoreError> {
 }
 
 /// The `meta` prefixes of what a write keeps beside its queue row, each ending in the write's id.
-pub(crate) const WRITE_STATE: [&str; 8] = [
+pub(crate) const WRITE_STATE: [&str; 10] = [
     CHOSEN_TIER,
     CLEARED_TIME,
     SENT_AS,
@@ -231,6 +248,8 @@ pub(crate) const WRITE_STATE: [&str; 8] = [
     RESENT_AT_VERSION,
     READ_REVISION,
     REFUSED_WHEN_MOVED,
+    BASES_UNREAD,
+    super::attachments::BYTES_SENT_AGAIN,
 ];
 
 pub(super) fn forget_write_state(conn: &Connection, id: &str) -> Result<(), CoreError> {

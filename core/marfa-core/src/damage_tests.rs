@@ -2257,11 +2257,18 @@ fn a_kept_row_write_missing_the_row_of_any_operation_is_held() {
             Some("record_unread"),
             "{lost}"
         );
-        let left: i64 = Connection::open(&path)
-            .unwrap()
-            .query_row("SELECT count(*) FROM row_bases", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(left, 0, "{lost}");
+        // Released, only an operation whose base did not read goes without one.
+        assert!(Core::open(&path, None).unwrap().release("rows").unwrap());
+        let guarded: Option<Vec<bool>> = kept_rows_sent(&path).map(|body| {
+            let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+            let ops = body["operations"].as_array().unwrap();
+            ops.iter().map(|op| op["version"] == 7).collect()
+        });
+        assert_eq!(
+            guarded,
+            (lost == "one base").then(|| vec![true, false]),
+            "{lost}"
+        );
     }
 }
 
@@ -2310,6 +2317,91 @@ fn a_kept_edit_is_carried_with_its_record_and_held_where_that_does_not_read() {
     let done = set_aside(&path);
     assert_eq!((done.whole, done.record_unread), (false, 1));
     assert_eq!(verdict_of(&path, &id).1.as_deref(), Some("record_unread"));
+}
+
+#[test]
+fn a_kept_edit_whose_record_does_not_parse_or_is_gone_is_held_without_it() {
+    for sql in [
+        "UPDATE recoveries SET copy = substr(copy, 1, 20)",
+        "UPDATE recoveries SET copy = substr(copy, 1, 20) || CAST(zeroblob(9) AS TEXT) || substr(copy, 30)",
+        "UPDATE recoveries SET copy = CAST(x'7BFF' AS TEXT)",
+        "UPDATE recoveries SET next_base = '{\"version\":'",
+        "DELETE FROM recoveries",
+    ] {
+        let (_dir, path, id) = store_with_a_kept_edit();
+        Connection::open(&path).unwrap().execute_batch(sql).unwrap();
+        damage_table(&path, "items");
+        let done = set_aside(&path);
+        assert_eq!((done.whole, done.record_unread), (false, 1), "{sql}");
+        assert_eq!(
+            verdict_of(&path, &id).1.as_deref(),
+            Some("record_unread"),
+            "{sql}"
+        );
+        let left: i64 = Connection::open(&path)
+            .unwrap()
+            .query_row("SELECT count(*) FROM recoveries", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(left, 0, "{sql}");
+    }
+}
+
+#[test]
+fn a_refused_conflicted_copy_that_never_had_a_record_keeps_its_reason() {
+    let (_dir, path, queued) = store_built_with(1);
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE queue SET payload = json_set(payload, '$.conflicted_copy_of', 'n1'),
+                    verdict = 'blocked', reason = 'server_restored'",
+            [],
+        )
+        .unwrap();
+    damage_table(&path, "items");
+    let done = set_aside(&path);
+    assert_eq!((done.whole, done.record_unread), (true, 0));
+    assert_eq!(
+        verdict_of(&path, &queued[0].id).1.as_deref(),
+        Some("server_restored")
+    );
+}
+
+#[test]
+fn a_record_the_new_store_refuses_holds_only_its_own_write() {
+    for sql in [
+        "UPDATE recoveries SET phase = 'bogus'",
+        "UPDATE recoveries SET phase = CAST(x'FF' AS TEXT)",
+    ] {
+        let (_dir, path, id) = store_with_a_kept_edit();
+        let core = Core::open(&path, None).unwrap();
+        for _ in 0..5 {
+            core.create_item(&note(None)).unwrap();
+        }
+        drop(core);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(&format!("PRAGMA ignore_check_constraints = ON; {sql}"))
+            .unwrap();
+        damage_table(&path, "items");
+        let done = set_aside(&path);
+        assert_eq!(
+            (done.whole, done.carried, done.record_unread),
+            (false, 6, 1),
+            "{sql}"
+        );
+        assert_eq!(verdict_of(&path, &id).1.as_deref(), Some("record_unread"));
+    }
+}
+
+#[test]
+fn a_write_whose_bytes_went_again_is_carried_as_one_whose_did() {
+    let (_dir, path, queued) = store_with(1);
+    let key = format!("bytes_sent_again/{}", queued[0].id);
+    store::meta_set(&Connection::open(&path).unwrap(), &key, "true").unwrap();
+    damage_table(&path, "items");
+    assert!(set_aside(&path).whole);
+    let held = store::meta_get(&Connection::open(&path).unwrap(), &key).unwrap();
+    assert_eq!(held.as_deref(), Some("true"));
 }
 
 #[test]

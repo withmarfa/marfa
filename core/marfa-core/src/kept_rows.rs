@@ -65,6 +65,7 @@ fn read((version, fingerprint, expect, whole, partial, _): Stored) -> Result<Bas
     })
 }
 
+// A base that does not parse is left out, so one bad row never fails a whole drain.
 fn bases(conn: &Connection, write: &str) -> Result<BTreeMap<String, (Base, bool)>> {
     let mut query = conn.prepare_cached(
         "SELECT id, version, fingerprint, expect, whole, partial, rebased FROM row_bases
@@ -85,9 +86,14 @@ fn bases(conn: &Connection, write: &str) -> Result<BTreeMap<String, (Base, bool)
     })?;
     let mut bases = BTreeMap::new();
     for row in rows {
-        let (id, stored): (String, Stored) = row?;
+        let (id, stored): (String, Stored) = match row {
+            Err(error) if error.sqlite_error_code().is_none() => continue,
+            row => row?,
+        };
         let rebased = stored.5;
-        bases.insert(id, (read(stored)?, rebased));
+        if let Ok(base) = read(stored) {
+            bases.insert(id, (base, rebased));
+        }
     }
     Ok(bases)
 }
@@ -145,33 +151,35 @@ pub(crate) fn kept(conn: &Connection, write: &str) -> Result<bool> {
         .is_some())
 }
 
-/// Lets go of the bases of each of `writes` that lacks one for an operation, and names those writes. A write blocked `server_restored` was compared, so one with no base lacks them all.
-pub(crate) fn let_go_unread<'a>(
-    conn: &Connection,
-    writes: impl Iterator<Item = &'a String>,
-) -> Result<Vec<String>> {
-    let mut unread = Vec::new();
-    for id in writes {
-        let Ok(Some(write)) = store::queued_write(conn, id) else {
-            continue;
-        };
-        if write.kind != WriteKind::WriteRows
-            || !(kept(conn, id)?
-                || write.blocked_reason() == Some(crate::model::BlockedReason::ServerRestored))
-        {
-            continue;
-        }
-        let Ok(ops) = row_writes::queued_ops(&write.body) else {
-            continue;
-        };
-        if bases(conn, id).is_ok_and(|bases| ops.iter().all(|op| bases.contains_key(op.id()))) {
-            continue;
-        }
-        conn.prepare_cached("DELETE FROM row_bases WHERE write_id = ?1")?
-            .execute([id])?;
-        unread.push(id.clone());
+/// Lets go of each base of a kept write that does not read and notes the rows left without one; answers whether it found any. A write blocked `server_restored` was compared, so one with no base lacks them all.
+pub(crate) fn let_go_unread(conn: &Connection, write: &QueuedWrite) -> Result<bool> {
+    if write.kind != WriteKind::WriteRows
+        || !(kept(conn, &write.id)?
+            || write.blocked_reason() == Some(crate::model::BlockedReason::ServerRestored))
+    {
+        return Ok(false);
     }
-    Ok(unread)
+    let Ok(ops) = row_writes::queued_ops(&write.body) else {
+        return Ok(false);
+    };
+    let read = bases(conn, &write.id)?;
+    let known = store::unread_bases(conn, &write.id)?;
+    let unread: Vec<&str> = ops
+        .iter()
+        .map(Op::id)
+        .filter(|id| !read.contains_key(*id))
+        .collect();
+    if unread.iter().all(|id| known.iter().any(|row| row == id)) {
+        return Ok(false);
+    }
+    let unread = serde_json::to_string(&unread)?;
+    conn.prepare_cached(
+        "DELETE FROM row_bases
+          WHERE write_id = ?1 AND id IN (SELECT value FROM json_each(?2))",
+    )?
+    .execute([&write.id, &unread])?;
+    store::record_unread_bases(conn, &write.id, &unread)?;
+    Ok(true)
 }
 
 /// The operation a base sends: a patch of an absent row as a put of the whole row the copy held (`device/restored-rows-release-absent`), and a put of a row holding a withheld value as a patch of the columns the key may read (`device/restored-rows-release-withheld`). `None` where nothing is left to send: a delete of a row already gone.
@@ -223,7 +231,7 @@ fn expect_of(op: &Op, base: &Base) -> Option<Value> {
     (!named.is_empty()).then_some(Value::Object(named))
 }
 
-/// The body a kept write is sent with: every operation names the row the person inspected (`device/restored-rows-release`, `device/restored-rows-bulk-release`). `None` for a write that is not kept.
+/// The body a kept write is sent with: every operation names the row the person inspected (`device/restored-rows-release`, `device/restored-rows-bulk-release`), but one whose base did not read (`device/record-unread-rows-release`). `None` for a write that is not kept.
 pub(crate) fn prepare(conn: &Connection, write: &QueuedWrite) -> Result<Option<Prepared>> {
     if write.kind != WriteKind::WriteRows {
         return Ok(None);
@@ -232,9 +240,14 @@ pub(crate) fn prepare(conn: &Connection, write: &QueuedWrite) -> Result<Option<P
     if bases.is_empty() {
         return Ok(None);
     }
+    let unread = store::unread_bases(conn, &write.id)?;
     let mut sent = Vec::new();
     for op in row_writes::queued_ops(&write.body)? {
         let Some((base, _)) = bases.get(op.id()) else {
+            if unread.iter().any(|id| id == op.id()) {
+                sent.push(op.printed());
+                continue;
+            }
             return Ok(Some(Prepared::Blocked));
         };
         let mut printed = op.printed();

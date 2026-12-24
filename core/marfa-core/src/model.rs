@@ -1220,7 +1220,7 @@ pub enum BlockedReason {
     FailingAlone,
     /// Queued against another instance than the copy was built from; sent only once released.
     InstanceChanged,
-    /// Carried from a store set aside where a record that decides how it is sent was unreadable; sent only once released.
+    /// A record that decides how it is sent was unreadable, in a store set aside or at a drain; sent only once released, without that record.
     RecordUnread,
     /// Queued to put back what a restored server no longer holds; sent only once released, as the owner may have restored it to undo that work.
     ServerRestored,
