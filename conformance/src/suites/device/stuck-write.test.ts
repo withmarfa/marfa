@@ -1077,11 +1077,11 @@ describe("a link queued behind a save that replaces links of its type", () => {
     expect(linked.ok, JSON.stringify(linked)).toBe(true);
   }
 
-  /** The writes each of `count` drains two minutes apart sent, each create by its title. The gateway fails a create where `fails` says so of its title and how often it was sent. */
+  /** The writes each of `count` drains two minutes apart sent, each create by its title. The gateway refuses a create where `down` says so of its title and how often it was sent. */
   async function drains(
     label: string,
     count: number,
-    fails: (title: string, sends: number) => boolean,
+    down: (title: string, sends: number) => boolean,
     queue: (own: Harness) => Promise<unknown>,
   ): Promise<string[][]> {
     const own = await hydratedHarness(label, {
@@ -1097,7 +1097,7 @@ describe("a link queued behind a save that replaces links of its type", () => {
         (request) => {
           const title = titleOf(request);
           sends.set(title, (sends.get(title) ?? 0) + 1);
-          if (fails(title, sends.get(title) ?? 0))
+          if (down(title, sends.get(title) ?? 0))
             return gateway(502, BAD_GATEWAY);
           if (title !== "saved") return createdAs(request);
           const drawn = { id: ENDS[0], from_id: HELD.id, to_id: ENDS[0] };
