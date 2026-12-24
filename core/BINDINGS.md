@@ -350,11 +350,11 @@ Every surface names a core error by `CoreError::code`: the `code` in the binary'
 ## The Node module
 
 - `previewTrash(ids)`, `trashItems(preview)` and `purgeItem(id, version?)` return promises and do what `preview_trash`, `trash_items` and `purge_item` do; `purgeItem` resolves with nothing. They behave as [Trash several items at once](#trash-several-items-at-once) says.
-- `withdraw(id)` returns `Promise<string[]>` containing every withdrawn write ID, including the other writes in a table batch. It returns an empty list when the queued write is ineligible; an unknown ID raises an error. `discard(id)` returns `Promise<boolean>`. Await either call to read the result or catch an error. Both run off the JavaScript thread: `withdraw` reads rows from the server, and `discard` can wait for a running drain.
+- `withdraw(id)` returns `Promise<string[]>` containing every withdrawn write ID, including the other writes in a table batch. It returns an empty list when the queued write is ineligible; an unknown ID raises an error. `discard(id)` returns `Promise<boolean>`. Await either call to read the result or catch an error. Both run off the JavaScript thread: `withdraw` reads rows from the server, and `discard` can wait for a running drain. In a synced directory's store, a discard also lets go of what the file holds and the server refused: the next pull writes the item over the file, or removes the file where its item has left the folder.
 - Build and test it as `core/AGENTS.md` says. `core/scripts/binding-proof.sh` drives the built module through an offline write and its verdict against a real server.
 
 ## The Swift package
 
-`withdraw(id:)` returns `[String]` containing every withdrawn write ID, including the other writes in a table batch. It returns an empty list when the queued write is ineligible; an unknown ID raises an error.
+`withdraw(id:)` returns `[String]` containing every withdrawn write ID, including the other writes in a table batch. It returns an empty list when the queued write is ineligible; an unknown ID raises an error. `discard(id:)` returns whether the write was one that a discard takes out of the queue. In a synced directory's store, a discard also lets go of what the file holds and the server refused: the next pull writes the item over the file, or removes the file where its item has left the folder.
 
 `bindings/swift/build.sh` builds the XCFramework and its glue for macOS, iOS and the simulator. `withmarfa/marfa-swift` runs it at the commit it pins.

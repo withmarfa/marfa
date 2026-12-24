@@ -4,7 +4,7 @@ use yaml_rust2::scanner::{Marker, ScanError, TScalarStyle};
 use yaml_rust2::{Event, Yaml, YamlEmitter, YamlLoader};
 
 use crate::error::CoreError;
-use marfa_rules::body::links;
+use marfa_rules::body::{closes_front_matter, links};
 use marfa_rules::integers;
 use marfa_rules::number::same_value;
 
@@ -96,7 +96,7 @@ struct Source {
     closing: String,
 }
 
-const FENCE: &str = "---";
+pub(super) const FENCE: &str = "---";
 
 enum Front<'a> {
     Body,
@@ -126,7 +126,7 @@ fn frontmatter(text: &str) -> Front<'_> {
         else {
             return Front::Body;
         };
-        if line.trim_end_matches(['\r', '\n']) == FENCE {
+        if closes_front_matter(line) {
             break (&rest[..offset], &rest[offset + line.len()..]);
         }
         offset += line.len();
@@ -142,6 +142,11 @@ fn frontmatter(text: &str) -> Front<'_> {
     if documents.iter().any(merges) {
         return Front::Unreadable(
             "it uses a YAML merge key, `<<`, which a folder does not expand".into(),
+        );
+    }
+    if documents.len() > 1 && matches!(documents[0], Yaml::Hash(_) | Yaml::Null) {
+        return Front::Unreadable(
+            "its frontmatter holds more than one YAML document: close it with a line that is only `---`, above any other text".into(),
         );
     }
     let mut fields = Map::new();
@@ -214,7 +219,7 @@ pub fn id_line_of(bytes: &[u8]) -> Option<String> {
         return None;
     }
     for line in lines {
-        if std::str::from_utf8(line).is_ok_and(|line| line.trim_end() == FENCE) {
+        if std::str::from_utf8(line).is_ok_and(closes_front_matter) {
             return None;
         }
         if let Some(value) = line.strip_prefix(b"marfa_id:") {
@@ -469,7 +474,7 @@ mod tests {
                 return None;
             }
             lines
-                .take_while(|line| line.trim_end() != FENCE)
+                .take_while(|line| line.trim_end_matches([' ', '\t']) != FENCE)
                 .find_map(|line| line.strip_prefix("marfa_id:"))
                 .map(|id| id.trim().trim_matches(['"', '\'']).to_string())
                 .filter(|id| !id.is_empty())
@@ -1162,12 +1167,67 @@ mod tests {
     }
 
     #[test]
+    fn white_space_after_the_closing_fence_is_no_part_of_the_note() {
+        let body = "First.\n\n---\n\nSecond.\n";
+        for space in [" ", "  ", "\t", " \t "] {
+            for (front, body) in [("title: A\n", body), ("", body), ("title: A\n", "")] {
+                let plain = format!("---\n{front}---\n{body}");
+                let slipped = format!("---\n{front}---{space}\n{body}");
+                for (plain, slipped) in [
+                    (plain.replace('\n', "\r\n"), slipped.replace('\n', "\r\n")),
+                    (format!("{MARK}{plain}"), format!("{MARK}{slipped}")),
+                    (plain, slipped),
+                ] {
+                    let (plain, read) = (read(&plain), read(&slipped));
+                    assert_eq!(
+                        (&read.front, &read.body, &read.unreadable),
+                        (&plain.front, &plain.body, &None),
+                        "{slipped:?}"
+                    );
+                    let mut front = read.front.clone();
+                    front.insert("tag".into(), "new".into());
+                    let written = write(&front, &read.body, Some(&read)).unwrap();
+                    assert!(written.contains(&format!("---{space}")), "{written:?}");
+                }
+            }
+            let ended = read(&format!("---\ntitle: A\n---{space}"));
+            assert_eq!((ended.front.len(), ended.body.as_str()), (1, ""));
+        }
+        for other in ["---\u{a0}", " ---", "----"] {
+            let read = read(&format!("---\ntitle: A\n{other}\n{body}"));
+            assert!(read.unreadable.is_some(), "{other:?}: {read:?}");
+        }
+    }
+
+    #[test]
+    fn frontmatter_of_more_than_one_yaml_document_is_unreadable() {
+        for front in [
+            "title: A\n...\nLost words.\n",
+            "title: A\n--- Lost words\n",
+            "title: A\n...\nNote: lost\n",
+        ] {
+            let read = read(&format!("---\n{front}---\nbody\n"));
+            assert!(
+                read.unreadable
+                    .as_deref()
+                    .is_some_and(|reason| reason.contains("more than one YAML document")),
+                "{front:?}: {read:?}"
+            );
+        }
+        // The witness: an end marker with nothing after it leaves one document.
+        let one = read("---\ntitle: A\n...\n---\nbody\n");
+        assert_eq!((one.front.len(), one.body.as_str()), (1, "body\n"));
+        assert_eq!(one.unreadable, None);
+    }
+
+    #[test]
     fn a_file_read_and_written_back_is_the_same_file() {
         for text in [
             "---\ntitle: A note\ncount: 3\n---\nThe body.\n",
             "no frontmatter at all\n",
             "---\n\nA rule, not a fence.\n",
             "---\n- just\n- a list\n---\nbody\n",
+            "---\ntitle: A note\n--- \t\nFirst.\n\n---\n\nSecond.\n",
         ] {
             let document = read(text);
             let written = write(&document.front, &document.body, Some(&document)).unwrap();

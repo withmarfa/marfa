@@ -15,9 +15,9 @@ use super::{
     KEPT_LOOK, Lists, Look, Lost, Names, OnceCell, Path, PathBuf, Peers, RENAME_GRACE, Resolver,
     Result, ScanReport, Scanned, Settings, Unsure, Value, Waiting, Walked, bytes_of, bytes_type,
     captured_identities, carries_frontmatter, copy_refused, document, embeds, executable, fields,
-    held_by_removal, id_named, identity, is_document, landing, line_of, lines,
-    local_admission_refusal, local_properties_refusal, named_by_its_file, near_limit, one_per_name,
-    placement, removal_holds, stat_metadata, state, suited, swap_root, text_of, typed_title,
+    held_by_removal, held_until_reread, id_named, identity, is_document, landing, line_of, lines,
+    local_admission_refusal, named_by_its_file, near_limit, one_per_name, placement, removal_holds,
+    stat_metadata, state, suited, swap_root, text_of, typed_title,
 };
 
 /// The files a removal's hold keeps waiting in one scan.
@@ -736,7 +736,7 @@ impl Folder {
                 if let Some(bound) = by_path.get(key.as_str())
                     && bound.held.is_none()
                     && !bound.holds_refusal()
-                    && !state::untaken(&bound.content_hash)
+                    && !bound.untaken()
                     && bound.identity.is_some()
                     && marks.get(path).map(|found| found.key()) == bound.identity
                     && let Some(stat) = walked
@@ -1060,7 +1060,7 @@ impl Folder {
         let changed = files.iter().filter(|file| !file.deferred).any(|file| {
             !snapshot
                 .iter()
-                .any(|bound| bound.path == file.key && bound.content_hash == file.hash)
+                .any(|bound| bound.path == file.key && bound.took(&file.hash))
         });
         if changed
             && let Ok(http) = self.core.http()
@@ -1657,7 +1657,10 @@ impl Folder {
                         let bound = state::Bound {
                             path: file.key.clone(),
                             identity: file.recorded_mark(),
-                            writes: state::Writes::default(),
+                            writes: state::Writes {
+                                misread: theirs.writes.misread,
+                                ..state::Writes::default()
+                            },
                             written_hash: None,
                             ..theirs
                         };
@@ -1698,7 +1701,7 @@ impl Folder {
                 }) if bound.path == file.key
                     && left.as_ref().is_none_or(|left| *left == file.key) =>
                 {
-                    if bound.content_hash == file.hash && !local_properties_refusal(&bound) {
+                    if bound.took(&file.hash) && !held_until_reread(&bound) {
                         let waiting = unanswered.contains(&item_id);
                         let mut bound = bound;
                         // folder-files/unproven-executable-baseline: a permission changed since binding is the person's, and is sent from now on.
@@ -2071,6 +2074,7 @@ impl Folder {
                     .refused
                     .retain(|refused| !change.supersedes(&refused.change));
                 writes.refused.push(state::Refused {
+                    write: None,
                     change,
                     save,
                     reason,
@@ -2580,7 +2584,7 @@ impl Folder {
             return own("which holds a change of its own; keep one of the two");
         }
         match self.read(self.root.join(&bound.path)) {
-            Ok(found) if state::hash(&found) != bound.content_hash => {
+            Ok(found) if !bound.took(&state::hash(&found)) => {
                 own("which holds an edit of its own; keep one of the two")
             }
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -2622,7 +2626,7 @@ impl Folder {
             &place.directory,
             place.guard(),
             to_name,
-            |found| state::hash(found) == bound.content_hash,
+            |found| bound.took(&state::hash(found)),
             place_save,
         );
         Ok(match withdrawn {
@@ -3080,7 +3084,10 @@ impl Folder {
                         bound: Some(state::Bound {
                             edit_line: None,
                             held: theirs.held.clone().filter(|_| theirs.unproven()),
-                            writes: state::Writes::default(),
+                            writes: state::Writes {
+                                misread: theirs.writes.misread,
+                                ..state::Writes::default()
+                            },
                             ..theirs
                         }),
                     });
@@ -3625,6 +3632,10 @@ impl Folder {
                 content_hash: file.hash.clone(),
                 written_hash: None,
                 held: Some(Hold::unreadable(reason)),
+                writes: state::Writes {
+                    misread: false,
+                    ..bound.writes.clone()
+                },
                 ..bound.clone()
             },
         )?;

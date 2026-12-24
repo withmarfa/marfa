@@ -115,6 +115,7 @@ impl Folder {
             || !bound.writes.queued.is_empty()
             || !bound.writes.refused.is_empty()
             || bound.writes.landing.is_some()
+            || bound.writes.misread
         {
             return Ok(None);
         }
