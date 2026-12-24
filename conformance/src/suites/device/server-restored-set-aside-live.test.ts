@@ -276,7 +276,11 @@ describe("a store set aside while it holds writes a restored server lost", () =>
       await hold();
       value(await w.device.catchUp());
       const image = await w.original.image();
-      const patch = { op: "patch", id: lost, values: { note: "mine" } } as const;
+      const patch = {
+        op: "patch",
+        id: lost,
+        values: { note: "mine" },
+      } as const;
       value(await w.device.writeRows(item, "steps", [put(read, 2), patch]));
       expect((await sent(w.device)).answered).toBe(1);
       await w.restore(image);
