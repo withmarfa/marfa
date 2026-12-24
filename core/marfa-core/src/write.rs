@@ -445,7 +445,18 @@ pub(crate) fn queue_update(
     };
     let shown_over =
         base < 0 && base == -held.version && !store::restored::waiting_copies(tx, id)?.is_empty();
-    let base = if shown_over { held.version } else { base };
+    // `queue-and-verdicts/waiting-copy-late-save-kept`
+    let late = based == Based::AsRead
+        && !edit.exact
+        && !shown_over
+        && held.version > 0
+        && (base < 0 || base == 0 && store::copy_kept(tx, id)?)
+        && !store::restored::in_folder(tx)?;
+    let base = if shown_over || late {
+        held.version
+    } else {
+        base
+    };
     if edit.clear_occurred_at && edit.occurred_at.is_some() {
         return Err(CoreError::Invalid(
             "an edit sets the item's time or clears it, not both".into(),
@@ -611,7 +622,7 @@ pub(crate) fn queue_update(
     // Recorded only where based on the held version: an edit based on an
     // earlier one was not made against the copy's row. A whole-properties
     // edit also changes every property it leaves out.
-    let read = (base == held.version).then(|| {
+    let read = (base == held.version && !late).then(|| {
         let cleared = held.properties.keys().filter(|_| edit.replace_properties);
         serde_json::json!({
             "properties": projected
@@ -724,7 +735,9 @@ pub(crate) fn queue_update(
         store::refuse_when_moved(tx, &queued.id)?;
     }
     // On 0 the edit waits for the create's answer, which judges it.
-    if base > 0 && read.is_some() {
+    if late {
+        crate::drain::keep_late(tx, &queued)?;
+    } else if base > 0 && read.is_some() {
         crate::drain::place_queued(tx, &queued)?;
     }
     Ok(queued)
@@ -745,7 +758,7 @@ impl Core {
         self.noting_limit_refusal(self.write_update(id, edit, Based::OnHeld, Body::Read))
     }
 
-    /// The base may be a version earlier than the one held, which the server merges against, so another device's write since is kept. A base of 0 on an item this copy created is read as the version the server gave that create.
+    /// The base may be a version earlier than the one held, which the server merges against, so another device's write since is kept. A base of 0 on an item this copy created is read as the version the server gave that create. An edit read at a base below 0 that the item no longer shows, or at 0 before an edit of the item became a conflicted copy, becomes a conflicted copy of its own.
     pub fn update_item_as_read(&self, id: &str, edit: &Edit) -> Result<QueuedWrite> {
         self.lock.refuse_unless_writer()?;
         self.noting_limit_refusal(self.write_update(id, edit, Based::AsRead, Body::Read))

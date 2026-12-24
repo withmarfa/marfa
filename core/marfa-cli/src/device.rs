@@ -1050,7 +1050,8 @@ pub struct UpdateArgs {
     pub source_id: Option<String>,
     /// The version is one read before the version the copy holds now, and
     /// the server merges the edit against it rather than taking it as newer
-    /// than what came in since.
+    /// than what came in since. An edit read at a negative version that the
+    /// item no longer reads at becomes a conflicted copy.
     #[arg(long)]
     pub as_read: bool,
     /// The server refuses the edit with `version_conflict`, merging nothing,

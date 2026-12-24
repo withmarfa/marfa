@@ -735,8 +735,7 @@ fn copied(
         if let Some(base) = &base {
             decide_edits_behind(&tx, row, &original.id, base)?;
         }
-        // An editor that read the item at version 0 may have read what the copy keeps.
-        store::forget_made(&tx, &original.id)?;
+        store::note_copy_kept(&tx, &original.id)?;
         if let Some(listed) = read.get("listed").and_then(serde_json::Value::as_bool) {
             crate::reach::set_listed(&tx, &original.id, listed)?;
         }

@@ -18,6 +18,7 @@ use crate::error::CoreError;
 use crate::model::{Item, ItemState, QueuedWrite, Subject, Tier, Verdict, WriteKind};
 use crate::wire::{WireEdge, WireItem};
 use marfa_rules::catalog::Indexing;
+use marfa_rules::conflict::same;
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -287,23 +288,31 @@ pub(super) fn lay_write(
             }
         }
         WriteKind::UpdateItem => {
+            let read = read
+                .and_then(|read| read.get("properties"))
+                .and_then(Value::as_object);
+            // A body that asks for a conflicted copy names the whole item, of which the edit changed what it read.
+            let copy = payload.get("conflicted_copy_of").is_some();
+            let whole = copy || replaces_properties(payload);
+            // `queue-and-verdicts/laid-update-unchanged`
+            let over_its_base = row.base_version == Some(item.version);
+            let sent_back = |key: &str, sent: &Value| {
+                !whole
+                    && !over_its_base
+                    && read
+                        .and_then(|read| read.get(key))
+                        .is_some_and(|was| same(was, sent))
+            };
             if let Some(Value::Object(properties)) = payload.get("properties") {
-                // A body that asks for a conflicted copy names the whole item, of which the edit changed what it read.
-                let copy = payload.get("conflicted_copy_of").is_some();
-                let read = match read {
-                    Some(read) if copy || replaces_properties(payload) => {
-                        read.get("properties").and_then(Value::as_object).cloned()
-                    }
-                    _ => None,
-                };
                 let mut properties = properties.clone();
-                if let Some(read) = read.as_ref().filter(|_| copy) {
+                if let Some(read) = read.filter(|_| copy) {
                     properties.retain(|key, _| read.contains_key(key));
                 }
+                properties.retain(|key, sent| !sent_back(key, sent));
                 let properties = &properties;
-                if let Some(read) = read {
-                    lay_changes(&mut item.properties, properties, &read);
-                    if row.base_version == Some(item.version) {
+                if let Some(read) = read.filter(|_| whole) {
+                    lay_changes(&mut item.properties, properties, read);
+                    if over_its_base {
                         item.properties = in_sent_order(&item.properties, properties);
                     }
                 } else {
@@ -323,7 +332,9 @@ pub(super) fn lay_write(
                 }
             }
             for name in cleared(payload) {
-                item.properties.shift_remove(name);
+                if !sent_back(name, &Value::Null) {
+                    item.properties.shift_remove(name);
+                }
             }
             if let Some(Value::String(key)) = payload.get("source_id") {
                 item.source_id = Some(key.clone());

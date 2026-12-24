@@ -40,7 +40,7 @@ pub(crate) use read_back::{
 pub(crate) use report::Cut;
 pub use report::{DrainReport, DrainVerdict};
 use send::{Pass, send_queue};
-pub(crate) use unshown::{Base, decide_edits_behind, place_edits_behind, place_queued};
+pub(crate) use unshown::{Base, decide_edits_behind, keep_late, place_edits_behind, place_queued};
 
 fn judged(conn: &rusqlite::Connection, row: &QueuedWrite) -> Result<bool> {
     let (WriteKind::WriteRows, Some(item), Some(table)) =

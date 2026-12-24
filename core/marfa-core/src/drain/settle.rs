@@ -362,7 +362,8 @@ fn back_to(
     let Some(ahead) = row.base_version else {
         return Ok(None);
     };
-    if base.is_none_or(|base| base <= ahead) {
+    // An edit that waits to become a conflicted copy was judged as it was queued.
+    if base.is_none_or(|base| base <= ahead) || store::restored::names_unshown(conn, id)? {
         return Ok(None);
     }
     let carried = |id: &str| -> Result<Vec<String>> {

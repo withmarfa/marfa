@@ -293,8 +293,12 @@ it("keeps an edit that goes on from text waiting to become a conflicted copy off
 /** A device that shows "my words" over a writer's text, its edit waiting to become a conflicted copy while the server is out of reach for one. */
 async function waitingForCopy(tier: "feed" | "library", itsId = false) {
   let reachable = false;
-  const proxy = await createProxy(apiUrl, (body) =>
-    reachable || body.conflicted_copy_of === undefined ? "pass" : "drop",
+  let answered = true;
+  const proxy = await createProxy(
+    apiUrl,
+    (body) =>
+      reachable || body.conflicted_copy_of === undefined ? "pass" : "drop",
+    () => (answered ? "pass" : "lose"),
   );
   proxies.push(proxy);
   const make = () => theirsIn(tier, { title: "A", body: "their words" });
@@ -315,7 +319,20 @@ async function waitingForCopy(tier: "feed" | "library", itsId = false) {
   value(await device.drain());
   value(await device.catchUp());
   expect(await verdicts(device)).toEqual(["accepted", null]);
-  return { device, item, reach: () => (reachable = true) };
+  return {
+    device,
+    item,
+    reach: () => (reachable = true),
+    /** An edit the server takes, its answer lost, and its own event caught up. */
+    editUnanswered: async (properties: Record<string, unknown>) => {
+      const { version } = value(await device.get(item.id));
+      value(await device.update(item.id, { version, properties }));
+      answered = false;
+      value(await device.drain());
+      answered = true;
+      value(await device.catchUp());
+    },
+  };
 }
 
 it("makes one conflicted copy with the whole text whichever answer is lost on the way", async () => {
@@ -421,10 +438,9 @@ it("shows an item at a version of its own while text over it waits to become a c
   for (const itsId of [false, true]) {
     const at = `create names the item's ID ${String(itsId)}`;
     const { device, item, reach } = await waitingForCopy("library", itsId);
-    const refusesNaming = async (version: number, asRead = false) => {
+    const refusesNaming = async (version: number) => {
       const late = await device.update(item.id, {
         version,
-        asRead,
         properties: { title: "A", body: "my words and more" },
       });
       expect(late.ok, `${at}, naming ${String(version)}`).toBe(false);
@@ -451,7 +467,6 @@ it("shows an item at a version of its own while text over it waits to become a c
     await drained(device);
 
     await refusesNaming(-version - 1);
-    await refusesNaming(0, true);
     const now = value(await device.get(item.id));
     expect(now.properties.body, at).toBe("their words");
     expect(now.version, at).toBe((await served(item.id)).version);
@@ -466,6 +481,141 @@ it("shows an item at a version of its own while text over it waits to become a c
       "their words and mine",
     );
     expect(await copied(device), at).toMatchObject({ body: "my words" });
+  }
+}, 60_000);
+
+it("keeps a save said to be read at a version the copy no longer shows as a conflicted copy, once the copy is made or the item moves", async () => {
+  for (const itsId of [false, true]) {
+    const at = `create names the item's ID ${String(itsId)}`;
+    const { device, item, reach, editUnanswered } = await waitingForCopy(
+      "library",
+      itsId,
+    );
+    const { version, properties } = await served(item.id);
+    const shown = value(await device.get(item.id));
+    expect(shown.version, at).toBe(-version);
+    const saveLate = (named: number, body: string, exact = false) =>
+      device.update(item.id, {
+        version: named,
+        asRead: true,
+        exact,
+        properties: { title: String(properties.title), body },
+      });
+    const retitled = await client.updateItem(item.id, {
+      version,
+      properties: { title: "their title" },
+    });
+    expect(retitled.ok, JSON.stringify(retitled.error)).toBe(true);
+    value(await device.catchUp());
+    const exact = await saveLate(-version, "my exact words", true);
+    expect(exact.ok ? "" : exact.refusal.raw, at).toContain("version_conflict");
+    value(await saveLate(-version, "my words and more"));
+    expect(value(await device.get(item.id)), at).toMatchObject({
+      version: -version - 1,
+      properties: { body: "my words and more" },
+    });
+    for (const typed of [{ body: "my words and yet more" }, { title: "mine" }])
+      value(
+        await device.update(item.id, {
+          version: -version - 1,
+          properties: typed,
+        }),
+      );
+    reach();
+    await drained(device);
+
+    let stands = { title: "their title", body: "their words" };
+    expect(await verdicts(device), at).toEqual([
+      "accepted",
+      "conflicted",
+      "conflicted",
+      "accepted",
+      "accepted",
+    ]);
+    expect(await copied(device), at).toMatchObject({ body: "my words" });
+    expect(await copied(device, 2), at).toMatchObject({
+      title: "mine",
+      body: "my words and yet more",
+    });
+    for (const named of [-version, -version - 1, 0]) {
+      stands = { ...stands, title: `my title at ${String(named)}` };
+      await editUnanswered({ title: stands.title });
+      const body = `my words, read at ${String(named)}`;
+      value(await saveLate(named, body));
+      await drained(device);
+      expect((await lastWrite(device)).verdict, at).toBe("conflicted");
+      expect(await copied(device, -1), at).toMatchObject({ body });
+      expect((await served(item.id)).properties, at).toEqual(stands);
+      expect(value(await device.get(item.id)), at).toMatchObject({
+        version: (await served(item.id)).version,
+        properties: stands,
+      });
+    }
+    value(
+      await device.update(item.id, {
+        version: -version,
+        asRead: true,
+        properties: stands,
+      }),
+    );
+    await drained(device);
+    expect(await lastWrite(device), at).toMatchObject({
+      verdict: "accepted",
+      conflicted_copy_id: null,
+    });
+  }
+}, 120_000);
+
+it("shows what another writer changed beneath a waiting save of the whole form, and sends no old value back over it", async () => {
+  let lose = false;
+  const proxy = await createProxy(
+    apiUrl,
+    () => "pass",
+    () => (lose ? "lose" : "pass"),
+  );
+  proxies.push(proxy);
+  for (const answerLost of [false, true]) {
+    const at = `answer lost ${String(answerLost)}`;
+    const item = await theirsIn("library", { title: "A", body: "first words" });
+    const device = await deviceOf(proxy.url);
+    value(
+      await device.update(item.id, {
+        version: 1,
+        properties: { title: "A", body: "my words" },
+        clear: ["notes"],
+      }),
+    );
+    const written = await client.updateItem(item.id, {
+      version: 1,
+      properties: { title: "B", notes: "their notes" },
+    });
+    expect(written.ok, JSON.stringify(written.error)).toBe(true);
+    if (answerLost) {
+      lose = true;
+      value(await device.drain());
+      lose = false;
+    }
+    value(await device.catchUp());
+
+    const shown = value(await device.get(item.id));
+    expect(shown.properties, at).toEqual({
+      title: "B",
+      body: "my words",
+      notes: "their notes",
+    });
+    value(
+      await device.update(item.id, {
+        version: shown.version,
+        properties: { ...shown.properties, body: "my words and more" },
+        replace: true,
+      }),
+    );
+    await drained(device);
+    expect((await served(item.id)).properties, at).toEqual({
+      title: "B",
+      body: "my words and more",
+      notes: "their notes",
+    });
   }
 }, 60_000);
 

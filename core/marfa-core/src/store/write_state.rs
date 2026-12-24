@@ -30,6 +30,17 @@ pub fn made_version(conn: &Connection, item_id: &str) -> Result<Option<i64>, Cor
     Ok(meta_get(conn, &made_key(item_id))?.and_then(|version| version.parse().ok()))
 }
 
+const COPY_KEPT: i64 = 0;
+
+/// In place of the version its create made: an editor that read the item at version 0 may have read text that only the conflicted copy keeps.
+pub(crate) fn note_copy_kept(conn: &Connection, item_id: &str) -> Result<(), CoreError> {
+    note_made(conn, item_id, COPY_KEPT)
+}
+
+pub(crate) fn copy_kept(conn: &Connection, item_id: &str) -> Result<bool, CoreError> {
+    Ok(made_version(conn, item_id)? == Some(COPY_KEPT))
+}
+
 pub(crate) fn forget_made(conn: &Connection, item_id: &str) -> Result<(), CoreError> {
     super::meta::meta_delete(conn, &made_key(item_id))
 }

@@ -2504,6 +2504,14 @@ When a device applies an event to an item or an edge, by a catch-up or on a held
 
 **Tests:** `device/catch-up.test.ts › applies an event beneath a write it has not had answered`, `› applies an edge event beneath an edge edit it has not had answered`, `› applies an event beneath a blocked write, which a release sends again`, `› applies an event on a held stream beneath a write it has not had answered`, `› applies an edge event on a held stream beneath an edge edit it has not had answered`.
 
+### `queue-and-verdicts/laid-update-unchanged`
+
+When a device lays a waiting update that merges its properties over a version of the item other than the one it is based on, a device MUST NOT lay a property the update carries at the value it read, or a clear of a property it read no value for.
+
+**Reason:** an app that saves a whole form sends back what its person left alone. Laid over what another writer has made since, that value would show in place of the writer's, and the person's next save would send it back over a value they never saw. The device drops it from an update it moves for the same reason (`queue-and-verdicts/edit-drops-unchanged`).
+
+**Tests:** `device/behind-a-create-live.test.ts › shows what another writer changed beneath a waiting save of the whole form, and sends no old value back over it`.
+
 ### `queue-and-verdicts/dead-over-event`
 
 When a later item or edge from the server comes beneath a `dead` write, a device MUST keep its unresolved effects laid over it, except effects superseded under `queue-and-verdicts/dead-covered-effects`.
@@ -2676,11 +2684,19 @@ When a caller queues an update naming the version `queue-and-verdicts/waiting-co
 
 ### `queue-and-verdicts/waiting-copy-late-save`
 
-If a caller queues an update naming a version below 0 that the copy does not show the item at, or naming version 0 of an item of which the device has kept an edit as a conflicted copy since it answered the item's create, then a device MUST refuse it `invalid`, or `version_conflict` where it is queued exact, queueing nothing.
+If a caller queues an update naming a version below 0 that the copy does not show the item at, then a device MUST refuse it `invalid`, or `version_conflict` where it is queued exact, queueing nothing, but where `queue-and-verdicts/waiting-copy-late-save-kept` keeps it as a conflicted copy.
 
-**Reason:** the item shows other text than the person who made the save saw. Where the server makes the conflicted copy itself, the item's version moves, and a save on the version before it is refused the same way.
+**Reason:** the item shows other text than the person who made the save saw. Where the server makes the conflicted copy itself, the item's version moves, and an update on the version before it is refused the same way unless it is said to be read there.
 
-**Tests:** `device/behind-a-create-live.test.ts › shows an item at a version of its own while text over it waits to become a conflicted copy, and refuses a save that names it once the copy is made or the item moves`.
+**Tests:** `device/behind-a-create-live.test.ts › shows an item at a version of its own while text over it waits to become a conflicted copy, and refuses a save that names it once the copy is made or the item moves`, `› keeps a save said to be read at a version the copy no longer shows as a conflicted copy, once the copy is made or the item moves`.
+
+### `queue-and-verdicts/waiting-copy-late-save-kept`
+
+Where a store follows no folder, when a caller queues an update said to be read, and not queued exact, of an item the copy shows at another version than 0, and the update names a version below 0 that the copy does not show the item at, or names version 0 of an item of which the device has kept an edit as a conflicted copy since it answered the item's create, a device MUST keep the update as a conflicted copy (`device/conflicted-copy-door`), unless the server's item holds what the update sends.
+
+**Reason:** an editor can hold the version it opened the item at for as long as its text is unsaved, so a refusal would meet each of its saves, and the text would never leave the editor. The version names text over the server's item that no version of the item holds, so the server has nothing to merge the save against.
+
+**Tests:** `device/behind-a-create-live.test.ts › keeps a save said to be read at a version the copy no longer shows as a conflicted copy, once the copy is made or the item moves`.
 
 ### `queue-and-verdicts/waiting-copy-edit-shown`
 
@@ -2820,11 +2836,11 @@ When an earlier edit of an item or an edge is answered `conflicted` or `refused`
 
 ### `queue-and-verdicts/edit-back-to-base`
 
-When an earlier edit of an item or an edge is answered, blocked for a reason other than `credential_refused`, or made `dead`, and a later unsent edit that carries a property the earlier one carries is based on a later version than the earlier one and is not sent on the answer, a device MUST send the later edit on the earlier edit's version, but where `queue-and-verdicts/edit-follows-copy` sends it to the conflicted copy, or the earlier edit names a base `queue-and-verdicts/keyed-create-edit-unshown`, `queue-and-verdicts/keyed-create-edit-unshown-exact` or `queue-and-verdicts/waiting-copy-edit-unshown` gave it.
+When an earlier edit of an item or an edge is answered, blocked for a reason other than `credential_refused`, or made `dead`, and a later unsent edit that carries a property the earlier one carries is based on a later version than the earlier one and is not sent on the answer, a device MUST send the later edit on the earlier edit's version, but where `queue-and-verdicts/edit-follows-copy` sends it to the conflicted copy, the later edit waits to become a conflicted copy or for the server to judge its base (`queue-and-verdicts/waiting-copy-version`), or the earlier edit names a base `queue-and-verdicts/keyed-create-edit-unshown`, `queue-and-verdicts/keyed-create-edit-unshown-exact` or `queue-and-verdicts/waiting-copy-edit-unshown` gave it.
 
 **Reason:** the later edit was made, for every property the earlier one carries, against that edit's value laid over the copy, not the server's, so on its own base the server would take the earlier value it carries as newer than the item's and apply it without a word; on the earlier base the server merges or conflicts on it, and refuses one queued exact (`queue-and-verdicts/exact-update-refused`).
 
-**Tests:** `device/queue.test.ts › sends an edit made after a catch-up back onto the base of the edit it was made against where that one conflicted`, `device/update-exact-live.test.ts › refuses a queued exact edit made over this copy's own waiting text once another writer's change lies beneath it`, `device/edge-replay.test.ts › keeps an edge receipt safe with grant blocked $grantBlocked and catch-up version $caughtUpVersion`, `device/grant-recovery.test.ts › holds a later edit while an earlier receipt lacks a grant after catch-up to %s`.
+**Tests:** `device/queue.test.ts › sends an edit made after a catch-up back onto the base of the edit it was made against where that one conflicted`, `device/update-exact-live.test.ts › refuses a queued exact edit made over this copy's own waiting text once another writer's change lies beneath it`, `device/edge-replay.test.ts › keeps an edge receipt safe with grant blocked $grantBlocked and catch-up version $caughtUpVersion`, `device/grant-recovery.test.ts › holds a later edit while an earlier receipt lacks a grant after catch-up to %s`, `device/behind-a-create-live.test.ts › keeps a save said to be read at a version the copy no longer shows as a conflicted copy, once the copy is made or the item moves`.
 
 ### `queue-and-verdicts/edit-follows-copy`
 
@@ -2856,7 +2872,7 @@ When a caller queues an update said to be read at a version above 0 and earlier 
 
 ### `queue-and-verdicts/as-read-bounds`
 
-If a caller queues an update said to be read at version 0 while the copy holds a later version, or at a version later than the one the copy holds, then a device MUST refuse it `invalid`, queueing nothing, but where `queue-and-verdicts/as-read-own-create` sends it on the version its create made.
+If a caller queues an update said to be read at version 0 while the copy holds a later version, or at a version later than the one the copy holds, then a device MUST refuse it `invalid`, queueing nothing, but where `queue-and-verdicts/as-read-own-create` sends it on the version its create made or `queue-and-verdicts/waiting-copy-late-save-kept` keeps it as a conflicted copy.
 
 **Reason:** no server mints 0 (`versions/create-claim-none`), and a version the copy has not reached was not read.
 
@@ -2864,7 +2880,7 @@ If a caller queues an update said to be read at version 0 while the copy holds a
 
 ### `queue-and-verdicts/as-read-own-create`
 
-When a caller queues an update said to be read at version 0 of an item this device created under the id its create named, and the copy either has yet to settle the server's answer to that create or has held the item ever since it did, a device MUST send it on the version that create made, but where `queue-and-verdicts/waiting-copy-late-save` refuses it.
+When a caller queues an update said to be read at version 0 of an item this device created under the id its create named, and the copy either has yet to settle the server's answer to that create or has held the item ever since it did, a device MUST send it on the version that create made, but where `queue-and-verdicts/waiting-copy-late-save-kept` keeps it as a conflicted copy.
 
 **Reason:** the copy shows its own create at version 0 until the server answers it, so an editor that read the item then read at least what that create made, and the copy cannot tell what more; on that version the server merges the edit (`versions/merge-stale`), or conflicts on it, against anything written since, this device's own later edits and anything a catch-up brought before the create's answer included. A copy that let the item go after settling the answer keeps no record of the create, so an item that left the copy and came back falls under `queue-and-verdicts/as-read-bounds`, as does a create a natural key resolved to an item made elsewhere.
 

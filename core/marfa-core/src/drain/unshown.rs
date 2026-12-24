@@ -174,6 +174,16 @@ pub(crate) fn place_queued(conn: &Connection, edit: &QueuedWrite) -> Result<()> 
     keep_if_unshown(conn, &edit.id, &unshown)
 }
 
+// An edit made on text the item no longer shows names the item with the edit on it, which the server cannot match unless it holds just that.
+pub(crate) fn keep_late(conn: &Connection, edit: &QueuedWrite) -> Result<()> {
+    if let (Some(item), Some(version)) = (edit.item_id.as_deref(), edit.base_version) {
+        let print = store::item_by_id(conn, item)?.and_then(|laid| laid.fingerprint());
+        Base { version, print }.name_in(conn, &edit.id)?;
+        store::restored::keep_unproven(conn, edit)?;
+    }
+    Ok(())
+}
+
 // It becomes a conflicted copy unless the server proves `unshown`, as a released edit does. An exact edit is refused there instead.
 fn keep_if_unshown(conn: &Connection, id: &str, unshown: &Base) -> Result<()> {
     if let Some(edit) = store::queued_write(conn, id)?
@@ -214,7 +224,13 @@ pub(crate) fn place_edits_behind(
         return Ok(());
     }
     if let Some((copy, copy_id)) = kept {
-        follow_copy(conn, row, &item.id, copy_id, kept_on(conn, row, copy)?)?;
+        follow_copy(
+            conn,
+            row,
+            &item.id,
+            copy_id,
+            kept_on(conn, row, copy, item)?,
+        )?;
     }
     let mut stands = item.properties.clone();
     for (id, version) in store::edits_behind(conn, row, &item.id)? {
@@ -227,18 +243,31 @@ pub(crate) fn place_edits_behind(
     Ok(())
 }
 
-fn kept_on(conn: &Connection, row: &QueuedWrite, copy: &Item) -> Result<Properties> {
-    let Some(read) = store::read_of(conn, &row.id)? else {
-        return Ok(Properties::new());
+fn kept_on(
+    conn: &Connection,
+    row: &QueuedWrite,
+    copy: &Item,
+    item: &WireItem,
+) -> Result<Properties> {
+    let was = match store::read_of(conn, &row.id)? {
+        Some(read) => serde_json::from_str::<Value>(&read)?
+            .get("properties")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default(),
+        None => copy
+            .properties
+            .keys()
+            .map(|key| {
+                let was = item.properties.get(key).cloned().unwrap_or_default();
+                (key.clone(), was)
+            })
+            .collect(),
     };
-    let read: Value = serde_json::from_str(&read)?;
     // The server gives the copy no link (`items/link-keep-both`).
     let link = store::link_field(conn, &copy.r#type)?;
-    Ok(read
-        .get("properties")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
+    Ok(was
+        .iter()
         .map(|(key, was)| (key, was, copy.properties.get(key).unwrap_or(&Value::Null)))
         .filter(|(_, was, kept)| !same(was, kept))
         .map(|(key, _, kept)| {

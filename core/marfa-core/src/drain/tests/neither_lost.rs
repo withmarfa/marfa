@@ -250,7 +250,8 @@ impl Server {
     fn answer(&mut self, seen: &Seen) -> Scripted {
         let path: Vec<&str> = seen.path.trim_matches('/').split('/').collect();
         let body: Value = serde_json::from_slice(&seen.body).unwrap_or_default();
-        let write = seen.method != "GET" && path != ["items", "lookup"];
+        let write =
+            seen.method != "GET" && !matches!(path.as_slice(), ["items", "lookup" | "bulk-get"]);
         if write && self.fault == Fault::WritesDropped
             || !write && path[0] == "items" && self.fault == Fault::ReadsDropped
             || body.get("conflicted_copy_of").is_some() && self.fault == Fault::CopiesDropped
@@ -282,6 +283,42 @@ impl Server {
             ["events"] => self.stream(seen),
             ["types"] => scripted::certified(scripted::types(&[("core.note", None)])),
             ["edge-types"] => scripted::certified(scripted::edge_types(&[])),
+            ["keys", "current"] => scripted::certified(scripted::json(
+                200,
+                r#"{"source":"reader","type_permissions":{"core.note":"write"}}"#,
+            )),
+            ["edges"] => {
+                scripted::certified(scripted::json(200, r#"{"data":[],"next_cursor":null}"#))
+            }
+            ["items"] => {
+                let data: Vec<Value> = self
+                    .rows
+                    .keys()
+                    .map(|id| {
+                        json!({ "item": self.shown(id), "metadata": { "tags": [] }, "listed": true })
+                    })
+                    .collect();
+                let page = json!({ "data": data, "next_cursor": null });
+                scripted::certified(scripted::json(200, &page.to_string()))
+            }
+            ["items", "bulk-get"] => {
+                let ids: Vec<&str> = body["ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|id| self.rows.contains_key(*id))
+                    .collect();
+                let found = json!({
+                    "data": ids.iter().map(|id| self.shown(id)).collect::<Vec<_>>(),
+                    "metadata": ids
+                        .iter()
+                        .map(|id| json!({ "item_id": id, "tags": [], "extensions": {} }))
+                        .collect::<Vec<_>>(),
+                    "listed": vec![true; ids.len()],
+                });
+                scripted::certified(scripted::json(200, &found.to_string()))
+            }
             ["items", "lookup"] => {
                 let mut item = self.shown(THEIRS);
                 item["edges"] = json!({});
@@ -315,8 +352,13 @@ impl Server {
 
     fn stream(&self, seen: &Seen) -> Scripted {
         const FIRST: usize = 11;
-        let from: usize = seen.last_event_id.as_deref().unwrap().parse().unwrap();
-        let head = (self.events.len() + FIRST - 1).max(from);
+        let head = self.events.len() + FIRST - 1;
+        let Some(from) = seen.last_event_id.as_deref() else {
+            let cursor = scripted::copy_marker("stream_cursor", &head.to_string());
+            return scripted::stream(vec![cursor], Then::End);
+        };
+        let from: usize = from.parse().unwrap();
+        let head = head.max(from);
         let mut frames = vec![scripted::copy_marker("stream_cursor", &head.to_string())];
         for (at, payload) in self.events.iter().enumerate().skip(from + 1 - FIRST) {
             frames.push(scripted::event(
@@ -345,6 +387,10 @@ struct Read {
 
 struct Run {
     core: Core,
+    store: tempfile::TempDir,
+    url: String,
+    // Whether the store is also reopened and filled again, and saves also say what they were read at. The seeds of a narrow run hold its steps alone.
+    wide: bool,
     server: Arc<Mutex<Server>>,
     rng: Rng,
     created: String,
@@ -355,8 +401,20 @@ struct Run {
     _answers: scripted::Scripted,
 }
 
+fn opened(store: &tempfile::TempDir, url: &str) -> Core {
+    let server = crate::Server {
+        url: url.into(),
+        key: "k".into(),
+    };
+    let core = Core::open(store.path().join("core.sqlite"), Some(server)).unwrap();
+    let conn = core.conn().unwrap();
+    conn.execute_batch("PRAGMA synchronous = OFF").unwrap();
+    drop(conn);
+    core
+}
+
 impl Run {
-    fn new(seed: u64) -> Run {
+    fn new(seed: u64, wide: bool) -> Run {
         let mut rows = Server {
             rows: HashMap::new(),
             events: Vec::new(),
@@ -376,17 +434,18 @@ impl Run {
         );
         let server = Arc::new(Mutex::new(rows));
         let scripted = scripted::Scripted::start();
-        let core = Core::open_in_memory(Some(crate::Server {
-            url: scripted.url(),
-            key: "k".into(),
-        }))
-        .unwrap();
+        let store = tempfile::tempdir().unwrap();
+        let url = scripted.url();
+        let core = opened(&store, &url);
         make_library_copy(&core);
         store::mark_read_only_read(&core.conn().unwrap()).unwrap();
         let answering = Arc::clone(&server);
         scripted.answer_by(move |seen| answering.lock().unwrap().answer(seen));
         let mut run = Run {
             core,
+            store,
+            url,
+            wide,
             server,
             rng: Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1),
             created: String::new(),
@@ -479,14 +538,32 @@ impl Run {
             exact: self.rng.one_in(5),
             ..Default::default()
         };
+        // An app follows the item its create landed on.
+        let held = [read.id.as_str(), THEIRS]
+            .into_iter()
+            .find_map(|id| Some((id, self.core.get(id).unwrap()?.version)));
+        let Some((id, shown)) = held else {
+            return;
+        };
         self.server
             .lock()
             .unwrap()
             .over
             .extend(typed.iter().cloned());
-        let saved = self.core.update_item(&read.id, &edit);
+        // A save read at an earlier version of the server's is its to merge.
+        let as_read = self.wide
+            && (read.version <= 0 || read.version == shown)
+            && (read.version < 0 || self.rng.one_in(2));
+        let saved = if as_read {
+            self.core.update_item_as_read(id, &edit)
+        } else {
+            self.core.update_item(id, &edit)
+        };
+        if as_read && !edit.exact && read.version < 0 {
+            assert!(saved.is_ok(), "{saved:?}\n{}", self.told.join("\n"));
+        }
         self.told.push(format!(
-            "save {:?} exact {} whole {whole} on {} {:?}: {:?}",
+            "save {:?} exact {} whole {whole} as read {as_read} on {} {:?}: {:?}",
             edit.properties,
             edit.exact,
             read.version,
@@ -501,7 +578,32 @@ impl Run {
         }
     }
 
+    fn fill(&mut self) {
+        self.told.push("fill".into());
+        let was = {
+            let mut server = self.server.lock().unwrap();
+            let was = (server.fault, server.lose);
+            (server.fault, server.lose) = (Fault::None, false);
+            was
+        };
+        self.core
+            .hydrate(&["core.note".into()], crate::SliceTier::Library)
+            .unwrap();
+        let mut server = self.server.lock().unwrap();
+        (server.fault, server.lose) = was;
+    }
+
     fn turn(&mut self, open: &mut Option<Read>) {
+        if self.wide && self.rng.one_in(8) {
+            if self.rng.one_in(2) {
+                self.told.push("reopen".into());
+                self.core = Core::open_in_memory(None).unwrap();
+                self.core = opened(&self.store, &self.url);
+            } else {
+                self.fill();
+            }
+            return;
+        }
         match self.rng.below(14) {
             0..=3 => {
                 if let Some(read) = self.read() {
@@ -512,6 +614,8 @@ impl Run {
             5 | 12 => {
                 if let Some(read) = open.take() {
                     self.save(&read);
+                    // An editor can keep the version it opened the item at.
+                    *open = self.wide.then_some(read);
                 }
             }
             6 => {
@@ -624,41 +728,51 @@ impl Run {
     }
 }
 
+fn keeps_both_writers_words(seed: u64, wide: bool) {
+    let mut run = Run::new(seed, wide);
+    let mut open = None;
+    for _ in 0..30 {
+        run.turn(&mut open);
+        run.check(seed);
+    }
+    {
+        let mut server = run.server.lock().unwrap();
+        (server.fault, server.lose) = (Fault::None, false);
+    }
+    for _ in 0..4 {
+        run.release();
+        run.drain();
+        run.core.catch_up().unwrap();
+        run.check(seed);
+    }
+    let waiting: Vec<_> = run
+        .queue()
+        .into_iter()
+        .filter(|row| matches!(row.verdict, None | Some(Verdict::Blocked | Verdict::Dead)))
+        .collect();
+    assert!(
+        waiting.is_empty(),
+        "seed {seed}: {waiting:?}\n{}",
+        run.told.join("\n")
+    );
+    let served = run.server.lock().unwrap().rows[THEIRS].now().clone();
+    assert_eq!(
+        run.read().unwrap().properties,
+        served,
+        "seed {seed}\n{}",
+        run.told.join("\n")
+    );
+}
+
 #[test]
 fn neither_writers_words_go_with_nothing_said_whatever_fails_and_in_whatever_order() {
-    for seed in [1, 13, 22, 215, 219, 445, 1902, 3402] {
-        let mut run = Run::new(seed);
-        let mut open = None;
-        for _ in 0..30 {
-            run.turn(&mut open);
-            run.check(seed);
+    let narrow = [1, 13, 22, 215, 219, 445, 1902, 3402, 201353, 206367, 207872];
+    let wide = [1005, 1345, 1813, 2245];
+    std::thread::scope(|scope| {
+        for (seeds, wide) in [(&narrow[..], false), (&wide[..], true)] {
+            for &seed in seeds {
+                scope.spawn(move || keeps_both_writers_words(seed, wide));
+            }
         }
-        {
-            let mut server = run.server.lock().unwrap();
-            (server.fault, server.lose) = (Fault::None, false);
-        }
-        for _ in 0..4 {
-            run.release();
-            run.drain();
-            run.core.catch_up().unwrap();
-            run.check(seed);
-        }
-        let waiting: Vec<_> = run
-            .queue()
-            .into_iter()
-            .filter(|row| matches!(row.verdict, None | Some(Verdict::Blocked | Verdict::Dead)))
-            .collect();
-        assert!(
-            waiting.is_empty(),
-            "seed {seed}: {waiting:?}\n{}",
-            run.told.join("\n")
-        );
-        let served = run.server.lock().unwrap().rows[THEIRS].now().clone();
-        assert_eq!(
-            run.read().unwrap().properties,
-            served,
-            "seed {seed}\n{}",
-            run.told.join("\n")
-        );
-    }
+    });
 }
