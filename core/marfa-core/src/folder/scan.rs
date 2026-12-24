@@ -398,10 +398,12 @@ impl Folder {
         self.give_replaced_beside(&scan, &replaced)?;
         #[cfg(debug_assertions)]
         crate::fault::gate("gate-folder-scan-read");
+        let taking = self.core.taking_many();
         let work = match self.queue_scanned(&mut scan, claims, waiting)? {
             ControlFlow::Break(()) => return Ok(scan.report),
             ControlFlow::Continue(work) => work,
         };
+        drop(taking);
         self.queue_edge_work(&mut scan, work)?;
         self.give_judged_beside()?;
         self.send_forms(

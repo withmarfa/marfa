@@ -23,6 +23,11 @@ const RATE_LIMIT_WAITS: u32 = 3;
 const CONFIRMED_FILES: usize = 25;
 const CONFIRMED_BYTES: u64 = 64 * 1024 * 1024;
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static QUEUE_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Why a failed fetch leaves an attachment's bytes unheld, and whether another file from the same server would fare the same; `None` where the failure is not one file's.
 fn kept_miss(error: &CoreError) -> Option<(file_cache::NotHeldReason, bool)> {
     use file_cache::NotHeldReason as Why;
@@ -129,6 +134,16 @@ pub(crate) fn unpin_held(tx: &Connection, id: &str) -> Result<bool> {
         store::let_go_unless_kept(tx, &crate::catalog::load(tx)?, id)?;
     }
     Ok(pinned)
+}
+
+pub(crate) struct TakingMany<'a>(&'a Core);
+
+impl Drop for TakingMany<'_> {
+    fn drop(&mut self) {
+        if self.0.cache.as_ref().is_some_and(blob::Cache::took_many) {
+            self.0.trim_blobs();
+        }
+    }
 }
 
 fn file_draft(path: &Path, attachment: &Attachment, tags: &[String]) -> (String, Draft) {
@@ -367,18 +382,26 @@ impl Core {
         self.lock.refuse_unless_writer()?;
         store::refuse_unless_writable(&*self.conn()?)?;
         let cache = self.cache()?;
-        let queued = {
+        let (queued, fits) = {
             // Until the upload is queued, nothing but this hold keeps its
             // bytes from a trim.
             let _held = cache.hold();
             let taken = cache.take_reader(path, file)?;
-            store::with_journals_in_memory(&mut *self.conn()?, |tx| {
+            cache.took(&taken, false);
+            let queued = store::with_journals_in_memory(&mut *self.conn()?, |tx| {
                 let catalog = crate::catalog::load(tx)?;
                 let upload = queue_upload(tx, &taken.hash, mime_type)?;
                 then(tx, &catalog, &upload, &taken)
-            })?
+            })?;
+            cache.took(&taken, true);
+            let fits = self.file_budget().is_ok_and(|setting| {
+                cache.fits(|counted| Self::budget_in_force(cache, setting, counted))
+            });
+            (queued, fits)
         };
-        self.trim_blobs();
+        if !fits {
+            self.trim_blobs();
+        }
         Ok(queued)
     }
 
@@ -650,11 +673,19 @@ impl Core {
 
     fn trim_blobs_under(&self, cache: &blob::Cache, setting: FileBudget) -> u64 {
         self.take_blobs_under(cache, |counted| {
-            let volume = (setting == FileBudget::Default)
-                .then(|| cache.volume())
-                .flatten();
-            file_cache::in_force(setting, volume, counted.held, || counted.staying).bytes
+            Self::budget_in_force(cache, setting, counted)
         })
+    }
+
+    fn budget_in_force(
+        cache: &blob::Cache,
+        setting: FileBudget,
+        counted: blob::Counted,
+    ) -> Option<u64> {
+        let volume = (setting == FileBudget::Default)
+            .then(|| cache.volume())
+            .flatten();
+        file_cache::in_force(setting, volume, counted.held, || counted.staying).bytes
     }
 
     fn take_blobs_under(
@@ -683,19 +714,33 @@ impl Core {
         Ok((kept, attachments))
     }
 
-    pub(crate) fn let_go_blob(&self, hash: &str) {
+    /// While the answer is held, a file taken in lists the cache only where the budget may have been passed since it was last listed.
+    pub(crate) fn taking_many(&self) -> TakingMany<'_> {
+        if let Some(cache) = &self.cache {
+            cache.take_many();
+        }
+        TakingMany(self)
+    }
+
+    pub(crate) fn let_go_blobs(&self, hashes: &[String]) {
         if self.handle() != Handle::Writer {
             return;
         }
         let Ok(cache) = self.cache() else {
             return;
         };
-        if !cache.held(hash).is_ok_and(|held| held.is_some()) {
+        let held: Vec<&String> = hashes
+            .iter()
+            .filter(|hash| cache.held(hash).is_ok_and(|held| held.is_some()))
+            .collect();
+        if held.is_empty() {
             return;
         }
         let _held = cache.hold();
         if let Some(kept) = self.kept_blobs() {
-            cache.let_go(hash, &kept);
+            for hash in held {
+                cache.let_go(hash, &kept);
+            }
         }
     }
 
@@ -708,6 +753,8 @@ impl Core {
     }
 
     fn queue_keeps(&self, conn: &Connection) -> Result<HashSet<String>> {
+        #[cfg(test)]
+        QUEUE_READ.with(|read| read.set(read.get() + 1));
         let mut kept: HashSet<String> = store::kept_uploads(conn)?
             .iter()
             .chain(&store::restored::held_bytes(conn)?)

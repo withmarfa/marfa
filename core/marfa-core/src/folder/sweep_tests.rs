@@ -703,7 +703,7 @@ fn a_sweep_with_no_server_trashes_a_file_item_whose_bytes_it_no_longer_holds() {
     for id in [&unchanged, &changed] {
         let item = folder.core.get(id).unwrap().unwrap();
         let blob = bytes_of(&item, &catalog).unwrap();
-        folder.core.let_go_blob(blob);
+        folder.core.let_go_blobs(&[blob.to_string()]);
         assert!(folder.core.blob_file(blob).is_err(), "{blob} is still held");
     }
     for name in ["kept.bin", "changed.bin"] {
