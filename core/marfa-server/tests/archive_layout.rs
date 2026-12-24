@@ -1731,7 +1731,8 @@ async fn a_restore_while_the_clock_is_behind_keeps_its_items_and_a_clear_after_a
     );
 }
 
-// Each setting that decides what is deleted, with a value that keeps more and one that keeps less.
+// Each setting that decides what is deleted, but the daily and weekly version windows, with a value
+// that keeps more and one that keeps less.
 fn keeping() -> [(&'static str, Value, Value); 14] {
     [
         ("audit_retention_days", json!(365), json!(1)),

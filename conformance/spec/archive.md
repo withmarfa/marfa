@@ -388,7 +388,7 @@ If the `manifest.json` of an archive carries no `created_at` that reads as an in
 
 If the value that a `setting` line of an archive holds for `audit_retention_days`, `blob_cleanup_enabled`, `blob_cleanup_grace_seconds`, `blob_min_copies`, `event_log_retention_days`, `grant_inactivity_days`, `inbound_handled_retention_days`, `inbound_pending_retention_days`, `revoked_grant_retention_days`, `row_log_retention_days`, `trash_retention_days`, `unapproved_app_retention_hours`, `version_daily_snapshot_days`, `version_max_versions`, `version_recent_days` or `version_weekly_snapshot_days` keeps less than the value in force on an instance that holds an item, live or not, then the server MUST NOT store that setting when `POST /restore` reads it.
 
-**Reason:** these settings decide what a cleanup deletes for good, and an owner restores to get something back. Values are compared by what they keep, not by their size: a `0` that keeps everything is the longest, and the version windows keep every version where all three are `0`.
+**Reason:** these settings decide what a cleanup deletes for good, and an owner restores to get something back. Values are compared by what they keep, not by their size: a `0` that keeps everything is the longest, and the version windows keep every version where all three are `0`. The windows are compared as the instance's own, so a type that declares only some of its `version_policy` can still keep less.
 
 **Tests:** `compliance/restore-kept-settings.test.ts › stores no period shorter than the one an instance that holds items keeps, and names it, where an instance that holds none takes it`.
 
