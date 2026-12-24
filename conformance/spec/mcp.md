@@ -1670,6 +1670,14 @@ While the instance's backups go to a backup folder, when `marfa_restore_backup` 
 
 **Tests:** `compliance/mcp-restore.test.ts › lists in the preview the files the backup folder lacks, refuses the confirmation without allow_missing_files and restores with it`, `› answers a stale confirmation with a new preview when the files the backup folder lacks differ from the preview's, with allow_missing_files`, `› restores without a file whose copy in the backup folder is damaged at the right size, and names it in blobs_missing, with allow_missing_files`.
 
+### `mcp/restore-preview-kept`
+
+When `marfa_restore_backup` previews, the server MUST answer in `types_kept` and `edge_types_kept` the types and edge types that a restore of the backup would name there (`archive/restore-definition-kept`, `archive/restore-edge-type-name-held`), as many as fit, with `types_kept_left_out` and `edge_types_kept_left_out` counting the rest when any are left out.
+
+**Reason:** the person learns before the restore that the instance's own definitions stay, and which differ from the backup's.
+
+**Tests:** `compliance/mcp-restore.test.ts › names in the preview each type the instance defines differently from the backup, as the restore then does`.
+
 ### `mcp/restore-preview-previous`
 
 When `marfa_restore_backup` previews a backup another instance took, the server MUST answer `previous_instance` as the restore door answers it.

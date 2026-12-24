@@ -708,6 +708,45 @@ fn a_refill_keeps_the_rows_a_waiting_edge_write_names_as_either_end() {
 }
 
 #[test]
+fn a_refill_keeps_the_edges_a_waiting_create_carries_and_the_rows_they_point_to() {
+    const AIMED_AT: &str = "01890000-0000-7000-8000-000000000001";
+    let server = Scripted::start();
+    let mut made = None;
+    let core = aged_out_after(&server, copy(&server), |core| {
+        put(core, &[row(AIMED_AT, 1, &[]), row("idle", 1, &[])]);
+        made = core
+            .create_item(&crate::Draft {
+                edges: [("core.related".to_string(), vec![AIMED_AT.to_string()])].into(),
+                ..crate::stop_tests::note(None)
+            })
+            .unwrap()
+            .item_id;
+    });
+    let made = made.unwrap();
+    server.on("/items", refill_pages());
+    server.on("/items/bulk-get", vec![pinned_row()]);
+    server.on("/events", vec![head("60"), replay(vec![], "60")]);
+
+    hydrate(&core).unwrap();
+
+    assert!(
+        edge_held(
+            &core,
+            &crate::model::projected_edge_id(&made, "core.related", AIMED_AT)
+        ),
+        "the edge the create carries went"
+    );
+    assert!(
+        store::item_held(&core.conn().unwrap(), AIMED_AT).unwrap(),
+        "the row it points to went"
+    );
+    assert!(
+        !store::item_held(&core.conn().unwrap(), "idle").unwrap() && !edge_held(&core, "dropped"),
+        "the witness: a row and an edge no waiting write names stayed"
+    );
+}
+
+#[test]
 fn a_row_leaving_the_slice_keeps_an_edge_a_waiting_write_names() {
     let server = Scripted::start();
     let core = copy(&server);

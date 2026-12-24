@@ -833,6 +833,22 @@ pub(crate) fn relabel_for_owner(unit: &Unit<'_, '_>, key: &mut Key, label: &str)
     )
 }
 
+pub(crate) fn drop_type(unit: &Unit<'_, '_>, id: &str, type_id: &str) -> Result<()> {
+    let Some(mut key) = unrevoked_by_id(unit.tx(), id)? else {
+        return Ok(());
+    };
+    if !key.grants.maps[Axis::Type as usize].remove(type_id) {
+        return Ok(());
+    }
+    replace(unit.tx(), &key)?;
+    unit.audit_also(
+        UPDATED,
+        "key",
+        &key.id,
+        Some(json!({ "fields": [Axis::Type.field()] })),
+    )
+}
+
 pub(crate) fn all_live(tx: &Transaction<'_>, at: &str) -> Result<Vec<Key>> {
     let keys: Vec<Key> = tx
         .prepare(&format!(

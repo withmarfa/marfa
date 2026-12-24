@@ -1,9 +1,11 @@
+use marfa_rules::catalog::Catalog as Rules;
 use marfa_rules::grammar;
 use marfa_rules::number::{keep_forms, same_object};
 use marfa_rules::schema::{
-    Early, Issue, OWN_TABLE_TYPE, Obj, Registry, descendant_depth, early_refusal, evolution_of,
-    icon_issue, labelled, parent_chain_fault, read_back_free, resolve, validate_replacing_type,
-    validate_restored_type, validate_type, with_set_stored,
+    Early, Issue, OWN_TABLE_TYPE, Obj, Registry, app_guidance_issue, as_restored, descendant_depth,
+    early_refusal, evolution_of, icon_issue, labelled, parent_chain_fault, read_back_free, resolve,
+    restored_chain_fault, validate_replacing_type, validate_restored_type, validate_type,
+    with_set_stored,
 };
 use std::collections::HashSet;
 
@@ -18,6 +20,7 @@ use super::{
 use crate::app::App;
 use crate::app::access::{Axis, Caller, Door, Level, Permission, SchemaKind};
 use crate::app::catalog::{self, Catalog, Origin, Snapshot};
+use crate::app::connector_hosts;
 use crate::app::faults::{Faults, TYPE_DEFINITION};
 use crate::app::instance;
 use crate::app::items;
@@ -473,6 +476,12 @@ fn require_evolution(
     .with_detail("changes", changes))
 }
 
+fn remove_row(unit: &Unit<'_, '_>, id: &str) -> Result<()> {
+    connector_hosts::drop_deleted_type(unit, id)?;
+    unit.tx().execute("DELETE FROM types WHERE id = ?1", [id])?;
+    Ok(())
+}
+
 /// `force` keeps a type's items, unregistered; the local command removes only unused types.
 pub async fn delete(
     app: &App,
@@ -532,7 +541,7 @@ pub async fn delete(
             .with_detail("settings", settings)
             .with_detail("columns", columns));
         }
-        unit.tx().execute("DELETE FROM types WHERE id = ?1", [&id])?;
+        remove_row(unit, &id)?;
         catalog::raise(unit.tx())?;
         instance::raise_reach(unit.tx())?;
         let after = catalog::current(&cache, unit.tx(), Snapshot::Pending)?;
@@ -648,7 +657,7 @@ pub(crate) fn delete_set(
         if items::count_of_type(unit.tx(), id)? > 0 {
             return Err(Refusal::internal("a type to delete still holds items"));
         }
-        unit.tx().execute("DELETE FROM types WHERE id = ?1", [id])?;
+        remove_row(unit, id)?;
     }
     catalog::raise(unit.tx())?;
     instance::raise_reach(unit.tx())?;
@@ -759,7 +768,7 @@ pub struct Archived {
 pub struct Restoring {
     fresh: Vec<(String, Obj, Origin, Option<Value>)>,
     pub skipped: usize,
-    pub conflicts: Vec<String>,
+    pub kept: Vec<String>,
 }
 
 impl Restoring {
@@ -792,9 +801,16 @@ fn reserved(id: &str, why: String) -> Refusal {
     )
 }
 
-/// Judges registrations together so a type can refer to one that appears later in the archive.
+// No registration rule belongs here: it would refuse the backup of an instance that held the type before the rule.
 pub fn plan_restored(catalog: &Catalog, archived: &[Archived]) -> Result<Restoring> {
-    let mut raw = Vec::new();
+    let mut plan = Restoring {
+        fresh: Vec::new(),
+        skipped: 0,
+        kept: Vec::new(),
+    };
+    let mut fresh = Vec::new();
+    // A held type that does not read is judged by nothing, and its archived definition stands in for it where a new type names it as parent.
+    let mut judged_with = Vec::new();
     for line in archived {
         let definition = line.definition.as_object().ok_or_else(|| {
             Refusal::new(Code::InvalidSchema, "An archived type is not an object")
@@ -807,46 +823,56 @@ pub fn plan_restored(catalog: &Catalog, archived: &[Archived]) -> Result<Restori
                 format!("a type in the reserved {root}.* namespace"),
             ));
         }
-        let mut definition = definition.clone();
-        // An archive written before the key was removed may still carry it.
-        definition.remove("compatible_with");
-        raw.push(definition);
+        let held = catalog.types.get(id);
+        if held.is_none() {
+            judged_with.push(definition.clone());
+        }
+        if !catalog.holds(id) {
+            fresh.push((line, definition));
+        } else if held.is_some_and(|held| same_when_restored(catalog, held, definition)) {
+            plan.skipped += 1;
+        } else {
+            plan.kept.push(id.to_string());
+        }
     }
-    let registry = with_set_stored(&catalog.types, &raw);
-    let mut plan = Restoring {
-        fresh: Vec::new(),
-        skipped: 0,
-        conflicts: Vec::new(),
-    };
-    for definition in &raw {
+    let registry = with_set_stored(&catalog.types, &judged_with);
+    for (_, definition) in &fresh {
         let id = text_of(definition, "id").unwrap_or_default();
-        if let Some(parent) = text_of(definition, "parent")
-            && let Some(fault) = parent_chain_fault(&registry, id, parent, 0)
+        if let Some(parent) = text_of(definition, "parent").filter(|parent| !parent.is_empty())
+            && let Some(fault) = restored_chain_fault(&registry, id, parent)
         {
-            return Err(Refusal::validation(fault));
+            return Err(Refusal::validation(fault).with_detail("type_id", id));
         }
     }
-    for (line, definition) in archived.iter().zip(&raw) {
-        let schema = validate_restored_type(&Value::Object(definition.clone()), &registry)
-            .map_err(schema_refusal)?;
-        let schema = labelled(schema);
-        let id = text_of(&schema, "id")
-            .ok_or_else(|| Refusal::internal("an archived type has no id"))?
-            .to_string();
-        if let Some(parent) = text_of(&schema, "parent")
-            && let Some(fault) = parent_chain_fault(&registry, &id, parent, 0)
-        {
-            return Err(Refusal::validation(fault));
+    for (line, definition) in fresh {
+        if let Some(issue) = app_guidance_issue(definition) {
+            return Err(schema_refusal(vec![issue]));
         }
-        match catalog.types.get(&id) {
-            Some(held) if catalog.holds(&id) && same_object(held, &schema) => plan.skipped += 1,
-            Some(_) if catalog.holds(&id) => plan.conflicts.push(id),
-            _ => plan
-                .fresh
-                .push((id, schema, line.origin.clone(), line.created_by.clone())),
-        }
+        let id = text_of(definition, "id").unwrap_or_default().to_string();
+        let schema = validate_restored_type(&line.definition, &registry)
+            .map_err(|issues| schema_refusal(issues).with_detail("type_id", id.as_str()))?;
+        plan.fresh.push((
+            id,
+            labelled(schema),
+            line.origin.clone(),
+            line.created_by.clone(),
+        ));
     }
     Ok(plan)
+}
+
+pub fn archived_rules(catalog: &Catalog, archived: &[Archived]) -> Rules {
+    let definitions: Vec<Obj> = archived
+        .iter()
+        .filter_map(|line| line.definition.as_object().cloned())
+        .collect();
+    let registry = with_set_stored(&catalog.types, &definitions);
+    Rules::from_rows(registry.rows().values()).0
+}
+
+fn same_when_restored(catalog: &Catalog, held: &Obj, archived: &Obj) -> bool {
+    let restored = |definition| labelled(as_restored(definition, &catalog.types));
+    same_object(&restored(held), &restored(archived))
 }
 
 pub fn write_restored(
@@ -989,23 +1015,6 @@ fn early_install_refusal(definition: &Obj, id: &str) -> Result<()> {
         Some(_) => Err(invalid_id("/id").with_detail("type_id", id)),
         None => Ok(()),
     }
-}
-
-pub fn judge_bundle_types(base: &Registry, definitions: &[Obj]) -> Result<()> {
-    let registry = with_set_stored(base, definitions);
-    for definition in definitions {
-        let id = text_of(definition, "id").unwrap_or_default();
-        check_id(id, "/id")?;
-        early_install_refusal(definition, id)?;
-        if let Some(parent) = text_of(definition, "parent")
-            && let Some(fault) = parent_chain_fault(&registry, id, parent, 0)
-        {
-            return Err(Refusal::validation(fault).with_detail("type_id", id));
-        }
-        validate_type(&Value::Object(definition.clone()), &registry)
-            .map_err(|issues| schema_refusal(issues).with_detail("type_id", id))?;
-    }
-    Ok(())
 }
 
 pub fn plan_install(

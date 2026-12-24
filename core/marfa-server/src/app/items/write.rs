@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
+use marfa_rules::catalog::Catalog as Rules;
 use marfa_rules::conflict::{
     self, Detection, ItemFields, MergePolicy, Precondition, Stale, Strategy,
 };
@@ -503,18 +504,22 @@ pub fn apply_row(
     Ok(done)
 }
 
+// `restoring` names an archived item and, where the instance kept its own definition of one of the archive's types, the types as the archive holds them.
 pub(super) fn refuse_undeclared(
     caller: &Caller,
     catalog: &Catalog,
     type_id: &str,
     properties: &Map<String, Value>,
-    item_id: Option<&str>,
+    restoring: Option<(&str, Option<&Rules>)>,
 ) -> Result<()> {
     let rules = &catalog.rules;
     if !caller.levers()?.strict_on(type_id) || !rules.known(type_id) {
         return Ok(());
     }
-    let declared = rules.resolved(type_id).map_err(ruled)?;
+    let mut declared = rules.resolved(type_id).map_err(ruled)?;
+    if let Some((_, Some(archived))) = restoring {
+        declared.extend(archived.resolved(type_id).unwrap_or_default());
+    }
     let own_order = rules.reads_own_order(type_id);
     let errors: Vec<Value> = properties
         .keys()
@@ -524,12 +529,12 @@ pub(super) fn refuse_undeclared(
     if errors.is_empty() {
         return Ok(());
     }
-    let refusal = match item_id {
+    let refusal = match restoring {
         None => Refusal::new(
             Code::InvalidProperties,
             "Unknown property: strict mode rejects properties not declared in the type schema",
         ),
-        Some(id) => Refusal::new(
+        Some((id, _)) => Refusal::new(
             Code::InvalidProperties,
             format!(
                 "Item {id} sets a property no type declares, which strict mode refuses for {type_id}."

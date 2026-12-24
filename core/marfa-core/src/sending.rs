@@ -101,7 +101,7 @@ impl Core {
         drain::drain_keeping(self, &NEVER_STOPPED)
     }
 
-    /// Under the write's own idempotency key, or for a row write its batch's, unless blocked `key_spent`, `conflict_unresolved` or `ancestor_unavailable`, which go under a fresh one. `false` for a row not blocked, dead or refused without being sent, one held behind another write, and one refused because what it waited for was withdrawn. A write held `record_unread` is held `instance_changed` instead where the copy is not built from the instance its set-aside recorded, answering `false`.
+    /// Under the write's own idempotency key, or for a row write its batch's, unless blocked `key_spent`, `conflict_unresolved` or `ancestor_unavailable`, which go under a fresh one. `false` for a row not blocked, dead or refused without being sent, one held behind another write, and one refused because what it waited for was withdrawn. A write held `record_unread` is held `instance_changed` instead where the copy is not built from the instance the write was made for, answering `false`.
     pub fn release(&self, id: &str) -> Result<bool> {
         Ok(self.release_one(id, None)?.released > 0)
     }

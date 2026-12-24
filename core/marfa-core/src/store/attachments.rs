@@ -347,8 +347,10 @@ pub fn send_upload_again(conn: &Connection, id: &str) -> Result<(), CoreError> {
 
 pub const BYTES_ABSENT: &str = "blob_not_found";
 
+pub(super) const BYTES_SENT_AGAIN: &str = "bytes_sent_again/";
+
 fn bytes_sent_again_key(id: &str) -> String {
-    format!("bytes_sent_again/{id}")
+    format!("{BYTES_SENT_AGAIN}{id}")
 }
 
 pub fn forget_bytes_sent_again(conn: &Connection, id: &str) -> Result<(), CoreError> {

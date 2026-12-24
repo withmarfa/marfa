@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use marfa_rules::catalog::Catalog as Rules;
 use marfa_rules::{number, time, validation};
 use rusqlite::Transaction;
 use serde_json::{Map, Value};
@@ -19,6 +20,7 @@ const CONNECTION: &str = "system.connection";
 pub enum Restored {
     Written(i64),
     Duplicate,
+    LinkHeldBy(String),
 }
 
 /// The code a restored row of `source` is kept under: an app's source keeps no authority.
@@ -107,6 +109,7 @@ pub fn restore(
     line: &Value,
     archived_types: &HashMap<String, String>,
     retained_from: &str,
+    archived_rules: Option<&Rules>,
 ) -> Result<Restored> {
     let tx = unit.tx();
     let item = line
@@ -137,11 +140,17 @@ pub fn restore(
         None => None,
     };
     if let Some(link) = &link
-        && rows::link_holder(tx, type_id, link)?.is_some()
+        && let Some(holder) = rows::link_holder(tx, type_id, link)?
     {
-        return Ok(Restored::Duplicate);
+        return Ok(Restored::LinkHeldBy(holder));
     }
-    super::write::refuse_undeclared(&unit.caller, catalog, type_id, &properties, Some(id))?;
+    super::write::refuse_undeclared(
+        &unit.caller,
+        catalog,
+        type_id,
+        &properties,
+        Some((id, archived_rules)),
+    )?;
     if type_id == CONNECTION && text(&properties, "kind") == Some("app") {
         properties.insert("status".into(), "revoked".into());
     }

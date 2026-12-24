@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { v7 as uuidv7 } from "uuid";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   catchupTooOld,
@@ -767,6 +768,50 @@ describe("a refill's sweep", () => {
       "the sweep took the edge a queued write names",
     ).toEqual(["aimed"]);
     expect(await h.device.queue()).toEqual(queued);
+  });
+
+  it("keeps the edges a queued create carries and the items they point to", async () => {
+    const [aimed, swept] = [uuidv7(), uuidv7()];
+    const rows: Rows = {
+      "core.note": [
+        { item: { id: "held" } },
+        { item: { id: aimed } },
+        { item: { id: swept } },
+      ],
+    };
+    let made = "";
+    const { h } = await agedOut("refill-keeps-create-edges", rows, {
+      before: async (whole) => {
+        const queued = await whole.device.create({
+          type: "core.note",
+          properties: { title: "new" },
+          edges: { "core.related": [aimed] },
+        });
+        expect(queued.ok, JSON.stringify(queued)).toBe(true);
+        made = (queued.ok && queued.value.item_id) || "";
+      },
+    });
+
+    rows["core.note"] = [{ item: { id: "held" } }];
+    const refilled = await h.device.hydrate(["core.note"], "library");
+    expect(refilled.ok, JSON.stringify(refilled)).toBe(true);
+    expect(refilled.ok && refilled.value.in_place).toBe(true);
+
+    // The witness: an item nothing names went.
+    expect(
+      (await h.device.get(swept)).ok,
+      "the sweep kept an item the server no longer lists",
+    ).toBe(false);
+    expect(
+      (await h.device.get(aimed)).ok,
+      "the sweep took the item an edge of a waiting create points to",
+    ).toBe(true);
+    const edges = await h.device.edgesFrom(made);
+    expect(edges.ok, JSON.stringify(edges)).toBe(true);
+    expect(
+      edges.ok && edges.value.map((edge) => edge.to_id),
+      "the sweep took the edge the person made their new item with",
+    ).toEqual([aimed]);
   });
 });
 

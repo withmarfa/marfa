@@ -74,6 +74,12 @@ fn run_json(run: &store::Run) -> Value {
     })
 }
 
+fn problems(tx: &Transaction<'_>, registration: &Registration) -> Result<Map<String, Value>> {
+    let mut problems = super::connector_hosts::type_problems(tx, &registration.key_id)?;
+    problems.extend(store::problems(tx, &registration.source)?);
+    Ok(problems)
+}
+
 fn registration_json(tx: &Transaction<'_>, registration: &Registration, at: &str) -> Result<Value> {
     let last_run = store::last_run(tx, &registration.id)?.map(|run| run_json(&run));
     let hold = match store::hold(tx, &registration.id)? {
@@ -93,7 +99,7 @@ fn registration_json(tx: &Transaction<'_>, registration: &Registration, at: &str
         "last_run": last_run,
         "hold_expires_at": hold,
         "host_sandbox": super::connector_hosts::sandbox_of_key(tx, Some(&registration.key_id), at)?,
-        "problems": store::problems(tx, &registration.source)?,
+        "problems": problems(tx, registration)?,
     }))
 }
 
@@ -200,7 +206,7 @@ pub fn concerns(tx: &Transaction<'_>, at: &str) -> Result<Vec<Concern>> {
         if let Some(run) = run.as_ref().filter(|run| run.outcome == "failed") {
             reasons.push(Reason::Failed(run.error.clone()));
         }
-        let problems: Vec<String> = store::problems(tx, &registration.source)?
+        let problems: Vec<String> = problems(tx, &registration)?
             .into_iter()
             .map(|(key, said)| problem_named(&registration.source, key, &said))
             .collect();

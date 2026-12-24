@@ -236,6 +236,29 @@ pub(crate) fn enabled_kinds(
         .collect())
 }
 
+// A mapping that does not read leaves the key its type map alone, so its kinds count as unmapped.
+pub(crate) fn own_types_landed_on(tx: &Transaction<'_>, plugin: &str) -> Result<BTreeSet<String>> {
+    let connector = plugins::find(tx, plugin)?
+        .and_then(|installed| connector::connector_of(&installed.manifest));
+    let Some(connector) = connector else {
+        unread(plugin, "connector");
+        return Ok(BTreeSet::new());
+    };
+    let held = match saved(tx, plugin) {
+        Err(refused) if refused.unread => {
+            unread(plugin, "mapping");
+            None
+        }
+        held => held?,
+    };
+    let kinds = connector::in_force(held.as_ref().map(|held| &held.kinds), &connector, None);
+    Ok(kinds
+        .into_values()
+        .filter(|entry| entry.enabled && connector.owns(&entry.target_type))
+        .map(|entry| entry.target_type)
+        .collect())
+}
+
 pub(crate) fn standing(tx: &Transaction<'_>, plugin: &str) -> Result<(i64, i64)> {
     let version: Option<i64> = tx
         .prepare_cached("SELECT version FROM connector_mappings WHERE plugin = ?1")?
@@ -797,6 +820,7 @@ fn refused_line(line: &Archived, message: String) -> Refusal {
 pub fn restore(
     tx: &Transaction<'_>,
     archived: &[Archived],
+    recorded: &[String],
     at: &str,
     caller: &Caller,
     rules: &Rules,
@@ -813,6 +837,11 @@ pub fn restore(
             ));
         };
         let Some(connector) = connector::connector_of(&installed.manifest) else {
+            // The instance keeps its own version of the plugin, which may have no connector yet.
+            if !recorded.contains(&line.plugin) {
+                held += 1;
+                continue;
+            }
             return Err(refused_line(
                 line,
                 format!(
@@ -830,7 +859,7 @@ pub fn restore(
             "kinds": connector::declared_kinds(&line.kinds, &connector),
         });
         let judged = connector::read_body(&body, &connector, rules).and_then(|(_, kinds)| {
-            let problems = connector::judge(&kinds, &connector, rules, |target| {
+            let problems = connector::judge_reach(&kinds, &connector, |target| {
                 caller.require_type(target, Level::Write).is_ok()
             });
             if problems.is_empty() {
@@ -844,7 +873,7 @@ pub fn restore(
             refused_line(
                 line,
                 format!(
-                    "Line {} of the archive holds a mapping for plugin {} that this instance would not save: {}.",
+                    "Line {} of the archive holds a mapping for plugin {} that no restore takes: {}.",
                     line.line,
                     line.plugin,
                     named.join(", ")
