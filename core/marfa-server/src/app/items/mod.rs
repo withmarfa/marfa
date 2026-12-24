@@ -541,9 +541,11 @@ fn link_in<'a>(field: &str, properties: &'a Map<String, Value>) -> Option<&'a st
         .filter(|value| !value.is_empty())
 }
 
-fn name_of(tx: &Transaction<'_>, catalog: &Catalog, row: &Item) -> Result<String> {
+fn name_of(tx: &Transaction<'_>, catalog: &Catalog, row: &Item, caller: &Caller) -> Result<String> {
     let properties = parsed(&row.properties)?;
-    let name = match naming_host(tx, catalog, row, &properties, &|_| true)? {
+    let name = match naming_host(tx, catalog, row, &properties, &|type_id| {
+        caller.may_name_host(type_id)
+    })? {
         Some((label, host_name)) => display::part_name(&label, &host_name),
         None => catalog.rules.display_name(&row.type_id, &properties),
     };
@@ -593,12 +595,18 @@ fn naming_host(
     )
 }
 
-fn summary_of(tx: &Transaction<'_>, catalog: &Catalog, row: &Item, links: &Links) -> Result<Value> {
+fn summary_of(
+    tx: &Transaction<'_>,
+    catalog: &Catalog,
+    row: &Item,
+    links: &Links,
+    caller: &Caller,
+) -> Result<Value> {
     Ok(json!({
         "id": row.id,
         "type": row.type_id,
         "version": row.version,
-        "name": name_of(tx, catalog, row)?,
+        "name": name_of(tx, catalog, row, caller)?,
         "source": row.source,
         "created_at": row.created_at,
         "web_url": links.web_url(&row.id),

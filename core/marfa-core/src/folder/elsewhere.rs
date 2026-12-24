@@ -431,11 +431,11 @@ pub(super) fn id_of_reader(reader: impl std::io::Read) -> std::io::Result<Option
         return Ok(None);
     };
     let first = line.strip_prefix(super::document::MARK).unwrap_or(&line);
-    if first.trim_end() != "---" {
+    if first != super::document::FENCE {
         return Ok(None);
     }
     while let Some(line) = next()? {
-        if line.trim_end() == "---" {
+        if marfa_rules::body::closes_front_matter(&line) {
             return Ok(None);
         }
         if let Some(value) = line.strip_prefix("marfa_id:") {

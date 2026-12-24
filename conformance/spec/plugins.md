@@ -174,6 +174,14 @@ If a bundle holds an edge type `POST /edge-types` would refuse for its definitio
 
 **Tests:** `device/plugins-check.test.ts › refuses an edge type that redefines a shipped one, or names a shipped edge as its reverse, as installing does`.
 
+### `plugins/install-edge-stored`
+
+If `POST /plugins` would register an edge type that `edges/types-register-cascade-to` or `edges/types-register-hosts-from` refuses at `POST /edge-types`, then the server MUST answer `403 type_not_permitted` with `details.edge_type` naming it.
+
+**Reason:** installing registers edge types as `POST /edge-types` does, and a removed edge type can have left its edges (`edges/types-delete-force-keeps`).
+
+**Tests:** `compliance/plugins.test.ts › refuses 403 a new plugin and a newer version whose edge type would take an item the key may not write to the bin with another, naming the edge type and not the item's type, and takes each from a key that may write it`.
+
 ## A plugin's connector
 
 A plugin's connector is described by the bundle's `connector` object and recorded when the plugin is installed. Its `source` is the source the connector writes under, which belongs to the plugin from then on: one source has one connector.

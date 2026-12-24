@@ -25,6 +25,11 @@ impl Caller {
         self.level_on(Axis::Type, name) >= Level::Write
     }
 
+    // The owner's browser session reads no item, and still lists an app's data by name.
+    pub fn may_name_host(&self, type_id: &str) -> bool {
+        matches!(self, Caller::Owner(_)) || self.may_read_type(type_id)
+    }
+
     pub fn may_read_every_type(&self) -> bool {
         self.holds_every_type(Level::Read)
     }

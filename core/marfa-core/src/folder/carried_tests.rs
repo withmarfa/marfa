@@ -659,7 +659,7 @@ fn a_carried_items_answers_land_on_its_record() {
             }
             "untaken" => {
                 untake_latest_save(&folder.core.conn().unwrap(), &edit, &a).unwrap();
-                assert!(state::untaken(&record().record().content_hash));
+                assert!(record().record().untaken());
                 settled_queue(&folder);
                 rename(dir.path(), "note.bin", "back.md");
                 folder.scan().unwrap();
@@ -1235,6 +1235,7 @@ fn a_refused_line_of_a_carried_item_clears_when_its_edge_is_made_later() {
     };
     let mut record = state::records_of(&conn, &a).unwrap().remove(0);
     record.bound.writes.refused.push(state::Refused {
+        write: None,
         change: state::Change::Edge { line, shown: true },
         save: 1,
         reason: "refused".into(),

@@ -3,7 +3,9 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::{Folder, copy_changed, lists::Lists, plainly_inside, pull::TakenAway, state};
+use super::{
+    Folder, copy_changed, lists::Lists, plainly_inside, pull::TakenAway, pull::misread, state,
+};
 use crate::Result;
 
 /// A file the folder keeps whose item the folder's query does not match.
@@ -187,10 +189,8 @@ impl Folder {
             }
             Some(_) => {}
         }
-        if row.held.is_some() || row.holds_refusal() {
-            return Ok(Some(
-                "an edit of it was held or refused, and mending that is the person's".into(),
-            ));
+        if let Some(why) = self.untaken_edit(row)? {
+            return Ok(Some(why.into()));
         }
         if !row.writes.queued.is_empty()
             || crate::store::item_waits(&*self.core.conn()?, &row.item_id)?
@@ -198,6 +198,7 @@ impl Folder {
             return Ok(Some("an edit of it waits to be sent".into()));
         }
         Ok(match self.read(self.root.join(&row.path)) {
+            Ok(found) if misread(row, &found) => Some("it holds text its item does not".into()),
             Ok(found) if row.written_hash.as_deref() == Some(state::hash(&found).as_str()) => None,
             Ok(_) => Some("its bytes differ from what the folder wrote".into()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

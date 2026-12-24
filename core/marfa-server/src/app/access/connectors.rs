@@ -118,7 +118,7 @@ impl Mapped {
         self.held = Some(held);
     }
 
-    fn opens(&self, type_id: &str, source: &str) -> bool {
+    pub fn opens(&self, type_id: &str, source: &str) -> bool {
         self.shared.iter().any(|held| held == type_id)
             && self
                 .held
@@ -130,7 +130,7 @@ impl Mapped {
         self.reach.iter().any(|held| held == type_id)
     }
 
-    fn reads(&self, type_id: &str) -> bool {
+    pub fn reads(&self, type_id: &str) -> bool {
         self.writes(type_id) || self.returning.iter().any(|(from, _)| from == type_id)
     }
 
@@ -234,11 +234,11 @@ impl Caller {
         self.require_item_type(to, source, Level::Write)
     }
 
-    pub fn require_cascade_onto(&self, type_id: &str, source: &str) -> Result<()> {
+    pub fn require_taken_under(&self, type_id: &str, source: &str) -> Result<()> {
         if self.mapped_onto(type_id, source) {
             return Ok(());
         }
-        self.require_cascade_to(type_id)
+        self.require_taken(type_id)
     }
 
     pub fn by_type_map(&self) -> Caller {

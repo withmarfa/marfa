@@ -18,8 +18,10 @@ use crate::app::archive::{
 };
 use crate::app::blobs::Hash;
 use crate::app::blobs::files::{CHUNK, FolderFile};
+use crate::app::blobs::references::listing;
 use crate::app::blobs::restore::{Arriving, Named, Sealed, Spool};
 use crate::app::catalog::{Catalog, Origin};
+use crate::app::items::restored::restored_source;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::{plugins, sources, stored, types};
 
@@ -53,6 +55,13 @@ fn too_long(file: LineFile, row: usize, cap: usize) -> Refusal {
     ))
     .with_detail("entry", file.name())
     .with_detail("line", row)
+}
+
+/// An archived item's type, and the source it is restored under: empty where the line gives none.
+pub(super) fn sort_of(item: &Value) -> Option<(String, String)> {
+    let text = |key: &str| item.get(key).and_then(Value::as_str);
+    let source = restored_source(text("source").unwrap_or_default());
+    Some((text("type")?.to_string(), source))
 }
 
 #[derive(Default)]
@@ -169,6 +178,12 @@ impl Registrations {
 
 pub struct Received {
     pub manifest: Manifest,
+    // Read back from this instance's own backup destination, each part checked, never sent.
+    pub own_backup: bool,
+    // The digests a line lends that `files.ndjson.gz` does not list.
+    pub unlisted: BTreeSet<Hash>,
+    // Each type and source an item line gives.
+    pub sorts: BTreeSet<(String, String)>,
     pub registrations: Registrations,
     pub spools: [crate::app::blobs::Scratch; LINE_FILES.len()],
     pub snapshots: Ids,
@@ -258,6 +273,8 @@ struct Rows {
     setting_keys: HashSet<String>,
     type_names: Vec<String>,
     snapshots: Ids,
+    unlisted: BTreeSet<Hash>,
+    sorts: BTreeSet<(String, String)>,
     read: [usize; LINE_FILES.len()],
     kinds: [u64; KINDS.len()],
     unknown_kinds: Vec<String>,
@@ -394,6 +411,8 @@ impl Rows {
             setting_keys: HashSet::new(),
             type_names: Vec::new(),
             snapshots: Ids::default(),
+            unlisted: BTreeSet::new(),
+            sorts: BTreeSet::new(),
             read: [0; LINE_FILES.len()],
             kinds: [0; KINDS.len()],
             unknown_kinds: Vec::new(),
@@ -703,10 +722,9 @@ impl Rows {
                     .then(|| icon.as_str().unwrap_or_default().to_string());
                 registrations.icons.push((type_id.to_string(), drawn));
             }
-            "source" => registrations.sources.push(sources::archived(
-                body,
-                crate::app::items::restored::restored_source,
-            )?),
+            "source" => registrations
+                .sources
+                .push(sources::archived(body, restored_source)?),
             "setting" => {
                 let (key, text) = stored::archived(body)?;
                 if !self.setting_keys.insert(key.clone()) {
@@ -838,6 +856,8 @@ impl Rows {
         let item = &line["item"];
         let id = item.get("id").and_then(Value::as_str);
         let version = item.get("version").and_then(Value::as_i64).unwrap_or(0);
+        self.lending(line);
+        self.sorts.extend(sort_of(item));
         if let (Some(held), Some(type_id)) =
             (id.and_then(bits), item.get("type").and_then(Value::as_str))
         {
@@ -868,6 +888,20 @@ impl Rows {
         Ok(())
     }
 
+    fn lending(&mut self, line: &Value) {
+        let extensions = line
+            .get("lending_extensions")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(Map::values);
+        for listed in line.get("lending_blobs").into_iter().chain(extensions) {
+            let unlisted = listing(Some(listed))
+                .filter(|digest| !self.files.contains_key(*digest))
+                .filter_map(|digest| Hash::parse(digest).ok());
+            self.unlisted.extend(unlisted);
+        }
+    }
+
     fn mark_types(&self) -> HashMap<String, String> {
         self.marked_with
             .iter()
@@ -880,6 +914,7 @@ impl Rows {
     }
 
     fn edge_line(&mut self, line: &Value, row: usize) -> Result<()> {
+        self.lending(line);
         let Some(catalog) = &self.catalog else {
             return Ok(());
         };
@@ -1329,6 +1364,9 @@ impl Intake {
         };
         Ok(Received {
             manifest,
+            own_backup: false,
+            unlisted: rows.unlisted,
+            sorts: rows.sorts,
             registrations,
             spools: [files, instance, items, versions, edges, row_lines],
             snapshots: rows.snapshots,

@@ -409,7 +409,11 @@ describe("an edge that cascades on delete takes write on its to item's type", ()
 describe("registering an edge type that cascades over stored edges", () => {
   let registrar: MarfaClient;
 
-  async function storedEdge(id: string, to: string): Promise<void> {
+  async function storedEdge(
+    id: string,
+    to: string,
+    source?: string,
+  ): Promise<void> {
     const made = await client.registerEdgeType({
       id,
       label: "Orphaning test edge type",
@@ -417,9 +421,8 @@ describe("registering an edge type that cascades over stored edges", () => {
       cascade_on_delete: "orphan",
     });
     expect(made.status).toBe(201);
-    const from = await noteBy(client);
     const edge = await client.createEdge({
-      from_id: from,
+      from_id: source ?? (await noteBy(client)),
       to_id: to,
       edge_type: id,
     });
@@ -434,6 +437,11 @@ describe("registering an edge type that cascades over stored edges", () => {
     label: "Cascading test edge type",
     cardinality: "many-to-many" as const,
     cascade_on_delete: "cascade" as const,
+  });
+
+  const withHosts = (id: string) => ({
+    ...cascading(id),
+    cascade_on_delete: "with-hosts" as const,
   });
 
   beforeAll(async () => {
@@ -472,6 +480,53 @@ describe("registering an edge type that cascades over stored edges", () => {
     const registered = await registrar.registerEdgeType(cascading(id));
     expect(registered.status, JSON.stringify(registered.error)).toBe(201);
     trackEdgeType(ctx, id);
+  });
+
+  it("refuses a registration that would send a stored edge's from item, of a type the key may not write, to the bin with its hosts, without naming the type", async () => {
+    const id = `mock.stored-part.${ctx.runId}`;
+    const [host, part] = [await noteBy(client), await bookmark()];
+    await storedEdge(id, host, part);
+
+    const refused = await registrar.registerEdgeType(withHosts(id));
+    expect(refused.status).toBe(403);
+    expect(refused.error?.error.code).toBe("type_not_permitted");
+    expect(JSON.stringify(refused.error)).not.toContain("core.bookmark");
+    expect(JSON.stringify(refused.error)).not.toContain(part);
+    expect((await registrar.deleteItem(host)).status).toBe(200);
+    expect((await client.getItem(part)).data.item.state).toBe("active");
+
+    // The witness: registered by a key that may write the bookmark, the edge
+    // takes it with the note.
+    expect((await registrar.restoreItem(host)).status).toBe(200);
+    const registered = await client.registerEdgeType(withHosts(id));
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    trackEdgeType(ctx, id);
+    expect((await registrar.deleteItem(host)).status).toBe(200);
+    expect((await client.getItem(part, "any")).data.item.state).toBe("trashed");
+  });
+
+  it("registers an edge type whose from items go with their hosts over stored edges from items the key may write, and draws one from its own item to an item it may only read", async () => {
+    const id = `mock.stored-own-part.${ctx.runId}`;
+    const host = await bookmark();
+    await storedEdge(id, host);
+    const registered = await registrar.registerEdgeType(withHosts(id));
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    trackEdgeType(ctx, id);
+
+    const own = await noteBy(registrar);
+    const line = { from_id: own, to_id: host, edge_type: id };
+    const made = await registrar.createEdge(line);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    trackEdge(ctx, made.data.edge.id);
+    const back = await registrar.createEdge({
+      from_id: await bookmark(),
+      to_id: own,
+      edge_type: id,
+    });
+    expect(refusal(back)).toEqual({
+      code: "type_not_permitted",
+      grant: bookmarkWrite,
+    });
   });
 
   it("answers an id a registered edge type holds as a conflict before it asks for write on the stored to items", async () => {
