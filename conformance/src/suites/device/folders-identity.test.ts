@@ -2453,7 +2453,7 @@ describe("what a discard does for the file of a refused write", () => {
         await made.folder.device().text(["discard", refusedWrite]),
       ).toMatchObject({
         ok: true,
-        value: `discarded ${refusedWrite} and what it carried; the next pull writes the item over the file, or removes the file where its item has left the folder`,
+        value: `discarded ${refusedWrite} and what it carried; the next pull writes the item over the file, or removes the file where its item has left the folder\n`,
       });
       expect(await flag()).toBeFalsy();
       expect((await made.folder.pull()).ok).toBe(true);
