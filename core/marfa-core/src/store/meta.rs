@@ -59,15 +59,31 @@ pub(crate) struct LogProgress {
     pub(crate) print: String,
 }
 
+impl LogProgress {
+    pub(crate) fn at(cursor: String, kind: &str, payload: &crate::wire::EventPayload) -> Self {
+        let fingerprint = payload.event_fingerprint.clone();
+        LogProgress {
+            cursor,
+            fingerprint: fingerprint.filter(|print| valid_event_fingerprint(print)),
+            print: super::restored::event_print(kind, payload),
+        }
+    }
+
+    /// As for [`LogPosition::reading`].
+    pub(crate) fn reading(&self) -> (String, Option<String>, Option<(u64, String)>) {
+        (
+            self.cursor.clone(),
+            self.fingerprint.clone(),
+            crate::reach::cursor(&self.cursor).map(|at| (at, self.print.clone())),
+        )
+    }
+}
+
 impl LogPosition {
     /// The cursor a read of the log starts from, with the fingerprint and anchor it compares.
     pub(crate) fn reading(&self) -> (String, Option<String>, Option<(u64, String)>) {
         match &self.progress {
-            Some(progress) => (
-                progress.cursor.clone(),
-                progress.fingerprint.clone(),
-                crate::reach::cursor(&progress.cursor).map(|at| (at, progress.print.clone())),
-            ),
+            Some(progress) => progress.reading(),
             None => (
                 self.cursor.clone(),
                 self.fingerprint.clone(),
@@ -114,12 +130,7 @@ pub(crate) fn log_progressed(conn: &Connection, progress: LogProgress) -> Result
     let Some(mut position) = log_position(conn)? else {
         return Ok(());
     };
-    position.progress = Some(LogProgress {
-        fingerprint: progress
-            .fingerprint
-            .filter(|print| valid_event_fingerprint(print)),
-        ..progress
-    });
+    position.progress = Some(progress);
     meta_set(conn, META_LOG_POSITION, &serde_json::to_string(&position)?)
 }
 

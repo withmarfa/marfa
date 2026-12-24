@@ -611,92 +611,120 @@ pub(crate) fn receipts_seen_in(
     if let Some(rows) = &payload.rows {
         return crate::restored_rows::seen_by(conn, rows);
     }
-    let (subject, carried, fingerprint) = match (&payload.item, &payload.edge) {
-        (Some(item), _) => (
-            Subject::Item,
-            (
-                item.id.as_str(),
-                item.version,
-                item.updated_at.as_str(),
-                item.created_at.as_str(),
-            ),
-            item.fingerprint(),
-        ),
-        (None, Some(edge)) => (
-            Subject::Edge,
-            (
-                edge.id.as_str(),
-                edge.version,
-                edge.updated_at.as_str(),
-                edge.created_at.as_str(),
-            ),
-            Some(edge.fingerprint()),
-        ),
-        (None, None) => return Ok(()),
-    };
-    let (id, version, updated_at, created_at) = carried;
-    let event = Stamp {
-        version,
-        updated_at: updated_at.to_string(),
+    let Some(row) = CarriedRow::of(payload) else {
+        return Ok(());
     };
     let gone = removes_row(kind);
-    if gone || fingerprint.is_some() {
+    if gone || row.fingerprint.is_some() {
         take_event(
             conn,
             &Taken {
-                subject,
-                id,
-                created_at: Some(created_at),
-                version,
-                fingerprint: fingerprint.as_deref(),
+                subject: row.subject,
+                id: row.id,
+                created_at: Some(row.created_at),
+                version: row.version,
+                fingerprint: row.fingerprint.as_deref(),
             },
             gone,
         )?;
     }
-    let removed = gone || kind == "item.trashed";
-    for receipt in receipts_where(
-        conn,
-        "WHERE subject = ?1 AND id = ?2 AND seen = 0",
-        params![subject_name(subject), id],
-    )? {
+    for receipt in shown_by(conn, kind, payload, life)? {
         if receipt.removal {
-            // A move to the bin keeps the version, so another client's at the
-            // same version is told from this device's own by its time: the
-            // read after the removal, where one found the row in the bin.
-            let own = receipt.version.is_none_or(|over| version >= over)
-                && receipt
-                    .stamp()
-                    .is_none_or(|removed| !removed.later_than(&event));
-            if removed && own {
-                conn.prepare_cached(
-                    "UPDATE answer_receipts SET seen = 1, updated_at = ?2
-                      WHERE write_id = ?1 AND seen = 0",
-                )?
-                .execute(params![receipt.write_id, updated_at])?;
-            }
-            continue;
-        }
-        // `device/fingerprint-missing-compared`: a receipt kept with no fingerprint is shown by number and time.
-        let at_or_after = receipt
-            .stamp()
-            .is_none_or(|taken| !taken.later_than(&event));
-        // A purge can carry a restored server's row, or that of a life the ID had before.
-        let of_life = !gone || life.is_none_or(|held| held == created_at);
-        let shown = of_life
-            && match receipt.answered() {
-                Some((at, print)) => {
-                    at == version
-                        && fingerprint.as_deref() == Some(print)
-                        && (gone || !receipt.moves_state() || at_or_after)
-                }
-                None if gone => receipt.version.is_none_or(|at| version >= at),
-                None => at_or_after,
-            };
-        if shown {
+            conn.prepare_cached(
+                "UPDATE answer_receipts SET seen = 1, updated_at = ?2
+                  WHERE write_id = ?1 AND seen = 0",
+            )?
+            .execute(params![receipt.write_id, row.updated_at])?;
+        } else {
             mark_seen(conn, &receipt.write_id)?;
         }
     }
     Ok(())
+}
+
+struct CarriedRow<'a> {
+    subject: Subject,
+    id: &'a str,
+    version: i64,
+    updated_at: &'a str,
+    created_at: &'a str,
+    fingerprint: Option<String>,
+}
+
+impl<'a> CarriedRow<'a> {
+    fn of(payload: &'a EventPayload) -> Option<Self> {
+        match (&payload.item, &payload.edge) {
+            (Some(item), _) => Some(CarriedRow {
+                subject: Subject::Item,
+                id: &item.id,
+                version: item.version,
+                updated_at: &item.updated_at,
+                created_at: &item.created_at,
+                fingerprint: item.fingerprint(),
+            }),
+            (None, Some(edge)) => Some(CarriedRow {
+                subject: Subject::Edge,
+                id: &edge.id,
+                version: edge.version,
+                updated_at: &edge.updated_at,
+                created_at: &edge.created_at,
+                fingerprint: Some(edge.fingerprint()),
+            }),
+            (None, None) => None,
+        }
+    }
+}
+
+/// The unseen receipts of an item or an edge that an event shows the server holds, recording nothing.
+pub(crate) fn shown_by(
+    conn: &Connection,
+    kind: &str,
+    payload: &EventPayload,
+    life: Option<&str>,
+) -> Result<Vec<Receipt>, CoreError> {
+    let Some(row) = CarriedRow::of(payload) else {
+        return Ok(Vec::new());
+    };
+    let event = Stamp {
+        version: row.version,
+        updated_at: row.updated_at.to_string(),
+    };
+    let gone = removes_row(kind);
+    let removed = gone || kind == "item.trashed";
+    let shows = |receipt: &Receipt| {
+        // `device/fingerprint-missing-compared`: a receipt kept with no fingerprint is shown by number and time.
+        let at_or_after = receipt
+            .stamp()
+            .is_none_or(|taken| !taken.later_than(&event));
+        if receipt.removal {
+            // A move to the bin keeps the version, so another client's at the
+            // same version is told from this device's own by its time: the
+            // read after the removal, where one found the row in the bin.
+            return removed
+                && at_or_after
+                && receipt.version.is_none_or(|over| row.version >= over);
+        }
+        // A purge can carry a restored server's row, or that of a life the ID had before.
+        if gone && life.is_some_and(|held| held != row.created_at) {
+            return false;
+        }
+        match receipt.answered() {
+            Some((at, print)) => {
+                at == row.version
+                    && row.fingerprint.as_deref() == Some(print)
+                    && (gone || at_or_after || !receipt.moves_state())
+            }
+            None if gone => receipt.version.is_none_or(|at| row.version >= at),
+            None => at_or_after,
+        }
+    };
+    let mut receipts = receipts_where(
+        conn,
+        "WHERE subject = ?1 AND id = ?2 AND seen = 0",
+        params![subject_name(row.subject), row.id],
+    )?;
+    receipts.retain(shows);
+    Ok(receipts)
 }
 
 fn held_row<T: serde::de::DeserializeOwned>(
@@ -856,7 +884,7 @@ pub(crate) fn release_purged(
     Ok(released)
 }
 
-fn mark_seen(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+pub(crate) fn mark_seen(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
     conn.prepare_cached("UPDATE answer_receipts SET seen = 1 WHERE write_id = ?1")?
         .execute([write_id])?;
     Ok(())
@@ -867,7 +895,7 @@ pub(crate) fn edge_write_followed(conn: &Connection, receipt: &Receipt) -> Resul
     if receipt.subject != Subject::Edge {
         return Ok(false);
     }
-    let followed = conn
+    Ok(conn
         .prepare_cached(
             "SELECT 1 FROM answer_receipts
               WHERE subject = 'edge' AND id = ?1 AND write_id <> ?2
@@ -879,11 +907,7 @@ pub(crate) fn edge_write_followed(conn: &Connection, receipt: &Receipt) -> Resul
             |_| Ok(()),
         )
         .optional()?
-        .is_some();
-    if followed {
-        mark_seen(conn, &receipt.write_id)?;
-    }
-    Ok(followed)
+        .is_some())
 }
 
 pub(crate) fn removal_read(
@@ -1100,6 +1124,15 @@ pub(crate) fn unseen_receipts(conn: &Connection, before: i64) -> Result<Vec<Rece
         "WHERE seen = 0 AND answered_at < ?1 ORDER BY answered_at",
         [before],
     )
+}
+
+pub(crate) fn unseen_count(conn: &Connection) -> Result<usize, CoreError> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM answer_receipts WHERE seen = 0",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(usize::try_from(count).unwrap_or_default())
 }
 
 pub(crate) fn removal_receipts(conn: &Connection) -> Result<Vec<Receipt>, CoreError> {
@@ -3086,6 +3119,37 @@ pub(crate) const CHECKS_PENDING: &str = "restore_checks_pending";
 pub(crate) fn stream_unchecked(conn: &Connection) -> Result<bool, CoreError> {
     Ok(super::meta_get(conn, META_STREAM_UNCHECKED)?.is_some())
 }
+
+/// On the store's clock, when the last stream whose events were all taken to the head was asked for.
+const META_CAUGHT_UP: &str = "caught_up_at";
+
+pub(crate) fn caught_up(conn: &Connection, opened: i64) -> Result<(), CoreError> {
+    if in_folder(conn)? {
+        super::meta_set(conn, META_CAUGHT_UP, &opened.to_string())?;
+    }
+    Ok(())
+}
+
+/// `folder-setup/own-write-unread`: whether the copy holds an item behind the server's answer to this device's own write of it, with the read after that answer still owed and no catch-up completed since.
+pub(crate) fn behind_own_write(conn: &Connection) -> Result<bool, CoreError> {
+    let caught_up: i64 = super::meta_get(conn, META_CAUGHT_UP)?
+        .and_then(|opened| opened.parse().ok())
+        .unwrap_or(i64::MIN);
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (
+           SELECT 1 FROM read_backs AS owed
+             CROSS JOIN items ON items.id = owed.id
+             CROSS JOIN answer_receipts AS answer
+               ON answer.subject = 'item' AND answer.id = owed.id
+              AND answer.version > items.version AND answer.answered_at > ?1
+            WHERE owed.subject = 'item')",
+        [caught_up],
+        |row| row.get(0),
+    )?)
+}
+
+/// The reason a folder gives for writing no file while [`behind_own_write`].
+pub(crate) const OWN_WRITE_UNREAD: &str = "own_write_unread";
 
 /// `folder-setup/restored-stops`: in a folder's store, keeps the mark that stops the folder until `folders remove`, and answers the expiry that ends the operation. Elsewhere `None`, and device recovery runs.
 pub(crate) fn rolled_back(conn: &Connection) -> Result<Option<CoreError>, CoreError> {

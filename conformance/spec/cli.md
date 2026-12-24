@@ -968,6 +968,14 @@ When `login` asks a server whose discovery names `profile.username:write` for a 
 
 **Tests:** `cli/login.test.ts › signs in with a device code approved in a browser session, and the token reaches the data plane`.
 
+### `cli/login-app-data`
+
+When `login` without `--scope` asks a server whose discovery names `app.*:read` and `app.*:write` for a device code, the CLI MUST ask for both.
+
+**Reason:** `*:read` and `*:write` reach no app's own data (`keys-and-oauth/content-excludes-app`), so without them an owner signed in with the command line could not list, read or export what apps keep, and the command line does every owner task.
+
+**Tests:** `cli/login.test.ts › signs in with a device code approved in a browser session, and the token reaches the data plane`.
+
 ### `cli/login-fresh-sign-in`
 
 When a person runs `login` with `--fresh-sign-in`, the CLI MUST send `max_age=0` with its device authorization request.

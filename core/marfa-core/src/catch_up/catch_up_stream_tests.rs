@@ -297,6 +297,86 @@ fn a_catch_up_stopped_while_it_renews_or_opens_again_ends_canceled() {
     assert_eq!(server.seen("/events").len(), 1);
 }
 
+fn held(frames: Vec<String>) -> Answer {
+    stream(
+        frames,
+        Then::Hold {
+            keepalive: None,
+            lasting: None,
+        },
+    )
+}
+
+fn opened_for(core: &Core, whole_stream: Duration) {
+    core.watch.set_follow_pace(Pace {
+        whole_stream,
+        ..PACE
+    });
+}
+
+#[test]
+fn a_catch_up_longer_than_one_opening_goes_on_from_the_last_event_it_took() {
+    let server = Scripted::start();
+    server.on("/types", vec![types(&[(NOTE, None)])]);
+    server.on(
+        "/events",
+        vec![
+            held(vec![
+                stream_cursor("14"),
+                created("n1", "11"),
+                created("n2", "12"),
+            ]),
+            held(vec![stream_cursor("14")]),
+            held(vec![stream_cursor("14"), created("n3", "13")]),
+            stream(
+                vec![
+                    stream_cursor("14"),
+                    created("n4", "14"),
+                    stream_live(Some("14")),
+                ],
+                Then::End,
+            ),
+        ],
+    );
+    let (_dir, core) = hydrated(&server);
+    opened_for(&core, MS(300));
+
+    let report = core.catch_up().unwrap();
+
+    assert_eq!(report.applied, 4);
+    assert_eq!(stored_cursor(&core).as_deref(), Some("14"));
+    // Each from the event before the last taken, which the copy compares (`device/fingerprint-missing-resumes-before-last`).
+    assert_eq!(
+        asked_from(&server),
+        ["10", "11", "11", "12"].map(|cursor| Some(cursor.to_string()))
+    );
+}
+
+#[test]
+fn a_catch_up_whose_openings_bring_nothing_new_ends_after_three_and_says_so() {
+    let server = Scripted::start();
+    server.on("/types", vec![types(&[(NOTE, None)])]);
+    server.on(
+        "/events",
+        vec![
+            held(vec![stream_cursor("14"), created("n1", "11")]),
+            // The event taken already, sent again, is no progress.
+            held(vec![stream_cursor("14"), created("n1", "11")]),
+        ],
+    );
+    let (_dir, core) = hydrated(&server);
+    opened_for(&core, MS(300));
+
+    let error = core.catch_up().unwrap_err();
+
+    assert!(
+        matches!(&error, CoreError::Network(said) if said.contains("no new event in 3 openings")),
+        "{error:?}"
+    );
+    assert_eq!(stored_cursor(&core).as_deref(), Some("11"));
+    assert_eq!(server.seen("/events").len(), 4);
+}
+
 #[test]
 fn a_catch_up_without_the_marker_stops_on_silence_at_the_last_row_applied() {
     let server = Scripted::start();

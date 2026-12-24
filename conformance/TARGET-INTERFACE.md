@@ -1252,7 +1252,9 @@ device is judged by the binding fixtures when it supplies what follows.
   its environment, and `fault(null)` takes it away. The host is one process
   for the whole fixture, so a fault set in the fixture's own environment does
   not reach it. `clock-offset=<ms>` moves the clock the store stamps its
-  times by, so a fixture can let a claim lapse.
+  times by, so a fixture can let a claim lapse. `whole-stream=<ms>` sets how
+  long one opening of a catch-up's stream may last, which is two minutes
+  otherwise.
 
 A release build has no `testHooks`, no `testClock` and no faults: a fixture
 that uses them fails on a module built `--release`, naming that. The module's build

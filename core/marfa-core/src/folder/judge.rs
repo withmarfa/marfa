@@ -44,6 +44,16 @@ pub(super) struct Judging {
     looked_at: HashMap<String, (Option<Hold>, Vec<String>)>,
     /// Judging stopped because the server was out of reach or the disk full, with files left to judge.
     pub(super) cut: bool,
+    pub(super) limited: Option<super::Limited>,
+}
+
+impl Judging {
+    pub(super) fn limit_alone(self) -> Judging {
+        Judging {
+            limited: self.limited,
+            ..Judging::default()
+        }
+    }
 }
 
 fn hold_of(bound: &state::Bound) -> (Option<Hold>, Vec<String>) {
@@ -128,11 +138,18 @@ impl Folder {
             held.iter()
                 .map(|bound| (bound.path.clone(), hold_of(bound))),
         );
+        if watched && self.behind_own_write()? {
+            judging.cut = true;
+            return Ok(queued);
+        }
         // Judged on what the server holds now, so a copy another directory or device made is found; a watch's stream keeps the copy current itself.
         if !watched {
             match self.core.catch_up() {
                 Ok(_) => {}
-                Err(error) if error.is_environmental() => return Ok(queued),
+                Err(error) if error.is_environmental() => {
+                    judging.limited = super::Limited::by(&error);
+                    return Ok(queued);
+                }
                 // A copy that must be read again first is the sync's to rebuild; the files are judged on a later pass.
                 Err(CoreError::CopyExpired { .. }) => return Ok(queued),
                 Err(error) => return Err(error),
@@ -156,6 +173,7 @@ impl Folder {
                     crate::telemetry::degraded!(&error);
                     if out_for_every_file(&error) {
                         judging.cut = true;
+                        judging.limited = super::Limited::by(&error);
                         break;
                     }
                 }

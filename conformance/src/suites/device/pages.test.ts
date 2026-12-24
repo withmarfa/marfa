@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
+import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   answers,
@@ -24,7 +24,10 @@ import {
   type RecordedRequest,
 } from "../../device/scripted-server.js";
 import {
+  acceptUploads,
+  fileOf,
   folderHarness,
+  hashOf,
   hydratedHarness,
   type FolderHarness,
   type Harness,
@@ -271,6 +274,7 @@ async function queue(
     edges?: boolean;
     tags?: string[];
     alone?: (at: number) => boolean;
+    body?: string;
   } = {},
 ): Promise<{ notes: QueuedWrite[]; edges: QueuedWrite[] }> {
   const notes: QueuedWrite[] = [];
@@ -279,7 +283,10 @@ async function queue(
     const note = value(
       await harness.device.create({
         type: "core.note",
-        properties: { title: `Note ${String(at)}`, body: "text" },
+        properties: {
+          title: `Note ${String(at)}`,
+          body: options.body ?? "text",
+        },
         ...(options.tags === undefined ? {} : { tags: options.tags }),
         ...(options.alone?.(at) === true ? { state: "archived" as const } : {}),
       }),
@@ -302,6 +309,27 @@ async function queue(
 
 async function drain(harness: Harness): Promise<DrainReport> {
   return value(await harness.device.drain());
+}
+
+/** The ids each page of a lane named, in the order the pages were sent. */
+function paged(door: Door, lane: "items" | "edges"): string[][] {
+  return door
+    .requests("POST", `/${lane}/bulk`)
+    .map((request) =>
+      (JSON.parse(request.body) as Record<string, { id: string }[]>)[lane]!.map(
+        (entry) => entry.id,
+      ),
+    );
+}
+
+function alone(door: Door): string[] {
+  return door
+    .requests("POST", "/items")
+    .map((request) => (JSON.parse(request.body) as ItemEntry).id);
+}
+
+function idsOf(writes: QueuedWrite[]): string[] {
+  return writes.map((write) => write.item_id ?? "");
 }
 
 function bulkReads(door: Door): string[][] {
@@ -1541,6 +1569,576 @@ describe("creates in pages", () => {
   });
 });
 
+describe("a page the server refuses whole", () => {
+  /** Refuses each page of items that holds `bad`, saying no more than that. */
+  const refusing =
+    (bad: string) =>
+    (request: RecordedRequest): Answer | undefined =>
+      request.pathname === "/items/bulk" && request.body.includes(bad)
+        ? refusal(400, "validation_error", "The body nests too deep")
+        : undefined;
+
+  it("sends an entry the refusal names on its own door, and the rest of the page in a page again, with its tags", async () => {
+    const made = await start("pages-refused-named");
+    harness = made.harness;
+    const { door } = made;
+    const { notes } = await queue(harness, 60, {
+      edges: true,
+      tags: ["alpha"],
+    });
+    const ids = idsOf(notes);
+    const bad = ids[37]!;
+    door.page = (request) => {
+      if (request.pathname !== "/items/bulk") return undefined;
+      const at = (
+        JSON.parse(request.body) as { items: ItemEntry[] }
+      ).items.findIndex((entry) => entry.id === bad);
+      return at < 0
+        ? undefined
+        : refusal(400, "validation_error", "Not allowed", {
+            errors: [
+              { path: `/items/${String(at)}/tags/0`, message: "Not allowed" },
+            ],
+          });
+    };
+
+    const drained = await drain(harness);
+
+    const rest = ids.filter((id) => id !== bad);
+    expect(paged(door, "items")).toEqual([ids, rest]);
+    expect(alone(door)).toEqual([bad]);
+    expect(door.requests("POST", "/items")[0]?.headers["idempotency-key"]).toBe(
+      notes[37]?.idempotency_key,
+    );
+    expect(
+      harness.server.requests
+        .filter((request) => /^\/items\/[^/]+\/tags$/.test(request.pathname))
+        .map((request) => request.pathname),
+      "a tag the page carried was sent again on its own door",
+    ).toEqual([`/items/${bad}/tags`]);
+    expect(paged(door, "edges").map((page) => page.length)).toEqual([59]);
+    expect(drained.undelivered, JSON.stringify(drained)).toBe(0);
+    expect(
+      drained.verdicts.filter((entry) => entry.verdict !== "accepted"),
+    ).toEqual([]);
+    expect(door.edges.size).toBe(60);
+    expect(rest.every((id) => door.tags.get(id)?.[0] === "alpha")).toBe(true);
+  });
+
+  it("halves a page refused with no entry named until the entry it is refused for goes alone, and pages the rest and the edges", async () => {
+    const made = await start("pages-refused-halved");
+    harness = made.harness;
+    const { door } = made;
+    const { notes } = await queue(harness, 110, { edges: true });
+    const ids = idsOf(notes);
+    const bad = ids[0]!;
+    door.page = refusing(bad);
+
+    const drained = await drain(harness);
+
+    const pages = paged(door, "items");
+    expect(pages.slice(0, 3)).toEqual([ids, ids.slice(0, 55), ids.slice(55)]);
+    // 110, 55, 27, 13, 6 and 3 hold it, each followed by the half that does not; the last leaves it alone.
+    expect(pages.length).toBeLessThanOrEqual(14);
+    expect(alone(door)).toContain(bad);
+    expect(alone(door).length).toBeLessThanOrEqual(2);
+    expect(paged(door, "edges").flat().length).toBeGreaterThanOrEqual(108);
+    expect(drained.undelivered, JSON.stringify(drained)).toBe(0);
+    expect(
+      drained.verdicts.filter((entry) => entry.verdict !== "accepted"),
+    ).toEqual([]);
+    expect(door.items.size).toBe(111);
+    expect(door.edges.size).toBe(110);
+  });
+
+  it("sends the rest of a page on its own doors after ten refusals with nothing taken, and goes on with the next page and the edges", async () => {
+    const made = await start("pages-refused-throughout");
+    harness = made.harness;
+    const { door } = made;
+    const { notes } = await queue(harness, 60, {
+      edges: true,
+      body: "text ".repeat(20_000),
+    });
+    const ids = idsOf(notes);
+    let first: string[] = [];
+    door.page = (request) => {
+      if (request.pathname !== "/items/bulk") return undefined;
+      const sent = (
+        JSON.parse(request.body) as { items: ItemEntry[] }
+      ).items.map((entry) => entry.id);
+      if (first.length === 0) first = sent;
+      return first.includes(sent[0]!)
+        ? refusal(413, "request_too_large", "Too large")
+        : undefined;
+    };
+
+    const drained = await drain(harness);
+
+    // The witness: the bytes of 60 notes make two pages.
+    expect(first.length).toBeGreaterThan(20);
+    expect(first.length).toBeLessThan(60);
+    const pages = paged(door, "items");
+    expect(pages).toHaveLength(11);
+    expect(pages.at(-1)).toEqual(ids.slice(first.length));
+    expect(alone(door)).toEqual(first);
+    expect(
+      door
+        .requests("POST", "/items")
+        .map((request) => request.headers["idempotency-key"]),
+    ).toEqual(notes.slice(0, first.length).map((note) => note.idempotency_key));
+    expect(paged(door, "edges").flat()).toHaveLength(60);
+    expect(drained.undelivered, JSON.stringify(drained)).toBe(0);
+    expect(door.items.size).toBe(61);
+    expect(door.edges.size).toBe(60);
+  });
+
+  it("leaves every write of a refused page unsent when a part of it is limited or refused for its credential, so they go in a page again", async () => {
+    for (const [label, cut] of [
+      ["limited", answers.rateLimited()],
+      ["unauthorized", answers.unauthorized()],
+    ] as const) {
+      const made = await start(`pages-refused-part-${label}`);
+      harness = made.harness;
+      const { door } = made;
+      const { notes } = await queue(harness, 120, { tags: ["alpha"] });
+      const ids = idsOf(notes);
+      let pages = 0;
+      door.page = () => {
+        pages += 1;
+        if (pages === 1) return refusal(400, "validation_error", "Too deep");
+        return pages === 2 ? cut : undefined;
+      };
+
+      const first = await drain(harness);
+
+      expect(paged(door, "items"), label).toEqual([ids, ids.slice(0, 60)]);
+      expect(first.answered, JSON.stringify(first)).toBe(0);
+      expect(door.items.size, label).toBe(1);
+
+      const second = await drain(harness);
+
+      expect(paged(door, "items").slice(2), label).toEqual([ids]);
+      expect(alone(door), label).toEqual([]);
+      expect(second.answered, JSON.stringify(second)).toBe(240);
+      await harness.stop();
+      harness = undefined;
+    }
+  });
+
+  it("sends the part whose answer was lost again one write at a time, and the parts not sent in a page", async () => {
+    const made = await start("pages-refused-part-lost");
+    harness = made.harness;
+    const { door } = made;
+    const { notes } = await queue(harness, 120);
+    const ids = idsOf(notes);
+    let pages = 0;
+    door.page = (request) => {
+      pages += 1;
+      if (pages === 1) return refusal(400, "validation_error", "Too deep");
+      if (pages > 2) return undefined;
+      for (const entry of (JSON.parse(request.body) as { items: ItemEntry[] })
+        .items)
+        door.hold(entry);
+      return { kind: "drop" };
+    };
+
+    const first = await drain(harness);
+
+    expect(first.undelivered, JSON.stringify(first)).toBe(120);
+
+    const second = await drain(harness);
+
+    expect(paged(door, "items")).toEqual([
+      ids,
+      ids.slice(0, 60),
+      ids.slice(60),
+    ]);
+    expect(alone(door)).toEqual(ids.slice(0, 60));
+    expect(second.answered, JSON.stringify(second)).toBe(120);
+    expect(second.verdicts.filter((entry) => entry.replayed)).toHaveLength(60);
+    expect(door.items.size).toBe(121);
+  });
+
+  it("sends the parts of a refused page a stop or the end of the process left unsent in a page by the next drain", async () => {
+    for (const end of ["stop", "kill"] as const) {
+      const made = await start(`pages-refused-part-${end}`);
+      harness = made.harness;
+      const { door } = made;
+      const { notes } = await queue(harness, 120);
+      const ids = idsOf(notes);
+      let release = (): void => {};
+      const until = new Promise<void>((resolve) => (release = resolve));
+      let pages = 0;
+      door.page = () => {
+        pages += 1;
+        if (pages === 1) return refusal(400, "validation_error", "Too deep");
+        return pages === 2
+          ? { kind: "gated", until, then: { kind: "drop" } }
+          : undefined;
+      };
+      const draining = harness.device.hold(["drain"]);
+      try {
+        await vi.waitFor(
+          () => {
+            expect(paged(door, "items"), draining.stderr).toHaveLength(2);
+          },
+          { timeout: 10_000, interval: 25 },
+        );
+        if (end === "stop") draining.interrupt();
+        else process.kill(draining.pid(), "SIGKILL");
+        await draining.exited();
+      } finally {
+        release();
+        await draining.stop();
+      }
+
+      const second = await drain(harness);
+
+      expect(paged(door, "items"), end).toEqual([
+        ids,
+        ids.slice(0, 60),
+        ids.slice(60),
+      ]);
+      expect(alone(door), end).toEqual(ids.slice(0, 60));
+      expect(second.undelivered, JSON.stringify(second)).toBe(0);
+      expect(door.items.size, end).toBe(121);
+      await harness.stop();
+      harness = undefined;
+    }
+  });
+});
+
+describe("files whose creates wait on their uploads", () => {
+  interface Added {
+    upload: QueuedWrite;
+    create: QueuedWrite;
+  }
+
+  async function add(
+    harness: Harness,
+    count: number,
+    options: { edges?: boolean; tags?: string[] } = {},
+  ): Promise<Added[]> {
+    const added: Added[] = [];
+    for (let at = 0; at < count; at += 1) {
+      const queued = value(
+        await harness.device.addFile(
+          fileOf(`file-${String(at)}.txt`, `the bytes of file ${String(at)}`),
+          { type: "core.file", tags: options.tags },
+        ),
+      );
+      const upload = queued.find((write) => write.kind === "upload_blob");
+      const create = queued.find((write) => write.kind === "create_item");
+      if (upload === undefined || create === undefined)
+        throw new Error(JSON.stringify(queued));
+      added.push({ upload, create });
+      if (options.edges === true) {
+        value(
+          await harness.device.createEdge({
+            source: create.item_id ?? "",
+            target: HELD,
+            type: "references",
+          }),
+        );
+      }
+    }
+    return added;
+  }
+
+  const createsOf = (added: Added[]) =>
+    added.map((file) => file.create.item_id ?? "");
+
+  it("sends the creates of files in a page after their uploads, with their tags and edges, in the same drain", async () => {
+    const made = await start("pages-files");
+    harness = made.harness;
+    const { door } = made;
+    acceptUploads(harness.server);
+    const added = await add(harness, 60, { edges: true, tags: ["alpha"] });
+
+    const drained = await drain(harness);
+
+    const uploads = door.requests("POST", "/blobs");
+    expect(uploads).toHaveLength(60);
+    expect(paged(door, "items")).toEqual([createsOf(added)]);
+    expect(door.requests("POST", "/items/bulk")[0]?.seq).toBeGreaterThan(
+      uploads.at(-1)?.seq ?? 0,
+    );
+    expect(alone(door)).toEqual([]);
+    expect(
+      harness.server.requests.filter((request) =>
+        /^\/items\/[^/]+\/tags$/.test(request.pathname),
+      ),
+    ).toHaveLength(0);
+    expect(paged(door, "edges").map((page) => page.length)).toEqual([60]);
+    expect(drained.undelivered, JSON.stringify(drained)).toBe(0);
+    expect(drained.held).toBe(0);
+    expect(drained.answered).toBe(240);
+    expect(
+      drained.verdicts.filter((entry) => entry.verdict !== "accepted"),
+    ).toEqual([]);
+  });
+
+  it("pages the other files' creates when the bytes of one cannot be read, and tries those bytes once in the drain", async () => {
+    const made = await start("pages-files-unreadable");
+    harness = made.harness;
+    const { door } = made;
+    acceptUploads(harness.server);
+    const added = await add(harness, 60, { edges: true });
+    const stuck = added[20]!;
+    const held = `${harness.device.store}.blobs/${(stuck.upload.blob ?? "").slice("sha256:".length)}`;
+    chmodSync(held, 0o000);
+
+    const first = await drain(harness);
+
+    expect(paged(door, "items")).toEqual([
+      createsOf(added.filter((file) => file !== stuck)),
+    ]);
+    expect(alone(door)).toEqual([]);
+    expect(first.undelivered, JSON.stringify(first)).toBe(1);
+    // Its create and its edge.
+    expect(first.held).toBe(2);
+    expect(first.unavailable).toBeNull();
+    const waiting = value(await harness.device.queue()).find(
+      (row) => row.id === stuck.upload.id,
+    );
+    expect(waiting?.verdict).toBeNull();
+    expect(waiting?.environmental_streak).toBe(1);
+
+    chmodSync(held, 0o600);
+    const second = await drain(harness);
+
+    expect(alone(door)).toEqual([stuck.create.item_id]);
+    expect(second.undelivered, JSON.stringify(second)).toBe(0);
+    expect(door.edges.size).toBe(60);
+  });
+
+  it("sends the bytes of a file the server no longer holds again, then its create, in the drain that paged it", async () => {
+    const made = await start("pages-files-bytes-gone");
+    harness = made.harness;
+    const { door } = made;
+    acceptUploads(harness.server);
+    const added = await add(harness, 60);
+    const gone = added[7]!;
+    door.entry = (entry, index) =>
+      entry.id === gone.create.item_id
+        ? {
+            index,
+            outcome: "errored",
+            error: { code: "blob_not_found", message: "No such file" },
+          }
+        : undefined;
+    door.single = () =>
+      door.requests("POST", "/blobs").length === 60
+        ? refusal(404, "blob_not_found", "No such file")
+        : undefined;
+
+    const drained = await drain(harness);
+
+    expect(door.requests("POST", "/blobs")).toHaveLength(61);
+    expect(alone(door)).toEqual([gone.create.item_id, gone.create.item_id]);
+    expect(drained.undelivered, JSON.stringify(drained)).toBe(0);
+    expect(drained.held).toBe(0);
+    expect(door.items.size).toBe(61);
+  });
+
+  it("refuses the create of a file whose upload is refused, and pages the others", async () => {
+    const made = await start("pages-files-refused-upload");
+    harness = made.harness;
+    const { door } = made;
+    const added = await add(harness, 60);
+    const refused = added[5]!;
+    harness.server.answer("POST", "/blobs", (request) =>
+      hashOf(request.raw) === refused.upload.blob
+        ? refusal(413, "request_too_large", "Too large")
+        : writeAnswers.uploaded(
+            hashOf(request.raw),
+            request.headers["content-type"] ?? "",
+            request.raw.length,
+          ),
+    );
+
+    const drained = await drain(harness);
+
+    expect(door.requests("POST", "/blobs")).toHaveLength(60);
+    expect(paged(door, "items")).toEqual([
+      createsOf(added.filter((file) => file !== refused)),
+    ]);
+    expect(alone(door)).toEqual([]);
+    const verdicts = new Map(
+      drained.verdicts.map((entry) => [entry.id, entry.verdict]),
+    );
+    expect(verdicts.get(refused.upload.id)).toBe("refused");
+    expect(verdicts.get(refused.create.id)).toBe("refused");
+    expect(drained.undelivered, JSON.stringify(drained)).toBe(0);
+  });
+
+  it("uploads no file twice in a drain where the credential may not", async () => {
+    const made = await start("pages-files-no-grant");
+    harness = made.harness;
+    const { door } = made;
+    const added = await add(harness, 60);
+    harness.server.answer("POST", "/blobs", () =>
+      refusal(403, "forbidden", "The key may not write files", {
+        grant: { kind: "type", name: "core.file", level: "write" },
+      }),
+    );
+
+    await drain(harness);
+
+    expect(door.requests("POST", "/blobs")).toHaveLength(60);
+    const verdicts = new Map(
+      value(await harness.device.queue()).map((row) => [row.id, row]),
+    );
+    for (const { upload, create } of added) {
+      expect(verdicts.get(upload.id)?.reason).toBe("credential_refused");
+      expect(verdicts.get(create.id)?.reason).toBe("awaiting_dependency");
+    }
+  });
+
+  it("sends the creates of files on their own doors, ahead of the delete queued behind their edges", async () => {
+    const made = await start("pages-files-before-a-delete");
+    harness = made.harness;
+    const { door } = made;
+    acceptUploads(harness.server);
+    const added = await add(harness, 60, { edges: true });
+    value(await harness.device.deleteItem(HELD));
+
+    const drained = await drain(harness);
+
+    expect(alone(door)).toEqual(createsOf(added));
+    const deletes = door.requests("DELETE", `/items/${HELD}`);
+    expect(deletes).toHaveLength(1);
+    const edges = [
+      ...door.requests("POST", "/edges"),
+      ...door.requests("POST", "/edges/bulk"),
+    ];
+    for (const request of edges)
+      expect(request.seq).toBeLessThan(deletes[0]?.seq ?? 0);
+    // The witness: an edge sent after the delete is refused, as its end is gone.
+    expect(door.edges.size).toBe(60);
+    expect(drained.undelivered, JSON.stringify(drained)).toBe(0);
+    expect(
+      drained.verdicts.filter((entry) => entry.verdict !== "accepted"),
+    ).toEqual([]);
+  });
+
+  it("pages the creates of files whose uploads a limit cut short once the next drain has sent the rest", async () => {
+    const made = await start("pages-files-limited");
+    harness = made.harness;
+    const { door } = made;
+    const added = await add(harness, 120);
+    let uploads = 0;
+    const { server } = harness;
+    server.answer("POST", "/blobs", (request) => {
+      uploads += 1;
+      return uploads === 61
+        ? answers.rateLimited()
+        : writeAnswers.uploaded(
+            hashOf(request.raw),
+            request.headers["content-type"] ?? "",
+            request.raw.length,
+          );
+    });
+
+    const first = await drain(harness);
+
+    expect(uploads).toBe(61);
+    expect(first.answered, JSON.stringify(first)).toBe(60);
+    // The 60 uploads left and all 120 creates.
+    expect(first.undelivered).toBe(180);
+    expect(first.retry_after_seconds).toBe(2);
+    expect(paged(door, "items")).toEqual([]);
+    expect(alone(door)).toEqual([]);
+
+    const second = await drain(harness);
+
+    expect(uploads).toBe(121);
+    expect(paged(door, "items")).toEqual([
+      createsOf(added.slice(0, 60)),
+      createsOf(added.slice(60)),
+    ]);
+    expect(alone(door)).toEqual([]);
+    expect(second.undelivered, JSON.stringify(second)).toBe(0);
+  });
+
+  it("counts no create held for its upload as undelivered once the credential is refused, and pages them in the next drain", async () => {
+    const made = await start("pages-files-credential");
+    harness = made.harness;
+    const { door } = made;
+    const added = await add(harness, 120);
+    let uploads = 0;
+    harness.server.answer("POST", "/blobs", (request) => {
+      uploads += 1;
+      return uploads === 61
+        ? refusal(401, "invalid_token", "No such key")
+        : writeAnswers.uploaded(
+            hashOf(request.raw),
+            request.headers["content-type"] ?? "",
+            request.raw.length,
+          );
+    });
+
+    const first = await drain(harness);
+
+    expect(uploads).toBe(61);
+    // The upload the server refused the credential for is answered too.
+    expect(first.answered, JSON.stringify(first)).toBe(61);
+    expect(first.stopped).not.toBeNull();
+    expect(first.undelivered).toBe(0);
+    expect(paged(door, "items")).toEqual([]);
+
+    const second = await drain(harness);
+
+    expect(second.stopped, JSON.stringify(second)).toBeNull();
+    expect(second.undelivered).toBe(0);
+    expect(paged(door, "items").flat().sort()).toEqual(createsOf(added).sort());
+    expect(alone(door)).toEqual([]);
+  });
+
+  it("pages the creates of files whose uploads a stop cut short in the next drain", async () => {
+    const made = await start("pages-files-stopped");
+    harness = made.harness;
+    const { door } = made;
+    const added = await add(harness, 60);
+    let release = (): void => {};
+    const until = new Promise<void>((resolve) => (release = resolve));
+    let uploads = 0;
+    harness.server.answer("POST", "/blobs", (request) => {
+      uploads += 1;
+      const taken = writeAnswers.uploaded(
+        hashOf(request.raw),
+        request.headers["content-type"] ?? "",
+        request.raw.length,
+      );
+      return uploads === 31 ? { kind: "gated", until, then: taken } : taken;
+    });
+    const draining = harness.device.hold(["drain"]);
+    try {
+      await vi.waitFor(
+        () => {
+          expect(uploads, draining.stderr).toBe(31);
+        },
+        { timeout: 10_000, interval: 25 },
+      );
+      draining.interrupt();
+      await draining.exited();
+      expect(draining.exitCode(), draining.stderr).toBe(3);
+    } finally {
+      release();
+      await draining.stop();
+    }
+    expect(paged(door, "items")).toEqual([]);
+
+    const second = await drain(harness);
+
+    expect(uploads).toBe(61);
+    expect([...paged(door, "items").flat(), ...alone(door)].sort()).toEqual(
+      createsOf(added).sort(),
+    );
+    expect(second.undelivered, JSON.stringify(second)).toBe(0);
+  });
+});
+
 describe("a folder's first sync", () => {
   it("sends its files and their placements in pages, in one push", async () => {
     folder = await folderHarness("pages-folder");
@@ -1576,6 +2174,66 @@ describe("a folder's first sync", () => {
       ),
     ).toHaveLength(60);
   });
+
+  it("has the items of its first five hundred uploads on the server when it is cut short at the next, and sends the rest in the next push", async () => {
+    for (const end of ["stop", "kill"] as const) {
+      folder = await folderHarness(`pages-folder-uploads-${end}`, {
+        settings: { query: { types: ["core.note", "core.file"] } },
+      });
+      const edges = new EdgeDoor();
+      const rows = scriptFolderWrites(folder, { edges });
+      for (let at = 0; at < 560; at += 1)
+        put(folder, `file-${String(at)}.bin`, `the bytes of ${String(at)}`);
+      let release = (): void => {};
+      const until = new Promise<void>((resolve) => (release = resolve));
+      let uploads = 0;
+      folder.server.answer("POST", "/blobs", (request) => {
+        uploads += 1;
+        const taken = writeAnswers.uploaded(
+          hashOf(request.raw),
+          request.headers["content-type"] ?? "",
+          request.raw.length,
+        );
+        return uploads === 501 ? { kind: "gated", until, then: taken } : taken;
+      });
+
+      const pushing = folder.folder.hold(["folders", "push", folder.dir]);
+      try {
+        await vi.waitFor(
+          () => {
+            expect(uploads, pushing.stderr).toBe(501);
+          },
+          { timeout: 60_000, interval: 25 },
+        );
+        if (end === "stop") pushing.interrupt();
+        else process.kill(pushing.pid(), "SIGKILL");
+        await pushing.exited();
+      } finally {
+        release();
+        await pushing.stop();
+      }
+
+      expect(rows.size, end).toBe(500);
+      expect(edges.edges.size, end).toBe(500);
+
+      const again = await folder.folder.push();
+
+      expect(again.ok, JSON.stringify(again)).toBe(true);
+      expect(rows.size, end).toBe(560);
+      expect(edges.edges.size, end).toBe(560);
+      // The one more is the upload whose answer never came.
+      expect(uploads, end).toBe(561);
+      expect(
+        folder.server.requests.filter(
+          (request) =>
+            request.method === "POST" && request.pathname === "/items",
+        ),
+        end,
+      ).toHaveLength(0);
+      await folder.stop();
+      folder = undefined;
+    }
+  }, 120_000);
 
   it("sends a file larger than a single request may carry on its own door, and the rest in pages", async () => {
     const large = "user.large_text";

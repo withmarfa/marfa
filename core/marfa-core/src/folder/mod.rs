@@ -57,7 +57,7 @@ pub use first::{FirstSync, Synced};
 pub(crate) use met::refusals_met;
 pub(crate) use paused::paused;
 pub use pull::{PullReport, copy_changed};
-pub use removal::{Confirmed, Restored};
+pub use removal::{Confirmed, Restored, WrittenBack};
 pub use retained::{KeptDiscarded, KeptFile, KeptForgotten, NotForgotten};
 mod health;
 #[cfg(all(test, debug_assertions))]
@@ -69,6 +69,7 @@ mod status;
 mod storage;
 mod sync;
 mod taking_back;
+mod turns;
 mod watch;
 mod watch_record;
 mod watched;
@@ -90,6 +91,7 @@ pub use storage::StorageCause;
 #[cfg(unix)]
 pub use storage::user_home;
 pub use sync::{CaughtPull, Removal, SendReport, SyncReport, UNLISTED_REPORT_KEPT};
+pub use turns::{Limited, Progress, Turn};
 pub use unmatched::{Unmatched, UnmatchedRemoved};
 pub use unsent::{UnsentChange, UnsentChanges, UnsentFile};
 pub use watch::{
@@ -286,6 +288,9 @@ pub struct ScanReport {
     /// where the pass made no call or a call failed with no answer.
     #[serde(skip)]
     pub lookup_answered: bool,
+    /// The limit a title lookup of the pass met, whose links then wait for the next scan.
+    #[serde(skip)]
+    pub limited: Option<Limited>,
     /// Whether the pass read the whole folder and journaled each bound file
     /// it found under no name in it.
     #[serde(skip)]
@@ -1025,6 +1030,33 @@ impl Folder {
             }),
             Err(error) => Err(error),
         }
+    }
+
+    pub(super) fn behind_own_write(&self) -> Result<bool> {
+        crate::store::restored::behind_own_write(&*self.core.conn()?)
+    }
+
+    /// Catches up where the copy is behind a write of this folder that the server answered, and answers whether it did.
+    pub(super) fn read_own_writes(&self) -> Result<bool> {
+        if !self.behind_own_write()? {
+            return Ok(false);
+        }
+        match self.catch_up() {
+            Ok(_) => Ok(true),
+            Err(CoreError::NoServer) => self.refuse_while_unread().map(|()| false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// `folder-setup/own-write-unread`
+    fn refuse_while_unread(&self) -> Result<()> {
+        if self.behind_own_write()? {
+            return Err(CoreError::StreamIncomplete {
+                reason: crate::store::restored::OWN_WRITE_UNREAD.into(),
+                server: None,
+            });
+        }
+        Ok(())
     }
 
     fn walked(&self, lists: &Lists) -> Walked {

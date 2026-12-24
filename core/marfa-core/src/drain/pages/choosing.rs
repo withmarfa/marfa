@@ -34,7 +34,7 @@ pub(super) fn candidates<'a>(
     core: &Core,
     lane: Lane,
     standing: &Standing<'a, '_>,
-    led: Option<&HashSet<&str>>,
+    in_order: Option<&HashSet<&str>>,
 ) -> Result<Found<'a>> {
     let conn = core.conn()?;
     let none = HashSet::new();
@@ -49,12 +49,8 @@ pub(super) fn candidates<'a>(
         }
     }
     for row in standing.all {
-        let unanswered = standing
-            .answers
-            .get(&row.id)
-            .is_some_and(|verdict| verdict.is_none());
         if row.kind != lane.kind()
-            || !unanswered
+            || !standing.unanswered(row)
             || row.follows.is_some()
             || row.environmental_streak != 0
             || answer_fault(row).is_some()
@@ -76,7 +72,12 @@ pub(super) fn candidates<'a>(
         );
         let held = match ready {
             Readiness::Ready => false,
-            Readiness::Held if led.is_some_and(|led| waits_for_answers(row, standing, led)) => true,
+            Readiness::Held
+                if in_order
+                    .is_some_and(|in_order| waits_for_answers(lane, row, standing, in_order)) =>
+            {
+                true
+            }
             _ => continue,
         };
         if crate::body::rule::lost_body(&conn, row)?.is_some() {
@@ -108,7 +109,8 @@ pub(super) fn candidates<'a>(
     })
 }
 
-/// The creates ready for a page, and the edge creates that wait only on writes not yet answered.
+/// The creates ready for a page, and those that wait only on writes not yet
+/// answered: for an item, only on uploads.
 pub(super) struct Found<'a> {
     pub(super) ready: Vec<Candidate<'a>>,
     pub(super) deferrable: Vec<&'a QueuedWrite>,
@@ -122,20 +124,22 @@ pub(super) struct Found<'a> {
 /// A later delete, or move into the bin, of any item leads every create of
 /// an edge queued before it: the server takes into the bin each item a
 /// cascading edge reaches from that item, and refuses an edge to one there.
+///
+/// A later create under a source key replaces the edges of each type it names
+/// on the row that holds the key, which it does not name.
 pub(super) fn led<'a>(standing: &Standing<'a, '_>) -> HashSet<&'a str> {
     let mut led = HashSet::new();
     let mut items: HashSet<&str> = HashSet::new();
     let mut edges: HashSet<&str> = HashSet::new();
     let mut links: HashSet<(&str, &str, &str)> = HashSet::new();
+    let mut replaced: HashSet<&str> = HashSet::new();
     let mut bins = false;
-    for row in standing.all.iter().rev() {
-        let unanswered = standing
-            .answers
-            .get(&row.id)
-            .is_some_and(|verdict| verdict.is_none());
-        if !unanswered {
-            continue;
-        }
+    for row in standing
+        .all
+        .iter()
+        .rev()
+        .filter(|row| standing.unanswered(row))
+    {
         led.extend(
             row.follows
                 .as_deref()
@@ -149,6 +153,7 @@ pub(super) fn led<'a>(standing: &Standing<'a, '_>) -> HashSet<&'a str> {
             .and_then(serde_json::Value::as_str);
         if row.kind == WriteKind::CreateEdge {
             let named = bins
+                || edge_type.is_some_and(|kind| replaced.contains(kind))
                 || [from, to]
                     .into_iter()
                     .flatten()
@@ -163,29 +168,89 @@ pub(super) fn led<'a>(standing: &Standing<'a, '_>) -> HashSet<&'a str> {
                 links.insert((from, to, kind));
             }
         } else {
-            bins |= row.kind.deletes_item()
-                || (row.kind == WriteKind::TransitionItem
-                    && row.body.get("state").and_then(serde_json::Value::as_str)
-                        == Some(ItemState::Trashed.as_str()));
-            let body_end = |key: &str| row.body.get(key).and_then(serde_json::Value::as_str);
-            // An edge write holds its edge's ends, which every sibling link
-            // shares: it names them only where it moves one.
-            let held = (!matches!(row.kind, WriteKind::UpdateEdge | WriteKind::DeleteEdge))
-                .then_some([from, to])
-                .into_iter()
-                .flatten();
-            items.extend(
-                held.chain([body_end("from_id"), body_end("to_id")])
-                    .flatten(),
-            );
+            bins |= bins_an_item(row);
+            items.extend(items_named(row));
+            if row.body.get("source_id").is_some() {
+                let drawn = row.body.get("edges").and_then(serde_json::Value::as_object);
+                replaced.extend(
+                    drawn
+                        .into_iter()
+                        .flat_map(|edges| edges.keys().map(String::as_str)),
+                );
+            }
         }
         edges.extend(row.edge_id.as_deref());
     }
     led
 }
 
-/// The edge creates to hold for the pass after this one, and the ready ones
-/// among `waiting` that go with them, removed from it.
+fn bins_an_item(row: &QueuedWrite) -> bool {
+    row.kind.deletes_item()
+        || (row.kind == WriteKind::TransitionItem
+            && row.body.get("state").and_then(serde_json::Value::as_str)
+                == Some(ItemState::Trashed.as_str()))
+}
+
+fn items_named(row: &QueuedWrite) -> impl Iterator<Item = &str> {
+    let body_end = |key: &str| row.body.get(key).and_then(serde_json::Value::as_str);
+    // An edge write holds its edge's ends, which every sibling link
+    // shares: it names them only where it moves one.
+    let held = (!matches!(row.kind, WriteKind::UpdateEdge | WriteKind::DeleteEdge))
+        .then_some([row.item_id.as_deref(), row.to_id.as_deref()])
+        .into_iter()
+        .flatten();
+    held.chain([body_end("from_id"), body_end("to_id")])
+        .flatten()
+}
+
+/// The item creates that go on the walk in queue order: each that a later
+/// write names without waiting for it, and each that a write waits on, however
+/// far down, other than an added tag or a create of an edge outside `led`.
+///
+/// Held with its create, any other write could reach the server after one
+/// queued behind it that needs it done first.
+pub(super) fn sent_in_order<'a>(standing: &Standing<'a, '_>) -> HashSet<&'a str> {
+    let led = led(standing);
+    let mut in_order: HashSet<&str> = HashSet::new();
+    let mut naming: HashMap<&str, Vec<&QueuedWrite>> = HashMap::new();
+    for row in standing
+        .all
+        .iter()
+        .rev()
+        .filter(|row| standing.unanswered(row))
+    {
+        let id = row.id.as_str();
+        let named = row.kind == WriteKind::CreateItem
+            && row
+                .item_id
+                .as_deref()
+                .and_then(|item| naming.get(item))
+                .is_some_and(|later| {
+                    later
+                        .iter()
+                        .any(|write| !write.depends_on.contains(&row.id))
+                });
+        if named {
+            in_order.insert(id);
+        }
+        let may_be_held = match row.kind {
+            WriteKind::AddTag => !in_order.contains(id),
+            WriteKind::CreateEdge => !led.contains(id),
+            _ => false,
+        };
+        if !may_be_held {
+            in_order.extend(row.depends_on.iter().map(String::as_str));
+        }
+        for item in items_named(row) {
+            naming.entry(item).or_default().push(row);
+        }
+    }
+    in_order
+}
+
+/// The creates to hold for the pass after this one, and the ready edge
+/// creates among `waiting` that go with them, removed from it. A ready item
+/// create is not held: the uploads the others wait on can take long.
 ///
 /// A held create waits on answers this drain has yet to make, so it is held
 /// only where the creates held make a page of their own then, and none of
@@ -194,12 +259,13 @@ pub(super) fn led<'a>(standing: &Standing<'a, '_>) -> HashSet<&'a str> {
 /// A create with one stays where it is, on the walk in queue order, so the
 /// write behind it never reaches the server first.
 pub(super) fn hold_back(
+    lane: Lane,
     waiting: &mut Vec<Candidate<'_>>,
     deferrable: &[&QueuedWrite],
     led: &HashSet<&str>,
 ) -> HashSet<String> {
     let mut held: HashSet<String> = deferrable.iter().map(|row| row.id.clone()).collect();
-    if waiting.len() < FLOOR {
+    if lane == Lane::Edges && waiting.len() < FLOOR {
         let free = waiting
             .iter()
             .filter(|candidate| !led.contains(candidate.row.id.as_str()))
@@ -220,9 +286,15 @@ pub(super) fn hold_back(
     held
 }
 
-/// Whether the write waits only on unanswered writes, with no write behind it.
-fn waits_for_answers(row: &QueuedWrite, standing: &Standing<'_, '_>, led: &HashSet<&str>) -> bool {
-    if led.contains(row.id.as_str()) {
+/// Whether the write waits only on unanswered writes, uploads alone for an
+/// item, and need not go in queue order.
+fn waits_for_answers(
+    lane: Lane,
+    row: &QueuedWrite,
+    standing: &Standing<'_, '_>,
+    in_order: &HashSet<&str>,
+) -> bool {
+    if in_order.contains(row.id.as_str()) {
         return false;
     }
     let mut pending = false;
@@ -231,7 +303,15 @@ fn waits_for_answers(row: &QueuedWrite, standing: &Standing<'_, '_>, led: &HashS
             return false;
         }
         match standing.answers.get(dependency) {
-            Some(None) => pending = true,
+            Some(None)
+                if lane == Lane::Edges
+                    || standing
+                        .rows
+                        .get(dependency.as_str())
+                        .is_some_and(|write| write.kind == WriteKind::UploadBlob) =>
+            {
+                pending = true;
+            }
             Some(Some(Verdict::Accepted | Verdict::Merged | Verdict::Conflicted)) => {}
             _ => return false,
         }
@@ -269,12 +349,8 @@ fn carried<'a>(
     let mut tags = Vec::new();
     let mut ahead = row.id.as_str();
     for write in writes.iter().skip_while(|write| write.id != row.id).skip(1) {
-        let unanswered = standing
-            .answers
-            .get(&write.id)
-            .is_some_and(|verdict| verdict.is_none());
         if write.kind != WriteKind::AddTag
-            || !unanswered
+            || !standing.unanswered(write)
             || write.depends_on != [row.id.clone()]
             || write.follows.as_deref() != Some(ahead)
             || write.environmental_streak != 0

@@ -546,7 +546,14 @@ fn off_shape() -> CoreError {
 }
 
 /// Answers whether the server has lost a receipted change or removal (`device/expire-rows-lost`); a table whose read says nothing of it has its receipts let go.
-pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> Result<bool> {
+/// `marks` keeps what the read shows, for a check whose cursor is past the writes.
+pub(crate) fn lost(
+    core: &Core,
+    http: &Http,
+    stop: &AtomicBool,
+    before: i64,
+    marks: bool,
+) -> Result<bool> {
     let mut tables: BTreeMap<(String, String), Vec<Unseen>> = BTreeMap::new();
     {
         let conn = core.conn()?;
@@ -597,11 +604,13 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
         );
         let conn = core.conn()?;
         let Some(read) = crate::restored::heard(read)? else {
-            for from in ["row_receipts", "row_receipts_past"] {
-                conn.prepare_cached(&format!(
-                    "DELETE FROM {from} WHERE item_id = ?1 AND name = ?2 AND answered_at < ?3"
-                ))?
-                .execute(params![item, table, before])?;
+            if marks {
+                for from in ["row_receipts", "row_receipts_past"] {
+                    conn.prepare_cached(&format!(
+                        "DELETE FROM {from} WHERE item_id = ?1 AND name = ?2 AND answered_at < ?3"
+                    ))?
+                    .execute(params![item, table, before])?;
+                }
             }
             continue;
         };
@@ -623,13 +632,15 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
             }
         }
     }
-    // Also an unseen receipt a later one of the same row superseded, which the read above skips.
-    let mut conn = core.conn()?;
-    let tx = conn.transaction()?;
-    tx.prepare_cached("UPDATE row_receipts SET seen = 1 WHERE seen = 0 AND answered_at < ?1")?
-        .execute([before])?;
-    let_go_replaced(&tx, None)?;
-    tx.commit()?;
+    if marks {
+        // Also an unseen receipt a later one of the same row superseded, which the read above skips.
+        let mut conn = core.conn()?;
+        let tx = conn.transaction()?;
+        tx.prepare_cached("UPDATE row_receipts SET seen = 1 WHERE seen = 0 AND answered_at < ?1")?
+            .execute([before])?;
+        let_go_replaced(&tx, None)?;
+        tx.commit()?;
+    }
     Ok(false)
 }
 
@@ -1782,7 +1793,7 @@ mod tests {
             );
             let http = core.http().unwrap();
             let stop = AtomicBool::new(false);
-            assert_eq!(lost(&core, http, &stop, i64::MAX).unwrap(), left);
+            assert_eq!(lost(&core, http, &stop, i64::MAX, true).unwrap(), left);
             let conn = core.conn().unwrap();
             assert_eq!(set_aside(&conn).is_some(), left);
             forget_changes(&conn).unwrap();
@@ -2086,7 +2097,7 @@ mod tests {
             vec![refusal(400, "validation_failed")],
         );
         let stop = AtomicBool::new(false);
-        assert!(!lost(&core, core.http().unwrap(), &stop, now).unwrap());
+        assert!(!lost(&core, core.http().unwrap(), &stop, now, true).unwrap());
         let left: Vec<String> = core
             .conn()
             .unwrap()
@@ -2257,7 +2268,7 @@ mod tests {
             );
             let stop = AtomicBool::new(false);
             assert_eq!(
-                lost(&core, core.http().unwrap(), &stop, i64::MAX).unwrap(),
+                lost(&core, core.http().unwrap(), &stop, i64::MAX, true).unwrap(),
                 expected,
                 "the server holds {held}"
             );
@@ -2308,13 +2319,13 @@ mod tests {
             let stop = AtomicBool::new(false);
             let http = core.http().unwrap();
             assert_eq!(
-                lost(&core, http, &stop, i64::MAX).unwrap(),
+                lost(&core, http, &stop, i64::MAX, true).unwrap(),
                 expected,
                 "{name}"
             );
             assert_eq!(server.seen(path).len(), 1, "{name}");
             if !expected {
-                assert!(!lost(&core, http, &stop, i64::MAX).unwrap(), "{name}");
+                assert!(!lost(&core, http, &stop, i64::MAX, true).unwrap(), "{name}");
                 assert_eq!(server.seen(path).len(), 1, "{name} was read again");
             }
         }
@@ -2795,7 +2806,7 @@ mod tests {
         }
         assert_eq!(unseen(&core), 1);
         let http = core.http().unwrap();
-        assert!(!lost(&core, http, &AtomicBool::new(false), i64::MAX).unwrap());
+        assert!(!lost(&core, http, &AtomicBool::new(false), i64::MAX, true).unwrap());
         assert_eq!(unseen(&core), 0, "a superseded receipt stayed unshown");
     }
 }

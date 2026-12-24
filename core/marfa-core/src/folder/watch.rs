@@ -639,6 +639,9 @@ impl Folder {
                 );
             }
             let failed = match passed {
+                Err(WatchError::Core(error)) if AddAgain::of(&error).is_some() => {
+                    return Err(self.follow_ended(error));
+                }
                 Err(WatchError::Core(error)) if hydrated_by_the_follow(&error) => true,
                 Err(WatchError::Core(error))
                     if super::copy_changed(&error)
@@ -785,6 +788,31 @@ impl Folder {
         passed
     }
 
+    // The scan is left for the pass after the read, which walks: the names this one was given are let go.
+    fn wait_to_read<E>(
+        &self,
+        full: bool,
+        drained: bool,
+        telling: &mut Telling,
+        tell: &mut impl FnMut(WatchEvent) -> Result<(), E>,
+    ) -> Result<Option<Duration>, WatchError<E>> {
+        self.forget_inventory();
+        telling.failing = true;
+        let unavailable = CoreError::Network("unavailable".into());
+        self.health_observe(false, full, None, Some(&unavailable), false);
+        let Some(drain) = telling.unread.as_ref().filter(|_| drained) else {
+            return Ok(None);
+        };
+        if let Some(refused) = credential_refused(drain) {
+            return Err(WatchError::CredentialRefused(refused));
+        }
+        let wait = rate_limit_wait(&drain.report);
+        if drain.report.limited {
+            tell(WatchEvent::Limited { wait }).map_err(WatchError::Told)?;
+        }
+        Ok(wait)
+    }
+
     fn pass_within<E>(
         &self,
         full: bool,
@@ -812,6 +840,19 @@ impl Folder {
                 "folder-quick-scan"
             }
         });
+        if self.behind_own_write()? {
+            let drained = sends(health);
+            if drained {
+                let mut drain = self.drain_in(true)?;
+                if let Some(earlier) = telling.unread.take() {
+                    drain.follow(earlier);
+                }
+                telling.unread = Some(drain);
+            }
+            if self.behind_own_write()? {
+                return self.wait_to_read(full, drained, telling, tell);
+            }
+        }
         telling.scan_began = Some(crate::clock::now());
         // Earlier than the sweep's own clock, so a grace ending after the sweep passed its file over keeps the ticks running.
         let before_sweep = crate::clock::system_time();
@@ -865,7 +906,10 @@ impl Folder {
         let generation = health.lock().expect("follow health lock").generation;
         #[cfg(debug_assertions)]
         crate::fault::hold(|| "folder-pass-drain");
-        let drain = self.drain_in(true)?;
+        let mut drain = self.drain_in(true)?;
+        if let Some(earlier) = telling.unread.take() {
+            drain.follow(earlier);
+        }
         if drain.gave_way > 0 {
             self.forget_inventory();
         }
@@ -888,7 +932,7 @@ impl Folder {
         }
         telling.pull_began = Some(crate::clock::now());
         let mark = self.mark()?;
-        let pulls = sends(health);
+        let pulls = sends(health) && !self.behind_own_write()?;
         let pull = match telling.pulled.take().filter(|last| {
             pulls
                 && last.from == mark
@@ -953,13 +997,18 @@ impl Folder {
                 .then(|| CoreError::Network("unavailable".into()))
         });
         let judging_cut = drain.judging.cut;
-        telling.failing = problem.is_some() || judging_cut;
+        telling.failing = problem.is_some()
+            || judging_cut
+            || pull
+                .limited
+                .is_some_and(|limited| limited.retry_after_seconds.is_none());
         let judge_again = telling.rejudge(self.held_again(&drain.judging)?);
         let complete = full
             && pulls
             && progress.available()
             && progress.generation == generation
             && problem.is_none()
+            && pull.limited.is_none()
             && drain.report.unavailable.is_none()
             && drain.report.stopped.is_none()
             && drain.report.undelivered == 0
@@ -995,9 +1044,15 @@ impl Folder {
         }
         drop(progress);
         let refused = credential_refused(&drain);
-        let wait = rate_limit_wait(&drain.report);
+        // The pull came last, so its wait is the one still running.
+        let wait = pull
+            .limited
+            .and_then(|limited| limited.retry_after_seconds)
+            .map(Duration::from_secs)
+            .or_else(|| rate_limit_wait(&drain.report));
         // Only what time alone moves on keeps the ticks running: a pass a second would only find a missing file again.
         telling.at_rest = wait.is_none()
+            && pull.limited.is_none()
             && refused.is_none()
             && !stirred(&settings, &scan, &drain, &pull)
             && scan.settling.is_empty()
@@ -1035,7 +1090,7 @@ impl Folder {
                 telling.writer_wait = Duration::ZERO;
                 None
             };
-        if drain.report.limited {
+        if drain.report.limited || pull.limited.is_some() {
             tell(WatchEvent::Limited { wait }).map_err(WatchError::Told)?;
         }
         if let Some(event) = event {
@@ -1479,6 +1534,7 @@ impl Folder {
             && pull.settings.flagged.is_none()
             && pull.settings.unwritten.is_none()
             && pull.root_gone.is_none()
+            && pull.limited.is_none()
     }
 
     /// folder-sync/watch-rate-limit-handover
@@ -1720,6 +1776,8 @@ pub(super) struct Telling {
     standing: Option<Standing>,
     unreachable: bool,
     unsettled: Option<&'static str>,
+    /// What the drains of passes that waited on `folder-setup/own-write-unread` did, told by the next pass that reads the folder.
+    unread: Option<Drained>,
     failing: bool,
     gone: bool,
     rejudged: HashSet<String>,

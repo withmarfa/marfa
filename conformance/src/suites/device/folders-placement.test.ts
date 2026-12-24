@@ -7460,12 +7460,15 @@ describe("a file that is not a document", () => {
         ],
       },
     });
+    // Each refusal stands while the command tries again.
+    let refusing = true;
     for (const [bytes, answer] of [
       [failing, refusal(503, "service_unavailable", "try again")],
-      [limited, answers.rateLimited()],
+      [limited, answers.rateLimited(1)],
     ] as const) {
-      harness.server.copyAnswer("GET", `/blobs/${hashOf(bytes)}/url`, answer);
-      scriptBlob(harness.server, bytes);
+      scriptBlob(harness.server, bytes, bytes, () =>
+        refusing ? answer : undefined,
+      );
     }
     const blobs = join(harness.dir, ".marfa", "core.sqlite.blobs");
     mkdirSync(blobs, { recursive: true });
@@ -7473,7 +7476,7 @@ describe("a file that is not a document", () => {
     writeFileSync(copy, held);
     chmodSync(copy, 0o000);
     try {
-      const pulled = await harness.folder.pull();
+      const pulled = await harness.folder.pullWithExit();
       expect(
         pulled.ok,
         `a file whose bytes could not be had ended the pull: ${JSON.stringify(pulled)}`,
@@ -7481,9 +7484,11 @@ describe("a file that is not a document", () => {
       if (!pulled.ok) return;
       expect(pulled.value.absent).toBe(3);
       expect(pulled.value.written).toBe(0);
+      expect(pulled.value.exit).toBe(3);
     } finally {
       chmodSync(copy, 0o600);
     }
+    refusing = false;
     // The witness: with the server answering and the copy readable, each is
     // written.
     const again = await harness.folder.pull();
@@ -7491,6 +7496,116 @@ describe("a file that is not a document", () => {
       0, 3,
     ]);
     expect(readFileSync(join(harness.dir, "held.png"))).toEqual(held);
+  });
+
+  it("asks for no more files' bytes once a rate limit refuses one, and says how long the server asks for", async () => {
+    const images = [5, 6, 7, 8].map((last) =>
+      Buffer.concat([photo, Buffer.from([last])]),
+    );
+    harness = await folderHarness("folder-pull-limited", {
+      settings,
+      items: {
+        "core.file": images.map((bytes, at) => ({
+          item: {
+            id: `01a00000-0000-7000-8000-0000000001a${String(at)}`,
+            type: "core.file.image",
+            properties: {
+              title: `image ${String(at)}.png`,
+              blob_ref: hashOf(bytes),
+              mime_type: "image/png",
+            },
+          },
+        })),
+      },
+    });
+    const asked = () =>
+      harness!.server.requests.filter((request) =>
+        /^\/blobs\/[^/]+\/url$/.test(request.pathname),
+      ).length;
+    let limiting = true;
+    for (const bytes of images) {
+      scriptBlob(harness.server, bytes, bytes, () =>
+        limiting ? answers.rateLimited(1) : undefined,
+      );
+    }
+
+    const pulled = await harness.folder.pullWithExit();
+
+    expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+    if (!pulled.ok) return;
+    // One in each of the three pulls the command made before it gave up.
+    expect(asked()).toBe(3);
+    expect(pulled.value).toMatchObject({
+      absent: 4,
+      written: 0,
+      exit: 3,
+      limited: { retry_after_seconds: 1 },
+    });
+
+    // The witness: with no limit, one pull asks for the bytes of all four.
+    limiting = false;
+    const again = await harness.folder.pullWithExit();
+    expect(again.ok, JSON.stringify(again)).toBe(true);
+    if (!again.ok) return;
+    expect(asked()).toBe(7);
+    expect(again.value).toMatchObject({ absent: 0, written: 4, exit: 0 });
+    expect(again.value.limited).toBeUndefined();
+  });
+
+  it("fetches the rest of a watch's files once the wait a rate limit named is over, without waiting for a change", async () => {
+    const images = [9, 10].map((last) =>
+      Buffer.concat([photo, Buffer.from([last])]),
+    );
+    harness = await folderHarness("folder-watch-pull-limited", {
+      settings,
+      items: {
+        "core.file": images.map((bytes, at) => ({
+          item: {
+            id: `01a00000-0000-7000-8000-0000000001b${String(at)}`,
+            type: "core.file.image",
+            properties: {
+              title: `image ${String(at)}.png`,
+              blob_ref: hashOf(bytes),
+              mime_type: "image/png",
+            },
+          },
+        })),
+      },
+    });
+    scriptFolderWrites(harness);
+    // A monotonic clock, so an adjustment of the wall clock cannot move the gap this measures.
+    const asked: number[] = [];
+    for (const bytes of images) {
+      scriptBlob(harness.server, bytes, bytes, () => {
+        asked.push(performance.now());
+        return asked.length === 1 ? answers.rateLimited() : undefined;
+      });
+    }
+    const watching = harness.folder.watchText();
+    try {
+      // The bound is generous so a loaded machine meets it, and far below the ten minutes between a watch's full passes.
+      await vi.waitFor(
+        () => {
+          for (const at of images.keys()) {
+            expect(
+              existsSync(join(harness!.dir, `image ${String(at)}.png`)),
+              watching.stdout,
+            ).toBe(true);
+          }
+        },
+        { timeout: 60_000, interval: 100 },
+      );
+    } finally {
+      await watching.stop();
+    }
+    expect(asked).toHaveLength(3);
+    expect(
+      asked[1]! - asked[0]!,
+      "the watch asked again before the wait the rate limit named",
+    ).toBeGreaterThanOrEqual(1900);
+    expect(watching.stdout).toContain(
+      "the server is limiting requests; waiting 2s",
+    );
   });
 
   it("holds a file's move behind an edit of its bytes that waits on their upload", async () => {

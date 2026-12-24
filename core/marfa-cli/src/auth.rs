@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use marfa_core::CoreError;
+use marfa_rules::sign_in::OWNER_SCOPES;
 
 use crate::cleartext;
 use crate::credentials::{self, Kept};
@@ -24,33 +25,6 @@ pub const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_cod
 
 /// The `software_id` (RFC 7591 section 2) that tells the server the command line from another device-grant program; `keys-and-oauth/grants-kind` names the same value.
 const SOFTWARE_ID: &str = "so.marfa.cli";
-
-const OWNER_SCOPES: [&str; 24] = [
-    "offline_access",
-    "*:read",
-    "*:write",
-    "edge.*:read",
-    "edge.*:write",
-    "metadata:read",
-    "metadata:write",
-    "profile:read",
-    "profile:write",
-    "profile.username:write",
-    "schema.write",
-    "keys.mint",
-    "items.purge",
-    "webhooks.manage",
-    "config.manage",
-    "audit.read",
-    "grants.manage",
-    "instance.read",
-    "instance.maintain",
-    "connectors.manage",
-    "blobs.manage",
-    "backups.manage",
-    "sign_ins.manage",
-    "keys.manage",
-];
 
 const REFRESH_AHEAD_SECONDS: u64 = 60;
 

@@ -1,15 +1,21 @@
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use super::address::{Readiness, held_back, readiness};
 use super::classify::put_verdict;
 use super::lookups::Lookups;
+use super::read_back::changes_reach;
 use super::send::{Pass, refuse_unsent};
 use super::settle::{Settled, verdict_of};
 use super::stuck::{Suspect, Turn, leave_waiting, next_turn};
 use super::{judged, pages, rows};
 use crate::Result;
-use crate::model::{QueuedWrite, Verdict};
+use crate::model::{BlockedReason, QueuedWrite, Verdict};
 use crate::store;
+
+// `queue-and-verdicts/page-sent-as-uploads-go`.
+const ROUND_UPLOADS: usize = 500;
+const ROUND: Duration = Duration::from_secs(5 * 60);
 
 // Where the walk goes when a write is not carried to its next step.
 pub(super) enum Flow {
@@ -51,6 +57,7 @@ pub(super) struct Walk<'a> {
     pub(super) suspect: Option<Suspect>,
     pub(super) tested: HashSet<String>,
     pub(super) cursor: usize,
+    pub(super) uploads: usize,
 }
 
 pub(super) fn send_waiting(pass: &mut Pass<'_>) -> Result<()> {
@@ -64,31 +71,58 @@ pub(super) fn send_waiting(pass: &mut Pass<'_>) -> Result<()> {
             .map(|row| (row.id.clone(), row.verdict))
             .collect(),
         landing: store::pending_landings(&*pass.core.conn()?)?,
-        waiting: HashSet::new(),
+        // `unblock_self_clearing` leaves a later pass the writes the first met
+        // a refused credential with.
+        waiting: all
+            .iter()
+            .filter(|row| row.blocked_reason() == Some(BlockedReason::CredentialRefused))
+            .map(|row| row.id.clone())
+            .chain(pass.reach.unanswered.iter().cloned())
+            .collect(),
         lookups: Lookups::new(),
         suspect: None,
-        tested: HashSet::new(),
+        tested: pass.reach.unanswered.clone(),
         cursor: 0,
+        uploads: 0,
     };
-    walk.send_pages(pass)?;
+    let deferred = walk.send_pages(pass)?;
+    pass.reach.deferred = deferred.len();
+    let began = crate::clock::now();
     loop {
         crate::catch_up::refuse_if_stopped(pass.stop)?;
         if pass.report.stopped.is_some() {
+            break;
+        }
+        if !deferred.is_empty() && walk.round_over(pass, began) {
+            pass.reach.cut_short = true;
             break;
         }
         if let Err(Flow::End) = walk.turn(pass)? {
             break;
         }
     }
+    // The rest of the queue is the next pass's to send.
+    let reached = all[..walk.cursor].iter().map(|row| row.id.as_str());
+    pass.reach.unanswered = reached
+        .chain(walk.tested.iter().map(String::as_str))
+        .chain(walk.waiting.iter().map(String::as_str))
+        .filter(|id| matches!(walk.answers.get(*id), Some(None)) && !deferred.contains(*id))
+        .map(str::to_string)
+        .collect();
     Ok(())
 }
 
 impl Walk<'_> {
-    fn send_pages(&mut self, pass: &mut Pass<'_>) -> Result<()> {
+    fn send_pages(&mut self, pass: &mut Pass<'_>) -> Result<HashSet<String>> {
         if pass.report.unavailable.is_some() || pass.reach.changed() {
-            return Ok(());
+            return Ok(HashSet::new());
         }
-        let defer = !pass.reach.later;
+        // No pass follows one that changes the reach, so what it held back would wait for the next drain.
+        let defer = !pass.reach.closing
+            && !self
+                .all
+                .iter()
+                .any(|row| matches!(self.answers.get(&row.id), Some(None)) && changes_reach(row));
         let deferred = pages::send(
             pass,
             &mut pages::Standing {
@@ -99,9 +133,17 @@ impl Walk<'_> {
             },
             defer,
         )?;
-        pass.reach.deferred += deferred.len();
-        self.tested.extend(deferred);
-        Ok(())
+        self.tested.extend(deferred.iter().cloned());
+        self.waiting.extend(deferred.iter().cloned());
+        Ok(deferred)
+    }
+
+    // Only where the next pass is sure to run: what this one did not come to is
+    // counted there.
+    fn round_over(&self, pass: &Pass<'_>, began: Instant) -> bool {
+        let due = self.uploads >= ROUND_UPLOADS
+            || (self.uploads > 0 && crate::clock::now().saturating_duration_since(began) >= ROUND);
+        due && self.suspect.is_none() && pass.report.server_takes_writes() && !pass.reach.changed()
     }
 
     fn turn(&mut self, pass: &mut Pass<'_>) -> Step<()> {

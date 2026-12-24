@@ -165,6 +165,7 @@ pub(crate) struct Resolver<'a> {
     refused_call: Option<String>,
     stop: &'a AtomicBool,
     answered: bool,
+    limited: Option<crate::folder::Limited>,
     ended: Option<crate::error::CoreError>,
 }
 
@@ -187,6 +188,7 @@ impl<'a> Resolver<'a> {
             refused_call: None,
             stop,
             answered: false,
+            limited: None,
             ended: None,
         }
     }
@@ -197,6 +199,10 @@ impl<'a> Resolver<'a> {
 
     pub fn answered(&self) -> bool {
         self.answered
+    }
+
+    pub(crate) fn limited(&self) -> Option<crate::folder::Limited> {
+        self.limited
     }
 
     fn names(&mut self) -> Result<&Names> {
@@ -289,6 +295,7 @@ impl<'a> Resolver<'a> {
     fn failure(&mut self, error: crate::error::CoreError) -> Looked {
         if error.is_environmental() {
             self.online = false;
+            self.limited = crate::folder::Limited::by(&error);
             Looked::Waiting
         } else {
             Looked::Unanswered(error.to_string())

@@ -278,7 +278,13 @@ fn head_checked(core: &Core, then: impl FnOnce(&rusqlite::Connection)) -> Result
     assert_eq!(opening.heard("stream_cursor", None, &payload), Heard::Take);
     then(&core.conn().unwrap());
     let http = core.http().unwrap();
-    crate::restored::went_back(core, http, &AtomicBool::new(false), &mut opening)
+    crate::restored::went_back(
+        core,
+        http,
+        &AtomicBool::new(false),
+        &mut opening,
+        &crate::restored::LogRead::Taken,
+    )
 }
 
 #[test]

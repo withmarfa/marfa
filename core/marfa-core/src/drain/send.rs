@@ -97,7 +97,13 @@ impl<'a> Pass<'a> {
         }
         // Left blocked, a self-clearing row would skip a dependency that has
         // since been answered.
-        store::unblock_self_clearing(&*self.core.conn()?)?;
+        let conn = self.core.conn()?;
+        if self.reach.later {
+            // Under the credential the first pass was refused with.
+            store::unblock_awaiting(&conn)?;
+        } else {
+            store::unblock_self_clearing(&conn)?;
+        }
         Ok(())
     }
 

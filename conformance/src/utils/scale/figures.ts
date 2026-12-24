@@ -70,7 +70,9 @@ export const CEILINGS: Record<string, CeilingEntry> = {
   folder_first_sync: { ceiling: 400, issue: null },
   folder_hydrate: recorded,
   folder_push: recorded,
+  folder_first_sync_requests: { ceiling: 800, issue: 4183 },
   folder_notes_synced: recorded,
+  folder_attachments_synced: recorded,
 
   folder_edit_to_server: { ceiling: 2000, issue: 2611 },
   folder_edit_cpu: recorded,

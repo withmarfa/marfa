@@ -873,7 +873,7 @@ fn queue_owed_time_clear(
 const UNMADE: &str =
     "the server made no edge to this item when it answered the create the edge was drawn with";
 
-/// The answer can carry fewer edges than the create drew (one page of each type, none under a source filter, none for an acknowledged repeat), so any other stays until the read `create_edges::owe` records brings the server's edge.
+/// The answer can carry fewer edges than the create drew (one page of each type, none under a source filter, none for an acknowledged repeat), so one it leaves out stays shown until the read `create_edges::owe` records. One it brings stays until `take_answered_edges` moves its writes to the server's edge.
 pub(super) fn drop_projected_edges(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,
@@ -882,17 +882,16 @@ pub(super) fn drop_projected_edges(
 ) -> Result<()> {
     let draft = crate::model::Draft::from_payload(&store::payload_of(conn, &row.id)?)?;
     for (edge_type, target) in draft.edge_pairs() {
-        let kept = answered.is_some_and(|item| {
-            !item
-                .edges
+        let unmade = answered.is_none_or(|item| {
+            item.edges
                 .as_ref()
                 .and_then(|edges| edges.get(&edge_type))
                 .is_some_and(|block| {
                     block.next_cursor.is_none()
-                        || block.data.iter().any(|edge| edge.to_id == target)
+                        && !block.data.iter().any(|edge| edge.to_id == target)
                 })
         });
-        if !kept {
+        if unmade {
             let id = crate::model::projected_edge_id(local, &edge_type, &target);
             store::forget_edge(conn, &id)?;
             store::refuse_edge_writes(conn, &id, UNMADE)?;

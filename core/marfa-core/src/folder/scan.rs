@@ -333,6 +333,7 @@ impl Folder {
         reading: Reading<'_>,
         journal: Journal,
     ) -> Result<ScanReport> {
+        self.refuse_while_unread()?;
         let _log = self.core.long_log()?;
         self.read_limit_if_holding();
         let start = match self.scan_root(mode)? {
@@ -1970,6 +1971,7 @@ impl Folder {
         }
         report.lookup_refused = resolver.refused_call().map(str::to_string);
         report.lookup_answered = resolver.answered();
+        report.limited = resolver.limited();
 
         Ok(())
     }

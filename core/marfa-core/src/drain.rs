@@ -156,13 +156,23 @@ fn drain_inner(core: &Core, stop: &AtomicBool) -> std::result::Result<DrainRepor
         &mut caught_up,
     ));
     // No host owes a drain for a write it was not told is waiting, so one an
-    // answer queued goes out in this drain, as a pass of its own, as does an
-    // edge create held back for the answers of its ends.
-    if sent.is_ok()
-        && (pass.follow_up || pass.deferred > 0)
-        && !pass.changed()
-        && report.has_nothing_left()
-    {
+    // answer queued goes out in this drain, as a pass of its own, as does a
+    // create held back for the answers it waits on, whose own answer can queue
+    // one more. One write that failed for a reason of its own keeps no held
+    // create for the next drain.
+    //
+    // Each pass cut short was answered an upload, so those end with the uploads.
+    let mut closing = 0;
+    while sent.is_ok() && !pass.changed() {
+        if !std::mem::take(&mut pass.cut_short) {
+            let goes_on = (pass.follow_up && report.has_nothing_left())
+                || (pass.deferred > 0 && report.server_takes_writes());
+            if !goes_on || closing == 2 {
+                break;
+            }
+            closing += 1;
+            pass.closing = true;
+        }
         pass.follow_up = false;
         pass.deferred = 0;
         pass.later = true;
@@ -176,10 +186,15 @@ fn drain_inner(core: &Core, stop: &AtomicBool) -> std::result::Result<DrainRepor
             &mut later,
             &mut caught_up,
         ));
+        // A later pass leaves alone what an earlier one did not deliver.
+        later.undelivered += report.undelivered;
         report.absorb(later);
     }
-    // Held back for a pass that did not run, they still wait.
-    report.undelivered += std::mem::take(&mut pass.deferred);
+    // Held back for a pass that did not run, they still wait. Those a refused
+    // credential parked are counted in `stopped`.
+    if report.stopped.is_none() {
+        report.undelivered += pass.deferred;
+    }
     let result = match sent {
         // A failed lookup can report an instance change without expiring the copy.
         Err(CoreError::CopyExpired { reason, server }) if reason == INSTANCE_CHANGED => {
