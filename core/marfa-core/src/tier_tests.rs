@@ -18,21 +18,23 @@ fn open(server: &Scripted, dir: &Path) -> Core {
 
 pub(crate) fn library_copy(server: &Scripted, dir: &Path) -> Core {
     let core = open(server, dir);
-    {
-        let conn = core.conn().unwrap();
-        store::replace_types(
-            &conn,
-            &[store::testing::wire_type("core.note", None, Some("title"))],
-        )
-        .unwrap();
-        store::meta_set(&conn, store::META_EVENT_CURSOR, "10").unwrap();
-        store::meta_set(&conn, crate::reach::FENCE, scripted::FENCE).unwrap();
-        store::meta_set(&conn, store::META_INSTANCE_ID, scripted::INSTANCE).unwrap();
-        store::meta_set(&conn, store::META_SLICE_TYPES, "[\"core.note\"]").unwrap();
-        store::meta_set(&conn, store::META_SLICE_TIER, "library").unwrap();
-    }
+    make_library_copy(&core);
     server.on("/items", vec![scripted::refusal(503, "unavailable")]);
     core
+}
+
+pub(crate) fn make_library_copy(core: &Core) {
+    let conn = core.conn().unwrap();
+    store::replace_types(
+        &conn,
+        &[store::testing::wire_type("core.note", None, Some("title"))],
+    )
+    .unwrap();
+    store::meta_set(&conn, store::META_EVENT_CURSOR, "10").unwrap();
+    store::meta_set(&conn, crate::reach::FENCE, scripted::FENCE).unwrap();
+    store::meta_set(&conn, store::META_INSTANCE_ID, scripted::INSTANCE).unwrap();
+    store::meta_set(&conn, store::META_SLICE_TYPES, "[\"core.note\"]").unwrap();
+    store::meta_set(&conn, store::META_SLICE_TIER, "library").unwrap();
 }
 
 pub(crate) fn keyed(source_id: &str, tier: Option<Tier>) -> Draft {

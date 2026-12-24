@@ -675,7 +675,7 @@ pub struct Draft {
     pub occurred_at: Option<String>,
     pub capture_latitude: Option<f64>,
     pub capture_longitude: Option<f64>,
-    /// Edge type to the ids the new item points to; sent in the create's own request, so the server makes the item and every edge or none.
+    /// Edge type to the ids the new item points to; sent in the create's own request, so the server makes the item and every edge or none. Where `source_id` names an item the server holds, each list replaces the item's edges of its type, but one the copy did not show when the create was queued stays; of a type that lets an item hold one edge, it makes the server refuse the create `version_conflict`.
     pub edges: BTreeMap<String, Vec<String>>,
     pub base_version: Option<i64>,
 }

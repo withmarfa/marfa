@@ -73,9 +73,12 @@ pub struct Seen {
     pub body: Vec<u8>,
 }
 
+type Answering = Box<dyn FnMut(&Seen) -> Answer + Send>;
+
 #[derive(Default)]
 struct Script {
     answers: HashMap<String, Vec<Answer>>,
+    by: Option<Answering>,
     seen: Vec<Seen>,
 }
 
@@ -143,6 +146,11 @@ impl Scripted {
             .unwrap()
             .answers
             .insert(path.to_string(), answers);
+    }
+
+    /// Every request goes to `by` from now on, one at a time.
+    pub fn answer_by(&self, by: impl FnMut(&Seen) -> Answer + Send + 'static) {
+        self.script.lock().unwrap().by = Some(Box::new(by));
     }
 
     pub fn on_query(&self, path: &str, fragment: &str, answers: Vec<Answer>) {
@@ -272,7 +280,7 @@ fn serve(stream: TcpStream, script: &Mutex<Script>, stopping: &AtomicBool) {
             })
             .cloned()
             .unwrap_or_else(|| path.clone());
-        script.seen.push(Seen {
+        let asked = Seen {
             method,
             path: path.clone(),
             query: query.into(),
@@ -283,8 +291,11 @@ fn serve(stream: TcpStream, script: &Mutex<Script>, stopping: &AtomicBool) {
             idempotency_key,
             instance,
             body,
-        });
+        };
+        let by = script.by.as_mut().map(|by| by(&asked));
+        script.seen.push(asked);
         match script.answers.get_mut(&key) {
+            _ if by.is_some() => by,
             Some(answers) if answers.len() > 1 => Some(answers.remove(0)),
             Some(answers) => answers.first().cloned(),
             None if path == "/" => Some(root(INSTANCE)),

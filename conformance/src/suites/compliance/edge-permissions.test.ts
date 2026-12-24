@@ -1324,6 +1324,97 @@ describe("an edge write says nothing of a to item the credential cannot read", (
     }
   });
 
+  it("keeps an edge the item holds to an unreadable to item where a write lists it, and answers one the item does not hold as missing", async () => {
+    const other = await client.createItem(
+      createBookmark({ source: ctx.source }),
+    );
+    expect(other.ok, JSON.stringify(other.error)).toBe(true);
+    trackItem(ctx, other.data.item.id);
+    const unlinked = other.data.item.id;
+    const missing = generateId();
+    const key = `target-blind-kept-${generateId()}`;
+    const made = await writer.createItem(
+      createNote({ source_id: key, properties: { body: "kept" } }),
+    );
+    expect(made.status).toBe(201);
+    const id = made.data.item.id;
+    trackItem(ctx, id);
+    const held = await client.createEdge({
+      from_id: id,
+      to_id: unreadable,
+      edge_type: "about",
+      properties: { note: "theirs" },
+    });
+    expect(held.status, JSON.stringify(held.error)).toBe(201);
+
+    const keyed = (about: string[], body: string) =>
+      createNote({ source_id: key, properties: { body }, edges: { about } });
+    const kept = [
+      {
+        name: "POST /items",
+        write: (about: string[], body: string) =>
+          writer.createItem(keyed(about, body)),
+      },
+      {
+        name: "PATCH /items/{id}",
+        write: async (about: string[], body: string) =>
+          writer.updateItem(id, {
+            version: (await client.getItem(id)).data.item.version,
+            properties: { body },
+            edges: { about },
+          }),
+      },
+      {
+        name: "POST /items/bulk",
+        write: (about: string[], body: string) =>
+          writer.bulkItems([keyed(about, body)]),
+      },
+    ];
+    for (const { name, write } of kept) {
+      const landed = await write([unreadable, readable], `by ${name}`);
+      expect(landed.status, `${name}: ${JSON.stringify(landed.error)}`).toBe(
+        200,
+      );
+      expect((await client.getItem(id)).data.item.properties.body).toBe(
+        `by ${name}`,
+      );
+      const edges = await client.listItemEdges(id, { edge_type: "about" });
+      expect(
+        edges.data.data.find((edge) => edge.to_id === unreadable),
+        name,
+      ).toMatchObject({
+        id: held.data.edge.id,
+        version: 1,
+        properties: { note: "theirs" },
+      });
+
+      const refused = (target: string) =>
+        write([unreadable, target], "refused");
+      const expected = answer(await refused(missing), missing);
+      expect(expected, name).toContain("item_not_found");
+      expect(answer(await refused(unlinked), unlinked), name).toBe(expected);
+    }
+
+    const blind = new MarfaClient({
+      baseUrl: apiUrl,
+      apiKey: (
+        await makeKey("target-blind-edges", {
+          type_permissions: { "core.note": "write" },
+          edge_permissions: { references: "write" },
+        })
+      ).key,
+    });
+    const untold = async (target: string) =>
+      answer(
+        await blind.updateItem(id, {
+          version: (await client.getItem(id)).data.item.version,
+          edges: { about: [target] },
+        }),
+        target,
+      );
+    expect(await untold(unreadable)).toBe(await untold(missing));
+  });
+
   it("answers an unreadable to item as a missing one on a stale PATCH, before the version is read", async () => {
     const from = await scopedItem(writer, "target-blind-stale");
     const bumped = await writer.updateItem(from, {

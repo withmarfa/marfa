@@ -2622,11 +2622,19 @@ If a key may not write the type of an item, and sends `POST /edges`, an entry of
 
 ### `edges/end-to-hidden`
 
-If `POST /edges`, an entry of `POST /edges/bulk` from a key that may write its edge type, or an inline `edges` of `POST /items`, `PATCH /items/{id}` or an entry of `POST /items/bulk` names a to item whose type the key may not read, then the server MUST answer exactly as for a to item no item holds, `item_not_found` with the message `Edge to item not found: <id>`, on a bulk page as `error` on the entry under `atomic: false` and as `details.code` of the rollback under `atomic: true`.
+If `POST /edges`, an entry of `POST /edges/bulk` from a key that may write its edge type, or an inline `edges` of `POST /items`, `PATCH /items/{id}` or an entry of `POST /items/bulk` names a to item whose type the key may not read, then the server MUST answer exactly as for a to item no item holds, `item_not_found` with the message `Edge to item not found: <id>`, on a bulk page as `error` on the entry under `atomic: false` and as `details.code` of the rollback under `atomic: true`, but where `edges/end-to-hidden-kept` keeps an edge the item holds.
 
 **Reason:** the answer discloses neither the item's existence nor its type.
 
 **Tests:** `compliance/edge-permissions.test.ts › $name answers an unreadable to item as a missing one, whatever its type`, `compliance/edge-check-order.test.ts › answers an entry's end the key cannot read as a refused edge type when the key cannot write it, and as missing when it can`.
+
+### `edges/end-to-hidden-kept`
+
+When `PATCH /items/{id}`, a `POST /items` that lands on an item by its natural key or a `POST /items/bulk` entry that lands on an item lists under `edges` a to item whose type the key may not read, and the item has an outbound edge of that edge type to it that the key may read, the server MUST take the listed to item as it takes one the key may read.
+
+**Reason:** the key reads that edge with its `to_id` already (`edges/to-named`), so the answer tells it nothing new. A device lists each edge its copy did not show, so that a save keeps it (`queue-and-verdicts/keyed-create-keeps-edges`), and refused here, an app that reads few types could never save the item again.
+
+**Tests:** `compliance/connector-reach.test.ts › adds an edge to its own item of the mapped type in an item write and keeps it when a later write lists it, and finds the owner's item only where its own item already links to it`, `compliance/edge-permissions.test.ts › keeps an edge the item holds to an unreadable to item where a write lists it, and answers one the item does not hold as missing`, `device/create-edges-read-live.test.ts › saves an item twice with a key that cannot read the item an unseen edge leads to, and keeps the edge`.
 
 ### `edges/end-to-hidden-first`
 

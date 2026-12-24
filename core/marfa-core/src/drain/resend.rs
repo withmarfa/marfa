@@ -377,6 +377,18 @@ fn item_holds(sent: &Value, item: &WireItem, update: bool) -> bool {
             .is_none_or(|time| projected(time) == projected(&item.occurred_at))
 }
 
+pub(super) fn item_found(http: &Http, stop: &AtomicBool, id: &str) -> Result<Option<Value>> {
+    Ok(match read_item(http, stop, id)? {
+        Read::Row(found) => Some(found),
+        Read::Absent | Read::Refused => None,
+    })
+}
+
+// The server takes no state and no place on an item a create lands on.
+pub(super) fn upserted(sent: &Value, found: &Value) -> bool {
+    item_of(found).is_some_and(|item| item_holds(sent, &item, false))
+}
+
 fn created_as_sent(sent: &Value, item: &WireItem) -> bool {
     let place = |key: &str, held: Option<f64>| {
         sent.get(key)

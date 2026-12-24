@@ -7,7 +7,8 @@ use super::ends::ends_the_pass;
 use super::pages;
 use super::send::unavailable_by;
 use super::settle::{
-    Seen, land, land_item_answer, move_edits_back, receipt_key, same_attempt, settle_success,
+    CREATED, Seen, land, land_item_answer, move_edits_back, receipt_key, same_attempt,
+    settle_success,
 };
 use crate::catch_up::ask_unless_stopped;
 use crate::error::CoreError;
@@ -128,7 +129,7 @@ pub(super) fn read_owed_backs(
             continue;
         }
         let answer = Answer {
-            status: 200,
+            status: if shape == CREATED { 201 } else { 200 },
             code: String::new(),
             body: row.answer.clone().unwrap_or_default(),
             retry_after_seconds: None,
@@ -148,7 +149,7 @@ pub(super) fn read_owed_backs(
             )?
         } else {
             let shape = match shape.as_str() {
-                "item" => Shape::Item,
+                "item" | CREATED => Shape::Item,
                 "edge" => Shape::Edge,
                 _ => Shape::Plain,
             };
@@ -426,7 +427,15 @@ pub(crate) fn withdraw_read_backs(
         conflict_resolution: None,
         acknowledged: false,
     };
-    land_item_answer(conn, row, Verdict::Accepted, &answer, Some(1), &reads[0])?;
+    land_item_answer(
+        conn,
+        row,
+        Verdict::Accepted,
+        &answer,
+        true,
+        Some(1),
+        &reads[0],
+    )?;
     store::withdraw_landed(conn, row)
 }
 
@@ -482,6 +491,19 @@ pub(super) fn restore_settled_overlay(
     Ok(())
 }
 
+pub(crate) fn let_go_outside_slice(
+    conn: &rusqlite::Connection,
+    catalog: &marfa_rules::catalog::Catalog,
+    item: &WireItem,
+) -> Result<bool> {
+    let let_go =
+        !store::slice_holds(conn, catalog, item)? && !store::waiting_write_names(conn, &item.id)?;
+    if let_go {
+        store::evict_item(conn, &item.id, &store::whole_edge_types(conn)?)?;
+    }
+    Ok(let_go)
+}
+
 pub(super) fn apply_read_back_unchecked(
     conn: &rusqlite::Connection,
     read: &ReadBack,
@@ -531,10 +553,7 @@ pub(super) fn apply_read_back_unchecked(
                 return Ok(());
             }
             let catalog = crate::catalog::load(conn)?;
-            let let_go = !store::slice_holds(conn, &catalog, item)?
-                && !store::waiting_write_names(conn, &item.id)?;
-            if let_go {
-                store::evict_item(conn, &item.id, &store::whole_edge_types(conn)?)?;
+            if let_go_outside_slice(conn, &catalog, item)? {
                 return Ok(());
             }
             if store::take_server_item(conn, item, Some(&held.metadata.tags), &catalog)? {

@@ -46,6 +46,7 @@ fn at(version: i64) -> AnsweredAt<'static> {
         item: None,
         made: None,
         print: None,
+        landed: None,
     }
 }
 
@@ -72,6 +73,7 @@ fn an_item_edit_moves_only_onto_a_later_answer_that_holds_what_it_read() {
         item: Some(&answered),
         made: None,
         print: None,
+        landed: None,
     };
     move_edits_behind(&conn, &first, Verdict::Accepted, false, "mine", &answer).unwrap();
     assert_eq!(based_on(&conn, &read.id), (Some(5), Some(5)));
@@ -144,6 +146,7 @@ fn an_edit_holds_where_the_answer_keeps_every_property_it_changed_as_read() {
             item: Some(&item),
             made: None,
             print: None,
+            landed: None,
         };
         assert_eq!(
             holds(&conn, &edit.id, &at).unwrap(),
@@ -531,6 +534,7 @@ fn an_exact_edit_moves_only_onto_the_version_its_own_edit_ahead_made_from_its_ba
             item: Some(&item),
             made: None,
             print: None,
+            landed: None,
         };
         move_edits_behind(&conn, &ahead, verdict, acknowledged, "mine", &at).unwrap();
         let case = format!("{verdict:?} at {version}, acknowledged {acknowledged}");
@@ -566,6 +570,7 @@ fn an_exact_edit_behind_its_own_create_moves_onto_the_version_the_create_made() 
         item: Some(&item),
         made: Some(1),
         print: None,
+        landed: None,
     };
     move_edits_behind(&conn, &create, Verdict::Accepted, false, "mine", &at).unwrap();
     assert_eq!(based_on(&conn, &exact.id), (Some(1), Some(1)));
@@ -573,7 +578,7 @@ fn an_exact_edit_behind_its_own_create_moves_onto_the_version_the_create_made() 
 }
 
 #[test]
-fn an_exact_edit_does_not_go_back_onto_the_base_of_one_that_did_not_land() {
+fn an_exact_edit_goes_back_onto_the_base_of_one_that_did_not_land_as_any_edit_does() {
     let conn = store::testing::conn();
     let body = json!({ "version": 3, "properties": { "body": "first" } }).to_string();
     let ahead = store::enqueue(
@@ -584,10 +589,11 @@ fn an_exact_edit_does_not_go_back_onto_the_base_of_one_that_did_not_land() {
         },
     )
     .unwrap();
-    let (exact, witness) = exact_and_not(&conn, 4, &[]);
+    let (exact, other) = exact_and_not(&conn, 4, &[]);
     move_edits_back(&conn, &ahead).unwrap();
-    assert_eq!(based_on(&conn, &exact.id), (Some(4), Some(4)));
-    assert_eq!(based_on(&conn, &witness.id), (Some(3), Some(3)));
+    for edit in [exact, other] {
+        assert_eq!(based_on(&conn, &edit.id), (Some(3), Some(3)));
+    }
 }
 
 fn conflicted(copy: &str, strategy: &str) -> crate::wire::WireWriteAnswer {

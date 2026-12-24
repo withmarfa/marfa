@@ -15,8 +15,8 @@ use crate::contract::CONTRACT_VERSION;
 use crate::error::{ContractRefusal, CoreError, CoreErrorKind, ServerAnswer};
 use crate::model::SliceTier;
 use crate::wire::{
-    WireEdge, WireErrorEnvelope, WireItem, WireItemWithMetadata, WireMetadata, WirePage,
-    WireReadOnly,
+    WireEdge, WireEdgeBlock, WireErrorEnvelope, WireItem, WireItemWithMetadata, WireMetadata,
+    WirePage, WireReadOnly,
 };
 use marfa_rules::release;
 use marfa_rules::wire::{WireCatalog, WireEdgeType, WireType};
@@ -53,8 +53,22 @@ pub const REQUEST_LIMIT: usize = 1_048_576;
 /// (`search-and-filters/lookup-values-cap`).
 pub const LOOKUP_LIMIT: usize = 500;
 
+/// The most keys a lookup that asks for each item's edges names, as many as a bulk read by id takes with theirs.
+pub const LOOKUP_EDGES_LIMIT: usize = BULK_GET_LIMIT;
+
 /// Well under the server's default JSON body cap; a server that caps lower answers `413` and the keys are asked again in halves.
 pub const LOOKUP_BODY_BYTES: usize = 256 * 1024;
+
+// `edges` is empty where the lookup did not ask for them.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub(crate) struct KeyHeld {
+    #[serde(default)]
+    pub(crate) id: String,
+    #[serde(default)]
+    pub(crate) state: String,
+    #[serde(default)]
+    pub(crate) edges: std::collections::BTreeMap<String, WireEdgeBlock>,
+}
 
 const RESPONSE_BUDGET: Duration = Duration::from_secs(30);
 const BODY_BUDGET: Duration = Duration::from_secs(60);
@@ -1933,11 +1947,14 @@ impl Http {
         r#type: &str,
         source: &str,
         source_ids: &[String],
-    ) -> Result<std::collections::HashSet<String>, CoreError> {
+        edges: bool,
+    ) -> Result<std::collections::HashMap<String, KeyHeld>, CoreError> {
         #[derive(serde::Deserialize)]
         struct Found {
             source: Option<String>,
             source_id: Option<String>,
+            #[serde(flatten)]
+            held: KeyHeld,
         }
         #[derive(serde::Deserialize)]
         struct Answer {
@@ -1949,18 +1966,20 @@ impl Http {
                 source_ids.len()
             )));
         }
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "type": r#type,
             "source": source,
             "source_ids": source_ids,
-        })
-        .to_string();
-        let answer: Answer = self.read_json(&["items", "lookup"], &[], Some(&body))?;
+        });
+        if edges {
+            body["include"] = serde_json::json!(["edges"]);
+        }
+        let answer: Answer = self.read_json(&["items", "lookup"], &[], Some(&body.to_string()))?;
         Ok(answer
             .data
             .into_iter()
             .filter(|found| found.source.as_deref() == Some(source))
-            .filter_map(|found| found.source_id)
+            .filter_map(|found| Some((found.source_id?, found.held)))
             .collect())
     }
 
