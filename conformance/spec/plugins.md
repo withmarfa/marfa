@@ -484,19 +484,19 @@ When `POST /plugins` sends a later version of an installed plugin that only adds
 
 ### `plugins/update-keeps-less`
 
-If `POST /plugins` sends a later version of an installed plugin whose `version_policy` or `retention_policy` on a type would keep fewer versions of an item, or keep an item in the feed for less time, than the bundle of the version installed does or than the types as stored do, for that type or for a type below it, then the server MUST answer `409 plugin_narrows` with `details.changes` naming the `type` whose member the version changes and the `path` of the member, such as `version_policy.max_versions`, and write nothing.
+If `POST /plugins` sends a later version of an installed plugin whose `version_policy` or `retention_policy` on a type, beside the windows the server keeps as the type holds them (`plugins/update-owner-windows`, `plugins/update-owner-windows-order`, `plugins/install-again-windows`), would make that type or a type below it keep fewer versions of an item, or keep an item in the feed for less time, than it does as stored, then the server MUST answer `409 plugin_narrows` with `details.changes` naming the `type` whose member the version changes, the `path` of the member, such as `version_policy.max_versions`, and in `message` the type below where only that one would keep less, and write nothing.
 
-**Reason:** the `version-thinning` job removes for good what a shorter window no longer keeps. What each type keeps is compared as the jobs read it, through its parents and the instance's settings, and not by the numbers: a `feed_days` of `null` and a `weekly_snapshot_days` of 0 keep the most, so a member the version leaves out or names for the first time is refused only where the type then keeps less.
+**Reason:** the `version-thinning` job removes for good what a shorter window no longer keeps. What each type keeps is compared as the jobs read it, through its parents and the instance's settings, and not by the numbers: a `feed_days` of `null` and a `weekly_snapshot_days` of 0 keep the most, so a member the version leaves out or names for the first time is refused only where the type then keeps less. The windows and `max_versions` are compared each on its own, so a longer window under the same `max_versions` can fill it with newer versions and push out older ones.
 
-**Tests:** `compliance/plugin-windows.test.ts › refuses 409 plugin_narrows a version whose windows keep less than the installed version's or than the type's do, naming each member on the type that changes it, and writes nothing`, `› takes a version whose windows keep as much or more, by what they keep and not by their numbers`.
+**Tests:** `compliance/plugin-windows.test.ts › refuses 409 plugin_narrows a version whose windows would keep less than the type's do, naming each member on the type that changes it, and writes nothing`, `› takes a version that shortens a window the owner set, and refuses it where they did not`, `› refuses a version that makes the owner's own type below keep less, naming that type in the message where only it would`, `› takes a version whose windows keep as much or more, by what they keep and not by their numbers`.
 
 ### `plugins/update-owner-windows`
 
 When `POST /plugins` updates a type on which a member of `version_policy` or `retention_policy` differs from the bundle of the version installed, one added or removed included, the server MUST keep that member as the type holds it.
 
-**Reason:** the difference is the owner's own choice of what to keep, longer or shorter. A member that equals the installed version's is not told apart from one the owner never changed, so it takes the newer version's value, which keeps as much or more (`plugins/update-keeps-less`).
+**Reason:** the difference is taken as the owner's own choice of what to keep, longer or shorter. A window kept by `plugins/install-again-windows` or `plugins/update-owner-windows-order` differs too, so it also stays through later versions until the owner changes it. A member that equals the installed version's is not told apart from one the owner never changed, so it takes the newer version's value, which keeps as much or more (`plugins/update-keeps-less`).
 
-**Tests:** `compliance/plugin-windows.test.ts › keeps each window the owner changed or added through newer versions, with the versions and feed items it keeps`, `› gives a window the owner did not change the newer version's beside one they removed`.
+**Tests:** `compliance/plugin-windows.test.ts › keeps each window the owner changed or added through newer versions, with the versions and feed items it keeps`, `› takes a version that shortens a window the owner set, and refuses it where they did not`, `› gives a window the owner did not change the newer version's beside one they removed`.
 
 ### `plugins/update-owner-windows-order`
 

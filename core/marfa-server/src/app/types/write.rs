@@ -1129,18 +1129,12 @@ pub fn plan_install(
             None => plan.fresh.push(schema),
         }
     }
-    if !published.is_empty() || !plan.replaced.is_empty() {
+    if !plan.replaced.is_empty() {
         let planned: Vec<Obj> = plan.fresh.iter().chain(&plan.replaced).cloned().collect();
         changes.extend(
-            install_lessens(
-                defaults()?,
-                &catalog.types,
-                &published,
-                definitions,
-                &planned,
-            )
-            .into_iter()
-            .map(|(id, narrowing)| narrowed(&id, narrowing)),
+            install_lessens(defaults()?, &catalog.types, definitions, &planned)
+                .into_iter()
+                .map(|(id, narrowing)| narrowed(&id, narrowing)),
         );
     }
     if !changes.is_empty() {

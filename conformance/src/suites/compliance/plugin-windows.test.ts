@@ -229,7 +229,7 @@ describe("the windows of a plugin's types through a newer version", () => {
     expect(await policies(thing(name))).toEqual(own);
   });
 
-  it("refuses 409 plugin_narrows a version whose windows keep less than the installed version's or than the type's do, naming each member on the type that changes it, and writes nothing", async () => {
+  it("refuses 409 plugin_narrows a version whose windows would keep less than the type's do, naming each member on the type that changes it, and writes nothing", async () => {
     const name = `less${fresh()}`;
     const top = {
       version_policy: { recent_days: 60, max_versions: 1000 },
@@ -275,6 +275,77 @@ describe("the windows of a plugin's types through a newer version", () => {
       1,
       [top, { ...below, retention_policy: { feed_days: 30 } }],
       [[part(name), "retention_policy.feed_days"]],
+    );
+  });
+
+  it("takes a version that shortens a window the owner set, and refuses it where they did not", async () => {
+    const shipped = {
+      version_policy: { max_versions: 1000 },
+      retention_policy: { feed_days: 30 },
+    };
+    const shorter = {
+      version_policy: { max_versions: 600 },
+      retention_policy: { feed_days: 7 },
+    };
+    const untouched = `untouched${fresh()}`;
+    await takes(untouched, 0, shipped);
+    await refuses(
+      untouched,
+      1,
+      [shorter],
+      [
+        [thing(untouched), "retention_policy.feed_days"],
+        [thing(untouched), "version_policy.max_versions"],
+      ],
+    );
+
+    const name = `set${fresh()}`;
+    await takes(name, 0, shipped);
+    const own = {
+      version_policy: { max_versions: 5000 },
+      retention_policy: { feed_days: null },
+    };
+    await ownerSets(thing(name), own);
+    await takes(name, 1, shorter);
+    expect(await policies(thing(name))).toEqual(own);
+  });
+
+  it("refuses a version that makes the owner's own type below keep less, naming that type in the message where only it would", async () => {
+    const daily = (days: number) => ({
+      version_policy: { daily_snapshot_days: days },
+    });
+    // The witness: the same version lands where no type below keeps less.
+    const alone = `alone${fresh()}`;
+    await takes(alone, 0, daily(90));
+    await takes(alone, 1, daily(120));
+
+    // Sorts after the type below it.
+    const name = `within${fresh()}`;
+    await takes(name, 0, daily(90));
+    const child = `user.${name}`;
+    const made = await owner.registerType({
+      id: child,
+      parent: thing(name),
+      fields: {},
+      version_policy: { weekly_snapshot_days: 0 },
+    } as never);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const refusedAs = async (sent: Policies, path: string, message: string) => {
+      const refused = await send(name, 1, sent);
+      expect(refused.status).toBe(409);
+      expect(refused.error?.error.details?.changes).toEqual([
+        { type: thing(name), path, message },
+      ]);
+    };
+    await refusedAs(
+      daily(120),
+      "version_policy.daily_snapshot_days",
+      `version_policy.daily_snapshot_days makes ${child} keep less, which a newer version cannot do`,
+    );
+    await refusedAs(
+      { version_policy: { daily_snapshot_days: 90, max_versions: 100 } },
+      "version_policy.max_versions",
+      "version_policy.max_versions keeps less, which a newer version cannot do",
     );
   });
 

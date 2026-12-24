@@ -1017,7 +1017,7 @@ pub fn narrowings(stored: &Obj, next: &Obj) -> Vec<Narrowing> {
     out
 }
 
-/// `next` with each `version_policy` and `retention_policy` member the owner changed as `stored` holds it. A member is the owner's where `stored` differs from `published`, the definition the stored one was installed as, and every member is where that is not known.
+/// `published` is the definition `stored` was installed as. Where it is `None`, every member of `stored` counts as the owner's.
 pub fn with_owner_windows(published: Option<&Obj>, stored: &Obj, mut next: Obj) -> Obj {
     for policy in ["version_policy", "retention_policy"] {
         let held = objects(stored, policy);

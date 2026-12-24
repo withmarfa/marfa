@@ -28,31 +28,29 @@ pub fn installed_as<'a>(catalog: &Catalog, bundle: Option<&'a Obj>, id: &str) ->
 pub fn install_lessens(
     defaults: Policy,
     held: &Registry,
-    published: &[Obj],
     definitions: &[Obj],
     planned: &[Obj],
 ) -> Vec<(String, Narrowing)> {
-    let ids = |rows: &[Obj]| -> BTreeSet<String> {
-        let ids = rows.iter().filter_map(|row| row.get("id")?.as_str());
-        ids.map(str::to_string).collect()
-    };
-    let sent = ids(definitions);
-    let shipped = with_set_stored(held, published);
-    let next = with_set_stored(held, definitions);
-    let mut found: Vec<_> = ids(published)
-        .intersection(&sent)
-        .flat_map(|id| lessened(defaults, &shipped, &next, id))
-        .collect();
-
     let next = with_set_stored(held, planned);
-    let mut family = sent.clone();
-    for id in &sent {
-        let below = next.descendants(id).into_iter();
-        family.extend(below.filter_map(|row| Some(row.get("id")?.as_str()?.to_string())));
+    let mut family = BTreeSet::new();
+    for id in definitions.iter().filter_map(id_of) {
+        family.insert(id);
+        family.extend(next.descendants(id).into_iter().filter_map(id_of));
     }
-    let stored = family.iter().filter(|id| held.contains(id));
-    found.extend(stored.flat_map(|id| lessened(defaults, held, &next, id)));
+    let stored = family.into_iter().filter(|id| held.contains(id));
+    let mut found: Vec<_> = stored
+        .flat_map(|id| lessened(defaults, held, &next, id))
+        .collect();
+    // The caller keeps the first of a type and path, and a type's own loss is said before one below it.
+    found.sort_by_key(|(below, _, _)| *below);
     found
+        .into_iter()
+        .map(|(_, changed, narrowing)| (changed, narrowing))
+        .collect()
+}
+
+fn id_of(row: &Obj) -> Option<&str> {
+    row.get("id")?.as_str()
 }
 
 fn lessened(
@@ -60,7 +58,7 @@ fn lessened(
     before: &Registry,
     after: &Registry,
     id: &str,
-) -> Vec<(String, Narrowing)> {
+) -> Vec<(bool, String, Narrowing)> {
     let mut found: Vec<(&str, &str)> = Vec::new();
     if let (Some(held), Some(next)) = (
         policy_in(defaults, before, id),
@@ -78,9 +76,14 @@ fn lessened(
         .into_iter()
         .map(|(policy, member)| {
             let path = format!("{policy}.{member}");
-            let message = format!("{path} keeps less, which a newer version cannot do");
             let changed = changed_on(before, after, id, policy, member);
-            (changed, Narrowing { path, message })
+            let below = changed != id;
+            let message = if below {
+                format!("{path} makes {id} keep less, which a newer version cannot do")
+            } else {
+                format!("{path} keeps less, which a newer version cannot do")
+            };
+            (below, changed, Narrowing { path, message })
         })
         .collect()
 }
