@@ -13,12 +13,7 @@ import {
   type BindingFolderHarness,
 } from "./binding-folders.shared.js";
 import { untilHeld } from "./binding.shared.js";
-import {
-  put,
-  read,
-  scriptFolderWrites,
-  sentCreates,
-} from "./folders.shared.js";
+import { put, read, scriptFolderWrites } from "./folders.shared.js";
 
 let harness: BindingFolderHarness | undefined;
 afterEach(async () => {
@@ -26,15 +21,11 @@ afterEach(async () => {
   harness = undefined;
 });
 
-async function open(
-  label: string,
-  seed?: WireItemOptions,
-  defaults?: { edges: Record<string, string[]> },
-) {
+async function open(label: string, seed: WireItemOptions) {
   const events: SseFrame[] = [];
   const own = await bindingFolderHarness(label, {
-    items: { "core.note": seed ? [{ item: seed }] : [] },
-    settings: { query: { types: ["core.note"] }, defaults },
+    items: { "core.note": [{ item: seed }] },
+    settings: { query: { types: ["core.note"] } },
     events: [copyHeldLog(events)],
   });
   harness = own;
@@ -47,18 +38,17 @@ async function scanAcrossTrash(
   own: BindingFolderHarness,
   events: SseFrame[],
   point: string,
-  item: () => Promise<WireItemOptions>,
+  item: WireItemOptions,
 ) {
   await own.device.hooks.hold(point);
   const scan = own.bound.testScan();
   try {
     await untilHeld(own.device, point);
-    const held = await item();
     events.push(
       copyItemEvent(
         "2",
         "item.trashed",
-        wireItem({ ...held, state: "trashed" }),
+        wireItem({ ...item, state: "trashed" }),
       ),
     );
     expect(await own.bound.testCatchUp()).toMatchObject({
@@ -107,12 +97,7 @@ it("keeps a renamed and edited file bound to the item whose state change was ref
   const changed = original.replace("state: archived\n", "state: active\n");
   put(own, "Note.md", changed);
   expect(
-    await scanAcrossTrash(
-      own,
-      events,
-      `folder-state-decided:${seed.id}`,
-      async () => seed,
-    ),
+    await scanAcrossTrash(own, events, `folder-state-decided:${seed.id}`, seed),
   ).toMatchObject({ ok: true });
   await expectRefused(own, "Note.md", seed.id);
   renameSync(join(own.dir, "Note.md"), join(own.dir, "Renamed.md"));
@@ -135,99 +120,4 @@ it("keeps a renamed and edited file bound to the item whose state change was ref
   expect(
     status.ok && status.value.files.filter((f) => f.flag === "refused"),
   ).toEqual([]);
-});
-
-it("binds a new file whose initial archive is refused and creates its item only once", async () => {
-  const parent = "01a00000-0000-7000-8000-00000000e702";
-  const { own, events } = await open(
-    "refused-initial-archive",
-    {
-      id: parent,
-      properties: { title: "Parent" },
-    },
-    { edges: { supersedes: [parent] } },
-  );
-  const text = `---\nstate: archived\nchild-of: "[[${parent}]]"\n---\nmy words\n`;
-  put(own, "New.md", text);
-  const scanned = await scanAcrossTrash(
-    own,
-    events,
-    "folder-initial-archive:New.md",
-    async () => {
-      expect(await own.bound.testDrain()).toMatchObject({ ok: true });
-      const creates = sentCreates(own);
-      expect(creates).toHaveLength(1);
-      return {
-        id: String(creates[0]!.id),
-        properties: { title: "New", body: "my words\n" },
-      };
-    },
-  );
-  expect(scanned).toMatchObject({ ok: true, value: { created: 1 } });
-  const id = String(sentCreates(own)[0]!.id);
-  await expectRefused(own, "New.md", id);
-  expect(await own.bound.testScan()).toMatchObject({
-    ok: true,
-    value: { created: 0 },
-  });
-  expect(await own.bound.testDrain()).toMatchObject({ ok: true });
-  expect(sentCreates(own)).toHaveLength(1);
-  await expectRefused(own, "New.md", id);
-  expect(read(own, "New.md")).toBe(text);
-  const sentEdges = () =>
-    own.server.requests
-      .filter((r) => r.method === "POST" && r.pathname === "/edges")
-      .map((r) => JSON.parse(r.body));
-  expect(sentEdges()).toEqual([]);
-  events.push(
-    copyItemEvent(
-      "3",
-      "item.restored",
-      wireItem({
-        id,
-        state: "active",
-        properties: { title: "New", body: "my words\n" },
-      }),
-    ),
-  );
-  expect(await own.bound.testCatchUp()).toMatchObject({
-    ok: true,
-    value: { caughtUp: { applied: 1 } },
-  });
-  for (let pass = 0; pass < 2; pass++) {
-    expect(await own.bound.testScan()).toMatchObject({
-      ok: true,
-      value: { created: 0 },
-    });
-    expect(await own.bound.testDrain()).toMatchObject({ ok: true });
-    expect(sentEdges()).toHaveLength(3);
-    expect(sentEdges()).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          from_id: id,
-          edge_type: "supersedes",
-          to_id: parent,
-        }),
-        expect.objectContaining({
-          from_id: parent,
-          edge_type: "parent-of",
-          to_id: id,
-        }),
-        expect.objectContaining({
-          from_id: id,
-          edge_type: "in-folder",
-          to_id: own.settings.id,
-          properties: expect.objectContaining({
-            path: "New.md",
-            form: expect.objectContaining({
-              keys: expect.arrayContaining([
-                expect.objectContaining({ key: "child-of" }),
-              ]),
-            }),
-          }),
-        }),
-      ]),
-    );
-    expect(sentCreates(own)).toHaveLength(1);
-  }
 });

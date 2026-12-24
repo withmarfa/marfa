@@ -155,6 +155,82 @@ pub(crate) fn as_copy(
     store::set_unsent_payload(tx, &queued.id, &Value::Object(body).to_string())
 }
 
+pub(crate) fn queue_transition(
+    tx: &Connection,
+    held: &Item,
+    kind: WriteKind,
+    state: ItemState,
+    from: Option<ItemState>,
+    payload: &str,
+) -> Result<QueuedWrite> {
+    let id = held.id.as_str();
+    if kind.deletes_item() && lifecycle::bin_refuses(held.state.as_str(), BinWrite::Item) {
+        return Err(in_bin(id));
+    }
+    refuse_system_type(&held.r#type)?;
+    if let Some(from) = from.filter(|from| *from != held.state) {
+        return Err(CoreError::Validation {
+            server: None,
+            code: "state_conflict".into(),
+            message: format!("{id} is {}, not {}", held.state.as_str(), from.as_str()),
+            details: Some(Box::new(serde_json::json!({
+                "expected": from.as_str(),
+                "actual": held.state.as_str(),
+            }))),
+        });
+    }
+    if kind == WriteKind::TransitionItem && !lifecycle::moves(held.state.as_str(), state.as_str()) {
+        return Err(CoreError::Validation {
+            server: None,
+            code: "invalid_transition".into(),
+            message: format!(
+                "{id} cannot move from {} to {}",
+                held.state.as_str(),
+                state.as_str()
+            ),
+            details: None,
+        });
+    }
+    let deleting = kind.deletes_item();
+    let carried = match kind {
+        WriteKind::DeleteItem | WriteKind::TrashNamedItem => {
+            serde_json::json!({ "version": held.version }).to_string()
+        }
+        WriteKind::TransitionItem => serde_json::json!({
+            "state": state.as_str(),
+            "from": held.state.as_str(),
+        })
+        .to_string(),
+        _ => payload.to_string(),
+    };
+    let payload = carried.as_str();
+    let depends_on = store::untaken_creates_for_item(tx, id)?;
+    store::hold_beneath_item(tx, id)?;
+    let queued = store::enqueue(
+        tx,
+        &store::NewWrite {
+            kind,
+            item_id: Some(id),
+            to_id: None,
+            edge_id: None,
+            namespace: None,
+            tag: None,
+            blob: None,
+            base_version: deleting.then_some(held.version),
+            payload,
+            depends_on: &depends_on,
+        },
+    )?;
+    // Stamped with the write's own time, which a re-lay over a row the
+    // server sends while it waits takes again.
+    store::set_item_state(tx, id, state, &queued.queued_at)?;
+    if deleting {
+        store::record_read(tx, &queued.id, &serde_json::to_value(held)?)?;
+    }
+    store::note_trash_scope(tx, id, kind)?;
+    Ok(queued)
+}
+
 pub(crate) fn queue_create(
     tx: &Connection,
     catalog: &marfa_rules::catalog::Catalog,
@@ -1023,74 +1099,8 @@ impl Core {
         from: Option<ItemState>,
         payload: &str,
     ) -> Result<QueuedWrite> {
-        let id = held.id.as_str();
-        if kind.deletes_item() && lifecycle::bin_refuses(held.state.as_str(), BinWrite::Item) {
-            return Err(in_bin(id));
-        }
-        refuse_system_type(&held.r#type)?;
-        if let Some(from) = from.filter(|from| *from != held.state) {
-            return Err(CoreError::Validation {
-                server: None,
-                code: "state_conflict".into(),
-                message: format!("{id} is {}, not {}", held.state.as_str(), from.as_str()),
-                details: Some(Box::new(serde_json::json!({
-                    "expected": from.as_str(),
-                    "actual": held.state.as_str(),
-                }))),
-            });
-        }
-        if kind == WriteKind::TransitionItem
-            && !lifecycle::moves(held.state.as_str(), state.as_str())
-        {
-            return Err(CoreError::Validation {
-                server: None,
-                code: "invalid_transition".into(),
-                message: format!(
-                    "{id} cannot move from {} to {}",
-                    held.state.as_str(),
-                    state.as_str()
-                ),
-                details: None,
-            });
-        }
-        let deleting = kind.deletes_item();
-        let carried = match kind {
-            WriteKind::DeleteItem | WriteKind::TrashNamedItem => {
-                serde_json::json!({ "version": held.version }).to_string()
-            }
-            WriteKind::TransitionItem => serde_json::json!({
-                "state": state.as_str(),
-                "from": held.state.as_str(),
-            })
-            .to_string(),
-            _ => payload.to_string(),
-        };
-        let payload = carried.as_str();
-        let depends_on = store::untaken_creates_for_item(&conn, id)?;
         let tx = conn.transaction()?;
-        store::hold_beneath_item(&tx, id)?;
-        let queued = store::enqueue(
-            &tx,
-            &store::NewWrite {
-                kind,
-                item_id: Some(id),
-                to_id: None,
-                edge_id: None,
-                namespace: None,
-                tag: None,
-                blob: None,
-                base_version: deleting.then_some(held.version),
-                payload,
-                depends_on: &depends_on,
-            },
-        )?;
-        // Stamped with the write's own time, which a re-lay over a row the
-        // server sends while it waits takes again.
-        store::set_item_state(&tx, id, state, &queued.queued_at)?;
-        if deleting {
-            store::record_read(&tx, &queued.id, &serde_json::to_value(&held)?)?;
-        }
-        store::note_trash_scope(&tx, id, kind)?;
+        let queued = queue_transition(&tx, &held, kind, state, from, payload)?;
         tx.commit()?;
         Ok(queued)
     }

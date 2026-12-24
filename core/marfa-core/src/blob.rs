@@ -17,6 +17,11 @@ pub(crate) const PREFIX: &str = "sha256:";
 
 const PARTIAL_KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static LISTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) struct Cache {
     dir: PathBuf,
     #[cfg(unix)]
@@ -26,6 +31,7 @@ pub(crate) struct Cache {
     /// Held while bytes are taken in for an upload and queued, trimmed, or named after a fetch, so a trim never takes bytes an upload is about to name.
     settling: Mutex<()>,
     staged: Mutex<Option<Mark>>,
+    taking_many: Mutex<TakingMany>,
     /// Held by a removal from when it reads the set until it is done, so a caller that joins the set is either seen or finds its bytes gone and fetches again.
     reading: Readers,
 }
@@ -115,6 +121,52 @@ pub(crate) struct Counted {
     pub(crate) staying: u64,
 }
 
+#[derive(Default)]
+struct TakingMany {
+    open: usize,
+    listed: Option<Listed>,
+    unlisted: bool,
+}
+
+#[derive(Default)]
+struct Listed {
+    // Each entry's size, and whether a trim must leave it.
+    entries: HashMap<String, (u64, bool)>,
+    held: u64,
+    staying: u64,
+}
+
+impl Listed {
+    fn set(&mut self, name: String, size: u64, stays: bool) {
+        self.forget(&name);
+        self.held += size;
+        self.staying += if stays { size } else { 0 };
+        self.entries.insert(name, (size, stays));
+    }
+
+    fn forget(&mut self, name: &str) {
+        if let Some((size, stays)) = self.entries.remove(name) {
+            self.held -= size;
+            self.staying -= if stays { size } else { 0 };
+        }
+    }
+
+    // As `try_trim` counts: an entry that stays and passes the budget is left out, and so are all that stay once they pass it together.
+    fn fits(&self, most: u64) -> bool {
+        let loose = self.held - self.staying;
+        if self.held <= most || loose == 0 {
+            return true;
+        }
+        let staying: u64 = self
+            .entries
+            .values()
+            .filter(|(size, stays)| *stays && *size <= most)
+            .map(|(size, _)| size)
+            .sum();
+        loose + if staying <= most { staying } else { 0 } <= most
+    }
+}
+
 pub(crate) struct Staging {
     label: PathBuf,
     file: File,
@@ -162,6 +214,7 @@ impl Cache {
             directory: std::sync::OnceLock::new(),
             settling: Mutex::new(()),
             staged: Mutex::new(None),
+            taking_many: Mutex::default(),
             reading: readers_of(folder),
         }
     }
@@ -262,6 +315,48 @@ impl Cache {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn many(&self) -> MutexGuard<'_, TakingMany> {
+        self.taking_many
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    // Until `took_many`, a listing is remembered, so `fits` answers for each file taken in without listing the cache again.
+    pub(crate) fn take_many(&self) {
+        self.many().open += 1;
+    }
+
+    // Whether a trim is owed: what other calls let go of or fetched meanwhile is in no remembered listing.
+    pub(crate) fn took_many(&self) -> bool {
+        let mut many = self.many();
+        many.open -= 1;
+        if many.open > 0 {
+            return false;
+        }
+        many.listed = None;
+        std::mem::take(&mut many.unlisted)
+    }
+
+    // Called under `hold`.
+    pub(crate) fn took(&self, taken: &Taken, queued: bool) {
+        let mut many = self.many();
+        many.unlisted = many.open > 0;
+        if let (Some(listed), Ok(hex)) = (&mut many.listed, hex_of(&taken.hash)) {
+            listed.set(hex.to_string(), taken.size, queued);
+        }
+    }
+
+    // Whether a trim would take nothing, as far as the remembered listing tells. Called under `hold`.
+    pub(crate) fn fits(&self, budget: impl FnOnce(Counted) -> Option<u64>) -> bool {
+        self.many().listed.as_ref().is_some_and(|listed| {
+            budget(Counted {
+                held: listed.held,
+                staying: listed.staying,
+            })
+            .is_none_or(|most| listed.fits(most))
+        })
+    }
+
     fn readers(&self) -> MutexGuard<'_, HashMap<String, usize>> {
         self.reading
             .lock()
@@ -298,6 +393,8 @@ impl Cache {
 
     /// Each entry is read by `stat`, never opened. A folder or entry that cannot be read is an error, never a shorter list; an entry gone between the listing and its `stat` does not count.
     fn scan(&self) -> std::result::Result<Vec<Held>, String> {
+        #[cfg(test)]
+        LISTED.with(|listed| listed.set(listed.get() + 1));
         let entries = match self.entries() {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -393,18 +490,23 @@ impl Cache {
             .into_iter()
             .filter(|entry| !attachment_entry(attachments, &entry.path))
             .collect();
-        let mut total: u64 = found.iter().map(|held| held.size).sum();
-        let staying = found
-            .iter()
-            .filter(|held| {
-                let name = held.path.file_name().unwrap_or_default();
-                stays(kept, &reading, &name.to_string_lossy())
-            })
-            .map(|held| held.size)
-            .sum();
+        let mut listed = Listed::default();
+        for held in &found {
+            let name = held.path.file_name().unwrap_or_default().to_string_lossy();
+            let stays = stays(kept, &reading, &name);
+            listed.set(name.into_owned(), held.size, stays);
+        }
+        let mut total = listed.held;
         let counted = Counted {
             held: total,
-            staying,
+            staying: listed.staying,
+        };
+        let mut many = self.many();
+        many.unlisted = false;
+        let listed = if many.open > 0 {
+            many.listed.insert(listed)
+        } else {
+            &mut listed
         };
         let Some(most) = budget(counted) else {
             return Ok(0);
@@ -454,6 +556,7 @@ impl Cache {
             if self.unlink_label(&entry.path).is_ok() {
                 total -= entry.size;
                 taken += entry.size;
+                listed.forget(&entry.path.file_name().unwrap_or_default().to_string_lossy());
             }
         }
         Ok(taken)
@@ -3255,6 +3358,46 @@ pub(crate) mod tests {
             assert!(!sealed.exists(), "the trim could not see a sealed file");
             assert!(readable.exists());
         }
+    }
+
+    #[test]
+    fn a_remembered_listing_says_a_trim_is_due_just_where_one_would_take_bytes() {
+        let none = HashSet::new();
+        // Protected and loose files, some over the budget alone, the same bytes twice, and loose bytes an upload then names.
+        let (small, large) = (|n: u8| vec![n; 10], |n: u8| vec![n; 60]);
+        let taken_in: Vec<Vec<u8>> = [large(8), small(1), small(2), small(2), small(3), small(40)]
+            .into_iter()
+            .chain((4..8).map(small))
+            .chain([large(9), small(10)])
+            .collect();
+        let mut due = 0;
+        for most in [0, 15, 45, 55, 75, 100, 1000] {
+            let dir = tempfile::tempdir().unwrap();
+            let cache = Cache::beside(&dir.path().join("store.sqlite"));
+            let witness = Cache::beside(&dir.path().join("store.sqlite"));
+            for loose in 40..43 {
+                kept(&cache, &small(loose), 100);
+            }
+            let mut named = HashSet::new();
+            cache.take_many();
+            for bytes in &taken_in {
+                let taken = cache.take_reader(Path::new("a.bin"), &bytes[..]).unwrap();
+                named.insert(hex_of(&taken.hash).unwrap().to_string());
+                cache.took(&taken, true);
+                if cache.fits(|_| Some(most)) {
+                    assert_eq!(witness.trim(&named, &none, |_| Some(most)), 0, "{most}");
+                } else {
+                    due += usize::from(cache.trim(&named, &none, |_| Some(most)) > 0);
+                }
+                assert!(cache.fits(|_| Some(most)), "{most}: a trim left it over");
+            }
+            for hex in &named {
+                assert!(cache.dir.join(hex).exists(), "{most}: named bytes went");
+            }
+            cache.took_many();
+            assert!(!cache.fits(|_| None), "a listing outlived its scan");
+        }
+        assert!(due > 3, "the witness: {due} trims took bytes");
     }
 
     #[test]

@@ -23,6 +23,11 @@ const RATE_LIMIT_WAITS: u32 = 3;
 const CONFIRMED_FILES: usize = 25;
 const CONFIRMED_BYTES: u64 = 64 * 1024 * 1024;
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static QUEUE_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Why a failed fetch leaves an attachment's bytes unheld, and whether another file from the same server would fare the same; `None` where the failure is not one file's.
 fn kept_miss(error: &CoreError) -> Option<(file_cache::NotHeldReason, bool)> {
     use file_cache::NotHeldReason as Why;
@@ -131,6 +136,16 @@ pub(crate) fn unpin_held(tx: &Connection, id: &str) -> Result<bool> {
     Ok(pinned)
 }
 
+pub(crate) struct TakingMany<'a>(&'a Core);
+
+impl Drop for TakingMany<'_> {
+    fn drop(&mut self) {
+        if self.0.cache.as_ref().is_some_and(blob::Cache::took_many) {
+            self.0.trim_blobs();
+        }
+    }
+}
+
 fn file_draft(path: &Path, attachment: &Attachment, tags: &[String]) -> (String, Draft) {
     let mime_type = blob::mime_type_for(path, attachment.mime_type.as_deref());
     let title = attachment.title.clone().unwrap_or_else(|| {
@@ -203,45 +218,15 @@ impl Core {
         let file = std::fs::File::open(path).map_err(|error| {
             CoreError::Invalid(format!("{} cannot be read: {error}", path.display()))
         })?;
-        self.create_file_item_from(path, file, draft)
+        self.create_file_item_from(path, file, draft, |_, _| Ok(()))
     }
 
+    // `then` runs in the create's transaction, as in `write_create`.
     pub(crate) fn create_file_item_from(
         &self,
         path: &Path,
         reader: impl std::io::Read,
         draft: &Draft,
-    ) -> Result<QueuedWrite> {
-        refuse_invalid_names(&draft.tags, &draft.properties)?;
-        self.refuse_unwritable_type(&draft.r#type)?;
-        let mime_type = blob::mime_type_for(path, None);
-        let credential = self.credential();
-        self.with_upload_reader(path, reader, &mime_type, |tx, catalog, upload, taken| {
-            let mut draft = draft.clone();
-            name_bytes(
-                &mut draft.properties,
-                catalog,
-                &draft.r#type,
-                taken,
-                &mime_type,
-            );
-            queue_create(
-                tx,
-                catalog,
-                &draft,
-                std::slice::from_ref(&upload.id),
-                credential.as_deref(),
-            )
-        })
-    }
-
-    /// As `create_conflicted_copy`, of a file item whose create waits on its bytes' upload.
-    pub(crate) fn create_conflicted_file_copy(
-        &self,
-        path: &Path,
-        reader: impl std::io::Read,
-        draft: &Draft,
-        original: &str,
         then: impl FnOnce(&Connection, &QueuedWrite) -> Result<()>,
     ) -> Result<QueuedWrite> {
         refuse_invalid_names(&draft.tags, &draft.properties)?;
@@ -257,7 +242,6 @@ impl Core {
                 taken,
                 &mime_type,
             );
-            let tags = std::mem::take(&mut draft.tags);
             let queued = queue_create(
                 tx,
                 catalog,
@@ -265,9 +249,26 @@ impl Core {
                 std::slice::from_ref(&upload.id),
                 credential.as_deref(),
             )?;
-            crate::write::as_copy(tx, &queued, original, &tags)?;
             then(tx, &queued)?;
             Ok(queued)
+        })
+    }
+
+    /// As `create_conflicted_copy`, of a file item whose create waits on its bytes' upload.
+    pub(crate) fn create_conflicted_file_copy(
+        &self,
+        path: &Path,
+        reader: impl std::io::Read,
+        draft: &Draft,
+        original: &str,
+        then: impl FnOnce(&Connection, &QueuedWrite) -> Result<()>,
+    ) -> Result<QueuedWrite> {
+        let mut draft = draft.clone();
+        let tags = std::mem::take(&mut draft.tags);
+        refuse_invalid_names(&tags, &draft.properties)?;
+        self.create_file_item_from(path, reader, &draft, |tx, queued| {
+            crate::write::as_copy(tx, queued, original, &tags)?;
+            then(tx, queued)
         })
     }
 
@@ -381,20 +382,26 @@ impl Core {
         self.lock.refuse_unless_writer()?;
         store::refuse_unless_writable(&*self.conn()?)?;
         let cache = self.cache()?;
-        let queued = {
+        let (queued, fits) = {
             // Until the upload is queued, nothing but this hold keeps its
             // bytes from a trim.
             let _held = cache.hold();
             let taken = cache.take_reader(path, file)?;
-            let mut conn = self.conn()?;
-            let catalog = crate::catalog::load(&conn)?;
-            let tx = conn.transaction()?;
-            let upload = queue_upload(&tx, &taken.hash, mime_type)?;
-            let queued = then(&tx, &catalog, &upload, &taken)?;
-            tx.commit()?;
-            queued
+            cache.took(&taken, false);
+            let queued = store::with_journals_in_memory(&mut *self.conn()?, |tx| {
+                let catalog = crate::catalog::load(tx)?;
+                let upload = queue_upload(tx, &taken.hash, mime_type)?;
+                then(tx, &catalog, &upload, &taken)
+            })?;
+            cache.took(&taken, true);
+            let fits = self.file_budget().is_ok_and(|setting| {
+                cache.fits(|counted| Self::budget_in_force(cache, setting, counted))
+            });
+            (queued, fits)
         };
-        self.trim_blobs();
+        if !fits {
+            self.trim_blobs();
+        }
         Ok(queued)
     }
 
@@ -666,11 +673,19 @@ impl Core {
 
     fn trim_blobs_under(&self, cache: &blob::Cache, setting: FileBudget) -> u64 {
         self.take_blobs_under(cache, |counted| {
-            let volume = (setting == FileBudget::Default)
-                .then(|| cache.volume())
-                .flatten();
-            file_cache::in_force(setting, volume, counted.held, || counted.staying).bytes
+            Self::budget_in_force(cache, setting, counted)
         })
+    }
+
+    fn budget_in_force(
+        cache: &blob::Cache,
+        setting: FileBudget,
+        counted: blob::Counted,
+    ) -> Option<u64> {
+        let volume = (setting == FileBudget::Default)
+            .then(|| cache.volume())
+            .flatten();
+        file_cache::in_force(setting, volume, counted.held, || counted.staying).bytes
     }
 
     fn take_blobs_under(
@@ -699,19 +714,33 @@ impl Core {
         Ok((kept, attachments))
     }
 
-    pub(crate) fn let_go_blob(&self, hash: &str) {
+    // While the answer is held, a file taken in lists the cache only where the budget may have been passed since it was last listed.
+    pub(crate) fn taking_many(&self) -> TakingMany<'_> {
+        if let Some(cache) = &self.cache {
+            cache.take_many();
+        }
+        TakingMany(self)
+    }
+
+    pub(crate) fn let_go_blobs(&self, hashes: &[String]) {
         if self.handle() != Handle::Writer {
             return;
         }
         let Ok(cache) = self.cache() else {
             return;
         };
-        if !cache.held(hash).is_ok_and(|held| held.is_some()) {
+        let held: Vec<&String> = hashes
+            .iter()
+            .filter(|hash| cache.held(hash).is_ok_and(|held| held.is_some()))
+            .collect();
+        if held.is_empty() {
             return;
         }
         let _held = cache.hold();
         if let Some(kept) = self.kept_blobs() {
-            cache.let_go(hash, &kept);
+            for hash in held {
+                cache.let_go(hash, &kept);
+            }
         }
     }
 
@@ -724,6 +753,8 @@ impl Core {
     }
 
     fn queue_keeps(&self, conn: &Connection) -> Result<HashSet<String>> {
+        #[cfg(test)]
+        QUEUE_READ.with(|read| read.set(read.get() + 1));
         let mut kept: HashSet<String> = store::kept_uploads(conn)?
             .iter()
             .chain(&store::restored::held_bytes(conn)?)
