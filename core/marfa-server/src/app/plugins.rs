@@ -648,7 +648,7 @@ pub fn archived(body: &Value, row: usize) -> std::result::Result<Archived, Strin
     })
 }
 
-pub fn judge_restored(tx: &Transaction<'_>, archived: &[Archived]) -> Result<()> {
+pub fn judge_restored(tx: &Transaction<'_>, caller: &Caller, archived: &[Archived]) -> Result<()> {
     for line in archived {
         if row(tx, &line.name)?.is_some() {
             continue;
@@ -665,6 +665,16 @@ pub fn judge_restored(tx: &Transaction<'_>, archived: &[Archived]) -> Result<()>
             .with_detail("line", line.row)
             .with_detail("name", line.name.as_str())
             .with_detail("errors", problems_json(&faults)));
+        }
+        let Some(section) = connector_of(&line.line.manifest) else {
+            continue;
+        };
+        let named = |refused: Refusal| refused.with_detail("plugin", line.name.as_str());
+        for id in marfa_rules::plugin_connector::kind_types(section) {
+            caller.require_type(id, Level::Write).map_err(named)?;
+        }
+        for id in bundle_ids(&line.line.manifest, "edge_types") {
+            caller.require_edge(id, Level::Write).map_err(named)?;
         }
     }
     Ok(())

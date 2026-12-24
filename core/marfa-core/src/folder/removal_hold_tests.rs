@@ -285,6 +285,7 @@ fn first_writes_refused(folder: &Folder, path: &str, changes: Vec<state::Change>
     bound.writes.refused = changes
         .into_iter()
         .map(|change| state::Refused {
+            write: None,
             change,
             save: bound.writes.save,
             reason: reason.clone(),

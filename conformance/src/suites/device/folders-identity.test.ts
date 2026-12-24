@@ -2318,6 +2318,148 @@ describe("what a pull does with a file whose item stops matching", () => {
     expect(pulled.value.removed).toBe(0);
     expect(read(harness, "going.md")).toContain("an edit the person made");
   });
+
+  it("keeps the file of an item put in the bin while the edit a pull wrote back into it is unsent or refused, until the edit is discarded", async () => {
+    const changed = {
+      ...departed,
+      version: 2,
+      properties: { ...departed.properties, place: "phone" },
+    };
+    const following = async (edited: boolean) => {
+      const made = await folderHarness(`folder-departed-unsent-${edited}`, {
+        items: { "core.note": [{ item: { ...departed, version: 1 } }] },
+        events: [
+          copyReplay("2", [
+            copyItemEvent("2", "item.updated", wireItem(changed)),
+          ]),
+          copyReplay("3", [
+            copyItemEvent(
+              "3",
+              "item.trashed",
+              wireItem({ ...changed, state: "trashed" }),
+            ),
+          ]),
+        ],
+      });
+      harness = made;
+      let answer = refusal(503, "unavailable", "Try again");
+      scriptFolderWrites(made, { updating: () => answer });
+      expect((await made.folder.pull()).ok).toBe(true);
+      const file = join(made.dir, "going.md");
+      if (edited)
+        writeFileSync(file, read(made, "going.md") + "words only here\n");
+      await made.folder.scan();
+      await made.folder.device().catchUp();
+      const written = await made.folder.pull();
+      expect(
+        written.ok && written.value.rewritten,
+        JSON.stringify(written),
+      ).toBe(1);
+      expect(read(made, "going.md")).toContain("place: phone");
+      await made.folder.device().catchUp();
+      const refuse = () => {
+        answer = refusal(404, "item_not_found", "Item not found");
+      };
+      return { made, file, refuse };
+    };
+
+    // The witness: with no edit, the file goes.
+    const plain = await following(false);
+    const gone = await plain.made.folder.pull();
+    expect(gone.ok && gone.value.removed).toBe(1);
+    expect(existsSync(plain.file)).toBe(false);
+    await plain.made.stop();
+
+    const { made, file, refuse } = await following(true);
+    const waiting = await made.folder.pull();
+    expect(waiting.ok && [waiting.value.removed, waiting.value.kept]).toEqual([
+      0, 1,
+    ]);
+    refuse();
+    await made.folder.push();
+    expect(read(made, "going.md")).toContain("words only here");
+    const status = await made.folder.status();
+    expect(
+      status.ok && status.value.files.map((entry) => [entry.path, entry.flag]),
+    ).toEqual([["going.md", "refused"]]);
+
+    const queue = await made.folder.device().queue();
+    const refused = queue.ok
+      ? queue.value.filter((write) => write.kind === "update_item")
+      : [];
+    expect(refused.length, JSON.stringify(queue)).toBe(1);
+    expect(await made.folder.device().discard(refused[0]!.id)).toMatchObject({
+      ok: true,
+      value: true,
+    });
+    const last = await made.folder.pull();
+    expect(last.ok && last.value.removed).toBe(1);
+    expect(existsSync(file)).toBe(false);
+  });
+});
+
+describe("what a discard does for the file of a refused write", () => {
+  const id = "01a00000-0000-7000-8000-0000000000d2";
+  const other = "01a00000-0000-7000-8000-0000000000d3";
+  it.each([
+    ["edit", "update_item", "place: only here\n"],
+    ["tag", "add_tag", "tags:\n  - mine\n"],
+    ["state", "transition_item", "state: archived\n"],
+    ["edge", "create_edge", `about: "[[${other}]]"\n`],
+  ])(
+    "lets go of a refused %s once its write is discarded, and writes the item over the file",
+    async (_, kind, line) => {
+      const note = (named: string, title: string) => ({
+        item: { id: named, properties: { title, body: "body\n" } },
+      });
+      const made = await folderHarness(`folder-discarded-${kind}`, {
+        items: { "core.note": [note(id, "mine"), note(other, "other")] },
+        settings: { query: { state: ["active", "archived"] } },
+      });
+      harness = made;
+      const refused = () => refusal(400, "validation_error", "Not taken");
+      const edges = new EdgeDoor();
+      edges.placing = (edge) =>
+        edge.edge_type === "about" ? refused() : undefined;
+      // Before the door's own, so that this answer is the one given.
+      made.server.answer("POST", /^\/items\/[^/]+\/transition$/, refused);
+      scriptFolderWrites(made, { updating: refused, tagging: refused, edges });
+      expect((await made.folder.pull()).ok).toBe(true);
+      const agreed = read(made, "mine.md");
+      put(made, "mine.md", agreed.replace("---\n", `---\n${line}`));
+
+      const flag = async () => {
+        const status = await made.folder.status();
+        expect(status.ok, JSON.stringify(status)).toBe(true);
+        return (
+          status.ok &&
+          status.value.files.find((file) => file.path === "mine.md")?.flag
+        );
+      };
+      const pushed = await made.folder.push();
+      expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+      expect(await flag()).toBe("refused");
+      // The witness: refused and not discarded, the file keeps what was typed.
+      expect((await made.folder.pull()).ok).toBe(true);
+      expect(read(made, "mine.md")).toContain(line);
+
+      const queue = await made.folder.device().queue();
+      const refusals = queue.ok
+        ? queue.value.filter((row) => row.verdict === "refused")
+        : [];
+      expect(refusals.map((row) => row.kind)).toEqual([kind]);
+      const refusedWrite = refusals[0]!.id;
+      expect(
+        await made.folder.device().text(["discard", refusedWrite]),
+      ).toMatchObject({
+        ok: true,
+        value: `discarded ${refusedWrite} and what it carried; the next pull writes the item over the file, or removes the file where its item has left the folder\n`,
+      });
+      expect(await flag()).toBeFalsy();
+      expect((await made.folder.pull()).ok).toBe(true);
+      expect(read(made, "mine.md")).toBe(agreed);
+    },
+  );
 });
 
 describe("what a pull does with a file whose item is purged", () => {

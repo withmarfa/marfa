@@ -2044,7 +2044,7 @@ When a pull encounters files already deleted locally, a device MUST exclude thos
 
 ### `folder-files/purged-file-remove`
 
-When a catch-up has applied an item's purge, its file's path remains admitted, its bytes remain those the device wrote, and no large-removal pause applies (`folder-guards/pull-removal-paused`), a device MUST remove that file at the next pull where the filesystem permits removal.
+When a catch-up has applied an item's purge, its file's path remains admitted, its bytes remain those the device wrote, it is not kept by `folder-files/departed-unsent-edit-kept` or `folder-files/reread-departed-file-kept`, and no large-removal pause applies (`folder-guards/pull-removal-paused`), a device MUST remove that file at the next pull where the filesystem permits removal.
 
 **Tests:** `device/folders-identity.test.ts › removes a purged item's file where its bytes are the folder's own, and says so`.
 
@@ -2204,9 +2204,9 @@ When an item starts matching a folder’s query through a tag, property, state, 
 
 ### `folder-files/departed-file-removed`
 
-When an item is trashed or leaves the states held by a folder's query, its file is not held by a document that embeds it or that it is attached to (`folder-documents/embed-held`), its path remains admitted, its bytes remain those the device wrote, or those it found before it first wrote the file that are exactly what it would write for the item at the version line and state the file shows and whose frontmatter holds no comment, no second YAML document and no empty property the item does not hold, and no large-removal pause applies (`folder-guards/pull-removal-paused`), a device MUST remove that file at the next pull where the filesystem permits removal, except a file kept under `folder-files/new-file-outside-state-kept`.
+When an item is trashed or leaves the states held by a folder's query, its file is not held by a document that embeds it or that it is attached to (`folder-documents/embed-held`), its path remains admitted, its bytes remain those the device wrote, or those it found before it first wrote the file that are exactly what it would write for the item at the version line and state the file shows and whose frontmatter holds no comment and no empty property the item does not hold, it is not kept by `folder-files/departed-unsent-edit-kept` or `folder-files/reread-departed-file-kept`, and no large-removal pause applies (`folder-guards/pull-removal-paused`), a device MUST remove that file at the next pull where the filesystem permits removal, except a file kept under `folder-files/new-file-outside-state-kept`.
 
-**Reason:** A folder added over files an earlier copy wrote binds them without writing them, at the version line and state they were written at, which differ from the item's once the item changes in something no file shows or leaves the folder by its state. A render over a file keeps the file's comments, any YAML document after the first, empty properties and formatting, so a found file can match a render and still hold something the person added. A comment, a second document or an empty property is something the item does not hold, so a file with one is kept. Formatting alone, such as quoting, key order or spacing, is not told apart from the earlier copy's own: it can be lost when such a file is removed, while its values go to the bin with the item. A change to a file the device wrote is the person's, even a reformatting that a render would keep.
+**Reason:** A folder added over files an earlier copy wrote binds them without writing them, at the version line and state they were written at, which differ from the item's once the item changes in something no file shows or leaves the folder by its state. A render over a file keeps the file's comments, empty properties and formatting, so a found file can match a render and still hold something the person added. A comment or an empty property is something the item does not hold, so a file with one is kept. Formatting alone, such as quoting, key order or spacing, is not told apart from the earlier copy's own: it can be lost when such a file is removed, while its values go to the bin with the item. A change to a file the device wrote is the person's, even a reformatting that a render would keep.
 
 **Tests:** `device/folders-identity.test.ts › removes a trashed item's file and brings it back on restore`, `device/folders-identity.test.ts › removes the file of an item that leaves by state`, `device/folders-identity.test.ts › removes the file of an item put in the bin that it found as its item renders, and brings it back on restore`, `device/folders-identity.test.ts › removes the file of an item put in the bin that it found as its item renders at an older version line, and brings it back on restore`, `device/folders-identity.test.ts › keeps the file of an item put in the bin that it found as its item renders with a comment the person added`, `device/folders-identity.test.ts › keeps the file of an item put in the bin that it found as its item renders with an empty property the person added`.
 
@@ -2257,6 +2257,48 @@ When a departed folder item’s file contains bytes changed since the folder wro
 When a departed folder item’s file contains bytes changed since the folder wrote it, a device MUST count the file as `kept`.
 
 **Tests:** `device/folders-identity.test.ts › keeps a file the person changed after its item left, and says so`, `device/folders-identity.test.ts › keeps a file the folder never wrote whose create was refused, inside one push`.
+
+### `folder-files/departed-unsent-edit-kept`
+
+While an edit, a tag, a state or an edge read from a departed folder item's file waits to be sent, is set aside, or was refused and not discarded (`folder-files/refusal-discarded`), a device MUST preserve the file.
+
+**Reason:** a pull that writes a change made elsewhere writes the unsent one with it, so the file can hold the bytes the device wrote and still be the only place with something the server never took. A refused edit or edge can be discarded for as long as it is refused. A refused tag or state leaves the queue as the folder's next drain begins (`folder-sync/clears-recorded-answers`), which discards nothing: from then on no discard can name it, and the file stays until the person changes or deletes it.
+
+**Tests:** `device/folders-identity.test.ts › keeps the file of an item put in the bin while the edit a pull wrote back into it is unsent or refused, until the edit is discarded`.
+
+### `folder-files/departed-unsent-edit-kept-count`
+
+While an edit, a tag, a state or an edge read from a departed folder item's file waits to be sent, is set aside, or was refused and not discarded (`folder-files/refusal-discarded`), a device MUST count the file as `kept`.
+
+**Tests:** `device/folders-identity.test.ts › keeps the file of an item put in the bin while the edit a pull wrote back into it is unsent or refused, until the edit is discarded`.
+
+### `folder-files/refusal-discarded`
+
+When a caller discards a refused edit, tag, state or edge read from a folder's file (`queue-and-verdicts/discard-refused`), a device MUST stop flagging the file `refused` for that write, other than a file larger than the server takes (`folder-guards/over-limit-held`).
+
+**Reason:** the discard lets go of what the file holds and the server refused, so the next pull treats the file as one with nothing unsent: it writes the item over the file, or removes the file where the item has left the folder. A write that leaves the queue any other way ends no flag, because nobody let go of it. A file that is too large is flagged for what it holds now, not for one write.
+
+**Tests:** `device/folders-identity.test.ts › lets go of a refused %s once its write is discarded, and writes the item over the file`.
+
+### `folder-files/reread-file-not-overwritten`
+
+When a pull would write over or move a Markdown file whose bytes are the ones the folder recorded, and the device reads in those bytes a body other than the one it recorded or frontmatter it cannot read, a device MUST leave the file as it is.
+
+**Reason:** a device records what a file says beside its bytes. Where a later build reads the same bytes in another way (`folder-documents/frontmatter-closing-space`), the file holds text its item lacks, and an unchanged file is otherwise the folder's to write over.
+
+**Tests:** `device/folders-frontmatter.test.ts › sends the text an earlier build read past before a pull writes over the file, and keeps the file once its item is in the bin`.
+
+### `folder-files/reread-file-sent`
+
+When a scan reads a file that a pull left under `folder-files/reread-file-not-overwritten` and that it can read as a document, a device MUST send the file as an edit of its item.
+
+**Tests:** `device/folders-frontmatter.test.ts › sends the text an earlier build read past before a pull writes over the file, and keeps the file once its item is in the bin`.
+
+### `folder-files/reread-departed-file-kept`
+
+When a pull would remove a departed item's Markdown file whose bytes are the ones the folder recorded, and the device reads in those bytes a body other than the one it recorded or frontmatter it cannot read, a device MUST preserve the file.
+
+**Tests:** `device/folders-frontmatter.test.ts › sends the text an earlier build read past before a pull writes over the file, and keeps the file once its item is in the bin`.
 
 ### `folder-files/departed-unreadable-file`
 

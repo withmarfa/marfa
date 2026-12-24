@@ -25,8 +25,16 @@ import {
   runJob,
   whenCopied,
 } from "../../utils/own-blob-server.js";
-import { attentionOf } from "../../utils/backups.js";
-import { damageBlobs, loseBlobs } from "../../utils/store-faults.js";
+import {
+  attentionOf,
+  backupConcerns,
+  bucketAt,
+  healthDetail,
+  instanceIdOf,
+  partName,
+  sha256Of,
+} from "../../utils/backups.js";
+import { damageBlobs, diskHolds, loseBlobs } from "../../utils/store-faults.js";
 import { getManagementClient } from "../../utils/setup.js";
 
 // Own servers: a bound is a setting and the run's server has the defaults. The integrity job's first run on its own clock is a minute after boot, and these tests finish well inside it.
@@ -352,7 +360,8 @@ describe("an integrity run while the disk store cannot be reached", () => {
       const disk = stores.find((store) => store.kind === "disk")!;
       const s3 = stores.find((store) => store.kind === "s3")!;
 
-      await server.setFault("store-check-deadline=200");
+      // The bucket has this long too, and the held disk never answers.
+      await server.setFault("store-check-deadline=5000");
       await server.setFault("hold:blob-read");
       try {
         const run = await runJob(operator, "blob-integrity", signal);
@@ -829,6 +838,64 @@ describe("an object store's answer for an object it did not write", () => {
   );
 });
 
+describe("bytes whose deletion waits", () => {
+  it(
+    "keeps whole bytes whose deletion waits when the bucket lost their other copy, whether or not it lost the store's marker too",
+    async ({ signal }) => {
+      const { server, operator, working } = await boot(
+        "blob-store-last-bytes",
+        {},
+      );
+      const s3 = await objectStoreOf(operator);
+      const Bucket = process.env.MARFA_OBJECT_STORE_BUCKET!;
+      const disk = (await operator.listBlobStores()).data.data.find(
+        (store) => store.kind === "disk",
+      )!;
+      const dropped = async (words: string) => {
+        const upload = await working.uploadBlob(
+          bytesOf(words, 100),
+          "text/plain",
+        );
+        expect(upload.status, JSON.stringify(upload.error)).toBe(201);
+        const hash = upload.data.hash;
+        await whenCopied(operator, [hash], signal);
+        await replicationIdle(operator, signal);
+        await server.setFault("fail:blob-delete");
+        expect((await operator.deleteBlobCopy(hash, disk.id)).status).toBe(200);
+        expect(await diskHolds(server.controlSocket, hash)).toBe(true);
+        await server.clearFault("fail:blob-delete");
+        return hash;
+      };
+      const lost = async (hash: string) => {
+        for (const Key of await s3.keysOf(hash)) {
+          await s3.objects.send(new DeleteObjectCommand({ Bucket, Key }));
+        }
+      };
+
+      // The witness: a run deletes the bytes of a file the bucket still holds.
+      const held = await dropped("still in the bucket");
+      await runJob(operator, "blob-integrity", signal);
+      expect(await diskHolds(server.controlSocket, held)).toBe(false);
+
+      const alone = await dropped("gone from the bucket");
+      await lost(alone);
+      await runJob(operator, "blob-replicate", signal, "either");
+      await runJob(operator, "blob-integrity", signal);
+      expect((await operator.downloadBlob(alone)).status).toBe(200);
+
+      const unmarked = await dropped("gone with the marker");
+      await lost(unmarked);
+      await s3.objects.send(
+        new DeleteObjectCommand({ Bucket, Key: s3.marker }),
+      );
+      await runJob(operator, "blob-replicate", signal, "either");
+      await runJob(operator, "blob-integrity", signal);
+      expect((await operator.downloadBlob(unmarked)).status).toBe(200);
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+});
+
 describe("an object store that answers with another store's marker", () => {
   it(
     "changes no copy on the answers of an object store that holds another store's marker",
@@ -913,5 +980,144 @@ describe("an object store that answers with another store's marker", () => {
       expect(await storesOf(first)).toEqual([s3.id]);
     },
     FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "says in health, attention and the store list that the bucket lost the store's marker, purges nothing, still puts a backup, and clears once the marker is back",
+    async ({ signal }) => {
+      const { server, operator, working } = await boot("blob-store-unmarked", {
+        MARFA_BLOB_CLEANUP_GRACE_SECONDS: "0",
+      });
+      const s3 = await objectStoreOf(operator);
+      const Bucket = process.env.MARFA_OBJECT_STORE_BUCKET!;
+      const marked = { Bucket, Key: s3.marker };
+      const upload = await working.uploadBlob(
+        bytesOf("nothing names this file", 100),
+        "text/plain",
+      );
+      expect(upload.status, JSON.stringify(upload.error)).toBe(201);
+      await whenCopied(operator, [upload.data.hash], signal);
+      await runJob(operator, "blob-orphans", signal);
+      const said = async () => ({
+        health: (await healthDetail(server)).backups,
+        attention: (await backupConcerns(server)).filter(
+          (concern) => concern.reference === "store",
+        ),
+        listed: (await operator.listBlobStores()).data.data.find(
+          (store) => store.id === s3.id,
+        )!.error,
+      });
+      const quiet = { attention: [], listed: null };
+      expect(await said()).toMatchObject(quiet);
+
+      const marker = await (
+        await s3.objects.send(new GetObjectCommand(marked))
+      ).Body!.transformToByteArray();
+      await s3.objects.send(new DeleteObjectCommand(marked));
+      const checked = await runJob(operator, "blob-integrity", signal);
+      expect(checked.result).toMatchObject({ struck: 0, unreachable: 1 });
+      const told = await said();
+      expect(told.health.status).toBe("failing");
+      expect(told.health.store_error).toContain(
+        "does not hold this store's marker",
+      );
+      expect(told.listed).toBe(told.health.store_error);
+      expect(told.attention).toEqual([
+        expect.objectContaining({
+          title: "The object store is not the one the server keeps copies in",
+        }),
+      ]);
+      const swept = await runJob(operator, "blob-orphans", signal);
+      expect(swept.result).toMatchObject({ purged: 0 });
+      const backup = await operator.runBackup();
+      expect(backup.status, JSON.stringify(backup.error)).toBe(200);
+      expect((await said()).health.status).toBe("failing");
+
+      await s3.objects.send(new PutObjectCommand({ ...marked, Body: marker }));
+      const back = await runJob(operator, "blob-integrity", signal);
+      expect(back.result).toMatchObject({ verified: 2, unreachable: 0 });
+      const cleared = await said();
+      expect(cleared).toMatchObject(quiet);
+      expect(cleared.health.store_error).toBeNull();
+      const purged = await runJob(operator, "blob-orphans", signal);
+      expect(purged.result).toMatchObject({ purged: 1 });
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  // A failed try leaves the clock paused and moved, which the retry would start from.
+  it(
+    "refuses a drop of the bucket's copy, thins no backup and deletes no part while the bucket lost the store's marker, and does each once it is back",
+    { retry: 0, timeout: FRESH_SERVER_TIMEOUT_MS },
+    async ({ signal }) => {
+      const { server, operator, working } = await boot(
+        "blob-store-unmarked-backups",
+        { MARFA_BACKUP_INTERVAL_SECONDS: "0" },
+      );
+      const s3 = await objectStoreOf(operator);
+      const prefix = s3.marker.slice(0, -"/blobs/.marfa-store".length);
+      const bucket = bucketAt(prefix);
+      const instance = await instanceIdOf(server);
+      const upload = await working.uploadBlob(
+        bytesOf("a file the backups name", 100),
+        "text/plain",
+      );
+      expect(upload.status, JSON.stringify(upload.error)).toBe(201);
+      const hash = upload.data.hash;
+      const note = await working.createItem({
+        type: "core.note",
+        properties: { body: `![bytes](${hash})` },
+      });
+      expect(note.status, JSON.stringify(note.error)).toBe(201);
+      await whenCopied(operator, [hash], signal);
+
+      const HOUR = 3_600_000;
+      const now = await server.pauseClock(true);
+      const noon = new Date(now + 24 * HOUR).setUTCHours(12, 0, 0, 0);
+      const backUp = async () => {
+        const run = await operator.runBackup();
+        expect(run.status, JSON.stringify(run.error)).toBe(200);
+        return {
+          key: `${prefix}/backups/${instance}/${run.data.backup.name}`,
+          removed: run.data.removed,
+        };
+      };
+      await server.advanceClock(noon - now);
+      const older = await backUp();
+      await server.advanceClock(HOUR);
+      const newer = await backUp();
+
+      const marker = await bucket.get(s3.marker);
+      await bucket.delete(s3.marker);
+      await runJob(operator, "blob-integrity", signal);
+      const copies = (await operator.listBlobCopies(hash)).data.data;
+      expect(copies).toHaveLength(2);
+      const refused = await operator.deleteBlobCopy(hash, s3.id);
+      expect(refused.status).toBe(503);
+      expect(refused.error?.error.code).toBe("blob_store_unavailable");
+      expect((await operator.listBlobCopies(hash)).data.data).toEqual(copies);
+      const unknown = await operator.deleteBlobCopy(hash, randomUUID());
+      expect(unknown.error?.error.code).toBe("blob_copy_not_found");
+
+      const loose = new TextEncoder().encode(`no backup names ${randomUUID()}`);
+      const part = `${prefix}/backup-parts/${instance}/${partName({ sha256: sha256Of(loose) })}`;
+      await bucket.put(part, loose);
+      await server.advanceClock(48 * HOUR);
+      expect((await backUp()).removed).toBe(0);
+      expect(await bucket.backupKeys()).toContain(older.key);
+      expect(await bucket.partKeys(instance)).toContain(part);
+
+      // The witness: with the marker back, the same calls reach the next answer and delete both.
+      await bucket.put(s3.marker, marker);
+      await runJob(operator, "blob-integrity", signal);
+      const held = await operator.deleteBlobCopy(hash, s3.id);
+      expect(held.error?.error.code).toBe("copy_held_by_backup");
+      await server.advanceClock(HOUR);
+      expect((await backUp()).removed).toBe(1);
+      const left = await bucket.backupKeys();
+      expect(left).not.toContain(older.key);
+      expect(left).toContain(newer.key);
+      expect(await bucket.partKeys(instance)).not.toContain(part);
+    },
   );
 });

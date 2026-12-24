@@ -1213,8 +1213,8 @@ describe("a plugin connector that does not read", () => {
 });
 
 describe("a restore of a plugin's connector and connectors.manage", () => {
-  const RESTORE_ONLY = "backups.manage";
-  const RESTORE_AND_CONNECTORS = "backups.manage connectors.manage";
+  const RESTORE_ONLY = "*:write backups.manage";
+  const RESTORE_AND_CONNECTORS = `${RESTORE_ONLY} connectors.manage`;
 
   async function restoringApp(scope: string): Promise<MarfaClient> {
     const issuer = await issuerOrigin(origin);

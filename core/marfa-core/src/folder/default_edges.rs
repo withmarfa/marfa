@@ -52,6 +52,7 @@ fn refuse(writes: &mut state::Writes, line: &state::Line, file: bool, reason: St
         .refused
         .retain(|refused| !change.supersedes(&refused.change));
     writes.refused.push(state::Refused {
+        write: None,
         change,
         save: writes.save,
         reason: default_reason(line, file, &reason),

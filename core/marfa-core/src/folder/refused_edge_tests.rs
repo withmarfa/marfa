@@ -204,6 +204,7 @@ fn flag_line(folder: &Folder, path: &str, change: state::Change) {
     let conn = folder.core.conn().unwrap();
     let mut bound = state::bound_at(&conn, path).unwrap().unwrap();
     bound.writes.refused.push(state::Refused {
+        write: None,
         change,
         save: 1,
         reason: format!("{CONSTRAINT}: one-to-one"),
@@ -507,6 +508,7 @@ fn a_refused_create_a_files_flag_shows_stays_with_its_reason() {
         bound.writes.refused.clear();
         let mut before = bound.clone();
         before.writes.refused.push(state::Refused {
+            write: None,
             change: state::Change::Edge {
                 line: on_source,
                 shown: true,

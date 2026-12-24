@@ -772,13 +772,25 @@ pub fn archived(tx: &rusqlite::Transaction<'_>) -> super::refusal::Result<Archiv
     })
 }
 
+pub fn holds_state(tx: &rusqlite::Transaction<'_>, source: &str) -> super::refusal::Result<bool> {
+    Ok(store::document(tx, source)?.is_some())
+}
+
+pub fn holds_agreement(
+    tx: &rusqlite::Transaction<'_>,
+    source: &str,
+    item_id: &str,
+) -> super::refusal::Result<bool> {
+    Ok(store::agreement_of(tx, source, item_id)?.is_some())
+}
+
 pub fn restore_state(
     tx: &rusqlite::Transaction<'_>,
     source: &str,
     state: &serde_json::Map<String, serde_json::Value>,
     at: &str,
 ) -> super::refusal::Result<bool> {
-    if store::document(tx, source)?.is_some() {
+    if holds_state(tx, source)? {
         return Ok(false);
     }
     let state = serde_json::Value::Object(state.clone()).to_string();
@@ -794,9 +806,7 @@ pub fn restore_agreement(
     record: &serde_json::Map<String, serde_json::Value>,
     at: &str,
 ) -> super::refusal::Result<bool> {
-    if super::items::type_of(tx, item_id)?.is_none()
-        || store::agreement_of(tx, source, item_id)?.is_some()
-    {
+    if super::items::type_of(tx, item_id)?.is_none() || holds_agreement(tx, source, item_id)? {
         return Ok(false);
     }
     let record = serde_json::Value::Object(record.clone()).to_string();

@@ -486,8 +486,8 @@ pub(crate) fn authorize(tx: &Transaction<'_>, caller: &Caller, mut needs: Vec<Ne
                 }
             }
             Need::CascadeTo { name, under } => match under {
-                Some(source) => caller.require_cascade_onto(&name, &source)?,
-                None => caller.require_cascade_to(&name)?,
+                Some(source) => caller.require_taken_under(&name, &source)?,
+                None => caller.require_taken(&name)?,
             },
             Need::Discloses { .. } => {}
             Need::Source {

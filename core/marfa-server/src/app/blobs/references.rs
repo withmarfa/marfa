@@ -1,4 +1,5 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use rusqlite::Transaction;
 use serde_json::{Map, Value};
@@ -122,6 +123,62 @@ pub fn forget_item(tx: &Transaction<'_>, seq: i64) -> Result<()> {
 /// Asked before the item moves on, so the version it leaves names what the item names.
 pub fn keep_version(tx: &Transaction<'_>, seq: i64) -> Result<()> {
     rows::keep_version(tx, seq)
+}
+
+/// The files an archive's lines may not lend, each decided before the restore writes a record,
+/// and whether a line restored has listed it.
+#[derive(Default)]
+pub struct Unproved(BTreeMap<String, Cell<bool>>);
+
+impl Unproved {
+    /// What `caller` may not lend of `listed`: a file the archive neither carries nor `caller`
+    /// had proved, unless every store was asked for it and it was `nowhere`.
+    pub fn of(
+        tx: &Transaction<'_>,
+        caller: &Caller,
+        listed: &BTreeSet<Hash>,
+        carried: &HashSet<Hash>,
+        nowhere: &HashSet<String>,
+    ) -> Result<Unproved> {
+        let mut unproved = BTreeMap::new();
+        for hash in listed.iter().filter(|hash| !carried.contains(hash)) {
+            let held = rows::find(tx, hash)?.is_some();
+            let proved = caller.proves_blob(
+                held,
+                || rows::proved(tx, hash.as_str(), &caller.credential_handle()),
+                rows::lenders(tx, hash),
+            )?;
+            if !proved && (held || !nowhere.contains(hash.as_str())) {
+                unproved.insert(hash.as_str().to_string(), Cell::new(false));
+            }
+        }
+        Ok(Unproved(unproved))
+    }
+
+    /// The files a line lists as lent, but those it may not lend.
+    pub fn lent(&self, listed: Option<&Value>) -> BTreeSet<String> {
+        let kept = |digest: &&str| match self.0.get(*digest) {
+            Some(met) => {
+                met.set(true);
+                false
+            }
+            None => true,
+        };
+        listing(listed).filter(kept).map(str::to_string).collect()
+    }
+
+    pub fn met(&self) -> usize {
+        self.0.values().filter(|met| met.get()).count()
+    }
+}
+
+/// The digests a line says lent; a list of anything else lends nothing.
+pub fn listing(listed: Option<&Value>) -> impl Iterator<Item = &str> {
+    listed
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
 }
 
 pub fn archived(properties: &Map<String, Value>, lending: &BTreeSet<String>) -> Decided {

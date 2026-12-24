@@ -6170,7 +6170,7 @@ If the lines above a setext underline hold more than 1,000 code points, their li
 
 ### `device/item-preview-frontmatter`
 
-When computing a preview of a text whose first line holds only `---`, whose second line is not empty and of which a later line holds only `---`, a device MUST leave out every line up to and including the first such later line, a leading U+FEFF not counting as part of the first line, where each line between them that is not blank and does not begin with a space or a tab is a comment (it begins with `#`), a list item (`-` then a space or the line's end) or a key line (a key that is not empty, then a colon, then a space or the line's end).
+When computing a preview of a text whose first line holds only `---`, whose second line is not empty and of which a later line holds only `---` and any spaces and tabs after it, a device MUST leave out every line up to and including the first such later line, a leading U+FEFF not counting as part of the first line, where each line between them that is not blank and does not begin with a space or a tab is a comment (it begins with `#`), a list item (`-` then a space or the line's end) or a key line (a key that is not empty, then a colon, then a space or the line's end).
 
 **Reason:** Front matter holds a note's properties, which a reader does not read as text. An opening `---` followed by an empty line, one that no later `---` closes, or one whose lines up to the next `---` include a line that reads as no property, as `Meeting notes` between two `---` lines, opens no front matter, so its lines are read like any others and are not left out as properties.
 

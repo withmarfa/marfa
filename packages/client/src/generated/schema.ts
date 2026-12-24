@@ -3299,7 +3299,7 @@ export interface paths {
         put?: never;
         /**
          * Restore from an archive
-         * @description Restores an archive atomically, blocking other writes, and returns write and skip counts. Requires `backups.manage`, `config.manage` to add settings, `connectors.manage` to add a connector, and `schema.write` to register a type with guidance.
+         * @description Restores an archive atomically, blocking other writes, and returns write and skip counts. Requires `backups.manage`, `config.manage` for settings, `connectors.manage` for a connector, its data or its items, and `schema.write` for type guidance.
          */
         post: operations["restoreArchive"];
         delete?: never;
@@ -3363,7 +3363,7 @@ export interface paths {
         put?: never;
         /**
          * Restore a backup
-         * @description Restores a backup from the backup folder or object store and returns write and skip counts. Requires `backups.manage`, `config.manage` to add settings, `connectors.manage` to add a connector, and `schema.write` to register a type with guidance.
+         * @description Restores a backup from the backup folder or object store and returns write and skip counts. Requires `backups.manage`, `config.manage` for settings, `connectors.manage` for a connector, its data or its items, and `schema.write` for type guidance.
          */
         post: operations["restoreBackup"];
         delete?: never;
@@ -4295,7 +4295,7 @@ export interface components {
                  * @example 0
                  */
                 last_backup_files_waiting?: number | null;
-                /** @description Why the object store or backup folder isn't taking copies, or `null` while it does. It covers a backup folder whose disk isn't there and a destination that can't be used. Present only for a caller that holds `instance.read`. */
+                /** @description Why the object store or backup folder isn't taking copies, or `null` while it does. It covers a backup folder whose disk isn't there, a bucket without the store's marker, and a destination that can't be used. Present only with `instance.read`. */
                 store_error?: string | null;
                 /**
                  * @description Whether macOS keeps the backup folder from Marfa: `asking` when it may be asking, as the folder hasn't opened yet, `refused`, or `null`. `store_error` says what to do. Present only for a folder, to a caller that holds `instance.read`.
@@ -6495,7 +6495,7 @@ export interface components {
              */
             detached_at: string | null;
             /**
-             * @description Why the attached object store cannot be used while the address rules refuse the requests to it because `allow_private_addresses` is `false`, the same text as `backups.store_error` in `GET /health`, or `null`.
+             * @description Why the attached object store can't be used, as `backups.store_error` in `GET /health` says it, or `null`. The address rules refuse it while `allow_private_addresses` is `false`, or its bucket doesn't hold the store's marker.
              * @example The object store cannot be used: the object store's address is not public, and allow_private_addresses is false. Until it can, no file is copied there, no backup is taken and no file is purged.
              */
             error: string | null;
@@ -9929,6 +9929,23 @@ export interface components {
                  * @enum {string}
                  */
                 code: "app_sign_in_required" | "forbidden";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** @description An error response. */
+        AppSignInRequiredOrEdgePermissionDeniedOrForbiddenOrTypeNotPermittedRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "app_sign_in_required" | "edge_type_not_permitted" | "forbidden" | "type_not_permitted";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -25553,8 +25570,8 @@ export interface operations {
                 };
             };
             /**
-             * @description - `forbidden`: a missing scope (`details.required_scope`), a type in a reserved namespace (`details.namespace`), or guidance from an app-made key.
-             *     - `type_not_permitted`: no write on a bundle type, or a parent outside it that isn't shipped or under `common`.
+             * @description - `forbidden`: a missing `details.required_scope`, a reserved `details.namespace`, or guidance from an app-made key.
+             *     - `type_not_permitted`: no write on a bundle type, an outside parent not shipped or under `common`, or an item `details.edge_type` could trash.
              *     - `edge_type_not_permitted`: no write on a bundle edge type.
              *     - `app_sign_in_required`: a key changing a connector's `code` or `sign_in`.
              */
@@ -33407,7 +33424,7 @@ export interface operations {
             /**
              * @description - `forbidden`: you don't have `metadata.edge_types:write`.
              *     - `edge_type_not_permitted`: your edge map doesn't grant write on `id` or `reverse_name`. `details.edge_type` names it.
-             *     - `type_not_permitted`: the edge type cascades on delete and holds edges that point to items of a type you can't write. `details.grant` names the missing grant.
+             *     - `type_not_permitted`: through edges stored under this `id`, deleting an item could trash items of a type you can't write.
              */
             403: {
                 headers: {
@@ -53004,6 +53021,7 @@ export interface operations {
                      *       "edges_skipped_reasons": {},
                      *       "blobs_imported": 0,
                      *       "blobs_missing": [],
+                     *       "blobs_not_lent": 0,
                      *       "types_registered": 0,
                      *       "types_skipped": 3,
                      *       "types_kept": [],
@@ -53011,6 +53029,7 @@ export interface operations {
                      *       "edge_types_registered": 0,
                      *       "edge_types_skipped": 0,
                      *       "edge_types_kept": [],
+                     *       "edge_types_skipped_reasons": {},
                      *       "type_icons_added": 0,
                      *       "type_icons_skipped": 0,
                      *       "type_icons_skipped_reasons": {},
@@ -53076,7 +53095,7 @@ export interface operations {
                         edges_imported: number;
                         /** @description How many edges Marfa skipped. */
                         edges_skipped: number;
-                        /** @description How many edges Marfa skipped for each reason, such as `endpoint_missing` or `already_present`. */
+                        /** @description How many edges Marfa skipped for each reason, such as `endpoint_missing` or `already_present`. An edge to or from an item this restore did not write needs the access `POST /edges` needs, and is counted under that operation's code when you lack it. */
                         edges_skipped_reasons: {
                             [key: string]: number;
                         };
@@ -53088,6 +53107,8 @@ export interface operations {
                         line_kinds_skipped: string[];
                         /** @description The hashes of the blobs the archive names but doesn't carry with matching bytes, and that Marfa holds no copy of. Upload their bytes again with `POST /blobs` to restore them. */
                         blobs_missing: string[];
+                        /** @description How many blobs the restored items, edges and extensions list as lent and don't lend, because the archive doesn't carry them and you couldn't read them. Always `0` for a backup, or with `blobs.manage`. */
+                        blobs_not_lent: number;
                         /** @description How many types Marfa registered. */
                         types_registered: number;
                         /** @description How many types Marfa skipped because the instance already registers them identically. */
@@ -53096,8 +53117,12 @@ export interface operations {
                         types_kept: string[];
                         /** @description How many edge types Marfa registered. */
                         edge_types_registered: number;
-                        /** @description How many edge types Marfa skipped because the instance already registers them identically. */
+                        /** @description How many edge types Marfa skipped. */
                         edge_types_skipped: number;
+                        /** @description How many edge types Marfa skipped for each reason: `already_registered` when the instance registers it identically, `type_not_permitted` when the edges stored under a backup's edge type could trash items you can't write. */
+                        edge_types_skipped_reasons: {
+                            [key: string]: number;
+                        };
                         /** @description The edge types Marfa left out because this instance has one with the same ID and another definition, or one that has either name. */
                         edge_types_kept: string[];
                         /** @description How many of the owner's type icons Marfa added, for types the instance had no owner icon for. */
@@ -53201,8 +53226,10 @@ export interface operations {
                 };
             };
             /**
-             * @description - `forbidden`: `details.required_scope` names the missing permission. `details.settings` lists settings for `config.manage`, `details.plugins`, `details.connector_settings` and `details.connector_mappings` for `connectors.manage`, and `details.changes` lists `guidance` for `schema.write`.
-             *     - `app_sign_in_required`: you are using an API key. Use an app you signed in to or the private local command.
+             * @description - `forbidden`: `details.required_scope` names the missing permission, and the rest what needs it.
+             *     - `type_not_permitted`: you can't write a type `details.plugin` writes, or an item `details.edge_type` could trash.
+             *     - `edge_type_not_permitted`: you can't write an edge type of `details.plugin`.
+             *     - `app_sign_in_required`: you used an API key. Use an app you signed in to or the private local command.
              */
             403: {
                 headers: {
@@ -53212,7 +53239,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AppSignInRequiredOrForbiddenRefusal"];
+                    "application/json": components["schemas"]["AppSignInRequiredOrEdgePermissionDeniedOrForbiddenOrTypeNotPermittedRefusal"];
                 };
             };
             /** @description - `request_timeout`: no bytes of the archive arrived for 60 seconds. Nothing was written. An upload has no other time limit while bytes keep arriving. */
@@ -53835,6 +53862,7 @@ export interface operations {
                      *       "edges_skipped_reasons": {},
                      *       "blobs_imported": 0,
                      *       "blobs_missing": [],
+                     *       "blobs_not_lent": 0,
                      *       "types_registered": 0,
                      *       "types_skipped": 1,
                      *       "types_kept": [],
@@ -53842,6 +53870,7 @@ export interface operations {
                      *       "edge_types_registered": 0,
                      *       "edge_types_skipped": 0,
                      *       "edge_types_kept": [],
+                     *       "edge_types_skipped_reasons": {},
                      *       "type_icons_added": 0,
                      *       "type_icons_skipped": 0,
                      *       "type_icons_skipped_reasons": {},
@@ -53899,7 +53928,7 @@ export interface operations {
                         edges_imported: number;
                         /** @description How many edges Marfa skipped. */
                         edges_skipped: number;
-                        /** @description How many edges Marfa skipped for each reason, such as `endpoint_missing` or `already_present`. */
+                        /** @description How many edges Marfa skipped for each reason, such as `endpoint_missing` or `already_present`. If only this instance's edge type lets a delete trash the edge's other end, the edge needs the access `POST /edges` needs. */
                         edges_skipped_reasons: {
                             [key: string]: number;
                         };
@@ -53911,6 +53940,8 @@ export interface operations {
                         line_kinds_skipped: string[];
                         /** @description The hashes of the blobs the archive names but doesn't carry with matching bytes, and that Marfa holds no copy of. Upload their bytes again with `POST /blobs` to restore them. */
                         blobs_missing: string[];
+                        /** @description How many blobs the restored items, edges and extensions list as lent and don't lend, because the archive doesn't carry them and you couldn't read them. Always `0` for a backup, or with `blobs.manage`. */
+                        blobs_not_lent: number;
                         /** @description How many types Marfa registered. */
                         types_registered: number;
                         /** @description How many types Marfa skipped because the instance already registers them identically. */
@@ -53919,8 +53950,12 @@ export interface operations {
                         types_kept: string[];
                         /** @description How many edge types Marfa registered. */
                         edge_types_registered: number;
-                        /** @description How many edge types Marfa skipped because the instance already registers them identically. */
+                        /** @description How many edge types Marfa skipped. */
                         edge_types_skipped: number;
+                        /** @description How many edge types Marfa skipped for each reason: `already_registered` when the instance registers it identically, `type_not_permitted` when the edges stored under a backup's edge type could trash items you can't write. */
+                        edge_types_skipped_reasons: {
+                            [key: string]: number;
+                        };
                         /** @description The edge types Marfa left out because this instance has one with the same ID and another definition, or one that has either name. */
                         edge_types_kept: string[];
                         /** @description How many of the owner's type icons Marfa added, for types the instance had no owner icon for. */
@@ -54004,7 +54039,7 @@ export interface operations {
             };
             /**
              * @description - `validation_error`: the backup doesn't read, lacks or repeats an entry, is from before 0.0.72 or a later version, or has an invalid line or one over 64 MiB.
-             *     - `invalid_properties`: a `core` or `system` item breaks its type, or `strict_mode` refuses a property.
+             *     - `invalid_properties`: a `core` or `system` item breaks its type.
              *     - `invalid_schema`: an archived type or edge type has a part no client can read, or an `app.*` type has guidance.
              */
             400: {
@@ -54035,8 +54070,10 @@ export interface operations {
                 };
             };
             /**
-             * @description - `forbidden`: `details.required_scope` names the missing permission. `details.settings` lists settings for `config.manage`, `details.plugins`, `details.connector_settings` and `details.connector_mappings` for `connectors.manage`, and `details.changes` lists `guidance` for `schema.write`.
-             *     - `app_sign_in_required`: you are using an API key. Use an app you signed in to or the private local command.
+             * @description - `forbidden`: `details.required_scope` names the missing permission, and the rest what needs it.
+             *     - `type_not_permitted`: you can't write a type that the connector of `details.plugin` writes.
+             *     - `edge_type_not_permitted`: you can't write an edge type of `details.plugin`.
+             *     - `app_sign_in_required`: you used an API key. Use an app you signed in to or the private local command.
              */
             403: {
                 headers: {
@@ -54046,7 +54083,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AppSignInRequiredOrForbiddenRefusal"];
+                    "application/json": components["schemas"]["AppSignInRequiredOrEdgePermissionDeniedOrForbiddenOrTypeNotPermittedRefusal"];
                 };
             };
             /** @description `backup_not_found`: the backup folder or object store holds no backup by that name from that instance. */

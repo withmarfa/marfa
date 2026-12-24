@@ -1065,6 +1065,7 @@ impl Folder {
             && drain.report.unmade == 0
             && !judging_cut
             && !judge_again
+            && !pull.marked
             && !self.has_unanswered_writes()
             && self
                 .unread_give_ways
@@ -1478,7 +1479,7 @@ impl Folder {
             bound.identity.as_deref() == Some(identity.as_str())
                 && bound.held.is_none()
                 && !bound.holds_refusal()
-                && !super::state::untaken(&bound.content_hash)
+                && !bound.untaken()
                 && self
                     .read(path)
                     .is_ok_and(|bytes| super::state::hash(&bytes) == bound.content_hash)

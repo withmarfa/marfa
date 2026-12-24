@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { MarfaClient } from "../client/api.js";
 import { signInOwnerWithPassword } from "../client/owner-session.js";
 import { asDrawn } from "./approval-form.js";
 import type { FreshServer } from "./fresh-server.js";
@@ -289,4 +290,19 @@ export async function itemsStatus(
   });
   await response.body?.cancel();
   return response.status;
+}
+
+/** An app the owner signed in to just now, holding `scope`, which a restore asks for. */
+export async function signedInApp(
+  server: FreshServer,
+  scope: string,
+): Promise<MarfaClient> {
+  const origin = await issuerOrigin(server);
+  const made = await registerApp(server, scope);
+  const cookie = await signIn(server, origin);
+  const tokens = await connect(server, origin, cookie, made, scope);
+  return new MarfaClient({
+    baseUrl: server.apiUrl,
+    apiKey: tokens.access_token!,
+  });
 }

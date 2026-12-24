@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
 use marfa_rules::catalog::Catalog as Rules;
-use marfa_rules::connector::{self, Connector, Kinds};
+use marfa_rules::connector::{self, Connector, Kind, Kinds};
 use marfa_rules::pointer::token;
 use marfa_rules::schema::Problem;
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -301,16 +301,39 @@ fn unread(plugin: &str, what: &'static str) {
 /// holds the source. A connector or mapping that does not read reaches nothing beyond the key's
 /// type map, and the key stays a plugin's connector key.
 pub fn reach(tx: &Transaction<'_>, source: &str) -> Result<Option<Mapped>> {
+    reach_of(tx, source, |_| true)
+}
+
+/// What each installed connector reaches through its mapping for the kinds `sends` names.
+pub(crate) fn sending(
+    tx: &Transaction<'_>,
+    sends: impl Fn(&Kind) -> bool,
+) -> Result<Vec<(String, Mapped)>> {
+    let mut found = Vec::new();
+    for source in connector_hosts::plugin_sources(tx)? {
+        if let Some(mapped) = reach_of(tx, &source, &sends)? {
+            found.push((source, mapped));
+        }
+    }
+    Ok(found)
+}
+
+fn reach_of(
+    tx: &Transaction<'_>,
+    source: &str,
+    named: impl Fn(&Kind) -> bool,
+) -> Result<Option<Mapped>> {
     let Some(plugin) = connector_hosts::plugin_holding(tx, source)? else {
         return Ok(None);
     };
     let connector = plugins::find(tx, &plugin)?
         .and_then(|installed| connector::connector_of(&installed.manifest))
         .filter(|connector| connector.source == source);
-    let Some(connector) = connector else {
+    let Some(mut connector) = connector else {
         unread(&plugin, "connector");
         return Ok(Some(Mapped::default()));
     };
+    connector.kinds.retain(named);
     let held = match saved(tx, &plugin) {
         Ok(held) => held,
         Err(refused) if refused.unread => {

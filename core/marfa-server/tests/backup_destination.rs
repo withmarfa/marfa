@@ -372,7 +372,8 @@ async fn the_next_operation_uses_the_object_store_just_named(operation: Operatio
     assert_eq!(instance.in_use(), locator("named"));
     assert_eq!(
         s3.requests(&Method::GET, &marker_of("named")),
-        1,
+        // A backup asks once more before it thins.
+        1 + usize::from(matches!(operation, Operation::Take)),
         "{operation:?} began another attach of the store being taken"
     );
 }
