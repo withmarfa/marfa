@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use marfa_rules::schema::resolve;
+use marfa_rules::schema::{Registry, resolve};
 use rusqlite::{Transaction, params};
 use serde_json::{Value, json};
 
@@ -26,7 +26,11 @@ fn window(catalog: &Catalog, type_id: &str) -> Option<i64> {
     if is_system(type_id) || catalog.is_unreadable(type_id) {
         return None;
     }
-    let schema = match resolve(&catalog.types, type_id, false) {
+    window_in(&catalog.types, type_id)
+}
+
+pub fn window_in(types: &Registry, type_id: &str) -> Option<i64> {
+    let schema = match resolve(types, type_id, false) {
         Ok(schema) => schema?,
         Err(_) => {
             tracing::warn!(

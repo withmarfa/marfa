@@ -8,11 +8,12 @@ use serde_json::{Map, Value, json};
 
 use crate::catalog::Catalog;
 use crate::error::RuleError;
+use crate::number::same_value;
 use crate::plugin_connector::{connector_faults, default_faults};
 use crate::schema::{
     EdgeIssues, FolderVerdict, Judging, Obj, Problem, Registry, TypeFile, check_plugin_type_files,
     edge_id, edge_type_from_request, icon_issue, is_guidance_file, is_type_file, request_shape,
-    unread_edge_keys,
+    unread_edge_keys, version_policy_stands,
 };
 
 /// The bundle format this build reads and writes.
@@ -1014,6 +1015,42 @@ pub fn narrowings(stored: &Obj, next: &Obj) -> Vec<Narrowing> {
     out.sort_by(|a, b| a.path.cmp(&b.path));
     out.dedup_by(|a, b| a.path == b.path);
     out
+}
+
+/// `next` with each `version_policy` and `retention_policy` member the owner changed as `stored` holds it. A member is the owner's where `stored` differs from `published`, the definition the stored one was installed as, and every member is where that is not known.
+pub fn with_owner_windows(published: Option<&Obj>, stored: &Obj, mut next: Obj) -> Obj {
+    for policy in ["version_policy", "retention_policy"] {
+        let held = objects(stored, policy);
+        let mut merged = match published {
+            None => held.clone(),
+            Some(published) => {
+                let shipped = objects(published, policy);
+                let mut merged = objects(&next, policy);
+                for name in held.keys().chain(shipped.keys()) {
+                    match (held.get(name), shipped.get(name)) {
+                        (Some(own), Some(shipped)) if same_value(own, shipped) => {}
+                        (Some(own), _) => {
+                            merged.insert(name.clone(), own.clone());
+                        }
+                        (None, _) => {
+                            merged.remove(name);
+                        }
+                    }
+                }
+                merged
+            }
+        };
+        let judged = Obj::from_iter([(policy.to_string(), Value::Object(merged.clone()))]);
+        if !version_policy_stands(&judged) {
+            merged = held;
+        }
+        if merged.is_empty() {
+            next.remove(policy);
+        } else {
+            next.insert(policy.into(), Value::Object(merged));
+        }
+    }
+    next
 }
 
 /// A type outside the bundle, below one the bundle changes, that would then declare a field

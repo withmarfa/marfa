@@ -50,6 +50,7 @@ pub use tables::{
     keeps_own_table, normalize_table, order_of, reads_own_order, searchable_columns,
     with_set_stored, with_table_labels,
 };
+pub(crate) use type_def::version_policy_stands;
 pub use type_def::{
     declared_conflicts, text_issues, validate_replacing_type, validate_restored_type, validate_type,
 };

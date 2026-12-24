@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use marfa_rules::schema::resolve;
+use marfa_rules::schema::{Registry, resolve};
 use marfa_rules::time;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
@@ -19,7 +19,7 @@ use super::super::unit::Unit;
 use super::super::{App, stored};
 use crate::app::clock::{Stamp, Unread};
 use crate::settings::registry::{
-    VERSION_DAILY_SNAPSHOT_DAYS, VERSION_MAX_VERSIONS, VERSION_RECENT_DAYS,
+    Seeds, VERSION_DAILY_SNAPSHOT_DAYS, VERSION_MAX_VERSIONS, VERSION_RECENT_DAYS,
     VERSION_WEEKLY_SNAPSHOT_DAYS,
 };
 
@@ -28,11 +28,55 @@ const CHUNK: usize = 200;
 const MINIMUM: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Policy {
+pub struct Policy {
     recent_days: i64,
     daily_days: i64,
     weekly_days: i64,
     max_versions: i64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Share {
+    Nothing,
+    OneAWeek,
+    OneADay,
+    Everything,
+}
+
+impl Policy {
+    fn share_at(&self, days: i64) -> (Share, &'static str) {
+        if days <= self.recent_days {
+            (Share::Everything, "recent_days")
+        } else if days <= self.daily_days {
+            (Share::OneADay, "daily_snapshot_days")
+        } else if days <= self.weekly_days {
+            (Share::OneAWeek, "weekly_snapshot_days")
+        } else if self.weekly_days == 0 {
+            (Share::Everything, "weekly_snapshot_days")
+        } else {
+            (Share::Nothing, "weekly_snapshot_days")
+        }
+    }
+
+    pub fn lessened_by(&self, next: &Policy) -> Vec<&'static str> {
+        let mut members = Vec::new();
+        // What is kept changes only past the end of a window.
+        for days in [self, next]
+            .iter()
+            .flat_map(|policy| [policy.recent_days, policy.daily_days, policy.weekly_days])
+            .chain([i64::MAX])
+        {
+            let ((held, member), (kept, closer)) = (self.share_at(days), next.share_at(days));
+            if kept < held {
+                let endless = member == "weekly_snapshot_days" && next.weekly_days == 0;
+                members.push(if endless { closer } else { member });
+            }
+        }
+        if next.max_versions < self.max_versions {
+            members.push("max_versions");
+        }
+        members
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,10 +170,9 @@ fn thin(history: &[Kept], policy: &Policy, now_ms: i64) -> Vec<Kept> {
 }
 
 /// Read from `tx`, since the live settings lag a change the writer has committed.
-fn instance_policy(tx: &Transaction<'_>, app: &App) -> Result<Policy> {
-    let seeds = app.settings.seeds();
+pub fn instance_policy(tx: &Transaction<'_>, seeds: &Seeds) -> Result<Policy> {
     let whole = |setting| -> Result<i64> {
-        Ok(i64::try_from(stored::deciding(tx, &seeds, setting)?).unwrap_or(i64::MAX))
+        Ok(i64::try_from(stored::deciding(tx, seeds, setting)?).unwrap_or(i64::MAX))
     };
     Ok(Policy {
         recent_days: whole(VERSION_RECENT_DAYS)?,
@@ -144,7 +187,11 @@ fn policy_of(defaults: Policy, catalog: &Catalog, type_id: &str) -> Option<Polic
     if catalog.is_unreadable(type_id) {
         return None;
     }
-    let schema = match resolve(&catalog.types, type_id, false) {
+    policy_in(defaults, &catalog.types, type_id)
+}
+
+pub fn policy_in(defaults: Policy, types: &Registry, type_id: &str) -> Option<Policy> {
+    let schema = match resolve(types, type_id, false) {
         Ok(schema) => schema,
         Err(_) => {
             tracing::warn!(
@@ -215,7 +262,7 @@ struct Page {
 
 fn page(app: &App, tx: &Transaction<'_>, after: i64) -> Result<Page> {
     let catalog = catalog::current(&app.catalog_handle(), tx, Snapshot::Committed)?;
-    let defaults = instance_policy(tx, app)?;
+    let defaults = instance_policy(tx, &app.settings.seeds())?;
     let mut statement = tx.prepare_cached(
         "SELECT item_seq FROM item_versions WHERE item_seq > ?1 GROUP BY item_seq \
          HAVING count(*) > ?2 ORDER BY item_seq LIMIT ?3",
@@ -238,7 +285,13 @@ fn page(app: &App, tx: &Transaction<'_>, after: i64) -> Result<Page> {
 fn remove(unit: &Unit<'_, '_>, app: &App, seq: i64) -> Result<usize> {
     let tx = unit.tx();
     let catalog = catalog::current(&app.catalog_handle(), tx, Snapshot::Pending)?;
-    let mut doomed = doomed(app, instance_policy(tx, app)?, &catalog, tx, seq)?;
+    let mut doomed = doomed(
+        app,
+        instance_policy(tx, &app.settings.seeds())?,
+        &catalog,
+        tx,
+        seq,
+    )?;
     doomed.truncate(CHUNK);
     if doomed.is_empty() {
         return Ok(0);
@@ -425,6 +478,37 @@ mod tests {
             ..POLICY
         };
         assert_eq!(gone(&[3_000, 2_000, 1_000], &capped), [1, 2]);
+    }
+
+    #[test]
+    fn a_policy_keeps_less_by_what_each_age_keeps_and_not_by_its_numbers() {
+        let policy = |recent_days, daily_days, weekly_days| Policy {
+            recent_days,
+            daily_days,
+            weekly_days,
+            max_versions: 500,
+        };
+        let cases = [
+            ((30, 90, 365), (30, 90, 365), vec![]),
+            ((30, 90, 365), (60, 90, 0), vec![]),
+            ((30, 90, 365), (100, 40, 365), vec![]),
+            ((30, 90, 365), (10, 90, 365), vec!["recent_days"]),
+            ((30, 90, 365), (30, 60, 365), vec!["daily_snapshot_days"]),
+            ((30, 90, 365), (30, 90, 100), vec!["weekly_snapshot_days"]),
+            ((30, 90, 0), (30, 90, 36_500), vec!["weekly_snapshot_days"]),
+            ((30, 90, 0), (30, 120, 0), vec!["daily_snapshot_days"]),
+            ((30, 90, 0), (10, 90, 0), vec!["recent_days"]),
+        ];
+        for ((a, b, c), (d, e, f), expected) in cases {
+            let mut members = policy(a, b, c).lessened_by(&policy(d, e, f));
+            members.dedup();
+            assert_eq!(members, expected, "{:?}", ((a, b, c), (d, e, f)));
+        }
+        let fewer = Policy {
+            max_versions: 499,
+            ..policy(30, 90, 365)
+        };
+        assert_eq!(policy(30, 90, 365).lessened_by(&fewer), ["max_versions"]);
     }
 
     #[test]

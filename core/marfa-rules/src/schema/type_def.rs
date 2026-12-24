@@ -851,6 +851,12 @@ fn validate_link_field(
     }
 }
 
+pub(crate) fn version_policy_stands(definition: &Obj) -> bool {
+    let mut errors = Vec::new();
+    validate_version_policy(definition, &mut errors);
+    errors.is_empty()
+}
+
 fn validate_version_policy(obj: &Obj, errors: &mut Vec<Issue>) {
     let Some(raw) = obj.get("version_policy") else {
         return;

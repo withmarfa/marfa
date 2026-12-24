@@ -1,5 +1,6 @@
 use marfa_rules::grammar;
 use marfa_rules::number::{keep_forms, same_object};
+use marfa_rules::plugin::with_owner_windows;
 use marfa_rules::schema::{
     Early, Issue, OWN_TABLE_TYPE, Obj, Registry, descendant_depth, early_refusal, evolution_of,
     icon_issue, labelled, parent_chain_fault, read_back_free, resolve, validate_replacing_type,
@@ -11,6 +12,7 @@ use arc_swap::ArcSwap;
 use rusqlite::{Transaction, params};
 use serde_json::{Value, json};
 
+use super::windows::{install_lessens, installed_as};
 use super::{
     CREATABLE, chain_refusal, check_id, completed, invalid_id, missing_field, presented,
     require_reach, revision_of, schema_refusal,
@@ -21,6 +23,7 @@ use crate::app::catalog::{self, Catalog, Origin, Snapshot};
 use crate::app::faults::{Faults, TYPE_DEFINITION};
 use crate::app::instance;
 use crate::app::items;
+use crate::app::items::thinning::Policy;
 use crate::app::oauth::scope::Registries;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::tables::{self, Unkept};
@@ -1014,6 +1017,7 @@ pub fn plan_install(
     name: &str,
     definitions: &[Obj],
     installed: Option<&Obj>,
+    defaults: impl FnOnce() -> Result<Policy>,
     at: &str,
 ) -> Result<InstallPlan> {
     let ids: Vec<&str> = definitions
@@ -1118,10 +1122,26 @@ pub fn plan_install(
                         .into_iter()
                         .map(|narrowing| narrowed(id, narrowing)),
                 );
-                plan.replaced.push(schema);
+                let shipped = installed_as(catalog, installed, id);
+                plan.replaced
+                    .push(with_owner_windows(shipped, held, schema));
             }
             None => plan.fresh.push(schema),
         }
+    }
+    if !published.is_empty() || !plan.replaced.is_empty() {
+        let planned: Vec<Obj> = plan.fresh.iter().chain(&plan.replaced).cloned().collect();
+        changes.extend(
+            install_lessens(
+                defaults()?,
+                &catalog.types,
+                &published,
+                definitions,
+                &planned,
+            )
+            .into_iter()
+            .map(|(id, narrowing)| narrowed(&id, narrowing)),
+        );
     }
     if !changes.is_empty() {
         changes.sort_by(|a, b| {
