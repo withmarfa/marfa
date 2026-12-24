@@ -3,8 +3,10 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import {
   answers,
   refusal,
+  wireEdge,
   wireItem,
   writeAnswers,
+  type WireEdgeOptions,
 } from "../../device/marfa-answers.js";
 import { refusalLine } from "../../device/cli-adapter.js";
 import type { DrainReport, QueuedWrite } from "../../device/protocol.js";
@@ -1051,6 +1053,143 @@ function labelsOf(requests: RecordedRequest[]): string[] {
 
 const UPLOAD = "POST /blobs";
 const CREATE = "POST /items";
+
+const ENDS = [
+  "01a00000-0000-7000-8000-0000000000e1",
+  "01a00000-0000-7000-8000-0000000000e2",
+] as const;
+
+describe("a link queued behind a save that replaces links of its type", () => {
+  async function saveThenLink(own: Harness): Promise<void> {
+    const saved = await own.device.create({
+      type: "core.note",
+      source: "importer",
+      sourceId: "row",
+      properties: { title: "saved" },
+      edges: { references: [ENDS[0]] },
+    });
+    expect(saved.ok, JSON.stringify(saved)).toBe(true);
+    const linked = await own.device.createEdge({
+      source: HELD.id,
+      target: ENDS[1],
+      type: "references",
+    });
+    expect(linked.ok, JSON.stringify(linked)).toBe(true);
+  }
+
+  /** The writes each of `count` drains two minutes apart sent, each create by its title. The gateway fails a create where `fails` says so of its title and how often it was sent. */
+  async function drains(
+    label: string,
+    count: number,
+    fails: (title: string, sends: number) => boolean,
+    queue: (own: Harness) => Promise<unknown>,
+  ): Promise<string[][]> {
+    const own = await hydratedHarness(label, {
+      items: {
+        "core.note": [HELD.id, ...ENDS].map((id) => ({ item: { id } })),
+      },
+    });
+    harness = own;
+    await queue(own);
+    const sends = new Map<string, number>();
+    scripted(own.server, {
+      create: [
+        (request) => {
+          const title = titleOf(request);
+          sends.set(title, (sends.get(title) ?? 0) + 1);
+          if (fails(title, sends.get(title) ?? 0))
+            return gateway(502, BAD_GATEWAY);
+          if (title !== "saved") return createdAs(request);
+          const drawn = { id: ENDS[0], from_id: HELD.id, to_id: ENDS[0] };
+          return answers.created(
+            wireItem({
+              id: HELD.id,
+              properties: { title },
+              edges: {
+                references: { data: [wireEdge(drawn)], next_cursor: null },
+              },
+            }),
+          );
+        },
+      ],
+    });
+    let link: WireEdgeOptions | undefined;
+    own.server.answer("POST", "/edges", (request) => {
+      link = JSON.parse(request.body) as WireEdgeOptions;
+      return writeAnswers.edge(link, 201);
+    });
+    own.server.copyAnswer("GET", /^\/edges\/[^/]+$/, () =>
+      writeAnswers.edge(link!, 200),
+    );
+    const sent: string[][] = [];
+    for (let drain = 0; drain < count; drain += 1) {
+      clockAt(drain * 2);
+      const { requests } = await drainSeen(own);
+      sent.push(
+        requests
+          .filter((request) => request.method === "POST")
+          .flatMap((request) =>
+            request.pathname === "/edges"
+              ? ["link"]
+              : request.pathname === "/items"
+                ? [titleOf(request)]
+                : [],
+          ),
+      );
+    }
+    return sent;
+  }
+
+  it("sends another write, not the link, to test the save", async () => {
+    const sent = await drains(
+      "stuck-save-another",
+      4,
+      (title, sends) => title === "saved" && sends <= 4,
+      async (own) => {
+        await saveThenLink(own);
+        await note(own, "another");
+      },
+    );
+
+    expect(sent.at(-1)).toEqual(["saved", "another", "saved", "link"]);
+  });
+
+  it("sends the save, not the link, to test a write stuck ahead of both, though the save failed as the test before", async () => {
+    const sent = await drains(
+      "stuck-ahead-of-save",
+      5,
+      (title, sends) => title === "stuck" || sends === 1,
+      async (own) => {
+        await note(own, "stuck");
+        await saveThenLink(own);
+      },
+    );
+
+    expect(sent.slice(-2)).toEqual([
+      ["stuck", "saved"],
+      ["stuck", "saved", "stuck", "link"],
+    ]);
+  });
+
+  it("sends the link to test the save once the other writes have failed for as long as a suspect has", async () => {
+    const sent = await drains(
+      "stuck-save-and-another",
+      7,
+      () => true,
+      async (own) => {
+        await saveThenLink(own);
+        await note(own, "another");
+      },
+    );
+
+    expect(sent.slice(3)).toEqual([
+      ["saved", "another"],
+      ["saved", "another"],
+      ["saved", "another"],
+      ["saved", "link", "saved", "another"],
+    ]);
+  });
+});
 
 describe("writes that each fail alone, and the write behind them", () => {
   // Drains two minutes apart: the first upload is a suspect from the fourth drain, when its streak is four and began six minutes ago; the note is the test in drain `uploads + 3`.

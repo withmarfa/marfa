@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::address::{Readiness, held_back, readiness};
 use super::classify::{failure_of, rate_limited, tell};
+use super::pages::{edge_type, edge_types_replaced};
 use super::report::{DrainReport, DrainVerdict};
 use super::rows::{self, Standing};
 use super::settle::{Settled, move_edits_back, verdict_of};
@@ -115,7 +116,17 @@ pub(super) fn next_turn(
     }
 }
 
-// The write's streak does not decide, so the test moves through the queue and a stuck write cannot hold it for good.
+struct Choice {
+    at: usize,
+    row: QueuedWrite,
+    sent: Option<i64>,
+    // An edge create that an unanswered create ahead of it would replace.
+    replaced: bool,
+    failing: bool,
+}
+
+// The write sent least recently, so the test moves through the queue and a stuck write cannot hold it for good
+// (`queue-and-verdicts/stuck-write-tested`, `queue-and-verdicts/stuck-write-test-replaced`).
 fn next_test(
     core: &Core,
     all: &[QueuedWrite],
@@ -124,44 +135,59 @@ fn next_test(
     standing: &Standing<'_>,
 ) -> Result<Option<usize>> {
     let mut ahead = standing.waiting.clone();
-    let mut ready: Vec<(Option<i64>, usize, QueuedWrite)> = Vec::new();
-    for (at, candidate) in all.iter().enumerate().skip(from) {
-        if tested.contains(&candidate.id)
-            || standing
-                .answers
-                .get(&candidate.id)
-                .and_then(Option::as_ref)
-                .is_some()
+    let mut replaced: HashSet<&str> = HashSet::new();
+    let mut ready: Vec<Choice> = Vec::new();
+    for (at, queued) in all.iter().enumerate() {
+        if standing
+            .answers
+            .get(&queued.id)
+            .and_then(Option::as_ref)
+            .is_some()
         {
             continue;
         }
-        let current = store::queued_write(&*core.conn()?, &candidate.id)?;
-        let candidate = current.as_ref().unwrap_or(candidate);
-        if candidate.verdict.is_none()
+        let replaced_types = edge_types_replaced(queued);
+        if at < from || tested.contains(&queued.id) {
+            replaced.extend(replaced_types);
+            continue;
+        }
+        let conn = core.conn()?;
+        let row = store::queued_write(&conn, &queued.id)?.unwrap_or_else(|| queued.clone());
+        if row.verdict.is_none()
             && matches!(
                 readiness(
-                    candidate,
+                    &row,
                     standing.rows,
                     standing.answers,
                     &ahead,
                     standing.landing,
-                    held_back(&*core.conn()?, candidate)?,
+                    held_back(&conn, &row)?,
                 ),
                 Readiness::Ready
             )
         {
-            let sent = store::last_sent_seq(&*core.conn()?, &candidate.id)?;
-            ready.push((sent, at, candidate.clone()));
+            ready.push(Choice {
+                at,
+                sent: store::last_sent_seq(&conn, &row.id)?,
+                replaced: row.kind == WriteKind::CreateEdge
+                    && edge_type(&row).is_some_and(|kind| replaced.contains(kind)),
+                failing: store::streak(&conn, &row.id)?.is_some_and(|streak| long_enough(&streak)),
+                row,
+            });
         }
         // Chosen or not, a later write on the same subject is not sent ahead
         // of it.
-        ahead.insert(candidate.id.clone());
+        ahead.insert(queued.id.clone());
+        replaced.extend(replaced_types);
     }
+    let another = ready
+        .iter()
+        .any(|candidate| !candidate.replaced && !candidate.failing);
     // `None` orders before every number, and the sort is stable, so a tie
     // stays in queue order.
-    ready.sort_by_key(|candidate| candidate.0);
-    for (_, at, candidate) in ready {
-        if crate::body::rule::lost_body(&*core.conn()?, &candidate)?.is_none() {
+    ready.sort_by_key(|candidate| (candidate.replaced && another, candidate.sent));
+    for Choice { at, row, .. } in ready {
+        if crate::body::rule::lost_body(&*core.conn()?, &row)?.is_none() {
             return Ok(Some(at));
         }
     }

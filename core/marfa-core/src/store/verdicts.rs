@@ -230,18 +230,25 @@ pub fn count_environmental(
             RUN_GAP_MILLIS
         ],
     )?;
-    conn.query_row_cached(
-        "SELECT environmental_streak, environmental_since FROM queue WHERE id = ?1",
-        [id],
-        |row| {
-            Ok(Streak {
-                count: row.get(0)?,
-                began_ms: row.get(1)?,
-            })
-        },
-    )
-    .optional()?
-    .ok_or_else(|| CoreError::Store(format!("no queued write {id} to count a failure against")))
+    streak(conn, id)?
+        .ok_or_else(|| CoreError::Store(format!("no queued write {id} to count a failure against")))
+}
+
+/// `None` where no failure of the write is counted.
+pub fn streak(conn: &Connection, id: &str) -> Result<Option<Streak>, CoreError> {
+    Ok(conn
+        .query_row_cached(
+            "SELECT environmental_streak, environmental_since FROM queue
+              WHERE id = ?1 AND environmental_streak > 0",
+            [id],
+            |row| {
+                Ok(Streak {
+                    count: row.get(0)?,
+                    began_ms: row.get(1)?,
+                })
+            },
+        )
+        .optional()?)
 }
 
 pub fn note_last_failure(
