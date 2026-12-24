@@ -155,7 +155,7 @@ fn read_alone(server: &Scripted) -> Vec<String> {
 }
 
 fn unshown(core: &Core) -> usize {
-    store::restored::unshown_receipts(&core.conn().unwrap())
+    store::restored::unjudged_receipts(&core.conn().unwrap())
         .unwrap()
         .len()
 }
@@ -283,6 +283,46 @@ fn a_refill_cut_at_the_history_of_an_answer_finds_the_restore_when_it_is_made_ag
 }
 
 #[test]
+fn a_refill_judges_again_what_a_cut_one_judged_where_it_starts_afresh_or_takes_a_purge() {
+    let theirs = |at, version| event(at, "item.updated", &titled(0, version, "theirs"));
+    let purge = event(61, "item.purged", &titled(0, 4, "theirs"));
+    let goes_on = |events| vec![replay(vec![], "70"), replay(events, "70")];
+    for (since, again) in [
+        (goes_on(vec![theirs(61, 5)]), false),
+        (goes_on(vec![purge, theirs(62, 4)]), true),
+        (vec![aged("70"), replay(vec![], "70")], true),
+    ] {
+        let server = Scripted::start();
+        let core = folder(&server, 2);
+        for at in 0..2 {
+            saved(&core, at, 2);
+        }
+        let kept = [(1, "before"), (2, "mine 2"), (3, "theirs")];
+        let refused = certified(scripted::refusal(503, "unavailable"));
+        server.on("/items/n0000/versions", vec![history(0, &kept)]);
+        server.on("/items/n0001/versions", vec![refused, history(1, &kept)]);
+        log(&server, &core, None);
+        listed(&server, (0..2).map(|at| titled(at, 4, "theirs")).collect());
+        hydrate(&core).unwrap_err();
+        assert_eq!(unshown(&core), 1);
+
+        let restored = history(0, &[(1, "before"), (2, "theirs"), (3, "theirs")]);
+        server.on("/items/n0000/versions", vec![restored]);
+        server.on("/items/n0000", vec![whole(titled(0, 4, "theirs"))]);
+        let mut events = vec![head("70")];
+        events.extend(since);
+        server.on("/events", events);
+        assert_eq!(stopped(&hydrate(&core)), again);
+    }
+}
+
+/// An item read alone.
+fn whole(mut row: Value) -> Answer {
+    row["item"]["edges"] = json!({});
+    certified(scripted::json(200, &row.to_string()))
+}
+
+#[test]
 fn an_event_shows_no_write_to_an_item_that_was_purged_after_it() {
     for purged in [false, true] {
         let server = Scripted::start();
@@ -381,14 +421,43 @@ fn an_answer_to_an_item_the_server_does_not_give_waits_for_a_refill_that_brings_
 }
 
 #[test]
+fn an_event_that_brings_an_item_back_has_the_answer_that_waited_for_it_judged() {
+    let server = Scripted::start();
+    let core = folder(&server, 1);
+    bound(&server, &core, 0);
+    saved(&core, 0, 2);
+    server.on("/items/n0000", vec![gone()]);
+    log(&server, &core, None);
+    listed(&server, vec![]);
+    hydrate(&core).unwrap();
+    assert_eq!(unshown(&core), 1);
+
+    let theirs = titled(0, 3, "theirs");
+    let back = event(61, "item.updated", &theirs);
+    server.on("/events", vec![replay(vec![back], "61")]);
+    server.on("/items/n0000", vec![whole(theirs)]);
+    let restored = history(0, &[(1, "before"), (2, "theirs")]);
+    server.on("/items/n0000/versions", vec![restored]);
+    assert!(stopped(&core.catch_up()));
+}
+
+fn aged(at: &str) -> Answer {
+    let frames = vec![scripted::copy_marker("stream_cursor", at), TOO_OLD.into()];
+    scripted::stream(frames, scripted::Then::End)
+}
+
+#[test]
 fn a_refill_holds_the_file_of_a_shown_edit_whose_version_the_history_does_not_show() {
     let refused = || certified(scripted::refusal(403, "forbidden"));
-    for told in [history(0, &[(6, "theirs")]), refused()] {
-        shown_edit_held(told);
+    for caught_up in [true, false] {
+        for told in [history(0, &[(6, "theirs")]), refused()] {
+            shown_edit_held(told, caught_up);
+        }
     }
 }
 
-fn shown_edit_held(told: Answer) {
+/// `caught_up`: a catch-up found that the log let go of the cursor, and not the hydration.
+fn shown_edit_held(told: Answer, caught_up: bool) {
     let server = Scripted::start();
     let core = folder(&server, 1);
     bound(&server, &core, 0);
@@ -398,10 +467,16 @@ fn shown_edit_held(told: Answer) {
     conn.execute("UPDATE answer_receipts SET seen = 1", [])
         .unwrap();
     drop(conn);
-    let aged = vec![scripted::copy_marker("stream_cursor", "60"), TOO_OLD.into()];
-    server.on("/events", vec![scripted::stream(aged, scripted::Then::End)]);
-    core.catch_up().unwrap_err();
-    log(&server, &core, None);
+    if caught_up {
+        server.on("/events", vec![aged("60")]);
+        core.catch_up().unwrap_err();
+        log(&server, &core, None);
+    } else {
+        server.on(
+            "/events",
+            vec![head("60"), aged("60"), replay(vec![], "60")],
+        );
+    }
     listed(&server, vec![titled(0, 7, "theirs")]);
     server.on("/items/n0000/versions", vec![told]);
     hydrate(&core).unwrap();
@@ -425,4 +500,31 @@ fn a_refill_holds_no_file_where_only_the_version_before_the_edit_left_the_histor
     hydrate(&core).unwrap();
     assert!(!held(&core, 0));
     assert_eq!(read_alone(&server), ["/items/n0000/versions"]);
+}
+
+#[test]
+fn a_refill_holds_a_file_for_its_shown_save_only_where_the_history_holds_no_later_one() {
+    for (shown, other, held_there, holds) in [
+        (2, 3, vec![(3, "mine 3")], false),
+        (2, 3, vec![(4, "theirs")], true),
+        (3, 2, vec![(2, "mine 2")], true),
+    ] {
+        let server = Scripted::start();
+        let core = folder(&server, 1);
+        bound(&server, &core, 0);
+        saved(&core, 0, 3);
+        put(&core, &[titled(0, shown, &mine(shown))]);
+        let conn = core.conn().unwrap();
+        conn.execute(
+            "UPDATE answer_receipts SET seen = (version <> ?1), base = 'unproven'",
+            [other],
+        )
+        .unwrap();
+        drop(conn);
+        log(&server, &core, None);
+        listed(&server, vec![titled(0, 5, "theirs")]);
+        server.on("/items/n0000/versions", vec![history(0, &held_there)]);
+        hydrate(&core).unwrap();
+        assert_eq!(held(&core, 0), holds, "{shown} shown, {held_there:?}");
+    }
 }

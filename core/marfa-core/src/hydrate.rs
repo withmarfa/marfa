@@ -222,13 +222,14 @@ fn attempt(
         query,
     };
     let restart = checked.went.or(restart).or(ended);
+    let mut proven = checked.proven;
     let refused = match restart {
         Some(_) => None,
-        None => refill_compared(core, http, stop)?,
+        None => refill_compared(core, http, &mut proven, stop)?,
     };
     let start = match refused {
         Some(start) => start,
-        None => start_compared(core, http, restart, &built, &listings, stop)?,
+        None => start_compared(core, http, restart, &built, &listings, &mut proven, stop)?,
     };
     if fill == Fill::InPlaceOnly
         && let Start::Fresh(Some(HydrateRestart::HeadPastLog)) = start
@@ -333,6 +334,10 @@ fn attempt(
                     crate::restored_rows::release_unproven(&tx)?;
                 }
             }
+            if of_instance && !proven && store::restored::in_folder(&tx)? {
+                // `folder-setup/restored-aged-history-silent`
+                store::restored::hold_answered(&tx)?;
+            }
             if of_instance
                 && (other_reach.is_some() || of_reach)
                 && !store::restored::restore_held(&tx)?
@@ -365,6 +370,7 @@ fn attempt(
             }
             crate::body::rule::before_rebuild(&tx)?;
             store::forget_removals(&tx)?;
+            store::restored::forget_judged(&tx)?;
             if in_place {
                 store::start_refill(&tx)?;
             } else {

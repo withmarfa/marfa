@@ -202,13 +202,14 @@ pub(super) fn readable_now(
     crate::reach::Readable::asked(http, catalog, &types, &edge_types)
 }
 
-/// `device/hydrate-log-checked`, for the cursor the copy holds.
+/// `device/hydrate-log-checked`, for the cursor the copy holds. Sets `proven` where the log still holds it.
 pub(super) fn start_compared(
     core: &Core,
     http: &Http,
     restart: Option<HydrateRestart>,
     built: &Built<'_>,
     listings: &[String],
+    proven: &mut bool,
     stop: &AtomicBool,
 ) -> Result<Start> {
     let planned = match restart {
@@ -235,15 +236,15 @@ pub(super) fn start_compared(
     let Some((mut opening, cursor)) = held else {
         return Ok(planned);
     };
-    Ok(
-        match (log_held(http, &mut opening, &cursor, stop)?, planned) {
-            (None, planned) => planned,
-            (Some(HydrateRestart::ReachChanged), _) => Start::Reread(HydrateRestart::ReachChanged),
-            // A log aged past the cursor shows no restore.
-            (Some(HydrateRestart::HeadAgedOut), Start::Fresh(reason)) => Start::Fresh(reason),
-            (Some(gap), _) => Start::Fresh(Some(gap)),
-        },
-    )
+    let went = log_held(http, &mut opening, &cursor, stop)?;
+    *proven = went.is_none();
+    Ok(match (went, planned) {
+        (None, planned) => planned,
+        (Some(HydrateRestart::ReachChanged), _) => Start::Reread(HydrateRestart::ReachChanged),
+        // A log aged past the cursor shows no restore.
+        (Some(HydrateRestart::HeadAgedOut), Start::Fresh(reason)) => Start::Fresh(reason),
+        (Some(gap), _) => Start::Fresh(Some(gap)),
+    })
 }
 
 fn resume_point(
@@ -280,10 +281,11 @@ fn resume_point(
     )
 }
 
-/// `device/schema-upgrade-refill-compares`: `None` where the refill may fill in place, as far as the last event the copy took says.
+/// `device/schema-upgrade-refill-compares`: `None` where the refill may fill in place, as far as the last event the copy took says. Sets `proven` where the log still holds that event.
 pub(super) fn refill_compared(
     core: &Core,
     http: &Http,
+    proven: &mut bool,
     stop: &AtomicBool,
 ) -> Result<Option<Start>> {
     let (mut opening, cursor) = {
@@ -302,7 +304,9 @@ pub(super) fn refill_compared(
     if !opening.compares() {
         return Ok(None);
     }
-    Ok(match log_held(http, &mut opening, &cursor, stop)? {
+    let went = log_held(http, &mut opening, &cursor, stop)?;
+    *proven = went.is_none();
+    Ok(match went {
         Some(HydrateRestart::ReachChanged) => Some(Start::Reread(HydrateRestart::ReachChanged)),
         Some(HydrateRestart::HeadPastLog) => Some(Start::Fresh(Some(HydrateRestart::HeadPastLog))),
         _ => None,

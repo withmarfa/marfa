@@ -1011,6 +1011,39 @@ describe("a folder that still owes the read of an edit the server answered", () 
     TIMEOUT,
   );
 
+  // An archive that holds the edit is the witness that the event alone stops nothing.
+  it.each([
+    ["before", true],
+    ["after", false],
+  ] as const)(
+    "judges an edit at the pull that takes the note back, where a refill found the note purged and the owner then restored an archive from %s the edit",
+    async (taken, stops) => {
+      const w = await world("owed-read-back");
+      const { a } = await followed(w, "owed-read-back");
+      const id = idOf(a);
+      const owner = ownerOf(w);
+      const before = await w.client().exportArchive();
+      await sentUnread(w, a, "before the image", "the folder's edit");
+      w.answerInstead(() => undefined);
+      const after = await w.client().exportArchive();
+      expect((await w.client().deleteItem(id)).ok).toBe(true);
+      expect((await owner.purgeItem(id, { version: 2 })).ok).toBe(true);
+      value(await a.hydrate());
+      value(await a.push());
+      const archive = taken === "before" ? before : after;
+      const restored = await owner.restoreArchive(archive.data);
+      expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
+      await editedElsewhere(w, id, 2);
+      const pulled = await a.pullCatchingUp();
+      if (stops) stopped(pulled);
+      else value(pulled);
+      expect(files(a.dir)["Note.md"]).toContain(
+        stops ? "the folder's edit" : "theirs 1",
+      );
+    },
+    TIMEOUT,
+  );
+
   it(
     "stops at the push that brings the note back, where the key lost its reach of notes after the server was put back",
     async () => {
@@ -1050,10 +1083,10 @@ describe("a folder that still owes the read of an edit the server answered", () 
   );
 
   // The server's clock moves on and its log loses events, which a second run against the same image could not undo.
-  it(
-    "writes no other text over an edit the folder read back, where the log then aged past it and the history was thinned",
+  it.for(["push", "hydrate"])(
+    "writes no other text over an edit the folder read back at %s, where the log then aged past it and the history was thinned",
     { retry: 0, timeout: TIMEOUT },
-    async ({ signal }) => {
+    async (step, { signal }) => {
       const w = await world("shown-edit-aged");
       const { a } = await followed(w, "shown-edit-aged");
       const id = idOf(a);
@@ -1066,13 +1099,57 @@ describe("a folder that still owes the read of an edit the server answered", () 
       await thinned(w, id);
       await editedElsewhere(w, id, 2);
       await ageLogPast(w, image, cursor!, signal);
-      const pushed = value(await a.push());
-      expect(pushed.catch_up.hydrated, "no refill ran").not.toBeNull();
-      expect(files(a.dir)["Note.md"]).toContain("after the image");
+      expect(await stops(a, step)).toBe(false);
+      const texts = (): string => Object.values(files(a.dir)).join("\n");
+      value(await a.pullCatchingUp());
+      expect(texts()).toContain("after the image");
       value(await a.push());
-      const texts = Object.values(files(a.dir)).join("\n");
-      expect(texts).toContain("after the image");
-      expect(texts).toContain("theirs 1");
+      value(await a.push());
+      expect(texts()).toContain("after the image");
+      expect(texts()).toContain("theirs 1");
+    },
+  );
+
+  it(
+    "stops at a refill that starts afresh, where a cut one had found the edit held, the server was then put back to before it and its log aged",
+    { retry: 0, timeout: TIMEOUT },
+    async ({ signal }) => {
+      const w = await world("judged-then-restored");
+      const { a } = await followed(w, "judged-then-restored");
+      const other = join(a.dir, "Other.md");
+      writeFileSync(other, note("Other", "as first sent"));
+      value(await a.push());
+      const cursor = value(await a.push()).catch_up.caught_up?.cursor;
+      const [id, cut] = [idOf(a), idOf(a, "Other.md")];
+      const text = readFileSync(other, "utf8");
+      writeFileSync(other, text.replace("as first sent", "the server's too"));
+      value(await a.pushSendOnly());
+      await editedElsewhere(w, cut, 1);
+      const image = await w.original.image();
+      edit(a, "before the image", "after the image");
+      value(await a.pushSendOnly());
+      await editedElsewhere(w, id, 1);
+      // After it lists the notes, the refill replays the log and then reads it for its edits. Without that, it reads each history, the older note's first.
+      let logs = Number.NaN;
+      const read: string[] = [];
+      w.answerInstead((_, path) => {
+        if (path === "/items") logs = 0;
+        if (path === "/events") logs += 1;
+        if (path.endsWith("/versions")) read.push(path);
+        return (path === "/events" && logs === 2) ||
+          path === `/items/${cut}/versions`
+          ? OUT_OF_REACH
+          : undefined;
+      });
+      expect((await a.hydrate()).ok).toBe(false);
+      expect(read[0]).toBe(`/items/${id}/versions`);
+      w.answerInstead(() => undefined);
+      await w.restore(image);
+      await editedElsewhere(w, id, 12);
+      // Past the refill's own cursor, which is within the few events since the push.
+      await ageLogPast(w, image, String(Number(cursor) + 6), signal);
+      expect(await stops(a, "hydrate")).toBe(true);
+      expect(files(a.dir)["Note.md"]).toContain("after the image");
     },
   );
 });

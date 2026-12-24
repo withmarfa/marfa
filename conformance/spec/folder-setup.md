@@ -1176,13 +1176,21 @@ If a hydration that fills a folder's copy again finds that the server has lost a
 
 **Tests:** `device/folders-rolled-back-live.test.ts › stops at %s, with the key's reach %s, where another client then edited the note %s times on the server put back, and keeps the edit`.
 
+### `folder-setup/restored-refill-judged-again`
+
+When a hydration that fills a folder's copy again starts afresh after one that did not complete, a device MUST judge again under `folder-setup/restored-refill-judged` each write that the earlier one found the server to hold.
+
+**Reason:** a server can be put back between the two, and a log that aged past the cursor of the first shows no restore. What a hydration found stands while that hydration goes on from its cursor, which the log still holds, so that one that a rate limit ends asks only for the rest. It stands for good once the hydration completes.
+
+**Tests:** `device/folders-rolled-back-live.test.ts › stops at a refill that starts afresh, where a cut one had found the edit held, the server was then put back to before it and its log aged`.
+
 ### `folder-setup/restored-item-not-given`
 
 While a file of a folder is bound to an item that the server does not give a hydration which fills the folder's copy again, a device MUST keep the answer to a write from the folder to that item that no event has shown, and judge it under `folder-setup/restored-refill-judged` at the hydration that brings the item.
 
-**Reason:** a purge, a restore to before the item was made and a key that no longer reads the item's type all answer `404 item_not_found`. None of them shows that the server kept the write, and a pull writes over the file once a later hydration brings the item. The device asks for the item once and then waits until a hydration brings it, so the answers it keeps cost no request and are no more than the writes to the items its files name.
+**Reason:** a purge, a restore to before the item was made and a key that no longer reads the item's type all answer `404 item_not_found`. None of them shows that the server kept the write, and a pull writes over the file once a later hydration brings the item. The device asks for the item once and then waits until a hydration brings it, so the answers it keeps cost no request and are no more than the writes to the items its files name. An event of the item, as an archive that the owner restores gives, shows that the server holds it again, so the catch-up that takes the event judges the answer at the log's head (`device/expire-write-lost`) and the wait ends.
 
-**Tests:** `device/folders-rolled-back-live.test.ts › stops at the push that brings the note back, where the key lost its reach of notes after the server was put back`.
+**Tests:** `device/folders-rolled-back-live.test.ts › stops at the push that brings the note back, where the key lost its reach of notes after the server was put back`, `› judges an edit at the pull that takes the note back, where a refill found the note purged and the owner then restored an archive from %s the edit`.
 
 ### `folder-setup/restored-history-silent`
 
@@ -1194,11 +1202,11 @@ If a catch-up or a hydration of a folder's copy finds the item of a write from t
 
 ### `folder-setup/restored-aged-history-silent`
 
-When a device fills a folder's copy in place because its cursor aged out (`device/expire-aged-cursor`), and the copy holds an item at the version and fingerprint the server answered for the last write from the folder to that item whose answer the device keeps (`device/receipt-shown-kept`), a device MUST hold the item's file as `folder-files/unproven-held` gives where the server holds the item at a later version and its history does not hold that version or its read is refused as `device/expire-write-unreadable` gives.
+When a device fills a folder's copy again and the server's log no longer holds the copy's cursor, and the copy holds an item at the version and fingerprint the server answered for the last write from the folder to that item whose answer the device keeps (`device/receipt-shown-kept`), a device MUST hold the item's file as `folder-files/unproven-held` gives where the server holds the item at a later version and its history does not hold that version or its read is refused as `device/expire-write-unreadable` gives.
 
 **Reason:** a log that aged past the cursor shows neither the write nor a restore, and a thinned history looks the same on a server that kept the write and on a restored one, so taking the later version can write over the only copy of what the person wrote. The device then compares the file's text as for any file whose base is unproven, and keeps it as a conflicted copy where nothing matches. An edit answered more than 30 days before is not checked (`device/restored-aged-cursor-checked`).
 
-**Tests:** `device/folders-rolled-back-live.test.ts › writes no other text over an edit the folder read back, where the log then aged past it and the history was thinned`.
+**Tests:** `device/folders-rolled-back-live.test.ts › writes no other text over an edit the folder read back at %s, where the log then aged past it and the history was thinned`.
 
 ### `folder-setup/own-write-unread`
 

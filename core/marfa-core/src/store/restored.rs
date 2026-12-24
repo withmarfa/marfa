@@ -741,6 +741,9 @@ pub(crate) fn receipts_seen_in(
             gone,
         )?;
     }
+    if row.subject == Subject::Item {
+        judge_after(conn, row.id, gone)?;
+    }
     for receipt in shown_by(conn, kind, payload, life)? {
         if receipt.removal {
             conn.prepare_cached(
@@ -991,7 +994,8 @@ pub(crate) fn release_purged(
         _ => false,
     };
     if released {
-        let_go_of_row(conn, subject, id)?;
+        conn.prepare_cached("DELETE FROM held_back WHERE subject = ?1 AND id = ?2")?
+            .execute(params![subject_name(subject), id])?;
     }
     Ok(released)
 }
@@ -1171,7 +1175,24 @@ pub(crate) fn wait_for_item(conn: &Connection, receipt: &Receipt) -> Result<(), 
         &format!("{WAITS_FOR_ITEM}{}", receipt.write_id),
         "true",
     )?;
-    let_go_of_row(conn, receipt.subject, &receipt.id)
+    row_judged(conn, &receipt.id)
+}
+
+// An item an event carries is one the server gives again, so its answers wait no longer, and a purge ends what a fill found before it.
+fn judge_after(conn: &Connection, id: &str, purged: bool) -> Result<(), CoreError> {
+    let unshown = "WHERE subject = 'item' AND id = ?1 AND seen = 0";
+    for receipt in receipts_where(conn, unshown, [id])? {
+        if purged {
+            super::meta_delete(conn, &format!("{FILL_JUDGED}write/{}", receipt.write_id))?;
+        } else if waits_for_item(conn, &receipt)? {
+            super::meta_delete(conn, &format!("{WAITS_FOR_ITEM}{}", receipt.write_id))?;
+        }
+    }
+    if purged {
+        super::meta_delete(conn, &format!("{FILL_JUDGED}row/{id}"))?;
+        super::meta_delete(conn, &format!("{FILL_JUDGED}unproven/{id}"))?;
+    }
+    Ok(())
 }
 
 // An answer guards the text of the files bound to its item, so none waits without one.
@@ -1296,8 +1317,15 @@ pub(crate) fn unseen_receipts(conn: &Connection, before: i64) -> Result<Vec<Rece
     )
 }
 
-pub(crate) fn unshown_receipts(conn: &Connection) -> Result<Vec<Receipt>, CoreError> {
-    receipts_where(conn, "WHERE seen = 0 ORDER BY answered_at", [])
+/// The answers no event has shown and the fill under way has not judged.
+pub(crate) fn unjudged_receipts(conn: &Connection) -> Result<Vec<Receipt>, CoreError> {
+    receipts_where(
+        conn,
+        "WHERE seen = 0 AND NOT EXISTS (
+           SELECT 1 FROM meta WHERE key = 'fill_judged/write/' || write_id)
+         ORDER BY answered_at",
+        [],
+    )
 }
 
 pub(crate) fn unseen_count(conn: &Connection) -> Result<usize, CoreError> {
@@ -1335,9 +1363,16 @@ pub(crate) fn receipt_confirmed(conn: &Connection, receipt: &Receipt) -> Result<
     let_go_shown_of(conn, receipt.subject, &receipt.id)
 }
 
-/// Records that a fill judged the write, and lets go of the item set aside where it is the write's outcome or the writes made from it lead there.
+// What the fill under way found of the writes no event has shown and of the rows set aside. It holds only while that fill goes on: a server put back since can hold them no more.
+const FILL_JUDGED: &str = "fill_judged/";
+
+/// Records that the fill found the server to hold the write, and the item set aside where it is the write's outcome or the writes made from it lead there.
 pub(crate) fn receipt_judged(conn: &Connection, receipt: &Receipt) -> Result<(), CoreError> {
-    mark_seen(conn, &receipt.write_id)?;
+    super::meta_set(
+        conn,
+        &format!("{FILL_JUDGED}write/{}", receipt.write_id),
+        "true",
+    )?;
     let row = (receipt.subject, receipt.id.as_str());
     if let Some((version, print)) = receipt.content_answered()
         && row.0 == Subject::Item
@@ -1346,29 +1381,37 @@ pub(crate) fn receipt_judged(conn: &Connection, receipt: &Receipt) -> Result<(),
         && (answered == (held.version, held.fingerprint.as_deref())
             || made_from(conn, row, answered, &held)?)
     {
-        let_go_of_row(conn, row.0, row.1)?;
+        row_judged(conn, row.1)?;
     }
     Ok(())
+}
+
+/// Records that the fill needs no comparison of the item set aside.
+pub(crate) fn row_judged(conn: &Connection, id: &str) -> Result<(), CoreError> {
+    super::meta_set(conn, &format!("{FILL_JUDGED}row/{id}"), "true")
+}
+
+/// Records that the fill found nothing to say whether the server kept this device's text of the item.
+pub(crate) fn item_unproven(conn: &Connection, id: &str) -> Result<(), CoreError> {
+    super::meta_set(conn, &format!("{FILL_JUDGED}unproven/{id}"), "true")
+}
+
+pub(crate) fn unproven_items(conn: &Connection) -> Result<Vec<String>, CoreError> {
+    let items = super::meta_under(conn, &format!("{FILL_JUDGED}unproven/"))?;
+    Ok(items.into_iter().map(|(id, _)| id).collect())
+}
+
+pub(crate) fn judged_count(conn: &Connection) -> Result<usize, CoreError> {
+    Ok(super::meta_under(conn, FILL_JUDGED)?.len())
+}
+
+pub(crate) fn forget_judged(conn: &Connection) -> Result<(), CoreError> {
+    super::meta_delete_under(conn, FILL_JUDGED)
 }
 
 pub(crate) fn let_go_of_edges(conn: &Connection) -> Result<(), CoreError> {
     conn.execute("DELETE FROM held_back WHERE subject = 'edge'", [])?;
     Ok(())
-}
-
-pub(crate) fn let_go_of_row(
-    conn: &Connection,
-    subject: Subject,
-    id: &str,
-) -> Result<(), CoreError> {
-    conn.prepare_cached("DELETE FROM held_back WHERE subject = ?1 AND id = ?2")?
-        .execute(params![subject_name(subject), id])?;
-    Ok(())
-}
-
-pub(crate) fn rows_set_aside(conn: &Connection) -> Result<usize, CoreError> {
-    let count: i64 = conn.query_row("SELECT COUNT(*) FROM held_back", [], |row| row.get(0))?;
-    Ok(usize::try_from(count).unwrap_or_default())
 }
 
 /// `device/set-aside-let-go`: whether a write of this device that no event has shown gave the row content.
@@ -2114,8 +2157,13 @@ fn holds_back(conn: &Connection) -> Result<bool, CoreError> {
         .is_some())
 }
 
+/// The rows set aside that the fill under way has not judged.
 pub(crate) fn held_back(conn: &Connection) -> Result<(Vec<Item>, Vec<Edge>), CoreError> {
-    let mut statement = conn.prepare("SELECT subject, row FROM held_back ORDER BY subject, id")?;
+    let mut statement = conn.prepare(
+        "SELECT subject, row FROM held_back
+          WHERE NOT EXISTS (SELECT 1 FROM meta WHERE key = 'fill_judged/row/' || id)
+          ORDER BY subject, id",
+    )?;
     let rows = statement
         .query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -2162,6 +2210,7 @@ pub(crate) fn release_compared(conn: &Connection) -> Result<(), CoreError> {
 
 pub(crate) fn release_held_back(conn: &Connection) -> Result<(), CoreError> {
     release_compared(conn)?;
+    forget_judged(conn)?;
     conn.execute("DELETE FROM fill_aside", [])?;
     release_held_states(conn)?;
     super::meta_delete(conn, META_LOG_CHECK)?;

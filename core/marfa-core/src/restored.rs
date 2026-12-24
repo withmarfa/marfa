@@ -369,7 +369,7 @@ fn edge_judged(receipt: &Receipt, folder: bool, server: Option<HeldEdge>) -> Jud
     )
 }
 
-/// `folder-setup/restored-refill-judged`: whether the server a folder's copy was filled from again lost a write no event has shown. What the server is found to hold is recorded at once, so a fill that a limit ends asks for less the next time.
+/// `folder-setup/restored-refill-judged`: whether the server a folder's copy was filled from again lost a write no event has shown. What the server is found to hold is recorded at once, so a fill that a limit ends asks for less when it goes on.
 pub(crate) fn unshown_lost(core: &Core, http: &Http, stop: &AtomicBool) -> Result<bool> {
     let mut open = Vec::new();
     {
@@ -381,7 +381,7 @@ pub(crate) fn unshown_lost(core: &Core, http: &Http, stop: &AtomicBool) -> Resul
         store::restored::leave_to_later(&tx)?;
         // A folder puts no edge back, and an edge set aside stops none.
         store::restored::let_go_of_edges(&tx)?;
-        for receipt in store::restored::unshown_receipts(&tx)? {
+        for receipt in store::restored::unjudged_receipts(&tx)? {
             // Another client's restore from the bin reads as a removal lost, where no event before it was taken.
             if receipt.removal || store::restored::edge_write_followed(&tx, &receipt)? {
                 continue;
@@ -415,14 +415,10 @@ pub(crate) fn unshown_lost(core: &Core, http: &Http, stop: &AtomicBool) -> Resul
             true => Judged::Held,
             false => judged(http, stop, &receipt, true)?,
         };
-        let conn = core.conn()?;
-        match found {
-            Judged::Lost => return Ok(true),
-            Judged::Unheard => {
-                store::restored::set_aside(&conn, Subject::Edge, &receipt.id)?;
-            }
-            _ => store::restored::receipt_judged(&conn, &receipt)?,
+        if found == Judged::Lost {
+            return Ok(true);
         }
+        store::restored::receipt_judged(&*core.conn()?, &receipt)?;
     }
     for (id, answers) in items {
         // A write answered since the fill read its row can have left an earlier one.
@@ -437,7 +433,10 @@ pub(crate) fn unshown_lost(core: &Core, http: &Http, stop: &AtomicBool) -> Resul
             None => match heard(read_item(http, stop, &id))? {
                 Some(row) => row.map(|row| HeldItem::read(&row)),
                 None => {
-                    store::restored::set_aside(&*core.conn()?, Subject::Item, &id)?;
+                    let conn = core.conn()?;
+                    for answer in &answers {
+                        store::restored::receipt_judged(&conn, answer)?;
+                    }
                     continue;
                 }
             },
@@ -496,17 +495,24 @@ fn item_answers_lost(
     let mut conn = core.conn()?;
     let tx = conn.transaction()?;
     let row_unproven = match (&row, held.get(answered)) {
-        (Some((version, print)), Some(None)) => answered_as(&tx, id, *version, print)?,
+        (Some((version, print)), Some(None)) => {
+            // A later save the server holds took the place of the row's text.
+            let replaced = asked[..answered]
+                .iter()
+                .zip(&held)
+                .any(|((saved, _), held)| saved > version && *held == Some(true));
+            !replaced && answered_as(&tx, id, *version, print)?
+        }
         _ => false,
     };
     if row_unproven || held[..answered].contains(&None) {
-        crate::folder::hold_to_judge(&tx, id)?;
+        store::restored::item_unproven(&tx, id)?;
     }
     for receipt in answers {
         store::restored::receipt_judged(&tx, receipt)?;
     }
     if held.len() > answered {
-        store::restored::let_go_of_row(&tx, Subject::Item, id)?;
+        store::restored::row_judged(&tx, id)?;
     }
     tx.commit()?;
     Ok(false)
@@ -1400,7 +1406,12 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
         taken_edges: Vec::new(),
     };
     let unheard = |subject: Subject, id: &str| -> Result<()> {
-        store::restored::set_aside(&*core.conn()?, subject, id)
+        let conn = core.conn()?;
+        match folder {
+            true => store::restored::row_judged(&conn, id)?,
+            false => store::restored::set_aside(&conn, subject, id)?,
+        }
+        Ok(())
     };
     let mut named: HashSet<(Subject, String)> = HashSet::new();
     for held in held_items {
@@ -1423,9 +1434,9 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
                 && let Some(print) = held.fingerprint()
                 && answered_as(&conn, &held.id, held.version, &print)?
             {
-                crate::folder::hold_to_judge(&conn, &held.id)?;
+                store::restored::item_unproven(&conn, &held.id)?;
             }
-            store::restored::let_go_of_row(&conn, Subject::Item, &held.id)?;
+            store::restored::row_judged(&conn, &held.id)?;
         }
         match (against, server) {
             (Against::Same | Against::Later, Some(server))
@@ -1615,6 +1626,9 @@ fn removal_waits(conn: &Connection, id: &str, kind: WriteKind) -> Result<bool> {
 
 /// A folder's store queues nothing to put back (`folder-setup/restored-stops`): it takes what the server holds of rows the fill refused as older, and lets the rest go.
 pub(crate) fn keep_taken(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Result<()> {
+    for id in store::restored::unproven_items(tx)? {
+        crate::folder::hold_to_judge(tx, &id)?;
+    }
     for item in lost.iter().flat_map(|lost| &lost.taken_items) {
         store::take_server_item(tx, &item.as_wire(), Some(&item.tags), catalog)?;
     }
