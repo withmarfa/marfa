@@ -2814,11 +2814,11 @@ When a scan that finds a bound file, or the file that carries an item, under no 
 
 ### `folder-files/missing-file-volume-held`
 
-When the first scan that finds a bound file, or the file that carries an item, under no name in the directory finds that the nearest directory that stands on the file's path is on another volume than the one the file was last read on, a device MUST hold the file for the person as `folder-files/missing-file-held-stays` says.
+When the first scan that finds a bound file, or the file that carries an item, under no name in the directory finds that the nearest directory that stands on the file's path is on another volume than the one the file was last read on, or on that volume mounted at another directory, a device MUST hold the file for the person as `folder-files/missing-file-held-stays` says.
 
 **Reason:** the file is on the volume that is not there, or beneath the one that is, so nothing shows that the person deleted it. Each file has its own record, so one file that is away never decides for another. A volume is known by the ID the system gives it, not by its device number, which changes as it is mounted again, so a file deleted from a volume that was mounted again, or from a directory that is itself on one, is still the person's delete. A copy of a volume made block by block has the same ID and reads as the volume. In a store that an earlier release made, a file has no record of its volume until a scan reads the file, so a volume that is away at the first scan is not seen.
 
-**Tests:** `device/folders-detached.test.ts › holds the notes on a volume mounted in the directory until the volume is back`.
+**Tests:** `device/folders-detached.test.ts › holds the notes on a volume mounted in the directory until the volume is back`, `› holds a note gone from a volume mounted above its old directory until the volume is back there`.
 
 ### `folder-files/missing-file-volume-back`
 

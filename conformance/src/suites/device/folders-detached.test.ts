@@ -246,6 +246,31 @@ describe("files missing from their paths", () => {
     },
   );
 
+  it(
+    "holds a note gone from a volume mounted above its old directory until the volume is back there",
+    ON_MACOS,
+    async () => {
+      const h = await synced("detached-above");
+      const { attach, detach, mount } = diskAtArchive(h);
+      await pushed(h);
+      const below = join(mount, "Below");
+      detach();
+      attach(below);
+      expect((await pushed(h)).trashed).toEqual([]);
+      const note = "Archive/Below/Archived.md";
+      rmSync(join(h.dir, note));
+      detach(below);
+
+      attach();
+      expect((await sweptTwice(h)).trashed).toEqual([]);
+      expect(await heldIn(h)).toEqual([note]);
+      detach();
+      attach(below);
+      expect((await sweptTwice(h)).trashed).toEqual([note]);
+      detach(below);
+    },
+  );
+
   it("leaves the notes kept for a symbolic link in place and names them only as held until the directory is back", async () => {
     const h = await synced("detached-kept");
     archive(h);

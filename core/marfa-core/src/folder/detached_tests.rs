@@ -599,6 +599,54 @@ fn a_scan_and_a_status_name_the_directory_a_file_is_held_for() {
 }
 
 #[test]
+fn a_file_is_held_while_its_volume_is_mounted_above_or_below_its_old_directory() {
+    const TOP: &str = "Archive";
+    const DEEP: &str = "Archive/deep";
+    type Mounts = &'static [(&'static str, &'static str)];
+    let cases: [(Mounts, Mounts, &str, &str); 3] = [
+        (
+            &[(DEEP, "A")],
+            &[(TOP, "A")],
+            DEEP,
+            "the volume last read at Archive/deep is not mounted there",
+        ),
+        (
+            &[(TOP, "A")],
+            &[(DEEP, "A")],
+            TOP,
+            "the volume last read at Archive is not mounted there",
+        ),
+        (
+            &[(TOP, "A")],
+            &[(TOP, "A"), (DEEP, "B")],
+            DEEP,
+            "another volume is mounted at Archive/deep",
+        ),
+    ];
+    for (read, now, directory, reason) in cases {
+        let synced = Synced::new(None);
+        let mounted = |mounts: Mounts| -> Vec<OnAnotherVolume> {
+            let at =
+                |(at, name): &(&str, &str)| OnAnotherVolume::at(&synced.dir.path().join(at), name);
+            mounts.iter().map(at).collect()
+        };
+        let before = mounted(read);
+        synced.swept();
+        drop(before);
+        let _now = mounted(now);
+        synced.remove(AWAY[2]);
+        let report = synced.swept();
+        assert_eq!(report.trashed, NOTHING, "{now:?}");
+        let held = synced.folder.held_files().unwrap();
+        let said: Vec<_> = held
+            .iter()
+            .map(|file| (&*file.path, file.directory.as_deref(), &*file.reason))
+            .collect();
+        assert_eq!(said, [(AWAY[2], Some(directory), reason)]);
+    }
+}
+
+#[test]
 fn a_person_settles_every_file_held_beneath_a_directory() {
     let mut synced = Synced::new(None);
     for name in ["a", "b"] {

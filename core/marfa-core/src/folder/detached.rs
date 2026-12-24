@@ -179,8 +179,10 @@ impl Places<'_> {
         }
         match (&volume, read) {
             (_, Unrecorded) | (Own | Unrecorded, Own) => None,
-            (Mounted { id, .. }, Mounted { id: read, .. }) if id == read => None,
-            (Mounted { at, .. }, Mounted { at: read, .. }) if at != read => {
+            _ if volume == *read => None,
+            (Mounted { id, at }, Mounted { id: was, at: read })
+                if id == was || beneath(read, at) =>
+            {
                 held(read, false, unmounted(read))
             }
             (Mounted { at, .. }, _) => {
