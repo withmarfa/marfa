@@ -7762,7 +7762,7 @@
                 "$ref": "#/components/schemas/ConnectorProblems"
               },
               {
-                "description": "The source's current problems, by opaque key; `{}` if there are none. Marfa adds one, keyed `type_not_written:` and the type's ID, for each type of the connector's kinds that a kind lands on and its key can't write. The message says how to give the connector the type."
+                "description": "The source's current problems, by opaque key; `{}` if there are none. Marfa adds one, keyed `type_not_written:` and the type's ID, for each of the connector's own types that a kind lands on and its key can't write, saying how to give it."
               }
             ]
           },
