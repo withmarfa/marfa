@@ -790,15 +790,39 @@ When a working key sends `GET /export?format=archive`, the server MUST list on e
 
 ### `blobs/restore-standing`
 
-When a local caller sends `POST /restore`, the server MUST make each digest in a restored item, edge or extension lend exactly when its archive line lists it as lending.
+When a local caller, or an app's access token holding `blobs.manage`, sends `POST /restore`, the server MUST make each digest in a restored item, edge or extension lend exactly when its archive line lists it as lending.
 
 **Reason:** every other digest the line names restores as one that does not lend, and `blobs/proof-repair` is how it is repaired.
 
-**Tests:** `compliance/blob-reach.test.ts › restores an item's reach only for the digests its archive line says lent`, `› restores an edge's and an extension's reach only for the digests their archive lines say lent`, `› carries the bytes an edge and an extension lend, and restores the same answers`, `› keeps a planted digest dead through an export, a purge and a restore`.
+**Tests:** `compliance/blob-reach.test.ts › restores an item's reach only for the digests its archive line says lent`, `› restores an edge's and an extension's reach only for the digests their archive lines say lent`, `› carries the bytes an edge and an extension lend, and restores the same answers`, `› keeps a planted digest dead through an export, a purge and a restore`, `compliance/restore-file-access.test.ts › stays as listed where nothing holds it, and lends for the local command and an app holding blobs.manage`.
+
+### `blobs/restore-sent`
+
+When an app's access token that does not hold `blobs.manage` sends `POST /restore`, the server MUST make a digest that an archive line lists as lending lend if and only if an entry of the archive carries its bytes, the app had uploaded the bytes or could read the blob before the restore, or `files.ndjson.gz` lists the blob and neither the instance nor its object store held it before the restore.
+
+**Reason:** the app writes the archive, so what a line lists is held to the proof `blobs/proof-item` asks of a write, with the bytes the archive carries counting as sent. A listed blob that nothing held has no bytes to read, and stays lent for the day they are uploaded. The restore asks the object store only for the blobs that `files.ndjson.gz` lists, and one the store keeps archived counts as held.
+
+**Tests:** `compliance/restore-file-access.test.ts › lends nothing where the instance holds it, the archive does not carry it and the app could not read it, and is counted once`, `› lends nothing where only an earlier version of an item names it, and nothing where no item does`, `› lends where the archive carries its bytes, the app had uploaded it or the app could read it`, `› stays as listed where nothing holds it, and lends for the local command and an app holding blobs.manage`, `› gives a file item no size where it does not lend, and the size where it does`, `› holds an edge and an extension to the same rule`, `› lends nothing for an app, listed among the archive's files or only on an item's line, nor once a later archive finds it`, `› lends nothing where the store keeps it archived, nor once the store gives it again`.
+
+### `blobs/restore-sent-count`
+
+When a restore answers, the server MUST answer in `blobs_not_lent` how many blobs `blobs/restore-sent` kept from lending that a restored item, edge or extension lists as lending, each counted once.
+
+**Reason:** those items restore without a file their reader could open, and `blobs/proof-repair` is how each is repaired.
+
+**Tests:** `compliance/restore-file-access.test.ts › lends nothing where the instance holds it, the archive does not carry it and the app could not read it, and is counted once`, `› lends nothing where only an earlier version of an item names it, and nothing where no item does`, `› lends where the archive carries its bytes, the app had uploaded it or the app could read it`, `› holds an edge and an extension to the same rule`, `› lends whatever the caller reads, where the same archive sent lends nothing`, `› is counted where an app restores its own archive onto a new instance, and lends from a backup`.
+
+### `blobs/restore-backup`
+
+When a caller the operation admits sends `POST /backups/{instance_id}/{name}/restore`, the server MUST make each digest in a restored item, edge or extension lend exactly when its line in the backup lists it as lending.
+
+**Reason:** the server reads the backup from the destination its settings name and checks each part against the backup's manifest, so the caller chooses a backup and sends no list. A backup need not carry a file the instance or the destination holds, so an app would otherwise restore a note without its picture.
+
+**Tests:** `compliance/restore-file-access.test.ts › lends whatever the caller reads, where the same archive sent lends nothing`, `› comes back over the same instance after a purge and onto a new one, for the command line's scopes and for an app that reads only notes`, `› is counted where an app restores its own archive onto a new instance, and lends from a backup`.
 
 ### `blobs/restore-unlisted`
 
-When a local caller sends `POST /restore` with a line that lists no lending digests, or lists them as anything but a list, the server MUST make no digest of that line lend.
+When a caller the operation admits sends `POST /restore` with a line that lists no lending digests, or lists them as anything but a list, the server MUST make no digest of that line lend.
 
 **Tests:** `compliance/blob-reach.test.ts › restores an item's reach only for the digests its archive line says lent`, `› restores an edge's and an extension's reach only for the digests their archive lines say lent`.
 

@@ -157,6 +157,59 @@ fn clearing_answers_keeps_the_upload_of_a_file_refused_for_its_bytes_until_it_is
 }
 
 #[test]
+fn keeps_the_bytes_an_item_names_without_waiting_on_their_upload_until_it_is_discarded() {
+    let server = Scripted::start();
+    let dir = tempfile::tempdir().unwrap();
+    let core = copy_in_keyed(&server, dir.path(), "k");
+    holding_a_catalog(&core);
+    let file = dir.path().join("photo.txt");
+    std::fs::write(&file, b"the bytes of a photo").unwrap();
+    let hash = core.put_blob(&file, None).unwrap().blob.unwrap();
+    let properties =
+        serde_json::json!({ "title": "photo", "blob_ref": hash, "mime_type": "text/plain" });
+    let create = core
+        .create_item(&crate::Draft {
+            r#type: "core.file".into(),
+            properties: properties.as_object().unwrap().clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(create.depends_on.is_empty(), "{create:?}");
+    server.on("/blobs", vec![taken(&hash)]);
+    server.on(
+        "/items",
+        vec![
+            scripted::refusal(429, "rate_limited"),
+            scripted::refusal(400, "invalid_properties"),
+            empty_bin(),
+        ],
+    );
+    server.on(
+        &format!("/items/{}", create.item_id.clone().unwrap()),
+        vec![scripted::certified(scripted::refusal(
+            404,
+            "item_not_found",
+        ))],
+    );
+    let held_after_a_trim = || {
+        core.forget_answered().unwrap();
+        core.set_file_budget(crate::FileBudget::Bytes(0)).unwrap();
+        core.blob_held(&hash).unwrap()
+    };
+
+    core.drain().unwrap();
+    assert_eq!(verdicts(&core)[1].1, None);
+    assert!(held_after_a_trim(), "{:?}", verdicts(&core));
+
+    core.drain().unwrap();
+    assert_eq!(verdicts(&core)[1].1, Some(Verdict::Refused));
+    assert!(held_after_a_trim(), "{:?}", verdicts(&core));
+
+    assert!(core.discard(&create.id).unwrap());
+    assert!(!held_after_a_trim());
+}
+
+#[test]
 fn a_restart_between_the_bytes_and_the_file_sends_the_bytes_no_third_time() {
     let server = Scripted::start();
     let dir = tempfile::tempdir().unwrap();

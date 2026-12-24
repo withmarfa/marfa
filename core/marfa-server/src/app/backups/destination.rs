@@ -11,7 +11,7 @@ use crate::app::archive;
 use crate::app::blobs::folder::{self as backup_folder, Area, Folder};
 use crate::app::blobs::s3::S3;
 use crate::app::blobs::storage_class::Class;
-use crate::app::blobs::store::ByteStream;
+use crate::app::blobs::store::{ByteStream, Store};
 use crate::app::blobs::upkeep::object_store_said;
 use crate::app::blobs::{self, Attached, Kept, unsettled};
 use crate::app::refusal::{Code, Refusal, Result};
@@ -98,6 +98,15 @@ impl Destination {
             Destination::Bucket(bucket) => bucket.id().to_string(),
             Destination::Folder(folder) => folder.files().id().to_string(),
         }
+    }
+
+    // What a bucket without the store's marker lists is not what the server kept there.
+    pub(super) async fn astray(&self, app: &App) -> bool {
+        let Destination::Bucket(s3) = self else {
+            return false;
+        };
+        app.blobs.is_itself(&Store::S3(s3.clone())).await;
+        s3.unmarked()
     }
 
     pub(super) fn kind(&self) -> &'static str {

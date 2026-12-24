@@ -1,14 +1,15 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rusqlite::Transaction;
 use serde_json::json;
 
+use super::disk::Look;
 use super::rows::Held;
 use super::s3::S3;
 use super::store::{self, Answer, Failed, Store};
-use super::{App, Hash, Wanted, folder_shortfall, rows, shortfall};
+use super::{App, Hash, Wanted, failed, folder_shortfall, rows, shortfall};
 use crate::app::access::Caller;
 use crate::app::clock::Stamp;
 use crate::app::faults::{FAIL_BLOB_READ, HOLD_BLOB_PURGE, HOLD_BLOB_READ, Lie, Volume};
@@ -23,14 +24,62 @@ use crate::settings::registry::{
 
 const LEFTOVERS: u64 = 500;
 
+// What one run read to prove the bytes that no recorded copy names, and the stores it asks no more.
+#[derive(Default)]
+pub(super) struct Spent {
+    unreachable: BTreeSet<String>,
+    limit: Option<u64>,
+    bytes: u64,
+    found: HashSet<(Hash, String)>,
+}
+
+impl Spent {
+    // The first read always fits, so a file larger than the limit is read in time.
+    fn fits(&self, size: u64) -> bool {
+        self.bytes == 0
+            || self
+                .limit
+                .is_none_or(|limit| self.bytes.saturating_add(size) <= limit)
+    }
+}
+
+enum Proof {
+    Whole,
+    Altered(u64),
+    Missing,
+}
+
+// Files found altered with no copy recorded, as they were when read. A change to one makes it
+// worth another read.
+#[derive(Debug, Default)]
+pub(super) struct Altered(Mutex<HashMap<(Hash, String), Look>>);
+
+impl Altered {
+    fn seen(&self) -> MutexGuard<'_, HashMap<(Hash, String), Look>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn holds(&self, hash: &Hash, store_id: &str, there: &Look) -> bool {
+        self.seen().get(&(hash.clone(), store_id.to_string())) == Some(there)
+    }
+
+    fn note(&self, hash: &Hash, store_id: &str, there: Look) {
+        self.seen()
+            .insert((hash.clone(), store_id.to_string()), there);
+    }
+}
+
 pub fn sweeps(app: &App) -> bool {
     app.settings.live().get(BLOB_CLEANUP_ENABLED)
 }
 
 impl App {
-    /// Finishes queued deletions of the blob's bytes in `store` under the blob's lock, unless a
-    /// store is still carrying out a write or a deletion of them.
-    async fn retry_deletion(&self, store: &Store, hash: &Hash) -> std::result::Result<(), Failed> {
+    async fn retry_deletion(
+        &self,
+        store: &Store,
+        hash: &Hash,
+        spent: &mut Spent,
+    ) -> std::result::Result<(), Failed> {
         if self.blobs.gate.unfinished(hash) {
             return Err(Failed::Late);
         }
@@ -38,7 +87,228 @@ impl App {
         if self.blobs.gate.unfinished(hash) {
             return Err(Failed::Late);
         }
-        self.finish_deletion(store, hash).await
+        self.finish_deletion(store, hash, spent).await
+    }
+
+    // The bytes of a registered blob go only once another store has just shown that it holds the
+    // blob: the record names copies that can be gone. The caller holds the blob's lock.
+    pub(super) async fn finish_deletion(
+        &self,
+        store: &Store,
+        hash: &Hash,
+        spent: &mut Spent,
+    ) -> std::result::Result<(), Failed> {
+        let (looked, id) = (hash.clone(), store.id().to_string());
+        let (blob, held, queued) = self
+            .db
+            .read(move |tx| {
+                Ok((
+                    rows::find(tx, &looked)?,
+                    rows::holders(tx, &looked)?,
+                    rows::deletion(tx, &looked, &id)?,
+                ))
+            })
+            .await
+            .map_err(failed)?;
+        let waiting: Vec<String> = queued
+            .into_iter()
+            .filter_map(|(object, recorded)| (!recorded).then_some(object))
+            .collect();
+        if let Some(blob) = blob
+            && !waiting.is_empty()
+            && !self.held_elsewhere(store, &blob, &held, spent).await
+        {
+            if held
+                .iter()
+                .any(|held| held.store_id == store.id() && held.written)
+            {
+                for object in &waiting {
+                    self.deletion_waits(store, hash, object, "no other store holds the file")
+                        .await?;
+                }
+                return Ok(());
+            }
+            for object in &waiting {
+                if !spent.fits(blob.size_bytes) {
+                    return Ok(());
+                }
+                match self.prove(store, &blob, object, spent).await {
+                    Ok(Proof::Whole) => return Ok(()),
+                    Ok(Proof::Missing) => {}
+                    Ok(Proof::Altered(found)) => {
+                        let (hash, id) = (hash.clone(), store.id().to_string());
+                        let (object, at) = (object.clone(), self.clock.stamp());
+                        self.db
+                            .write(Write::own(), move |tx| {
+                                rows::keep_altered(tx, &hash, &id, &object, found, &at)
+                            })
+                            .await
+                            .map_err(failed)?;
+                    }
+                    Err(failure) => {
+                        // Counted, so one file that does not read yields to the other deletions.
+                        self.deletion_waits(store, hash, object, "the bytes did not read")
+                            .await?;
+                        return Err(failure);
+                    }
+                }
+            }
+        }
+        self.delete_queued(store, hash).await
+    }
+
+    async fn deletion_waits(
+        &self,
+        store: &Store,
+        hash: &Hash,
+        object: &str,
+        why: &'static str,
+    ) -> std::result::Result<(), Failed> {
+        let (hash, id, object) = (hash.clone(), store.id().to_string(), object.to_string());
+        self.db
+            .write(Write::own(), move |tx| {
+                rows::deletion_failed(tx, &hash, &id, &object, why)
+            })
+            .await
+            .map_err(failed)
+    }
+
+    async fn held_elsewhere(
+        &self,
+        store: &Store,
+        blob: &super::Blob,
+        held: &[Held],
+        spent: &mut Spent,
+    ) -> bool {
+        for other in self.blobs.attached() {
+            let Some(copy) = held.iter().find(|held| {
+                held.store_id == other.id() && held.store_id != store.id() && held.written
+            }) else {
+                continue;
+            };
+            if spent.unreachable.contains(other.id()) {
+                continue;
+            }
+            match self.blobs.answer_of(&other, &blob.hash, &copy.object).await {
+                Ok(Answer::Holds(size)) if size == blob.size_bytes => {
+                    if self.blobs.is_itself(&other).await {
+                        return true;
+                    }
+                }
+                Ok(_) => {}
+                Err(failure) => {
+                    tracing::warn!(
+                        ?failure,
+                        store = other.kind(),
+                        "A store did not say whether it holds a file whose deletion waits"
+                    );
+                    if matches!(failure, Failed::Late) {
+                        spent.unreachable.insert(other.id().to_string());
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    // Reads the bytes, and records them as the store's copy when they are whole. The caller holds
+    // the blob's lock.
+    async fn prove(
+        &self,
+        store: &Store,
+        blob: &super::Blob,
+        object: &str,
+        spent: &mut Spent,
+    ) -> std::result::Result<Proof, Failed> {
+        let altered = match self.reread(store, object, blob).await {
+            Ok(altered) => altered,
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => return Err(Failed::Late),
+            Err(_) if !self.stands(store).await => return Err(Failed::Late),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Proof::Missing),
+            Err(error) => return Err(Failed::Io(error)),
+        };
+        spent.bytes = spent.bytes.saturating_add(blob.size_bytes);
+        if let Some(found) = altered {
+            return Ok(Proof::Altered(found));
+        }
+        let (hash, id, kind) = (blob.hash.clone(), store.id().to_string(), store.kind());
+        let object = object.to_string();
+        let recorded = self
+            .write(&Caller::Server, "blob.copy_found", move |unit| {
+                let recorded = rows::record_copy(unit.tx(), &hash, &id, &object, true, &unit.at)?;
+                if recorded != rows::Recorded::Copy {
+                    return Ok(false);
+                }
+                rows::verified(unit.tx(), &hash, &id, &object, &unit.at)?;
+                let details = json!({ "store_id": id, "kind": kind });
+                unit.audit("blob", hash.as_str(), Some(details))?;
+                Ok(true)
+            })
+            .await
+            .map_err(failed)?;
+        if recorded {
+            let id = store.id().to_string();
+            spent.found.insert((blob.hash.clone(), id));
+        }
+        Ok(Proof::Whole)
+    }
+
+    async fn stands(&self, store: &Store) -> bool {
+        match store {
+            Store::Disk(disk) | Store::Folder(disk) => {
+                let held = disk.run(|disk| disk.hold().map(|_| ()));
+                store::within(self.blobs.check(), held).await.is_ok()
+            }
+            Store::S3(_) => self.blobs.is_itself(store).await,
+        }
+    }
+
+    async fn find_copyless(&self, run: &Run, limit: u64, spent: &mut Spent) -> Result<()> {
+        let copyless = self.db.read(move |tx| rows::copyless(tx, limit)).await?;
+        for blob in copyless {
+            if !run.go_on().await {
+                break;
+            }
+            let hash = &blob.hash;
+            for store in self.blobs.attached() {
+                let (Store::Disk(disk) | Store::Folder(disk)) = &store else {
+                    continue;
+                };
+                if spent.unreachable.contains(store.id()) || self.blobs.gate.unfinished(hash) {
+                    continue;
+                }
+                let _held = self.blobs.gate.lock(hash).await;
+                if self.blobs.gate.unfinished(hash) {
+                    continue;
+                }
+                let looked = hash.clone();
+                let there = disk.run(move |disk| disk.judged_look(&looked));
+                let there = match store::within(self.blobs.check(), there).await {
+                    Ok(Some(there)) if there.size == blob.size_bytes => there,
+                    Ok(_) => continue,
+                    Err(_) => {
+                        spent.unreachable.insert(store.id().to_string());
+                        continue;
+                    }
+                };
+                if self.blobs.altered.holds(hash, store.id(), &there)
+                    || !spent.fits(blob.size_bytes)
+                {
+                    continue;
+                }
+                match self.prove(&store, &blob, "", spent).await {
+                    Ok(Proof::Altered(_)) => self.blobs.altered.note(hash, store.id(), there),
+                    Ok(Proof::Whole | Proof::Missing) => {}
+                    Err(Failed::Late) => {
+                        spent.unreachable.insert(store.id().to_string());
+                    }
+                    Err(Failed::Io(error)) => {
+                        tracing::warn!(%error, store = store.kind(), "A file no copy is recorded of was not read");
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn retry_deletions(
@@ -46,7 +316,7 @@ impl App {
         run: &Run,
         limit: u64,
         unregistered_only: bool,
-        unreachable: &mut BTreeSet<String>,
+        spent: &mut Spent,
     ) -> Result<()> {
         let queued = self
             .db
@@ -57,7 +327,7 @@ impl App {
             if !run.go_on().await {
                 break;
             }
-            if unreachable.contains(&store_id) || self.blobs.gate.unfinished(&hash) {
+            if spent.unreachable.contains(&store_id) || self.blobs.gate.unfinished(&hash) {
                 continue;
             }
             if !tried.insert((hash.clone(), store_id.clone())) {
@@ -66,10 +336,10 @@ impl App {
             let Some(store) = self.blobs.store(&store_id) else {
                 continue;
             };
-            match self.retry_deletion(&store, &hash).await {
+            match self.retry_deletion(&store, &hash, spent).await {
                 Ok(()) => {}
                 Err(Failed::Late) => {
-                    unreachable.insert(store_id);
+                    spent.unreachable.insert(store_id);
                 }
                 Err(Failed::Io(error)) => {
                     tracing::warn!(%error, store = store.kind(), "A queued blob deletion failed");
@@ -242,6 +512,42 @@ pub enum Replicated {
     Unreadable,
 }
 
+struct InTarget {
+    holders: Vec<Held>,
+    copied: bool,
+    waits: bool,
+}
+
+async fn in_target(app: &App, target: &Store, hash: &Hash) -> Result<InTarget> {
+    let (hash, id) = (hash.clone(), target.id().to_string());
+    app.db
+        .read(move |tx| {
+            let holders = rows::holders(tx, &hash)?;
+            Ok(InTarget {
+                copied: holders
+                    .iter()
+                    .any(|held| held.store_id == id && held.written),
+                holders,
+                waits: rows::deletion(tx, &hash, &id)?
+                    .iter()
+                    .any(|(_, recorded)| !recorded),
+            })
+        })
+        .await
+}
+
+async fn clear_target(app: &App, target: &Store, hash: &Hash, unreachable: &mut BTreeSet<String>) {
+    if let Err(failure) = app
+        .finish_deletion(target, hash, &mut Spent::default())
+        .await
+    {
+        tracing::warn!(?failure, "Bytes in a store copied to wait for a later run");
+        if matches!(failure, Failed::Late) {
+            unreachable.insert(target.id().to_string());
+        }
+    }
+}
+
 pub async fn replicate_one(
     app: &App,
     target: &Store,
@@ -258,31 +564,22 @@ pub async fn replicate_one(
     if app.blobs.gate.unfinished(&hash) {
         return Ok(Replicated::Passed);
     }
-    let looked = hash.clone();
-    let holders = app.db.read(move |tx| rows::holders(tx, &looked)).await?;
-    if holders
-        .iter()
-        .any(|held| held.store_id == target_id && held.written)
-    {
+    let mut found = in_target(app, target, &hash).await?;
+    // A write to an object store goes to a new object, so writes that keep failing would pile up.
+    let clears = matches!(target, Store::S3(_));
+    if clears && found.waits && !found.copied {
+        clear_target(app, target, &hash, unreachable).await;
+        found = in_target(app, target, &hash).await?;
+    }
+    if found.copied {
         return Ok(Replicated::Passed);
     }
-    let cleared = match app.finish_deletion(target, &hash).await {
-        Ok(()) => true,
-        Err(Failed::Late) => {
-            unreachable.insert(target_id.clone());
-            false
-        }
-        Err(Failed::Io(error)) => {
-            tracing::warn!(%error, "A queued deletion in a store to copy to failed");
-            false
-        }
-    };
-    let mut made = if cleared {
-        copy_to(app, target, &holders, blob, unreachable, shared).await?
-    } else {
+    let mut made = if clears && found.waits {
         Copy::Skipped(Some(
             "an earlier copy there is still being deleted".to_string(),
         ))
+    } else {
+        copy_to(app, target, &found.holders, blob, unreachable, shared).await?
     };
     if let Copy::Made { object, .. } = &made
         && !written_by_target(app, target, blob, object).await
@@ -297,7 +594,12 @@ pub async fn replicate_one(
                 Copy::Unreadable => Replicated::Unreadable,
                 _ => {
                     unreachable.insert(target_id.clone());
-                    Replicated::Failed(Some("the store did not answer in time".to_string()))
+                    let why = if app.blobs.astray(&target_id) {
+                        NOT_MARKED
+                    } else {
+                        "the store did not answer in time"
+                    };
+                    Replicated::Failed(Some(why.to_string()))
                 }
             };
             let (hash, to) = (hash.clone(), target_id.clone());
@@ -324,15 +626,13 @@ pub async fn replicate_one(
             Ok(false)
         })
         .await?;
-    if !recorded {
-        if let Err(failure) = app.finish_deletion(target, &hash).await {
-            tracing::warn!(?failure, "A copy not recorded waits for a later run");
-        }
-        return Ok(Replicated::Failed(Some(
-            "the copy was not recorded".to_string(),
-        )));
-    }
-    Ok(Replicated::Copied)
+    // What earlier writes and drops left there, and this copy when it was not recorded.
+    clear_target(app, target, &hash, unreachable).await;
+    Ok(if recorded {
+        Replicated::Copied
+    } else {
+        Replicated::Failed(Some("the copy was not recorded".to_string()))
+    })
 }
 
 pub(crate) fn object_store_said(error: &io::Error) -> &'static str {
@@ -389,6 +689,7 @@ fn folder_said(act: Act, error: &io::Error) -> String {
 }
 
 const OBJECT_STORE: &str = "The object store";
+const NOT_MARKED: &str = "the bucket does not hold this store's marker";
 
 fn refusal_to_copy(store: &Store, why: Option<&str>) -> String {
     let place = match store {
@@ -410,10 +711,16 @@ pub(crate) fn refused_by_address(refused: Refused) -> String {
     told_at(OBJECT_STORE, Some(refused.reason()))
 }
 
-pub(crate) fn said_by_address(said: &str) -> bool {
-    [Refused::Bucket, Refused::Credentials]
-        .into_iter()
-        .any(|refused| said == refused_by_address(refused))
+fn not_marked() -> String {
+    told_at(OBJECT_STORE, Some(NOT_MARKED))
+}
+
+// Said by a run of a state the store itself keeps, which can have ended since.
+pub(crate) fn said_by_state(said: &str) -> bool {
+    said == not_marked()
+        || [Refused::Bucket, Refused::Credentials]
+            .into_iter()
+            .any(|refused| said == refused_by_address(refused))
 }
 
 pub async fn replicate(app: Arc<App>, run: Run) -> Result<Report> {
@@ -455,7 +762,9 @@ async fn copy_missing(app: &Arc<App>, run: &Run) -> Result<Report> {
     let mut shared = None;
     let (mut copied, mut bytes) = (0u64, 0u64);
     let mut refused: BTreeMap<String, String> = BTreeMap::new();
-    if let Some(s3) = app.blobs.ask_refused().await
+    if let Some(s3) = app.blobs.s3()
+        && (s3.refused().is_some() || s3.unmarked() || !missing.is_empty())
+        && app.blobs.ask_marker().await.is_some()
         && let Some(why) = s3.refused()
     {
         unreachable.insert(s3.id().to_string());
@@ -472,6 +781,12 @@ async fn copy_missing(app: &Arc<App>, run: &Run) -> Result<Report> {
         let Some(target) = app.blobs.store(&pair.store_id) else {
             continue;
         };
+        if app.blobs.astray(target.id()) {
+            refused
+                .entry(target.id().to_string())
+                .or_insert_with(not_marked);
+            continue;
+        }
         if app.blobs.gate.unfinished(&pair.blob.hash) {
             refused.entry(target.id().to_string()).or_insert_with(|| {
                 refusal_to_copy(&target, Some("an earlier write to it has not finished"))
@@ -508,7 +823,6 @@ async fn copy_missing(app: &Arc<App>, run: &Run) -> Result<Report> {
 enum Checked {
     Intact,
     Damaged(u64),
-    /// Struck only once the store answers with its own marker after.
     Missing,
     Silent,
     Unnamed,
@@ -532,7 +846,7 @@ async fn check(app: &App, store: &Store, copy: &rows::ToCheck) -> Checked {
                     None
                 };
                 match lie {
-                    Some(Lie::Lost) => return Ok(None),
+                    Some(Lie::Lost) => return disk.run(|disk| disk.hold().map(|_| None)).await,
                     Some(Lie::Unreadable) => return Err(store::unreadable()),
                     Some(Lie::Damaged) | None => {}
                 }
@@ -576,20 +890,25 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
         tuning.blob_integrity_batch,
         tuning.blob_integrity_batch_bytes,
     );
-    let mut unreachable = BTreeSet::new();
-    app.retry_deletions(&run, batch, false, &mut unreachable)
-        .await?;
-    let (mut verified, mut struck, mut bytes, mut checked) = (0u64, 0u64, 0u64, 0u64);
-    let mut seen = HashSet::new();
-    let mut marked = HashSet::new();
+    // Half the bytes at most, and the check below always takes its first copy, so that neither
+    // keeps the other from its work.
+    let mut spent = Spent {
+        unreachable: app.blobs.ask_marker().await.into_iter().collect(),
+        limit: Some(batch_bytes / 2),
+        ..Spent::default()
+    };
+    app.retry_deletions(&run, batch, false, &mut spent).await?;
+    app.find_copyless(&run, batch, &mut spent).await?;
+    let mut seen = spent.found.clone();
+    let (mut verified, mut struck, mut checked) = (0u64, 0u64, 0u64);
     'run: loop {
-        let left_out: Vec<String> = unreachable.iter().cloned().collect();
+        let left_out: Vec<String> = spent.unreachable.iter().cloned().collect();
         let limit = batch.saturating_add(seen.len() as u64);
         let copies = app
             .db
             .read(move |tx| rows::to_check(tx, &left_out, limit))
             .await?;
-        let before = unreachable.len();
+        let before = spent.unreachable.len();
         let mut any = false;
         for copy in copies {
             if !seen.insert((copy.hash.clone(), copy.store_id.clone())) {
@@ -599,21 +918,12 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
             if checked >= batch || !run.go_on().await {
                 break 'run;
             }
-            if checked > 0 && bytes.saturating_add(copy.size) > batch_bytes {
+            if checked > 0 && spent.bytes.saturating_add(copy.size) > batch_bytes {
                 break 'run;
             }
             let Some(store) = app.blobs.store(&copy.store_id) else {
                 continue;
             };
-            // A strike on a missing copy needs the marker both before and after the answer.
-            if matches!(store, Store::S3(_) | Store::Folder(_))
-                && !marked.contains(&copy.store_id)
-                && !app.blobs.is_itself(&store).await
-            {
-                unreachable.insert(copy.store_id.clone());
-                break;
-            }
-            marked.insert(copy.store_id.clone());
             if app.blobs.gate.unfinished(&copy.hash) {
                 continue;
             }
@@ -622,16 +932,19 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
                 continue;
             }
             let mut checked_now = check(&app, &store, &copy).await;
-            if matches!(checked_now, Checked::Missing) && !app.blobs.is_itself(&store).await {
+            // The marker was there before the first answer, and a strike needs it after too.
+            if matches!(checked_now, Checked::Missing | Checked::Damaged(_))
+                && !app.blobs.is_itself(&store).await
+            {
                 checked_now = Checked::Silent;
             }
             match checked_now {
                 Checked::Silent => {
-                    unreachable.insert(copy.store_id.clone());
+                    spent.unreachable.insert(copy.store_id.clone());
                     break;
                 }
                 Checked::Unnamed => {
-                    unreachable.insert(copy.store_id.clone());
+                    spent.unreachable.insert(copy.store_id.clone());
                 }
                 Checked::Archived => {
                     let (hash, id, object) = (
@@ -687,29 +1000,30 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
                     if struck_now {
                         struck += 1;
                     }
-                    if let Err(failure) = app.finish_deletion(&store, &copy.hash).await {
+                    if let Err(failure) = app.finish_deletion(&store, &copy.hash, &mut spent).await
+                    {
                         tracing::warn!(?failure, "A struck copy's bytes wait for a later run");
                         if matches!(failure, Failed::Late) {
-                            unreachable.insert(copy.store_id.clone());
+                            spent.unreachable.insert(copy.store_id.clone());
                         }
                     }
                 }
             }
             checked += 1;
-            bytes = bytes.saturating_add(copy.size);
-            if unreachable.len() > before {
+            spent.bytes = spent.bytes.saturating_add(copy.size);
+            if spent.unreachable.len() > before {
                 break;
             }
         }
-        if unreachable.len() == before || !any {
+        if spent.unreachable.len() == before || !any {
             break;
         }
     }
     Ok(Report::done(json!({
-        "verified": verified,
+        "verified": verified + spent.found.len() as u64,
         "struck": struck,
-        "bytes": bytes,
-        "unreachable": unreachable.len(),
+        "bytes": spent.bytes,
+        "unreachable": spent.unreachable.len(),
     })))
 }
 
@@ -719,7 +1033,11 @@ pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
 /// copy where backups go stays.
 fn purgeable(tx: &rusqlite::Transaction<'_>, app: &App, surveyed: bool) -> Result<Vec<Hash>> {
     let named = Wanted::of(&app.settings.candidate(&stored::rows(tx)?));
-    if !app.blobs.settled() || !app.blobs.follows(&named) || app.blobs.refused().is_some() {
+    if !app.blobs.settled()
+        || !app.blobs.follows(&named)
+        || app.blobs.refused().is_some()
+        || app.blobs.s3().is_some_and(|s3| s3.unmarked())
+    {
         return Ok(Vec::new());
     }
     let mut found = past_grace(tx, app)?;
@@ -770,9 +1088,11 @@ pub async fn orphans(app: Arc<App>, run: Run) -> Result<Report> {
     {
         tracing::warn!(%refused, "The stores in use could not be brought to the settings");
     }
-    app.blobs.ask_refused().await;
-    let mut unreachable = BTreeSet::new();
-    app.retry_deletions(&run, LEFTOVERS, true, &mut unreachable)
+    let mut spent = Spent {
+        unreachable: app.blobs.ask_marker().await.into_iter().collect(),
+        ..Spent::default()
+    };
+    app.retry_deletions(&run, LEFTOVERS, true, &mut spent)
         .await?;
     let looked = app.clone();
     let due = app
@@ -845,7 +1165,7 @@ pub async fn orphans(app: Arc<App>, run: Run) -> Result<Report> {
         let purged = u64::try_from(gone.len()).unwrap_or(u64::MAX);
         for hash in gone {
             for store in app.blobs.attached() {
-                if let Err(failure) = app.retry_deletion(&store, &hash).await {
+                if let Err(failure) = app.retry_deletion(&store, &hash, &mut spent).await {
                     tracing::warn!(?failure, "A purged blob's bytes wait for a later run");
                 }
             }
@@ -902,18 +1222,18 @@ mod tests {
                 store: "S3",
                 source: Box::new(refused),
             });
-            assert!(said_by_address(&told_at(
+            assert!(said_by_state(&told_at(
                 OBJECT_STORE,
                 Some(object_store_said(&wrapped))
             )));
         }
         // The witness: the object store's other refusals are not.
         let denied = io::Error::from(io::ErrorKind::PermissionDenied);
-        assert!(!said_by_address(&told_at(
+        assert!(!said_by_state(&told_at(
             OBJECT_STORE,
             Some(object_store_said(&denied))
         )));
-        assert!(!said_by_address(&told_at(OBJECT_STORE, None)));
+        assert!(!said_by_state(&told_at(OBJECT_STORE, None)));
     }
 
     #[test]

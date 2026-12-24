@@ -108,6 +108,13 @@ struct Held {
     partial: bool,
 }
 
+/// The bytes a trim counts, and those of them it cannot take.
+#[derive(Clone, Copy)]
+pub(crate) struct Counted {
+    pub(crate) held: u64,
+    pub(crate) staying: u64,
+}
+
 pub(crate) struct Staging {
     label: PathBuf,
     file: File,
@@ -346,6 +353,10 @@ impl Cache {
             .collect())
     }
 
+    pub(crate) fn stays(&self, kept: &HashSet<String>, name: &str) -> bool {
+        stays(kept, &self.readers(), name)
+    }
+
     /// Read through the folder held open where the cache is anchored, so a path that now names another place does not change the answer.
     pub(crate) fn volume(&self) -> Option<crate::file_cache::Volume> {
         use crate::file_cache::{Place, read_volume};
@@ -359,12 +370,12 @@ impl Cache {
         read_volume(Place::Named(&self.dir))
     }
 
-    /// Called under `hold`, with `kept` and `attachments` read under it, and no attachment made until it returns. A cache that cannot be read takes nothing, since its bytes are not all known. Bytes in `attachments` are never counted, so `budget` is given the bytes held less theirs.
+    /// Called under `hold`, with `kept` and `attachments` read under it, and no attachment made until it returns. A cache that cannot be read takes nothing, since its bytes are not all known. Bytes in `attachments` are never counted, so `budget` is given none of theirs.
     pub(crate) fn trim(
         &self,
         kept: &HashSet<String>,
         attachments: &HashSet<String>,
-        budget: impl FnOnce(u64) -> Option<u64>,
+        budget: impl FnOnce(Counted) -> Option<u64>,
     ) -> u64 {
         self.try_trim(kept, attachments, budget).unwrap_or(0)
     }
@@ -374,7 +385,7 @@ impl Cache {
         &self,
         kept: &HashSet<String>,
         attachments: &HashSet<String>,
-        budget: impl FnOnce(u64) -> Option<u64>,
+        budget: impl FnOnce(Counted) -> Option<u64>,
     ) -> std::result::Result<u64, String> {
         let reading = self.readers();
         let found = self.scan()?;
@@ -383,10 +394,23 @@ impl Cache {
             .filter(|entry| !attachment_entry(attachments, &entry.path))
             .collect();
         let mut total: u64 = found.iter().map(|held| held.size).sum();
-        let Some(most) = budget(total) else {
+        let staying = found
+            .iter()
+            .filter(|held| {
+                let name = held.path.file_name().unwrap_or_default();
+                stays(kept, &reading, &name.to_string_lossy())
+            })
+            .map(|held| held.size)
+            .sum();
+        let counted = Counted {
+            held: total,
+            staying,
+        };
+        let Some(most) = budget(counted) else {
             return Ok(0);
         };
         let mut held = Vec::new();
+        let mut staying = 0;
         // Each lock stays until its file is unlinked.
         let mut locks = Vec::new();
         for entry in found {
@@ -402,7 +426,14 @@ impl Cache {
                 held.push(entry);
             } else if entry.size > most {
                 total -= entry.size;
+            } else {
+                staying += entry.size;
             }
+        }
+        // Counted, bytes that stay and pass the budget alone would take every
+        // other file at each trim, and still not fit.
+        if staying > most {
+            total -= staying;
         }
         // Bytes larger than the budget go first: they can never fit, so a
         // trim that kept them for being read lately would take every smaller
@@ -1006,6 +1037,12 @@ pub(crate) fn why_absent(reason: &str) -> (crate::file_cache::NotHeldReason, boo
     } else {
         (Why::Failed, false)
     }
+}
+
+/// A read's partial file counts by its name, never by trying its lock: a state report that held the lock would turn away a fetch.
+fn stays(kept: &HashSet<String>, reading: &HashMap<String, usize>, name: &str) -> bool {
+    let hex = name.strip_prefix(".partial-").unwrap_or(name);
+    kept.contains(name) || reading.contains_key(hex)
 }
 
 fn attachment_entry(attachments: &HashSet<String>, path: &Path) -> bool {
@@ -2242,7 +2279,7 @@ pub(crate) mod tests {
         let attachments = HashSet::from([attached.clone(), partial_hex]);
         let mut given = None;
         let taken = cache.trim(&HashSet::new(), &attachments, |held| {
-            given = Some(held);
+            given = Some(held.held);
             Some(10)
         });
         assert_eq!(given, Some(10));

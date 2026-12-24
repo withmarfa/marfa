@@ -10,7 +10,7 @@ use super::records::{archived_backups, files_waiting, state};
 use super::{REPLICATION, stock};
 use crate::app::App;
 use crate::app::blobs::folder::{self as backup_folder, Folder};
-use crate::app::blobs::upkeep::said_by_address;
+use crate::app::blobs::upkeep::said_by_state;
 use crate::app::blobs::{self, Wanted};
 use crate::app::faults::HOLD_DISK_PROBE;
 use crate::app::housekeeping;
@@ -55,6 +55,7 @@ pub enum StoreFault {
     FolderAsking,
     FolderRefused,
     Refused,
+    Unmarked,
     Unusable,
 }
 
@@ -83,10 +84,10 @@ pub struct BackupHealth {
 }
 
 /// What the last run of `blob-replicate` said of the store `destination`, when it refused it. What
-/// it said from a refusal by the address rules stands only while the store's own refusal is set.
-fn refused_by(result: &Value, destination: &str, refusal_set: bool) -> Option<String> {
+/// it said of a state the store keeps stands only while that state is set.
+fn refused_by(result: &Value, destination: &str, state_set: bool) -> Option<String> {
     let said = result["refused"][destination].as_str()?;
-    (refusal_set || !said_by_address(said)).then(|| said.to_string())
+    (state_set || !said_by_state(said)).then(|| said.to_string())
 }
 
 /// A failure copying to another store is not the destination's.
@@ -222,16 +223,19 @@ impl App {
             .and_then(|result| result["remaining"].as_u64())
             .unwrap_or(0);
         // The store the destination holds is the one the store list reads its refusal from.
-        let refusal = match &destination {
-            Some(Destination::Bucket(s3)) => s3.refusal(),
-            _ => None,
+        let (refusal, unmarked) = match &destination {
+            Some(Destination::Bucket(s3)) => (s3.refusal(), s3.unmarked_reason()),
+            _ => (None, None),
         };
         let trouble = destination.as_ref().and_then(|destination| {
             let refused = replication
                 .as_ref()
                 .filter(|run| run.failure.is_some())
                 .and_then(|run| run.result.as_ref())
-                .and_then(|result| refused_by(result, &destination.id(), refusal.is_some()));
+                .and_then(|result| {
+                    let state_set = refusal.is_some() || unmarked.is_some();
+                    refused_by(result, &destination.id(), state_set)
+                });
             store_trouble(destination, looked, refused)
         });
         let unusable = match (&destination, &attachment) {
@@ -245,6 +249,7 @@ impl App {
         let trouble = refusal
             .map(|error| (StoreFault::Unusable, error))
             .or(unusable)
+            .or(unmarked.map(|error| (StoreFault::Unmarked, error)))
             .or(trouble);
         let fault = trouble.as_ref().map(|(fault, _)| *fault);
         let store_error = trouble.map(|(_, error)| error);

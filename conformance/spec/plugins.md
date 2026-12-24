@@ -174,6 +174,14 @@ If a bundle holds an edge type `POST /edge-types` would refuse for its definitio
 
 **Tests:** `device/plugins-check.test.ts › refuses an edge type that redefines a shipped one, or names a shipped edge as its reverse, as installing does`.
 
+### `plugins/install-edge-stored`
+
+If `POST /plugins` would register an edge type that `edges/types-register-cascade-to` or `edges/types-register-hosts-from` refuses at `POST /edge-types`, then the server MUST answer `403 type_not_permitted` with `details.edge_type` naming it.
+
+**Reason:** installing registers edge types as `POST /edge-types` does, and a removed edge type can have left its edges (`edges/types-delete-force-keeps`).
+
+**Tests:** `compliance/plugins.test.ts › refuses 403 a new plugin and a newer version whose edge type would take an item the key may not write to the bin with another, naming the edge type and not the item's type, and takes each from a key that may write it`.
+
 ## A plugin's connector
 
 A plugin's connector is described by the bundle's `connector` object and recorded when the plugin is installed. Its `source` is the source the connector writes under, which belongs to the plugin from then on: one source has one connector.
@@ -484,11 +492,41 @@ When `POST /plugins` sends a later version of an installed plugin that leaves ou
 
 ### `plugins/update-adds`
 
-When `POST /plugins` sends a later version of an installed plugin that only adds optional fields, list members, columns, status words or enum values to its types, widens a limit, or adds types, the server MUST answer `200` with `outcome` `updated` and replace each type with the bundle's.
+When `POST /plugins` sends a later version of an installed plugin that only adds optional fields, list members, columns, status words or enum values to its types, widens a limit, or adds types, the server MUST answer `200` with `outcome` `updated` and replace each type with the bundle's, except the windows that `plugins/update-owner-windows` keeps.
 
 **Reason:** a status word or an enum value is a schema change beyond `types/evolve-free`, and installing already holds `schema.write`, the owner's permission for it.
 
 **Tests:** `compliance/plugins.test.ts › takes a version that adds a field and an enum value, and reads the new version on its types`, `› takes a version that adds a field, a status word, an enum value and an optional list member`.
+
+### `plugins/update-keeps-less`
+
+If `POST /plugins` sends a later version of an installed plugin whose `version_policy` or `retention_policy` on a type, beside the windows the server keeps as the type holds them (`plugins/update-owner-windows`, `plugins/update-owner-windows-order`, `plugins/install-again-windows`), would make that type or a type below it keep fewer versions of an item, or keep an item in the feed for less time, than it does as stored, then the server MUST answer `409 plugin_narrows` with `details.changes` naming the `type` whose member the version changes, the `path` of the member, such as `version_policy.max_versions`, and in `message` the type below where only that one would keep less, and write nothing.
+
+**Reason:** the `version-thinning` job removes for good what a shorter window no longer keeps. What each type keeps is compared as the jobs read it, through its parents and the instance's settings, and not by the numbers: a `feed_days` of `null` and a `weekly_snapshot_days` of 0 keep the most, so a member the version leaves out or names for the first time is refused only where the type then keeps less. The windows and `max_versions` are compared each on its own, so a longer window under the same `max_versions` can fill it with newer versions and push out older ones.
+
+**Tests:** `compliance/plugin-windows.test.ts › refuses 409 plugin_narrows a version whose windows would keep less than the type's do, naming each member on the type that changes it, and writes nothing`, `› takes a version that shortens a window the owner set, and refuses it where they did not`, `› refuses a version that makes the owner's own type below keep less, naming that type in the message where only it would`, `› takes a version whose windows keep as much or more, by what they keep and not by their numbers`.
+
+### `plugins/update-owner-windows`
+
+When `POST /plugins` updates a type on which a member of `version_policy` or `retention_policy` differs from the bundle of the version installed, one added or removed included, the server MUST keep that member as the type holds it.
+
+**Reason:** the difference is taken as the owner's own choice of what to keep, longer or shorter. A window kept by `plugins/install-again-windows` or `plugins/update-owner-windows-order` differs too, so it also stays through later versions until the owner changes it. A member that equals the installed version's is not told apart from one the owner never changed, so it takes the newer version's value, which keeps as much or more (`plugins/update-keeps-less`).
+
+**Tests:** `compliance/plugin-windows.test.ts › keeps each window the owner changed or added through newer versions, with the versions and feed items it keeps`, `› takes a version that shortens a window the owner set, and refuses it where they did not`, `› gives a window the owner did not change the newer version's beside one they removed`.
+
+### `plugins/update-owner-windows-order`
+
+If a member of `version_policy` that `plugins/update-owner-windows` keeps and a member of the newer version's would together break `types/version-policy-order`, then the server MUST keep the type's whole `version_policy` as the type holds it.
+
+**Tests:** `compliance/plugin-windows.test.ts › keeps the owner's whole version_policy where the newer version's windows and the owner's would end out of order`.
+
+### `plugins/install-again-windows`
+
+When `POST /plugins` replaces a type that was not installed by the version of the plugin installed, such as one a removed plugin left, the server MUST keep the type's `version_policy` and `retention_policy` as the type holds them.
+
+**Reason:** with no bundle of the version that installed the type, the server cannot tell which windows the owner chose.
+
+**Tests:** `compliance/plugin-windows.test.ts › keeps every window of the types it finds when a removed plugin is installed again`.
 
 ### `plugins/update-child-clash`
 
