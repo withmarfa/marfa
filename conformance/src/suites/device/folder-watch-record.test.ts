@@ -491,6 +491,8 @@ describe("the record of folder watches", () => {
       ["refused", "macos_refused"],
     ] as const) {
       macOSAnswers(answers, `${state} ${a.dir}`);
+      // The watch passes over a change of the folder's own mode, so a save starts the pass that meets it.
+      put(a, `${state}.md`, `---\ntitle: ${state}\n---\nSaved.\n`);
       chmodSync(a.dir, 0o000);
       try {
         await recorded(false, reason);
