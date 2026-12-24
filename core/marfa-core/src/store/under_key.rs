@@ -6,6 +6,7 @@ use crate::model::{Draft, QueuedWrite};
 use crate::wire::WireEdge;
 use marfa_rules::catalog::End;
 use marfa_rules::conflict::same;
+use marfa_rules::validation::is_id;
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -113,10 +114,10 @@ fn edges_shown(
         return Ok(shown);
     }
     let mut statement = conn.prepare_cached(
-        "SELECT edge_type, to_id, properties FROM edges WHERE from_id = ?1
+        "SELECT edge_type, to_id, properties, id FROM edges WHERE from_id = ?1
          UNION ALL
          SELECT json_extract(row, '$.edge_type'), json_extract(row, '$.to_id'),
-                json_extract(row, '$.properties')
+                json_extract(row, '$.properties'), json_extract(row, '$.id')
            FROM beneath
           WHERE subject = 'edge' AND json_valid(row)
             AND json_extract(row, '$.from_id') = ?1",
@@ -127,7 +128,10 @@ fn edges_shown(
         if let Ok(properties) = serde_json::from_str::<Value>(&row.get::<_, String>(2)?)
             && named.edges.contains_key(&edge_type)
         {
+            let id: String = row.get(3)?;
             shown.entry(edge_type).or_default().push(json!({
+                // `None` for one an unanswered create draws, which the server gives an ID of its own.
+                "id": is_id(&id).then_some(id),
                 "to_id": row.get::<_, String>(1)?,
                 "properties": properties,
             }));
@@ -216,7 +220,8 @@ pub(crate) fn decide_edges(
             .partition(|edge| {
                 targets.iter().any(|to| *to == *edge.to_id)
                     || shown.iter().any(|shown| {
-                        shown["to_id"] == *edge.to_id
+                        shown["id"].as_str().is_none_or(|id| id == edge.id)
+                            && shown["to_id"] == *edge.to_id
                             && same(
                                 &shown["properties"],
                                 &Value::Object(edge.properties.clone()),
