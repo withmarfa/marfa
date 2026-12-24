@@ -1417,7 +1417,7 @@ impl Staged {
         rustix::fs::statat(&*self.tmp, self.name.as_str(), AtFlags::SYMLINK_NOFOLLOW).is_ok()
     }
 
-    /// Blocking.
+    // It blocks.
     pub fn discard(mut self) {
         self.published = true;
         self.unspool().run();

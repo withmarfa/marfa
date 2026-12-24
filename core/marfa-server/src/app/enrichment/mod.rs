@@ -499,7 +499,7 @@ enum Step {
     Refunded,
 }
 
-/// The reading itself, on a thread of its own: the file is read in a process of its own too.
+// It keeps one of the folder's threads until the process that reads the file ends.
 async fn read_blocking(
     file: Opened,
     mime: String,

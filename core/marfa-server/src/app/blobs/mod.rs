@@ -1260,7 +1260,7 @@ pub struct Intake {
 }
 
 impl Intake {
-    /// When this returns the file is gone, unless the folder does not answer.
+    // When this returns the file is gone, unless the folder is late to remove it.
     pub async fn discard(mut self) {
         if let Some(staged) = self.staged.take() {
             let _ = discarded(&self.disk, staged).await;
@@ -1623,7 +1623,7 @@ impl App {
         }
     }
 
-    /// A refusal is answered only once the staged file is gone.
+    // A refusal waits until the staged file is gone, or until the folder is late to remove it.
     async fn place_upload(&self, mut intake: Intake) -> Result<Placed> {
         let Some(staged) = intake.staged.take() else {
             return Err(Refusal::internal("an upload finished twice"));

@@ -606,7 +606,7 @@ If an attached store leaves a write of a blob's bytes from a run of `blob-replic
 
 While a write or a deletion of a blob's bytes that the server stopped waiting for has neither been answered by its store nor given up by the server, the server MUST count the blob's copy in `remaining` on each run of `blob-replicate` without asking any store to write or delete the blob.
 
-**Reason:** a run that asked the store again would hang on it as the first did. On the disk a blob's bytes have one file, so a late deletion there could remove a copy made meanwhile, and the server never gives up a request to the disk. The server gives up a request to an object store at four times the time it allowed, and one that lands after that names an object that no recorded copy uses (`stores/object-per-write`).
+**Reason:** a run that asked the store again would hang on it as the first did. On the disk a blob's bytes have one file, so a late deletion there could remove a copy made meanwhile, and the server never gives up a request that the disk has begun. The server gives up a request to an object store at four times the time it allowed, and one that lands after that names an object that no recorded copy uses (`stores/object-per-write`).
 
 **Tests:** `compliance/blob-store-silent.test.ts › leaves the deletion queued, skips the blob in later runs without waiting, refuses an upload and a restore of its bytes, and keeps the copy made once the delete ends`, `› finishes the run, counts the copy in remaining, skips the blob in later runs without waiting, and refuses an upload of its bytes`.
 
