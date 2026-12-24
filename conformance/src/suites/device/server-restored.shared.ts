@@ -85,6 +85,8 @@ export interface World {
   loseAnswers(lose: (method: string, path: string) => boolean): void;
   /** Sends every request on without the header named, as a proxy that drops a header it does not know does; `undefined` sends every header again. */
   dropHeader(name: string | undefined): void;
+  /** Sends on the first `events` events of each event stream, then keeps it open and sends no more, as a link too slow for the rest does; `undefined` sends every stream whole again. */
+  cutStreams(events: number | undefined): void;
   /** Changes the JSON body of an answer the server gave, keeping its status; `undefined` leaves it as it was. */
   rewriteAnswers(rewrite: Rewrite): void;
 }
@@ -99,6 +101,29 @@ export type Instead = (
 interface Answered {
   status: number;
   body: unknown;
+  headers?: Record<string, string>;
+}
+
+/** Passes a stream's frames on until `events` of them carried an event of the log. */
+async function* cutAfter(
+  stream: AsyncIterable<Uint8Array>,
+  events: number,
+): AsyncGenerator<string> {
+  const decoder = new TextDecoder();
+  let held = "";
+  let left = events;
+  for await (const chunk of stream) {
+    held += decoder.decode(chunk, { stream: true });
+    const frames = held.split("\n\n");
+    held = frames.pop() ?? "";
+    for (const frame of frames) {
+      if (/^id:/m.test(frame)) {
+        if (left === 0) return;
+        left -= 1;
+      }
+      yield `${frame}\n\n`;
+    }
+  }
 }
 
 export function asJson(body: Buffer): Record<string, unknown> {
@@ -122,6 +147,7 @@ export async function world(
   let lose = (_method: string, _path: string) => false;
   let rewrite: Rewrite = () => undefined;
   let dropped: string | undefined;
+  let cut: number | undefined;
   let contract: string | null = null;
   const sent: string[] = [];
   const rowWrites: World["rowWrites"] = [];
@@ -151,6 +177,7 @@ export async function world(
       if (given !== undefined) {
         response.writeHead(given.status, {
           "content-type": "application/json",
+          ...given.headers,
           ...(contract === null ? {} : { "x-marfa-contract": contract }),
         });
         response.end(JSON.stringify(given.body));
@@ -205,6 +232,12 @@ export async function world(
       response.writeHead(answer.status, returned);
       if (answer.body === null) {
         response.end();
+        return;
+      }
+      if (cut !== undefined && path === "/events") {
+        for await (const frame of cutAfter(answer.body as never, cut)) {
+          response.write(frame);
+        }
         return;
       }
       const stream = Readable.fromWeb(answer.body as never);
@@ -286,6 +319,9 @@ export async function world(
     },
     loseAnswers(losing) {
       lose = losing;
+    },
+    cutStreams(events) {
+      cut = events;
     },
     dropHeader(name) {
       dropped = name?.toLowerCase();

@@ -294,7 +294,9 @@ impl Folder {
             })
             .err();
         // Only a watch reads what judging left.
-        let judging = if watched { judging } else { Judging::default() };
+        if !watched {
+            judging = judging.limit_alone();
+        }
         if let Some(drain_error) = ended {
             let error = self
                 .remember_refusals(&report)

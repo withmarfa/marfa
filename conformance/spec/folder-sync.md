@@ -158,7 +158,7 @@ If a device syncs a folder it opened with no server while the folder's writes wa
 
 ### `folder-sync/no-server-pull`
 
-If a device syncs a folder it opened with no server while the folder's writes wait, then a device MUST write out the copy it holds.
+If a device syncs a folder it opened with no server while the folder's writes wait, then a device MUST write out the copy it holds, except while `folder-setup/own-write-unread` holds it back.
 
 **Tests:** `device/binding-folders-no-server.test.ts › syncs a folder with no server while a write waits: reports the write undelivered and writes out the copy it holds`.
 
@@ -832,7 +832,7 @@ If a folder sync's first drain leaves a write undelivered, then a device MUST NO
 
 If a folder sync's drain leaves a write undelivered and reports `retry_after_seconds`, then a device MUST end the sync without waiting for that time, and keep the write queued.
 
-**Reason:** A sync holds the folder's writer for as long as it runs, so a sync that waited out the server would keep every other command from the folder for a time the server sets, and could not be interrupted. The caller, or a watch, tries again.
+**Reason:** A sync holds the folder's writer for as long as it runs, so a sync that waited out the server would keep every other command from the folder for a time the server sets, and could not be interrupted. The caller, or a watch, tries again, as a folder command of the CLI does (`folder-sync/command-rate-limit-waits`).
 
 **Tests:** `device/folders.test.ts › leaves the writes a rate limit refused for the next push, without waiting`.
 
@@ -842,6 +842,100 @@ If a send-only run's drain leaves a write undelivered and reports `retry_after_s
 
 **Tests:** `device/folders-send-only.test.ts › leaves the write a rate limit refused for the next run, without waiting`.
 
+### `folder-sync/pull-rate-limit-stops`
+
+If the server refuses a request of a folder pull with a `429` that names its contract, then a device MUST ask for no more files' bytes in that pull.
+
+**Reason:** every other request of the same key is refused until the limit's window ends, so asking for each file spends requests and brings none.
+
+**Tests:** `device/folders-placement.test.ts › asks for no more files' bytes once a rate limit refuses one, and says how long the server asks for`.
+
+### `folder-sync/pull-rate-limit-reported`
+
+When a folder pull stops asking for files' bytes under `folder-sync/pull-rate-limit-stops`, a device MUST report `limited` with the server's `retry_after_seconds` in the pull's report.
+
+**Reason:** the files are only counted `absent` otherwise, and a caller cannot tell that asking again after a named time brings them.
+
+**Tests:** `device/folders-placement.test.ts › asks for no more files' bytes once a rate limit refuses one, and says how long the server asks for`.
+
+### `folder-sync/command-rate-limit-waits`
+
+When the server's rate limit leaves the work of `folders push`, `folders pull`, `folders hydrate`, `folders restore`, `folders held --write-back` or the first read of `folders add` unfinished, the CLI MUST wait for the time the server named, to at most 300 seconds, and run the work again.
+
+**Reason:** a first sync can need more requests than one window allows, and a person or a script should not have to run the command again to finish it. The sync itself does not wait (`folder-sync/push-rate-limit-no-wait`), so the wait is the command's.
+
+**Tests:** `cli/folder-rate-limit.test.ts › waits and carries on until one push of notes and attachments has sent every file`, `› brings every file to a second directory in its first push or pull`, `› reads the whole folder for the plan that adding a second directory shows, waiting for the rest`, `› writes back every held file a person keeps, waiting for their bytes`, `› writes back every file a canceled removal took, waiting for their bytes`.
+
+### `folder-sync/command-rate-limit-says`
+
+When the CLI starts a wait under `folder-sync/command-rate-limit-waits`, the CLI MUST say on standard error that the server is limiting requests and for how many seconds it waits.
+
+**Tests:** `cli/folder-rate-limit.test.ts › waits and carries on until one push of notes and attachments has sent every file`, `device/folders.test.ts › leaves the writes a rate limit refused for the next push, without waiting`.
+
+### `folder-sync/command-rate-limit-lets-go`
+
+While the CLI waits under `folder-sync/command-rate-limit-waits`, the CLI MUST leave the directory free for another command or a watch to take.
+
+**Reason:** the server sets the time, so a command that kept the directory would keep a pause, a push or a watch from it for as long as the server says.
+
+**Tests:** `cli/folder-rate-limit.test.ts › lets the folder go while it waits, so a pause takes it and ends the push`, `device/folders.test.ts › leaves the writes a rate limit refused for the next push, without waiting`.
+
+### `folder-sync/command-rate-limit-report`
+
+When a folder command that waited under `folder-sync/command-rate-limit-waits` ends, the CLI MUST print one report that counts what the command did before and after each wait.
+
+**Tests:** `cli/folder-rate-limit.test.ts › waits and carries on until one push of notes and attachments has sent every file`, `› brings every file to a second directory in its first push or pull`, `› lets the folder go while it waits, so a pause takes it and ends the push`.
+
+### `folder-sync/command-rate-limit-told-once`
+
+When a folder command that waited under `folder-sync/command-rate-limit-waits` ends, the CLI MUST name in its report each file the command kept for a person under `folder-files/write-kept-reported` before a wait.
+
+**Reason:** the device says it in one run and in none after, so a report of the last run alone would never tell the person where their file is.
+
+**Tests:** `device/folders-contract-extra-c.test.ts › still reports a second save it kept in a pull that a rate limit then ended, once the command has waited and finished`.
+
+### `folder-sync/command-rate-limit-finished`
+
+When a folder command that waited under `folder-sync/command-rate-limit-waits` finishes its work, the CLI MUST exit 0.
+
+**Tests:** `cli/folder-rate-limit.test.ts › waits and carries on until one push of notes and attachments has sent every file`, `› brings every file to a second directory in its first push or pull`.
+
+### `folder-sync/command-rate-limit-wait-over`
+
+When a folder command that waited under `folder-sync/command-rate-limit-waits` finishes its work, the CLI MUST report no `retry_after_seconds`.
+
+**Reason:** a script reads the field as a time to wait before it runs the command again.
+
+**Tests:** `cli/folder-rate-limit.test.ts › waits and carries on until one push of notes and attachments has sent every file`, `device/folders.test.ts › does not take a server for a restored one when a rate limit refuses the read of an item it just made`.
+
+### `folder-sync/command-rate-limit-gives-up`
+
+If the server's rate limit ends the work of a folder command three times in a row with no write answered, no file written and the working copy no further on, then the CLI MUST end the command with exit 3.
+
+**Reason:** a request that only asks the server who it is can be all that a window lets through, so an answer alone is no progress, and a command that waited for ever would hide that.
+
+**Tests:** `cli/folder-rate-limit.test.ts › gives up after three turns in a row that get nothing through, and says what is left`, `device/folders.test.ts › ends 3 and says so while a rate limit leaves writes undelivered, and counts them waiting`.
+
+### `folder-sync/command-rate-limit-left`
+
+When the CLI ends a command under `folder-sync/command-rate-limit-gives-up`, the CLI MUST say what is left undone and for how many seconds the server still asks it to wait.
+
+**Tests:** `cli/folder-rate-limit.test.ts › gives up after three turns in a row that get nothing through, and says what is left`, `device/folders-placement.test.ts › asks for no more files' bytes once a rate limit refuses one, and says how long the server asks for`.
+
+### `folder-sync/command-rate-limit-interrupted`
+
+When the CLI is interrupted while it waits under `folder-sync/command-rate-limit-waits`, the CLI MUST end the command at once with its unsent writes queued.
+
+**Tests:** `cli/folder-rate-limit.test.ts › ends at Ctrl-C while it waits, and leaves the rest for the next push`.
+
+### `folder-sync/push-catchup-failure-said`
+
+When a folder push's catch-up fails environmentally after the copy took an event, the CLI MUST report why the catch-up failed.
+
+**Reason:** the pull after it is refused because the copy is not checked against the server, and that refusal alone would hide the failure a person can act on.
+
+**Tests:** `device/folders.test.ts › says why a push's catch-up broke off after taking an event, not that its pull was refused`.
+
 ### `folder-sync/watch-rate-limit-pause`
 
 When a folder watch's pass leaves a write undelivered and its drain reports `retry_after_seconds`, a device MUST NOT start another pass of that watch until that time has passed.
@@ -849,6 +943,14 @@ When a folder watch's pass leaves a write undelivered and its drain reports `ret
 **Reason:** A write sent before the time has passed is refused again, and spends the key's rate limit.
 
 **Tests:** `device/folders.test.ts › sends again when the Retry-After a rate limit named is over, without waiting for a change`.
+
+### `folder-sync/watch-pull-rate-limit-pause`
+
+When the pull of a folder watch's pass stops under `folder-sync/pull-rate-limit-stops`, a device MUST start the watch's next pass once the time the server named has passed, and no sooner.
+
+**Reason:** nothing else tells the watch to ask again for the files it did not fetch until its next full pass.
+
+**Tests:** `device/folders-placement.test.ts › fetches the rest of a watch's files once the wait a rate limit named is over, without waiting for a change`.
 
 ### `folder-sync/watch-rate-limit-handover`
 
@@ -860,11 +962,11 @@ When a folder watch takes back a folder it let go to a command, a device MUST NO
 
 ### `folder-sync/watch-rate-limit-says`
 
-When a folder watch's pass leaves a write undelivered because the server answered `429`, or the server answers the watch's changes stream `429`, the CLI MUST say that the server is limiting requests and, where the server named a `Retry-After`, for how many seconds the watch waits.
+When a folder watch's pass leaves a write undelivered or a file's bytes not fetched because the server answered `429`, or the server answers the watch's changes stream `429`, the CLI MUST say that the server is limiting requests and, where the server named a `Retry-After`, for how many seconds the watch waits.
 
 **Reason:** a `503` or another answer can name a `Retry-After` too, and the server is then not limiting requests, so a person told it is looks at the key's request count where the cause is the server.
 
-**Tests:** `device/folders.test.ts › sends again when the Retry-After a rate limit named is over, without waiting for a change`, `› says the server is limiting requests, not that it cannot be reached, when its changes stream is limited`, `› does not say the server is limiting requests when it answers 503 with a Retry-After`.
+**Tests:** `device/folders-placement.test.ts › fetches the rest of a watch's files once the wait a rate limit named is over, without waiting for a change`, `device/folders.test.ts › sends again when the Retry-After a rate limit named is over, without waiting for a change`, `› says the server is limiting requests, not that it cannot be reached, when its changes stream is limited`, `› does not say the server is limiting requests when it answers 503 with a Retry-After`.
 
 ### `folder-sync/watch-rate-limit-not-unreachable`
 

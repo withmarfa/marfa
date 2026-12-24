@@ -209,9 +209,9 @@ pub use filter::{
 };
 pub use folder::{
     CaughtPull, CaughtUp, Confirmed, CopyReport, Drained, FOLDER_TYPE, FileStatus, FirstSync,
-    Folder, Forgotten, ForgottenIn, HeldFile, KeptDiscarded, KeptFile, KeptForgotten, NotForgotten,
-    NotRead, Paused, PullReport, Remembered, Remembering, Removal, Restored, ScanReport,
-    SendReport, Settings, SettingsFileReport, Settle, Settled, StatusReport, StillHeld,
+    Folder, Forgotten, ForgottenIn, HeldFile, KeptDiscarded, KeptFile, KeptForgotten, Limited,
+    NotForgotten, NotRead, Paused, PullReport, Remembered, Remembering, Removal, Restored,
+    ScanReport, SendReport, Settings, SettingsFileReport, Settle, Settled, StatusReport, StillHeld,
     StorageCause, SyncReport, Synced, Unmatched, UnmatchedRemoved, WaitingHold, WatchEnd,
     WatchError, WatchEvent, WatchPass,
 };

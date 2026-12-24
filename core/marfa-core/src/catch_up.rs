@@ -46,7 +46,7 @@ use crate::model::{CatchUpReport, SliceTier};
 use crate::priority::inheriting;
 use crate::reach::{self, Context};
 use crate::read_only;
-use crate::restored::Heard;
+use crate::restored::{Heard, LogRead};
 use crate::slice::SliceQuery;
 use crate::sse::{Frame, Frames};
 use crate::store;
@@ -71,7 +71,8 @@ pub(crate) use stream_end::{
 };
 use take::{pinned_row, take, unexplained};
 
-pub(crate) const STREAM_HARD_BOUND: Duration = Duration::from_secs(120);
+/// Openings in a row that take no event past the cursor before a read of the log gives up.
+pub(crate) const IDLE_READS: usize = 3;
 const FIRST_FRAME_WAIT: Duration = Duration::from_secs(15);
 // The server budgets its head read at five seconds before announcing the cursor; this must outlast that.
 const HEAD_WAIT: Duration = Duration::from_secs(10);
@@ -89,6 +90,8 @@ pub(crate) struct Pace {
     /// How long a stream may send nothing before its first frame, and between frames after it, before the read gives up.
     pub(crate) first_frame: Duration,
     pub(crate) between_frames: Duration,
+    /// How long one opening of a stream read to the log's head may last, whatever it sends.
+    pub(crate) whole_stream: Duration,
     pub(crate) clock: &'static (dyn Fn() -> Instant + Sync),
 }
 
@@ -114,6 +117,7 @@ pub(crate) const PACE: Pace = Pace {
     read_only_page: 1_000,
     first_frame: FIRST_FRAME_WAIT,
     between_frames: HEAD_WAIT,
+    whole_stream: Duration::from_secs(120),
     clock: &crate::clock::now,
 };
 
@@ -206,6 +210,13 @@ fn adopt(
     match expired {
         Some(expired) => Err(expired),
         None => Ok(adopted),
+    }
+}
+
+fn whole_stream(core: &Core) -> Duration {
+    match crate::fault::named("whole-stream").and_then(|millis| millis.parse().ok()) {
+        Some(millis) => Duration::from_millis(millis),
+        None => core.watch.follow_pace().whole_stream,
     }
 }
 
@@ -423,57 +434,102 @@ pub(crate) fn restore_checked(core: &Core, http: &Http, stop: &AtomicBool) -> Re
         .map_err(|error| context.failed(core, error).unwrap_or_else(|error| error))
 }
 
+/// Past this many answered writes no event has shown, the check reads the events themselves in place of each written row.
+const ROWS_READ_ALONE: usize = 10;
+
+fn no_new_event(bound: Duration) -> CoreError {
+    CoreError::Network(format!(
+        "the event stream brought no new event in {IDLE_READS} openings of {} seconds each",
+        bound.as_secs()
+    ))
+}
+
 fn probe(core: &Core, http: &Http, cursor: &str, stop: &AtomicBool) -> Result<()> {
-    let mut opening = crate::restored::Opening::read(&*core.conn()?, cursor, true)?;
-    let frames = open(
-        http,
-        &opening.from(),
-        opening.fingerprint(),
-        STREAM_HARD_BOUND,
-    )?;
-    let (mut connected, mut head) = (false, false);
-    loop {
-        let wait = if connected {
-            HEAD_WAIT
-        } else {
-            FIRST_FRAME_WAIT
-        };
-        let frame = match next_frame(&frames, wait, stop)? {
-            Ok(Ok(frame)) => frame,
-            Ok(Err(error)) => return Err(CoreError::Network(error.to_string())),
-            Err(_) => {
-                return Err(CoreError::Network(
-                    "the event stream ended before its head".into(),
-                ));
+    let reads_events = store::restored::unseen_count(&*core.conn()?)? > ROWS_READ_ALONE;
+    let bound = whole_stream(core);
+    let mut shown = HashSet::new();
+    let mut reached: Option<store::LogProgress> = None;
+    let mut idle_reads = 0;
+    let mut opening = 'openings: loop {
+        let mut opening = match &reached {
+            Some(reached) => {
+                let (from, fingerprint, anchor) = reached.reading();
+                crate::restored::Opening::compared(&from, fingerprint, anchor)?
             }
+            None => crate::restored::Opening::read(&*core.conn()?, cursor, true)?,
         };
-        let Frame::Event { id, name, data } = frame else {
-            connected = true;
-            continue;
-        };
-        connected = true;
-        let payload = reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
-        let kind = name.as_deref().unwrap_or(&payload.event_type);
-        match opening.heard(kind, id.as_deref(), &payload) {
-            Heard::Went(reason) => return Err(CoreError::expired(reason)),
-            Heard::Unchecked => return Err(resume_unchecked()),
-            // The log no longer holds the anchor, which the catch-up's fill compares instead.
-            Heard::AgedOut => break,
-            Heard::Take | Heard::Again => {}
-        }
-        if let Some(reason) = diverged(kind, &payload, cursor) {
-            if divergence(&reason) == Some(crate::model::HydrateRestart::HeadPastLog) {
-                return Err(CoreError::expired(reason));
+        let frames = open(http, &opening.from(), opening.fingerprint(), bound)?;
+        let (mut connected, mut head, mut took) = (false, false, false);
+        loop {
+            let wait = if connected {
+                HEAD_WAIT
+            } else {
+                FIRST_FRAME_WAIT
+            };
+            let ended = match next_frame(&frames, wait, stop)? {
+                Ok(Ok(Frame::Event { id, name, data })) => {
+                    connected = true;
+                    let payload = reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
+                    let kind = name.as_deref().unwrap_or(&payload.event_type);
+                    match opening.heard(kind, id.as_deref(), &payload) {
+                        Heard::Went(reason) => return Err(CoreError::expired(reason)),
+                        Heard::Unchecked => return Err(resume_unchecked()),
+                        // The log no longer holds the anchor, which the catch-up's fill compares instead.
+                        Heard::AgedOut => break 'openings opening,
+                        Heard::Take if reads_events && id.is_some() => {
+                            let conn = core.conn()?;
+                            let life = store::restored::life_before(&conn, kind, &payload)?;
+                            let receipts =
+                                store::restored::shown_by(&conn, kind, &payload, life.as_deref())?;
+                            shown.extend(receipts.into_iter().map(|receipt| receipt.write_id));
+                            reached = id.map(|id| store::LogProgress::at(id, kind, &payload));
+                            took = true;
+                            continue;
+                        }
+                        Heard::Take | Heard::Again => {}
+                    }
+                    let from = reached.as_ref().map_or(cursor, |reached| &reached.cursor);
+                    if let Some(reason) = diverged(kind, &payload, from) {
+                        if divergence(&reason) == Some(crate::model::HydrateRestart::HeadPastLog) {
+                            return Err(CoreError::expired(reason));
+                        }
+                        break 'openings opening;
+                    }
+                    head |= kind == "stream_cursor";
+                    if kind == "stream_live" || (head && opening.settled() && !reads_events) {
+                        break 'openings opening;
+                    }
+                    continue;
+                }
+                Ok(Ok(Frame::Comment(_))) => {
+                    connected = true;
+                    continue;
+                }
+                Ok(Err(error)) => Some(error),
+                Err(_) => None,
+            };
+            idle_reads = if took { 0 } else { idle_reads + 1 };
+            if ended.as_ref().is_some_and(past_its_bound) {
+                if idle_reads == IDLE_READS {
+                    return Err(no_new_event(bound));
+                }
+            } else if !(head && opening.settled()) {
+                return Err(CoreError::Network(match ended {
+                    Some(error) => error.to_string(),
+                    None => "the event stream ended before its head".into(),
+                }));
+            } else if idle_reads > 0 {
+                // The rows whose events a broken stream did not bring are read alone.
+                break 'openings opening;
             }
-            break;
+            continue 'openings;
         }
-        head |= kind == "stream_cursor";
-        if kind == "stream_live" || (head && opening.settled()) {
-            break;
-        }
-    }
-    drop(frames);
-    crate::restored::went_back(core, http, stop, &mut opening)
+    };
+    let read = LogRead::Looked {
+        shown,
+        marks: reads_events,
+    };
+    crate::restored::went_back(core, http, stop, &mut opening, &read)
 }
 
 /// A copy replaced while the pull ran was not the one it brought up to date,
@@ -532,12 +588,8 @@ fn replay(
     let mut catalog = adopt(core, context, &catalog, catalog_changed)?;
     let mut opening = crate::restored::Opening::read(&*core.conn()?, &cursor, !context.building())?;
     let mut unchecked = false;
-    let mut frames = open(
-        http,
-        &opening.from(),
-        opening.fingerprint(),
-        STREAM_HARD_BOUND,
-    )?;
+    let bound = whole_stream(core);
+    let mut frames = open(http, &opening.from(), opening.fingerprint(), bound)?;
     let mut opened_under = http.authorization();
     refuse_if_stopped(stop)?;
     // So a type the server will not describe costs one read of the catalog
@@ -561,6 +613,7 @@ fn replay(
     let mut unsettled = 0;
     // A stream that ends again before an event is not renewed for again.
     let mut renewed_at: Option<String> = None;
+    let (mut idle_reads, mut opened_at) = (0, cursor.clone());
     loop {
         let wait = if prologue_seen {
             idle
@@ -571,6 +624,24 @@ fn replay(
         };
         let frame = match next_frame(&frames, wait, stop)? {
             Ok(Ok(frame)) => frame,
+            Ok(Err(error)) if past_its_bound(&error) => {
+                idle_reads = if report.cursor == opened_at {
+                    idle_reads + 1
+                } else {
+                    0
+                };
+                if idle_reads == IDLE_READS {
+                    return Err(no_new_event(bound));
+                }
+                commit_cursor(core, context, behind, stop)?;
+                (opening, frames) = opened_again(core, context, http, &report.cursor, bound, stop)?;
+                opened_at.clone_from(&report.cursor);
+                opened_under = http.authorization();
+                head = None;
+                connected = false;
+                prologue_seen = false;
+                continue;
+            }
             Ok(Err(error)) => match error.kind() {
                 io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock if connected => break,
                 // Read again, the same stream says the same thing.
@@ -656,16 +727,9 @@ fn replay(
                         commit_cursor(core, context, behind, stop)?;
                         renew_for_ended_stream(http, stop, opened_under, ended)?;
                         renewed_at = Some(report.cursor.clone());
-                        opening = crate::restored::Opening::read(
-                            &*core.conn()?,
-                            &report.cursor,
-                            !context.building(),
-                        )?;
-                        let from = opening.from();
-                        let fingerprint = opening.fingerprint().map(str::to_string);
-                        frames = ask_unless_stopped(stop, http, move |http| {
-                            open(http, &from, fingerprint.as_deref(), STREAM_HARD_BOUND)
-                        })?;
+                        (opening, frames) =
+                            opened_again(core, context, http, &report.cursor, bound, stop)?;
+                        opened_at.clone_from(&report.cursor);
                         opened_under = http.authorization();
                         head = None;
                         connected = false;
@@ -744,11 +808,38 @@ fn replay(
     }
     // A fill compares what it set aside instead, and clears what any other
     // receipt names.
-    if !context.building() {
-        crate::restored::went_back(core, http, stop, &mut opening)?;
+    if context.building() {
+        store::restored::caught_up(&*core.conn()?, opening.opened())?;
+    } else {
+        crate::restored::went_back(core, http, stop, &mut opening, &LogRead::Taken)?;
     }
     report.catalog_changed = *catalog_changed;
     Ok(report)
+}
+
+fn opened_again(
+    core: &Core,
+    context: &Context,
+    http: &Http,
+    cursor: &str,
+    bound: Duration,
+    stop: &AtomicBool,
+) -> Result<(crate::restored::Opening, Receiver<io::Result<Frame>>)> {
+    let opening = crate::restored::Opening::read(&*core.conn()?, cursor, !context.building())?;
+    let from = opening.from();
+    let fingerprint = opening.fingerprint().map(str::to_string);
+    let frames = ask_unless_stopped(stop, http, move |http| {
+        open(http, &from, fingerprint.as_deref(), bound)
+    })?;
+    Ok((opening, frames))
+}
+
+// ureq 3.6 gives a body read past its limit as `ErrorKind::Other` around its own timeout (`Error::into_io`).
+fn past_its_bound(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<ureq::Error>())
+        .is_some_and(|inner| matches!(inner, ureq::Error::Timeout(ureq::Timeout::RecvBody)))
 }
 
 const SKIPPED_PER_COMMIT: usize = 1_000;

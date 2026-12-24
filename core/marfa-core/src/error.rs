@@ -799,6 +799,11 @@ fn stream_incomplete(reason: &str) -> String {
             "the event stream ended early: {reason}: an earlier catch-up broke off after taking events, so no file is written from this copy until a catch-up completes; run `marfa folders pull` or `marfa folders push` with the server reachable"
         );
     }
+    if reason == crate::store::restored::OWN_WRITE_UNREAD {
+        return format!(
+            "{reason}: the server took a change this folder sent, and what it holds now has not been read, so no file is written until it is; run `marfa folders pull` or `marfa folders push` with the server reachable"
+        );
+    }
     format!("the event stream ended early: {reason}")
 }
 

@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { withFault } from "../../utils/device-faults.js";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import {
   startHarness,
@@ -65,6 +66,81 @@ function endedMidEvent(id: string): { raw: string } {
     raw: `id: ${id}\nevent: item.created\ndata: {"event_type":"item.created","item":{"id"`,
   };
 }
+
+describe("a catch-up that outlasts one opening of its stream", () => {
+  const made = (cursor: string, id: string) =>
+    copyItemEvent(cursor, "item.created", wireItem({ id }));
+  /** Sends what it is given, then stays open and says no more, so only the device's own bound ends it. */
+  const unended = (...frames: ReturnType<typeof made>[]): Answer => ({
+    kind: "sse",
+    hold: true,
+    frames: [connected, copyStreamCursor("13"), ...frames],
+  });
+
+  async function withLog(label: string, ...log: Answer[]): Promise<Harness> {
+    const started = await startHarness(label);
+    scriptHydration(started.server, {
+      head: "10",
+      items: { "core.note": [{ item: { id: "n0" } }] },
+    });
+    started.server.copyAnswer("GET", "/events", ...log);
+    const hydrated = await started.device.hydrate(["core.note"], "library");
+    expect(hydrated.ok, JSON.stringify(hydrated)).toBe(true);
+    return started;
+  }
+
+  it("opens the stream again from the last event it took, and ends at the live marker", async () => {
+    harness = await withLog(
+      "bound-carries-on",
+      unended(made("11", "n1")),
+      unended(),
+      unended(made("12", "n2")),
+      copyLiveReplay("13", [made("13", "n3")]),
+    );
+
+    const caught = await withFault("whole-stream=500", () =>
+      harness!.device.catchUp(),
+    );
+
+    expect(caught.ok, JSON.stringify(caught)).toBe(true);
+    if (!caught.ok) return;
+    expect(caught.value.applied).toBe(3);
+    expect(caught.value.cursor).toBe("13");
+    // The first two are the hydration's.
+    expect(lastEventIds(harness)).toEqual([
+      "(none)",
+      "10",
+      "10",
+      "11",
+      "11",
+      "12",
+    ]);
+  });
+
+  it("ends after three openings in a row with no new event, says so, and keeps its cursor", async () => {
+    harness = await withLog(
+      "bound-gives-up",
+      unended(made("11", "n1")),
+      unended(),
+    );
+
+    const caught = await withFault("whole-stream=500", () =>
+      harness!.device.catchUp(),
+    );
+
+    expect(caught.ok).toBe(false);
+    if (caught.ok) return;
+    expect(caught.refusal.raw).toContain("no new event in 3 openings");
+    expect(lastEventIds(harness)).toEqual([
+      "(none)",
+      "10",
+      "10",
+      "11",
+      "11",
+      "11",
+    ]);
+  });
+});
 
 describe("catch-up replays from the cursor", () => {
   it("resumes at the stored cursor and applies what the stream carries", async () => {

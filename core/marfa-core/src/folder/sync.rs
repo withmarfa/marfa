@@ -32,7 +32,7 @@ pub struct SyncReport {
     /// Why the catch-up could not reach the server, where it could not; the
     /// sync goes on to write out the copy it holds.
     pub catch_up: std::result::Result<CaughtUp, CoreError>,
-    /// `None` where the catch-up failed after the copy expired. Where the sync pulled again after a rebuild, the later pull's.
+    /// `None` where the catch-up failed and left a copy that is expired or not checked against the server. Where the sync pulled again after a rebuild, the later pull's.
     pub pull: Option<PullReport>,
 }
 
@@ -54,6 +54,8 @@ pub struct SendReport {
     pub drain: Drained,
     /// As for `SyncReport`.
     pub rebuilt: Option<HydrateReport>,
+    /// The files held or with a refused change when the run ended.
+    pub(super) standing: HashSet<String>,
 }
 
 impl Folder {
@@ -64,7 +66,10 @@ impl Folder {
         match &result {
             Ok(Synced::Done(report)) => {
                 let complete = report.catch_up.is_ok()
-                    && report.pull.is_some()
+                    && report
+                        .pull
+                        .as_ref()
+                        .is_some_and(|pull| pull.limited.is_none())
                     && report.drain.report.unavailable.is_none()
                     && report.drain.report.stopped.is_none()
                     && report.drain.report.undelivered == 0
@@ -152,7 +157,20 @@ impl Folder {
 
     fn send_only_observed(&self) -> Result<SendReport> {
         let hydrated = self.resume()?;
-        let _held = self.core.hold_sends(hydrated.is_some());
+        let caught_up = match self.read_own_writes() {
+            Err(error) if error.is_environmental() => {
+                return Ok(SendReport {
+                    hydrated,
+                    settings: SettingsFileReport::default(),
+                    scan: ScanReport::default(),
+                    drain: self.unchecked(&error)?,
+                    rebuilt: None,
+                    standing: HashSet::new(),
+                });
+            }
+            read => read?,
+        };
+        let _held = self.core.hold_sends(hydrated.is_some() || caught_up);
         let (settings, refused) = self.settings_checked()?;
         let scan = self.scan_keeping_files()?;
         let mut rebuilt = None;
@@ -164,12 +182,17 @@ impl Folder {
             Ok(drained) => drained,
             Err(error) => self.unchecked(&error)?,
         };
+        let standing = state::bound_held_or_refused(&*self.core.conn()?)?
+            .into_iter()
+            .map(|bound| bound.path)
+            .collect();
         Ok(SendReport {
             hydrated,
             settings,
             scan,
             drain,
             rebuilt,
+            standing,
         })
     }
 
@@ -185,7 +208,22 @@ impl Folder {
 
     fn sync_confirmed(&self) -> Result<SyncReport> {
         let hydrated = self.resume()?;
-        let _held = self.core.hold_sends(hydrated.is_some());
+        let caught_up = match self.read_own_writes() {
+            Err(error) if error.is_environmental() => {
+                return Ok(SyncReport {
+                    hydrated,
+                    settings: SettingsFileReport::default(),
+                    scan: ScanReport::default(),
+                    drain: self.unchecked(&error)?,
+                    beneath: None,
+                    rebuilt: None,
+                    catch_up: Err(error),
+                    pull: None,
+                });
+            }
+            read => read?,
+        };
+        let _held = self.core.hold_sends(hydrated.is_some() || caught_up);
         // First, so the rest of the sync works on the new settings.
         let (settings, refused) = self.settings_checked()?;
         // After the edit, so a person can mend a bad path in the settings file.
@@ -230,6 +268,7 @@ impl Folder {
         let mut pull = match self.pull() {
             Ok(pulled) => Some(pulled),
             Err(CoreError::HydrationIncomplete) if catch_up.is_err() => None,
+            Err(error) if catch_up.is_err() && super::pull::unchecked_copy(&error) => None,
             Err(error) => return Err(error),
         };
         if sends_again(catch_up.is_ok(), &drain.report) && pull.as_ref().is_some_and(places) {
@@ -238,15 +277,21 @@ impl Folder {
             // A body rewritten for a retitled link was written at the version it was sent from, so the directory is brought to the copy once more.
             let relinked = pull.as_ref().is_some_and(|pulled| pulled.relinked > 0);
             if !rebuilt_before && rebuilt.is_some() || relinked {
-                let mut again = self.pull()?;
-                let places_again = places(&again);
-                if let Some(first) = &pull {
-                    again.add_writes(first);
+                match self.pull() {
+                    Ok(mut again) => {
+                        let places_again = places(&again);
+                        if let Some(first) = &pull {
+                            again.add_writes(first);
+                        }
+                        if sends_again(true, &drain.report) && places_again {
+                            drain.absorb(self.drain_rebuilding(&mut rebuilt)?);
+                        }
+                        pull = Some(again);
+                    }
+                    // The drain that owes the read says why.
+                    Err(error) if super::pull::unchecked_copy(&error) => {}
+                    Err(error) => return Err(error),
                 }
-                if sends_again(true, &drain.report) && places_again {
-                    drain.absorb(self.drain_rebuilding(&mut rebuilt)?);
-                }
-                pull = Some(again);
             }
         }
         Ok(SyncReport {
@@ -304,6 +349,10 @@ impl Folder {
     fn unchecked(&self, error: &CoreError) -> Result<Drained> {
         let mut report = crate::DrainReport::empty();
         report.unavailable = Some(error.to_string());
+        if let Some(limited) = super::Limited::by(error) {
+            report.limited = true;
+            report.retry_after_seconds = limited.retry_after_seconds;
+        }
         let writes = crate::store::queued_writes(&*self.core.conn()?)?;
         let waiting: HashSet<&str> = writes
             .iter()

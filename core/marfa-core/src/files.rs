@@ -539,8 +539,8 @@ impl Core {
         })
     }
 
-    /// No trim in this process takes the bytes until the handle is answered; an open handle reads them whatever takes them.
-    pub(crate) fn blob_file(&self, hash: &str) -> Result<std::fs::File> {
+    /// The bytes where the cache holds them, asking the server for none.
+    pub(crate) fn held_blob_file(&self, hash: &str) -> Result<Option<std::fs::File>> {
         let hash = blob::named(hash)?;
         let cache = self.cache()?;
         let _reading = cache.reading(&hash)?;
@@ -549,10 +549,20 @@ impl Core {
                 if self.handle() == Handle::Writer {
                     let _ = file.set_modified(std::time::SystemTime::now());
                 }
-                return Ok(file);
+                Ok(Some(file))
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(CoreError::Store(format!("cannot read held bytes: {error}"))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(CoreError::Store(format!("cannot read held bytes: {error}"))),
+        }
+    }
+
+    /// No trim in this process takes the bytes until the handle is answered; an open handle reads them whatever takes them.
+    pub(crate) fn blob_file(&self, hash: &str) -> Result<std::fs::File> {
+        let hash = blob::named(hash)?;
+        let cache = self.cache()?;
+        let _reading = cache.reading(&hash)?;
+        if let Some(file) = self.held_blob_file(&hash)? {
+            return Ok(file);
         }
         let Some(http) = self.http.as_deref() else {
             return Err(CoreError::BytesAbsent {

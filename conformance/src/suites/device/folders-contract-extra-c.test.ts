@@ -885,6 +885,50 @@ describe("files moved out of their path", () => {
     expect(moved()).toEqual([]);
   });
 
+  it("still reports a second save it kept in a pull that a rate limit then ended, once the command has waited and finished", async () => {
+    const bytes = Buffer.from("bytes the pull fetches\n");
+    const kept = note(1, "Kept", "as it was\n");
+    const { frames } = await seed([kept], [], {
+      query: { types: ["core.note", "core.file"] },
+    });
+    await pull();
+    frames.push(
+      changed(kept, "2"),
+      copyItemEvent(
+        "3",
+        "item.created",
+        wireItem({
+          id: id(2),
+          type: "core.file",
+          properties: {
+            title: "late.bin",
+            blob_ref: hashOf(bytes),
+            mime_type: "application/octet-stream",
+          },
+        }),
+      ),
+    );
+    let asked = 0;
+    scriptBlob(folder!.server, bytes, bytes, () => {
+      asked += 1;
+      return asked === 1 ? answers.rateLimited(1) : undefined;
+    });
+    const caught = await folder!.folder.device().catchUp();
+    expect(caught.ok && caught.value.applied).toBe(2);
+    process.env.MARFA_TEST_FAULT =
+      "save-after-last-look=Kept.md,save-during-put-back=Kept.md";
+    const pulled = await pull();
+    delete process.env.MARFA_TEST_FAULT;
+
+    expect(asked, "no pull was limited").toBe(2);
+    expect(existsSync(join(folder!.dir, "late.bin"))).toBe(true);
+    expect(read("Kept (2).md")).toContain("saved again\n");
+    const flagged = pulled.flagged.map((file) => [file.path, file.flag]);
+    expect(flagged).toContainEqual(["Kept (2).md", "kept"]);
+    // How a file stood when the first pull ended is not told: it is written since.
+    expect(flagged.map(([path]) => path)).not.toContain("late.bin");
+  });
+
   it("keeps a second save under its kept name where no numbered name beside the file is free, and reports it", async () => {
     await changedElsewhere([note(1, "Kept", "as it was\n")]);
     // Directories take every number a save could be moved to, and a pull reads none of them as a file.

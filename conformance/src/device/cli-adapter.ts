@@ -1366,6 +1366,7 @@ export interface FlaggedFile {
 }
 
 export interface PullReport {
+  limited?: { retry_after_seconds: number | null };
   written: number;
   rewritten: number;
   moved: number;
@@ -1658,6 +1659,16 @@ export class CliFolder {
       this.dir,
       "--no-catch-up",
       ...this.server(),
+    ]);
+  }
+
+  /** As `pull`, for one that leaves something undone and ends 3. */
+  async pullWithExit(): Promise<Outcome<PullReport & { exit: number }>> {
+    return this.device().rootReport<PullReport>([
+      "folders",
+      "pull",
+      this.dir,
+      "--no-catch-up",
     ]);
   }
 

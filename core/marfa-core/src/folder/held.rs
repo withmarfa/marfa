@@ -42,6 +42,11 @@ pub struct Settled {
     pub written_back: Vec<String>,
     /// Kept files the pull did not write again, each with why.
     pub not_written_back: Vec<Flagged>,
+    /// Person's files the pull that writes kept files again moved aside, each with why and where it is.
+    pub flagged: Vec<Flagged>,
+    /// The limit that ended the pull which writes kept files again.
+    #[serde(skip)]
+    pub limited: Option<super::Limited>,
     /// Named files left as they were, each with why.
     pub not_settled: Vec<Unsure>,
 }
@@ -76,6 +81,7 @@ impl Folder {
     pub fn settle_held(&self, paths: &[String], settle: Settle) -> Result<Settled> {
         self.refuse_if_gone()?;
         self.refuse_while_stopped()?;
+        self.read_own_writes()?;
         let mut held: HashMap<String, Vec<String>> = HashMap::new();
         for file in self.held_files()? {
             held.entry(file.path).or_default().push(file.item);
@@ -218,6 +224,8 @@ impl Folder {
             return Ok(());
         }
         let pull = self.pull_putting_back()?;
+        settled.limited = pull.limited;
+        settled.flagged = pull.told_once();
         for (path, item_id) in marked {
             if self.settle_put_back(path, item_id)? {
                 settled.written_back.push(path.clone());

@@ -12,15 +12,15 @@ use marfa_rules::wire::WireCatalog;
 use super::beneath::{SETTLE_EVERY, may_owe, settle_beneath};
 use super::take::{Unexplained, pinned_row, take, unexplained};
 use super::{
-    Change, ChangeEvent, FollowReport, Pace, Pending, STREAM_HARD_BOUND, Slice, adopt, diverged,
-    mark_synced_if_same, open, pass_withheld, start,
+    Change, ChangeEvent, FollowReport, Pace, Pending, Slice, adopt, diverged, mark_synced_if_same,
+    open, pass_withheld, start,
 };
 use crate::error::CoreError;
 use crate::http::Http;
 use crate::priority::inheriting;
 use crate::reach::{self, Context};
 use crate::read_only;
-use crate::restored::Heard;
+use crate::restored::{Heard, LogRead};
 use crate::sse::Frame;
 use crate::store;
 use crate::telemetry::Carried;
@@ -147,7 +147,13 @@ pub(super) fn follow_paced(
             }
             asked = true;
             let mut opening = crate::restored::Opening::read(&*core.conn()?, &cursor, true)?;
-            let Some(reached) = reach(&http, &opening.from(), opening.fingerprint(), stop) else {
+            let Some(reached) = reach(
+                &http,
+                &opening.from(),
+                opening.fingerprint(),
+                pace.whole_stream,
+                stop,
+            ) else {
                 break;
             };
             let (fetched, frames) = match reached {
@@ -637,7 +643,13 @@ pub(super) fn read_stream(
                     return Err(reach::invalid());
                 }
                 match core.http().and_then(|http| {
-                    crate::restored::went_back(core, &context.http(http), stop, opening)
+                    crate::restored::went_back(
+                        core,
+                        &context.http(http),
+                        stop,
+                        opening,
+                        &LogRead::Taken,
+                    )
                 }) {
                     Err(error) if error.is_environmental() => {
                         report.failed_opens += 1;
@@ -803,6 +815,7 @@ fn reach(
     http: &Http,
     cursor: &str,
     fingerprint: Option<&str>,
+    bound: Duration,
     stop: &AtomicBool,
 ) -> Option<Reached> {
     if stop.load(Ordering::Relaxed) {
@@ -812,7 +825,7 @@ fn reach(
     let reached = Pending::start(http, move |http| {
         http.confirm_again()?;
         let catalog = http.catalog()?;
-        let frames = open(http, &cursor, fingerprint.as_deref(), STREAM_HARD_BOUND)?;
+        let frames = open(http, &cursor, fingerprint.as_deref(), bound)?;
         Ok((catalog, frames))
     })
     .answer(stop);

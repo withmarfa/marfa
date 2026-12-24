@@ -514,11 +514,20 @@ describe("handing a folder to a command", () => {
         () => expect(attempts, watch.stderr).toHaveLength(1),
         WAIT,
       );
-      const worked =
-        command === "scan"
-          ? await harness.folder.scan()
-          : await harness.folder.push();
-      expect(worked.ok, JSON.stringify(worked)).toBe(true);
+      if (command === "scan") {
+        const scanned = await harness.folder.scan();
+        expect(scanned.ok, JSON.stringify(scanned)).toBe(true);
+      } else {
+        // The push lets the folder go to wait, and would ask for it again after: it is stopped there, so the watch alone sends next.
+        const pushing = hold(
+          harness.folder.hold(["folders", "push", harness.dir]),
+        );
+        await vi.waitFor(
+          () => expect(pushing.stderr).toContain("limiting requests; waiting"),
+          WAIT,
+        );
+        await pushing.stop();
+      }
       expect(attempts).toHaveLength(waits.length);
       await vi.waitFor(() => {
         expect(handovers(watch, every ? harness.dir : undefined)).toEqual([

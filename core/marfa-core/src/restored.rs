@@ -115,6 +115,10 @@ impl Opening {
         self.settled
     }
 
+    pub(crate) fn opened(&self) -> i64 {
+        self.opened
+    }
+
     pub(crate) fn checked(&self) -> bool {
         self.checked
     }
@@ -189,37 +193,76 @@ pub(crate) fn forget_anchor(core: &Core) -> Result<()> {
 
 const LOST_WRITE: &str = "the server no longer holds a write it took from this copy";
 
+/// What was read of the log before the check at its head.
+pub(crate) enum LogRead {
+    /// Each event was taken, so the cursor is past them all.
+    Taken,
+    /// None was taken. `shown` holds the writes an event showed; `marks`, whether each write read alone is recorded as held, so that a check a limit ended has fewer to read the next time.
+    Looked { shown: HashSet<String>, marks: bool },
+}
+
+impl LogRead {
+    // A mark lasts, and only a later check of a write finds a server put back to between the cursor and that write. An event the log still holds past the cursor shows such a write, so none is marked unless the stream broke off before its event.
+    fn marks(&self) -> bool {
+        match self {
+            LogRead::Taken => true,
+            LogRead::Looked { marks, .. } => *marks,
+        }
+    }
+}
+
 pub(crate) fn went_back(
     core: &Core,
     http: &Http,
     stop: &AtomicBool,
     opening: &mut Opening,
+    read: &LogRead,
 ) -> Result<()> {
     if std::mem::replace(&mut opening.checked, true) {
         return Ok(());
     }
-    let receipts = store::restored::unseen_receipts(&*core.conn()?, opening.opened)?;
+    let mut receipts = store::restored::unseen_receipts(&*core.conn()?, opening.opened)?;
+    if let LogRead::Looked { shown, .. } = read {
+        receipts.retain(|receipt| !shown.contains(&receipt.write_id));
+    }
     let folder = store::restored::in_folder(&*core.conn()?)?;
     let mut set_aside: HashSet<(Subject, String)> = HashSet::new();
     for receipt in receipts {
-        if set_aside.contains(&(receipt.subject, receipt.id.clone()))
-            || store::restored::edge_write_followed(&*core.conn()?, &receipt)?
-        {
+        if set_aside.contains(&(receipt.subject, receipt.id.clone())) {
+            continue;
+        }
+        if store::restored::edge_write_followed(&*core.conn()?, &receipt)? {
+            if read.marks() {
+                store::restored::mark_seen(&*core.conn()?, &receipt.write_id)?;
+            }
             continue;
         }
         match judged(http, stop, &receipt, folder)? {
             Some(true) => return Err(CoreError::expired(format!("{LOST_WRITE}, {RESTORED}"))),
-            Some(false) => store::restored::receipt_confirmed(&*core.conn()?, &receipt)?,
+            Some(false) => {
+                if read.marks() {
+                    store::restored::receipt_confirmed(&*core.conn()?, &receipt)?;
+                }
+            }
             None => {
-                store::restored::set_aside(&*core.conn()?, receipt.subject, &receipt.id)?;
+                if read.marks() {
+                    store::restored::set_aside(&*core.conn()?, receipt.subject, &receipt.id)?;
+                }
                 set_aside.insert((receipt.subject, receipt.id));
             }
         }
     }
-    if crate::restored_rows::lost(core, http, stop, opening.opened)? {
+    let marks_rows = matches!(read, LogRead::Taken);
+    if crate::restored_rows::lost(core, http, stop, opening.opened, marks_rows)? {
         return Err(CoreError::expired(format!("{LOST_WRITE}, {RESTORED}")));
     }
-    store::restored::stream_checked(&*core.conn()?)?;
+    {
+        let conn = core.conn()?;
+        store::restored::stream_checked(&conn)?;
+        if matches!(read, LogRead::Taken) {
+            store::restored::caught_up(&conn, opening.opened)?;
+        }
+    }
     if !opening.proven {
         return Ok(());
     }
