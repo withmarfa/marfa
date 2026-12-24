@@ -21,7 +21,6 @@ fn same(a: Option<&Value>, b: Option<&Value>) -> bool {
     }
 }
 
-/// The properties a document at `path` shows, its body among them.
 fn shown_by(
     presentation: &document::Presentation,
     path: &str,
@@ -46,18 +45,16 @@ fn of_bytes(blob: &str) -> Map<String, Value> {
     Map::from_iter([(BYTES_FIELD.to_string(), Value::String(blob.into()))])
 }
 
-/// An edit of the item that waits, with what it still changes.
 struct Waiting {
-    /// The server answered it and settled nothing, so a later save does not follow it.
+    // The server answered it and settled nothing, so a later save does not follow it.
     stuck: bool,
-    /// Held for the person, whose next step it waits on.
     in_conflict: bool,
     version: i64,
     print: Option<String>,
     changes: Map<String, Value>,
     clears: Vec<String>,
     read: Map<String, Value>,
-    /// Whether `changes` names no property the edit sends as an older version held it.
+    // Whether `changes` names no property the edit sends as an older version held it.
     known: bool,
 }
 
@@ -95,17 +92,17 @@ impl Waiting {
     }
 }
 
-/// A version of the item and its fingerprint.
+// A version of the item and its fingerprint.
 pub(super) type At = (i64, Option<String>);
 
-/// What tells which version a save of a field is based on: the newest whose value of it the file showed.
+// What tells which version a save of a field is based on: the newest whose value of it the file showed.
 pub(super) struct Ground {
-    /// The server's item, beneath whatever waits.
+    // The server's item, beneath whatever waits.
     item: Item,
     print: Option<String>,
     waiting: Vec<Waiting>,
     apart: BTreeMap<String, Apart>,
-    /// What the file was last known as, whatever waits.
+    // What the file was last known as, whatever waits.
     known: Option<At>,
     title: String,
     name: String,
@@ -145,7 +142,7 @@ impl Ground {
         self.item.properties.get(field)
     }
 
-    /// Whether the field is the title of `item`, and the file shows it by its name alone.
+    // Whether the field is the title of `item`, and the file shows it by its name alone.
     fn names_title(&self, field: &str, shown: Option<&Value>, item: &Item) -> bool {
         field == self.title
             && shown.is_none()
@@ -165,18 +162,18 @@ impl Ground {
         self.waiting.iter().rev().find(|edit| edit.carries(field))
     }
 
-    /// The version `edit` was made from, unless the item still holds the value of the field that `edit` read.
+    // The version `edit` was made from, unless the item still holds the value of the field that `edit` read.
     fn beneath(&self, edit: &Waiting, field: &str) -> Option<At> {
         let stands = !edit.read.is_empty() && same(present(edit.read.get(field)), self.held(field));
         (!stands).then(|| (edit.version, edit.print.clone()))
     }
 
-    /// Whether a later save carries the edit's change again: the server can still refuse the edit, or is never sent it as it stands.
+    // Whether a later save carries the edit's change again: the server can still refuse the edit, or is never sent it as it stands.
     fn repeats(&self, edit: &Waiting, field: &str) -> bool {
         edit.known && !edit.in_conflict && (!edit.stuck || self.beneath(edit, field).is_none())
     }
 
-    /// The version a change of the field from `shown` is based on, where it is not the one the copy holds.
+    // The version a change of the field from `shown` is based on, where it is not the one the copy holds.
     pub(super) fn base(&self, field: &str, shown: Option<&Value>) -> Option<At> {
         let carrying = self.carrying(field);
         if carrying.is_some_and(|edit| !edit.stuck) || self.shows(field, shown) {
@@ -199,7 +196,7 @@ impl Ground {
         }
     }
 
-    /// The fields a pull writes as a waiting edit asks for them, where the server's item holds them otherwise.
+    // The fields a pull writes as a waiting edit asks for them, where the server's item holds them otherwise.
     fn laid_over(&self, shown: &Map<String, Value>) -> BTreeMap<String, Apart> {
         let mut apart = BTreeMap::new();
         for edit in self.waiting.iter().filter(|edit| edit.version > 0) {
@@ -213,26 +210,24 @@ impl Ground {
     }
 }
 
-/// A recorded read names a property the item did not hold as null.
+// A recorded read names a property the item did not hold as null.
 fn present(value: Option<&Value>) -> Option<&Value> {
     value.filter(|value| !value.is_null())
 }
 
-/// One edit of a save: the changed fields based on one version.
 struct Part {
-    /// None for the version the copy holds.
+    // None for the version the copy holds.
     base: Option<At>,
     properties: Map<String, Value>,
     clears: Vec<String>,
-    /// What the file showed of each field before, null where it showed none.
+    // What the file showed of each field before, null where it showed none.
     shown: Map<String, Value>,
 }
 
-/// A save as what the person changed since the file last showed it.
 pub(super) struct Changed {
-    /// The one on the version the copy holds first.
+    // The one on the version the copy holds first.
     parts: Vec<Part>,
-    /// Whether the file shows a field otherwise than the version the save would name holds it, so only `parts` may be sent.
+    // Whether the file shows a field otherwise than the version the save would name holds it, so only `parts` may be sent.
     pub(super) apart: bool,
     left: BTreeMap<String, Apart>,
     held: Apart,
@@ -254,7 +249,7 @@ impl Changed {
             .map(move |field| (field.clone(), apart.clone()))
     }
 
-    /// What the file shows apart from the item beside what the part at `at` sends.
+    // What the file shows apart from the item beside what the part at `at` sends.
     fn beside(&self, at: usize) -> BTreeMap<String, Apart> {
         let mut left = self.left.clone();
         for (_, part) in self.parts.iter().enumerate().filter(|(n, _)| *n != at) {
@@ -267,7 +262,7 @@ impl Changed {
         self.parts.is_empty()
     }
 
-    /// The edits to queue: one at least, for what a save changes beside the properties.
+    // The edits to queue: one at least, for what a save changes beside the properties.
     pub(super) fn edits(mut self, held: &Item, print: Option<&str>) -> Vec<Edited> {
         let current = || (held.version, print.map(str::to_string));
         if self.parts.is_empty() {
@@ -292,7 +287,6 @@ impl Changed {
             .collect()
     }
 
-    /// Every changed field, for a save that nothing took.
     pub(super) fn owed(&self) -> BTreeMap<String, Apart> {
         let owed = |(field, apart)| {
             (
@@ -311,29 +305,26 @@ impl Changed {
     }
 }
 
-/// An edit a save queues.
 pub(super) struct Edited {
     pub(super) base: At,
     pub(super) properties: Map<String, Value>,
     pub(super) clears: Vec<String>,
-    /// What the file showed of each field, where that isn't what the copy holds.
+    // What the file showed of each field, where that isn't what the copy holds.
     pub(super) read: Option<Map<String, Value>>,
-    /// What the file shows apart from the item beside the edit.
     pub(super) apart: BTreeMap<String, Apart>,
 }
 
-/// A save of a bound document, as `Folder::changed` compares it.
 pub(super) struct Save<'a> {
     pub(super) bound: &'a state::Bound,
-    /// The copy's item, with every waiting write laid over.
+    // The copy's item, with every waiting write laid over.
     pub(super) item: &'a Item,
     pub(super) now: &'a Map<String, Value>,
     pub(super) line: Option<i64>,
-    /// The title property, where the file's new name changes it.
+    // The title property, where the file's new name changes it.
     pub(super) retitled: Option<&'a str>,
 }
 
-/// folder-documents/version-merged-diff: what a save changes of what the file last showed. None where no text of the file is recorded.
+// folder-documents/version-merged-diff: what a save changes of what the file last showed. None where no text of the file is recorded.
 pub(super) fn changed(
     conn: &Connection,
     save: &Save<'_>,
@@ -438,7 +429,7 @@ pub(super) fn changed(
     }))
 }
 
-/// The fields a pull writes into the file otherwise than the server's item holds them, for an edit that waits.
+// The fields a pull writes into the file otherwise than the server's item holds them, for an edit that waits.
 pub(super) fn laid_over(
     conn: &Connection,
     item: &Item,
@@ -463,7 +454,7 @@ pub(super) fn server_item(conn: &Connection, id: &str) -> Result<Option<Item>> {
     })
 }
 
-/// What the file of `bound` shows, as the properties of an item of `r#type`: a file item's bytes stand for it.
+// What the file of `bound` shows, as the properties of an item of `r#type`: a file item's bytes stand for it.
 fn shown_in(
     bound: &state::Bound,
     r#type: &str,
@@ -476,19 +467,17 @@ fn shown_in(
     Some(shown_by(presentation, &bound.path, r#type, types))
 }
 
-/// An answer to an edit from a file.
 pub(super) struct Answer<'a> {
     pub(super) write: &'a str,
     pub(super) sent: &'a Value,
     pub(super) base: Option<At>,
     pub(super) at: At,
-    /// The item as answered, where it is known.
     pub(super) item: Option<&'a Item>,
-    /// The server kept an earlier edit from the same file over this one.
+    // The server kept an earlier edit from the same file over this one.
     pub(super) conflicts_with_own: bool,
 }
 
-/// folder-documents/version-field-base: what the file shows otherwise than the answer left the item.
+// folder-documents/version-field-base: what the file shows otherwise than the answer left the item.
 pub(super) fn answered(
     conn: &Connection,
     bound: &state::Bound,
@@ -557,7 +546,6 @@ pub(super) fn answered(
     Ok(apart)
 }
 
-/// The properties an edit's body sets or clears.
 pub(super) fn named_by(body: &Value) -> BTreeSet<String> {
     let set = body.get("properties").and_then(Value::as_object);
     set.into_iter()
@@ -567,7 +555,7 @@ pub(super) fn named_by(body: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-/// What a refused edit changed, for the next save to carry again.
+// What a refused edit changed, for the next save to carry again.
 pub(super) fn refused(
     conn: &Connection,
     bound: &state::Bound,
@@ -590,7 +578,7 @@ pub(super) fn refused(
         .collect())
 }
 
-/// The version new bytes of a file item are based on, where it is not the one the copy holds.
+// The version new bytes of a file item are based on, where it is not the one the copy holds.
 pub(super) fn bytes_base(
     conn: &Connection,
     bound: &state::Bound,

@@ -269,7 +269,7 @@ pub(super) fn uncovered_fields(
     }
 }
 
-/// The property changes a waiting write still asks for: what it sets otherwise than it `read`, and what it clears.
+// The property changes a waiting write still asks for: what it sets otherwise than it `read`, and what it clears.
 pub fn open_changes(
     conn: &Connection,
     row: &QueuedWrite,
@@ -301,10 +301,10 @@ pub fn open_changes(
     Ok((changes, clears))
 }
 
-/// What a held edit still asks for, as a merge: each property it changes from what it read, and each it clears.
+// What a held edit still asks for, as a merge: each property it changes from what it read, and each it clears.
 pub struct OpenEdit {
     pub body: Map<String, Value>,
-    /// A later write of this device's took some of the edit's fields.
+    // A later write of this device's took some of the edit's fields.
     pub trimmed: bool,
 }
 
@@ -316,7 +316,7 @@ impl OpenEdit {
             .any(|key| !matches!(key.as_str(), "version" | "retype"))
     }
 
-    /// Lets go of each property the item already holds as the edit asks for it.
+    // Lets go of each property the item already holds as the edit asks for it.
     pub fn let_go_of_held(&mut self, held: &Map<String, Value>) {
         let same = |field: &str, value: &Value| {
             held.get(field)
@@ -330,7 +330,7 @@ impl OpenEdit {
         self.put(properties, clears);
     }
 
-    /// Leaves the edit setting only `kept` of its properties, and answers the others it sets.
+    // Leaves the edit setting only `kept` of its properties, and answers the others it sets.
     pub fn keep_only(&mut self, kept: &std::collections::BTreeSet<String>) -> Map<String, Value> {
         let (properties, clears) = self.take();
         let (kept, rest) = properties
@@ -340,7 +340,6 @@ impl OpenEdit {
         rest
     }
 
-    /// Lays a later edit of the same item over this one.
     pub fn lay(&mut self, mut later: OpenEdit) {
         let (set, cleared) = later.take();
         let (mut properties, mut clears) = self.take();

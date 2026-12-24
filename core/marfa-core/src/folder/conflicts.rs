@@ -72,7 +72,7 @@ fn withdraw(conn: &Connection, row: &QueuedWrite) -> Result<()> {
 }
 
 impl Folder {
-    /// folder-documents/version-held-one, version-held-rest: folds each file's edits held for a conflict into one, and sends again one that a later edit took a field from. Answers whether it left one to send.
+    // folder-documents/version-held-one, version-held-rest: folds each file's edits held for a conflict into one, and sends again one that a later edit took a field from. Answers whether it left one to send.
     pub(super) fn fold_held(&self, names: &mut HashMap<String, String>) -> Result<bool> {
         let mut again = false;
         let items = crate::store::items_in_conflict(&*self.core.conn()?)?;
@@ -99,7 +99,6 @@ impl Folder {
         )
     }
 
-    /// Each file whose edit is held for a conflict, with how to settle it.
     pub(super) fn conflict_flags(&self) -> Result<Vec<Flagged>> {
         Ok(self
             .conflicted_files()?
@@ -200,7 +199,7 @@ impl Folder {
         Ok(settled)
     }
 
-    /// Keeps the file's text apart, withdraws its held edits and leaves the file for a pull to write over, or says why not.
+    // Keeps the file's text apart, withdraws its held edits and leaves the file for a pull to write over, or says why not.
     fn let_go_for_item(
         &self,
         bound: &state::Bound,
@@ -277,7 +276,7 @@ impl Folder {
     }
 }
 
-/// Each held edit is read again here, so one released or answered since is left alone.
+// Each held edit is read again here, so one released or answered since is left alone.
 fn fold_file_edits(
     tx: &Connection,
     item_id: &str,
@@ -338,7 +337,6 @@ fn ids_of(rows: &[QueuedWrite]) -> Vec<String> {
     rows.iter().map(|row| row.id.clone()).collect()
 }
 
-/// Sends the item's held edits over it as the copy holds it now.
 fn send_over(tx: &Connection, item_id: &str) -> Result<()> {
     let Some(item) = basing::server_item(tx, item_id)? else {
         return Ok(());
@@ -372,7 +370,7 @@ fn send_over(tx: &Connection, item_id: &str) -> Result<()> {
     crate::row_writes::flush(tx)
 }
 
-/// The fields the server's refusal of a held edit names as changed on both sides.
+// The fields the server's refusal of a held edit names as changed on both sides.
 fn colliding(row: &QueuedWrite) -> BTreeSet<String> {
     let answer: Value = row
         .answer
@@ -387,7 +385,7 @@ fn colliding(row: &QueuedWrite) -> BTreeSet<String> {
         .collect()
 }
 
-/// Queues the rest of a held edit on the version it names, where the server lands what is a change of it.
+// Queues the rest of a held edit on the version it names, where the server lands what is a change of it.
 fn send_beside(tx: &Connection, row: &QueuedWrite, rest: Map<String, Value>) -> Result<()> {
     let (Some(item_id), Some(version)) = (row.item_id.as_deref(), row.base_version) else {
         return Ok(());

@@ -605,12 +605,12 @@ pub(crate) struct Retained {
     pub(crate) since: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) writers: Option<Writers>,
-    /// The person's own text, kept until they discard it.
+    // The person's own text, kept until they discard it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) lasting: bool,
 }
 
-/// Writes a copy of the person's text of `target` under a kept name of its own.
+// Writes a copy of the person's text of `target` under a kept name of its own.
 pub(crate) fn keep_text(aside: &Directory, target: &str, bytes: &[u8]) -> io::Result<Retained> {
     let id = uuid::Uuid::now_v7().simple().to_string();
     let name = reserved(&id);

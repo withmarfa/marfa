@@ -98,7 +98,7 @@ pub struct DeferredTitle {
     pub shown: serde_json::Value,
 }
 
-/// Leaves one queued entry of the writes `first` and `later`, now one write.
+// Leaves one queued entry of the writes `first` and `later`, now one write.
 pub(super) fn fold_queued(writes: &mut Writes, first: &str, later: &[String]) {
     let folds = |queued: &Queued| later.contains(&queued.id);
     let last = writes.queued.iter().rfind(|queued| folds(queued)).cloned();

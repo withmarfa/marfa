@@ -442,7 +442,6 @@ pub fn items_awaiting_their_write(conn: &Connection) -> Result<HashSet<String>, 
     Ok(items)
 }
 
-/// The items an edit is held of for a conflict.
 pub fn items_in_conflict(
     conn: &Connection,
 ) -> Result<std::collections::BTreeSet<String>, CoreError> {

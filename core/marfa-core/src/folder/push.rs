@@ -170,10 +170,9 @@ fn unbound_standing(line: Option<i64>, held: &Item, print: Option<String>) -> St
     }
 }
 
-/// An edit a save queued, and the `seq` of the generation it was based on.
+// An edit a save queued, and the `seq` of the generation it was based on.
 type Sent = (Generation, Option<i64>);
 
-/// The binding's record once a save is queued, with the edits it sent.
 fn recorded(bound: Option<&state::Bound>, sent: impl IntoIterator<Item = Sent>) -> Bases {
     let mut bases = bound.map_or_else(Bases::fresh, |bound| bound.bases.clone());
     bases.identified = None;
