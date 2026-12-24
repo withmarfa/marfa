@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -62,7 +63,10 @@ pub enum Failed {
 
 impl From<io::Error> for Failed {
     fn from(error: io::Error) -> Failed {
-        Failed::Io(error)
+        match error.kind() {
+            io::ErrorKind::TimedOut => Failed::Late,
+            _ => Failed::Io(error),
+        }
     }
 }
 
@@ -84,6 +88,30 @@ pub async fn within<T>(
             "the object store stalled",
         ))
     })
+}
+
+pub async fn answered<T>(
+    limit: Duration,
+    work: impl Future<Output = io::Result<T>>,
+) -> Result<T, Failed> {
+    match tokio::time::timeout(limit, work).await {
+        Ok(answer) => Ok(answer?),
+        Err(_) => Err(Failed::Late),
+    }
+}
+
+// The bytes one store gives another, and whether it still owes some or failed to give them, which
+// is no failure of the store that takes them.
+pub fn given(bytes: ByteStream) -> (ByteStream, Arc<AtomicBool>) {
+    let owed = Arc::new(AtomicBool::new(false));
+    let told = owed.clone();
+    let bytes = stream::unfold((bytes, told), |(mut bytes, told)| async move {
+        told.store(true, Ordering::Release);
+        let chunk = bytes.next().await;
+        told.store(matches!(chunk, Some(Err(_))), Ordering::Release);
+        Some((chunk?, (bytes, told)))
+    });
+    (bytes.boxed(), owed)
 }
 
 pub fn idle_limited(bytes: ByteStream, idle: Duration) -> ByteStream {
@@ -199,9 +227,7 @@ impl Gate {
                 task.await
             }
         };
-        joined
-            .map_err(|error| Failed::Io(io::Error::other(error)))?
-            .map_err(Failed::Io)
+        Ok(joined.map_err(io::Error::other)??)
     }
 }
 
@@ -451,6 +477,24 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(!gate.unfinished(&hash));
+    }
+
+    #[tokio::test]
+    async fn bytes_one_store_owes_another_are_told_from_those_it_gave() {
+        let failed = stream::once(async { Err(io::Error::other("unread")) });
+        for (source, given_first, owes) in [
+            (stream::empty().boxed(), 2, false),
+            (failed.boxed(), 2, true),
+            (stream::pending().boxed(), 2, true),
+            (stream::pending().boxed(), 1, false),
+        ] {
+            let first = stream::once(async { Ok(Bytes::from_static(b"some")) });
+            let (mut bytes, owed) = given(first.chain(source).boxed());
+            for _ in 0..given_first {
+                let _ = tokio::time::timeout(Duration::from_millis(10), bytes.next()).await;
+            }
+            assert_eq!(owed.load(Ordering::Acquire), owes);
+        }
     }
 
     #[tokio::test]

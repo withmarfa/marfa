@@ -238,7 +238,15 @@ While the blob folder does not answer, when a request that needs nothing in the 
 
 **Reason:** the folder can be on a disk or a network share that hangs, and an owner's items, sync and sign-in do not depend on it, however many health checks and file reads wait for it.
 
-**Tests:** `compliance/blob-folder-silent.test.ts › answers what needs no file while the blob folder does not answer, however many health checks and file reads wait for it, and serves and takes files once it does`.
+**Tests:** `compliance/blob-folder-silent.test.ts › answers what needs no file while the blob folder does not answer, however many health checks and file reads wait for it, and serves and takes files once it does`, `› answers 503 blob_store_unavailable to an export and a restore the silence catches, and takes other writes again`.
+
+### `stores/folder-silent-caught`
+
+If the blob folder stops answering while the server uses it for a `GET /export?format=archive` whose body has not begun or for a `POST /restore`, then the server MUST answer the request with `503 blob_store_unavailable`.
+
+**Reason:** an export and a restore keep their working files in the folder, and a restore keeps every other write out until it ends, so neither waits for a folder that may never answer.
+
+**Tests:** `compliance/blob-folder-silent.test.ts › answers 503 blob_store_unavailable to an export and a restore the silence catches, and takes other writes again`.
 
 ### `stores/folder-silent-returns`
 

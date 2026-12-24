@@ -278,14 +278,14 @@ impl App {
     pub async fn scratch(&self) -> Result<Scratch> {
         self.blobs
             .disk
-            .within(self.blobs.check(), Disk::scratch)
+            .within(self.blobs.check(), 0, Disk::scratch)
             .await
             .map_err(super::no_working_file)
     }
 
     pub fn scratches(&self) -> impl Fn() -> Result<Scratch> + Send + 'static {
         let disk = self.blobs.disk.clone();
-        move || disk.wait(Disk::scratch).map_err(super::no_working_file)
+        move || disk.wait(0, Disk::scratch).map_err(super::no_working_file)
     }
 }
 

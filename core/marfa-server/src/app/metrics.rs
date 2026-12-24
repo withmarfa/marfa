@@ -11,6 +11,7 @@ use marfa_telemetry::process;
 use crate::db::volume;
 
 use super::App;
+use super::blobs::store;
 use super::clock::Stamp;
 use super::faults::{HOLD_METRICS, Volume};
 use super::health;
@@ -204,7 +205,7 @@ fn file_sizes(database: Option<&Path>) -> (Value, Value) {
 // Null where the folder does not answer in time.
 async fn blob_volume(app: &App) -> (Option<u64>, Option<u64>) {
     let faults = app.faults.clone();
-    let looked = app.blobs.files().within(health::PROBE_WAIT, move |disk| {
+    let looked = app.blobs.files().run(move |disk| {
         let free = faults
             .free(Volume::Blobs)
             .unwrap_or_else(|| volume::free_bytes(disk.root()));
@@ -213,7 +214,8 @@ async fn blob_volume(app: &App) -> (Option<u64>, Option<u64>) {
             .unwrap_or_else(|| volume::size_bytes(disk.root()));
         Ok((free, size))
     });
-    looked.await.unwrap_or_default()
+    let looked = store::within(health::PROBE_WAIT, looked).await;
+    looked.unwrap_or_default()
 }
 
 fn storage(

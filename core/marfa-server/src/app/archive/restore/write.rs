@@ -16,7 +16,7 @@ use crate::app::archive::ROW_VERSIONS_SINCE;
 use crate::app::blobs::files::CHUNK;
 use crate::app::blobs::references::Unproved;
 use crate::app::blobs::restore::{self as blobs, Copy, Placed, Sealed};
-use crate::app::blobs::{Hash, Scratch};
+use crate::app::blobs::{Hash, Scratch, no_working_file};
 use crate::app::catalog::{self, Catalog, Snapshot};
 use crate::app::edges::write::Writing;
 use crate::app::faults::{Faults, HOLD_RESTORE_COMMIT, HOLD_RESTORE_ITEM};
@@ -71,11 +71,7 @@ pub(super) fn lines(scratch: &Scratch) -> impl Iterator<Item = Result<Value>> {
                         Refusal::internal("a checked line of a restore's spool does not read")
                     }));
                 }
-                Err(error) => {
-                    return Some(Err(Refusal::internal(&format!(
-                        "a restore's spool did not read: {error}"
-                    ))));
-                }
+                Err(error) => return Some(Err(no_working_file(error))),
             }
         }
     })

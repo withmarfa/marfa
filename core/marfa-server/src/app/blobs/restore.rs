@@ -12,7 +12,7 @@ use super::folder::Folder;
 use super::s3::names_one_object;
 use super::store::{self, Answer, Failed, Held, Store};
 use super::{App, Blob, Hash, REPLICATE, Scratch, discarded, room, rows, unavailable, unwritable};
-use crate::app::faults::{Faults, HOLD_BLOB_HAS, Lie};
+use crate::app::faults::{Faults, HOLD_BLOB_HAS, HOLD_BLOB_SYNC};
 use crate::app::refusal::{Refusal, Result};
 use crate::db::Write;
 use crate::settings::registry::DISK_RESERVE_BYTES;
@@ -29,17 +29,17 @@ impl Spool {
     pub fn room(&self, incoming: u64) -> Result<()> {
         let (faults, reserve) = (self.faults.clone(), self.reserve);
         self.disk
-            .wait(move |disk| Ok(room(&faults, disk, reserve, incoming)))
+            .wait(0, move |disk| Ok(room(&faults, disk, reserve, incoming)))
             .map_err(unwritable)?
     }
 
     pub fn scratch(&self) -> Result<Scratch> {
-        self.disk.wait(Disk::scratch).map_err(unwritable)
+        self.disk.wait(0, Disk::scratch).map_err(unwritable)
     }
 
     pub fn stage(&self) -> Result<Arriving> {
         Ok(Arriving {
-            staged: Some(self.disk.wait(Disk::stage).map_err(unwritable)?),
+            staged: Some(self.disk.wait(0, Disk::stage).map_err(unwritable)?),
             unwritten: Vec::new(),
         })
     }
@@ -66,7 +66,7 @@ impl Arriving {
             .ok_or_else(|| Refusal::internal("a restored file was used after it failed"))?;
         let bytes = std::mem::take(&mut self.unwritten);
         let (faults, reserve) = (spool.faults.clone(), spool.reserve);
-        let written = spool.disk.wait(move |disk| {
+        let written = spool.disk.wait(bytes.len() as u64, move |disk| {
             Ok(room(&faults, disk, reserve, 0)
                 .and_then(|()| staged.append(&bytes).map_err(unwritable))
                 .map(|()| staged))
@@ -76,9 +76,11 @@ impl Arriving {
 
     pub fn seal(mut self, spool: &Spool) -> Result<Sealed> {
         let mut staged = self.written(spool)?;
+        let faults = spool.faults.clone();
         spool
             .disk
-            .wait(move |_| {
+            .wait(staged.size(), move |_| {
+                faults.hold_blocking(HOLD_BLOB_SYNC);
                 Ok(Sealed {
                     hash: staged.seal()?,
                     size: staged.size(),
@@ -191,10 +193,6 @@ impl Placed {
     }
 }
 
-pub fn unwritten(error: io::Error) -> crate::app::refusal::Refusal {
-    unwritable(error)
-}
-
 pub fn stored_size(tx: &rusqlite::Transaction<'_>, hash: &Hash) -> Result<Option<u64>> {
     Ok(rows::find(tx, hash)?.map(|blob| blob.size_bytes))
 }
@@ -214,7 +212,7 @@ impl App {
             faults,
             reserve,
         } = self.restore_spool();
-        disk.within(self.blobs.check(), move |disk| {
+        disk.within(self.blobs.check(), 0, move |disk| {
             Ok(room(&faults, disk, reserve, declared))
         })
         .await
@@ -258,13 +256,12 @@ impl App {
                 .await?
                 .iter()
                 .any(|copy| copy.store_id == disk_id);
-            let whole = recorded && self.disk_holds_whole(&hash).await;
             let blob = Blob {
                 hash,
                 mime_type,
                 size_bytes: sealed.size,
             };
-            if recorded && whole {
+            if recorded && self.disk_holds_whole(&blob).await? {
                 let _ = discarded(&self.blobs.disk, sealed.staged).await;
                 copies.push(Copy {
                     blob,
@@ -293,8 +290,9 @@ impl App {
                 .await?;
         }
         for (staged, blob, _) in placing {
-            self.publish_restored(staged, &blob.hash, blob.size_bytes)
-                .await?;
+            // The bytes are on the disk already, so a large file takes no longer than a small one,
+            // and every write to the instance waits.
+            self.publish(staged, &blob.hash, 0).await?;
             copies.push(Copy {
                 blob,
                 store_id: self.blobs.disk.id().to_string(),
@@ -324,37 +322,19 @@ impl App {
         })
     }
 
-    async fn publish_restored(&self, staged: Staged, hash: &Hash, size: u64) -> Result<()> {
-        let (target, placed, faults) = (self.blobs.disk.clone(), hash.clone(), self.faults.clone());
-        let mut staged = staged;
-        self.blobs
-            .writing(hash, size, async move {
-                let name = placed.clone();
-                target
-                    .run(move |disk| disk.publish(&mut staged, &placed))
-                    .await?;
-                faults.heal(name.as_str(), true);
-                Ok(())
-            })
-            .await
-            .map_err(|failure| match failure {
-                Failed::Late => unavailable(),
-                Failed::Io(error) => unwritable(error),
-            })
-    }
-
-    async fn disk_holds_whole(&self, hash: &Hash) -> bool {
-        let damaged = match self.faults.lie(hash.as_str()) {
-            Some(Lie::Lost | Lie::Unreadable) => return false,
-            Some(Lie::Damaged) => true,
-            None => false,
+    // Every write to the instance waits for this, so a disk that stops partway is given up at once
+    // whatever the size of the file.
+    async fn disk_holds_whole(&self, blob: &Blob) -> Result<bool> {
+        let disk = Store::Disk(self.blobs.disk.clone());
+        let answer = match self.copy_hashes(&disk, blob, "").await {
+            Ok(()) => self.blobs.answer_of(&disk, &blob.hash, "").await,
+            Err(failure) => Err(failure),
         };
-        let looked = hash.clone();
-        let read = self
-            .blobs
-            .disk
-            .run(move |disk| disk.rehash(&looked, damaged));
-        matches!(read.await, Ok(Some((_, found))) if &found == hash)
+        match answer {
+            Ok(answer) => Ok(answer == Answer::Holds(blob.size_bytes)),
+            Err(Failed::Late) => Err(unavailable()),
+            Err(Failed::Io(_)) => Ok(false),
+        }
     }
 
     pub async fn copies_in_folder(
@@ -442,7 +422,7 @@ impl App {
                 Ok(Answer::Holds(size)) if size == blob.size_bytes => {
                     if !hashing
                         || matches!(store, Store::S3(_))
-                        || self.copy_hashes(&store, &blob, &copy.object).await
+                        || self.copy_hashes(&store, &blob, &copy.object).await.is_ok()
                     {
                         return Ok(Readable::Whole);
                     }
@@ -465,32 +445,31 @@ impl App {
         })
     }
 
-    async fn copy_hashes(&self, store: &Store, blob: &Blob, object: &str) -> bool {
-        let opened = self
-            .blobs
-            .open_bytes(store, &blob.hash, object, 0, blob.size_bytes)
-            .await;
+    async fn copy_hashes(
+        &self,
+        store: &Store,
+        blob: &Blob,
+        object: &str,
+    ) -> std::result::Result<(), Failed> {
         let checked = async {
-            let mut bytes = store::idle_limited(opened?, self.blobs.check());
+            let opened = self
+                .blobs
+                .open_bytes(store, &blob.hash, object, 0, blob.size_bytes)
+                .await?;
+            let mut bytes = store::idle_limited(opened, self.blobs.check());
             let mut hasher = store::Hasher::default();
             while let Some(chunk) = bytes.next().await {
-                hasher.update(&chunk.map_err(Failed::Io)?);
+                hasher.update(&chunk?);
             }
-            hasher
-                .matches(&blob.hash, blob.size_bytes)
-                .map_err(Failed::Io)
+            Ok(hasher.matches(&blob.hash, blob.size_bytes)?)
         };
-        match checked.await {
-            Ok(()) => true,
-            Err(failure) => {
-                tracing::warn!(
-                    ?failure,
-                    store = store.kind(),
-                    "A lost file's copy did not give its bytes"
-                );
-                false
-            }
-        }
+        checked.await.inspect_err(|failure| {
+            tracing::warn!(
+                ?failure,
+                store = store.kind(),
+                "A copy did not give a file's bytes"
+            );
+        })
     }
 
     async fn find_absent(&self, named: &Named) -> Result<Absent> {

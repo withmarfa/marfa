@@ -1,3 +1,4 @@
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -147,25 +148,21 @@ pub async fn folder_shortfall(
     files: &Files,
     shared: &mut Option<bool>,
     incoming: u64,
-) -> Option<String> {
+) -> io::Result<Option<String>> {
     let reserve = app.settings.live().get(DISK_RESERVE_BYTES);
     let (faults, root, known) = (app.faults.clone(), files.root().to_path_buf(), *shared);
     let start = &app.settings.start;
     let (blobs, database) = (start.blob_path.clone(), start.database.folder());
-    let judged = files.within(app.blobs.check(), move |_| {
+    let judged = files.within(app.blobs.check(), 0, move |_| {
         let shared = known.unwrap_or_else(|| volume::shares_with(&root, &[&blobs, &database]));
         Ok((
             shared,
             copy_shortfall(&faults, &root, reserve, shared, incoming),
         ))
     });
-    match judged.await {
-        Ok((found, why)) => {
-            *shared = Some(found);
-            why
-        }
-        Err(_) => Some("the room in the backup folder's disk could not be read".to_string()),
-    }
+    let (found, why) = judged.await?;
+    *shared = Some(found);
+    Ok(why)
 }
 
 pub fn room(faults: &Faults, disk: &Disk, reserve: u64, incoming: u64) -> Result<()> {
@@ -204,8 +201,8 @@ impl Room {
     pub fn check(&self) -> Result<()> {
         let (faults, reserve) = (self.faults.clone(), self.reserve);
         self.files
-            .wait(move |disk| Ok(room(&faults, disk, reserve, 0)))
-            .map_err(super::unwritable)?
+            .wait(0, move |disk| Ok(room(&faults, disk, reserve, 0)))
+            .map_err(super::no_working_file)?
     }
 }
 

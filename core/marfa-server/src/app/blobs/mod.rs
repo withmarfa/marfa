@@ -27,7 +27,8 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
-use futures_util::StreamExt;
+use futures_util::future::BoxFuture;
+use futures_util::{FutureExt, StreamExt};
 use marfa_rules::folder_access::{self, Access};
 use serde_json::json;
 use uuid::Uuid;
@@ -830,26 +831,40 @@ impl Blobs {
         hash: &Hash,
         object: &str,
     ) -> std::result::Result<Answer, Failed> {
-        let asked = async {
+        let check = self.check();
+        let held = async {
             self.faults.hold(HOLD_BLOB_HAS, None).await;
-            match store {
-                Store::Disk(disk) | Store::Folder(disk) => {
-                    match self.lie_for(store, hash) {
-                        Some(Lie::Lost) => return Ok(Answer::Missing),
-                        Some(Lie::Unreadable) => return Err(store::unreadable()),
-                        Some(Lie::Damaged) | None => {}
-                    }
-                    let hash = hash.clone();
-                    let size = disk.run(move |disk| disk.judged_size(&hash)).await?;
-                    Ok(size.map_or(Answer::Missing, Answer::Holds))
+            Ok(())
+        };
+        store::answered(check, held).await?;
+        match store {
+            Store::Disk(disk) | Store::Folder(disk) => {
+                match self.lie_for(store, hash) {
+                    Some(Lie::Lost) => return Ok(Answer::Missing),
+                    Some(Lie::Unreadable) => return Err(store::unreadable().into()),
+                    Some(Lie::Damaged) | None => {}
                 }
-                Store::S3(s3) => s3.answer_for(object).await,
+                let hash = hash.clone();
+                let size = disk.within(check, 0, move |disk| disk.judged_size(&hash));
+                Ok(size.await?.map_or(Answer::Missing, Answer::Holds))
+            }
+            Store::S3(s3) => store::answered(check, s3.answer_for(object)).await,
+        }
+    }
+
+    async fn begin_read(&self, lie: Option<Lie>) -> std::result::Result<(), Failed> {
+        let begun = async {
+            self.faults.hold(HOLD_BLOB_READ, None).await;
+            if self.faults.fail(FAIL_BLOB_READ, None) {
+                return Err(io::Error::other("the store failed the read"));
+            }
+            match lie {
+                Some(Lie::Lost) => Err(io::ErrorKind::NotFound.into()),
+                Some(Lie::Unreadable) => Err(store::unreadable()),
+                Some(Lie::Damaged) | None => Ok(()),
             }
         };
-        match tokio::time::timeout(self.check(), asked).await {
-            Ok(answer) => answer.map_err(Failed::Io),
-            Err(_) => Err(Failed::Late),
-        }
+        store::answered(self.check(), begun).await
     }
 
     async fn open_bytes(
@@ -860,31 +875,17 @@ impl Blobs {
         first: u64,
         length: u64,
     ) -> std::result::Result<ByteStream, Failed> {
-        let opened = async {
-            self.faults.hold(HOLD_BLOB_READ, None).await;
-            if self.faults.fail(FAIL_BLOB_READ, None) {
-                return Err(io::Error::other("the store failed the read"));
-            }
-            match store {
-                Store::Disk(disk) | Store::Folder(disk) => {
-                    let lie = self.lie_for(store, hash);
-                    match lie {
-                        Some(Lie::Lost) => return Err(io::ErrorKind::NotFound.into()),
-                        Some(Lie::Unreadable) => return Err(store::unreadable()),
-                        Some(Lie::Damaged) | None => {}
-                    }
-                    let bytes = store::file_stream(disk.open(hash).await?, first, length);
-                    if lie == Some(Lie::Damaged) && first == 0 {
-                        return Ok(store::first_byte_changed(bytes));
-                    }
-                    Ok(bytes)
+        let (check, lie) = (self.check(), self.lie_for(store, hash));
+        self.begin_read(lie).await?;
+        match store {
+            Store::Disk(disk) | Store::Folder(disk) => {
+                let bytes = store::file_stream(disk.open(check, hash).await?, first, length);
+                if lie == Some(Lie::Damaged) && first == 0 {
+                    return Ok(store::first_byte_changed(bytes));
                 }
-                Store::S3(s3) => s3.read(object, first, length).await,
+                Ok(bytes)
             }
-        };
-        match tokio::time::timeout(self.check(), opened).await {
-            Ok(answer) => answer.map_err(Failed::Io),
-            Err(_) => Err(Failed::Late),
+            Store::S3(s3) => store::answered(check, s3.read(object, first, length)).await,
         }
     }
 
@@ -893,22 +894,8 @@ impl Blobs {
         disk: &Files,
         hash: &Hash,
     ) -> std::result::Result<FolderFile, Failed> {
-        let opened = async {
-            self.faults.hold(HOLD_BLOB_READ, None).await;
-            if self.faults.fail(FAIL_BLOB_READ, None) {
-                return Err(io::Error::other("the store failed the read"));
-            }
-            match self.faults.lie(hash.as_str()) {
-                Some(Lie::Lost) => return Err(io::ErrorKind::NotFound.into()),
-                Some(Lie::Unreadable) => return Err(store::unreadable()),
-                Some(Lie::Damaged) | None => {}
-            }
-            disk.open(hash).await
-        };
-        match tokio::time::timeout(self.check(), opened).await {
-            Ok(answer) => answer.map_err(Failed::Io),
-            Err(_) => Err(Failed::Late),
-        }
+        self.begin_read(self.faults.lie(hash.as_str())).await?;
+        Ok(disk.open(self.check(), hash).await?)
     }
 
     /// Kept only if the spooled bytes hash to the blob's name.
@@ -946,7 +933,7 @@ impl Blobs {
             .await
         };
         let limit = store::stall_limit(store::write_deadline(self.check(), size));
-        store::within(limit, spooled).await.map_err(Failed::Io)
+        store::answered(limit, spooled).await
     }
 
     async fn answers_for(
@@ -955,29 +942,19 @@ impl Blobs {
         hash: &Hash,
         object: &str,
     ) -> std::result::Result<(), Failed> {
-        let asked = async {
-            self.faults.hold(HOLD_BLOB_READ, None).await;
-            if self.faults.fail(FAIL_BLOB_READ, None) {
-                return Err(io::Error::other("the store failed the read"));
+        self.begin_read(self.lie_for(store, hash)).await?;
+        let check = self.check();
+        let size = match store {
+            Store::Disk(disk) | Store::Folder(disk) => {
+                let hash = hash.clone();
+                disk.within(check, 0, move |disk| disk.size_of(&hash))
+                    .await?
             }
-            let size = match store {
-                Store::Disk(disk) | Store::Folder(disk) => {
-                    match self.lie_for(store, hash) {
-                        Some(Lie::Lost) => return Err(io::ErrorKind::NotFound.into()),
-                        Some(Lie::Unreadable) => return Err(store::unreadable()),
-                        Some(Lie::Damaged) | None => {}
-                    }
-                    let hash = hash.clone();
-                    disk.run(move |disk| disk.size_of(&hash)).await?
-                }
-                Store::S3(s3) => s3.size_of(object).await?,
-            };
-            size.map(|_| ())
-                .ok_or_else(|| io::ErrorKind::NotFound.into())
+            Store::S3(s3) => store::answered(check, s3.size_of(object)).await?,
         };
-        match tokio::time::timeout(self.check(), asked).await {
-            Ok(answer) => answer.map_err(Failed::Io),
-            Err(_) => Err(Failed::Late),
+        match size {
+            Some(_) => Ok(()),
+            None => Err(io::Error::from(io::ErrorKind::NotFound).into()),
         }
     }
 
@@ -1078,27 +1055,30 @@ impl Blobs {
         hash: &Hash,
         object: &str,
     ) -> std::result::Result<(), Failed> {
-        let (faults, store, blob) = (self.faults.clone(), store.clone(), hash.clone());
-        let object = object.to_string();
-        let deadline = self.check();
+        let (faults, deadline) = (self.faults.clone(), self.check());
+        let gone = matches!(store, Store::Disk(_)).then(|| hash.clone());
+        let deleting: BoxFuture<'static, io::Result<()>> = match store {
+            Store::Disk(disk) | Store::Folder(disk) => {
+                let (turn, hash) = (disk.turn(deadline).await?, hash.clone());
+                turn.run(move |disk| disk.delete(&hash)).boxed()
+            }
+            Store::S3(s3) => {
+                let (s3, object) = (s3.clone(), object.to_string());
+                let limit = store::stall_limit(deadline);
+                async move { store::within(limit, s3.delete(&object)).await }.boxed()
+            }
+        };
         self.gate
             .outlast(hash, deadline, async move {
                 faults.hold(HOLD_BLOB_DELETE, None).await;
                 if faults.fail(FAIL_BLOB_DELETE, None) {
                     return Err(io::Error::other("the store failed the delete"));
                 }
-                match store {
-                    Store::Disk(disk) => {
-                        let gone = blob.clone();
-                        disk.run(move |disk| disk.delete(&gone)).await?;
-                        faults.heal(blob.as_str(), false);
-                        Ok(())
-                    }
-                    Store::Folder(disk) => disk.run(move |disk| disk.delete(&blob)).await,
-                    Store::S3(s3) => {
-                        store::within(store::stall_limit(deadline), s3.delete(&object)).await
-                    }
+                deleting.await?;
+                if let Some(gone) = gone {
+                    faults.heal(gone.as_str(), false);
                 }
+                Ok(())
             })
             .await
     }
@@ -1178,8 +1158,8 @@ fn insufficient() -> Refusal {
     )
 }
 
-pub const WORKING_FILES_REFUSED: &str =
-    "The blob folder cannot take working files now; try again later.";
+// A refusal that begins with it is the blob folder's own, and no failure of the store backups go to.
+pub const BLOB_FOLDER: &str = "The blob folder";
 
 pub fn out_of_room(error: &io::Error) -> Option<Refusal> {
     matches!(
@@ -1198,12 +1178,15 @@ fn unwritable(error: io::Error) -> Refusal {
     unavailable()
 }
 
-fn no_working_file(error: io::Error) -> Refusal {
+pub fn no_working_file(error: io::Error) -> Refusal {
     if let Some(refusal) = out_of_room(&error) {
         return refusal;
     }
-    tracing::error!(%error, "A working file was not made");
-    Refusal::new(Code::BlobStoreUnavailable, WORKING_FILES_REFUSED)
+    tracing::error!(%error, "A working file failed");
+    Refusal::new(
+        Code::BlobStoreUnavailable,
+        format!("{BLOB_FOLDER} cannot take working files now; try again later."),
+    )
 }
 
 fn joined<T>(outcome: std::result::Result<T, tokio::task::JoinError>) -> Result<T> {
@@ -1287,7 +1270,7 @@ impl Intake {
 }
 
 async fn discarded(disk: &Files, staged: Staged) -> io::Result<()> {
-    disk.within(CHECK_DEADLINE, move |_| {
+    disk.within(CHECK_DEADLINE, 0, move |_| {
         staged.discard();
         Ok(())
     })
@@ -1583,7 +1566,7 @@ impl App {
         let staged = self
             .blobs
             .disk
-            .within(self.blobs.check(), move |disk| {
+            .within(self.blobs.check(), 0, move |disk| {
                 Ok(room(&faults, disk, reserve, declared.unwrap_or(0))
                     .and_then(|()| disk.stage().map_err(unwritable)))
             })
@@ -1635,7 +1618,7 @@ impl App {
                 spooled.run();
                 Ok(())
             };
-            let _ = self.blobs.disk.within(CHECK_DEADLINE, removing).await;
+            let _ = self.blobs.disk.within(CHECK_DEADLINE, 0, removing).await;
         }
         placed
     }
@@ -1666,22 +1649,7 @@ impl App {
                 rows::queue_deletion(tx, &queued, &disk_id, "", &at)
             })
             .await?;
-        let (target, placed, faults) = (self.blobs.disk.clone(), hash.clone(), self.faults.clone());
-        let mut staged = staged;
-        self.blobs
-            .writing(&hash, size, async move {
-                let name = placed.clone();
-                target
-                    .run(move |disk| disk.publish(&mut staged, &placed))
-                    .await?;
-                faults.heal(name.as_str(), true);
-                Ok(())
-            })
-            .await
-            .map_err(|failure| match failure {
-                Failed::Late => unavailable(),
-                Failed::Io(error) => unwritable(error),
-            })?;
+        self.publish(staged, &hash, size).await?;
         Ok(Placed {
             recording: Recording {
                 blob: Blob {
@@ -1693,6 +1661,24 @@ impl App {
                 replicates: self.blobs.replicates(),
             },
             _held: held,
+        })
+    }
+
+    // Moves a sealed file to its blob's place. The caller holds the blob's lock.
+    async fn publish(&self, mut staged: Staged, hash: &Hash, size: u64) -> Result<()> {
+        let turn = self.blobs.disk.turn(self.blobs.check()).await;
+        let (turn, placed, faults) = (turn.map_err(unwritable)?, hash.clone(), self.faults.clone());
+        let placing = async move {
+            let name = placed.clone();
+            turn.run(move |disk| disk.publish(&mut staged, &placed))
+                .await?;
+            faults.heal(name.as_str(), true);
+            Ok(())
+        };
+        let written = self.blobs.writing(hash, size, placing).await;
+        written.map_err(|failure| match failure {
+            Failed::Late => unavailable(),
+            Failed::Io(error) => unwritable(error),
         })
     }
 
@@ -1953,7 +1939,7 @@ impl App {
                     let (faults, size) = (self.faults.clone(), found.blob.size_bytes);
                     self.blobs
                         .disk
-                        .within(self.blobs.check(), move |disk| {
+                        .within(self.blobs.check(), 0, move |disk| {
                             Ok(room(&faults, disk, reserve, size))
                         })
                         .await

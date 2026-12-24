@@ -107,10 +107,8 @@ impl Db {
         let opened = open::open(options, lock, &faults)?;
         let writer = writer::Writer::start(opened.writer, faults.clone())
             .map_err(|error| Failure::start(format!("The writer did not start: {error}")))?;
-        let readers = reader::Pool::new(opened.readers)
-            .map_err(|error| Failure::start(format!("The readers did not start: {error}")))?;
         Ok(Db {
-            readers,
+            readers: reader::Pool::new(opened.readers),
             writer,
             faults,
             held: Arc::default(),

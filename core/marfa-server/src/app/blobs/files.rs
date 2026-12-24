@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::Arc;
@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use super::disk::Disk;
 use super::hash::Hash;
-use super::threads::Threads;
+use super::store::CHECK_DEADLINE;
+use super::threads::{Thread, Threads};
 
 pub const CHUNK: usize = 256 * 1024;
 
@@ -41,24 +42,35 @@ impl Files {
 
     pub async fn within<T: Send + 'static>(
         &self,
-        limit: Duration,
+        check: Duration,
+        size: u64,
         work: impl FnOnce(&Disk) -> io::Result<T> + Send + 'static,
     ) -> io::Result<T> {
         let disk = self.0.clone();
-        self.0.threads().within(limit, move || work(&disk)).await
+        let work = move || work(&disk);
+        self.0.threads().within(check, size, work).await
     }
 
     pub fn wait<T: Send + 'static>(
         &self,
+        size: u64,
         work: impl FnOnce(&Disk) -> io::Result<T> + Send + 'static,
     ) -> io::Result<T> {
         let disk = self.0.clone();
-        self.0.threads().wait(move || work(&disk))
+        self.0.threads().wait(size, move || work(&disk))
     }
 
-    pub async fn open(&self, hash: &Hash) -> io::Result<FolderFile> {
+    // For work that something else times, which this keeps its wait for a thread out of.
+    pub async fn turn(&self, check: Duration) -> io::Result<Turn> {
+        Ok(Turn {
+            thread: self.0.threads().take(check).await?,
+            disk: self.0.clone(),
+        })
+    }
+
+    pub async fn open(&self, check: Duration, hash: &Hash) -> io::Result<FolderFile> {
         let hash = hash.clone();
-        self.run(move |disk| Ok(disk.file(disk.open_blob(&hash)?)))
+        self.within(check, 0, move |disk| Ok(disk.file(disk.open_blob(&hash)?)))
             .await
     }
 
@@ -70,8 +82,23 @@ impl Files {
     }
 }
 
+pub struct Turn {
+    thread: Thread,
+    disk: Arc<Disk>,
+}
+
+impl Turn {
+    pub async fn run<T: Send + 'static>(
+        self,
+        work: impl FnOnce(&Disk) -> io::Result<T> + Send + 'static,
+    ) -> io::Result<T> {
+        let Turn { thread, disk } = self;
+        thread.run(move || work(&disk)).await
+    }
+}
+
 // An open file of a folder, whose reads, writes and closing run on that folder's threads.
-// `Read` and `Write` block, each from the start of the file for every clone.
+// `Read` and `append` block, each from the start of the file for every clone.
 #[derive(Debug)]
 pub struct FolderFile {
     file: Option<Arc<File>>,
@@ -85,12 +112,6 @@ impl FolderFile {
             file: Some(Arc::new(file)),
             at: 0,
             threads,
-        }
-    }
-
-    fn close(&mut self) {
-        if let Some(file) = self.file.take().and_then(Arc::into_inner) {
-            self.threads.soon(move || drop(file));
         }
     }
 
@@ -110,14 +131,25 @@ impl FolderFile {
 
     // Up to `CHUNK` bytes of the `left` that follow `at`; none is a file that ended early.
     pub async fn read_at(&self, at: u64, left: u64) -> io::Result<Vec<u8>> {
-        self.run(move |file| {
-            let read = read_from(file, at, usize::try_from(left).unwrap_or(CHUNK))?;
+        let file = self.file()?;
+        let read = move || {
+            let read = read_from(&file, at, usize::try_from(left).unwrap_or(CHUNK))?;
             if read.is_empty() {
                 return Err(io::ErrorKind::UnexpectedEof.into());
             }
             Ok(read)
-        })
-        .await
+        };
+        self.threads
+            .within(CHECK_DEADLINE, left.min(CHUNK as u64), read)
+            .await
+    }
+
+    pub fn append(&mut self, bytes: Vec<u8>) -> io::Result<()> {
+        let (file, at, size) = (self.file()?, self.at, bytes.len() as u64);
+        self.threads
+            .wait(size, move || file.write_all_at(&bytes, at))?;
+        self.at += size;
+        Ok(())
     }
 }
 
@@ -140,34 +172,20 @@ impl Clone for FolderFile {
 
 impl Drop for FolderFile {
     fn drop(&mut self) {
-        self.close();
+        if let Some(file) = self.file.take().and_then(Arc::into_inner) {
+            self.threads.soon(move || drop(file));
+        }
     }
 }
 
 impl Read for FolderFile {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let (file, at, want) = (self.file()?, self.at, buffer.len());
-        let read = self.threads.wait(move || read_from(&file, at, want))?;
+        let read = self
+            .threads
+            .wait(want as u64, move || read_from(&file, at, want))?;
         buffer[..read.len()].copy_from_slice(&read);
         self.at += read.len() as u64;
         Ok(read.len())
-    }
-}
-
-impl Write for FolderFile {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let (file, at, bytes) = (self.file()?, self.at, bytes.to_vec());
-        let count = bytes.len();
-        if let Err(error) = self.threads.wait(move || file.write_all_at(&bytes, at)) {
-            // A `BufWriter` writes again when it is dropped, and would wait for the folder again.
-            self.close();
-            return Err(error);
-        }
-        self.at += count as u64;
-        Ok(count)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
     }
 }

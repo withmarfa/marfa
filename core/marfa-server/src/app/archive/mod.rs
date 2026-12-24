@@ -242,7 +242,7 @@ fn spool_files(
     cap: usize,
     listing: &[FileLine],
 ) -> Result<Spooled<()>> {
-    let mut files: Lines<()> = Lines::new(scratch, room)?;
+    let mut files: Lines<()> = Lines::new(scratch, room);
     for line in listing {
         let text = print(line)?;
         fits(FILES, files.lines + 1, &text, cap)?;
@@ -354,11 +354,11 @@ fn enforcement_unreadable() -> Refusal {
 
 // Archives that select their rows at once. Each writes its files meanwhile, so while the blob
 // folder does not answer they hold only half of the database's readers.
-pub struct Permit(Semaphore);
+pub struct Permit(Arc<Semaphore>);
 
 impl Default for Permit {
     fn default() -> Permit {
-        Permit(Semaphore::const_new(super::READERS / 2))
+        Permit(Arc::new(Semaphore::new(super::READERS / 2)))
     }
 }
 
@@ -463,27 +463,26 @@ impl App {
             bulk: self.bulk_cap(),
             line: self.archive_line_cap(),
         };
-        let selecting = self
-            .archiving
-            .0
-            .acquire()
-            .await
-            .map_err(|_| Refusal::internal("the archive permit has closed"))?;
+        let selecting = self.archiving.0.clone().acquire_owned().await;
+        // It goes with the read, which keeps its reader after a client that leaves.
+        let selecting =
+            selecting.map_err(|_| Refusal::internal("the archive permit has closed"))?;
         let selected = match backup_store {
             None => {
                 reading(self, caller, move |read| {
+                    let _selecting = selecting;
                     select(read, &ask, scratch, room, caps, None, rows)
                 })
                 .await?
             }
             Some(backup_store) => {
                 reading_background(self, caller, move |read| {
+                    let _selecting = selecting;
                     select(read, &ask, scratch, room, caps, Some(&backup_store), rows)
                 })
                 .await?
             }
         };
-        drop(selecting);
         let copies = if files {
             self.whole_copies(&selected.listed).await?
         } else {
@@ -583,10 +582,10 @@ fn select<W: RowSink>(
     rows: W,
 ) -> Result<Selected<W::Out>> {
     let Caps { bulk: cap, line } = caps;
-    let mut items: Lines<ItemNeed> = Lines::new(items, room.clone())?;
-    let mut versions: Lines<ItemNeed> = Lines::new(versions, room.clone())?;
-    let mut edges: Lines<EdgeNeed> = Lines::new(edges, room.clone())?;
-    let mut instance: Lines<InstanceNeed> = Lines::new(instance, room)?;
+    let mut items: Lines<ItemNeed> = Lines::new(items, room.clone());
+    let mut versions: Lines<ItemNeed> = Lines::new(versions, room.clone());
+    let mut edges: Lines<EdgeNeed> = Lines::new(edges, room.clone());
+    let mut instance: Lines<InstanceNeed> = Lines::new(instance, room);
     let caller = &read.caller;
     let catalog = &read.catalog;
     if let Some(type_id) = catalog.unreadable.first() {
@@ -1004,7 +1003,7 @@ impl RowSink for WholeRows {
         tables: &[CarriedTable],
         line: usize,
     ) -> Result<(Spooled<RowNeed>, u64)> {
-        let mut rows: Lines<RowNeed> = Lines::new(self.scratch, self.room)?;
+        let mut rows: Lines<RowNeed> = Lines::new(self.scratch, self.room);
         let mut reader = Rows::of(read);
         for table in tables {
             reader.read(read, table, |row| {
@@ -1067,7 +1066,7 @@ impl RowSink for PartedRows {
                 out.push(RowPart::Reused(part.clone()));
                 continue;
             }
-            let mut rows: Lines<()> = Lines::new((self.scratches)()?, self.room.clone())?;
+            let mut rows: Lines<()> = Lines::new((self.scratches)()?, self.room.clone());
             for table in run {
                 reader.read(read, table, |row| {
                     let text = row_text(&row, count + rows.lines + 1, line)?;
@@ -1082,7 +1081,7 @@ impl RowSink for PartedRows {
             });
         }
         if out.is_empty() {
-            let empty: Lines<()> = Lines::new((self.scratches)()?, self.room)?;
+            let empty: Lines<()> = Lines::new((self.scratches)()?, self.room);
             out.push(RowPart::Written {
                 sealed: empty.finish()?.sealed(),
                 mark: parts::mark(&writer, []),

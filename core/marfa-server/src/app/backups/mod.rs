@@ -27,9 +27,11 @@ use super::access::{Caller, Permission};
 use super::archive::{self, Out, Parted};
 use super::blobs::folder::{self as backup_folder, Area, Folder};
 use super::blobs::restore::Readable;
-use super::blobs::store::{ByteStream, Store};
+use super::blobs::store::{ByteStream, Store, file_stream, given};
 use super::blobs::upkeep::{Replicated, replicate_one};
-use super::blobs::{Attached, Blob, Hash, Retry, Wanted, folder_shortfall, unsettled};
+use super::blobs::{
+    Attached, BLOB_FOLDER, Blob, Hash, Retry, Wanted, folder_shortfall, no_working_file, unsettled,
+};
 use super::clock::Stamp;
 use super::faults::{HOLD_BACKUP_PUT, HOLD_BACKUP_READ};
 use super::housekeeping::{self, Report, Run};
@@ -583,7 +585,7 @@ async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<
                 let (message, at) = (refused.message.to_string(), app.clock.instant());
                 let (store, now) = (destination.id(), app.clock.stamp());
                 let in_store = refused.code == Code::BlobStoreUnavailable
-                    && refused.message != super::blobs::WORKING_FILES_REFUSED;
+                    && !refused.message.starts_with(BLOB_FOLDER);
                 if let Err(error) = app
                     .db
                     .write(Write::own(), move |tx| {
@@ -695,16 +697,12 @@ async fn put(app: &Arc<App>, destination: &Destination, asker: Option<&Caller>) 
     }
     let manifest = Manifest::new(archive, parts.iter().map(|out| out.part.clone()).collect());
     let written = manifest.to_bytes()?;
-    if let Destination::Folder(folder) = destination
-        && let Some(why) = folder_shortfall(
-            app,
-            &folder.files(),
-            &mut shared,
-            incoming.saturating_add(written.len() as u64),
-        )
-        .await
-    {
-        return Err(destination.failed_while("writing the backup", &why).await);
+    if let Destination::Folder(folder) = destination {
+        let taking = incoming.saturating_add(written.len() as u64);
+        let short = folder_shortfall(app, &folder.files(), &mut shared, taking).await;
+        if let Some(why) = destination.told("writing the backup", short).await? {
+            return Err(destination.failed_while("writing the backup", &why).await);
+        }
     }
     let last = storing.iter().max().copied();
     let mut sent = 0u64;
@@ -712,13 +710,9 @@ async fn put(app: &Arc<App>, destination: &Destination, asker: Option<&Caller>) 
         if let Some(sealed) = bytes
             && storing.contains(&at)
         {
-            let bytes = pause.watch(
-                parts::checked(
-                    super::blobs::store::file_stream(sealed.file(), 0, sealed.size),
-                    &part,
-                ),
-                last == Some(at),
-            );
+            let bytes = file_stream(sealed.file(), 0, sealed.size);
+            let (bytes, owed) = given(bytes);
+            let bytes = pause.watch(parts::checked(bytes, &part), last == Some(at));
             let stored = destination
                 .put(
                     app,
@@ -728,13 +722,15 @@ async fn put(app: &Arc<App>, destination: &Destination, asker: Option<&Caller>) 
                     bytes,
                 )
                 .await;
-            if let Err(error) = &stored
-                && parts::Changed::is(error)
-            {
-                return Err(Refusal::internal(
-                    "a part of the backup changed on the server's disk before it was stored",
-                ));
-            }
+            let stored = match stored {
+                Err(error) if parts::Changed::is(&error) => {
+                    return Err(Refusal::internal(
+                        "a part of the backup changed on the server's disk before it was stored",
+                    ));
+                }
+                Err(error) if owed.load(Ordering::Acquire) => return Err(no_working_file(error)),
+                stored => stored,
+            };
             let (_, tag) = destination
                 .told("storing a part of the backup", stored)
                 .await?;
@@ -1065,21 +1061,26 @@ async fn copy_files(
         let Some(blob) = blob else {
             return Err(purged_while_taken(&hash));
         };
-        let failed = match replicate_one(app, &target, &blob, &mut unreachable, shared).await? {
-            Replicated::Copied | Replicated::Passed => None,
+        let copied = replicate_one(app, &target, &blob, &mut unreachable, shared).await?;
+        let (why, unanswered) = match copied {
+            Replicated::Copied | Replicated::Passed => ("another task holds it".to_string(), false),
             Replicated::Unreadable => {
                 lost.push(hash);
                 continue;
             }
-            Replicated::Failed(why) => Some(why.unwrap_or_else(|| "no copy was made".to_string())),
+            Replicated::Failed(why) => (why, false),
+            Replicated::Unanswered(why) => (why, true),
         };
         let (store, looked) = (target.id().to_string(), hash.clone());
         let held = app
             .db
             .read(move |tx| Ok(!super::blobs::held_in(tx, &store, [looked])?.is_empty()))
             .await?;
+        if !held && unanswered {
+            let message = format!("{BLOB_FOLDER} failed while copying the file {hash}: {why}");
+            return Err(Refusal::new(Code::BlobStoreUnavailable, message));
+        }
         if !held {
-            let why = failed.unwrap_or_else(|| "another task holds it".to_string());
             return Err(destination
                 .failed_while(&format!("copying the file {hash}"), &why)
                 .await);
