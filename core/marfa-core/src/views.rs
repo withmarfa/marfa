@@ -107,7 +107,7 @@ impl Core {
                     offset.unwrap_or(0)
                 ),
             };
-            let rows = store::items_where(
+            let mut rows = store::items_where(
                 conn,
                 &scope.clauses.join(" AND "),
                 &order,
@@ -115,6 +115,7 @@ impl Core {
                 &scope.values,
                 unreadable,
             )?;
+            store::restored::at_version_shown(conn, &mut rows)?;
             Ok(Rows { rows, completeness }.map(|item| {
                 let shown = scope.catalog.shown_unreadable(&item, unreadable);
                 (item, shown)

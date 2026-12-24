@@ -81,6 +81,11 @@ const MINTED_ID_SHAPE: &str = "00000000-0000-7000-8000-000000000000";
 
 fn refuse_unmakeable_create(catalog: &marfa_rules::catalog::Catalog, draft: &Draft) -> Result<()> {
     refuse_invalid_names(&draft.tags, &draft.properties)?;
+    if draft.base_version.is_some_and(|base| base < 0) {
+        return Err(CoreError::Invalid(
+            "a create names a version only the copy shows, over text that waits to become a conflicted copy; update the item instead".into(),
+        ));
+    }
     if let Some(id) = &draft.id {
         marfa_rules::validation::id("id", id)?;
     }
@@ -438,6 +443,9 @@ pub(crate) fn queue_update(
             "an update to {id} carries no version; name the version the edit was based on"
         )));
     };
+    let shown_over =
+        base < 0 && base == -held.version && !store::restored::waiting_copies(tx, id)?.is_empty();
+    let base = if shown_over { held.version } else { base };
     if edit.clear_occurred_at && edit.occurred_at.is_some() {
         return Err(CoreError::Invalid(
             "an edit sets the item's time or clears it, not both".into(),
@@ -714,6 +722,10 @@ pub(crate) fn queue_update(
     }
     if edit.exact {
         store::refuse_when_moved(tx, &queued.id)?;
+    }
+    // On 0 the edit waits for the create's answer, which judges it.
+    if base > 0 && read.is_some() {
+        crate::drain::place_queued(tx, &queued)?;
     }
     Ok(queued)
 }

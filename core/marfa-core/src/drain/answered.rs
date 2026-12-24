@@ -80,11 +80,14 @@ impl Walk<'_> {
         let recovered = if sent.applied {
             crate::recovery::Answered::Ordinary
         } else {
-            match crate::recovery::answered(pass.core, pass.http, pass.stop, row, &sent.answer)? {
-                crate::recovery::Answered::Ordinary => {
+            match crate::recovery::answered(pass.core, pass.http, pass.stop, row, &sent.answer) {
+                Ok(crate::recovery::Answered::Ordinary) => {
                     crate::recovery::copy_answered(pass.core, row, &sent.answer)?
                 }
-                recovered => recovered,
+                Ok(recovered) => recovered,
+                // Sent again under its key, the write is answered as it was now.
+                Err(error) if error.is_environmental() => return self.unread(pass, row, &error),
+                Err(error) => return Err(error),
             }
         };
         match recovered {

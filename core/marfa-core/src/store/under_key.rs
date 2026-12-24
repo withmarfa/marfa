@@ -1,6 +1,5 @@
 //! What the copy showed under a create's natural key when it was queued, kept as what the create read. `queue-and-verdicts/keyed-create-keeps-edges` and `queue-and-verdicts/keyed-create-edit-shown` judge by it.
 
-use super::stamps::beneath_item;
 use super::verdicts::{payload_of, read_of, record_read};
 use crate::error::CoreError;
 use crate::model::{Draft, QueuedWrite};
@@ -65,17 +64,13 @@ pub(crate) fn shown_of(
 ) -> Result<Vec<Value>, CoreError> {
     let mut held = Vec::new();
     for item in items {
-        let mut shown = Vec::new();
         let laid: Option<String> = conn
             .prepare_cached("SELECT properties FROM items WHERE id = ?1")?
             .query_row([&item.id], |row| row.get(0))?;
         // Properties that do not read were not shown.
-        shown.extend(laid.and_then(|laid| serde_json::from_str::<Map<String, Value>>(&laid).ok()));
-        shown.extend(beneath_item(conn, &item.id)?.map(|beneath| beneath.properties));
-        for properties in &mut shown {
-            properties.retain(|key, _| !named.properties.contains_key(key));
-        }
-        shown.dedup();
+        let shown = laid.and_then(|laid| serde_json::from_str::<Map<String, Value>>(&laid).ok());
+        let mut shown = shown.unwrap_or_default();
+        shown.retain(|key, _| !named.properties.contains_key(key));
         held.push(json!({
             "source": item.source,
             "properties": shown,
@@ -166,8 +161,7 @@ pub(crate) fn properties_shown(
 ) -> Result<Vec<Map<String, Value>>, CoreError> {
     let read = read_value(conn, create)?;
     Ok(held_of(&read, Some(source))
-        .flat_map(|held| listed(held.get("properties")))
-        .filter_map(Value::as_object)
+        .filter_map(|held| held["properties"].as_object())
         .cloned()
         .collect())
 }

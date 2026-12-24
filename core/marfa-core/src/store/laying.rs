@@ -288,12 +288,19 @@ pub(super) fn lay_write(
         }
         WriteKind::UpdateItem => {
             if let Some(Value::Object(properties)) = payload.get("properties") {
+                // A body that asks for a conflicted copy names the whole item, of which the edit changed what it read.
+                let copy = payload.get("conflicted_copy_of").is_some();
                 let read = match read {
-                    Some(read) if replaces_properties(payload) => {
+                    Some(read) if copy || replaces_properties(payload) => {
                         read.get("properties").and_then(Value::as_object).cloned()
                     }
                     _ => None,
                 };
+                let mut properties = properties.clone();
+                if let Some(read) = read.as_ref().filter(|_| copy) {
+                    properties.retain(|key, _| read.contains_key(key));
+                }
+                let properties = &properties;
                 if let Some(read) = read {
                     lay_changes(&mut item.properties, properties, &read);
                     if row.base_version == Some(item.version) {
@@ -666,7 +673,7 @@ pub fn readdress_item_edit(conn: &Connection, id: &str, to: &str) -> Result<(), 
 }
 
 /// Only edits never sent: a sent body is fixed by the key it went under, and
-/// a changed one is refused as that key reused.
+/// a changed one is refused as that key reused. Nor one whose body asks for a conflicted copy, which names no base.
 pub fn edits_behind(
     conn: &Connection,
     answered: &QueuedWrite,
@@ -693,6 +700,7 @@ pub fn unsent_writes_behind(
           WHERE kind = ?1 AND {column} = ?2 AND sent = 0
             AND (verdict IS NULL OR verdict = ?3)
             AND seq > (SELECT seq FROM queue WHERE id = ?4)
+            AND id NOT IN (SELECT write_id FROM recoveries WHERE phase = 'copy')
           ORDER BY seq"
     ))?;
     let behind = statement

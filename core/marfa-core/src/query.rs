@@ -34,7 +34,9 @@ pub(crate) fn list_with(
     unreadable: &mut Unreadable,
 ) -> Result<Vec<Item>> {
     let selection = selection(conn, catalog, filters, sort)?;
-    selection.items(conn, unreadable)
+    let mut items = selection.items(conn, unreadable)?;
+    store::restored::at_version_shown(conn, &mut items)?;
+    Ok(items)
 }
 
 pub(crate) fn list_ids(

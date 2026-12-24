@@ -8850,11 +8850,11 @@ When the server refuses a body's edge create because the edge exists, a device M
 
 ### `device/body-edge-lost`
 
-When the write a body's edges were made from is answered `conflicted` on the body, a device MUST take those edge writes out of the queue unsent.
+When the write a body's edges were made from is answered `conflicted` on the body, or the device keeps that write as a conflicted copy (`device/conflicted-copy-door`), a device MUST take those edge writes out of the queue unsent.
 
-**Reason:** the server kept another body on the item and wrote this one to a conflicted copy (`queue-and-verdicts/success-conflicted`), so the edges this body asked for are not the item's: a link taken out of the losing body would delete an edge the kept body names.
+**Reason:** the server kept another body on the item and wrote this one to a conflicted copy (`queue-and-verdicts/success-conflicted`), so the edges this body asked for are not the item's: a link taken out of the losing body would delete an edge the kept body names. The server draws the edges of a conflicted copy with the copy.
 
-**Tests:** `device/body-edges-live.test.ts › sends no edge write whose body lost to another device's, and keeps the edge the kept body names`.
+**Tests:** `device/body-edges-live.test.ts › sends no edge write whose body lost to another device's, and keeps the edge the kept body names`, `device/behind-a-create-live.test.ts › draws a link in text that became a conflicted copy from the copy alone`.
 
 ### `device/body-edge-followed-copy`
 

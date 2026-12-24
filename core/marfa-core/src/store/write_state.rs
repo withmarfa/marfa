@@ -239,6 +239,25 @@ pub(crate) fn refuse_when_moved(conn: &Connection, id: &str) -> Result<(), CoreE
     meta_set(conn, &format!("{REFUSED_WHEN_MOVED}{id}"), "1")
 }
 
+const UNSHOWN: &str = "unshown";
+
+/// Whether an exact edit was made over text the server's item does not hold, and so names a base it is refused on.
+pub(crate) fn note_exact_unshown(
+    conn: &Connection,
+    id: &str,
+    unshown: bool,
+) -> Result<(), CoreError> {
+    if refused_when_moved(conn, id)? {
+        let value = if unshown { UNSHOWN } else { "1" };
+        meta_set(conn, &format!("{REFUSED_WHEN_MOVED}{id}"), value)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn exact_unshown(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    Ok(meta_get(conn, &format!("{REFUSED_WHEN_MOVED}{id}"))?.as_deref() == Some(UNSHOWN))
+}
+
 pub(crate) fn refused_when_moved(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(meta_get(conn, &format!("{REFUSED_WHEN_MOVED}{id}"))?.is_some())
 }

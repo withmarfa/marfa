@@ -1038,9 +1038,11 @@ pub struct UpdateArgs {
     /// Repeat it to remove more than one.
     #[arg(long = "clear-property", value_name = "NAME")]
     pub clear_properties: Vec<String>,
-    /// The version the edit was based on. Required: the device refuses an
-    /// update that names no version, as the server does.
-    #[arg(long)]
+    /// The version the edit was based on, as the item was read. Required: the
+    /// device refuses an update that names no version, as the server does. An
+    /// item reads at a negative version while text over it waits to become a
+    /// conflicted copy.
+    #[arg(long, allow_negative_numbers = true)]
     pub version: Option<i64>,
     /// The natural key to move the item to. The server refuses one another
     /// item already holds, so a rename does not take a name off a note.

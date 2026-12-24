@@ -141,6 +141,15 @@ An edit queued with `exact` set (on `Edit` in Swift and Node, `--exact` on `devi
 - While the edit waits, the copy shows it only over the version it names, or behind a create or edit of the same item from this copy that the server has yet to answer. Over a later version it shows nothing (`queue-and-verdicts/laid-update-exact`).
 - Behind this copy's own create or edit, it moves to the version that write makes from its base, and so is not refused for this copy's own change. Where the server merged into that write another writer's change, it is refused (`queue-and-verdicts/exact-update-behind-own`).
 
+## Save on the version the copy shows
+
+Name the version the item was read at in every edit, one of 0 or less included:
+
+- **0:** the item's create waits for an answer.
+- **Less than 0:** an edit of the item waits to become a conflicted copy, so the copy shows its text over the server's item. The version is minus the server's, such as -3 over version 3 (`queue-and-verdicts/waiting-copy-version`).
+
+An edit that names the negative version is taken as made on the text the copy shows. Once the conflicted copy is made, or a catch-up moves the server's item, the item shows another version, and an edit that still names the earlier one is refused `Invalid`: read the item again (`queue-and-verdicts/waiting-copy-late-save`).
+
 ## Release a write only for the reason it is blocked
 
 Use `releaseIfBlocked(id:reason:)` in Swift or `releaseIfBlocked(id, reason)` in Node to retry one write for a reason the app can handle. The core checks the ID and reason in the release transaction. A missing write or a different reason returns `false` and leaves the queue and copy unchanged. A match follows the usual release rules, including releasing the whole row batch and giving a write blocked `key_spent` a fresh key. Under those rules a match can also return `false`: a write blocked `record_unread` is held `instance_changed` where the copy is built from another instance (see "A store that cannot be read").

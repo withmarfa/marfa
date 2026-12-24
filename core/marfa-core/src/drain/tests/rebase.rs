@@ -578,7 +578,7 @@ fn an_exact_edit_behind_its_own_create_moves_onto_the_version_the_create_made() 
 }
 
 #[test]
-fn an_exact_edit_does_not_go_back_onto_the_base_of_one_that_did_not_land() {
+fn an_exact_edit_goes_back_onto_the_base_of_one_that_did_not_land_as_any_edit_does() {
     let conn = store::testing::conn();
     let body = json!({ "version": 3, "properties": { "body": "first" } }).to_string();
     let ahead = store::enqueue(
@@ -589,10 +589,11 @@ fn an_exact_edit_does_not_go_back_onto_the_base_of_one_that_did_not_land() {
         },
     )
     .unwrap();
-    let (exact, witness) = exact_and_not(&conn, 4, &[]);
+    let (exact, other) = exact_and_not(&conn, 4, &[]);
     move_edits_back(&conn, &ahead).unwrap();
-    assert_eq!(based_on(&conn, &exact.id), (Some(4), Some(4)));
-    assert_eq!(based_on(&conn, &witness.id), (Some(3), Some(3)));
+    for edit in [exact, other] {
+        assert_eq!(based_on(&conn, &edit.id), (Some(3), Some(3)));
+    }
 }
 
 fn conflicted(copy: &str, strategy: &str) -> crate::wire::WireWriteAnswer {

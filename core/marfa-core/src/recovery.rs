@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use rusqlite::Connection;
 
 use crate::catch_up::ask_unless_stopped;
-use crate::drain::{Base, decide_edits_behind, let_go_outside_slice, move_edits_behind_copy};
+use crate::drain::{Base, decide_edits_behind, let_go_outside_slice, place_edits_behind};
 use crate::error::CoreError;
 use crate::http::{Answer, Http};
 use crate::model::{
@@ -300,7 +300,18 @@ fn held(
             conflicted_copy_id: None,
         },
     )?;
+    // Kept writes of one item are judged each on its own release.
+    let base = match store::restored::recovery(&tx, &row.id)? {
+        Some(recovery) if recovery.phase == Phase::Unproven => Base::of(&tx, row)?,
+        _ => None,
+    };
+    if let Some(base) = &base {
+        place_edits_behind(&tx, row, None, server, base)?;
+    }
     store::take_server_item(&tx, server, None, &catalog)?;
+    if let Some(base) = &base {
+        decide_edits_behind(&tx, row, &server.id, base)?;
+    }
     if let Some(id) = let_go {
         store::forget_item(&tx, id)?;
     }
@@ -715,23 +726,17 @@ fn copied(
         )?;
     }
     if let Some((original, read)) = &original {
-        let edited = match (row.kind, row.base_version, &recovery.copy) {
-            (WriteKind::UpdateItem, Some(version), Some(copy)) => Some((
-                copy,
-                Base {
-                    version,
-                    print: store::base_fingerprint(&tx, &row.id)?,
-                },
-            )),
-            _ => None,
-        };
-        if let Some((copy, base)) = &edited {
-            move_edits_behind_copy(&tx, row, copy, &recovery.copy_id, original, base)?;
+        let base = Base::of(&tx, row)?;
+        if let (Some(base), Some(copy)) = (&base, &recovery.copy) {
+            let kept = Some((copy, recovery.copy_id.as_str()));
+            place_edits_behind(&tx, row, kept, original, base)?;
         }
         store::take_server_item(&tx, original, None, &catalog)?;
-        if let Some((_, base)) = &edited {
+        if let Some(base) = &base {
             decide_edits_behind(&tx, row, &original.id, base)?;
         }
+        // An editor that read the item at version 0 may have read what the copy keeps.
+        store::forget_made(&tx, &original.id)?;
         if let Some(listed) = read.get("listed").and_then(serde_json::Value::as_bool) {
             crate::reach::set_listed(&tx, &original.id, listed)?;
         }

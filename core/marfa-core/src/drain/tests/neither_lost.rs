@@ -1,0 +1,664 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+use marfa_rules::conflict::{self, ItemFields, MergePolicy, Stale, Strategy, same};
+use serde_json::{Map, Value};
+
+use super::*;
+use crate::model::{Draft, Edit};
+use crate::scripted::{self, Answer as Scripted, Seen, Then};
+use crate::tier_tests::make_library_copy;
+
+type Properties = Map<String, Value>;
+
+const THEIRS: &str = "01a00000-0000-7000-8000-000000000000";
+const FIELDS: [&str; 2] = ["title", "body"];
+
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, most: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % most
+    }
+
+    fn one_in(&mut self, odds: u64) -> bool {
+        self.below(odds) == 0
+    }
+}
+
+fn print_of(properties: &Properties, key: Option<&str>) -> Option<String> {
+    crate::fingerprints::of_item(
+        "core.note",
+        Some("library"),
+        "2026-01-01T00:00:00.000Z",
+        key,
+        properties,
+    )
+}
+
+struct Row {
+    key: Option<String>,
+    versions: Vec<Properties>,
+    updated: u64,
+}
+
+impl Row {
+    fn now(&self) -> &Properties {
+        self.versions.last().unwrap()
+    }
+
+    fn version(&self) -> i64 {
+        self.versions.len() as i64
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Fault {
+    None,
+    CopiesDropped,
+    CopiesRefused,
+    WritesDropped,
+    ReadsDropped,
+}
+
+struct Server {
+    rows: HashMap<String, Row>,
+    events: Vec<Value>,
+    clock: u64,
+    kept: HashMap<String, (u16, Value)>,
+    fault: Fault,
+    lose: bool,
+    // What the copy showed where a person typed each value.
+    over: HashMap<String, Vec<Value>>,
+    landed: HashSet<String>,
+    wrong: Vec<String>,
+}
+
+impl Server {
+    fn shown(&self, id: &str) -> Value {
+        let row = &self.rows[id];
+        json!({
+            "id": id, "type": "core.note", "properties": row.now(), "state": "active",
+            "tier": "library", "version": row.version(), "schema_version": 1,
+            "source": "reader", "source_id": row.key,
+            "fingerprint": print_of(row.now(), row.key.as_deref()),
+            "occurred_at": "2026-01-01T00:00:00.000Z", "created_at": "2026-01-01T00:00:00.000Z",
+            "updated_at": format!("2026-01-02T{:02}:{:02}:{:02}.000Z", row.updated / 3600, row.updated / 60 % 60, row.updated % 60),
+            "last_activity_at": "2026-01-02T00:00:00.000Z",
+        })
+    }
+
+    fn write(&mut self, id: &str, properties: Properties) {
+        for value in properties.values().filter_map(Value::as_str) {
+            self.landed.insert(value.into());
+        }
+        self.clock += 1;
+        let clock = self.clock;
+        let row = self.rows.get_mut(id).unwrap();
+        row.versions.push(properties);
+        row.updated = clock;
+        let payload = json!({
+            "event_type": "item.updated", "item": self.shown(id),
+            "metadata": { "tags": [] }, "listed": true,
+        });
+        self.events.push(payload);
+    }
+
+    fn typed_over(&self, value: &Value, was: &Value) -> bool {
+        let shown = value.as_str().and_then(|value| self.over.get(value));
+        shown
+            .into_iter()
+            .flatten()
+            .any(|over| over == was || self.typed_over(over, was))
+    }
+
+    fn edit(&mut self, id: &str, body: &Value) -> (u16, Value) {
+        let current = self.rows[id].now().clone();
+        let version = self.rows[id].version();
+        let named = body["version"].as_i64().unwrap();
+        let whole = store::replaces_properties(body);
+        let sent = body["properties"].as_object().cloned().unwrap_or_default();
+        let key = self.rows[id].key.clone();
+        let refused = |code: &str| {
+            let error =
+                json!({ "error": { "code": code, "message": code }, "current": self.shown(id) });
+            (409, error)
+        };
+        let ancestor = usize::try_from(named - 1)
+            .ok()
+            .and_then(|at| self.rows[id].versions.get(at));
+        let proven = ancestor.filter(|ancestor| {
+            body["fingerprint"].is_null()
+                || body["fingerprint"].as_str().map(str::to_string)
+                    == print_of(ancestor, key.as_deref())
+        });
+        if body["version_match"] == "exact" && (named != version || proven.is_none()) {
+            return refused("version_conflict");
+        }
+        let Some(ancestor) = proven.cloned() else {
+            return refused("ancestor_unavailable");
+        };
+        let mut resolution = Value::Null;
+        let next = if named == version {
+            conflict::laid_over(&current, &sent, whole)
+        } else {
+            let cleared: Vec<String> = ancestor
+                .keys()
+                .filter(|name| whole && !sent.contains_key(*name))
+                .cloned()
+                .collect();
+            let fields = ItemFields::default();
+            let stale = Stale {
+                sent: &sent,
+                cleared: &cleared,
+                fields: &fields,
+                current: &current,
+                current_fields: &fields,
+                ancestor: &ancestor,
+                ancestor_fields: &fields,
+            };
+            let detection = conflict::detect(&stale);
+            match detection.merged {
+                Some(merged) => merged,
+                None => {
+                    let policy = MergePolicy {
+                        default: Some(Strategy::KeepBothCopies),
+                        ..Default::default()
+                    };
+                    let plan = conflict::plan(&stale, &detection, &policy);
+                    let copy = uuid::Uuid::now_v7().to_string();
+                    let kept = conflict::copy_properties(&stale, &plan.keep_both);
+                    self.make(&copy, None, kept);
+                    let strategy: Map<String, Value> = plan
+                        .strategies
+                        .iter()
+                        .map(|(name, strategy)| (name.clone(), strategy.word().into()))
+                        .collect();
+                    resolution = json!({
+                        "fields": detection.conflicting, "strategy": strategy,
+                        "conflicted_copy_id": copy, "ancestor_version": named,
+                    });
+                    plan.merged
+                }
+            }
+        };
+        for field in FIELDS {
+            let [was, now] = [&current, &next].map(|held| held.get(field).unwrap_or(&Value::Null));
+            if !same(was, now) && is_theirs(was) && !self.typed_over(now, was) {
+                self.wrong
+                    .push(format!("{now} replaced {was}, which its person never saw"));
+            }
+        }
+        let stands = resolution.is_null() && same(&next.clone().into(), &current.into());
+        if !stands {
+            self.write(id, next);
+        }
+        let mut answer = json!({ "item": self.shown(id), "acknowledged": stands });
+        if !resolution.is_null() {
+            answer["conflict_resolution"] = resolution;
+        }
+        (200, answer)
+    }
+
+    fn make(&mut self, id: &str, key: Option<String>, properties: Properties) {
+        self.rows.insert(
+            id.into(),
+            Row {
+                key,
+                versions: Vec::new(),
+                updated: 0,
+            },
+        );
+        self.write(id, properties);
+    }
+
+    fn create(&mut self, body: &Value) -> (u16, Value) {
+        let sent = body["properties"].as_object().cloned().unwrap_or_default();
+        let id = body["id"].as_str().map(str::to_string);
+        if body.get("conflicted_copy_of").is_some() {
+            if self.fault == Fault::CopiesRefused {
+                let error = json!({ "error": { "code": "link_taken", "message": "taken" } });
+                return (409, error);
+            }
+            let id = id.unwrap();
+            if self.rows.contains_key(&id) {
+                return (
+                    200,
+                    json!({ "item": self.shown(&id), "acknowledged": true }),
+                );
+            }
+            self.make(&id, None, sent);
+            return (201, json!({ "item": self.shown(&id) }));
+        }
+        let next = conflict::laid_over(self.rows[THEIRS].now(), &sent, false);
+        let stands = same(
+            &next.clone().into(),
+            &self.rows[THEIRS].now().clone().into(),
+        );
+        if !stands {
+            self.write(THEIRS, next);
+        }
+        (
+            200,
+            json!({ "item": self.shown(THEIRS), "acknowledged": stands }),
+        )
+    }
+
+    fn answer(&mut self, seen: &Seen) -> Scripted {
+        let path: Vec<&str> = seen.path.trim_matches('/').split('/').collect();
+        let body: Value = serde_json::from_slice(&seen.body).unwrap_or_default();
+        let write = seen.method != "GET" && path != ["items", "lookup"];
+        if write && self.fault == Fault::WritesDropped
+            || !write && path[0] == "items" && self.fault == Fault::ReadsDropped
+            || body.get("conflicted_copy_of").is_some() && self.fault == Fault::CopiesDropped
+        {
+            return Scripted::Dropped;
+        }
+        if write {
+            let key = seen.idempotency_key.clone().unwrap();
+            let replayed = self.kept.contains_key(&key);
+            let (status, answer) = match self.kept.get(&key) {
+                Some(kept) => kept.clone(),
+                None if seen.method == "PATCH" => self.edit(path[1], &body),
+                None => self.create(&body),
+            };
+            self.kept.insert(key, (status, answer.clone()));
+            if std::mem::take(&mut self.lose) {
+                return Scripted::Dropped;
+            }
+            let mut answer = scripted::json(status, &answer.to_string());
+            if let Scripted::Json { headers, .. } = &mut answer
+                && replayed
+            {
+                headers.push(("Idempotency-Replayed".into(), "true".into()));
+            }
+            return answer;
+        }
+        match path.as_slice() {
+            [""] => scripted::root(scripted::INSTANCE),
+            ["events"] => self.stream(seen),
+            ["types"] => scripted::certified(scripted::types(&[("core.note", None)])),
+            ["edge-types"] => scripted::certified(scripted::edge_types(&[])),
+            ["items", "lookup"] => {
+                let mut item = self.shown(THEIRS);
+                item["edges"] = json!({});
+                let found = json!({ "data": [item], "tombstones": [] });
+                scripted::json(200, &found.to_string())
+            }
+            ["items", id, "versions"] => {
+                let row = &self.rows[*id];
+                let data: Vec<Value> = (1..)
+                    .zip(&row.versions)
+                    .map(|(version, properties)| {
+                        json!({
+                            "version": version, "type": "core.note", "tier": "library",
+                            "occurred_at": "2026-01-01T00:00:00.000Z", "source_id": row.key,
+                            "properties": properties,
+                            "fingerprint": print_of(properties, row.key.as_deref()),
+                        })
+                    })
+                    .collect();
+                let page = json!({ "data": data, "next_cursor": null });
+                scripted::json(200, &page.to_string())
+            }
+            ["items", id] if self.rows.contains_key(*id) => {
+                let whole =
+                    json!({ "item": self.shown(id), "metadata": { "tags": [] }, "listed": true });
+                scripted::certified(scripted::json(200, &whole.to_string()))
+            }
+            _ => scripted::certified(scripted::refusal(404, "item_not_found")),
+        }
+    }
+
+    fn stream(&self, seen: &Seen) -> Scripted {
+        const FIRST: usize = 11;
+        let from: usize = seen.last_event_id.as_deref().unwrap().parse().unwrap();
+        let head = (self.events.len() + FIRST - 1).max(from);
+        let mut frames = vec![scripted::copy_marker("stream_cursor", &head.to_string())];
+        for (at, payload) in self.events.iter().enumerate().skip(from + 1 - FIRST) {
+            frames.push(scripted::event(
+                &(at + FIRST).to_string(),
+                "item.updated",
+                &payload.to_string(),
+            ));
+        }
+        frames.push(scripted::copy_marker("stream_live", &head.to_string()));
+        scripted::stream(frames, Then::End)
+    }
+}
+
+fn is_theirs(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|value| value.starts_with("their"))
+}
+
+// The item as an editor opened it.
+struct Read {
+    id: String,
+    version: i64,
+    properties: Properties,
+}
+
+struct Run {
+    core: Core,
+    server: Arc<Mutex<Server>>,
+    rng: Rng,
+    created: String,
+    // What the copy showed under the key as each create was queued.
+    under_key: Vec<Properties>,
+    made: u32,
+    told: Vec<String>,
+    _answers: scripted::Scripted,
+}
+
+impl Run {
+    fn new(seed: u64) -> Run {
+        let mut rows = Server {
+            rows: HashMap::new(),
+            events: Vec::new(),
+            clock: 0,
+            kept: HashMap::new(),
+            fault: Fault::None,
+            lose: false,
+            over: HashMap::new(),
+            landed: HashSet::new(),
+            wrong: Vec::new(),
+        };
+        let theirs = json!({ "title": "their title", "body": "their body" });
+        rows.make(
+            THEIRS,
+            Some("article-1".into()),
+            theirs.as_object().unwrap().clone(),
+        );
+        let server = Arc::new(Mutex::new(rows));
+        let scripted = scripted::Scripted::start();
+        let core = Core::open_in_memory(Some(crate::Server {
+            url: scripted.url(),
+            key: "k".into(),
+        }))
+        .unwrap();
+        make_library_copy(&core);
+        store::mark_read_only_read(&core.conn().unwrap()).unwrap();
+        let answering = Arc::clone(&server);
+        scripted.answer_by(move |seen| answering.lock().unwrap().answer(seen));
+        let mut run = Run {
+            core,
+            server,
+            rng: Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1),
+            created: String::new(),
+            under_key: Vec::new(),
+            made: 0,
+            told: Vec::new(),
+            _answers: scripted,
+        };
+        run.create("their title".into());
+        run
+    }
+
+    // Saves the item by its natural key, as an app does that does not know whether the server holds it.
+    fn create(&mut self, title: Value) {
+        self.told.push(format!("create {title}"));
+        let held = self.core.held_items().unwrap().rows;
+        self.under_key.extend(
+            held.into_iter()
+                .filter(|item| item.source_id.is_some())
+                .map(|item| item.properties),
+        );
+        let mut properties = Properties::new();
+        properties.insert("title".into(), title);
+        let created = self
+            .core
+            .create_item(&Draft {
+                r#type: "core.note".into(),
+                properties,
+                source: Some("reader".into()),
+                source_id: Some("article-1".into()),
+                occurred_at: Some("2026-01-01T00:00:00.000Z".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        self.created = created.id;
+    }
+
+    fn queue(&self) -> Vec<QueuedWrite> {
+        store::queued_writes(&self.core.conn().unwrap()).unwrap()
+    }
+
+    fn read(&self) -> Option<Read> {
+        let id = self.item();
+        let item = self
+            .core
+            .get(&id)
+            .unwrap_or_else(|error| panic!("{error:?}\n{}", self.told.join("\n")))?;
+        Some(Read {
+            id,
+            version: item.version,
+            properties: item.properties,
+        })
+    }
+
+    fn item(&self) -> String {
+        self.queue()
+            .iter()
+            .find(|row| row.id == self.created)
+            .and_then(|row| row.item_id.clone())
+            .unwrap()
+    }
+
+    fn save(&mut self, read: &Read) {
+        let (whole, form) = (self.rng.one_in(4), self.rng.one_in(2));
+        let mut properties = if whole || form {
+            read.properties.clone()
+        } else {
+            Properties::new()
+        };
+        let mut typed = Vec::new();
+        let first = self.rng.below(2) as usize;
+        for field in &FIELDS[first..=first + usize::from(first == 0 && self.rng.one_in(3))] {
+            self.made += 1;
+            let value = format!("my {field} {}", self.made);
+            let shown = match read.properties.get(*field) {
+                Some(shown) => vec![shown.clone()],
+                None => self
+                    .under_key
+                    .iter()
+                    .filter_map(|shown| shown.get(*field).cloned())
+                    .collect(),
+            };
+            properties.insert((*field).into(), value.clone().into());
+            typed.push((value, shown));
+        }
+        let edit = Edit {
+            properties,
+            base_version: Some(read.version),
+            replace_properties: whole,
+            exact: self.rng.one_in(5),
+            ..Default::default()
+        };
+        self.server
+            .lock()
+            .unwrap()
+            .over
+            .extend(typed.iter().cloned());
+        let saved = self.core.update_item(&read.id, &edit);
+        self.told.push(format!(
+            "save {:?} exact {} whole {whole} on {} {:?}: {:?}",
+            edit.properties,
+            edit.exact,
+            read.version,
+            read.properties,
+            saved.as_ref().map(|_| ())
+        ));
+        if saved.is_err() {
+            let mut server = self.server.lock().unwrap();
+            for (value, _) in &typed {
+                server.over.remove(value);
+            }
+        }
+    }
+
+    fn turn(&mut self, open: &mut Option<Read>) {
+        match self.rng.below(14) {
+            0..=3 => {
+                if let Some(read) = self.read() {
+                    self.save(&read);
+                }
+            }
+            4 => *open = self.read(),
+            5 | 12 => {
+                if let Some(read) = open.take() {
+                    self.save(&read);
+                }
+            }
+            6 => {
+                self.made += 1;
+                let field = FIELDS[self.rng.below(2) as usize];
+                let value = format!("their {field} {}", self.made);
+                self.told.push(format!("write {value}"));
+                let mut server = self.server.lock().unwrap();
+                let mut next = server.rows[THEIRS].now().clone();
+                next.insert(field.into(), value.into());
+                server.write(THEIRS, next);
+            }
+            7 | 8 => self.drain(),
+            9 => {
+                let caught_up = self.core.catch_up();
+                self.told.push(format!("catch up {:?}", caught_up.err()));
+            }
+            10 => {
+                let fault = [
+                    Fault::None,
+                    Fault::CopiesDropped,
+                    Fault::CopiesRefused,
+                    Fault::WritesDropped,
+                    Fault::ReadsDropped,
+                ][self.rng.below(5) as usize];
+                let lose = self.rng.one_in(3);
+                self.told.push(format!("{fault:?}, answer lost {lose}"));
+                let mut server = self.server.lock().unwrap();
+                (server.fault, server.lose) = (fault, lose);
+            }
+            11 => self.release(),
+            _ => {
+                if let Some(shown) = self.read() {
+                    self.create(shown.properties["title"].clone());
+                }
+            }
+        }
+    }
+
+    fn drain(&mut self) {
+        let report = self
+            .core
+            .drain()
+            .unwrap_or_else(|error| panic!("{error:?}\n{}", self.told.join("\n")));
+        self.told.push(format!("drain {:?}", report.unavailable));
+    }
+
+    fn release(&mut self) {
+        self.told.push("release".into());
+        for row in self.queue() {
+            if row.verdict == Some(Verdict::Blocked) {
+                self.core.release(&row.id).unwrap();
+            }
+        }
+    }
+
+    fn check(&self, seed: u64) {
+        let server = self.server.lock().unwrap();
+        let told = || {
+            let queue: Vec<String> = self
+                .queue()
+                .iter()
+                .map(|row| {
+                    format!(
+                        "{:?} {:?} {:?} {}",
+                        row.verdict, row.reason, row.base_version, row.body
+                    )
+                })
+                .collect();
+            format!(
+                "seed {seed}\n{}\nqueue\n{}\nserver {:?}",
+                self.told.join("\n"),
+                queue.join("\n"),
+                server
+                    .rows
+                    .iter()
+                    .map(|(id, row)| (id, &row.versions))
+                    .collect::<Vec<_>>()
+            )
+        };
+        assert!(server.wrong.is_empty(), "{:?}\n{}", server.wrong, told());
+        let kept: Vec<String> = self
+            .queue()
+            .iter()
+            .filter(|row| {
+                !matches!(
+                    row.verdict,
+                    Some(Verdict::Accepted | Verdict::Merged | Verdict::Conflicted)
+                )
+            })
+            .map(|row| row.body.to_string())
+            .collect();
+        let typed_over: HashSet<&str> = server
+            .over
+            .values()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        for value in server.over.keys() {
+            assert!(
+                typed_over.contains(value.as_str())
+                    || server.landed.contains(value)
+                    || kept
+                        .iter()
+                        .any(|body| body.contains(&format!("\"{value}\""))),
+                "{value} went with nothing said\n{}",
+                told()
+            );
+        }
+    }
+}
+
+#[test]
+fn neither_writers_words_go_with_nothing_said_whatever_fails_and_in_whatever_order() {
+    for seed in [1, 13, 22, 215, 219, 445, 1902, 3402] {
+        let mut run = Run::new(seed);
+        let mut open = None;
+        for _ in 0..30 {
+            run.turn(&mut open);
+            run.check(seed);
+        }
+        {
+            let mut server = run.server.lock().unwrap();
+            (server.fault, server.lose) = (Fault::None, false);
+        }
+        for _ in 0..4 {
+            run.release();
+            run.drain();
+            run.core.catch_up().unwrap();
+            run.check(seed);
+        }
+        let waiting: Vec<_> = run
+            .queue()
+            .into_iter()
+            .filter(|row| matches!(row.verdict, None | Some(Verdict::Blocked | Verdict::Dead)))
+            .collect();
+        assert!(
+            waiting.is_empty(),
+            "seed {seed}: {waiting:?}\n{}",
+            run.told.join("\n")
+        );
+        let served = run.server.lock().unwrap().rows[THEIRS].now().clone();
+        assert_eq!(
+            run.read().unwrap().properties,
+            served,
+            "seed {seed}\n{}",
+            run.told.join("\n")
+        );
+    }
+}
