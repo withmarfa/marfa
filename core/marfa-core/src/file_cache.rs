@@ -239,12 +239,23 @@ pub(crate) struct InForce {
 }
 
 /// The share is a tenth of the volume, never under the floor. A trim that reaches it must also leave a twentieth of the volume free, which the bytes already held count towards. On a volume too full for that, the minimum still stands, so a fetch does not take every other file.
-pub(crate) fn default_budget(volume: Volume, held: u64) -> u64 {
+///
+/// `staying` is the part of `held` a trim cannot take. A trim counts it only while it fits the budget, so past that it adds no room either.
+pub(crate) fn default_budget(volume: Volume, held: u64, staying: impl FnOnce() -> u64) -> u64 {
     let share = (volume.size / 10).max(DEFAULT_FLOOR);
-    let room = held
-        .saturating_add(volume.free)
-        .saturating_sub(volume.size / 20);
-    share.min(room).max(minimum())
+    let counting = |bytes: u64| {
+        let room = bytes
+            .saturating_add(volume.free)
+            .saturating_sub(volume.size / 20);
+        share.min(room).max(minimum())
+    };
+    let budget = counting(held);
+    let staying = if held <= budget { 0 } else { staying() };
+    if staying <= budget {
+        budget
+    } else {
+        counting(held - staying)
+    }
 }
 
 fn minimum() -> u64 {
@@ -253,7 +264,12 @@ fn minimum() -> u64 {
         .unwrap_or(DEFAULT_MINIMUM)
 }
 
-pub(crate) fn in_force(setting: FileBudget, volume: Option<Volume>, held: u64) -> InForce {
+pub(crate) fn in_force(
+    setting: FileBudget,
+    volume: Option<Volume>,
+    held: u64,
+    staying: impl FnOnce() -> u64,
+) -> InForce {
     match setting {
         FileBudget::KeepAll => InForce {
             bytes: None,
@@ -265,7 +281,7 @@ pub(crate) fn in_force(setting: FileBudget, volume: Option<Volume>, held: u64) -
         },
         FileBudget::Default => match volume {
             Some(volume) => InForce {
-                bytes: Some(default_budget(volume, held)),
+                bytes: Some(default_budget(volume, held, staying)),
                 volume_unreadable: false,
             },
             None => InForce {
@@ -559,7 +575,7 @@ pub(crate) mod tests {
             size: TB,
             free: TB / 2,
         };
-        assert_eq!(default_budget(volume, 0), TB / 10);
+        assert_eq!(default_budget(volume, 0, || 0), TB / 10);
     }
 
     #[test]
@@ -568,7 +584,7 @@ pub(crate) mod tests {
             size: 10_000_000_000,
             free: 8_000_000_000,
         };
-        assert_eq!(default_budget(volume, 0), DEFAULT_FLOOR);
+        assert_eq!(default_budget(volume, 0, || 0), DEFAULT_FLOOR);
     }
 
     #[test]
@@ -577,9 +593,12 @@ pub(crate) mod tests {
             size: TB,
             free: TB / 20 + 7,
         };
-        assert_eq!(default_budget(volume, DEFAULT_MINIMUM), DEFAULT_MINIMUM + 7);
         assert_eq!(
-            default_budget(volume, DEFAULT_MINIMUM + 5),
+            default_budget(volume, DEFAULT_MINIMUM, || 0),
+            DEFAULT_MINIMUM + 7
+        );
+        assert_eq!(
+            default_budget(volume, DEFAULT_MINIMUM + 5, || 0),
             DEFAULT_MINIMUM + 12
         );
     }
@@ -587,12 +606,26 @@ pub(crate) mod tests {
     #[test]
     fn the_default_is_never_below_its_minimum_on_a_volume_with_no_room() {
         let volume = Volume { size: TB, free: 1 };
-        assert_eq!(default_budget(volume, 0), DEFAULT_MINIMUM);
+        assert_eq!(default_budget(volume, 0, || 0), DEFAULT_MINIMUM);
         let volume = Volume {
             size: TB,
             free: TB / 20 + DEFAULT_MINIMUM + 1,
         };
-        assert_eq!(default_budget(volume, 0), DEFAULT_MINIMUM + 1);
+        assert_eq!(default_budget(volume, 0, || 0), DEFAULT_MINIMUM + 1);
+    }
+
+    #[test]
+    fn files_a_trim_must_keep_that_pass_the_share_add_no_room() {
+        let volume = Volume {
+            size: TB,
+            free: TB / 20,
+        };
+        let (share, other) = (TB / 10, DEFAULT_MINIMUM + 7);
+        assert_eq!(default_budget(volume, share + other, || share), share);
+        assert_eq!(
+            default_budget(volume, share + 1 + other, || share + 1),
+            other
+        );
     }
 
     #[test]
@@ -609,7 +642,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_volume_that_cannot_be_read_gives_the_floor() {
-        let forced = in_force(FileBudget::Default, None, 123);
+        let forced = in_force(FileBudget::Default, None, 123, || 0);
         assert_eq!(forced.bytes, Some(DEFAULT_FLOOR));
         assert!(forced.volume_unreadable);
     }
@@ -618,10 +651,13 @@ pub(crate) mod tests {
     fn a_set_budget_ignores_the_volume() {
         let volume = Volume { size: TB, free: 0 };
         assert_eq!(
-            in_force(FileBudget::Bytes(9), Some(volume), 0).bytes,
+            in_force(FileBudget::Bytes(9), Some(volume), 0, || 0).bytes,
             Some(9)
         );
-        assert_eq!(in_force(FileBudget::KeepAll, Some(volume), 0).bytes, None);
+        assert_eq!(
+            in_force(FileBudget::KeepAll, Some(volume), 0, || 0).bytes,
+            None
+        );
     }
 
     #[test]

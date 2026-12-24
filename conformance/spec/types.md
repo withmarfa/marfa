@@ -154,11 +154,19 @@ If `POST /types` names `fields` and no `id`, then the server MUST answer `400 in
 
 ### `types/field-shadows-item`
 
-If a type declares a field named `id`, `type`, `state`, `tier`, `properties`, `created_at`, `updated_at`, `occurred_at`, `source`, `source_id`, `version`, `schema_version`, `app_url`, `web_url`, `capture_latitude`, `capture_longitude`, `trashed_at`, `restored_at`, `trashed_by_cascade`, `trashed_with`, `trashed_by_server`, `last_activity_at`, `read_only` or `read_only_reason`, then the server MUST answer `400 property_shadows_field` naming each such field.
+If `POST /types` or `PUT /types/{id}` declares a field that the stored type does not, named `id`, `type`, `state`, `tier`, `properties`, `created_at`, `updated_at`, `occurred_at`, `source`, `source_id`, `version`, `schema_version`, `app_url`, `web_url`, `capture_latitude`, `capture_longitude`, `trashed_at`, `restored_at`, `trashed_by_cascade`, `trashed_with`, `trashed_by_server`, `last_activity_at`, `read_only` or `read_only_reason`, then the server MUST answer `400 property_shadows_field` naming each such field.
 
-**Reason:** an item would carry two values under one key, with nothing to say which is authoritative.
+**Reason:** an item would carry two values under one key, with nothing to say which is authoritative. A type stored before its name was reserved keeps the field (`types/replace-reserved-name-held`, `archive/restore-definition-earlier`), and `items/property-named-as-own-field` says where each value is read.
 
 **Tests:** `compliance/types.test.ts › rejects type registration whose property name shadows a first-class Item field`, `› refuses each field named like one every item has`, `› refuses a replacement whose property name shadows a first-class Item field, as registration does`.
+
+### `types/replace-reserved-name-held`
+
+When `PUT /types/{id}` declares a field whose name `types/field-shadows-item` lists and which the stored type already declares, the server MUST NOT refuse the replacement for that name.
+
+**Reason:** a release may reserve a name that a type already uses, and its owner must still be able to change the rest of the type.
+
+**Tests:** `compliance/restore-definitions.test.ts › takes a replacement that keeps a field of a reserved name, and refuses one that adds another`.
 
 ### `types/refused-unchanged`
 
@@ -1444,7 +1452,7 @@ If a replacement would leave a type inheriting from it with a `display_hints` or
 
 When the server decides whether two type definitions give the same number, the server MUST treat two numbers as the same when a read of the type writes them alike.
 
-**Reason:** a read writes a stored `5.0` as `5` and a stored `1.2345678901234567e18` as `1234567890123456800`, so a client that sends back what it read would otherwise be refused for a change it did not make. This holds for a replacement (`types/evolve-schema-change`), a retype (`tables/retype-schema-change`), a subtype that restates what it inherits, its `enum_values` included (`types/child-shape`, `tables/inherit-restated`), and an archive (`archive/restore-type-conflict`).
+**Reason:** a read writes a stored `5.0` as `5` and a stored `1.2345678901234567e18` as `1234567890123456800`, so a client that sends back what it read would otherwise be refused for a change it did not make. This holds for a replacement (`types/evolve-schema-change`), a retype (`tables/retype-schema-change`), a subtype that restates what it inherits, its `enum_values` included (`types/child-shape`, `tables/inherit-restated`), and an archive (`archive/restore-definition-kept`).
 
 **Tests:** `compliance/type-number-forms.test.ts › is unchanged however it is written, to a key without schema.write`, `› is unchanged when sent back as a read writes it, past the whole numbers a float holds exactly`, `› lets a subtype restate an inherited list or table that writes it another way`, `› lets a parent gain a list its subtype already writes another way`, `› lets a key without schema.write retype an item between tables that write it another way`, `› does not make an archived type differ from the one the instance holds`.
 
@@ -1455,6 +1463,14 @@ When a replacement of a type gives a number that is the same as the one the stor
 **Reason:** a replacement that changes no value then leaves what is stored, and so the type's `revision`, as it was (`types/revision-equal`).
 
 **Tests:** `compliance/type-number-forms.test.ts › keeps its stored form when a replacement writes the same value, so the revision stays`.
+
+### `types/numbers-whole`
+
+Where a type gives its `version`, a window or the `max_versions` of its `version_policy`, the `feed_days` of its `retention_policy`, or a field's `max_length` or `max_items` as a whole number with a fraction of zero, such as `30.0`, the server MUST apply it as that whole number.
+
+**Reason:** an app's JSON writer may emit a whole number with a fraction, and a read answers it without one, so nobody would see that it was not applied.
+
+**Tests:** `compliance/type-number-forms.test.ts › is applied as the whole number it is when written with a fraction of zero, as a limit and as a version`, `compliance/plugin-windows.test.ts › takes a window written with a fraction of zero as the whole number it is, in an update and in the jobs`.
 
 ## Evolving a type without schema.write
 

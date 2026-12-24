@@ -290,6 +290,32 @@ describe("a number in a type definition", () => {
     expect(taken.status, JSON.stringify(taken.error)).toBe(200);
   });
 
+  it("is applied as the whole number it is when written with a fraction of zero, as a limit and as a version", async () => {
+    const id = named("whole");
+    const made = await register(
+      id,
+      `{"id":"${id}","version":2.0,"fields":{"title":{"type":"string","max_length":3.0},"tags":{"type":"array","items_type":"string","max_items":1.0}}}`,
+    );
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const create = (properties: Record<string, unknown>) =>
+      client.createItem({ type: id, source: ctx.source, properties });
+
+    for (const [over, path] of [
+      [{ title: "four" }, "/properties/title"],
+      [{ tags: ["a", "b"] }, "/properties/tags"],
+    ] as const) {
+      const refused = await create(over);
+      expect(refused.status, path).toBe(400);
+      expect(refused.error?.error.details?.errors).toEqual([
+        expect.objectContaining({ path }),
+      ]);
+    }
+    const taken = await create({ title: "two", tags: ["a"] });
+    expect(taken.status, JSON.stringify(taken.error)).toBe(201);
+    trackItem(ctx, taken.data.item.id);
+    expect(taken.data.item.schema_version).toBe(2);
+  });
+
   it("does not make an archived type differ from the one the instance holds", async () => {
     const id = named("restored");
     expect((await register(id, gauge(id, STORED))).status).toBe(201);
@@ -304,11 +330,15 @@ describe("a number in a type definition", () => {
     const differs = await owner.restoreArchive(
       archive({ ...REWRITTEN, kept: "6" }),
     );
-    expect(differs.status, JSON.stringify(differs.error)).toBe(409);
-    expect(differs.error?.error.details?.conflicting_ids).toEqual([id]);
+    expect(differs.status, JSON.stringify(differs.error)).toBe(200);
+    expect(differs.data).toMatchObject({ types_kept: [id], types_skipped: 0 });
 
     const held = await owner.restoreArchive(archive(REWRITTEN));
     expect(held.status, JSON.stringify(held.error)).toBe(200);
-    expect(held.data).toMatchObject({ types_registered: 0, types_skipped: 1 });
+    expect(held.data).toMatchObject({
+      types_registered: 0,
+      types_skipped: 1,
+      types_kept: [],
+    });
   });
 });

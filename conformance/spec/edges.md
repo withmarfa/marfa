@@ -2092,7 +2092,7 @@ When `POST /restore` carries an edge type with a property that `edges/types-regi
 
 ### `edges/types-restore-property-type`
 
-If `POST /restore` carries an edge type with a property whose `type` is not a field type a type's `fields` take, then the server MUST answer `400 invalid_schema` with `details.errors` naming `/property_schema/<name>/type`, and register no edge type of the archive.
+If `POST /restore` would register an edge type with a property whose `type` is not a field type a type's `fields` take, then the server MUST answer `400 invalid_schema` with `details.errors` naming `/property_schema/<name>/type`, and register no edge type of the archive.
 
 **Reason:** a restore refuses only this and a `format` that does not suit its property (`edges/types-restore-format-fit`), and keeps every fault `edges/types-restore-properties-kept` names.
 
@@ -2426,7 +2426,7 @@ When `POST /restore` carries an edge type that declares a `string` property with
 
 ### `edges/types-restore-format-fit`
 
-If `POST /restore` carries an edge type that declares a `format` on a property whose `type` the format does not suit, then the server MUST answer `400 invalid_schema` with `details.errors` naming `/property_schema/<name>/format`.
+If `POST /restore` would register an edge type that declares a `format` on a property whose `type` the format does not suit, then the server MUST answer `400 invalid_schema` with `details.errors` naming `/property_schema/<name>/format`.
 
 **Reason:** restore applies the same format checks as registration (`edges/types-register-format-fit`).
 
