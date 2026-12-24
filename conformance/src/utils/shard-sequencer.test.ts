@@ -74,6 +74,7 @@ describe("the weights", () => {
 
   it("name only files of the projects that are split", () => {
     const sharded = new Set([
+      ...suiteFiles("cli"),
       ...suiteFiles("compliance"),
       ...suiteFiles("device"),
     ]);

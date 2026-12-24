@@ -197,10 +197,10 @@ describe("the Rust contract shards", () => {
         }
       }
     }
-    expect([...whole.keys()].sort()).toEqual(["cli", "correctness", "sync"]);
+    expect([...whole.keys()].sort()).toEqual(["correctness", "sync"]);
     expect(matrix.length).toBeGreaterThan(0);
     for (const count of whole.values()) expect(count).toBe(1);
-    expect([...split.keys()].sort()).toEqual(["compliance", "device"]);
+    expect([...split.keys()].sort()).toEqual(["cli", "compliance", "device"]);
     for (const [project, listed] of split) {
       const count = Number(listed[0]?.split("/")[1]);
       expect(listed.slice().sort(), project).toEqual(
@@ -272,7 +272,8 @@ describe("the Rust contract shards", () => {
     ).toEqual([
       "correctness-sync",
       ...Array.from({ length: 10 }, (_, i) => `compliance-${String(i + 1)}`),
-      "cli",
+      "cli-1",
+      "cli-2",
     ]);
   });
 
