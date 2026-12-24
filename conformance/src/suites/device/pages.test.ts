@@ -944,9 +944,25 @@ describe("creates in pages", () => {
     );
   }
 
-  async function linkAll(): Promise<QueuedWrite[]> {
+  /** Answers each create under a source key, which names no id, as an item of its own. */
+  function takeSaves(door: Door): void {
+    door.single = (entry) => {
+      const item = door.hold({ ...entry, id: randomUUID() });
+      const drawn = {
+        id: randomUUID(),
+        from_id: String(item.id),
+        to_id: HELD,
+        version: 1,
+      };
+      door.edges.set(drawn.id, drawn);
+      const references = { data: [wireEdge(drawn)], next_cursor: null };
+      return answers.created({ ...item, edges: { references } });
+    };
+  }
+
+  async function linkTo(targets: string[]): Promise<QueuedWrite[]> {
     const links: QueuedWrite[] = [];
-    for (const target of ends)
+    for (const target of targets)
       links.push(
         value(
           await harness!.device.createEdge({
@@ -971,28 +987,116 @@ describe("creates in pages", () => {
     const made = await start("pages-edges-between-keyed", ends);
     harness = made.harness;
     const { door } = made;
-    door.single = (entry) => {
-      // A create under a source key names no id.
-      const item = door.hold({ ...entry, id: randomUUID() });
-      const drawn = {
-        id: randomUUID(),
-        from_id: String(item.id),
-        to_id: HELD,
-        version: 1,
-      };
-      door.edges.set(drawn.id, drawn);
-      const references = { data: [wireEdge(drawn)], next_cursor: null };
-      return answers.created({ ...item, edges: { references } });
-    };
-    await saveUnder("first", HELD);
-    const links = await linkAll();
-    await saveUnder("second", HELD);
+    takeSaves(door);
+    const pages: QueuedWrite[][] = [];
+    for (const [from, to] of [
+      [0, 57],
+      [57, 59],
+    ] as const) {
+      await saveUnder(`before ${String(from)}`, HELD);
+      pages.push(await linkTo(ends.slice(from, to)));
+    }
+    await saveUnder("before one", HELD);
+    const [alone] = (await linkTo(ends.slice(59))) as [QueuedWrite];
 
     const drained = await drain(harness);
 
-    expect(drained.answered, JSON.stringify(drained)).toBe(62);
-    expect(sent(door)).toEqual(["/items", "/edges/bulk", "/items"]);
+    expect(drained.answered, JSON.stringify(drained)).toBe(63);
+    expect(sent(door)).toEqual([
+      "/items",
+      "/edges/bulk",
+      "/items",
+      "/edges/bulk",
+      "/items",
+      "/edges",
+    ]);
+    expect(paged(door, "edges")).toEqual(
+      pages.map((links) => links.map((link) => link.edge_id)),
+    );
+    expect(door.edges.has(alone.edge_id ?? "")).toBe(true);
+  });
+
+  it("sends the edges behind creates under source keys on their own doors where fewer than fifty edge creates wait in all", async () => {
+    const made = await start("pages-edges-keyed-floor", ends);
+    harness = made.harness;
+    const { door } = made;
+    takeSaves(door);
+    await saveUnder("first", HELD);
+    await linkTo(ends.slice(0, 25));
+    await saveUnder("second", HELD);
+    await linkTo(ends.slice(25, 49));
+
+    const drained = await drain(harness);
+
+    expect(drained.answered, JSON.stringify(drained)).toBe(51);
+    expect(door.requests("POST", "/edges")).toHaveLength(49);
+    expect(door.requests("POST", "/edges/bulk")).toHaveLength(0);
+  });
+
+  it("sends the edges behind a create under a source key in one page after a move of an edge's from item, reads none of them, and sends an edit behind one on version 1", async () => {
+    const made = await start("pages-edges-after-move", ends);
+    harness = made.harness;
+    const { door } = made;
+    takeSaves(door);
+    const [oldFrom, newFrom] = ends as [string, string];
+    const parent = value(
+      await harness.device.createEdge({
+        source: oldFrom,
+        target: HELD,
+        type: "parent-of",
+      }),
+    );
+    expect((await drain(harness)).answered).toBe(1);
+    const moved = parent.edge_id ?? "";
+    value(
+      await harness.device.updateEdge(moved, {
+        properties: {},
+        version: 1,
+        from_id: newFrom,
+      }),
+    );
+    await saveUnder("saved", HELD);
+    const links = await linkTo(ends);
+    const edited = links[0]?.edge_id ?? "";
+    value(
+      await harness.device.updateEdge(edited, {
+        properties: { note: "edited" },
+        version: 0,
+      }),
+    );
+    const versions: number[] = [];
+    harness.server.answer("PATCH", /^\/edges\/[^/]+$/, (request) => {
+      const id = request.pathname.split("/").at(-1) ?? "";
+      const { version, ...change } = JSON.parse(request.body) as {
+        version: number;
+      } & Partial<WireEdgeOptions>;
+      versions.push(version);
+      const now = { ...door.edges.get(id)!, ...change, version: version + 1 };
+      door.edges.set(id, now);
+      return writeAnswers.edge(now, 200);
+    });
+    door.edgeReading = () =>
+      refusal(409, "reach_changed", "the reach has changed");
+    const before = harness.server.requests.length;
+
+    const drained = await harness.device.drain();
+
+    expect(drained.ok, "the move did not change the reach").toBe(false);
+    if (!drained.ok) expect(drained.refusal.code).toBe("copy_expired");
+    const asked = harness.server.requests
+      .slice(before)
+      .map((request) => `${request.method} ${request.pathname}`);
+    expect(asked.slice(asked.indexOf(`PATCH /edges/${moved}`))).toEqual([
+      `PATCH /edges/${moved}`,
+      `GET /edges/${moved}`,
+      "POST /items",
+      "POST /edges/bulk",
+      `PATCH /edges/${edited}`,
+    ]);
+    expect(versions).toEqual([1, 1]);
     expect(paged(door, "edges")).toEqual([links.map((link) => link.edge_id)]);
+    const queued = value(await harness.device.queue());
+    expect(queued.every((row) => row.verdict === "accepted")).toBe(true);
   });
 
   it("sends the edges queued behind a create under a source key in one page of the drain that holds the create", async () => {
@@ -1007,7 +1111,7 @@ describe("creates in pages", () => {
       }),
     );
     await saveUnder("held", end.item_id ?? "");
-    const links = await linkAll();
+    const links = await linkTo(ends);
 
     const drained = await drain(harness);
 

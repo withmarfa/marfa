@@ -22,6 +22,7 @@ mod sending;
 mod tests;
 
 use choosing::{Candidate, Found, candidates, hold_back, led, pages, runs, sent_in_order};
+pub(super) use choosing::{edge_type, edge_types_replaced};
 pub(super) use reading::{owed_by_a_page, settle_owed};
 use sending::{Sent, send_page};
 
@@ -30,7 +31,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use super::address::Shape;
 use super::send::Pass;
 use crate::model::{QueuedWrite, Subject, Verdict, WriteKind};
-use crate::{Result, store};
+use crate::{Core, Result, store};
 
 /// Below this many creates of one kind, a pass sends them on their own doors:
 /// a handful costs no more than a page, and the walk's answers are the ones
@@ -156,49 +157,40 @@ impl Standing<'_, '_> {
 }
 
 /// The edge creates that go behind an unanswered create under a source key
-/// (`queue-and-verdicts/page-edge-after-keyed`), for the walk to send in pages
-/// when it comes to the first of each run.
+/// (`queue-and-verdicts/page-edge-after-keyed`), each run by its first edge.
 #[derive(Default)]
-pub(super) struct Runs<'a> {
-    by_first: HashMap<&'a str, Vec<&'a QueuedWrite>>,
-    /// What `led` gives, where the pass may leave creates for a later one.
-    led: Option<HashSet<&'a str>>,
-}
+pub(super) struct Runs<'a>(HashMap<&'a str, Vec<&'a QueuedWrite>>);
 
 impl<'a> Runs<'a> {
-    /// The ids of the creates left for a later pass, or `None` where no run
-    /// starts at `first`.
+    /// `false` where no run starts at `first`.
     pub(super) fn send_from(
         &mut self,
         first: &str,
         pass: &mut Pass<'_>,
         standing: &mut Standing<'a, '_>,
-    ) -> Result<Option<HashSet<String>>> {
-        let Some(run) = self.by_first.remove(first) else {
-            return Ok(None);
+    ) -> Result<bool> {
+        let Some(run) = self.0.remove(first) else {
+            return Ok(false);
         };
-        let mut deferred = HashSet::new();
-        if !send_lane(
-            pass,
-            standing,
-            Lane::Edges,
-            run,
-            self.led.as_ref(),
-            &mut deferred,
-        )? {
-            self.by_first.clear();
+        if pass.report.unavailable.is_none() {
+            let mut ready = candidates(pass.core, Lane::Edges, run, standing, None)?.ready;
+            within_limit(pass.core, &mut ready)?;
+            if !send_edges(pass, standing, &ready)? {
+                self.0.clear();
+            }
         }
-        Ok(Some(deferred))
+        Ok(true)
     }
 }
 
 /// Sends the creates of items, then of edges, that wait in pages, where at
 /// least `FLOOR` of a kind do. Edges go after every item page is settled, so
-/// an edge goes in a page only once both its ends are answered.
+/// an edge goes in a page only once both its ends are answered. Where `FLOOR`
+/// edges wait in all, every run of two or more goes in a page.
 ///
 /// With `defer`, the ids of the creates left for a later pass are returned:
 /// items that wait on their uploads, and edges (see `hold_back`). The runs are
-/// for the walk to send.
+/// for the walk to send, each as it comes to its first edge.
 pub(super) fn send<'a>(
     pass: &mut Pass<'_>,
     standing: &mut Standing<'a, '_>,
@@ -206,74 +198,97 @@ pub(super) fn send<'a>(
 ) -> Result<(HashSet<String>, Runs<'a>)> {
     let mut deferred = HashSet::new();
     let in_order = defer.then(|| sent_in_order(standing));
-    if !send_lane(
+    let items = waiting(
         pass,
         standing,
         Lane::Items,
-        standing.all,
         in_order.as_ref(),
         &mut deferred,
-    )? {
+    )?;
+    if let Some(items) = items
+        && items.len() >= FLOOR
+        && !send_pages(pass, standing, Lane::Items, &items)?
+    {
         return Ok((deferred, Runs::default()));
     }
     let led = defer.then(|| led(standing));
-    let (behind_none, by_first) = runs(standing);
-    let goes_on = send_lane(
-        pass,
-        standing,
-        Lane::Edges,
-        behind_none,
-        led.as_ref(),
-        &mut deferred,
-    )?;
-    let runs = if goes_on {
-        Runs { by_first, led }
-    } else {
-        Runs::default()
+    let edges = waiting(pass, standing, Lane::Edges, led.as_ref(), &mut deferred)?;
+    let Some(mut edges) = edges else {
+        return Ok((deferred, Runs::default()));
     };
-    Ok((deferred, runs))
+    let runs = runs(standing, &deferred);
+    let behind: HashSet<&str> = runs.values().flatten().map(|row| row.id.as_str()).collect();
+    edges.retain(|edge| !behind.contains(edge.row.id.as_str()));
+    let goes_on = send_edges(pass, standing, &edges)?;
+    Ok((deferred, if goes_on { Runs(runs) } else { Runs::default() }))
+}
+
+/// The creates of a kind to send now, where at least `FLOOR` of it wait, with
+/// those left for a later pass added to `deferred`.
+fn waiting<'a>(
+    pass: &mut Pass<'_>,
+    standing: &Standing<'a, '_>,
+    lane: Lane,
+    in_order: Option<&HashSet<&str>>,
+    deferred: &mut HashSet<String>,
+) -> Result<Option<Vec<Candidate<'a>>>> {
+    if pass.report.unavailable.is_some() {
+        return Ok(None);
+    }
+    let Found {
+        mut ready,
+        deferrable,
+        waiting,
+    } = candidates(pass.core, lane, standing.all, standing, in_order)?;
+    if waiting < FLOOR || !pass.confirm()? {
+        return Ok(None);
+    }
+    // Only now: the read that confirmed the server names its limit.
+    let over = within_limit(pass.core, &mut ready)?;
+    if waiting - over < FLOOR {
+        return Ok(None);
+    }
+    if let Some(in_order) = in_order {
+        deferred.extend(hold_back(lane, &mut ready, &deferrable, in_order));
+    }
+    Ok(Some(ready))
+}
+
+/// Leaves each create over the server's limit to the walk, so whether it goes
+/// does not depend on what else waits. Answers how many it left.
+fn within_limit(core: &Core, ready: &mut Vec<Candidate<'_>>) -> Result<usize> {
+    let Some(limit) = store::request_limit(&*core.conn()?)? else {
+        return Ok(0);
+    };
+    let found = ready.len();
+    ready.retain(|candidate| candidate.size <= limit);
+    for candidate in &mut *ready {
+        if candidate.entry_size > limit {
+            candidate.drop_tags();
+        }
+    }
+    Ok(found - ready.len())
+}
+
+/// An edge alone costs a page and its read no less than its own door does.
+fn send_edges<'a>(
+    pass: &mut Pass<'_>,
+    standing: &mut Standing<'a, '_>,
+    edges: &[Candidate<'a>],
+) -> Result<bool> {
+    Ok(edges.len() < 2 || send_pages(pass, standing, Lane::Edges, edges)?)
 }
 
 /// `false` where no page goes after these in the pass.
-fn send_lane<'a>(
+fn send_pages<'a>(
     pass: &mut Pass<'_>,
     standing: &mut Standing<'a, '_>,
     lane: Lane,
-    among: impl IntoIterator<Item = &'a QueuedWrite>,
-    in_order: Option<&HashSet<&str>>,
-    deferred: &mut HashSet<String>,
+    creates: &[Candidate<'a>],
 ) -> Result<bool> {
-    if pass.report.unavailable.is_some() || pass.reach.changed() {
-        return Ok(false);
-    }
-    let Found {
-        ready: mut waiting,
-        deferrable,
-    } = candidates(pass.core, lane, among, standing, in_order)?;
-    if waiting.len() + deferrable.len() < FLOOR || !pass.confirm()? {
-        return Ok(true);
-    }
-    // The root was read just now. A create over its limit meets the walk,
-    // so whether it goes does not depend on what else waits.
-    if let Some(limit) = store::request_limit(&*pass.core.conn()?)? {
-        waiting.retain(|candidate| candidate.size <= limit);
-        if waiting.len() + deferrable.len() < FLOOR {
-            return Ok(true);
-        }
-        for candidate in &mut waiting {
-            if candidate.entry_size > limit {
-                candidate.drop_tags();
-            }
-        }
-    }
-    if let Some(in_order) = in_order {
-        deferred.extend(hold_back(lane, &mut waiting, &deferrable, in_order));
-    }
-    if waiting.len() >= FLOOR {
-        for page in pages(&waiting) {
-            if !send_divided(pass, standing, lane, page)? {
-                return Ok(false);
-            }
+    for page in pages(creates) {
+        if !send_divided(pass, standing, lane, page)? {
+            return Ok(false);
         }
     }
     Ok(true)

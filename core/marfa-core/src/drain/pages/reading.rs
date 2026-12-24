@@ -10,11 +10,12 @@ use crate::drain::read_back::ReadBack;
 use crate::drain::read_back::Unreadable;
 use crate::drain::read_back::apply_read_back;
 use crate::drain::read_back::read_owed;
-use crate::drain::report::DrainReport;
 use crate::drain::send::Pass;
+use crate::drain::settle::AnsweredAt;
 use crate::drain::settle::Seen;
 use crate::drain::settle::Settled;
 use crate::drain::settle::committed;
+use crate::drain::settle::move_edits_behind;
 use crate::drain::settle::receipt_key;
 use crate::drain::settle::same_attempt;
 use crate::drain::settle::settle_success;
@@ -222,6 +223,9 @@ pub(super) fn settle(
     lane: Lane,
     created: &[(&QueuedWrite, String)],
 ) -> Result<()> {
+    if pass.reach.changed() {
+        return owe(pass, standing, lane, created);
+    }
     let (core, stop) = (pass.core, pass.stop);
     let rows: Vec<&QueuedWrite> = created.iter().map(|(row, _)| *row).collect();
     let (context, before) = capture(core, pass.reach, lane, &rows)?;
@@ -229,14 +233,14 @@ pub(super) fn settle(
         Ok(held) => held,
         Err(error) if error.is_environmental() => {
             telemetry::degraded!(&error);
-            owe(core, pass.report, standing, lane, created)?;
+            owe(pass, standing, lane, created)?;
             pass.report.unavailable_for(Unreadable::by(&error));
             return Ok(());
         }
         // The server took the page, so each create is owed its read, not sent
         // again.
         Err(CoreError::Canceled) => {
-            owe(core, pass.report, standing, lane, created)?;
+            owe(pass, standing, lane, created)?;
             return Err(CoreError::Canceled);
         }
         Err(error) => return Err(context.failed(core, error)?),
@@ -259,13 +263,17 @@ pub(super) fn settle(
 /// own answer came and whose read failed is settled: its verdict is kept,
 /// and its read is owed under the lane's receipt, which the next pass makes
 /// before it sends anything (`queue-and-verdicts/page-read-back-failed`).
+///
+/// Once the reach has changed, the pass goes on to the edits behind each edge
+/// with no read made (`queue-and-verdicts/edge-from-move-reads-owed`), so they
+/// move onto the version the page made here and no receipt is left.
 fn owe(
-    core: &Core,
-    report: &mut DrainReport,
+    pass: &mut Pass<'_>,
     standing: &mut Standing<'_, '_>,
     lane: Lane,
     created: &[(&QueuedWrite, String)],
 ) -> Result<()> {
+    let core = pass.core;
     let mut owing = Vec::with_capacity(created.len());
     {
         let mut conn = core.conn()?;
@@ -289,20 +297,30 @@ fn owe(
                 },
             )?;
             store::owe_read_back(&tx, &owed)?;
-            store::meta_set(&tx, &receipt_key(&row.id), lane.receipt())?;
+            if pass.reach.changed() {
+                let made = AnsweredAt {
+                    version: 1,
+                    item: None,
+                    made: Some(1),
+                    print: fingerprint(row),
+                };
+                move_edits_behind(&tx, row, Verdict::Accepted, false, &owed.id, &made)?;
+            } else {
+                store::meta_set(&tx, &receipt_key(&row.id), lane.receipt())?;
+            }
             owing.push(*row);
         }
         tx.commit()?;
     }
     for row in owing {
-        report.answered += 1;
+        pass.report.answered += 1;
         standing
             .answers
             .insert(row.id.clone(), Some(Verdict::Accepted));
         let answered = store::queued_write(&*core.conn()?, &row.id)?;
         let answered = answered.as_ref().unwrap_or(row);
         put_verdict(
-            report,
+            pass.report,
             None,
             verdict_of(
                 answered,
@@ -312,6 +330,22 @@ fn owe(
         );
     }
     Ok(())
+}
+
+/// The fingerprint of the edge the create makes.
+fn fingerprint(create: &QueuedWrite) -> Option<String> {
+    let text = |key: &str| create.body.get(key).and_then(serde_json::Value::as_str);
+    let none = serde_json::Map::new();
+    let properties = create
+        .body
+        .get("properties")
+        .and_then(|held| held.as_object());
+    Some(crate::fingerprints::of_edge(
+        text("edge_type")?,
+        text("from_id")?,
+        text("to_id")?,
+        properties.unwrap_or(&none),
+    ))
 }
 
 /// Whether a write's receipt is one `owe` left.

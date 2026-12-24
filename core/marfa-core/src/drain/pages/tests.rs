@@ -454,32 +454,32 @@ fn edges_run_behind_the_last_create_under_a_source_key_that_names_their_type() {
             .collect()
     };
     save();
-    let another_type = links(&host, "core.related", 1);
+    links(&host, "core.related", 1);
     let behind_one = [
-        links(&ends[0], "references", FLOOR - 1),
+        links(&ends[0], "references", 2),
         links(&ends[1], "references", 1),
     ]
     .concat();
     save();
-    links(&ends[2], "references", FLOOR - 1);
+    let behind_both = links(&ends[2], "references", 2);
+    let deferred = links(&ends[3], "references", 1);
 
     let all = store::queued_writes(&core.conn().unwrap()).unwrap();
     let mut answers = all.iter().map(|row| (row.id.clone(), None)).collect();
     let rows = all.iter().map(|row| (row.id.as_str(), row)).collect();
-    let (behind_none, behind) = runs(&Standing {
+    let standing = Standing {
         all: &all,
         rows: &rows,
         answers: &mut answers,
         landing: &HashMap::new(),
-    });
+    };
+    let runs: HashMap<&str, Vec<String>> = runs(&standing, &deferred.into_iter().collect())
+        .into_iter()
+        .map(|(first, run)| (first, run.iter().map(|row| row.id.clone()).collect()))
+        .collect();
 
-    let ids =
-        |rows: &[&QueuedWrite]| -> Vec<String> { rows.iter().map(|row| row.id.clone()).collect() };
-    let unheld: Vec<String> = before.iter().map(|row| row.id.clone()).collect();
-    assert_eq!(ids(&behind_none), [unheld, another_type].concat());
-    // The last run is one short of a page.
-    assert_eq!(behind.len(), 1);
-    assert_eq!(ids(&behind[behind_one[0].as_str()]), behind_one);
+    let expected = [&behind_one, &behind_both].map(|run| (run[0].as_str(), run.clone()));
+    assert_eq!(runs, expected.into());
 }
 
 /// The edges deferred for the pass after, and the edges the later writes lead,
@@ -602,6 +602,7 @@ fn held(total: usize, ready: usize, edited: &[usize]) -> (usize, usize) {
     let Found {
         ready: mut waiting,
         deferrable,
+        ..
     } = candidates(&core, Lane::Edges, &all, &standing, Some(&led)).unwrap();
     assert_eq!(waiting.len(), ready);
     let held = hold_back(Lane::Edges, &mut waiting, &deferrable, &led);

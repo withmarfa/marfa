@@ -42,6 +42,7 @@ pub(super) fn candidates<'a>(
     let none = HashSet::new();
     let mut found = Vec::new();
     let mut deferrable = Vec::new();
+    let mut waiting = 0;
     let mut by_item: HashMap<&str, Vec<&'a QueuedWrite>> = HashMap::new();
     if lane == Lane::Items {
         for row in standing.all {
@@ -74,19 +75,17 @@ pub(super) fn candidates<'a>(
         );
         let held = match ready {
             Readiness::Ready => false,
-            Readiness::Held
-                if in_order
-                    .is_some_and(|in_order| waits_for_answers(lane, row, standing, in_order)) =>
-            {
-                true
-            }
+            Readiness::Held if waits_for_answers(lane, row, standing) => true,
             _ => continue,
         };
         if crate::body::rule::lost_body(&conn, row)?.is_some() {
             continue;
         }
+        waiting += 1;
         if held {
-            deferrable.push(row);
+            if in_order.is_some_and(|in_order| !in_order.contains(row.id.as_str())) {
+                deferrable.push(row);
+            }
             continue;
         }
         let tags = match row.item_id.as_deref().and_then(|item| by_item.get(item)) {
@@ -108,44 +107,44 @@ pub(super) fn candidates<'a>(
     Ok(Found {
         ready: found,
         deferrable,
+        waiting,
     })
 }
 
-/// The unanswered edge creates that no create under a source key ahead of them
-/// could replace, and the others in runs, each by its first edge and behind the
-/// last such create. A run too short for a page is left out.
+/// The unanswered edge creates other than `deferred` that a create under a
+/// source key ahead of them could replace, in runs, each by its first edge and
+/// behind the last such create.
 pub(super) fn runs<'a>(
     standing: &Standing<'a, '_>,
-) -> (Vec<&'a QueuedWrite>, HashMap<&'a str, Vec<&'a QueuedWrite>>) {
-    let mut behind_none = Vec::new();
+    deferred: &HashSet<String>,
+) -> HashMap<&'a str, Vec<&'a QueuedWrite>> {
     let mut behind: HashMap<&str, Vec<&QueuedWrite>> = HashMap::new();
     let mut replaced_by: HashMap<&str, &str> = HashMap::new();
     for row in standing.all.iter().filter(|row| standing.unanswered(row)) {
         if row.kind == WriteKind::CreateEdge {
-            match edge_type(row).and_then(|kind| replaced_by.get(kind)) {
-                Some(create) => behind.entry(create).or_default().push(row),
-                None => behind_none.push(row),
+            if let Some(create) = edge_type(row).and_then(|kind| replaced_by.get(kind))
+                && !deferred.contains(&row.id)
+            {
+                behind.entry(create).or_default().push(row);
             }
         } else {
             replaced_by.extend(edge_types_replaced(row).map(|kind| (kind, row.id.as_str())));
         }
     }
-    let runs = behind
+    behind
         .into_values()
-        .filter(|run| run.len() >= FLOOR)
         .map(|run| (run[0].id.as_str(), run))
-        .collect();
-    (behind_none, runs)
+        .collect()
 }
 
-fn edge_type(row: &QueuedWrite) -> Option<&str> {
+pub(in crate::drain) fn edge_type(row: &QueuedWrite) -> Option<&str> {
     row.body
         .get("edge_type")
         .and_then(serde_json::Value::as_str)
 }
 
 /// The types of the edges the write replaces on the item that holds its source key.
-fn edge_types_replaced(row: &QueuedWrite) -> impl Iterator<Item = &str> {
+pub(in crate::drain) fn edge_types_replaced(row: &QueuedWrite) -> impl Iterator<Item = &str> {
     row.body
         .get("source_id")
         .and_then(|_| row.body.get("edges")?.as_object())
@@ -154,10 +153,12 @@ fn edge_types_replaced(row: &QueuedWrite) -> impl Iterator<Item = &str> {
 }
 
 /// The creates ready for a page, and those that wait only on writes not yet
-/// answered: for an item, only on uploads.
+/// answered, for an item only on uploads, and need not go in queue order.
+/// `waiting` counts the ready ones and all that wait so, in queue order or not.
 pub(super) struct Found<'a> {
     pub(super) ready: Vec<Candidate<'a>>,
     pub(super) deferrable: Vec<&'a QueuedWrite>,
+    pub(super) waiting: usize,
 }
 
 /// The writes an unanswered write behind them acts on, so that none of them
@@ -321,16 +322,8 @@ pub(super) fn hold_back(
 }
 
 /// Whether the write waits only on unanswered writes, uploads alone for an
-/// item, and need not go in queue order.
-fn waits_for_answers(
-    lane: Lane,
-    row: &QueuedWrite,
-    standing: &Standing<'_, '_>,
-    in_order: &HashSet<&str>,
-) -> bool {
-    if in_order.contains(row.id.as_str()) {
-        return false;
-    }
+/// item.
+fn waits_for_answers(lane: Lane, row: &QueuedWrite, standing: &Standing<'_, '_>) -> bool {
     let mut pending = false;
     for dependency in &row.depends_on {
         if standing.landing.contains_key(dependency) {
