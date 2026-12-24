@@ -9,6 +9,7 @@ use super::{
     line_of, name_of, names, path_of, placement, plainly_inside, read_file, stat_metadata, state,
     suited,
 };
+use crate::model::Verdict;
 use crate::store::restored::{CHECKS_PENDING, OWN_WRITE_UNREAD};
 
 pub(super) type Basis<'a> = (&'a Catalog, &'a EdgeTypes, &'a Names);
@@ -1342,7 +1343,7 @@ impl Folder {
         let waiting: HashSet<String> =
             crate::store::waiting_writes_for_item(&*self.core.conn()?, &item.id)?
                 .into_iter()
-                .filter(|write| write.verdict != Some(crate::model::Verdict::Dead))
+                .filter(|write| write.verdict != Some(Verdict::Dead))
                 .map(|write| write.id)
                 .collect();
         // A move goes as a rename first, so an editor holding the file
@@ -2133,7 +2134,43 @@ impl Folder {
         if !self.writes_at(lists, &row.path) {
             return Ok(Departing::No);
         }
-        self.departing_from(row, &row.path, members, settings)
+        let departing = self.departing_from(row, &row.path, members, settings)?;
+        Ok(match departing {
+            Departing::Yes if self.untaken_edit(row)?.is_some() => Departing::Kept,
+            departing => departing,
+        })
+    }
+
+    // A pull renders an unsent edit into the file it writes, so a file with the folder's own bytes can hold text the server never took.
+    pub(super) fn untaken_edit(&self, row: &state::Bound) -> Result<Option<&'static str>> {
+        const MENDING: &str = "an edit of it was held or refused, and mending that is the person's";
+        if row.held.is_some() {
+            return Ok(Some(MENDING));
+        }
+        let conn = self.core.conn()?;
+        for refused in &row.writes.refused {
+            if matches!(refused.change, state::Change::DefaultEdge { .. }) {
+                continue;
+            }
+            let discarded = match &refused.write {
+                Some(id) => crate::store::queued_write(&conn, id)?.is_none(),
+                None => false,
+            };
+            if !discarded {
+                return Ok(Some(MENDING));
+            }
+        }
+        for queued in row.writes.queued.iter().filter(|queued| !queued.default) {
+            let verdict = crate::store::queued_write(&conn, &queued.id)?.map(|row| row.verdict);
+            match verdict {
+                Some(None | Some(Verdict::Blocked | Verdict::Dead)) => {
+                    return Ok(Some("an edit of it waits to be sent"));
+                }
+                Some(Some(Verdict::Refused)) => return Ok(Some(MENDING)),
+                Some(Some(Verdict::Accepted | Verdict::Merged | Verdict::Conflicted)) | None => {}
+            }
+        }
+        Ok(None)
     }
 
     fn departing_from(
@@ -2726,6 +2763,9 @@ impl Folder {
         row: &state::Bound,
         rendering: &Rendering<'_>,
     ) -> Result<Option<state::Bound>> {
+        if self.untaken_edit(row)?.is_some() {
+            return Ok(None);
+        }
         let held = {
             let conn = self.core.conn()?;
             crate::store::items_by_ids(&conn, std::slice::from_ref(&row.item_id))?.pop()

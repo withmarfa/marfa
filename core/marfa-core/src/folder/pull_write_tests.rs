@@ -1,5 +1,6 @@
 use super::test_support::{
-    body_of, bound_paths, changed_elsewhere, landed, past_the_grace, read, settled_notes,
+    body_of, bound_paths, changed_elsewhere, landed, past_the_grace, read, set_item_state,
+    settled_notes,
 };
 use super::*;
 
@@ -428,6 +429,128 @@ fn a_file_an_earlier_build_read_short_sends_its_whole_body_and_is_not_written_ov
                 .unwrap();
             let pulled = folder.pull().unwrap();
             assert_eq!(pulled.kept, usize::from(!readable), "{case}: {pulled:?}");
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Left {
+    Waiting,
+    SetAside,
+    Refused,
+    RefusedAndSettled,
+}
+
+/// A note edited here and tagged elsewhere before the edit was sent, so its file holds both and is the folder's own bytes. Gives the edit's queued write.
+fn rewritten_over_an_edit(
+    settings: Value,
+    edited: bool,
+) -> (super::test_support::ScannedDir, Folder, String, String) {
+    let (dir, folder) = super::test_support::answered_notes_in(settings, &["a.md"]);
+    let item_id = landed(&folder, "a.md");
+    folder.pull().unwrap();
+    folder.scan().unwrap();
+    let mut write = String::new();
+    if edited {
+        let text = read(dir.path(), "a.md").unwrap() + "only here\n";
+        std::fs::write(dir.path().join("a.md"), text).unwrap();
+        assert_eq!(folder.scan().unwrap().updated, 1);
+        write = folder
+            .core
+            .conn()
+            .unwrap()
+            .query_row(
+                "SELECT id FROM queue WHERE kind = 'update_item'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+    }
+    folder
+        .core
+        .conn()
+        .unwrap()
+        .execute_batch(&format!(
+            "INSERT INTO tags (item_id, tag, position) VALUES ('{item_id}', 'phone', 0);
+             UPDATE items SET version = version + 1 WHERE id = '{item_id}';"
+        ))
+        .unwrap();
+    assert_eq!(folder.pull().unwrap().rewritten, 1);
+    let bound = state::bound_at(&folder.core.conn().unwrap(), "a.md")
+        .unwrap()
+        .unwrap();
+    let bytes = std::fs::read(dir.path().join("a.md")).unwrap();
+    assert_eq!(bound.written_hash, Some(state::hash(&bytes)));
+    (dir, folder, item_id, write)
+}
+
+fn left_as(folder: &Folder, write: &str, left: Left) {
+    let answer = match left {
+        Left::Waiting => return,
+        Left::SetAside => "verdict = 'blocked', reason = 'failing_alone'",
+        Left::Refused | Left::RefusedAndSettled => "verdict = 'refused', reason = 'item_not_found'",
+    };
+    folder
+        .core
+        .conn()
+        .unwrap()
+        .execute(&format!("UPDATE queue SET {answer} WHERE id = ?1"), [write])
+        .unwrap();
+    if left == Left::RefusedAndSettled {
+        folder.hold_refused().unwrap();
+    }
+}
+
+#[test]
+fn a_departed_file_that_holds_an_edit_the_server_never_took_stays_until_it_is_discarded() {
+    let any = serde_json::json!({ "query": {} });
+    let active = serde_json::json!({ "query": { "state": ["active"] } });
+    for (settings, away) in [(any, "trashed"), (active, "archived")] {
+        // The witness: with no edit, the file goes.
+        let (dir, folder, item_id, _) = rewritten_over_an_edit(settings.clone(), false);
+        set_item_state(&folder, &item_id, away);
+        let pulled = folder.pull().unwrap();
+        assert_eq!((pulled.removed, pulled.kept), (1, 0), "{pulled:?}");
+        assert!(read(dir.path(), "a.md").is_none());
+
+        for left in [
+            Left::Waiting,
+            Left::SetAside,
+            Left::Refused,
+            Left::RefusedAndSettled,
+        ] {
+            let case = format!("{away}, {left:?}");
+            let (dir, folder, item_id, write) = rewritten_over_an_edit(settings.clone(), true);
+            left_as(&folder, &write, left);
+            // Away, back and away again.
+            for state in [away, "active", away] {
+                set_item_state(&folder, &item_id, state);
+                let pulled = folder.pull().unwrap();
+                let kept = usize::from(state == away);
+                assert_eq!(
+                    (pulled.removed, pulled.kept),
+                    (0, kept),
+                    "{case}: {pulled:?}"
+                );
+                assert!(
+                    read(dir.path(), "a.md").unwrap().contains("only here"),
+                    "{case}, {state}"
+                );
+            }
+            match left {
+                Left::Waiting => continue,
+                // A withdrawn write leaves the queue; withdrawing it through the core reads the server.
+                Left::SetAside => {
+                    let conn = folder.core.conn().unwrap();
+                    conn.execute("DELETE FROM queue WHERE id = ?1", [&write])
+                        .unwrap();
+                }
+                Left::Refused | Left::RefusedAndSettled => {
+                    assert!(folder.core.discard(&write).unwrap());
+                }
+            }
+            let pulled = folder.pull().unwrap();
+            assert_eq!((pulled.removed, pulled.kept), (1, 0), "{case}: {pulled:?}");
         }
     }
 }

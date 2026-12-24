@@ -2071,6 +2071,7 @@ impl Folder {
                     .refused
                     .retain(|refused| !change.supersedes(&refused.change));
                 writes.refused.push(state::Refused {
+                    write: None,
                     change,
                     save,
                     reason,

@@ -206,6 +206,9 @@ pub struct Refused {
     pub change: Change,
     pub save: i64,
     pub reason: String,
+    /// The refused content write, which stays in the queue until the person discards it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write: Option<String>,
     /// Where the server's log stood when it refused an edge create: `folder-sync/refused-edge-line-met`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<After>,

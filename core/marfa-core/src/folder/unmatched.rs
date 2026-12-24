@@ -187,10 +187,8 @@ impl Folder {
             }
             Some(_) => {}
         }
-        if row.held.is_some() || row.holds_refusal() {
-            return Ok(Some(
-                "an edit of it was held or refused, and mending that is the person's".into(),
-            ));
+        if let Some(why) = self.untaken_edit(row)? {
+            return Ok(Some(why.into()));
         }
         if !row.writes.queued.is_empty()
             || crate::store::item_waits(&*self.core.conn()?, &row.item_id)?

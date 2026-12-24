@@ -2318,6 +2318,84 @@ describe("what a pull does with a file whose item stops matching", () => {
     expect(pulled.value.removed).toBe(0);
     expect(read(harness, "going.md")).toContain("an edit the person made");
   });
+
+  it("keeps the file of an item put in the bin while the edit a pull wrote back into it is unsent or refused, until the edit is discarded", async () => {
+    const changed = {
+      ...departed,
+      version: 2,
+      properties: { ...departed.properties, place: "phone" },
+    };
+    const following = async (edited: boolean) => {
+      const made = await folderHarness(`folder-departed-unsent-${edited}`, {
+        items: { "core.note": [{ item: { ...departed, version: 1 } }] },
+        events: [
+          copyReplay("2", [
+            copyItemEvent("2", "item.updated", wireItem(changed)),
+          ]),
+          copyReplay("3", [
+            copyItemEvent(
+              "3",
+              "item.trashed",
+              wireItem({ ...changed, state: "trashed" }),
+            ),
+          ]),
+        ],
+      });
+      harness = made;
+      let answer = refusal(503, "unavailable", "Try again");
+      scriptFolderWrites(made, { updating: () => answer });
+      expect((await made.folder.pull()).ok).toBe(true);
+      const file = join(made.dir, "going.md");
+      if (edited)
+        writeFileSync(file, read(made, "going.md") + "words only here\n");
+      await made.folder.scan();
+      await made.folder.device().catchUp();
+      const written = await made.folder.pull();
+      expect(
+        written.ok && written.value.rewritten,
+        JSON.stringify(written),
+      ).toBe(1);
+      expect(read(made, "going.md")).toContain("place: phone");
+      await made.folder.device().catchUp();
+      const refuse = () => {
+        answer = refusal(404, "item_not_found", "Item not found");
+      };
+      return { made, file, refuse };
+    };
+
+    // The witness: with no edit, the file goes.
+    const plain = await following(false);
+    const gone = await plain.made.folder.pull();
+    expect(gone.ok && gone.value.removed).toBe(1);
+    expect(existsSync(plain.file)).toBe(false);
+    await plain.made.stop();
+
+    const { made, file, refuse } = await following(true);
+    const waiting = await made.folder.pull();
+    expect(waiting.ok && [waiting.value.removed, waiting.value.kept]).toEqual([
+      0, 1,
+    ]);
+    refuse();
+    await made.folder.push();
+    expect(read(made, "going.md")).toContain("words only here");
+    const status = await made.folder.status();
+    expect(
+      status.ok && status.value.files.map((entry) => [entry.path, entry.flag]),
+    ).toEqual([["going.md", "refused"]]);
+
+    const queue = await made.folder.device().queue();
+    const refused = queue.ok
+      ? queue.value.filter((write) => write.kind === "update_item")
+      : [];
+    expect(refused.length, JSON.stringify(queue)).toBe(1);
+    expect(await made.folder.device().discard(refused[0]!.id)).toMatchObject({
+      ok: true,
+      value: true,
+    });
+    const last = await made.folder.pull();
+    expect(last.ok && last.value.removed).toBe(1);
+    expect(existsSync(file)).toBe(false);
+  });
 });
 
 describe("what a pull does with a file whose item is purged", () => {

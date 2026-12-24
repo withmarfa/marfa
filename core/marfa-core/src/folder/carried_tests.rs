@@ -1235,6 +1235,7 @@ fn a_refused_line_of_a_carried_item_clears_when_its_edge_is_made_later() {
     };
     let mut record = state::records_of(&conn, &a).unwrap().remove(0);
     record.bound.writes.refused.push(state::Refused {
+        write: None,
         change: state::Change::Edge { line, shown: true },
         save: 1,
         reason: "refused".into(),

@@ -40,6 +40,7 @@ fn record_refused_state(
         over_limit: false,
     });
     writes.keep_refused(state::Refused {
+        write: None,
         change: state::Change::State(state),
         save: writes.save,
         reason,
@@ -611,6 +612,7 @@ impl Folder {
                         && matches!(&error, CoreError::NotFound { server: None, code, .. } if code == "item_not_found") =>
             {
                 writes.keep_refused(state::Refused {
+                    write: None,
                     change: state::Change::InitialPlacement,
                     reason: local_refusal_reason(&error),
                     save: writes.save,
@@ -688,6 +690,7 @@ impl Folder {
                     default: false,
                 }),
                 Some(Err(error)) => bound.writes.keep_refused(state::Refused {
+                    write: None,
                     reason: local_refusal_reason(&error),
                     ..refused
                 }),

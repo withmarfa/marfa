@@ -530,6 +530,7 @@ fn a_refused_default_edge_does_not_keep_an_unmatched_file_from_removal() {
     // The witness: a refused edit of the person's own keeps it.
     let mut own = bound.clone();
     own.writes.refused.push(state::Refused {
+        write: None,
         change: state::Change::Edit,
         save: 1,
         reason: "validation_error".into(),
