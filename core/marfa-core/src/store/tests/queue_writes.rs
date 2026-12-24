@@ -1010,3 +1010,29 @@ fn a_natural_key_held_by_a_removal_is_found_through_the_holds_not_a_scan_of_the_
         "{details:?}"
     );
 }
+
+#[test]
+fn a_write_keeps_the_send_it_first_failed_at_until_it_is_released() {
+    let conn = conn();
+    let id = in_flight_write(&conn);
+    mark_sent(&conn, &id).unwrap();
+    note_first_failure(&conn, &id).unwrap();
+    let first = last_sent_seq(&conn, &id).unwrap().unwrap();
+    mark_sent(&conn, &id).unwrap();
+    note_first_failure(&conn, &id).unwrap();
+    assert_eq!(first_failed_send(&conn, &id).unwrap(), first);
+
+    record_verdict(
+        &conn,
+        &id,
+        &Answered {
+            verdict: Verdict::Blocked,
+            reason: Some(BlockedReason::FailingAlone.as_str()),
+            answer: None,
+            conflicted_copy_id: None,
+        },
+    )
+    .unwrap();
+    assert!(release(&conn, &id).unwrap());
+    assert_eq!(first_failed_send(&conn, &id).unwrap(), 0);
+}
