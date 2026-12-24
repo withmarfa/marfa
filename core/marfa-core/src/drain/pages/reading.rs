@@ -292,6 +292,7 @@ fn owe(
                 item: None,
                 made: Some(1),
                 print: fingerprint(row),
+                landed: None,
             });
             let answer = match &made {
                 Some(made) => {
