@@ -5,10 +5,10 @@ use crate::Seen;
 
 use super::beneath::PendingBeneath;
 use super::default_edges::default_edges_of;
-use super::detached::{self, Places, Volumes};
+use super::detached::{self, Places, Unread, Volumes};
 use super::elsewhere::Taken;
 use super::push::{admission_hold, file_item_draft, new_document};
-use super::scoped::{self, Guard, Inventory, Looked, Plan, Reading, linked_elsewhere};
+use super::scoped::{Guard, Inventory, Looked, Plan, Reading, linked_elsewhere};
 use super::settings::OutsideQuery;
 use super::{
     Among, BTreeMap, BoundFiles, Captured, Carriers, Catalog, ControlFlow, CoreError, Duration,
@@ -167,7 +167,10 @@ struct ScanState {
     found: HashSet<String>,
     // Carried items whose file a complete walk did not find.
     gone: HashSet<String>,
-    away: scoped::Away,
+    // By directory whose files cannot be read, one of them.
+    unread: Unread,
+    // Missing files, with their items, that wait for a volume.
+    waits: HashSet<(String, String)>,
     removing: super::pull::Removing<String>,
 }
 
@@ -242,18 +245,6 @@ enum Carry {
     Elsewhere,
     // A write or a removal at one of its paths is not settled, or one of its paths cannot be reached.
     Unsettled,
-}
-
-fn note_away(
-    away: &mut scoped::Away,
-    held: &state::Unsure,
-    path: &str,
-    read: Option<&state::Volume>,
-) {
-    if let Some(dir) = &held.away {
-        away.entry(dir.clone())
-            .or_insert_with(|| (path.to_string(), read.cloned()));
-    }
 }
 
 fn unsettled_path(carrier: &str) -> String {
@@ -507,7 +498,7 @@ impl Folder {
                 index: embeds::Files::of(&scan.keys),
                 keys: std::mem::take(&mut scan.seen),
                 directories: scan.walked.directories.clone(),
-                away: std::mem::take(&mut scan.away),
+                unread: std::mem::take(&mut scan.unread),
                 secrets: scan.walked.secrets.clone(),
             },
         };
@@ -656,6 +647,10 @@ impl Folder {
         report.directories = walked.directories.clone();
         report.secrets = walked.secrets.clone();
         let unanswered = crate::store::items_awaiting_their_write(&*self.core.conn()?)?;
+        let unread = match &scoped {
+            Some(_) => Unread::new(),
+            None => self.settle_away()?,
+        };
         let (mut snapshot, seen, paths, keys, scope) = match scoped {
             Some((mut inventory, vanished, keys, snapshot)) => {
                 let seen = std::mem::take(&mut inventory.keys);
@@ -724,7 +719,8 @@ impl Folder {
             records,
             found: HashSet::new(),
             gone: HashSet::new(),
-            away: scoped::Away::new(),
+            unread,
+            waits: HashSet::new(),
             removing,
         }))
     }
@@ -1058,7 +1054,9 @@ impl Folder {
                 volume: walked
                     .opened
                     .get(&path)
-                    .and_then(|captured| captured.volume.as_deref().cloned()),
+                    .map_or(state::Volume::Unrecorded, |captured| {
+                        captured.volume.clone()
+                    }),
                 executable: self
                     .keeps_permissions()
                     .then(|| metadata.as_ref().is_some_and(executable::of)),
@@ -1182,7 +1180,7 @@ impl Folder {
             }
         }
         let volumes = Volumes::default();
-        let places = self.places(&volumes)?;
+        let places = self.places(&volumes);
         let held: HashSet<String> = state::journaled(&*self.core.conn()?)?
             .into_iter()
             .filter(|row| row.away().is_some())
@@ -1202,7 +1200,7 @@ impl Folder {
             } else if self.carrier_gone(scan, record)
                 && !held.contains(&item_id)
                 && places
-                    .away(record.carrier(), record.record().volume.as_ref())
+                    .away(record.carrier(), &record.record().volume)
                     .is_none()
             {
                 scan.gone.insert(item_id);
@@ -2183,14 +2181,11 @@ impl Folder {
         let mut carriers: Option<Carriers> = None;
         let mut uncarried = 0;
         let volumes = std::mem::take(&mut scan.walked.volumes);
-        let places = self.places(&volumes)?;
+        // Before a place is looked at, which can add a volume that the walk passed over.
+        let walked = volumes.ids();
+        let places = self.places(&volumes);
         let captured = |path: &str| scan.walked.opened.get(&self.root.join(path));
-        self.record_volumes(
-            &places,
-            captured,
-            scan.walked.crossed,
-            !quick && !incomplete,
-        )?;
+        self.record_volumes(captured, scan.walked.crossed)?;
         // Journaled rather than deleted: the first half of a rename looks exactly like a delete.
         let bound = state::bound_paths(&*self.core.conn()?)?;
         let journaled: HashMap<(String, String), Option<state::Kept>> = {
@@ -2208,7 +2203,9 @@ impl Folder {
         for (path, item_id) in bound {
             let row = journaled.get(&(path.clone(), item_id.clone()));
             let held = row.is_some();
-            let held_away = row.and_then(Option::as_ref).and_then(state::Kept::away);
+            let held_away = row
+                .and_then(Option::as_ref)
+                .is_some_and(|kept| kept.away().is_some());
             let stands = scan.seen.contains(&path);
             if stands && !held {
                 continue;
@@ -2256,11 +2253,7 @@ impl Folder {
                 continue;
             }
             // A quick pass learns nothing new of it, and walks once its place can be read again.
-            if quick && held_away.is_some() {
-                continue;
-            }
-            // An unread part of the inventory may hold a file moved from any path, so no missing path proves a deletion this pass.
-            if incomplete {
+            if quick && held_away {
                 continue;
             }
             let Some(bound) = state::bound_at(&*self.core.conn()?, &path)?
@@ -2268,6 +2261,13 @@ impl Folder {
             else {
                 continue;
             };
+            // An unread part of the inventory may hold a file moved from any path, so no missing path proves a deletion this pass.
+            if incomplete {
+                if !held_away && bound.content_hash != super::removal::PUT_BACK {
+                    self.keep_for_place(scan, &places, &HashSet::new(), &bound, row)?;
+                }
+                continue;
+            }
             // Its file is here under another name, and waits there to be taken.
             if self.waits_elsewhere(scan, &item_id, bound.identity.as_deref()) {
                 state::journal_clear(&*self.core.conn()?, &path, &item_id)?;
@@ -2313,19 +2313,7 @@ impl Folder {
                 }
                 continue;
             }
-            let away = places.away(&path, bound.volume.as_ref());
-            if held_away.is_some() || away.is_some() && matches!(row, None | Some(None)) {
-                if let Some(away) = away {
-                    note_away(&mut scan.away, &away, &path, bound.volume.as_ref());
-                    if held_away != Some(&away) {
-                        let conn = self.core.conn()?;
-                        let tx = conn.unchecked_transaction()?;
-                        state::journal_missing(&tx, &path, &item_id)?;
-                        let kept = state::Kept::Unsure(away);
-                        state::journal_keep(&tx, &path, &item_id, Some(&kept))?;
-                        tx.commit()?;
-                    }
-                }
+            if held_away || self.keep_for_place(scan, &places, &walked, &bound, row)? {
                 continue;
             }
             if quick && !held {
@@ -2359,7 +2347,7 @@ impl Folder {
         if scan.walk_again {
             return Ok(ControlFlow::Continue(()));
         }
-        if !incomplete && !quick && self.root_gone().is_none() {
+        if !quick && self.root_gone().is_none() {
             scan.report.missing += self.settle_records(scan, carriers, &places)?;
         }
         scan.report.carried = state::every_carried(&*self.core.conn()?)?.len() + uncarried;
@@ -2376,6 +2364,7 @@ impl Folder {
                     peers,
                     scan.full,
                     letting,
+                    &scan.waits,
                     &mut scan.report,
                 )?;
             }
@@ -2383,6 +2372,42 @@ impl Folder {
             self.note_kept_look_passed()?;
         }
         Ok(ControlFlow::Continue(()))
+    }
+
+    // Whether the place of a missing file decides it: the file is held, or its removal waits for a volume that `walked` does not name.
+    fn keep_for_place(
+        &self,
+        scan: &mut ScanState,
+        places: &Places<'_>,
+        walked: &HashSet<String>,
+        bound: &state::Bound,
+        row: Option<&Option<state::Kept>>,
+    ) -> Result<bool> {
+        let (path, item_id) = (&bound.path, &bound.item_id);
+        let Some(away) = places.away(path, &bound.volume) else {
+            return Ok(false);
+        };
+        if row.is_none() || matches!(row, Some(None)) && away.linked() {
+            detached::note(&mut scan.unread, path, &away);
+            let conn = self.core.conn()?;
+            let tx = conn.unchecked_transaction()?;
+            state::journal_missing(&tx, path, item_id)?;
+            let kept = state::Kept::Unsure(away);
+            state::journal_keep(&tx, path, item_id, Some(&kept))?;
+            tx.commit()?;
+        } else if away.linked() {
+            return Ok(false);
+        } else if matches!(&bound.volume, state::Volume::Mounted { id, .. } if walked.contains(id))
+        {
+            // It was gone before its volume was mounted at another directory, so its old place decides nothing more.
+            let file = state::FileVolume::of(bound);
+            state::set_volume(&*self.core.conn()?, &file, &places.volume(path))?;
+            return Ok(false);
+        } else {
+            scan.waits.insert((path.clone(), item_id.clone()));
+            scan.report.missing += 1;
+        }
+        Ok(true)
     }
 
     fn waits(scan: &ScanState, key: &str) -> bool {
@@ -2407,12 +2432,12 @@ impl Folder {
         places: &Places<'_>,
     ) -> Result<usize> {
         let mut missing = 0;
-        let mut held: HashMap<String, state::Journaled> = state::journaled(&*self.core.conn()?)?
+        let held: HashSet<String> = state::journaled(&*self.core.conn()?)?
             .into_iter()
             .filter(|row| row.away().is_some())
-            .map(|row| (row.item_id.clone(), row))
+            .map(|row| row.item_id)
             .collect();
-        for item_id in scan.found.iter().filter(|item| held.contains_key(*item)) {
+        for item_id in scan.found.intersection(&held) {
             state::journal_clear_away(&*self.core.conn()?, item_id)?;
         }
         let mut records: Vec<state::Carried> = state::every_carried(&*self.core.conn()?)?
@@ -2439,23 +2464,19 @@ impl Folder {
                 state::journal_clear_away(&conn, item_id)?;
                 continue;
             }
-            if !self.carrier_gone(scan, &record)
+            let carrier = record.carrier();
+            if held.contains(item_id)
+                || state::in_folder(carrier) && self.unreached(scan, carrier)
                 || self.waits_elsewhere(scan, item_id, record.identity())
             {
                 continue;
             }
-            let carrier = record.carrier();
-            let read = record.record().volume.as_ref();
-            let away = places.away(carrier, read);
-            let held = held.remove(item_id);
-            if let Some(away) = away {
-                note_away(&mut scan.away, &away, carrier, read);
-                if held.as_ref().and_then(state::Journaled::away) != Some(&away) {
-                    state::hold_carried(&*self.core.conn()?, &record, carrier, away)?;
-                }
+            if let Some(away) = places.away(carrier, &record.record().volume) {
+                detached::note(&mut scan.unread, carrier, &away);
+                state::hold_carried(&*self.core.conn()?, &record, carrier, away)?;
                 continue;
             }
-            if held.is_some() {
+            if !self.carrier_gone(scan, &record) {
                 continue;
             }
             let standing = scan
@@ -2504,7 +2525,7 @@ impl Folder {
                     ),
                 )?;
             } else {
-                state::release_home(&tx, &record)?;
+                state::release_home(&tx, &record, places.volume(&record.home))?;
                 missing += 1;
             }
             tx.commit()?;
@@ -4023,21 +4044,23 @@ impl Folder {
         peers: &Peers<'_>,
         full: bool,
         letting: Letting,
+        waits: &HashSet<(String, String)>,
         report: &mut ScanReport,
     ) -> Result<bool> {
+        let waits =
+            |row: &state::Journaled| waits.contains(&(row.path.clone(), row.item_id.clone()));
         let (journaled, of) = {
             let conn = self.core.conn()?;
             (state::journaled(&conn)?, state::bound_count(&conn)?)
         };
         let sweep = Sweep::default();
-        let (held, journaled): (Vec<state::Journaled>, Vec<state::Journaled>) =
+        let (held, mut journaled): (Vec<state::Journaled>, Vec<state::Journaled>) =
             journaled.into_iter().partition(state::Journaled::held);
+        journaled.retain(|row| !waits(row));
         let (away, held): (Vec<state::Journaled>, Vec<state::Journaled>) =
             held.into_iter().partition(|row| row.away().is_some());
-        report.directories.extend(detached::directories(
-            away.iter().filter_map(state::Journaled::away),
-        ));
-        for row in away {
+        let mut unread = Vec::new();
+        for row in &away {
             // Only a full scan looks for it in the other folders.
             let moved = full
                 && matches!(
@@ -4046,13 +4069,12 @@ impl Folder {
                 );
             if moved {
                 report.moved_away += 1;
-            } else if let Some(unsure) = row.away() {
-                report.unsure.push(Unsure {
-                    directory: unsure.away.clone(),
-                    ..Unsure::why(&row.path, &unsure.reason)
-                });
+            } else if let Some(held) = row.away().filter(|held| held.said().is_some()) {
+                report.unsure.push(Unsure::held(&row.path, held));
+                unread.push(held);
             }
         }
+        report.directories.extend(detached::directories(unread));
         if settings.removal_threshold.exceeded(journaled.len(), of) {
             let mut paths: Vec<String> = journaled.into_iter().map(|row| row.path).collect();
             paths.dedup();
@@ -4066,6 +4088,7 @@ impl Folder {
         let now = crate::store::millis_at(crate::clock::system_time());
         let mut due = Vec::new();
         for row in held {
+            let waits = waits(&row);
             let Some(state::Kept::Unsure(unsure)) = row.kept else {
                 continue;
             };
@@ -4075,7 +4098,7 @@ impl Folder {
             )?
             .pop()
             .is_none_or(|item| item.state == ItemState::Trashed);
-            if left || unsure.unanswered && look {
+            if !waits && (left || unsure.unanswered && look) {
                 due.push((row.path, row.item_id));
             } else {
                 report.unsure.push(Unsure::why(row.path, unsure.reason));
@@ -4331,8 +4354,11 @@ impl Folder {
                         match self.file_at(&self.root.join(path)) {
                             Ok(false) if trash => Ok(None),
                             // Its place can go away while the sweep decides.
-                            Ok(false) => match self.away_now(path, bound.volume.as_ref())? {
-                                Some(away) => self.hold_missing(path, item_id, away).map(Some),
+                            Ok(false) => match self.away_now(path, &bound.volume) {
+                                Some(away) if away.linked() => {
+                                    self.hold_missing(path, item_id, away).map(Some)
+                                }
+                                Some(_) => Ok(Some(Missing::Changed("its place cannot be read"))),
                                 None => Ok(None),
                             },
                             Ok(true) if trash => {

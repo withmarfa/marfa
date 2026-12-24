@@ -324,12 +324,19 @@ impl ScanReport {
 pub struct Unsure {
     pub path: String,
     pub reason: String,
-    /// The directory that is a link, or whose volume is away, where that holds the file.
+    /// The entry of `directories` that holds the file, where its place cannot be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
 }
 
 impl Unsure {
+    fn held(path: impl Into<String>, held: &state::Unsure) -> Unsure {
+        Unsure {
+            directory: held.away.as_ref().map(|away| away.directory.clone()),
+            ..Unsure::why(path, &held.reason)
+        }
+    }
+
     fn why(path: impl Into<String>, reason: impl Into<String>) -> Unsure {
         Unsure {
             path: path.into(),
@@ -1520,7 +1527,7 @@ struct Scanned {
     text: String,
     hash: String,
     mark: Option<String>,
-    volume: Option<state::Volume>,
+    volume: state::Volume,
     linked: bool,
     born: Option<u128>,
     id: Option<String>,
@@ -1563,7 +1570,9 @@ impl Scanned {
             key: identity::relative(root, path)?,
             path: path.to_path_buf(),
             mark,
-            volume: captured.and_then(|captured| captured.volume.as_deref().cloned()),
+            volume: captured.map_or(state::Volume::Unrecorded, |captured| {
+                captured.volume.clone()
+            }),
             linked: captured
                 .is_some_and(|captured| identity::hard_linked(&captured.metadata.borrow())),
             born: captured.and_then(|captured| identity::born(&captured.metadata.borrow())),

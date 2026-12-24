@@ -168,6 +168,8 @@ impl Folder {
                 })
                 .collect();
         let unread = unread_reason(scanned);
+        let volumes = super::detached::Volumes::default();
+        let places = self.places(&volumes);
         let now = crate::store::millis_at(crate::clock::system_time());
         let mut missing = Vec::new();
         for Paused {
@@ -176,11 +178,10 @@ impl Folder {
             missing_since,
         } in paused
         {
-            let bound = state::bound_at(&*self.core.conn()?, path)?
-                .is_some_and(|bound| &bound.item_id == item_id);
-            if !bound {
+            let bound = state::bound_at(&*self.core.conn()?, path)?;
+            let Some(bound) = bound.filter(|bound| &bound.item_id == item_id) else {
                 continue;
-            }
+            };
             let since = journaled.get(&(path.clone(), item_id.clone()));
             let in_grace = match since {
                 Some((since, None)) => Some(since),
@@ -189,6 +190,9 @@ impl Folder {
             }
             .is_some_and(|since| !super::scan::elapsed_past(since, now, super::RENAME_GRACE));
             let unseen = since.is_none() && missing_since.is_none();
+            let away = places
+                .away(path, &bound.volume)
+                .filter(|_| matches!(since, Some((_, None))));
             let unsure = match self.file_at(&self.root.join(path)) {
                 Ok(true) => continue,
                 Ok(false) if !scanned.swept => {
@@ -202,6 +206,14 @@ impl Folder {
                         path,
                         "it went missing less than the rename grace ago, so its removal stays paused for a later confirm or scan to decide",
                     ));
+                    continue;
+                }
+                Ok(false) if let Some(mut away) = away => {
+                    waiting.push(path.clone());
+                    away.reason.push_str(
+                        ", so its removal waits for a later confirm or scan that can read its place",
+                    );
+                    confirmed.unsure.push(Unsure::held(path, &away));
                     continue;
                 }
                 Err(error) if unseen => {
@@ -227,10 +239,7 @@ impl Folder {
             let conn = self.core.conn()?;
             let tx = conn.unchecked_transaction()?;
             state::journal_missing(&tx, path, item_id)?;
-            let held = Unsure {
-                directory: unsure.away.clone(),
-                ..Unsure::why(path, &unsure.reason)
-            };
+            let held = Unsure::held(path, &unsure);
             state::journal_keep(&tx, path, item_id, Some(&state::Kept::Unsure(unsure)))?;
             tx.commit()?;
             drop(conn);

@@ -716,7 +716,7 @@ CREATE TABLE IF NOT EXISTS folder_files (
   -- Why the file is held back. Only the kinds whose words vary carry a detail.
   hold TEXT CHECK (hold IN ('refused', 'refused_locally', 'over_limit', 'base_unproven', 'base_gone', 'copy_withdrawn', 'same_as_copy', 'copy_refused', 'not_utf8', 'holds_nul', 'unreadable', 'edges', 'edges_waiting', 'edges_removing')),
   hold_detail TEXT CHECK ((hold_detail IS NULL) = (hold IS NULL OR hold IN ('base_unproven', 'base_gone', 'copy_withdrawn', 'same_as_copy', 'not_utf8', 'holds_nul'))),
-  -- JSON of the volume the file was last read on, and the directory it was mounted on. Null is the folder's own volume.
+  -- JSON of the volume the file was last read on. Null is the folder's own.
   volume TEXT
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS folder_files_item ON folder_files (item_id);
@@ -800,7 +800,7 @@ CREATE TABLE IF NOT EXISTS folder_journal (
   waits_on TEXT,
   -- 1 while an `unsure` row waits on a folder that did not answer in time, which a pass then asks again.
   unanswered INTEGER NOT NULL DEFAULT 0 CHECK (unanswered IN (0, 1)),
-  -- The directory that is a link, or whose volume is away, where that is what holds an `unsure` row.
+  -- JSON of the place that cannot be read, where that is what holds an `unsure` row.
   away TEXT,
   PRIMARY KEY (path, item_id)
 ) WITHOUT ROWID;

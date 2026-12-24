@@ -5607,11 +5607,11 @@ marfa folders kept [OPTIONS] <DIR>
 
 List the files whose deletion the directory holds because Marfa cannot tell whether each was deleted, and settle them.
 
-A file may have moved into another folder on this computer. Or its place cannot be read: a directory on its path became a symbolic link, or the volume it was on is not connected. Those files are listed by that directory, sync again once they are back, and are let go if another folder on this computer has them. No scan or pull deletes a held file's item or writes the file again.
+A file may have moved into another folder on this computer. Or its place cannot be read: it or a directory on its path became a symbolic link, or the volume it was on is not mounted there. Those files are listed by directory, sync again once they are back, and are let go if another folder on this computer has them. Once the volume is back, a file that is not on it counts as deleted, as anywhere in the folder. After a link, a file stays held until it is back or you settle it. No scan or pull deletes a held file's item or writes the file again.
 
 With `--trash`, the delete of each named file's item is queued, checked against the version Marfa last read, and sent at the next push, after a confirmation at a terminal or `--yes`. The item goes to the bin on every device, and a file that is back later becomes a new item. A file that one other folder Marfa can read now holds keeps its item.
 
-With `--keep`, each named file's item stays in Marfa as it is. A file whose place cannot be read stops syncing on this computer only: it keeps its place in the folder, your other devices keep it, and it syncs here again once it is back. For any other file, the folder's binding and placement of it end, on every device; while the folder's query holds the item, a later pull writes the file again. With `--write-back` as well, the file is written again at once, unless another item's file is at its path or a symbolic link leads its path out of the folder.
+With `--keep`, each named file's item stays in Marfa as it is. A file whose place cannot be read keeps its place in the folder, here and on your other devices, and syncs here again once it is back. Until then, only this list names it, as kept. For any other file, the folder's binding and placement of it end, on every device; while the folder's query holds the item, a later pull writes the file again. With `--write-back` as well, the file is written again at once, unless another item's file is at its path or a symbolic link leads its path out of the folder.
 
 A path where a file is now stays held and is left alone. A watch holding the directory lets it go while this runs.
 
@@ -5625,8 +5625,8 @@ marfa folders held [OPTIONS] <DIR>
 
 | Option | Description |
 | --- | --- |
-| `--trash <PATH>...` | Trash the items of these held files, by their paths in the directory. A subdirectory means every held file beneath it. |
-| `--keep <PATH>...` | Keep the items of these held files, by their paths in the directory. A subdirectory means every held file beneath it. |
+| `--trash <PATH>...` | Trash the items of these held files, by their paths in the directory. A subdirectory means every held file beneath it, and `.` every held file. |
+| `--keep <PATH>...` | Keep the items of these held files, by their paths in the directory. A subdirectory means every held file beneath it, and `.` every held file. |
 | `--write-back` | Write each kept file again at once where the folder's query holds its item. A file whose path another item's file took stays held. |
 | `--yes` | Confirm the trash without asking, for scripts. Without it, a trash asks at a terminal, and is refused with `--json` or anywhere else. |
 

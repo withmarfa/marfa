@@ -40,15 +40,14 @@ pub(super) const UPGRADES: &[&str] = &[
     FILE_VOLUMES,
 ];
 
-// A store with files has not recorded their volumes until a scan reads the whole folder.
-const FILE_VOLUMES: &str = "
+// Null would say that each file was last read on the folder's own volume.
+const FILE_VOLUMES: &str = r#"
 ALTER TABLE folder_files ADD COLUMN volume TEXT;
 ALTER TABLE folder_carried ADD COLUMN volume TEXT;
 ALTER TABLE folder_journal ADD COLUMN away TEXT;
-INSERT INTO meta (key, value)
-  SELECT 'folder_volumes_unread', '1'
-  WHERE EXISTS (SELECT 1 FROM folder_files) OR EXISTS (SELECT 1 FROM folder_carried);
-";
+UPDATE folder_files SET volume = '"unrecorded"';
+UPDATE folder_carried SET volume = '"unrecorded"';
+"#;
 
 const ASIDE_ROWS: &str = "
 CREATE TABLE aside_rows (

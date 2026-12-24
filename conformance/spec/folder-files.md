@@ -2784,7 +2784,7 @@ When two folder queries both hold an item and each directory has its own bound f
 
 ### `folder-files/missing-file-trashed`
 
-When a missing file’s deletion grace expires in a scan that read the whole directory, the device can read its folder registry and neither lists nor remembers another directory, no other file present in the same directory is bound to its item or, under a name other than the missing file's name followed by a suffix, carries the missing file's identity or its item's ID, neither `folder-files/missing-file-link-held` nor `folder-files/missing-file-volume-held` holds the file, and `folder-files/missing-file-changed-revives` does not restore it, a device MUST queue deletion of its item.
+When a missing file’s deletion grace expires in a scan that read the whole directory, the device can read its folder registry and neither lists nor remembers another directory, no other file present in the same directory is bound to its item or, under a name other than the missing file's name followed by a suffix, carries the missing file's identity or its item's ID, none of `folder-files/missing-file-link-held`, `folder-files/missing-file-volume-held` and `folder-files/missing-file-volume-waits` keeps the file, and `folder-files/missing-file-changed-revives` does not restore it, a device MUST queue deletion of its item.
 
 **Reason:** with no other folder on the computer, the file cannot have moved into one, so the missing file is the person's delete. The registry and the remembered directories are read again in the step that queues the deletion, so a folder added while the sweep decides holds the file instead (`folder-files/missing-file-held`). Another file here with the same bytes does not show where the file went. The files of one sweep are decided before any of them is trashed, so files deleted together are all trashed, whichever the sweep reaches first and whether they link one another. A link line in a file shows the note it names by title, and a note already trashed by the same sweep would otherwise read as a change made elsewhere.
 
@@ -2806,39 +2806,55 @@ When a missing file’s deletion grace expires or a paused removal of it is conf
 
 ### `folder-files/missing-file-link-held`
 
-When a scan that finds a bound file, or the file that carries an item, under no name in the directory finds a symbolic link on the path the file was last read at, a device MUST hold the file for the person as `folder-files/missing-file-held-stays` says.
+When a scan that finds a bound file, or the file that carries an item, under no name in the directory finds a symbolic link on the path the file was last read at, the file's own name included, a device MUST hold the file for the person as `folder-files/missing-file-held-stays` says.
 
-**Reason:** a person who moves a directory to another disk and leaves a link in its place has deleted nothing. The hold does not wait for the rename grace, and it outlives the link, which goes before the directory is put back.
+**Reason:** a person who moves a file or a directory to another disk and leaves a link in its place has deleted nothing. The hold does not wait for the rename grace. It outlives the link, which goes before the files are put back, because a copy of a large directory can take longer than the grace. A directory in the file's place does not show that the person moved the file.
 
-**Tests:** `device/folders-detached.test.ts › holds the notes of a directory replaced by a symbolic link until the directory is back`.
+**Tests:** `device/folders-detached.test.ts › holds the notes of a directory replaced by a symbolic link until the directory is back`, `› holds a note replaced by a symbolic link until the note is back`.
 
 ### `folder-files/missing-file-volume-held`
 
-When a scan that finds a bound file, or the file that carries an item, under no name in the directory finds that the nearest directory that stands on the file's path is on another volume than the one the file was last read on, a device MUST hold the file for the person as `folder-files/missing-file-held-stays` says.
+When the first scan that finds a bound file, or the file that carries an item, under no name in the directory finds that the nearest directory that stands on the file's path is on another volume than the one the file was last read on, a device MUST hold the file for the person as `folder-files/missing-file-held-stays` says.
 
-**Reason:** the file is on the volume that is not there, or beneath the one that is, so nothing shows that the person deleted it. Each file has its own record, so one file that is away never decides for another. A volume is known by the ID the system gives it, not by its device number, which changes as it is mounted again, so a file deleted from a volume that was mounted again, or from a directory that is itself on one, is still the person's delete. A copy of a volume made block by block has the same ID and reads as the volume. A store that an earlier release made has no record of volumes until a scan reads the whole directory, so a volume that is away at that scan is not seen.
+**Reason:** the file is on the volume that is not there, or beneath the one that is, so nothing shows that the person deleted it. Each file has its own record, so one file that is away never decides for another. A volume is known by the ID the system gives it, not by its device number, which changes as it is mounted again, so a file deleted from a volume that was mounted again, or from a directory that is itself on one, is still the person's delete. A copy of a volume made block by block has the same ID and reads as the volume. In a store that an earlier release made, a file has no record of its volume until a scan reads the file, so a volume that is away at the first scan is not seen.
 
 **Tests:** `device/folders-detached.test.ts › holds the notes on a volume mounted in the directory until the volume is back`.
 
+### `folder-files/missing-file-volume-back`
+
+When a scan finds that a file held under `folder-files/missing-file-volume-held` is not at its path and that nothing under that statement holds it any more, a device MUST end the hold and count the file as missing from that scan on.
+
+**Reason:** the scan can read the place, so a file that is not there is the person's delete, as anywhere else in the directory. The grace and the pause of a large removal apply from then on.
+
+**Tests:** `device/folders-detached.test.ts › trashes the notes deleted from a volume before and while it was away once the volume is back`.
+
+### `folder-files/missing-file-volume-waits`
+
+While `folder-files/missing-file-volume-held` would hold a file that an earlier scan found missing at a place it could read, and no scan has since read the file's volume at another directory, a device MUST leave the file's deletion as that earlier scan left it.
+
+**Reason:** the file was gone before the volume was, so there is nothing to ask the person. Whether it is still gone shows once a scan can read the volume, and a confirm of a paused removal waits for that too.
+
+**Tests:** `device/folders-detached.test.ts › trashes the notes deleted from a volume before and while it was away once the volume is back`.
+
 ### `folder-files/missing-file-directory-listed`
 
-When a device holds files under `folder-files/missing-file-link-held` or `folder-files/missing-file-volume-held`, a device MUST list the directory that is the link, or that the volume was mounted on, once with the flag `away` and a reason in the `directories` of the scan report and of `folders status`.
+When a device holds files under `folder-files/missing-file-link-held` or `folder-files/missing-file-volume-held` that the person has not kept, a device MUST list the directory that is the link, that holds the link in a file's place, or that the volume was mounted on, once for each reason with the flag `away` in the `directories` of the scan report and of `folders status`.
 
 **Tests:** `device/folders-detached.test.ts › holds the notes of a directory replaced by a symbolic link until the directory is back`, `› holds the notes on a volume mounted in the directory until the volume is back`.
 
 ### `folder-files/missing-file-directory-named`
 
-When a device holds a file under `folder-files/missing-file-link-held` or `folder-files/missing-file-volume-held`, a device MUST name the directory that `folder-files/missing-file-directory-listed` lists for it in the file's `directory` in the scan report's `unsure`, in `folders status` and in the list `folders held` shows.
+When a device holds a file under `folder-files/missing-file-link-held` or `folder-files/missing-file-volume-held`, a device MUST name the directory of `folder-files/missing-file-directory-listed` in the file's `directory` wherever it names the file.
 
 **Tests:** `device/folders-detached.test.ts › holds the notes of a directory replaced by a symbolic link until the directory is back`.
 
 ### `folder-files/missing-file-directory-said`
 
-When a scan holds files under `folder-files/missing-file-link-held` or `folder-files/missing-file-volume-held`, the CLI MUST say so in one line for each directory, with the number of its files, and in none for a file.
+When a scan holds files under `folder-files/missing-file-link-held` or `folder-files/missing-file-volume-held` that the person has not kept, the CLI MUST say so in one line for each directory, with the number of its files, and in none for a file.
 
 **Reason:** a volume can hold thousands of files, and one cause holds them all.
 
-**Tests:** `device/folders-detached.test.ts › stops syncing the notes held for a symbolic link on this computer only until the directory is back`.
+**Tests:** `device/folders-detached.test.ts › leaves the notes kept for a symbolic link in place and names them only as held until the directory is back`.
 
 ### `folder-files/missing-file-away-binned`
 
@@ -2858,7 +2874,7 @@ When a scan that is not a quick pass finds, as a move under `folder-files/moved-
 
 ### `folder-files/missing-file-held-reported`
 
-When a device holds a missing file, a device MUST name the file's path and the reason in the scan report's `unsure` and in the list `folders held` shows.
+When a device holds a missing file that the person has not kept, a device MUST name the file's path and the reason in the scan report's `unsure` and in the list `folders held` shows.
 
 **Tests:** `device/folders-one-mac-held.test.ts › holds a file moved to another folder that lets it go when its item is archived, until the person keeps its item`, `device/folders-one-mac-held.test.ts › holds a file moved to another folder that is then removed from the Mac, and trashes a file deleted for real only once the person says so`, `device/folder-health.test.ts › shows a held delete as held and counts it as a held file until the person settles it`, `device/folder-health.test.ts › keeps a held delete when the note's file that took its path moves away, and holds both notes once that file goes missing there too`.
 
@@ -2882,7 +2898,7 @@ While a device holds a missing file, a device MUST show the file in `folders sta
 
 While a device holds a missing file, a device MUST NOT queue deletion of its item or write its file again in a scan or a pull.
 
-**Reason:** a later scan knows no more than the one that held it: a folder that let the moved file go still holds no file, so nothing a scan sees makes the delete safe. Another item's file that takes the path does not settle it either, so a pull writes no file of the held item elsewhere, and that file moving on or going missing too leaves the hold with its own item. The hold ends when the person settles it or forgets every folder it waits on (`folder-files/forget-releases-held`), a file comes back at its path, `folder-files/missing-file-detached-moved` ends it, or its item is trashed or gone, unless `folder-files/missing-file-away-binned` keeps it.
+**Reason:** a later scan knows no more than the one that held it, unless a volume is back: a folder that let the moved file go still holds no file, so nothing a scan sees makes the delete safe. Another item's file that takes the path does not settle it either, so a pull writes no file of the held item elsewhere, and that file moving on or going missing too leaves the hold with its own item. The hold ends when the person settles it other than under `folder-files/missing-file-held-keep-away` or forgets every folder it waits on (`folder-files/forget-releases-held`), a file comes back at its path, `folder-files/missing-file-volume-back` or `folder-files/missing-file-detached-moved` ends it, or its item is trashed or gone, unless `folder-files/missing-file-away-binned` keeps it.
 
 **Tests:** `device/folders-one-mac-held.test.ts › holds a file moved to another folder that lets it go when its item is archived, until the person keeps its item`, `device/folder-health.test.ts › keeps a held delete when the note's file that took its path moves away, and holds both notes once that file goes missing there too`, `device/folders-one-mac-moves.test.ts › holds files deleted while another folder could not be read, and writes back the items another device changed once the person keeps them`, `device/folders-contract-b.test.ts › keeps confirmed missing files unsure while another registered folder is unavailable`, `device/binding-folders-clock.test.ts › holds a delete it could not tell from a move through every later pass of a watch, until the person trashes it through the binding`, `device/folders-one-mac-held.test.ts › answers moved for a held delete whose path another note's file took once another folder holds its file, and keeps that note's file`, `device/folders-one-mac-gone-folders.test.ts › keeps a delete held for a folder no longer listed once its store is listed at another directory, until the person trashes it`.
 
@@ -2926,31 +2942,39 @@ When `folders held --trash` runs without `--yes` anywhere but at a terminal, or 
 
 When the person keeps a held file with `folders held --keep` or a binding's `keep_held`, a device MUST NOT queue deletion of its item.
 
-**Reason:** the folder's binding and placement of the file end instead, apart from the placement that `folder-files/missing-file-held-keep-away` keeps, so the item stays in Marfa as it is, wherever its file went. While the folder's query holds the item, a later pull writes its file again, as it does for any item the folder holds without a file; `--write-back` does so at once.
+**Reason:** unless `folder-files/missing-file-held-keep-away` keeps them, the folder's binding and placement of the file end instead, so the item stays in Marfa as it is, wherever its file went. While the folder's query holds the item, a later pull writes its file again, as it does for any item the folder holds without a file; `--write-back` does so at once.
 
 **Tests:** `device/folders-one-mac-held.test.ts › holds a file moved to another folder that lets it go when its item is archived, until the person keeps its item`, `device/folders-one-mac-held.test.ts › holds a file item moved to another folder that then saves new bytes over it, until the person keeps its item`, `device/folders-one-mac-held.test.ts › holds a note moved to another folder by copy and delete when that folder's query comes to hold it, until the person keeps its item`, `device/folders-one-mac-held.test.ts › holds a file an earlier release took into another folder that then takes it away when its item is archived, until the person keeps its item`.
 
 ### `folder-files/missing-file-held-keep-away`
 
-When the person keeps, without `--write-back`, a file that a device holds under `folder-files/missing-file-link-held` or `folder-files/missing-file-volume-held`, a device MUST NOT end the folder's placement of its item.
+When the person keeps, without `--write-back`, a file that a device holds under `folder-files/missing-file-link-held` or `folder-files/missing-file-volume-held`, a device MUST leave the file held, with its binding and the folder's placement of its item as they are.
 
-**Reason:** the file still has its place in the folder. Only this computer cannot read it, so the person's other devices keep the file where it is.
+**Reason:** the file is still the item's file, and only this computer cannot read it. A change, a rename or a delete made meanwhile on either side then reaches the other as for any file once the file can be read, and the person's other devices keep the file where it is.
 
-**Tests:** `device/folders-detached.test.ts › stops syncing the notes held for a symbolic link on this computer only until the directory is back`.
+**Tests:** `device/folders-detached.test.ts › leaves the notes kept for a symbolic link in place and names them only as held until the directory is back`.
 
-### `folder-files/missing-file-held-keep-passed`
+### `folder-files/missing-file-held-keep-quiet`
 
-While the place of a file kept under `folder-files/missing-file-held-keep-away` cannot be read, as `folder-files/missing-file-link-held` or `folder-files/missing-file-volume-held` says, a device MUST NOT write the file, or report it as unwritten, in a pull.
+While a device holds a file that the person kept under `folder-files/missing-file-held-keep-away`, a device MUST NOT name the file, or list its directory for it, in the report of a scan or a pull.
 
-**Reason:** the person stopped syncing it here, and a file written in the empty mount point would be covered once the volume is back.
+**Reason:** the person has answered, so asking again at each sync tells them nothing.
 
-**Tests:** `device/folders-detached.test.ts › stops syncing the notes held for a symbolic link on this computer only until the directory is back`.
+**Tests:** `device/folders-detached.test.ts › leaves the notes kept for a symbolic link in place and names them only as held until the directory is back`.
+
+### `folder-files/missing-file-held-keep-listed`
+
+While a device holds a file that the person kept under `folder-files/missing-file-held-keep-away`, a device MUST show the file in the list `folders held` shows, with `kept` true.
+
+**Reason:** the person can change their mind, and trash the file or write it back.
+
+**Tests:** `device/folders-detached.test.ts › leaves the notes kept for a symbolic link in place and names them only as held until the directory is back`.
 
 ### `folder-files/missing-file-held-beneath`
 
-When the person settles held files with `folders held` or a binding's `trash_held` or `keep_held`, a device MUST read a path that names a directory as every held file beneath it.
+When the person settles held files with `folders held` or a binding's `trash_held` or `keep_held`, a device MUST read a path that names a directory, which `.` does for the folder's own, as every held file beneath it.
 
-**Tests:** `device/folders-detached.test.ts › stops syncing the notes held for a symbolic link on this computer only until the directory is back`.
+**Tests:** `device/folders-detached.test.ts › leaves the notes kept for a symbolic link in place and names them only as held until the directory is back`.
 
 ### `folder-files/missing-file-held-write-back`
 

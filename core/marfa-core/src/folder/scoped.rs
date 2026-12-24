@@ -1,11 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use notify::EventKind;
 use notify::event::{ModifyKind, RenameMode};
 use unicode_normalization::UnicodeNormalization;
 
-use super::detached::{On, Volumes};
+use super::detached::{On, Unread, Volumes};
 use super::pull::PullReport;
 use super::settings::Settings;
 use super::{
@@ -125,12 +125,9 @@ pub(super) struct Inventory {
     pub(super) dirty: HashSet<String>,
     pub(super) skipped: HashSet<String>,
     pub(super) directories: Vec<Flagged>,
-    pub(super) away: Away,
+    pub(super) unread: Unread,
     pub(super) secrets: Vec<String>,
 }
-
-// By directory that is a link or whose volume is away, a file held for it and the volume that file was read on.
-pub(super) type Away = BTreeMap<String, (String, Option<state::Volume>)>;
 
 pub(super) struct Plan {
     /// Taken before any file's metadata was.
@@ -201,11 +198,11 @@ impl Folder {
         };
         // Mounting a volume need not raise a file event.
         let volumes = Volumes::default();
-        let places = self.places(&volumes)?;
+        let places = self.places(&volumes);
         if inventory
-            .away
+            .unread
             .values()
-            .any(|(path, read)| places.away(path, read.as_ref()).is_none())
+            .any(|(path, read)| places.away(path, read).is_none())
         {
             return Ok(None);
         }

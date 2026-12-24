@@ -202,7 +202,7 @@ pub(super) struct Captured {
     name: std::ffi::OsString,
     pub(super) metadata: RefCell<std::fs::Metadata>,
     pub(super) looked: Cell<(SystemTime, SystemTime)>,
-    pub(super) volume: Option<std::sync::Arc<super::state::Volume>>,
+    pub(super) volume: super::state::Volume,
 }
 
 fn stat_timed(
@@ -324,7 +324,7 @@ fn walk_at(
                 }
             };
             let within = on.enter(&child, &relative, &walked.volumes);
-            walked.crossed |= within.volume.is_some();
+            walked.crossed |= within.volume != super::state::Volume::Own;
             if child
                 .child(Path::new(STATE_DIR), false)
                 .is_ok_and(|state| state.entry_identity(Path::new("core.sqlite")).is_ok())

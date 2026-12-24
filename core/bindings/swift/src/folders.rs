@@ -107,7 +107,7 @@ pub struct FileStatus {
     pub flag: Option<String>,
     pub reason: Option<String>,
     pub warning: Option<String>,
-    /// The directory that is a link, or whose volume is away, where that holds the file.
+    /// The entry of `directories` that holds the file, where its place cannot be read. One the person keeps has no entry there.
     pub directory: Option<String>,
 }
 
@@ -422,8 +422,10 @@ pub struct HeldFile {
     /// When this folder first found it missing.
     pub missing_since: String,
     pub reason: String,
-    /// The directory that is a link, or whose volume is away, where that holds the file. `trashHeld` and `keepHeld` take it for every held file beneath it.
+    /// The directory whose files are held because their places cannot be read, empty for the folder's own. `trashHeld` and `keepHeld` take it for every held file beneath it, and `.` for every held file.
     pub directory: Option<String>,
+    /// The person kept a file with a `directory`, so nothing else names it.
+    pub kept: bool,
 }
 
 /// What settling held files did.
@@ -437,7 +439,7 @@ pub struct SettledHeld {
     pub moved: Vec<String>,
     /// Files whose items stay, and which the folder lets go.
     pub kept: Vec<String>,
-    /// The kept files that were away, whose items keep their place in the folder.
+    /// The kept files that stay their items' files, because their places cannot be read.
     pub left_in_place: Vec<String>,
     /// Kept files written again.
     pub written_back: Vec<String>,
@@ -831,7 +833,7 @@ guarded! {
 
         /// Keeps each named held file's item and lets the folder's file of it go.
         /// With `write_back`, writes the file again where the folder's query holds the item, never over a file now at its path.
-        /// A file with a `directory` stops syncing on this computer only, and keeps its place in the folder.
+        /// Without it, a file with a `directory` stays the item's file, and only `held` names it.
         pub fn keep_held(
             &self,
             dir: String,
@@ -1356,6 +1358,7 @@ fn held_file(file: marfa_core::HeldFile) -> HeldFile {
         missing_since: file.missing_since,
         reason: file.reason,
         directory: file.directory,
+        kept: file.kept,
     }
 }
 
@@ -1427,6 +1430,7 @@ fn shown(remembered: Remembered) -> marfa_core::Remembered {
                             missing_since: held.missing_since,
                             reason: held.reason,
                             directory: None,
+                            kept: false,
                         },
                         still_waits_on: held.still_waits_on.into_iter().map(Into::into).collect(),
                     })
@@ -1489,6 +1493,7 @@ mod tests {
                         missing_since: "2026-01-01T00:00:00Z".into(),
                         reason: "the folder /volumes/old/notes cannot be reached".into(),
                         directory: None,
+                        kept: false,
                     },
                     still_waits_on: vec!["/volumes/other/notes".into()],
                 }],

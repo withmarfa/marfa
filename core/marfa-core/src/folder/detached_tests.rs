@@ -1,6 +1,6 @@
 use super::test_support::{
-    FILES_CAPTURED, OnAnotherVolume, bound_paths, changed_elsewhere, deletes_queued, folder_with,
-    id_at, kept, landed, past_the_grace, queued_kinds, scanned_folder_with, trashed_elsewhere,
+    FILES_CAPTURED, OnAnotherVolume, changed_elsewhere, deletes_queued, folder_with, id_at, kept,
+    landed, past_the_grace, queued_kinds, scanned_folder_with, trashed_elsewhere,
     unsynced_fixtures, watched_notes,
 };
 use super::*;
@@ -89,6 +89,12 @@ impl Synced {
         self.mounted = Some((name, OnAnotherVolume::at(&self.archive(), name)));
     }
 
+    fn mount_at_other(&mut self, name: &'static str) {
+        let other = self.dir.path().join("Other");
+        std::fs::rename(self.aside(name), &other).unwrap();
+        self.mounted = Some((name, OnAnotherVolume::at(&other, name)));
+    }
+
     fn eject(&mut self) {
         let (name, _) = self.mounted.take().unwrap();
         std::fs::rename(self.archive(), self.aside(name)).unwrap();
@@ -120,11 +126,37 @@ impl Synced {
         std::fs::rename(self.aside("moved"), self.archive()).unwrap();
     }
 
+    // As an upgrade leaves a store that has no record of volumes.
     fn forgets_volumes(&self) {
-        self.sql(
-            "UPDATE folder_files SET volume = NULL;
-             INSERT INTO meta (key, value) VALUES ('folder_volumes_unread', '1');",
-        );
+        self.sql("UPDATE folder_files SET volume = '\"unrecorded\"'");
+    }
+
+    fn scan_with_a_directory_unreadable(&self) {
+        let private = self.dir.path().join("Private");
+        std::fs::create_dir_all(&private).unwrap();
+        let _locked = crate::test_folders::locked(&private, 0);
+        assert!(!self.folder.scan().unwrap().swept);
+    }
+
+    fn link_file(&self, name: &str) {
+        std::fs::rename(self.dir.path().join(name), self.aside("file")).unwrap();
+        std::os::unix::fs::symlink(self.aside("file"), self.dir.path().join(name)).unwrap();
+    }
+
+    fn put_file_back(&self, name: &str) {
+        let at = self.dir.path().join(name);
+        if at.is_symlink() {
+            std::fs::remove_file(&at).unwrap();
+        }
+        std::fs::rename(self.aside("file"), at).unwrap();
+    }
+
+    fn mount_point_is_empty(&self) -> bool {
+        std::fs::read_dir(self.archive()).unwrap().next().is_none()
+    }
+
+    fn settle(&self, name: &str, settle: Settle) -> Settled {
+        self.folder.settle_held(&[name.into()], settle).unwrap()
     }
 
     fn ignores(&self, lists: &str) {
@@ -168,7 +200,7 @@ struct Case {
 const NOTHING: &[&str] = &[];
 const CARRIED: [&str; 3] = ["Archive/a.bin", "Archive/b.md", "Archive/deep/c.md"];
 
-const CASES: &[Case] = &[
+const UNMOUNTED: &[Case] = &[
     Case {
         what: "a volume unmounted",
         volume: Some("A"),
@@ -184,6 +216,26 @@ const CASES: &[Case] = &[
         held: &AWAY,
         trashed: NOTHING,
         back: Some(|s| s.mount("A")),
+    },
+    Case {
+        what: "a volume mounted again that cannot be read",
+        volume: Some("A"),
+        then: |s| {
+            s.eject();
+            s.swept();
+            s.mount("A");
+            let _locked = crate::test_folders::locked(s.archive(), 0);
+            s.swept();
+            let held = s.folder.held_files().unwrap();
+            assert_eq!(held.len(), AWAY.len());
+            assert!(
+                held.iter()
+                    .all(|file| file.reason == "Archive cannot be read")
+            );
+        },
+        held: NOTHING,
+        trashed: NOTHING,
+        back: None,
     },
     Case {
         what: "a volume exchanged for another",
@@ -208,6 +260,36 @@ const CASES: &[Case] = &[
         back: Some(Synced::eject),
     },
     Case {
+        what: "a volume unmounted while the folder ignored it",
+        volume: Some("A"),
+        then: |s| {
+            s.ignores(r#"["Archive/"]"#);
+            s.swept();
+            s.eject_leaving_the_mount_point();
+            s.swept();
+            s.ignores("[]");
+        },
+        held: &AWAY,
+        trashed: NOTHING,
+        back: Some(|s| s.mount("A")),
+    },
+    Case {
+        what: "a file made in the empty mount point, then covered",
+        volume: Some("A"),
+        then: |s| {
+            s.eject_leaving_the_mount_point();
+            s.write("Archive/new.md");
+            s.swept();
+            s.mount("A");
+        },
+        held: &["Archive/new.md"],
+        trashed: NOTHING,
+        back: None,
+    },
+];
+
+const LINKED: &[Case] = &[
+    Case {
         what: "a directory now a link",
         volume: None,
         then: Synced::link,
@@ -228,6 +310,40 @@ const CASES: &[Case] = &[
         back: Some(Synced::put_back),
     },
     Case {
+        what: "a file replaced by a link to where it is now",
+        volume: None,
+        then: |s| s.link_file(AWAY[0]),
+        held: &[AWAY[0]],
+        trashed: NOTHING,
+        back: Some(|s| s.put_file_back(AWAY[0])),
+    },
+    Case {
+        what: "the link in a file's place removed before the file is back",
+        volume: None,
+        then: |s| {
+            s.link_file("n00.md");
+            s.swept();
+            s.remove("n00.md");
+        },
+        held: &["n00.md"],
+        trashed: NOTHING,
+        back: Some(|s| s.put_file_back("n00.md")),
+    },
+    Case {
+        what: "links seen only by a scan that could not read the whole folder",
+        volume: None,
+        then: |s| {
+            s.rename("Archive/a.md", "Archive/a.bin");
+            s.swept();
+            s.link();
+            s.scan_with_a_directory_unreadable();
+            s.unlink();
+        },
+        held: &CARRIED,
+        trashed: NOTHING,
+        back: Some(Synced::put_back),
+    },
+    Case {
         what: "a file moved out before its directory became a link",
         volume: None,
         then: |s| {
@@ -238,20 +354,9 @@ const CASES: &[Case] = &[
         trashed: NOTHING,
         back: Some(Synced::put_back),
     },
-    Case {
-        what: "a volume unmounted while the folder ignored it",
-        volume: Some("A"),
-        then: |s| {
-            s.ignores(r#"["Archive/"]"#);
-            s.swept();
-            s.eject_leaving_the_mount_point();
-            s.swept();
-            s.ignores("[]");
-        },
-        held: &AWAY,
-        trashed: NOTHING,
-        back: Some(|s| s.mount("A")),
-    },
+];
+
+const GONE: &[Case] = &[
     Case {
         what: "a file read since in an ordinary directory, then deleted",
         volume: Some("A"),
@@ -265,19 +370,6 @@ const CASES: &[Case] = &[
         },
         held: &["Archive/deep/c.md"],
         trashed: &["Archive/a.md"],
-        back: None,
-    },
-    Case {
-        what: "a file made in the empty mount point, then covered",
-        volume: Some("A"),
-        then: |s| {
-            s.eject_leaving_the_mount_point();
-            s.write("Archive/new.md");
-            s.swept();
-            s.mount("A");
-        },
-        held: &["Archive/new.md"],
-        trashed: NOTHING,
         back: None,
     },
     Case {
@@ -303,10 +395,41 @@ const CASES: &[Case] = &[
             s.mount("A");
             s.remove("Archive/a.md");
         },
-        held: &["Archive/a.md"],
-        trashed: NOTHING,
+        held: NOTHING,
+        trashed: &["Archive/a.md"],
         back: None,
     },
+    Case {
+        what: "a file gone from a volume mounted again, whose path another file took meanwhile",
+        volume: Some("A"),
+        then: |s| {
+            s.eject_leaving_the_mount_point();
+            s.swept();
+            s.rename("n00.md", "Archive/a.md");
+            s.swept();
+            std::fs::remove_file(s.aside("A").join("a.md")).unwrap();
+            s.mount("A");
+        },
+        held: &["Archive/a.md"],
+        trashed: &["Archive/a.md"],
+        back: None,
+    },
+    Case {
+        what: "a file deleted in a folder whose own volume was mounted again",
+        volume: None,
+        then: |s| {
+            s.sql(
+                "UPDATE folder_files SET identity = '7' || substr(identity, instr(identity, ':'))",
+            );
+            s.remove("Archive/a.md");
+        },
+        held: NOTHING,
+        trashed: &["Archive/a.md"],
+        back: None,
+    },
+];
+
+const UNRECORDED: &[Case] = &[
     Case {
         what: "a file deleted from a volume mounted before any scan recorded it",
         volume: Some("A"),
@@ -330,18 +453,32 @@ const CASES: &[Case] = &[
         back: None,
     },
     Case {
-        what: "a file deleted in a folder whose own volume was mounted again",
+        what: "a volume recorded by a scan that could not read the whole folder, then unmounted",
+        volume: Some("A"),
+        then: |s| {
+            s.forgets_volumes();
+            s.scan_with_a_directory_unreadable();
+            s.eject();
+        },
+        held: &AWAY,
+        trashed: NOTHING,
+        back: Some(|s| s.mount("A")),
+    },
+    Case {
+        what: "files recorded by a scan that could not read the whole folder, then covered",
         volume: None,
         then: |s| {
-            s.sql(
-                "UPDATE folder_files SET identity = '7' || substr(identity, instr(identity, ':'))",
-            );
-            s.remove("Archive/a.md");
+            s.forgets_volumes();
+            s.scan_with_a_directory_unreadable();
+            s.mount("B");
         },
-        held: NOTHING,
-        trashed: &["Archive/a.md"],
-        back: None,
+        held: &AWAY,
+        trashed: NOTHING,
+        back: Some(Synced::eject),
     },
+];
+
+const BY_ANOTHER_NAME: &[Case] = &[
     Case {
         what: "a carried file on a volume unmounted",
         volume: Some("A"),
@@ -353,6 +490,18 @@ const CASES: &[Case] = &[
         held: &CARRIED,
         trashed: NOTHING,
         back: Some(|s| s.mount("A")),
+    },
+    Case {
+        what: "a carried file deleted beside the volume its item was bound on",
+        volume: Some("A"),
+        then: |s| {
+            s.rename("Archive/a.md", "a.bin");
+            s.swept();
+            s.remove("a.bin");
+        },
+        held: NOTHING,
+        trashed: &["Archive/a.md"],
+        back: None,
     },
     Case {
         what: "a carried file, and the link removed before the directory is back",
@@ -370,11 +519,10 @@ const CASES: &[Case] = &[
     },
 ];
 
-#[test]
-fn a_missing_file_is_deleted_only_where_the_place_it_was_last_read_at_can_be_read() {
+fn judge(cases: &[Case]) {
     let _unsynced = unsynced_fixtures();
     let mut wrong = Vec::new();
-    for case in CASES {
+    for case in cases {
         let mut synced = Synced::new(case.volume);
         let before = synced.items();
         (case.then)(&mut synced);
@@ -399,6 +547,31 @@ fn a_missing_file_is_deleted_only_where_the_place_it_was_last_read_at_can_be_rea
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_file_whose_volume_is_not_at_its_place_is_held() {
+    judge(UNMOUNTED);
+}
+
+#[test]
+fn a_file_with_a_link_on_its_path_is_held_until_it_is_back() {
+    judge(LINKED);
+}
+
+#[test]
+fn a_file_gone_from_a_place_that_can_be_read_is_deleted() {
+    judge(GONE);
+}
+
+#[test]
+fn a_file_is_held_for_a_volume_only_once_a_scan_has_read_it_there() {
+    judge(UNRECORDED);
+}
+
+#[test]
+fn a_carried_file_is_judged_by_the_place_it_was_last_read_at() {
+    judge(BY_ANOTHER_NAME);
 }
 
 #[test]
@@ -448,67 +621,104 @@ fn a_person_settles_every_file_held_beneath_a_directory() {
     assert!(refused.not_settled[0].reason.contains("leads out"));
 
     let keep = Settle::Keep { write_back: false };
-    let settled = synced.folder.settle_held(&named, keep).unwrap();
+    let settled = synced.settle(".", keep);
     assert_eq!(settled.left_in_place, ["Archive/b.bin"], "{settled:?}");
     assert_eq!(queued_kinds(&synced.folder, WriteKind::DeleteEdge), 2);
     assert_eq!(deletes_queued(&synced.folder).len(), 2);
-    synced.swept();
-    assert!(synced.held().is_empty());
-    assert!(
-        bound_paths(&synced.folder)
-            .iter()
-            .all(|(path, _)| !path.starts_with("Archive"))
-    );
 
-    let missing = synced
-        .folder
-        .settle_held(&["Archive".into()], keep)
-        .unwrap();
+    synced.unlink();
+    synced.swept();
+    assert_eq!(synced.held(), ["Archive/b.bin"]);
+    let settled = synced.settle("Archive", write);
+    assert_eq!(settled.kept, ["Archive/b.bin"], "{settled:?}");
+    let missing = synced.settle("Archive", keep);
     assert_eq!(missing.not_settled[0].reason, "its deletion is not held");
 }
 
 #[test]
-fn a_pull_passes_over_the_place_of_a_kept_file_until_its_volume_is_back() {
+fn a_kept_file_stays_its_items_file_and_is_named_only_as_held() {
     let mut synced = Synced::new(Some("A"));
-    let before = synced.items();
+    let keep = Settle::Keep { write_back: false };
     synced.eject_leaving_the_mount_point();
     synced.swept();
-    let keep = Settle::Keep { write_back: false };
-    synced
-        .folder
-        .settle_held(&["Archive".into()], keep)
-        .unwrap();
-    for _ in 0..2 {
-        let pull = synced.folder.pull().unwrap();
-        assert_eq!((pull.written, pull.moved), (0, 0), "{pull:?}");
-        assert!(pull.flagged.is_empty(), "{pull:?}");
-    }
-    assert!(
-        synced
-            .folder
-            .root_dir
-            .child(Path::new("Archive"), false)
-            .unwrap()
-            .entries()
-            .unwrap()
-            .is_empty()
-    );
+    let edited = id_at(&synced.folder, AWAY[1]);
+    changed_elsewhere(&synced.folder, &edited, "new words\n");
+    assert_eq!(synced.settle("Archive", keep).left_in_place, AWAY);
+
+    let report = synced.swept();
+    assert!(report.unsure.is_empty() && report.directories.is_empty());
+    let status = synced.folder.status().unwrap();
+    assert!(status.directories.is_empty(), "{status:?}");
+    assert!(status.files.iter().all(|file| file.flag != Some("unsure")));
+    let held = synced.folder.held_files().unwrap();
+    assert!(held.iter().all(|file| file.kept), "{held:?}");
+    assert_eq!(held.len(), AWAY.len());
+    let pull = synced.folder.pull().unwrap();
+    assert_eq!((pull.written, pull.rewritten, pull.moved), (0, 0, 0));
+    assert!(pull.flagged.is_empty(), "{pull:?}");
+    assert!(synced.mount_point_is_empty());
+
     synced.mount("A");
+    assert!(synced.held().is_empty(), "before any scan");
+    synced.remove(AWAY[0]);
     let report = synced.swept();
     assert_eq!(report.created, 0, "{report:?}");
-    assert_eq!(synced.items(), before);
+    assert_eq!(report.trashed, [AWAY[0]]);
+    assert_eq!(synced.folder.pull().unwrap().rewritten, 1);
+}
 
-    // The witness: with the volume back and a file gone from it, the pull writes it.
+#[test]
+fn a_file_found_gone_before_its_volume_was_unmounted_waits_for_the_volume() {
+    for elsewhere in [false, true] {
+        let mut synced = Synced::new(Some("A"));
+        let changed = id_at(&synced.folder, AWAY[1]);
+        synced.remove(AWAY[0]);
+        synced.remove(AWAY[1]);
+        synced.folder.scan().unwrap();
+        synced.eject_leaving_the_mount_point();
+        changed_elsewhere(&synced.folder, &changed, "new words\n");
+        let report = synced.swept();
+        assert_eq!((report.missing, report.deleted), (2, 0), "{report:?}");
+        assert_eq!(synced.held(), [AWAY[2]]);
+        let status = synced.folder.status().unwrap();
+        let file = status.files.iter().find(|file| file.path == AWAY[0]);
+        let said = file.map(|file| (file.status, file.reason.as_deref()));
+        let why = "the volume last read at Archive is not mounted there";
+        assert_eq!(said, Some(("waiting", Some(why))));
+        let pull = synced.folder.pull().unwrap();
+        assert_eq!((pull.written, pull.rewritten), (0, 0), "{pull:?}");
+        assert!(synced.mount_point_is_empty());
+
+        if elsewhere {
+            synced.mount_at_other("A");
+        } else {
+            synced.mount("A");
+        }
+        let report = synced.folder.scan().unwrap();
+        assert_eq!(report.trashed, [AWAY[0]], "{report:?}");
+        assert_eq!(synced.folder.pull().unwrap().rewritten, 1);
+        assert!(synced.dir.path().join(AWAY[1]).exists());
+    }
+}
+
+#[test]
+fn a_confirm_leaves_a_removal_paused_while_the_volume_is_unmounted() {
+    let settings = serde_json::json!({
+        "query": { "types": ["core.note"] },
+        "removal_threshold": { "files": 1 },
+    });
+    let mut synced = Synced::with(settings, 0, Some("A"));
+    for name in AWAY {
+        synced.remove(name);
+    }
+    assert_eq!(synced.swept().paused, AWAY.len());
     synced.eject();
-    synced.swept();
-    synced
-        .folder
-        .settle_held(&["Archive".into()], keep)
-        .unwrap();
+    let confirmed = synced.folder.confirm().unwrap();
+    assert_eq!((confirmed.deleted, confirmed.unsure.len()), (0, 3));
+    assert!(synced.held().is_empty(), "{confirmed:?}");
     synced.mount("A");
-    synced.remove(AWAY[0]);
-    synced.folder.scan().unwrap();
-    assert_eq!(synced.folder.pull().unwrap().written, 1);
+    assert_eq!(synced.folder.scan().unwrap().paused, AWAY.len());
+    assert_eq!(synced.folder.confirm().unwrap().deleted, AWAY.len());
 }
 
 #[test]

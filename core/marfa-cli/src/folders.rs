@@ -283,11 +283,13 @@ pub enum FoldersCommand {
     /// tell whether each was deleted, and settle them.
     ///
     /// A file may have moved into another folder on this computer. Or its
-    /// place cannot be read: a directory on its path became a symbolic link,
-    /// or the volume it was on is not connected. Those files are listed by
-    /// that directory, sync again once they are back, and are let go if
-    /// another folder on this computer has them. No scan or pull deletes a
-    /// held file's item or writes the file again.
+    /// place cannot be read: it or a directory on its path became a symbolic
+    /// link, or the volume it was on is not mounted there. Those files are
+    /// listed by directory, sync again once they are back, and are let go if
+    /// another folder on this computer has them. Once the volume is back, a
+    /// file that is not on it counts as deleted, as anywhere in the folder.
+    /// After a link, a file stays held until it is back or you settle it. No
+    /// scan or pull deletes a held file's item or writes the file again.
     ///
     /// With `--trash`, the delete of each named file's item is queued, checked
     /// against the version Marfa last read, and sent at the next push, after a
@@ -296,9 +298,9 @@ pub enum FoldersCommand {
     /// that one other folder Marfa can read now holds keeps its item.
     ///
     /// With `--keep`, each named file's item stays in Marfa as it is. A file
-    /// whose place cannot be read stops syncing on this computer only: it
-    /// keeps its place in the folder, your other devices keep it, and it
-    /// syncs here again once it is back. For any other file, the folder's
+    /// whose place cannot be read keeps its place in the folder, here and on
+    /// your other devices, and syncs here again once it is back. Until then,
+    /// only this list names it, as kept. For any other file, the folder's
     /// binding and placement of it end, on every device; while the folder's
     /// query holds the item, a later pull writes the file again. With
     /// `--write-back` as well, the file is written again at once, unless
@@ -311,11 +313,11 @@ pub enum FoldersCommand {
         /// The directory.
         dir: PathBuf,
         /// Trash the items of these held files, by their paths in the directory.
-        /// A subdirectory means every held file beneath it.
+        /// A subdirectory means every held file beneath it, and `.` every held file.
         #[arg(long, num_args = 1.., value_name = "PATH", conflicts_with = "keep")]
         trash: Vec<String>,
         /// Keep the items of these held files, by their paths in the directory.
-        /// A subdirectory means every held file beneath it.
+        /// A subdirectory means every held file beneath it, and `.` every held file.
         #[arg(long, num_args = 1.., value_name = "PATH")]
         keep: Vec<String>,
         /// Write each kept file again at once where the folder's query holds
@@ -819,7 +821,7 @@ fn run_command(
                             .chain(away_directories(&confirmed.unsure).into_iter().map(
                                 |(directory, files, reason)| format!(
                                     "\n{}: {files} file(s) not let go yet, {}",
-                                    printable(directory),
+                                    directory_named(directory),
                                     printable(reason)
                                 )
                             ))
@@ -1511,7 +1513,7 @@ fn held_files(
             }
             if left > 0 {
                 lines.push(format!(
-                    "{left} item(s) kept, and no longer synced on this computer until their files are back; your other devices keep them where they are"
+                    "{left} item(s) kept as they are, on this computer and your other devices; their files sync here again once they are back, and only `folders held` names them until then"
                 ));
             }
             lines.extend(
@@ -1809,17 +1811,28 @@ fn describe_held(files: &[marfa_core::HeldFile]) -> String {
             "Of these, `--trash` sends the items to the bin on every device. `--keep` keeps the items, and their files leave their places in the folder on every device".into(),
         );
     }
-    let mut directories: BTreeMap<&str, Vec<&marfa_core::HeldFile>> = BTreeMap::new();
+    let mut directories: BTreeMap<(&str, bool, &str), Vec<&marfa_core::HeldFile>> = BTreeMap::new();
     for file in away {
         let directory = file.directory.as_deref().unwrap_or_default();
-        directories.entry(directory).or_default().push(file);
+        directories
+            .entry((directory, file.kept, &file.reason))
+            .or_default()
+            .push(file);
     }
-    for (directory, files) in directories {
-        let directory = printable(directory);
+    for ((directory, kept, reason), files) in directories {
+        let named = if directory.is_empty() { "." } else { directory };
+        let named = printable(named);
         lines.push(format!(
-            "{directory}: {} file(s), because {}. They sync again once they are back. `--trash {directory}` sends their items to the bin on every device. `--keep {directory}` stops syncing them on this computer only",
+            "{}: {} file(s){}, because {}. They sync again once they are back. `--trash {named}` sends their items to the bin on every device{}",
+            directory_named(directory),
             files.len(),
-            printable(&files[0].reason)
+            if kept { " that you keep" } else { "" },
+            printable(reason),
+            if kept {
+                String::new()
+            } else {
+                format!(". `--keep {named}` leaves them as they are, and says no more of them")
+            }
         ));
         lines.extend(
             files
@@ -2338,17 +2351,25 @@ pub fn flagged_lines(flagged: &[marfa_core::folder::Flagged]) -> Vec<String> {
         .collect()
 }
 
-// Each directory whose files are away, with how many of `unsure` it holds and why.
+// Each directory whose files cannot be read, with how many of `unsure` it holds and why.
 fn away_directories(unsure: &[marfa_core::folder::Unsure]) -> Vec<(&str, usize, &str)> {
-    let mut away: BTreeMap<&str, (usize, &str)> = BTreeMap::new();
+    let mut away: BTreeMap<(&str, &str), usize> = BTreeMap::new();
     for file in unsure {
         if let Some(directory) = &file.directory {
-            away.entry(directory).or_insert((0, &file.reason)).0 += 1;
+            *away.entry((directory, &file.reason)).or_default() += 1;
         }
     }
     away.into_iter()
-        .map(|(directory, (files, reason))| (directory, files, reason))
+        .map(|((directory, reason), files)| (directory, files, reason))
         .collect()
+}
+
+fn directory_named(directory: &str) -> String {
+    if directory.is_empty() {
+        "the top directory".into()
+    } else {
+        printable(directory)
+    }
 }
 
 pub fn directory_lines(directories: &[marfa_core::folder::Flagged]) -> Vec<String> {
@@ -2717,7 +2738,10 @@ fn describe_status(report: &marfa_core::StatusReport) -> String {
             let held = report
                 .files
                 .iter()
-                .filter(|file| file.directory.as_ref() == Some(&directory.path))
+                .filter(|file| {
+                    file.directory.as_ref() == Some(&directory.path)
+                        && file.reason.as_ref() == Some(&directory.reason)
+                })
                 .count();
             lines.push(format!(
                 "{}: {held} file(s) held, {}; `folders held` settles them",
@@ -3059,7 +3083,7 @@ pub fn unsure_lines(report: &marfa_core::ScanReport) -> Vec<String> {
     let away = away.into_iter().map(|(directory, files, reason)| {
         format!(
             "Deletion of {files} file(s) in {} is on hold because {}. `folders held` settles them",
-            printable(directory),
+            directory_named(directory),
             printable(reason)
         )
     });

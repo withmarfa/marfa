@@ -16,9 +16,11 @@ pub struct HeldFile {
     /// When this folder first found it missing.
     pub missing_since: String,
     pub reason: String,
-    /// The directory that is a link, or whose volume is away, where that holds the file.
+    /// The directory whose files are held because their places cannot be read: it is a link, or holds links in place of files, or its volume is not mounted there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
+    /// The person kept a file with a `directory`, so nothing else names it.
+    pub kept: bool,
 }
 
 /// What the person decides for a held file.
@@ -27,9 +29,8 @@ pub enum Settle {
     /// Send its item's delete, checked against the item's version.
     Trash,
     /// Keep its item and let the folder's file of it go; with `write_back`,
-    /// write the file again where the folder's query holds the item. A file
-    /// that is away stops syncing on this computer only, and keeps its place
-    /// in the folder.
+    /// write the file again where the folder's query holds the item. Without,
+    /// a file with a `directory` stays the item's file, and stays held.
     Keep { write_back: bool },
 }
 
@@ -43,7 +44,7 @@ pub struct Settled {
     pub moved: Vec<String>,
     /// Files whose items stay, and which this folder lets go.
     pub kept: Vec<String>,
-    /// The kept files that were away, whose items keep their place in the folder.
+    /// The kept files that stay their items' files, because their places cannot be read.
     pub left_in_place: Vec<String>,
     /// Kept files the pull wrote again.
     pub written_back: Vec<String>,
@@ -60,7 +61,7 @@ pub struct Settled {
 
 fn names_held(name: &str, held: &str) -> bool {
     let name = name.trim_end_matches('/');
-    name == held || super::detached::beneath(held, name)
+    name == "." || name == held || super::detached::beneath(held, name)
 }
 
 impl Folder {
@@ -72,25 +73,31 @@ impl Folder {
     /// The files whose deletion is held for the person, in path order.
     pub fn held_files(&self) -> Result<Vec<HeldFile>> {
         self.refuse_if_gone()?;
+        let volumes = super::detached::Volumes::default();
+        let places = self.places(&volumes);
         let conn = self.core.conn()?;
         let mut files = Vec::new();
-        for row in state::journaled(&conn)? {
-            let Some(state::Kept::Unsure(unsure)) = row.kept else {
+        for row in state::journaled(&conn)?
+            .into_iter()
+            .filter(state::Journaled::held)
+        {
+            let Some(held) = places.held(&row.path, &state::Volume::Unrecorded, Some(&row)) else {
                 continue;
             };
             files.push(HeldFile {
                 path: row.path,
                 item: row.item_id,
                 missing_since: row.missing_since,
-                reason: unsure.reason,
-                directory: unsure.away,
+                kept: held.away.as_ref().is_some_and(|away| away.kept),
+                directory: held.away.map(|away| away.directory),
+                reason: held.reason,
             });
         }
         Ok(files)
     }
 
     /// The held files that `paths` name: a held file, or every held file
-    /// beneath a directory.
+    /// beneath a directory. `.` is the folder's own.
     pub fn held_named(&self, paths: &[String]) -> Result<Vec<HeldFile>> {
         let mut held = self.held_files()?;
         held.retain(|file| paths.iter().any(|path| names_held(path, &file.path)));
@@ -180,11 +187,11 @@ impl Folder {
         };
         let mut marked = Vec::new();
         for (path, item_id) in chosen {
-            let (away, carried) = {
+            let (held, carried) = {
                 let conn = self.core.conn()?;
-                let held = state::journaled_at(&conn, path, item_id)?;
+                let row = state::journaled_at(&conn, path, item_id)?;
                 (
-                    held.is_some_and(|held| held.away().is_some()),
+                    row.and_then(|row| row.away().cloned()),
                     state::carried(&conn, item_id)?,
                 )
             };
@@ -247,23 +254,19 @@ impl Folder {
                     over_limit: false,
                 });
             }
-            if away {
+            if let Some(mut held) = held {
+                if let Some(away) = &mut held.away {
+                    away.kept = true;
+                }
+                let kept = state::Kept::Unsure(held);
+                state::journal_keep(&*self.core.conn()?, path, item_id, Some(&kept))?;
                 settled.left_in_place.push(path.clone());
-            } else {
-                self.end_placement(item_id, path)?;
+                continue;
             }
+            self.end_placement(item_id, path)?;
             let conn = self.core.conn()?;
             let tx = conn.unchecked_transaction()?;
-            if away {
-                let passed = state::Passed {
-                    path: place.clone(),
-                    at: path.clone(),
-                    volume: record.and_then(|bound| bound.volume),
-                };
-                state::set_passed(&tx, item_id, &passed)?;
-            }
             Self::unbind_item_at(&tx, path, item_id)?;
-            state::end_carried(&tx, item_id)?;
             state::journal_clear(&tx, path, item_id)?;
             tx.commit()?;
         }

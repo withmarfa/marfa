@@ -1479,6 +1479,7 @@ export interface HeldFile {
   missing_since: string;
   reason: string;
   directory?: string;
+  kept: boolean;
 }
 
 export interface HeldSettled {

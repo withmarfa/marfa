@@ -982,7 +982,7 @@ fn a_watch_pass_takes_a_departed_file_away_once_the_folder_around_it_is_gone() {
                 path: "nested/old.md".into(),
                 item_id: id.into(),
                 identity: None,
-                volume: None,
+                volume: state::Volume::Own,
                 content_hash: state::hash(bytes),
                 presentation: None,
                 blob: None,

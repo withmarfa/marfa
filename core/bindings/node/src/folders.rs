@@ -110,7 +110,7 @@ pub struct FileStatus {
     pub flag: Option<String>,
     pub reason: Option<String>,
     pub warning: Option<String>,
-    /// The directory that is a link, or whose volume is away, where that holds the file.
+    /// The entry of `directories` that holds the file, where its place cannot be read. One the person keeps has no entry there.
     pub directory: Option<String>,
 }
 #[napi(object)]
@@ -250,8 +250,10 @@ pub struct HeldFile {
     pub item: String,
     pub missing_since: String,
     pub reason: String,
-    /// The directory that is a link, or whose volume is away, where that holds the file. `trashHeld` and `keepHeld` take it for every held file beneath it.
+    /// The directory whose files are held because their places cannot be read, empty for the folder's own. `trashHeld` and `keepHeld` take it for every held file beneath it, and `.` for every held file.
     pub directory: Option<String>,
+    /// The person kept a file with a `directory`, so nothing else names it.
+    pub kept: bool,
 }
 /// The folders on this computer that remember a directory, as read once.
 /// Pass it unchanged to `forgetRemembered`.
@@ -313,7 +315,7 @@ pub struct SettledHeld {
     pub gone: Vec<String>,
     pub moved: Vec<String>,
     pub kept: Vec<String>,
-    /// The kept files that were away, whose items keep their place in the folder.
+    /// The kept files that stay their items' files, because their places cannot be read.
     pub left_in_place: Vec<String>,
     pub written_back: Vec<String>,
     pub not_written_back: Vec<FlaggedFile>,
@@ -1190,6 +1192,7 @@ fn held_file(file: marfa_core::HeldFile) -> HeldFile {
         missing_since: file.missing_since,
         reason: file.reason,
         directory: file.directory,
+        kept: file.kept,
     }
 }
 
@@ -1261,6 +1264,7 @@ fn shown(remembered: Remembered) -> marfa_core::Remembered {
                             missing_since: held.missing_since,
                             reason: held.reason,
                             directory: None,
+                            kept: false,
                         },
                         still_waits_on: held.still_waits_on.into_iter().map(Into::into).collect(),
                     })

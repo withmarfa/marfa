@@ -338,6 +338,7 @@ fn read(
                     missing_since: row.missing_since,
                     reason: unsure.reason,
                     directory: None,
+                    kept: false,
                 },
             }),
             _ => None,

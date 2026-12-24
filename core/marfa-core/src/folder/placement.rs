@@ -1604,7 +1604,7 @@ mod tests {
             path: path.into(),
             item_id: "note".into(),
             identity: None,
-            volume: None,
+            volume: state::Volume::Own,
             content_hash: "hash".into(),
             presentation: None,
             blob: None,

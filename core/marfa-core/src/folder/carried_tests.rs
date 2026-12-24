@@ -308,16 +308,16 @@ fn a_missing_file_that_cannot_be_carried_yet_is_not_let_go_while_its_carrier_sta
             });
             state::bind(&conn, &bound).unwrap();
         }
-        let scanned = folder.scan().unwrap();
         if !carrier {
-            // The witness: with no carrier it is journaled and goes past the grace.
-            assert_eq!(scanned.missing, 1, "{scanned:?}");
+            // The witness: with no carrier it is journaled and goes past the grace. The link would hold it.
             std::fs::remove_file(dir.path().join("note.md")).unwrap();
+            assert_eq!(folder.scan().unwrap().missing, 1);
             past_the_grace(&folder, "note.md");
             folder.scan().unwrap();
             assert_eq!(queued(&folder, WriteKind::DeleteItem, &a), 1);
             continue;
         }
+        let scanned = folder.scan().unwrap();
         assert_eq!((scanned.missing, scanned.carried), (0, 1), "{scanned:?}");
         assert_eq!(journaled(&folder), []);
         assert_eq!(bindings(&folder), [("note.md".into(), a.clone())]);

@@ -408,7 +408,7 @@ impl Folder {
                 .as_ref()
                 .and_then(identity::of)
                 .map(|found| found.key()),
-            volume: self.volume_now(key)?,
+            volume: self.volume_now(key),
             linked: metadata.as_ref().is_some_and(identity::hard_linked),
             born: metadata.as_ref().and_then(identity::born),
             executable: self
