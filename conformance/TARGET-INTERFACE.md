@@ -356,6 +356,10 @@ stays because that thing is what it checks.
   are the subject. It also rots a blob's file in place: `damage:blob` changes
   what a read returns, not the file, so only a rotted file shows that the bytes
   a strike keeps are the ones it found.
+- `compliance/blob-folder-silent.test.ts` puts a named pipe in place of the
+  disk store's marker while the server runs, and the marker back. A `hold`
+  fault on a read of a blob holds no thread of the server, and the threads a
+  silent disk keeps are the subject.
 - `compliance/mcp-file-acts.test.ts` swaps the backup folder for an empty one
   at its path and back, adds entries to it, replaces its `files` folder with a
   link, takes the right to write or read from its files folder, and reads and

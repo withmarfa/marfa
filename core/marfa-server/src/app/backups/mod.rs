@@ -28,7 +28,6 @@ use super::archive::{self, Out, Parted};
 use super::blobs::folder::{self as backup_folder, Area, Folder};
 use super::blobs::restore::Readable;
 use super::blobs::store::{ByteStream, Store};
-use super::blobs::threads::Threads;
 use super::blobs::upkeep::{Replicated, replicate_one};
 use super::blobs::{Attached, Blob, Hash, Retry, Wanted, folder_shortfall, unsettled};
 use super::clock::Stamp;
@@ -713,16 +712,9 @@ async fn put(app: &Arc<App>, destination: &Destination, asker: Option<&Caller>) 
         if let Some(sealed) = bytes
             && storing.contains(&at)
         {
-            let opened =
-                tokio::task::spawn_blocking(move || sealed.open().map(|file| (sealed, file)))
-                    .await
-                    .map_err(|_| Refusal::internal("a backup's part did not open"))?;
-            let (sealed, file) = opened.map_err(|error| {
-                Refusal::internal(&format!("a backup's part did not open: {error}"))
-            })?;
             let bytes = pause.watch(
                 parts::checked(
-                    super::blobs::store::file_stream(file, 0, sealed.size, &Threads::default()),
+                    super::blobs::store::file_stream(sealed.file(), 0, sealed.size),
                     &part,
                 ),
                 last == Some(at),

@@ -1,10 +1,13 @@
-//! A read runs on the blocking pool inside one read transaction, so it sees one snapshot and
-//! never holds an async worker.
+//! A read runs inside one read transaction, so it sees one snapshot, and never holds an async
+//! worker. The pool has threads of its own: the runtime's can all wait for a file system that
+//! does not answer.
 
+use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use rusqlite::{Connection, Transaction};
+use tokio::runtime::{Builder, Runtime};
 use tokio::sync::Semaphore;
 
 use crate::app::refusal::{Refusal, Result};
@@ -17,6 +20,16 @@ pub struct Pool {
     permits: Arc<Semaphore>,
     idle: Idle,
     size: u32,
+    threads: Option<Runtime>,
+}
+
+impl Drop for Pool {
+    // Dropping a runtime waits for its threads, which async code must not do.
+    fn drop(&mut self) {
+        if let Some(threads) = self.threads.take() {
+            threads.shutdown_background();
+        }
+    }
 }
 
 struct Lease {
@@ -50,13 +63,18 @@ impl Drop for Lease {
 }
 
 impl Pool {
-    pub fn new(connections: Vec<Connection>) -> Pool {
+    pub fn new(connections: Vec<Connection>) -> io::Result<Pool> {
         let size = connections.len();
-        Pool {
+        let threads = Builder::new_current_thread()
+            .thread_name("marfa-read")
+            .max_blocking_threads(size)
+            .build()?;
+        Ok(Pool {
             permits: Arc::new(Semaphore::new(size)),
             idle: Arc::new(Mutex::new(connections)),
             size: size as u32,
-        }
+            threads: Some(threads),
+        })
     }
 
     pub async fn read<T, F>(&self, job: F) -> Result<T>
@@ -67,7 +85,11 @@ impl Pool {
         let closed = |_| Refusal::internal("the read pool has closed");
         let permit = self.permits.clone().acquire_owned().await.map_err(closed)?;
         let idle = self.idle.clone();
-        let read = tokio::task::spawn_blocking(move || {
+        let threads = self
+            .threads
+            .as_ref()
+            .ok_or_else(|| Refusal::internal("the read pool has closed"))?;
+        let read = threads.spawn_blocking(move || {
             let _permit = permit;
             let mut lease = Lease::take(idle)?;
             let conn = lease

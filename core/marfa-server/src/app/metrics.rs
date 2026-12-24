@@ -12,7 +12,8 @@ use crate::db::volume;
 
 use super::App;
 use super::clock::Stamp;
-use super::faults::{Faults, HOLD_METRICS, Volume};
+use super::faults::{HOLD_METRICS, Volume};
+use super::health;
 use super::keys;
 use super::refusal::{Refusal, Result};
 
@@ -200,14 +201,26 @@ fn file_sizes(database: Option<&Path>) -> (Value, Value) {
     }
 }
 
-fn storage(counts: &Counts, database: Option<&Path>, blob_path: &Path, faults: &Faults) -> Value {
-    let (database, wal) = file_sizes(database);
-    let free = faults
-        .free(Volume::Blobs)
-        .unwrap_or_else(|| volume::free_bytes(blob_path));
-    let size = faults
-        .size(Volume::Blobs)
-        .unwrap_or_else(|| volume::size_bytes(blob_path));
+// Null where the folder does not answer in time.
+async fn blob_volume(app: &App) -> (Option<u64>, Option<u64>) {
+    let faults = app.faults.clone();
+    let looked = app.blobs.files().within(health::PROBE_WAIT, move |disk| {
+        let free = faults
+            .free(Volume::Blobs)
+            .unwrap_or_else(|| volume::free_bytes(disk.root()));
+        let size = faults
+            .size(Volume::Blobs)
+            .unwrap_or_else(|| volume::size_bytes(disk.root()));
+        Ok((free, size))
+    });
+    looked.await.unwrap_or_default()
+}
+
+fn storage(
+    counts: &Counts,
+    (database, wal): (Value, Value),
+    (free, size): (Option<u64>, Option<u64>),
+) -> Value {
     json!({
         "database_bytes": database,
         "wal_bytes": wal,
@@ -251,14 +264,14 @@ pub async fn read(app: &App) -> Result<Value> {
         .map_err(|_| Refusal::internal("the metrics permit has closed"))?;
     let now = app.clock.instant();
     let database = app.settings.start.database.file();
-    let blob_path = app.settings.start.blob_path.clone();
+    let blob_volume = blob_volume(app).await;
     let faults = app.faults.clone();
     let (counts, storage, resident) = app
         .db
         .read(move |tx| {
             faults.hold_blocking(HOLD_METRICS);
             let counts = count(tx, now)?;
-            let storage = storage(&counts, database.as_deref(), &blob_path, &faults);
+            let storage = storage(&counts, file_sizes(database.as_deref()), blob_volume);
             Ok((counts, storage, process::resident_bytes()))
         })
         .await?;

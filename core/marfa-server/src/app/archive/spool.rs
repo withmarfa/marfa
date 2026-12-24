@@ -1,17 +1,16 @@
 //! A gzip line file cut into segments that end on a line, each cut held to the disk reserve.
 
-use std::fs::File;
-use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, Write};
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
 
+use crate::app::blobs::files::{CHUNK, FolderFile};
 use crate::app::blobs::{Room, Scratch, out_of_room};
 use crate::app::refusal::{Refusal, Result};
 
 const SEGMENT_BYTES: usize = 1024 * 1024;
-const CHUNK: usize = 256 * 1024;
 
 struct Counted<W> {
     inner: W,
@@ -41,7 +40,7 @@ fn written(error: io::Error) -> Refusal {
 pub struct Lines<N> {
     scratch: Scratch,
     room: Room,
-    encoder: GzEncoder<Counted<BufWriter<File>>>,
+    encoder: GzEncoder<Counted<BufWriter<FolderFile>>>,
     segments: Vec<(u64, N)>,
     open: N,
     pending: usize,
@@ -49,10 +48,9 @@ pub struct Lines<N> {
 }
 
 impl<N: Default> Lines<N> {
-    pub fn new(mut scratch: Scratch, room: Room) -> Result<Lines<N>> {
-        let file = scratch.file().try_clone().map_err(written)?;
+    pub fn new(scratch: Scratch, room: Room) -> Result<Lines<N>> {
         let counted = Counted {
-            inner: BufWriter::with_capacity(CHUNK, file),
+            inner: BufWriter::with_capacity(CHUNK, scratch.file()),
             written: 0,
             digest: Sha256::new(),
         };
@@ -119,11 +117,8 @@ pub struct Spooled<N> {
 }
 
 impl<N> Spooled<N> {
-    /// Opens the file for reading from the start. It blocks.
-    pub fn open(&self) -> io::Result<File> {
-        let mut file = self.scratch.reopen()?;
-        file.seek(SeekFrom::Start(0))?;
-        Ok(file)
+    pub fn file(&self) -> FolderFile {
+        self.scratch.file()
     }
 
     pub fn sealed(self) -> Sealed {
@@ -144,38 +139,21 @@ pub struct Sealed {
 }
 
 impl Sealed {
-    /// Opens the file for reading from the start. It blocks.
-    pub fn open(&self) -> io::Result<File> {
-        let mut file = self.scratch.reopen()?;
-        file.seek(SeekFrom::Start(0))?;
-        Ok(file)
+    pub fn file(&self) -> FolderFile {
+        self.scratch.file()
     }
-}
-
-/// Reads up to `CHUNK` bytes, but none past `end`, from where the file stands at `at`. It blocks.
-pub fn read_chunk(file: &mut File, at: u64, end: u64) -> io::Result<Vec<u8>> {
-    let want = usize::try_from(end.saturating_sub(at))
-        .unwrap_or(CHUNK)
-        .min(CHUNK);
-    let mut buffer = vec![0; want];
-    let mut filled = 0;
-    while filled < want {
-        let count = file.read(&mut buffer[filled..])?;
-        if count == 0 {
-            return Err(io::ErrorKind::UnexpectedEof.into());
-        }
-        filled += count;
-    }
-    Ok(buffer)
 }
 
 #[cfg(test)]
 mod tests {
     use flate2::read::MultiGzDecoder;
 
+    use std::io::Read as _;
     use std::sync::Arc;
 
     use super::*;
+    use crate::app::blobs::disk::{Disk, Place};
+    use crate::app::blobs::files::Files;
     use crate::app::faults::Faults;
     use crate::app::refusal::Code;
 
@@ -184,7 +162,9 @@ mod tests {
     }
 
     fn room(dir: &std::path::Path, faults: Arc<Faults>, reserve: u64) -> Room {
-        Room::new(faults, dir.to_path_buf(), reserve)
+        let root = dir.join("blobs");
+        let disk = Disk::unmounted("disk".into(), root, Place::Blobs);
+        Room::new(faults, Files::from(Arc::new(disk)), reserve)
     }
 
     fn unreserved(dir: &std::path::Path) -> Room {
@@ -212,16 +192,8 @@ mod tests {
             .flat_map(|(_, n)| n.clone())
             .collect();
         assert_eq!(needs, (0..7).collect::<Vec<_>>());
-        let mut file = spooled.open().unwrap();
-        let mut at = 0;
-        for (end, _) in &spooled.segments {
-            while at < *end {
-                at += read_chunk(&mut file, at, *end).unwrap().len() as u64;
-            }
-        }
-        assert_eq!(at, spooled.size);
         let mut whole = String::new();
-        MultiGzDecoder::new(spooled.open().unwrap())
+        MultiGzDecoder::new(spooled.file())
             .read_to_string(&mut whole)
             .unwrap();
         assert_eq!(whole.lines().count(), 7);
@@ -249,7 +221,7 @@ mod tests {
         };
         let (first, second) = (spool("first"), spool("second"));
         let mut bytes = Vec::new();
-        first.open().unwrap().read_to_end(&mut bytes).unwrap();
+        first.file().read_to_end(&mut bytes).unwrap();
         assert_eq!(bytes.len() as u64, first.size);
         assert_eq!(first.sha256, hex::encode(Sha256::digest(&bytes)));
         assert_eq!((first.sha256, first.size), (second.sha256, second.size));

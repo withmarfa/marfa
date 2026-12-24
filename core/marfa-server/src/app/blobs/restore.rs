@@ -6,10 +6,11 @@ use std::sync::Arc;
 use futures_util::StreamExt;
 
 use super::disk::{Disk, Staged};
+use super::files::{CHUNK, Files};
 use super::folder::Folder;
 use super::s3::names_one_object;
 use super::store::{self, Answer, Failed, Held, Store};
-use super::{App, Blob, Hash, REPLICATE, Scratch, joined, room, rows, unavailable, unwritable};
+use super::{App, Blob, Hash, REPLICATE, Scratch, discarded, room, rows, unavailable, unwritable};
 use crate::app::faults::{Faults, HOLD_BLOB_HAS, Lie};
 use crate::app::refusal::{Refusal, Result};
 use crate::db::Write;
@@ -17,40 +18,73 @@ use crate::settings::registry::DISK_RESERVE_BYTES;
 
 #[derive(Clone)]
 pub struct Spool {
-    disk: Arc<Disk>,
+    disk: Files,
     faults: Arc<Faults>,
     reserve: u64,
 }
 
+// Each call blocks, on a thread that is not one of the folder's.
 impl Spool {
     pub fn room(&self, incoming: u64) -> Result<()> {
-        room(&self.faults, self.disk.root(), self.reserve, incoming)
+        let (faults, reserve) = (self.faults.clone(), self.reserve);
+        self.disk
+            .wait(move |disk| Ok(room(&faults, disk, reserve, incoming)))
+            .map_err(unwritable)?
     }
 
     pub fn scratch(&self) -> Result<Scratch> {
-        self.disk.scratch().map_err(unwritable)
+        self.disk.wait(Disk::scratch).map_err(unwritable)
     }
 
     pub fn stage(&self) -> Result<Arriving> {
-        Ok(Arriving(self.disk.stage().map_err(unwritable)?))
+        Ok(Arriving {
+            staged: Some(self.disk.wait(Disk::stage).map_err(unwritable)?),
+            unwritten: Vec::new(),
+        })
     }
 }
 
-pub struct Arriving(Staged);
+pub struct Arriving {
+    staged: Option<Staged>,
+    unwritten: Vec<u8>,
+}
 
 impl Arriving {
     pub fn append(&mut self, spool: &Spool, bytes: &[u8]) -> Result<()> {
-        spool.room(0)?;
-        self.0.append(bytes).map_err(unwritable)
+        self.unwritten.extend_from_slice(bytes);
+        if self.unwritten.len() >= CHUNK {
+            self.staged = Some(self.written(spool)?);
+        }
+        Ok(())
     }
 
-    pub fn seal(mut self) -> Result<Sealed> {
-        let hash = self.0.seal().map_err(unwritable)?;
-        Ok(Sealed {
-            size: self.0.size(),
-            staged: self.0,
-            hash,
-        })
+    fn written(&mut self, spool: &Spool) -> Result<Staged> {
+        let mut staged = self
+            .staged
+            .take()
+            .ok_or_else(|| Refusal::internal("a restored file was used after it failed"))?;
+        let bytes = std::mem::take(&mut self.unwritten);
+        let (faults, reserve) = (spool.faults.clone(), spool.reserve);
+        let written = spool.disk.wait(move |disk| {
+            Ok(room(&faults, disk, reserve, 0)
+                .and_then(|()| staged.append(&bytes).map_err(unwritable))
+                .map(|()| staged))
+        });
+        written.map_err(unwritable)?
+    }
+
+    pub fn seal(mut self, spool: &Spool) -> Result<Sealed> {
+        let mut staged = self.written(spool)?;
+        spool
+            .disk
+            .wait(move |_| {
+                Ok(Sealed {
+                    hash: staged.seal()?,
+                    size: staged.size(),
+                    staged,
+                })
+            })
+            .map_err(unwritable)
     }
 }
 
@@ -162,8 +196,16 @@ impl App {
     }
 
     pub async fn restore_room(&self, declared: u64) -> Result<()> {
-        let spool = self.restore_spool();
-        joined(tokio::task::spawn_blocking(move || spool.room(declared)).await)?
+        let Spool {
+            disk,
+            faults,
+            reserve,
+        } = self.restore_spool();
+        disk.within(self.blobs.check(), move |disk| {
+            Ok(room(&faults, disk, reserve, declared))
+        })
+        .await
+        .map_err(unwritable)?
     }
 
     /// Places the carried bytes the disk does not hold whole, and finds the named blobs the
@@ -210,8 +252,7 @@ impl App {
                 size_bytes: sealed.size,
             };
             if recorded && whole {
-                let staged = sealed.staged;
-                let _ = tokio::task::spawn_blocking(move || staged.discard()).await;
+                let _ = discarded(&self.blobs.disk, sealed.staged).await;
                 copies.push(Copy {
                     blob,
                     store_id: disk_id.clone(),
@@ -276,9 +317,9 @@ impl App {
         self.blobs
             .writing(hash, size, async move {
                 let name = placed.clone();
-                tokio::task::spawn_blocking(move || target.publish(&mut staged, &placed))
-                    .await
-                    .map_err(io::Error::other)??;
+                target
+                    .run(move |disk| disk.publish(&mut staged, &placed))
+                    .await?;
                 faults.heal(name.as_str(), true);
                 Ok(())
             })
@@ -295,9 +336,12 @@ impl App {
             Some(Lie::Damaged) => true,
             None => false,
         };
-        let (disk, looked) = (self.blobs.disk.clone(), hash.clone());
-        let read = tokio::task::spawn_blocking(move || disk.rehash(&looked, damaged)).await;
-        matches!(read, Ok(Ok(Some((_, found)))) if &found == hash)
+        let looked = hash.clone();
+        let read = self
+            .blobs
+            .disk
+            .run(move |disk| disk.rehash(&looked, damaged));
+        matches!(read.await, Ok(Some((_, found))) if &found == hash)
     }
 
     pub async fn copies_in_folder(
@@ -335,7 +379,7 @@ impl App {
                     }
                     arriving.append(&spool, &buffer[..count])?;
                 }
-                let sealed = arriving.seal()?;
+                let sealed = arriving.seal(&spool)?;
                 if sealed.hash != hash {
                     tracing::warn!(
                         hash = hash.as_str(),

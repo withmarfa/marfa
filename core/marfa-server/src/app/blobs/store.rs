@@ -11,20 +11,19 @@ use sha2::{Digest, Sha256};
 use tokio::sync::OwnedMutexGuard;
 
 use super::disk::Disk;
+use super::files::{Files, FolderFile};
 use super::hash::Hash;
 use super::s3::S3;
-use super::threads::Threads;
 
 pub type ByteStream = BoxStream<'static, io::Result<Bytes>>;
 
 pub const CHECK_DEADLINE: Duration = Duration::from_secs(15);
 const BYTES_PER_SECOND: u64 = 256 * 1024;
-const CHUNK: usize = 256 * 1024;
 
 #[derive(Clone, Debug)]
 pub enum Store {
-    Disk(Arc<Disk>),
-    Folder(Arc<Disk>),
+    Disk(Files),
+    Folder(Files),
     S3(Arc<S3>),
 }
 
@@ -307,29 +306,18 @@ pub fn ended_short(bytes: ByteStream, length: u64) -> ByteStream {
         .boxed()
 }
 
-pub fn file_stream(file: std::fs::File, first: u64, length: u64, threads: &Threads) -> ByteStream {
-    use std::os::unix::fs::FileExt;
-    let read = (Arc::new(file), threads.clone());
-    stream::unfold((read, first, length), |(from, at, left)| async move {
+pub fn file_stream(file: FolderFile, first: u64, length: u64) -> ByteStream {
+    stream::unfold((file, first, length), |(file, at, left)| async move {
         if left == 0 {
             return None;
         }
-        let want = usize::try_from(left).map_or(CHUNK, |left| left.min(CHUNK));
-        let (file, threads) = &from;
-        let reader = file.clone();
-        let read = threads.run(move || {
-            let mut buffer = vec![0; want];
-            let count = reader.read_at(&mut buffer, at)?;
-            buffer.truncate(count);
-            Ok(buffer)
-        });
-        let chunk = match read.await {
-            Ok(buffer) if !buffer.is_empty() => buffer,
-            Ok(_) => return Some((Err(io::ErrorKind::UnexpectedEof.into()), (from, at, 0))),
-            Err(error) => return Some((Err(error), (from, at, 0))),
-        };
-        let count = chunk.len() as u64;
-        Some((Ok(Bytes::from(chunk)), (from, at + count, left - count)))
+        match file.read_at(at, left).await {
+            Ok(chunk) => {
+                let count = chunk.len() as u64;
+                Some((Ok(Bytes::from(chunk)), (file, at + count, left - count)))
+            }
+            Err(error) => Some((Err(error), (file, at, 0))),
+        }
     })
     .boxed()
 }
@@ -343,26 +331,27 @@ pub fn not_the_blob() -> io::Error {
 
 /// Writes a stream to the disk store, and places it only once it hashes to `hash`.
 pub async fn place_on_disk(
-    disk: Arc<Disk>,
+    files: Files,
     hash: Hash,
     size: u64,
     mut bytes: ByteStream,
 ) -> io::Result<()> {
-    let mut staged = disk.run(Disk::stage).await?;
+    let mut staged = files.run(Disk::stage).await?;
     while let Some(chunk) = bytes.next().await {
         let chunk = chunk?;
-        staged = disk
+        staged = files
             .run(move |_| staged.append(&chunk).map(|()| staged))
             .await?;
     }
-    disk.run(move |disk| {
-        let sealed = staged.seal()?;
-        if sealed != hash || staged.size() != size {
-            return Err(not_the_blob());
-        }
-        disk.publish(&mut staged, &hash)
-    })
-    .await
+    files
+        .run(move |disk| {
+            let sealed = staged.seal()?;
+            if sealed != hash || staged.size() != size {
+                return Err(not_the_blob());
+            }
+            disk.publish(&mut staged, &hash)
+        })
+        .await
 }
 
 #[cfg(test)]

@@ -9,10 +9,10 @@ use super::disk::Look;
 use super::rows::Held;
 use super::s3::S3;
 use super::store::{self, Answer, Failed, Store};
-use super::{App, Hash, Wanted, failed, folder_shortfall, rows, shortfall};
+use super::{App, Hash, Wanted, blob_shortfall, failed, folder_shortfall, rows};
 use crate::app::access::Caller;
 use crate::app::clock::Stamp;
-use crate::app::faults::{FAIL_BLOB_READ, HOLD_BLOB_PURGE, HOLD_BLOB_READ, Lie, Volume};
+use crate::app::faults::{FAIL_BLOB_READ, HOLD_BLOB_PURGE, HOLD_BLOB_READ, Lie};
 use crate::app::housekeeping::{Report, Run};
 use crate::app::outbound::store::Refused;
 use crate::app::refusal::Result;
@@ -411,10 +411,10 @@ async fn copy_to(
                     Store::Folder(folder) => folder_shortfall(app, folder, shared, taking).await,
                     _ => {
                         let reserve = app.settings.live().get(DISK_RESERVE_BYTES);
-                        let (faults, root) = (app.faults.clone(), disk.root().to_path_buf());
-                        tokio::task::spawn_blocking(move || {
-                            shortfall(&faults, Volume::Blobs, &root, reserve, taking)
-                                .map(|short| short.reason())
+                        let faults = app.faults.clone();
+                        disk.within(blobs.check(), move |disk| {
+                            Ok(blob_shortfall(&faults, disk, reserve, taking)
+                                .map(|short| short.reason()))
                         })
                         .await
                         .unwrap_or_else(|_| {
@@ -1186,8 +1186,9 @@ mod tests {
 
     use rusqlite::Connection;
 
+    use super::super::room;
     use super::*;
-    use crate::app::faults::Faults;
+    use crate::app::faults::{Faults, Volume};
 
     #[test]
     fn the_bytes_kept_at_a_disk_place_count_as_room_its_copy_gets_back() {
@@ -1206,7 +1207,8 @@ mod tests {
         let faults = Faults::default();
         let free = reserve + size / 2;
         faults.set("free:blobs", Some(&free.to_string())).unwrap();
-        let short = |taking| shortfall(&faults, Volume::Blobs, Path::new("."), reserve, taking);
+        let short =
+            |taking| room::shortfall(&faults, Volume::Blobs, Path::new("."), reserve, taking);
 
         // The witness: with nothing kept there, the copy would cross the reserve.
         assert!(short(room_taken(&tx, &blob.hash, "disk", size).unwrap()).is_some());

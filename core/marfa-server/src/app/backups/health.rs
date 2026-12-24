@@ -28,7 +28,7 @@ enum Look {
 /// What a look at the folder finds. A refusal that is `ResourceBusy` is another server's lock,
 /// unless the store says it waits for earlier work of this server.
 fn look_at(folder: &Folder) -> Look {
-    match folder.files().reach() {
+    match folder.disk().reach() {
         Ok(()) => Look::There,
         Err(Some(untaken)) if untaken.kind() == std::io::ErrorKind::ResourceBusy => {
             let why = format!(

@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::app::faults::{Faults, Volume};
@@ -8,6 +8,7 @@ use crate::settings::registry::DISK_RESERVE_BYTES;
 
 use super::App;
 use super::disk::Disk;
+use super::files::Files;
 
 const KIB: u64 = 1024;
 const SETTING: &str = "disk_reserve_bytes";
@@ -88,7 +89,7 @@ impl Shortfall {
     }
 }
 
-pub fn shortfall(
+pub(super) fn shortfall(
     faults: &Faults,
     which: Volume,
     root: &Path,
@@ -143,22 +144,22 @@ pub fn copy_shortfall(
 /// `copy_shortfall` for `app`'s reserve, off the async runtime; `shared` is read once and kept.
 pub async fn folder_shortfall(
     app: &App,
-    disk: &Arc<Disk>,
+    files: &Files,
     shared: &mut Option<bool>,
     incoming: u64,
 ) -> Option<String> {
     let reserve = app.settings.live().get(DISK_RESERVE_BYTES);
-    let (faults, root, known) = (app.faults.clone(), disk.root().to_path_buf(), *shared);
+    let (faults, root, known) = (app.faults.clone(), files.root().to_path_buf(), *shared);
     let start = &app.settings.start;
     let (blobs, database) = (start.blob_path.clone(), start.database.folder());
-    let judged = disk.run(move |_| {
+    let judged = files.within(app.blobs.check(), move |_| {
         let shared = known.unwrap_or_else(|| volume::shares_with(&root, &[&blobs, &database]));
         Ok((
             shared,
             copy_shortfall(&faults, &root, reserve, shared, incoming),
         ))
     });
-    match super::store::within(app.blobs.check(), judged).await {
+    match judged.await {
         Ok((found, why)) => {
             *shared = Some(found);
             why
@@ -167,41 +168,44 @@ pub async fn folder_shortfall(
     }
 }
 
-pub fn room(faults: &Faults, root: &Path, reserve: u64, incoming: u64) -> Result<()> {
-    room_on(faults, Volume::Blobs, root, reserve, incoming)
-}
-
-pub fn room_on(
-    faults: &Faults,
-    which: Volume,
-    root: &Path,
-    reserve: u64,
-    incoming: u64,
-) -> Result<()> {
-    match shortfall(faults, which, root, reserve, incoming) {
+pub fn room(faults: &Faults, disk: &Disk, reserve: u64, incoming: u64) -> Result<()> {
+    match blob_shortfall(faults, disk, reserve, incoming) {
         Some(short) => Err(short.refusal()),
         None => Ok(()),
     }
 }
 
+pub fn blob_shortfall(
+    faults: &Faults,
+    disk: &Disk,
+    reserve: u64,
+    incoming: u64,
+) -> Option<Shortfall> {
+    shortfall(faults, Volume::Blobs, disk.root(), reserve, incoming)
+}
+
 #[derive(Clone)]
 pub struct Room {
     faults: Arc<Faults>,
-    root: PathBuf,
+    files: Files,
     reserve: u64,
 }
 
 impl Room {
-    pub fn new(faults: Arc<Faults>, root: PathBuf, reserve: u64) -> Room {
+    pub fn new(faults: Arc<Faults>, files: Files, reserve: u64) -> Room {
         Room {
             faults,
-            root,
+            files,
             reserve,
         }
     }
 
+    // It blocks.
     pub fn check(&self) -> Result<()> {
-        room(&self.faults, &self.root, self.reserve, 0)
+        let (faults, reserve) = (self.faults.clone(), self.reserve);
+        self.files
+            .wait(move |disk| Ok(room(&faults, disk, reserve, 0)))
+            .map_err(super::unwritable)?
     }
 }
 
@@ -221,7 +225,8 @@ mod tests {
     }
 
     fn refused(faults: &Faults, reserve: u64, incoming: u64) -> Option<Refusal> {
-        room(faults, Path::new("."), reserve, incoming).err()
+        shortfall(faults, Volume::Blobs, Path::new("."), reserve, incoming)
+            .map(|short| short.refusal())
     }
 
     #[test]

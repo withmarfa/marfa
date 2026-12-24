@@ -13,6 +13,7 @@ use rustix::fs::{AtFlags, Mode, OFlags};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use super::files::FolderFile;
 use super::hash::Hash;
 use super::threads::Threads;
 use crate::failure::Failure;
@@ -756,12 +757,8 @@ impl Disk {
         &self.threads
     }
 
-    pub async fn run<T: Send + 'static>(
-        self: &Arc<Self>,
-        work: impl FnOnce(&Disk) -> io::Result<T> + Send + 'static,
-    ) -> io::Result<T> {
-        let disk = self.clone();
-        self.threads.run(move || work(&disk)).await
+    pub fn file(&self, file: File) -> FolderFile {
+        FolderFile::new(file, self.threads.clone())
     }
 
     pub fn let_go(&self) -> Vec<Weak<Area>> {
@@ -1025,18 +1022,20 @@ impl Disk {
             hasher: Sha256::new(),
             size: 0,
             published: false,
+            threads: self.threads.clone(),
         })
     }
 
     pub fn scratch(&self) -> io::Result<Scratch> {
         let (area, tmp) = self.staging()?;
         let name = Uuid::now_v7().to_string();
-        let file = create_in(&tmp, &name, OFlags::RDWR)?;
+        let file = self.file(create_in(&tmp, &name, OFlags::RDWR)?);
         Ok(Scratch {
             _area: Some(area),
             tmp,
             name,
             file,
+            threads: self.threads.clone(),
         })
     }
 
@@ -1376,6 +1375,7 @@ pub struct Staged {
     hasher: Sha256,
     size: u64,
     published: bool,
+    threads: Threads,
 }
 
 impl Staged {
@@ -1417,7 +1417,7 @@ impl Staged {
         rustix::fs::statat(&*self.tmp, self.name.as_str(), AtFlags::SYMLINK_NOFOLLOW).is_ok()
     }
 
-    /// Blocking: async code runs it on a blocking task.
+    /// Blocking.
     pub fn discard(mut self) {
         self.published = true;
         self.unspool().run();
@@ -1434,22 +1434,16 @@ impl Unspool {
     pub fn run(self) {
         let _ = rustix::fs::unlinkat(&*self.tmp, self.name.as_str(), AtFlags::empty());
     }
-
-    /// On the runtime the removal goes to a blocking task.
-    fn soon(self) {
-        match tokio::runtime::Handle::try_current() {
-            Ok(runtime) => {
-                runtime.spawn_blocking(move || self.run());
-            }
-            Err(_) => self.run(),
-        }
-    }
 }
 
 impl Drop for Staged {
     fn drop(&mut self) {
         if !self.published {
-            self.unspool().soon();
+            let (file, spooled) = (self.file.take(), self.unspool());
+            self.threads.soon(move || {
+                drop(file);
+                spooled.run();
+            });
         }
     }
 }
@@ -1459,43 +1453,42 @@ pub struct Scratch {
     _area: Option<Arc<Area>>,
     tmp: Arc<File>,
     name: String,
-    file: File,
+    file: FolderFile,
+    threads: Threads,
 }
 
 impl Scratch {
     #[cfg(test)]
     pub fn at(path: PathBuf) -> io::Result<Scratch> {
+        let threads = Threads::of(Place::Blobs);
         let folder = path.parent().unwrap_or(Path::new("."));
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .ok_or_else(|| io::Error::other("a scratch path has no name"))?;
         let tmp = Arc::new(folder_lock::open_dir(folder)?);
-        let file = create_in(&tmp, &name, OFlags::RDWR)?;
+        let file = FolderFile::new(create_in(&tmp, &name, OFlags::RDWR)?, threads.clone());
         Ok(Scratch {
             _area: None,
             tmp,
             name,
             file,
+            threads,
         })
     }
 
-    pub fn file(&mut self) -> &mut File {
-        &mut self.file
-    }
-
-    pub fn reopen(&self) -> io::Result<File> {
-        Ok(open_at(&*self.tmp, &self.name, OFlags::empty())?)
+    pub fn file(&self) -> FolderFile {
+        self.file.clone()
     }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        Unspool {
+        let spooled = Unspool {
             tmp: self.tmp.clone(),
             name: std::mem::take(&mut self.name),
-        }
-        .soon();
+        };
+        self.threads.soon(move || spooled.run());
     }
 }
 

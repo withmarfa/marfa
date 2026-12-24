@@ -1,6 +1,7 @@
 pub mod carry;
 mod digests;
 pub mod disk;
+pub mod files;
 pub mod folder;
 mod hash;
 pub mod link;
@@ -49,11 +50,12 @@ use crate::settings::registry::{BACKUP_PATH, BLOB_MIN_COPIES, DISK_RESERVE_BYTES
 use crate::telemetry::caught;
 use disk::{Claim, Disk, Place, Staged};
 pub use disk::{MARKER, Scratch, Taken, lock_blobs, take_blob_folder};
+use files::{Files, FolderFile};
 pub use folder::Folder;
 pub use hash::Hash;
 use opening::Folders;
 pub use restore::stored_size;
-pub use room::{Room, bytes_in_words, copy_shortfall, folder_shortfall, room, shortfall};
+pub use room::{Room, blob_shortfall, bytes_in_words, copy_shortfall, folder_shortfall, room};
 use rows::Held;
 pub use rows::{
     CopyRecord, Damaged, DamagedKept, Lender, OrphanPage, Place as KeptPlace, StoreRecord,
@@ -92,19 +94,24 @@ impl Found {
 }
 
 pub struct Opened {
-    file: File,
+    file: FolderFile,
     spool: Option<Staged>,
 }
 
 impl Opened {
-    pub fn file(&self) -> &File {
-        &self.file
-    }
-
-    pub fn close(self) {
-        if let Some(spool) = self.spool {
-            spool.discard();
-        }
+    pub async fn read<T: Send + 'static>(
+        self,
+        read: impl FnOnce(&File) -> T + Send + 'static,
+    ) -> io::Result<T> {
+        let Opened { file, spool } = self;
+        file.run(move |file| {
+            let found = read(file);
+            if let Some(spool) = spool {
+                spool.discard();
+            }
+            Ok(found)
+        })
+        .await
     }
 }
 
@@ -257,7 +264,7 @@ impl Attached {
 }
 
 pub struct Blobs {
-    disk: Arc<Disk>,
+    disk: Files,
     attached: ArcSwap<Attached>,
     folder_opened: bool,
     following: tokio::sync::Mutex<()>,
@@ -512,7 +519,7 @@ async fn refilling(db: &Db, wanted: Wanted, root: &Path) -> std::result::Result<
 
 type StoreRows = Vec<(String, &'static str, String)>;
 
-fn store_rows(disk: &Disk, attached: &Attached) -> StoreRows {
+fn store_rows(disk: &Files, attached: &Attached) -> StoreRows {
     std::iter::once((
         disk.id().to_string(),
         "disk",
@@ -593,7 +600,7 @@ impl Blobs {
             tracing::error!("{trouble}");
         }
         let folder_opened = away.is_none();
-        let disk = Arc::new(match away {
+        let disk = Files::from(Arc::new(match away {
             Some(id) => Disk::unmounted(id, root.to_path_buf(), Place::Blobs),
             None => {
                 let folder = root.to_path_buf();
@@ -601,7 +608,7 @@ impl Blobs {
                     .await
                     .map_err(started)??
             }
-        });
+        }));
         let rows = store_rows(&disk, &attached);
         db.write(Write::own(), move |tx| write_stores(tx, &rows, &at))
             .await
@@ -628,20 +635,8 @@ impl Blobs {
         self.folder_opened
     }
 
-    pub fn folder_reachable(&self) -> bool {
-        self.disk.reachable()
-    }
-
-    pub fn folder_unwritable(&self) -> Option<String> {
-        self.disk.unwritable().map(|unwritable| unwritable.why)
-    }
-
-    pub fn folder_shared(&self) -> Option<String> {
-        self.disk.shared()
-    }
-
-    pub fn with_folder<T>(&self, run: impl FnOnce(&File) -> T) -> Option<T> {
-        self.disk.with_dir(run)
+    pub fn files(&self) -> &Files {
+        &self.disk
     }
 
     pub fn follows(&self, wanted: &Wanted) -> bool {
@@ -713,14 +708,15 @@ impl Blobs {
     }
 
     pub async fn let_go(&self) {
-        let (disk, folder) = (self.disk.clone(), self.folder());
-        let letting = tokio::task::spawn_blocking(move || {
-            disk.let_go();
-            if let Some(folder) = folder {
-                folder.let_go();
-            }
-        });
-        if tokio::time::timeout(LET_GO_WAIT, letting).await.is_err() {
+        let folder = async {
+            let Some(folder) = self.folder() else {
+                return true;
+            };
+            let letting = tokio::task::spawn_blocking(move || drop(folder.let_go()));
+            tokio::time::timeout(LET_GO_WAIT, letting).await.is_ok()
+        };
+        let let_go = tokio::join!(self.disk.let_go(LET_GO_WAIT), folder);
+        if let_go != (true, true) {
             tracing::warn!("A folder of files did not answer, so the stop does not wait for it");
         }
     }
@@ -817,7 +813,7 @@ impl Blobs {
                 attached
                     .folder
                     .iter()
-                    .map(|folder| Store::Folder(folder.files().clone())),
+                    .map(|folder| Store::Folder(folder.files())),
             )
             .chain(attached.s3.iter().map(|s3| Store::S3(s3.clone())))
             .collect()
@@ -877,9 +873,7 @@ impl Blobs {
                         Some(Lie::Unreadable) => return Err(store::unreadable()),
                         Some(Lie::Damaged) | None => {}
                     }
-                    let hash = hash.clone();
-                    let file = disk.run(move |disk| disk.open_blob(&hash)).await?;
-                    let bytes = store::file_stream(file, first, length, disk.threads());
+                    let bytes = store::file_stream(disk.open(hash).await?, first, length);
                     if lie == Some(Lie::Damaged) && first == 0 {
                         return Ok(store::first_byte_changed(bytes));
                     }
@@ -894,7 +888,11 @@ impl Blobs {
         }
     }
 
-    async fn open_file(&self, disk: &Arc<Disk>, hash: &Hash) -> std::result::Result<File, Failed> {
+    async fn open_file(
+        &self,
+        disk: &Files,
+        hash: &Hash,
+    ) -> std::result::Result<FolderFile, Failed> {
         let opened = async {
             self.faults.hold(HOLD_BLOB_READ, None).await;
             if self.faults.fail(FAIL_BLOB_READ, None) {
@@ -905,8 +903,7 @@ impl Blobs {
                 Some(Lie::Unreadable) => return Err(store::unreadable()),
                 Some(Lie::Damaged) | None => {}
             }
-            let hash = hash.clone();
-            disk.run(move |disk| disk.open_blob(&hash)).await
+            disk.open(hash).await
         };
         match tokio::time::timeout(self.check(), opened).await {
             Ok(answer) => answer.map_err(Failed::Io),
@@ -926,31 +923,27 @@ impl Blobs {
         let mut bytes = store::idle_limited(bytes, self.check());
         let disk = self.disk.clone();
         let spooled = async move {
-            let mut staged = tokio::task::spawn_blocking(move || disk.stage())
-                .await
-                .map_err(io::Error::other)??;
+            let mut staged = disk.run(Disk::stage).await?;
             while let Some(chunk) = bytes.next().await {
                 let chunk = chunk?;
                 if staged.size().saturating_add(chunk.len() as u64) > size {
                     return Err(store::not_the_blob());
                 }
-                staged =
-                    tokio::task::spawn_blocking(move || staged.append(&chunk).map(|()| staged))
-                        .await
-                        .map_err(io::Error::other)??;
+                staged = disk
+                    .run(move |_| staged.append(&chunk).map(|()| staged))
+                    .await?;
             }
-            tokio::task::spawn_blocking(move || {
+            disk.run(move |disk| {
                 if staged.seal()? != hash || staged.size() != size {
                     return Err(store::not_the_blob());
                 }
-                let file = staged.reopen()?;
+                let file = disk.file(staged.reopen()?);
                 Ok(Opened {
                     file,
                     spool: Some(staged),
                 })
             })
             .await
-            .map_err(io::Error::other)?
         };
         let limit = store::stall_limit(store::write_deadline(self.check(), size));
         store::within(limit, spooled).await.map_err(Failed::Io)
@@ -1260,17 +1253,17 @@ impl Recording {
 /// An upload that is arriving. Its file goes when this does, unless `place_upload` placed it.
 pub struct Intake {
     staged: Option<Staged>,
-    disk: Arc<Disk>,
+    disk: Files,
     faults: Arc<Faults>,
     reserve: u64,
     mime_type: String,
 }
 
 impl Intake {
-    /// Removes the file on a blocking task, so that when this returns it is gone.
+    /// When this returns the file is gone, unless the folder does not answer.
     pub async fn discard(mut self) {
         if let Some(staged) = self.staged.take() {
-            let _ = tokio::task::spawn_blocking(move || staged.discard()).await;
+            let _ = discarded(&self.disk, staged).await;
         }
     }
 
@@ -1278,18 +1271,27 @@ impl Intake {
         let Some(mut staged) = self.staged.take() else {
             return Err(Refusal::internal("an upload was pushed after it finished"));
         };
-        let (faults, disk, reserve) = (self.faults.clone(), self.disk.clone(), self.reserve);
-        let (staged, outcome) = joined(
-            tokio::task::spawn_blocking(move || {
-                let outcome = room(&faults, disk.root(), reserve, 0)
+        let (faults, reserve) = (self.faults.clone(), self.reserve);
+        let (staged, outcome) = self
+            .disk
+            .run(move |disk| {
+                let outcome = room(&faults, disk, reserve, 0)
                     .and_then(|()| staged.append(bytes.as_ref()).map_err(unwritable));
-                (staged, outcome)
+                Ok((staged, outcome))
             })
-            .await,
-        )?;
+            .await
+            .map_err(unwritable)?;
         self.staged = Some(staged);
         outcome
     }
+}
+
+async fn discarded(disk: &Files, staged: Staged) -> io::Result<()> {
+    disk.within(CHECK_DEADLINE, move |_| {
+        staged.discard();
+        Ok(())
+    })
+    .await
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1577,22 +1579,23 @@ impl App {
     /// Refuses a body declared too large for the room, then opens a file for it.
     pub async fn begin_upload(&self, declared: Option<u64>, mime_type: String) -> Result<Intake> {
         let reserve = self.settings.live().get(DISK_RESERVE_BYTES);
-        let disk = self.blobs.disk.clone();
         let faults = self.faults.clone();
-        joined(
-            tokio::task::spawn_blocking(move || {
-                room(&faults, disk.root(), reserve, declared.unwrap_or(0))?;
-                let staged = disk.stage().map_err(unwritable)?;
-                Ok(Intake {
-                    staged: Some(staged),
-                    disk,
-                    faults,
-                    reserve,
-                    mime_type,
-                })
+        let staged = self
+            .blobs
+            .disk
+            .within(self.blobs.check(), move |disk| {
+                Ok(room(&faults, disk, reserve, declared.unwrap_or(0))
+                    .and_then(|()| disk.stage().map_err(unwritable)))
             })
-            .await,
-        )?
+            .await
+            .map_err(unwritable)??;
+        Ok(Intake {
+            staged: Some(staged),
+            disk: self.blobs.disk.clone(),
+            faults: self.faults.clone(),
+            reserve,
+            mime_type,
+        })
     }
 
     pub fn upload_idle(&self) -> Duration {
@@ -1602,7 +1605,7 @@ impl App {
     pub fn room(&self) -> Room {
         Room::new(
             self.faults.clone(),
-            self.blobs.disk.root().to_path_buf(),
+            self.blobs.disk.clone(),
             self.settings.live().get(DISK_RESERVE_BYTES),
         )
     }
@@ -1628,7 +1631,11 @@ impl App {
         let spooled = staged.unspool();
         let placed = self.place_staged(staged, &intake.mime_type).await;
         if placed.is_err() {
-            let _ = tokio::task::spawn_blocking(move || spooled.run()).await;
+            let removing = move |_: &Disk| {
+                spooled.run();
+                Ok(())
+            };
+            let _ = self.blobs.disk.within(CHECK_DEADLINE, removing).await;
         }
         placed
     }
@@ -1641,10 +1648,12 @@ impl App {
             );
         }
         let mut staged = staged;
-        let (staged, hash) = joined(
-            tokio::task::spawn_blocking(move || staged.seal().map(|hash| (staged, hash))).await,
-        )?
-        .map_err(unwritable)?;
+        let (staged, hash) = self
+            .blobs
+            .disk
+            .run(move |_| staged.seal().map(|hash| (staged, hash)))
+            .await
+            .map_err(unwritable)?;
         let size = staged.size();
         let held = self.lock_to_write(&hash).await?;
         if self.blobs.gate.unfinished(&hash) {
@@ -1662,9 +1671,9 @@ impl App {
         self.blobs
             .writing(&hash, size, async move {
                 let name = placed.clone();
-                tokio::task::spawn_blocking(move || target.publish(&mut staged, &placed))
-                    .await
-                    .map_err(io::Error::other)??;
+                target
+                    .run(move |disk| disk.publish(&mut staged, &placed))
+                    .await?;
                 faults.heal(name.as_str(), true);
                 Ok(())
             })
@@ -1810,8 +1819,11 @@ impl App {
                 "intact": intact,
             }));
         }
-        let disk = self.blobs.disk.clone();
-        let spool = joined(tokio::task::spawn_blocking(move || disk.spool()).await)?
+        let spool = self
+            .blobs
+            .disk
+            .run(Disk::spool)
+            .await
             .map_err(|error| Refusal::internal(&error.to_string()))?;
         let spool: Vec<_> = spool
             .into_iter()
@@ -1938,14 +1950,14 @@ impl App {
                     .map(|file| Opened { file, spool: None }),
                 _ => {
                     let reserve = self.settings.live().get(DISK_RESERVE_BYTES);
-                    let (faults, disk) = (self.faults.clone(), self.blobs.disk.clone());
-                    let size = found.blob.size_bytes;
-                    joined(
-                        tokio::task::spawn_blocking(move || {
-                            room(&faults, disk.root(), reserve, size)
+                    let (faults, size) = (self.faults.clone(), found.blob.size_bytes);
+                    self.blobs
+                        .disk
+                        .within(self.blobs.check(), move |disk| {
+                            Ok(room(&faults, disk, reserve, size))
                         })
-                        .await,
-                    )??;
+                        .await
+                        .map_err(unwritable)??;
                     self.blobs.spool(&store, &found.blob, object).await
                 }
             };
@@ -2236,15 +2248,7 @@ mod tests {
         let away = parent.path().join("away");
         fs::rename(&area, &away).unwrap();
         crate::folder_lock::as_removed(|| {
-            assert!(
-                first
-                    .folder
-                    .as_ref()
-                    .unwrap()
-                    .files()
-                    .unwritable()
-                    .is_some()
-            );
+            assert!(first.folder.as_ref().unwrap().disk().unwritable().is_some());
         });
         fs::rename(&away, &area).unwrap();
         folders.lent.keep(first.let_go());
@@ -2254,7 +2258,7 @@ mod tests {
         let wanted = Wanted::Folder(root.clone());
         let second = attach(&db, wanted, &folders, FOLDER_DEADLINE).await;
         assert!(second.trouble.is_none(), "{:?}", second.trouble);
-        let files = second.folder.as_ref().unwrap().files();
+        let files = second.folder.as_ref().unwrap().disk();
         assert!(files.unwritable().is_some_and(|found| found.waits));
 
         drop(backup);
@@ -2279,7 +2283,7 @@ mod tests {
         assert!(second.trouble.is_none(), "{:?}", second.trouble);
         fs::rename(&away, &area).unwrap();
         let folder = second.folder.as_ref().unwrap();
-        let found = folder.files().unwritable().unwrap();
+        let found = folder.disk().unwritable().unwrap();
         assert!(found.waits, "{}", found.why);
 
         drop(backup);

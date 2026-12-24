@@ -149,7 +149,7 @@ impl Destination {
         if let Some(held) = backup_folder::refused(folder.root()).await {
             return folder_withheld(held);
         }
-        let look = folder.run(|folder| Ok(folder.files().reach()));
+        let look = folder.run(|folder| Ok(folder.disk().reach()));
         match blobs::store::within(LOOK_DEADLINE, look).await {
             Ok(Err(None)) => Refusal::new(Code::BlobStoreUnavailable, folder_not_there(folder)),
             Ok(Err(Some(untaken))) => folder_failed(folder, what, &claim_waits(&untaken)),
@@ -259,13 +259,15 @@ impl Destination {
             }
             Destination::Folder(folder) => {
                 let (instance, name) = (instance.to_string(), name.to_string());
-                on_folder(folder, move |folder| folder.open_in(area, &instance, &name))
-                    .await?
-                    .map(|(size, stamp, file)| {
-                        let files = folder.files();
-                        let bytes = blobs::store::file_stream(file, 0, size, files.threads());
-                        (size, Some(stamp), bytes)
-                    })
+                on_folder(folder, move |folder| {
+                    let opened = folder.open_in(area, &instance, &name)?;
+                    Ok(opened.map(|(size, stamp, file)| (size, stamp, folder.disk().file(file))))
+                })
+                .await?
+                .map(|(size, stamp, file)| {
+                    let bytes = blobs::store::file_stream(file, 0, size);
+                    (size, Some(stamp), bytes)
+                })
             }
         };
         Ok(found.map(|(size, tag, bytes)| Got {

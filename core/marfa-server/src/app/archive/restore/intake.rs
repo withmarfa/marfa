@@ -1,7 +1,6 @@
 //! Spools archive rows while keeping their cross-row indexes in memory.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::sync::Arc;
 
@@ -18,6 +17,7 @@ use crate::app::archive::{
     VERSION, VERSIONS, checks,
 };
 use crate::app::blobs::Hash;
+use crate::app::blobs::files::{CHUNK, FolderFile};
 use crate::app::blobs::restore::{Arriving, Named, Sealed, Spool};
 use crate::app::catalog::{Catalog, Origin};
 use crate::app::refusal::{Code, Refusal, Result};
@@ -1028,7 +1028,7 @@ enum Entry {
     Manifest(Vec<u8>),
     Lines {
         decoder: Box<MultiGzDecoder<Splitter>>,
-        spool: BufWriter<File>,
+        spool: BufWriter<FolderFile>,
     },
     Blob {
         name: String,
@@ -1146,9 +1146,9 @@ impl Intake {
                 rows.begin_rows()?;
             }
             let scratch = self.spools[file.slot()]
-                .as_mut()
+                .as_ref()
                 .ok_or_else(|| Refusal::internal("a restore's spool was lost"))?;
-            let spool = BufWriter::new(scratch.file().try_clone().map_err(spooled)?);
+            let spool = BufWriter::with_capacity(CHUNK, scratch.file());
             self.entry = Entry::Lines {
                 decoder: Box::new(MultiGzDecoder::new(Splitter::new(file, rows))),
                 spool,
@@ -1235,7 +1235,7 @@ impl Intake {
                 mime_type,
                 arriving,
             } => {
-                let sealed = arriving.seal()?;
+                let sealed = arriving.seal(&self.spool)?;
                 if sealed.hash == hash {
                     self.carried.push((sealed, mime_type));
                 } else {

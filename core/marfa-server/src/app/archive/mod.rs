@@ -16,7 +16,7 @@ use std::task::{Context, Poll};
 
 use bytes::Bytes;
 use serde_json::{Map, Value, json};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Semaphore, mpsc, oneshot};
 
 use super::App;
 use super::access::{Caller, Levers, Permission};
@@ -352,6 +352,16 @@ fn enforcement_unreadable() -> Refusal {
     )
 }
 
+// Archives that select their rows at once. Each writes its files meanwhile, so while the blob
+// folder does not answer they hold only half of the database's readers.
+pub struct Permit(Semaphore);
+
+impl Default for Permit {
+    fn default() -> Permit {
+        Permit(Semaphore::const_new(super::READERS / 2))
+    }
+}
+
 impl App {
     pub fn archive_line_cap(&self) -> usize {
         self.faults
@@ -453,6 +463,12 @@ impl App {
             bulk: self.bulk_cap(),
             line: self.archive_line_cap(),
         };
+        let selecting = self
+            .archiving
+            .0
+            .acquire()
+            .await
+            .map_err(|_| Refusal::internal("the archive permit has closed"))?;
         let selected = match backup_store {
             None => {
                 reading(self, caller, move |read| {
@@ -467,6 +483,7 @@ impl App {
                 .await?
             }
         };
+        drop(selecting);
         let copies = if files {
             self.whole_copies(&selected.listed).await?
         } else {
