@@ -26,11 +26,11 @@ Where an item is not pinned and its type is not a `system.*` type, a device MUST
 
 ### `device/slice-query-outside`
 
-Where a slice has a query, and an item of a type and a tier it takes is not pinned and no waiting write of the device's own names it as the write's item, its to item or an end of the edge it writes, a device MUST NOT hold the item while the query does not take it.
+Where a slice has a query, and an item of a type and a tier it takes is not pinned and no waiting write of the device's own names it as the write's item, its to item or an end of an edge it writes or carries, a device MUST NOT hold the item while the query does not take it.
 
 **Reason:** a folder's copy then holds about as many items as the folder shows, not every item of its types. An item a waiting write names stays, as a pinned item stays, until the write is accepted, refused or withdrawn (a blocked or dead write still waits, to be released), so the person's write is shown and sent against the item it changes, and an edge the person draws keeps both its ends.
 
-**Tests:** `device/folders-copy-shrink.test.ts › hydrates only the items its query shows, with those in the bin and its conflicted copies`, `› lets an item go when an event takes it out of the query, and holds one an event brings into it`, `› keeps an item a waiting write names when an event takes it out of the query`, `› keeps the to item of a waiting edge write when an event takes it out of the query`, `› keeps the to item of an answered edge write that another waiting write still names`, `› lets go of the to item of an edge write withdrawn after an event took it out of the query`, `› hydrates only the item and everything beneath it, with its parent-of edges whole`.
+**Tests:** `device/folders-copy-shrink.test.ts › hydrates only the items its query shows, with those in the bin and its conflicted copies`, `› lets an item go when an event takes it out of the query, and holds one an event brings into it`, `› keeps an item a waiting write names when an event takes it out of the query`, `› keeps the to item of a waiting edge write when an event takes it out of the query`, `› keeps the to item of an answered edge write that another waiting write still names`, `› lets go of the to item of an edge write withdrawn after an event took it out of the query`, `› keeps the item an edge of a waiting create points to when an event takes it out of the query`, `› lets go of the item an edge of a create points to once the create is withdrawn`, `› hydrates only the item and everything beneath it, with its parent-of edges whole`.
 
 ### `device/slice-query-bin`
 
@@ -1046,11 +1046,11 @@ When a device hydrates a stale copy (`device/stale-kept`) under the instance and
 
 ### `device/refill-sweep`
 
-When a refill completes, a device MUST remove each item and edge of the copy that neither its listing walk nor its replay brought, except a pinned item, an item a queued write names as its item or as either end of an edge it creates, moves or edits, and an edge a queued write names.
+When a refill completes, a device MUST remove each item and edge of the copy that neither its listing walk nor its replay brought, except a pinned item, an item a queued write names as its item or as either end of an edge it creates, moves or edits, and an edge a queued write names or a queued create carries.
 
 **Reason:** an item the server no longer lists is gone or out of the slice, and a pinned item, or an item or edge the person's waiting write needs to show and send, is kept as any hydration keeps it.
 
-**Tests:** `device/refill.test.ts › fills again in place, changing, adding and sweeping items`, `› keeps a pinned item and an item a queued write names through the sweep`, `› keeps the items a queued edge write names and the edge itself`.
+**Tests:** `device/refill.test.ts › fills again in place, changing, adding and sweeping items`, `› keeps a pinned item and an item a queued write names through the sweep`, `› keeps the items a queued edge write names and the edge itself`, `› keeps the edges a queued create carries and the items they point to`.
 
 ### `device/refill-no-early-sweep`
 
@@ -1280,11 +1280,11 @@ When an event shows that an item that is not pinned has left the slice by its ty
 
 ### `device/catch-up-query-takes`
 
-Where a slice has a query, when an event shows that an item the copy holds, that is not pinned and that no waiting write of the device's own names as the write's item, its to item or an end of the edge it writes, is one the query does not take, a device MUST let the item go.
+Where a slice has a query, when an event shows that an item the copy holds, that is not pinned and that no waiting write of the device's own names as the write's item, its to item or an end of an edge it writes or carries, is one the query does not take, a device MUST let the item go.
 
 **Reason:** the copy stream cannot be narrowed (`reach/copy-query-refused`), so the device judges each item event by the query, as it judges a folder's files.
 
-**Tests:** `device/folders-copy-shrink.test.ts › lets an item go when an event takes it out of the query, and holds one an event brings into it`, `› keeps an item a waiting write names when an event takes it out of the query`, `› keeps the to item of a waiting edge write when an event takes it out of the query`.
+**Tests:** `device/folders-copy-shrink.test.ts › lets an item go when an event takes it out of the query, and holds one an event brings into it`, `› keeps an item a waiting write names when an event takes it out of the query`, `› keeps the to item of a waiting edge write when an event takes it out of the query`, `› keeps the item an edge of a waiting create points to when an event takes it out of the query`.
 
 ### `device/catch-up-unknown-tags`
 
@@ -2396,7 +2396,7 @@ When the server answers `409 version_conflict` or `409 state_conflict` to a writ
 
 ### `device/restored-rows-release`
 
-When a person releases a row write queued under `device/restored-rows-kept`, a device MUST send it naming the version and fingerprint of the row the server held when the copy was compared, or the base `device/restored-rows-changed-base` recorded for it since, or, for a `put`, `version: 0` where the server held no row.
+When a person releases a row write queued under `device/restored-rows-kept`, a device MUST send each of its operations whose base it can read naming the version and fingerprint of the row the server held when the copy was compared, or the base `device/restored-rows-changed-base` recorded for it since, or, for a `put`, `version: 0` where the server held no row.
 
 **Reason:** the row has no history to merge against, so the write lands only on the row the person inspected (`tables/rows-write-version`, `tables/rows-delete-fingerprint`), and a row another writer changed since is refused rather than replaced. A `patch` of a row the server does not hold goes as `device/restored-rows-release-absent` gives.
 
@@ -2420,11 +2420,11 @@ If a device would send a `put` under `device/restored-rows-release-absent` of a 
 
 ### `device/restored-rows-patch-gone`
 
-If the server answers `404 row_not_found` to a `patch` released under `device/restored-rows-release` or `device/restored-rows-release-withheld`, then a device MUST keep the write blocked with the reason `server_restored` and record the row as absent as its base.
+If the server answers `404 row_not_found` to a `patch` released under `device/restored-rows-release`, `device/restored-rows-release-withheld` or `device/record-unread-rows-release`, then a device MUST keep the write blocked with the reason `server_restored` and record the row as absent as its base.
 
 **Reason:** the row went after the comparison and before the send, and a patch of a row the server does not hold is refused whatever it names. The next release sends it as a `put` naming `version: 0` (`device/restored-rows-release-absent`), so the person's row comes back only where no writer put it again.
 
-**Tests:** `device/server-restored-live.test.ts › keeps a released patch blocked where another writer deleted the row since, then puts the whole row back naming it absent`.
+**Tests:** `device/server-restored-live.test.ts › keeps a released patch blocked where another writer deleted the row since, then puts the whole row back naming it absent`, `device/server-restored-set-aside-live.test.ts › puts back whole on the next release a row patched without a base that another writer deleted, with the row sent beside it`.
 
 ### `device/restored-rows-release-withheld`
 
@@ -2481,6 +2481,14 @@ While a device holds no answer that says whether the server took the last send o
 **Reason:** the server may hold the write under that key, and only the same request is answered from its record; a changed request, a fresh key or a fresh ID could apply the write twice or make a second copy.
 
 **Tests:** `device/server-restored-fingerprints-live.test.ts › sends a release again with its body, key and IDs where no answer says whether the server took it`.
+
+### `device/restored-record-unread`
+
+If a device drains a released write that it kept under `device/restored-kept`, `device/restored-rows-kept`, `device/unproven-edit-released` or `device/write-unproven-blocked` and cannot read the record of what the write is sent against, then a device MUST give the write the verdict `blocked` with the reason `record_unread` in place of sending it.
+
+**Reason:** the device cannot tell whether the write is safe to send, and a write that stayed waiting would fail the same way at every drain, with no way to release or withdraw it. Blocked, the person withdraws it, or releases it to go without that record, as after a set-aside (`device/set-aside-record-unread`).
+
+**Tests:** `device/server-restored-set-aside-live.test.ts › holds a released edit again where the record of what it was compared with does not read at a drain`.
 
 ### `device/restored-rows-bulk-release`
 
@@ -5634,6 +5642,14 @@ When a device sets aside a store, a device MUST give the new store each write th
 
 **Tests:** `device/damaged-store.test.ts › sets a damaged store aside under the next free name, keeping its bytes, and carries each write under its id and key`, `› carries a write only the log a crash left holds, and moves the log with the store`, `› refuses every open of a store whose file is empty while its log holds committed writes, keeping the log, and a set-aside carries them`, `› carries each write's instance when the damaged store does not say which instance it was built from, and sends it once hydrated from that instance`, `› holds a carried write from a store that did not say which instance it was built from when the new store is hydrated from another instance`.
 
+### `device/set-aside-carries-records`
+
+When a device sets aside a store, a device MUST give the new store every record it can read of what a carried write is sent against or how it is sent, except the answers the server gave the device's earlier writes.
+
+**Reason:** such a record can be what stops a write from replacing another writer's newer change, as for a write kept after a restore, which is sent only against what it was compared with (`device/restored-rows-release`, `device/restored-release-exact`). A record that does not read holds its write instead (`device/set-aside-record-unread`). Without those answers no base is proven for a kept edit, so its release keeps the person's content as a conflicted copy (`device/restored-release-copy`) where it might have gone as one exact edit.
+
+**Tests:** `device/server-restored-set-aside-live.test.ts › sends a carried row write on the row it was compared with, and leaves the row another writer changed since`, `› leaves a field another writer changed since where a carried edit is released, keeping the person's value on a copy`, `› sends without its base only the row whose base did not read when a carried row write is released`.
+
 ### `device/set-aside-answer`
 
 When a device sets aside a store, a device MUST answer the name it set the store aside under and how many writes the new store holds that the server has not taken.
@@ -5670,7 +5686,7 @@ If a device sets aside a store and cannot read a record the old store kept that 
 
 **Reason:** such a record can be what stops a write from changing what a person did not mean it to, as for an edge a body made after the server kept another body on the item. Without it the device cannot know the write is safe to send, so it waits for a person to release or withdraw it. A write blocked for another reason, or dead, is a release away from being sent, and a write refused unsent because a write it depends on died is sent when that write is released, so each is held the same way. Released, it keeps its idempotency key (`queue-and-verdicts/key-kept-on-retry`), so a drain judges it again: a key the server spent is refused again.
 
-**Tests:** `device/damaged-store.test.ts › holds a carried write whose record of how it is sent does not read, until a person releases or withdraws it`, `› holds a carried write whose record does not read whatever its verdict, and a released one goes under its key and is judged again`, `› holds a carried write refused unsent whose record does not read, so releasing the write it waits for leaves it held`.
+**Tests:** `device/damaged-store.test.ts › holds a carried write whose record of how it is sent does not read, until a person releases or withdraws it`, `› holds a carried write whose record does not read whatever its verdict, and a released one goes under its key and is judged again`, `› holds a carried write refused unsent whose record does not read, so releasing the write it waits for leaves it held`, `device/server-restored-set-aside-live.test.ts › holds a carried edit whose record of what it was compared with does not read`, `› holds a carried edit whose record of what it was compared with is cut short, and sends it once released`.
 
 ### `device/set-aside-keeps-bytes`
 
@@ -5701,6 +5717,14 @@ If a caller releases a write blocked `record_unread` while the store is built fr
 When a device gives a write the reason `instance_changed` as a caller releases it (`device/record-unread-instance-changed`), a device MUST answer that the release released nothing.
 
 **Tests:** `device/damaged-store.test.ts › holds a write released from record_unread for the instance when the new store was hydrated from another instance, and sends it on a second release`, `› holds a write released from record_unread for the instance after a later set-aside of a store hydrated from another instance`.
+
+### `device/record-unread-rows-release`
+
+When a caller releases a row write blocked `record_unread`, a device MUST send without a base only the operations whose base it could not read.
+
+**Reason:** the person releases the write to go without what did not read. A row whose base the device holds is still sent against that base (`device/restored-rows-release`), so another writer's change to it is refused rather than replaced.
+
+**Tests:** `device/server-restored-set-aside-live.test.ts › sends without its base only the row whose base did not read when a carried row write is released`.
 
 ### `device/set-aside-record-unread-says`
 

@@ -39,6 +39,19 @@ struct Marked {
     read_revision: Option<String>,
 }
 
+// `device/restored-record-unread`.
+fn hold_unread(pass: &Pass<'_>, row: &QueuedWrite) -> Result<bool> {
+    let mut conn = pass.core.conn()?;
+    let tx = conn.transaction()?;
+    if !store::restored::let_go_unread(&tx, &row.id)? && !crate::kept_rows::let_go_unread(&tx, row)?
+    {
+        return Ok(false);
+    }
+    store::hold_record_unread(&tx, std::slice::from_ref(&row.id))?;
+    tx.commit()?;
+    Ok(true)
+}
+
 impl Walk<'_> {
     pub(super) fn decide_body(
         &mut self,
@@ -84,6 +97,11 @@ impl Walk<'_> {
         row: &QueuedWrite,
         batched: &[QueuedWrite],
     ) -> Step<String> {
+        if hold_unread(pass, row)? {
+            self.answers.insert(row.id.clone(), Some(Verdict::Blocked));
+            pass.report.held += 1;
+            return Ok(Err(Flow::Next));
+        }
         let prepared = crate::kept_rows::prepare(&*pass.core.conn()?, row)?;
         match prepared {
             Some(crate::kept_rows::Prepared::Send(body)) => return Ok(Ok(body)),

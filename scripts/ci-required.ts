@@ -632,15 +632,11 @@ export const SHARDS: readonly Shard[] = [
     module: false,
     statuses: true,
   }),
-  {
-    name: "cli",
-    slug: "cli",
-    args: "--project cli",
-    lane: "rust-contract-device",
+  ...split("cli", 2, "rust-contract-device", {
     binary: true,
     module: false,
     statuses: true,
-  },
+  }),
   ...split("device", 8, "rust-contract-device", {
     binary: true,
     module: true,
