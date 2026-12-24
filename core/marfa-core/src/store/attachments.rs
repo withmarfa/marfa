@@ -1,5 +1,5 @@
 use super::meta::{meta_delete, meta_get, meta_set};
-use super::verdicts::{Answered, SELF_CLEARING, record_verdict, waits_for_withdrawn};
+use super::verdicts::{Answered, SELF_CLEARING, record_verdict};
 use crate::error::CoreError;
 use crate::model::{Verdict, WriteKind};
 use rusqlite::{Connection, named_params, params, params_from_iter};
@@ -252,45 +252,54 @@ pub fn kept_uploads(conn: &Connection) -> Result<HashSet<String>, CoreError> {
             |row| row.get::<_, String>(0),
         )?
         .collect::<Result<HashSet<_>, _>>()?;
-    let mut statement = conn.prepare(
-        "SELECT DISTINCT upload.blob, waiting.id, waiting.verdict = :refused
-           FROM queue AS upload, queue AS waiting, json_each(waiting.depends_on) AS named
-          WHERE upload.kind = :upload AND upload.blob IS NOT NULL
-            AND upload.verdict IN (:accepted, :merged, :conflicted)
-            AND named.value = upload.id
-            AND (waiting.verdict IS NULL
-                 OR waiting.verdict IN (:blocked, :dead)
-                 OR waiting.verdict = :refused AND waiting.sent = 0
-                 OR waiting.verdict = :refused AND waiting.reason = :bytes_absent)",
-    )?;
-    let waiting = statement
-        .query_map(
-            named_params! {
-                ":upload": WriteKind::UploadBlob.as_str(),
-                ":accepted": Verdict::Accepted.as_str(),
-                ":merged": Verdict::Merged.as_str(),
-                ":conflicted": Verdict::Conflicted.as_str(),
-                ":blocked": Verdict::Blocked.as_str(),
-                ":dead": Verdict::Dead.as_str(),
-                ":refused": Verdict::Refused.as_str(),
-                ":bytes_absent": BYTES_ABSENT,
-            },
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, bool>(2)?,
-                ))
-            },
-        )?
-        .collect::<Result<Vec<_>, _>>()?;
-    for (hash, waiting, refused) in waiting {
-        if hashes.contains(&hash) || refused && waits_for_withdrawn(conn, &waiting)? {
-            continue;
-        }
-        hashes.insert(hash);
-    }
+    hashes.extend(answered_uploads_needed(conn)?.into_values());
     Ok(hashes)
+}
+
+pub(super) fn answered_uploads_needed(
+    conn: &Connection,
+) -> Result<HashMap<String, String>, CoreError> {
+    let mut uploads = conn
+        .prepare_cached(
+            "SELECT id, blob FROM queue
+              WHERE kind = ?1 AND blob IS NOT NULL AND verdict IS NOT NULL",
+        )?
+        .query_map([WriteKind::UploadBlob.as_str()], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<Result<HashMap<String, String>, _>>()?;
+    if uploads.is_empty() {
+        return Ok(uploads);
+    }
+    let mut named: HashSet<String> = HashSet::new();
+    let mut statement = conn.prepare_cached(
+        "SELECT depends_on, CASE WHEN instr(payload, ?5) > 0 THEN payload END FROM queue
+          WHERE kind <> ?1 AND (verdict IS NULL OR verdict NOT IN (?2, ?3, ?4))",
+    )?;
+    let mut rows = statement.query([
+        WriteKind::UploadBlob.as_str(),
+        Verdict::Accepted.as_str(),
+        Verdict::Merged.as_str(),
+        Verdict::Conflicted.as_str(),
+        crate::blob::PREFIX,
+    ])?;
+    while let Some(row) = rows.next()? {
+        if let Some(waits_on) = row.get::<_, Option<String>>(0)? {
+            named.extend(serde_json::from_str::<Vec<String>>(&waits_on)?);
+        }
+        if let Some(body) = row.get::<_, Option<String>>(1)? {
+            named.extend(
+                body.split(crate::blob::PREFIX)
+                    .skip(1)
+                    .filter_map(|after| after.get(..64))
+                    .map(str::to_string),
+            );
+        }
+    }
+    uploads.retain(|id, hash| {
+        named.contains(id) || crate::blob::hex_of(hash).is_ok_and(|hex| named.contains(hex))
+    });
+    Ok(uploads)
 }
 
 /// The server refuses a file write from a credential that neither sent its bytes nor may read them (`blobs/proof-file-refused`).
@@ -347,8 +356,10 @@ pub fn send_upload_again(conn: &Connection, id: &str) -> Result<(), CoreError> {
 
 pub const BYTES_ABSENT: &str = "blob_not_found";
 
+pub(super) const BYTES_SENT_AGAIN: &str = "bytes_sent_again/";
+
 fn bytes_sent_again_key(id: &str) -> String {
-    format!("bytes_sent_again/{id}")
+    format!("{BYTES_SENT_AGAIN}{id}")
 }
 
 pub fn forget_bytes_sent_again(conn: &Connection, id: &str) -> Result<(), CoreError> {

@@ -4792,6 +4792,8 @@ Take a refused write out of the queue, with the content it carried.
 
 The one way a refused create, edit, metadata, extension or edge write leaves the queue. A write still waiting on it keeps it, but for a create refused onto an item its natural key names that no read has found: discarded, that create takes its item out of the copy, and the writes waiting on it are refused unsent, each kept with its content. A row write goes with every write sent in its batch.
 
+In a synced directory, a discard also lets go of what the file holds and the server refused: the next pull writes the item over the file, or removes the file where its item has left the folder.
+
 ```text
 marfa device discard [OPTIONS] <ID>
 ```

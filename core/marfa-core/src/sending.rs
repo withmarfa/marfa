@@ -101,7 +101,7 @@ impl Core {
         drain::drain_keeping(self, &NEVER_STOPPED)
     }
 
-    /// Under the write's own idempotency key, or for a row write its batch's, unless blocked `key_spent`, `conflict_unresolved` or `ancestor_unavailable`, which go under a fresh one. `false` for a row not blocked, dead or refused without being sent, one held behind another write, and one refused because what it waited for was withdrawn. A write held `record_unread` is held `instance_changed` instead where the copy is not built from the instance its set-aside recorded, answering `false`.
+    /// Under the write's own idempotency key, or for a row write its batch's, unless blocked `key_spent`, `conflict_unresolved` or `ancestor_unavailable`, which go under a fresh one. `false` for a row not blocked, dead or refused without being sent, one held behind another write, and one refused because what it waited for was withdrawn. A write held `record_unread` is held `instance_changed` instead where the copy is not built from the instance the write was made for, answering `false`.
     pub fn release(&self, id: &str) -> Result<bool> {
         Ok(self.release_one(id, None)?.released > 0)
     }
@@ -322,6 +322,11 @@ impl Core {
         }
     }
 
+    /// Whether the store is a synced directory's, whose files a pull writes.
+    pub fn of_synced_directory(&self) -> Result<bool> {
+        Ok(store::meta_get(&*self.conn()?, crate::folder::settings_file::META_FOLDER)?.is_some())
+    }
+
     /// `false` for a row that is not refused or one a write still waits on, unless it is a create refused onto a row no read has found: the writes waiting on it are refused unsent. A create's discard first waits for a drain already running.
     pub fn discard(&self, id: &str) -> Result<bool> {
         self.lock.refuse_unless_writer()?;
@@ -334,6 +339,9 @@ impl Core {
         let mut conn = self.conn()?;
         let tx = conn.transaction()?;
         let discarded = store::discard(&tx, id)?;
+        if discarded {
+            crate::folder::state::let_go_of_refused(&tx, id)?;
+        }
         row_writes::flush(&tx)?;
         tx.commit()?;
         Ok(discarded)

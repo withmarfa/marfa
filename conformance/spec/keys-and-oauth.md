@@ -28,7 +28,7 @@ A credential holds any of these permissions, each a row of the table below, whic
 
 ## Content reach
 
-A named permission opens the operations it names. A credential's maps govern which items it can read and write. A restore with `backups.manage` can add items and definitions outside those maps. Adding settings also requires `config.manage` (`archive/restore-settings-permission`).
+A named permission opens the operations it names. A credential's maps govern which items it can read and write. A restore with `backups.manage` can add items and definitions outside those maps. An archive the credential sends draws an edge onto an item the restore did not add only within those maps (`archive/restore-edge-access`), and lends a file the instance held only where the archive carries its bytes or the credential had uploaded it or could read it (`blobs/restore-sent`). Adding settings also requires `config.manage` (`archive/restore-settings-permission`), and adding a connector's state or agreements requires `connectors.manage` (`archive/restore-connector-state-permission`, `archive/restore-connector-agreement-permission`), and so does adding an item a connector acts on (`archive/restore-connector-item-linked`, `archive/restore-connector-item-mapped`, `archive/restore-connector-item-owners`). Adding a plugin with a connector requires write on the type of each of the connector's kinds (`archive/restore-plugin-types`) and on each edge type the plugin brings (`archive/restore-plugin-edge-types`).
 
 ### `keys-and-oauth/permissions-no-content`
 
@@ -3179,6 +3179,14 @@ When the owner's browser session, the local command or a caller holding `grants.
 **Reason:** an app's data is hidden from ordinary listings, so the owner needs one place that shows everything an app keeps, the trash included, before deciding to remove it.
 
 **Tests:** `compliance/app-data.test.ts › lists the named vendor's types with counts by state and its items in every state, and nothing of another vendor`, `› pages a vendor's items with next_cursor`, `› lists and removes the items of a type deleted with force=true under the vendor`, `› lists and deletes a vendor's data for the owner's browser session, and refuses a delete without this instance's origin`, `cli/app-data.test.ts › lists an app's data and deletes it in pages until none is left, and refuses the delete without --confirm PURGE`.
+
+### `keys-and-oauth/app-data-list-names`
+
+When the owner's browser session sends `GET /app-vendors/{vendor}/data`, the server MUST name each item as `types/item-name-part` states for a credential that may read every type.
+
+**Reason:** the session holds no type map, and the owner tells an app's comments and attached files apart by the items they belong to.
+
+**Tests:** `compliance/app-data.test.ts › names a part after its host for the owner's browser session and a key that reads the host's type, and never for a key that does not`.
 
 ### `keys-and-oauth/app-data-list-one-vendor`
 

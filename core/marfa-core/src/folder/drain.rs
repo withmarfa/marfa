@@ -525,6 +525,7 @@ impl Folder {
                                     None => code,
                                 },
                             ),
+                            write: Some(row.id.clone()),
                             change,
                             save,
                             after,
@@ -625,6 +626,7 @@ impl Folder {
                     Err(error) if local_admission_refusal(&error) => {
                         let save = bound.writes.queued.remove(at).save;
                         let refused = state::Refused {
+                            write: None,
                             change: state::Change::Edge {
                                 line: moved.to,
                                 shown: true,

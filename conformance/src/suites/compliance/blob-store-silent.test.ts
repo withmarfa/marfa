@@ -403,6 +403,7 @@ describe("an upload while the disk does not finish a queued deletion of its byte
 
     await server.setFault("store-check-deadline=200");
     await server.setFault("hold:blob-delete");
+    await runJob(operator, "blob-integrity", signal);
     const refused = await working.uploadBlob(content, "text/plain");
     expect(refused.status).toBe(503);
     expect(refused.error?.error.code).toBe("blob_store_unavailable");

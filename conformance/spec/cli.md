@@ -1272,6 +1272,22 @@ When the CLI prints the queue as text, the CLI MUST name after `after` the write
 
 **Tests:** `device/queue.test.ts › says in words which writes hold a queued write`.
 
+## Discarding a refused write
+
+### `cli/discard-synced-directory`
+
+When the CLI answers as text that it discarded a write from a synced directory's store, the CLI MUST say that the next pull writes the item over the file, or removes the file where its item has left the folder.
+
+**Reason:** the discard lets go of what the person typed in the file (`folder-files/refusal-discarded`), and the file still shows it until that pull.
+
+**Tests:** `device/folders-identity.test.ts › lets go of a refused %s once its write is discarded, and writes the item over the file`.
+
+### `cli/discard-other-store`
+
+When the CLI answers as text that it discarded a write from a store that is not a synced directory's, the CLI MUST NOT name a pull or a file.
+
+**Tests:** `device/queue.test.ts › keeps a refused write's body through a clearing, until it is discarded by id`.
+
 ## The CLI's drain
 
 What the CLI prints and exits with for a drain.

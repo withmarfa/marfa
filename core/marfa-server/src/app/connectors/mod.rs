@@ -74,6 +74,12 @@ fn run_json(run: &store::Run) -> Value {
     })
 }
 
+fn problems(tx: &Transaction<'_>, registration: &Registration) -> Result<Map<String, Value>> {
+    let mut problems = super::connector_hosts::type_problems(tx, &registration.key_id)?;
+    problems.extend(store::problems(tx, &registration.source)?);
+    Ok(problems)
+}
+
 fn registration_json(tx: &Transaction<'_>, registration: &Registration, at: &str) -> Result<Value> {
     let last_run = store::last_run(tx, &registration.id)?.map(|run| run_json(&run));
     let hold = match store::hold(tx, &registration.id)? {
@@ -93,7 +99,7 @@ fn registration_json(tx: &Transaction<'_>, registration: &Registration, at: &str
         "last_run": last_run,
         "hold_expires_at": hold,
         "host_sandbox": super::connector_hosts::sandbox_of_key(tx, Some(&registration.key_id), at)?,
-        "problems": store::problems(tx, &registration.source)?,
+        "problems": problems(tx, registration)?,
     }))
 }
 
@@ -200,7 +206,7 @@ pub fn concerns(tx: &Transaction<'_>, at: &str) -> Result<Vec<Concern>> {
         if let Some(run) = run.as_ref().filter(|run| run.outcome == "failed") {
             reasons.push(Reason::Failed(run.error.clone()));
         }
-        let problems: Vec<String> = store::problems(tx, &registration.source)?
+        let problems: Vec<String> = problems(tx, &registration)?
             .into_iter()
             .map(|(key, said)| problem_named(&registration.source, key, &said))
             .collect();
@@ -766,13 +772,25 @@ pub fn archived(tx: &rusqlite::Transaction<'_>) -> super::refusal::Result<Archiv
     })
 }
 
+pub fn holds_state(tx: &rusqlite::Transaction<'_>, source: &str) -> super::refusal::Result<bool> {
+    Ok(store::document(tx, source)?.is_some())
+}
+
+pub fn holds_agreement(
+    tx: &rusqlite::Transaction<'_>,
+    source: &str,
+    item_id: &str,
+) -> super::refusal::Result<bool> {
+    Ok(store::agreement_of(tx, source, item_id)?.is_some())
+}
+
 pub fn restore_state(
     tx: &rusqlite::Transaction<'_>,
     source: &str,
     state: &serde_json::Map<String, serde_json::Value>,
     at: &str,
 ) -> super::refusal::Result<bool> {
-    if store::document(tx, source)?.is_some() {
+    if holds_state(tx, source)? {
         return Ok(false);
     }
     let state = serde_json::Value::Object(state.clone()).to_string();
@@ -788,9 +806,7 @@ pub fn restore_agreement(
     record: &serde_json::Map<String, serde_json::Value>,
     at: &str,
 ) -> super::refusal::Result<bool> {
-    if super::items::type_of(tx, item_id)?.is_none()
-        || store::agreement_of(tx, source, item_id)?.is_some()
-    {
+    if super::items::type_of(tx, item_id)?.is_none() || holds_agreement(tx, source, item_id)? {
         return Ok(false);
     }
     let record = serde_json::Value::Object(record.clone()).to_string();

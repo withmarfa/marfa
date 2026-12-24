@@ -68,7 +68,8 @@ impl Instance {
                 json!({
                     "label": "writer",
                     "source": format!("writer-{}", uuid::Uuid::now_v7()),
-                    "permissions": ["blobs.manage", "items.purge"],
+                    "permissions": ["blobs.manage", "items.purge", "schema.write"],
+                    "metadata_permissions": { "types": "write", "edge_types": "write" },
                     "type_permissions": { "*": "write" },
                     "edge_permissions": { "*": "write" },
                 }),
@@ -1936,4 +1937,450 @@ async fn enforcement_settings_cleared_because_they_did_not_read_come_back_from_a
     assert_eq!(restored["enforcement_added"], json!(["strict_mode"]));
     assert_eq!(restored["settings_kept"], json!([]));
     assert_eq!(instance.configured("enforcement").await, strict);
+}
+
+impl Instance {
+    async fn wrote(&self, method: Method, path: &str, body: Value) -> Value {
+        let answered = self.keyed(method, path, body).await;
+        assert!(answered.status.is_success(), "{path}: {}", answered.body);
+        answered.body
+    }
+
+    async fn register(&self, id: &str, more: Value) {
+        let mut definition = json!({ "id": id, "fields": { "title": { "type": "string" } } });
+        let members = definition.as_object_mut().unwrap();
+        members.extend(more.as_object().unwrap().clone());
+        self.wrote(Method::POST, "/types", definition).await;
+    }
+
+    async fn typed(&self, type_id: &str, properties: Value) -> String {
+        let body = json!({ "type": type_id, "properties": properties });
+        let made = self.wrote(Method::POST, "/items", body).await;
+        made["item"]["id"].as_str().unwrap().to_string()
+    }
+
+    async fn definition(&self, id: &str) -> Value {
+        self.wrote(Method::GET, &format!("/types/{id}"), Value::Null)
+            .await
+    }
+
+    // No request to this build can leave the database so.
+    fn left_by_an_earlier_release(&self, statements: &str) {
+        let db = rusqlite::Connection::open(self.data.path().join("marfa.db")).unwrap();
+        db.execute_batch(statements).unwrap();
+        db.execute(
+            "UPDATE instance SET value = CAST(value AS INTEGER) + 1 WHERE key = 'catalog_generation'",
+            [],
+        )
+        .unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_type_whose_field_name_a_later_release_reserved_restores_with_its_items() {
+    let origin = Instance::still().await;
+    origin
+        .register(
+            "user.meter",
+            json!({ "fields": { "title": { "type": "string" }, "earlier": { "type": "string" } },
+                "description": "A meter." }),
+        )
+        .await;
+    let item = origin
+        .typed("user.meter", json!({ "title": "gas", "earlier": "mine" }))
+        .await;
+    origin.left_by_an_earlier_release(&format!(
+        "UPDATE types SET definition = replace(replace(definition, '\"earlier\"', '\"read_only\"'), 'A meter.', '{}'); \
+         UPDATE items SET properties = jsonb(replace(json(properties), '\"earlier\"', '\"read_only\"'));",
+        "m".repeat(5_000)
+    ));
+    let archive = origin.archive().await;
+    let held = origin.definition("user.meter").await;
+    assert_eq!(held["fields"]["read_only"]["type"], "string", "{held}");
+
+    let fresh = Instance::still().await;
+    let refused = fresh
+        .keyed(
+            Method::POST,
+            "/types",
+            json!({ "id": "user.meter", "fields": held["fields"] }),
+        )
+        .await;
+    assert_eq!(refused.body["error"]["code"], "property_shadows_field");
+    let restored = fresh.restored(&archive).await;
+    assert_eq!(restored["types_registered"], 1);
+    assert_eq!(restored["imported"], 1);
+    let read = fresh.definition("user.meter").await;
+    assert_eq!(read["fields"], held["fields"]);
+    assert_eq!(read["description"], held["description"]);
+
+    let version = fresh.item(&item).await["version"].clone();
+    let changed = fresh
+        .wrote(
+            Method::PATCH,
+            &format!("/items/{item}"),
+            json!({ "version": version, "properties": { "read_only": "still mine" } }),
+        )
+        .await;
+    assert_eq!(changed["item"]["read_only"], false, "{changed}");
+    assert_eq!(changed["item"]["properties"]["read_only"], "still mine");
+
+    let again = fresh.restored(&archive).await;
+    assert_eq!(again["types_skipped"], 1);
+    assert_eq!(again["duplicates"], 1);
+    assert_eq!(
+        fresh.definition("user.meter").await["fields"],
+        held["fields"]
+    );
+}
+
+impl Instance {
+    async fn replace(&self, id: &str, more: Value) {
+        let mut definition = self.definition(id).await;
+        let members = definition.as_object_mut().unwrap();
+        members.extend(more.as_object().unwrap().clone());
+        self.wrote(Method::PUT, &format!("/types/{id}?force=true"), definition)
+            .await;
+    }
+
+    async fn unname(&self, id: &str) {
+        self.wrote(Method::DELETE, &format!("/items/{id}"), json!({}))
+            .await;
+        self.wrote(Method::POST, &format!("/items/{id}/purge"), json!({}))
+            .await;
+    }
+
+    async fn rows(&self, item: &str, table: &str) -> Vec<Value> {
+        let path = format!("/items/{item}/tables/{table}/rows");
+        self.wrote(Method::GET, &path, Value::Null).await["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["values"].clone())
+            .collect()
+    }
+
+    async fn linked(&self, edge_type: &str, from: &str, to: &str) -> String {
+        let body = json!({ "from_id": from, "to_id": to, "edge_type": edge_type });
+        let made = self.wrote(Method::POST, "/edges", body).await;
+        made["edge"]["id"].as_str().unwrap().to_string()
+    }
+
+    async fn edge_types(&self) -> Vec<Value> {
+        self.wrote(Method::GET, "/edge-types", Value::Null).await["data"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+}
+
+fn with_instance_lines(archive: &[u8], change: impl Fn(&mut Vec<Value>)) -> Vec<u8> {
+    let mut held = entries(archive);
+    let instance = at(&held, "instance.ndjson.gz");
+    let mut changed = lines(&held[instance].1);
+    change(&mut changed);
+    held[instance].1 = gzip(&changed);
+    with_manifest(held, |manifest| {
+        for (kind, count) in [
+            ("type", "type_count"),
+            ("edge_type", "edge_type_count"),
+            ("plugin", "plugin_count"),
+            ("connector_mapping", "connector_mapping_count"),
+        ] {
+            let lines = changed.iter().filter(|line| line.get(kind).is_some());
+            manifest.insert(count.into(), lines.count().into());
+        }
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_backup_restores_after_its_types_changed_and_the_instance_keeps_its_own() {
+    let origin = Instance::still().await;
+    let table = |columns: Value| json!({ "lines": { "columns": columns } });
+    let fields = json!({ "title": { "type": "string" }, "size": { "type": "string" },
+        "gone": { "type": "string" } });
+    let columns = json!({ "a": { "type": "string" }, "b": { "type": "string" } });
+    origin
+        .register(
+            "user.box",
+            json!({ "fields": fields, "tables": table(columns) }),
+        )
+        .await;
+    origin
+        .register("user.crate", json!({ "parent": "user.box" }))
+        .await;
+    let properties = json!({ "title": "one", "size": "large", "gone": "kept" });
+    let boxed = origin.typed("user.box", properties.clone()).await;
+    let crated = origin.typed("user.crate", properties.clone()).await;
+    let row = json!({ "a": "1", "b": "2" });
+    let operations = json!({ "operations": [
+        { "op": "put", "id": uuid::Uuid::now_v7().to_string(), "values": row }] });
+    let path = format!("/items/{boxed}/tables/lines/rows");
+    origin.wrote(Method::POST, &path, operations).await;
+    let plain = origin.note("of a type that did not change").await;
+    let archive = origin.archive().await;
+
+    let changed = json!({
+        "fields": { "title": { "type": "string" }, "size": { "type": "integer" },
+            "added": { "type": "string", "required": true } },
+        "tables": table(json!({ "b": { "type": "number" }, "c": { "type": "date" } })),
+    });
+    for id in [&boxed, &crated, &plain] {
+        origin.unname(id).await;
+    }
+    origin.replace("user.box", changed.clone()).await;
+    let newer = Instance::still().await;
+    newer.register("user.box", changed.clone()).await;
+    for instance in [&origin, &newer] {
+        instance
+            .configure(json!({ "enforcement": { "strict_mode": { "types": ["user.box", "user.crate"] } } }))
+            .await;
+        let held = instance.definition("user.box").await;
+        let restored = instance.restored(&archive).await;
+        assert_eq!(restored["types_kept"], json!(["user.box"]), "{restored}");
+        assert_eq!(restored["edge_types_kept"], json!([]));
+        assert_eq!(restored["imported"], 3, "{restored}");
+        assert_eq!(restored["rows_imported"], 1);
+        assert_eq!(instance.definition("user.box").await, held);
+        for id in [&boxed, &crated] {
+            assert_eq!(instance.item(id).await["properties"], properties);
+        }
+        assert_eq!(instance.rows(&boxed, "lines").await, vec![row.clone()]);
+        let audited: String = instance.read(
+            "SELECT json_extract(details, '$.types_kept') AS kept FROM audit_log \
+             WHERE action = ?1 AND kept IS NOT NULL",
+            "restore_archive",
+        );
+        assert_eq!(audited, r#"["user.box"]"#);
+
+        let again = instance.restored(&archive).await;
+        assert_eq!(again["types_kept"], json!(["user.box"]));
+        assert_eq!(again["duplicates"], 3);
+        let own = instance.restored(&instance.archive().await).await;
+        assert_eq!(
+            own["types_kept"],
+            json!([]),
+            "its own archive differs in nothing"
+        );
+        assert_eq!(own["types_skipped"], 2);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn strict_mode_takes_only_what_the_archives_definition_of_a_kept_type_declares() {
+    let origin = Instance::still().await;
+    let declaring =
+        json!({ "fields": { "title": { "type": "string" }, "gone": { "type": "string" } } });
+    origin.register("user.box", declaring).await;
+    let item = origin
+        .typed(
+            "user.box",
+            json!({ "title": "one", "stray": "never declared" }),
+        )
+        .await;
+    let archive = origin.archive().await;
+    let fresh = Instance::still().await;
+    fresh.register("user.box", json!({})).await;
+    fresh
+        .configure(
+            json!({ "enforcement": { "strict_mode": { "types": ["user.box", "user.crate"] } } }),
+        )
+        .await;
+    let refused = fresh.restore(archive).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    let details = &refused.body["error"]["details"];
+    assert_eq!(details["item_id"], item.as_str());
+    assert_eq!(details["errors"][0]["path"], "/properties/stray");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_type_restores_under_a_parent_the_instance_holds_deeper_than_registration_allows() {
+    let origin = Instance::still().await;
+    origin.register("user.base", json!({})).await;
+    let mut above = "user.base".to_string();
+    for level in 1..=5 {
+        let id = format!("user.low{level}");
+        origin.register(&id, json!({ "parent": above })).await;
+        above = id;
+    }
+    let item = origin.typed(&above, json!({ "title": "deep" })).await;
+    let archive = origin.archive().await;
+
+    let fresh = Instance::still().await;
+    fresh.register("user.high0", json!({})).await;
+    for level in 1..=8 {
+        let parent = format!("user.high{}", level - 1);
+        fresh
+            .register(&format!("user.high{level}"), json!({ "parent": parent }))
+            .await;
+    }
+    fresh
+        .register("user.base", json!({ "parent": "user.high8" }))
+        .await;
+    let restored = fresh.restored(&archive).await;
+    assert_eq!(restored["types_registered"], 5, "{restored}");
+    assert_eq!(restored["types_kept"], json!(["user.base"]));
+    assert_eq!(fresh.definition("user.low5").await["parent"], "user.low4");
+    assert_eq!(fresh.item(&item).await["properties"]["title"], "deep");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_definition_that_does_not_read_is_kept_and_named() {
+    let origin = Instance::still().await;
+    origin.register("user.box", json!({})).await;
+    origin
+        .register("user.crate", json!({ "parent": "user.box" }))
+        .await;
+    let edge =
+        json!({ "id": "user.holds", "cardinality": "many-to-many", "reverse_name": "user.held" });
+    origin.wrote(Method::POST, "/edge-types", edge).await;
+    let archive = origin.archive().await;
+
+    let fresh = Instance::still().await;
+    fresh.register("user.box", json!({})).await;
+    let other =
+        json!({ "id": "user.other", "cardinality": "many-to-many", "reverse_name": "user.held" });
+    fresh.wrote(Method::POST, "/edge-types", other).await;
+    fresh.left_by_an_earlier_release(
+        "UPDATE types SET definition = '[]' WHERE id = 'user.box'; \
+         UPDATE edge_types SET definition = '[]';",
+    );
+    let restored = fresh.restored(&archive).await;
+    assert_eq!(restored["types_kept"], json!(["user.box"]));
+    assert_eq!(restored["types_registered"], 1);
+    assert_eq!(restored["edge_types_kept"], json!(["user.holds"]));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_edge_type_whose_id_or_name_is_held_is_left_out_and_its_edges_restore() {
+    let origin = Instance::still().await;
+    let edge_type = |id: &str, more: Value| {
+        let mut body = json!({ "id": id, "cardinality": "many-to-many" });
+        let members = body.as_object_mut().unwrap();
+        members.extend(more.as_object().unwrap().clone());
+        body
+    };
+    for (id, more) in [
+        ("user.cites", json!({ "reverse_name": "user.cited" })),
+        ("user.same", json!({})),
+        ("user.changed", json!({})),
+        ("user.later", json!({})),
+    ] {
+        origin
+            .wrote(Method::POST, "/edge-types", edge_type(id, more))
+            .await;
+    }
+    let (from, to) = (origin.note("from").await, origin.note("to").await);
+    let mut edges = Vec::new();
+    for id in ["user.cites", "user.same", "user.changed", "user.later"] {
+        edges.push(origin.linked(id, &from, &to).await);
+    }
+    // An edge type registered before a release shipped one of its ID.
+    let archive = with_instance_lines(&origin.archive().await, |lines| {
+        for line in lines {
+            if line["edge_type"]["id"] == "user.later" {
+                line["edge_type"]["id"] = json!("about");
+            }
+        }
+    });
+
+    let fresh = Instance::still().await;
+    for (id, more) in [
+        ("user.cited", json!({})),
+        ("user.same", json!({})),
+        ("user.changed", json!({ "description": "changed since" })),
+    ] {
+        fresh
+            .wrote(Method::POST, "/edge-types", edge_type(id, more))
+            .await;
+    }
+    let held = fresh.edge_types().await;
+    let restored = fresh.restored(&archive).await;
+    assert_eq!(restored["edge_types_registered"], 0, "{restored}");
+    assert_eq!(restored["edge_types_skipped"], 1);
+    let mut kept: Vec<&str> = restored["edge_types_kept"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id.as_str().unwrap())
+        .collect();
+    kept.sort_unstable();
+    assert_eq!(kept, ["about", "user.changed", "user.cites"]);
+    assert_eq!(fresh.edge_types().await, held);
+    assert_eq!(restored["edges_imported"], 4, "{restored}");
+    for edge in &edges {
+        let read = fresh
+            .wrote(Method::GET, &format!("/edges/{edge}"), Value::Null)
+            .await;
+        assert_eq!(read["edge"]["from_id"], from.as_str(), "{read}");
+    }
+    let again = fresh.restored(&archive).await;
+    assert_eq!(again["edge_types_kept"], restored["edge_types_kept"]);
+    assert_eq!(
+        again["edges_skipped_reasons"],
+        json!({ "already_present": 4 })
+    );
+}
+
+fn plugin(version: &str, fields: Value) -> Value {
+    json!({
+        "format": 1, "name": "tickets", "title": "Tickets", "description": "Tickets.",
+        "mark": "lucide:ticket", "maker": "Marfa", "marfa": "0.0.1", "version": version,
+        "types": [{ "id": "common.ticket", "description": "A ticket.", "fields": fields }],
+        "edge_types": [],
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_backup_restores_where_its_plugin_is_newer_or_its_bundle_is_one_an_install_now_refuses() {
+    let title = json!({ "type": "string" });
+    let origin = Instance::still().await;
+    let earlier = plugin("1.0.0", json!({ "title": title, "earlier": title }));
+    origin.ok(Method::POST, "/plugins", earlier).await;
+    let ticket = origin
+        .typed(
+            "common.ticket",
+            json!({ "title": "one", "earlier": "mine" }),
+        )
+        .await;
+    origin.left_by_an_earlier_release(&format!(
+        "UPDATE plugins SET manifest = replace(replace(manifest, 'earlier', 'read_only'), 'A ticket.', '{0}'); \
+         UPDATE types SET definition = replace(definition, 'earlier', 'read_only');",
+        "t".repeat(5_000)
+    ));
+    let archive = origin.archive().await;
+    let bundle = origin
+        .ok(Method::GET, "/plugins/tickets", Value::Null)
+        .await;
+
+    let empty = Instance::still().await;
+    let restored = empty.restored(&archive).await;
+    assert_eq!(restored["plugins_added"], 1, "{restored}");
+    assert_eq!(restored["types_kept"], json!([]));
+    let read = empty.ok(Method::GET, "/plugins/tickets", Value::Null).await;
+    assert_eq!(read, bundle);
+
+    let newer = plugin("1.1.0", json!({ "title": title, "added": title }));
+    let ahead = Instance::still().await;
+    ahead.ok(Method::POST, "/plugins", newer.clone()).await;
+    empty.ok(Method::POST, "/plugins", newer).await;
+    for instance in [&origin, &empty, &ahead] {
+        let changed = !std::ptr::eq(instance, &origin);
+        let restored = instance.restored(&archive).await;
+        assert_eq!(restored["plugins_skipped"], 1, "{restored}");
+        let kept = if changed {
+            json!(["common.ticket"])
+        } else {
+            json!([])
+        };
+        assert_eq!(restored["types_kept"], kept);
+        assert_eq!(
+            instance.item(&ticket).await["properties"],
+            json!({ "title": "one", "earlier": "mine" })
+        );
+        if changed {
+            let fields = instance.definition("common.ticket").await["fields"].clone();
+            assert_eq!(sorted_keys(&fields), ["added", "title"]);
+        }
+    }
 }

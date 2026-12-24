@@ -128,7 +128,7 @@ describe("the files of each group, over its shards", () => {
   }
 
   it("finds the split projects of the Rust contract shards", () => {
-    expect([...split.keys()].sort()).toEqual(["compliance", "device"]);
+    expect([...split.keys()].sort()).toEqual(["cli", "compliance", "device"]);
   });
 
   it.each([...split])(

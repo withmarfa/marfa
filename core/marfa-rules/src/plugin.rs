@@ -8,11 +8,12 @@ use serde_json::{Map, Value, json};
 
 use crate::catalog::Catalog;
 use crate::error::RuleError;
-use crate::plugin_connector::{connector_faults, default_faults};
+use crate::number::same_value;
+use crate::plugin_connector::{connector_faults, default_faults, restored_faults};
 use crate::schema::{
     EdgeIssues, FolderVerdict, Judging, Obj, Problem, Registry, TypeFile, check_plugin_type_files,
     edge_id, edge_type_from_request, icon_issue, is_guidance_file, is_type_file, request_shape,
-    unread_edge_keys,
+    unread_edge_keys, version_policy_stands,
 };
 
 /// The bundle format this build reads and writes.
@@ -304,6 +305,49 @@ pub fn bundle_faults(bundle: &Obj) -> Vec<Problem> {
     }
     if let Some(Value::Object(connector)) = bundle.get(CONNECTOR) {
         faults.extend(connector_faults(connector, Some(&seen), Some(&own_edges)));
+    }
+    faults
+}
+
+/// Why a restore refuses an archived bundle: its definitions do not name themselves, or it widens what a plugin may hold or its connector may write. The rest of a bundle is history, judged as it was installed.
+pub fn restored_bundle_faults(bundle: &Obj) -> Vec<Problem> {
+    let mut faults = Vec::new();
+    let mut named = |key: &str| -> BTreeMap<&str, &Obj> {
+        let mut held = BTreeMap::new();
+        for (at, definition) in list_of_objects(bundle, key, &mut faults)
+            .into_iter()
+            .enumerate()
+        {
+            match definition.get("id").and_then(Value::as_str) {
+                Some(id) => {
+                    held.insert(id, definition);
+                }
+                None => faults.push(fault(
+                    format!("/{}/{}/id", token(key), token(at)),
+                    "missing_required_field",
+                    "Each definition names its id",
+                )),
+            }
+        }
+        held
+    };
+    let types: BTreeSet<&str> = named("types").into_keys().collect();
+    let edge_types = named("edge_types");
+    for id in &types {
+        if let Some(root) = reserved_root(id) {
+            faults.push(fault("/types", "forbidden", reserved_message(root)));
+        }
+    }
+    match bundle.get(CONNECTOR) {
+        None => {}
+        Some(Value::Object(section)) => {
+            faults.extend(restored_faults(bundle, section, &types, &edge_types));
+        }
+        Some(_) => faults.push(fault(
+            format!("/{CONNECTOR}"),
+            "validation_error",
+            "connector must be an object",
+        )),
     }
     faults
 }
@@ -984,7 +1028,13 @@ pub fn narrowings(stored: &Obj, next: &Obj) -> Vec<Narrowing> {
             })
             .collect()
     };
-    members_narrowings("fields", &unrequired(stored), &unrequired(next), &mut out);
+    let mut before = unrequired(stored);
+    let after = unrequired(next);
+    // A new install refuses a reserved name, so the maker must be able to drop one.
+    before.retain(|name, _| {
+        after.contains_key(name) || !crate::builtin::RESERVED_FIELD_NAMES.contains(&name.as_str())
+    });
+    members_narrowings("fields", &before, &after, &mut out);
     let was_required = required_names(stored);
     for name in required_names(next) {
         if !was_required.contains(&name) {
@@ -1014,6 +1064,42 @@ pub fn narrowings(stored: &Obj, next: &Obj) -> Vec<Narrowing> {
     out.sort_by(|a, b| a.path.cmp(&b.path));
     out.dedup_by(|a, b| a.path == b.path);
     out
+}
+
+/// `published` is the definition `stored` was installed as. Where it is `None`, every member of `stored` counts as the owner's.
+pub fn with_owner_windows(published: Option<&Obj>, stored: &Obj, mut next: Obj) -> Obj {
+    for policy in ["version_policy", "retention_policy"] {
+        let held = objects(stored, policy);
+        let mut merged = match published {
+            None => held.clone(),
+            Some(published) => {
+                let shipped = objects(published, policy);
+                let mut merged = objects(&next, policy);
+                for name in held.keys().chain(shipped.keys()) {
+                    match (held.get(name), shipped.get(name)) {
+                        (Some(own), Some(shipped)) if same_value(own, shipped) => {}
+                        (Some(own), _) => {
+                            merged.insert(name.clone(), own.clone());
+                        }
+                        (None, _) => {
+                            merged.remove(name);
+                        }
+                    }
+                }
+                merged
+            }
+        };
+        let judged = Obj::from_iter([(policy.to_string(), Value::Object(merged.clone()))]);
+        if !version_policy_stands(&judged) {
+            merged = held;
+        }
+        if merged.is_empty() {
+            next.remove(policy);
+        } else {
+            next.insert(policy.into(), Value::Object(merged));
+        }
+    }
+    next
 }
 
 /// A type outside the bundle, below one the bundle changes, that would then declare a field
@@ -1332,6 +1418,32 @@ mod tests {
             .map(|held| held.path)
             .collect();
         assert_eq!(paths, ["fields.kind", "fields.reporter"]);
+    }
+
+    #[test]
+    fn a_newer_version_may_drop_a_field_of_a_reserved_name_and_not_retype_it() {
+        let with = |field: Value| {
+            obj(
+                json!({ "id": "common.ticket", "required": ["read_only"], "fields": {
+                "read_only": field, "rows": { "type": "array", "items_type": "object",
+                    "items_fields": { "read_only": { "type": "string" } } } } }),
+            )
+        };
+        let stored = with(json!({ "type": "string" }));
+        let mut next = stored.clone();
+        next.remove("required");
+        next["fields"].as_object_mut().unwrap().remove("read_only");
+        assert!(narrowings(&stored, &next).is_empty());
+        next["fields"]["rows"]["items_fields"] = json!({ "other": { "type": "string" } });
+        assert_eq!(
+            paths(&stored, &next),
+            ["fields.rows.items_fields.read_only"],
+            "a member of an entry is no item field"
+        );
+        assert_eq!(
+            paths(&stored, &with(json!({ "type": "integer" }))),
+            ["fields.read_only"]
+        );
     }
 
     fn paths(stored: &Obj, next: &Obj) -> Vec<String> {

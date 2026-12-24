@@ -1,7 +1,7 @@
 //! The write that commits a restored archive. Each step restores one kind of thing the archive
 //! holds, in the order the later steps rely on.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::sync::Arc;
 
@@ -13,12 +13,13 @@ use super::intake::{Ids, LINE_FILES, LineFile, Received, Registrations, bits};
 use super::{Confirmed, checks, judge};
 use crate::app::access::{Permission, types_without_writer};
 use crate::app::archive::ROW_VERSIONS_SINCE;
-use crate::app::blobs::Scratch;
+use crate::app::blobs::references::Unproved;
 use crate::app::blobs::restore::{self as blobs, Copy, Placed, Sealed};
+use crate::app::blobs::{Hash, Scratch};
 use crate::app::catalog::{self, Catalog, Snapshot};
 use crate::app::edges::write::Writing;
 use crate::app::faults::{Faults, HOLD_RESTORE_COMMIT, HOLD_RESTORE_ITEM};
-use crate::app::items::restored::{self, Restored};
+use crate::app::items::restored::{self, Restored, Undeclared};
 use crate::app::mcp::guard::Halt;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::unit::Unit;
@@ -40,12 +41,18 @@ struct Counted {
 
 impl Counted {
     fn skip(&mut self, reason: &str) {
-        self.skipped += 1;
-        *self.reasons.entry(reason.to_string()).or_default() += 1;
+        self.skip_all(reason, 1);
+    }
+
+    fn skip_all(&mut self, reason: &str, count: usize) {
+        if count > 0 {
+            self.skipped += count;
+            *self.reasons.entry(reason.to_string()).or_default() += count;
+        }
     }
 }
 
-fn lines(scratch: &Scratch) -> Result<impl Iterator<Item = Result<Value>>> {
+pub(super) fn lines(scratch: &Scratch) -> Result<impl Iterator<Item = Result<Value>>> {
     let file = scratch
         .reopen()
         .map_err(|error| Refusal::internal(&format!("a restore's spool did not open: {error}")))?;
@@ -77,10 +84,15 @@ fn lines(scratch: &Scratch) -> Result<impl Iterator<Item = Result<Value>>> {
 }
 
 pub(super) struct Archive {
-    pub(super) registrations: Arc<Registrations>,
-    spools: [Scratch; LINE_FILES.len()],
+    pub(super) registrations: Registrations,
+    pub(super) spools: [Scratch; LINE_FILES.len()],
+    pub(super) own_backup: bool,
+    pub(super) sorts: BTreeSet<(String, String)>,
+    files: BTreeSet<Hash>,
+    bytes: HashSet<Hash>,
     snapshots: Ids,
     mark_types: HashMap<String, String>,
+    pub(super) item_ids: Ids,
     skipped: Vec<String>,
     unknown_kinds: Vec<String>,
     version: u64,
@@ -92,18 +104,37 @@ impl Archive {
             manifest,
             registrations,
             spools,
+            own_backup,
+            unlisted,
+            sorts,
             snapshots,
             mark_types,
+            item_ids,
             carried,
             skipped,
             unknown_kinds,
             ..
         } = received;
+        let mut files = unlisted;
+        files.extend(
+            manifest
+                .files
+                .keys()
+                .filter_map(|hash| Hash::parse(hash).ok()),
+        );
         let archive = Archive {
-            registrations: Arc::new(registrations),
+            registrations,
             spools,
+            own_backup,
+            sorts,
+            files,
+            bytes: carried
+                .iter()
+                .map(|(sealed, _)| sealed.hash.clone())
+                .collect(),
             snapshots,
             mark_types,
+            item_ids,
             skipped,
             unknown_kinds,
             version: manifest.version,
@@ -114,12 +145,13 @@ impl Archive {
 
 /// The one write of a restore: everything it reads, taken before it is queued.
 pub(super) struct Commit {
-    archive: Archive,
+    archive: Arc<Archive>,
     started_at: String,
     copies: Vec<Copy>,
     replicates: bool,
     imported_blobs: usize,
     missing: Vec<String>,
+    nowhere: HashSet<String>,
     cache: Arc<ArcSwap<Catalog>>,
     faults: Arc<Faults>,
     settings: Arc<App>,
@@ -130,8 +162,9 @@ pub(super) struct Commit {
 struct Registered {
     types_registered: usize,
     types_skipped: usize,
-    edge_types_registered: usize,
-    edge_types_skipped: usize,
+    types_kept: Vec<String>,
+    edge_types: Counted,
+    edge_types_kept: Vec<String>,
 }
 
 struct Connected {
@@ -151,7 +184,14 @@ struct Configured {
 struct Items {
     imported: usize,
     duplicates: usize,
+    links_taken: Vec<Value>,
     written: HashMap<u128, i64>,
+}
+
+impl Items {
+    fn wrote(&self, id: &str) -> bool {
+        bits(id).is_some_and(|id| self.written.contains_key(&id))
+    }
 }
 
 struct Done {
@@ -162,6 +202,7 @@ struct Done {
     states: Counted,
     bound: Counted,
     items: Items,
+    blobs_not_lent: usize,
     edges: Counted,
     agreements: Counted,
     rows_imported: usize,
@@ -174,7 +215,7 @@ impl Commit {
     pub(super) fn new(
         app: &Arc<App>,
         started_at: String,
-        archive: Archive,
+        archive: Arc<Archive>,
         placed: &Placed,
         confirmed: Option<Confirmed>,
     ) -> Commit {
@@ -185,6 +226,7 @@ impl Commit {
             replicates: placed.replicates,
             imported_blobs: placed.imported,
             missing: placed.missing.clone(),
+            nowhere: placed.nowhere(),
             cache: app.catalog_handle(),
             faults: app.faults.clone(),
             settings: app.clone(),
@@ -210,7 +252,7 @@ impl Commit {
                 tx,
                 &self.settings,
                 &unit.caller,
-                &self.archive.registrations,
+                &self.archive,
                 &self.started_at,
             )?;
             let registered = self.register_types(unit, &before, types_plan, edges_plan)?;
@@ -220,6 +262,8 @@ impl Commit {
             let configured = self.restore_configured(unit)?;
             let states = self.restore_states(unit)?;
             let bound = self.restore_vendors(unit)?;
+            // Before the restore's own records and items can count as the caller's proof.
+            let unproved = self.unproved(unit)?;
             blobs::record(
                 tx,
                 &self.copies,
@@ -227,8 +271,16 @@ impl Commit {
                 &unit.caller.credential_handle(),
                 &unit.at,
             )?;
-            let items = self.restore_items(unit, &catalog)?;
-            let edges = self.restore_edges(unit, &catalog)?;
+            let judges_undeclared = !self.archive.own_backup;
+            let archived_rules = (judges_undeclared && !registered.types_kept.is_empty())
+                .then(|| types::write::archived_rules(&catalog, &self.archive.registrations.types));
+            let undeclared = if judges_undeclared {
+                Undeclared::Judged(archived_rules.as_ref())
+            } else {
+                Undeclared::Taken
+            };
+            let items = self.restore_items(unit, &catalog, &unproved, undeclared)?;
+            let edges = self.restore_edges(unit, &catalog, &items, &unproved)?;
             let agreements = self.restore_agreements(unit)?;
             let (rows_imported, rows_skipped) = self.restore_rows(unit, &catalog, &items)?;
             // Asked after every row this restore writes, so it holds for what commits.
@@ -244,6 +296,7 @@ impl Commit {
                 states,
                 bound,
                 items,
+                blobs_not_lent: unproved.met(),
                 edges,
                 agreements,
                 rows_imported,
@@ -277,17 +330,35 @@ impl Commit {
         types_plan: types::write::Restoring,
         edges_plan: edge_types::Restoring,
     ) -> Result<Registered> {
-        let (types_registered, types_skipped) = (types_plan.registered(), types_plan.skipped);
-        let (edge_types_registered, edge_types_skipped) =
-            (edges_plan.registered(), edges_plan.skipped);
+        let mut edge_types = Counted {
+            added: edges_plan.registered(),
+            ..Counted::default()
+        };
+        edge_types.skip_all("already_registered", edges_plan.skipped);
+        edge_types.skip_all(Code::TypeNotPermitted.wire(), edges_plan.refused);
+        let registered = Registered {
+            types_registered: types_plan.registered(),
+            types_skipped: types_plan.skipped,
+            types_kept: types_plan.kept.clone(),
+            edge_types,
+            edge_types_kept: edges_plan.kept.clone(),
+        };
         types::write::write_restored(unit, &self.cache, before, types_plan)?;
         edge_types::write_restored(unit, edges_plan)?;
-        Ok(Registered {
-            types_registered,
-            types_skipped,
-            edge_types_registered,
-            edge_types_skipped,
-        })
+        Ok(registered)
+    }
+
+    fn unproved(&self, unit: &Unit<'_, '_>) -> Result<Unproved> {
+        let Archive {
+            own_backup,
+            files,
+            bytes,
+            ..
+        } = &*self.archive;
+        if *own_backup || unit.caller.reads_every_blob() {
+            return Ok(Unproved::default());
+        }
+        Unproved::of(unit.tx(), &unit.caller, files, bytes, &self.nowhere)
     }
 
     fn restore_icons(&self, unit: &Unit<'_, '_>, catalog: &Catalog) -> Result<Counted> {
@@ -316,9 +387,7 @@ impl Commit {
             .collect();
         let (added, held) = types::write::restore_icons(unit, catalog, &drawn)?;
         icons.added = added;
-        for _ in 0..held {
-            icons.skip("already_set");
-        }
+        icons.skip_all("already_set", held);
         Ok(icons)
     }
 
@@ -326,7 +395,7 @@ impl Commit {
         let (tx, registrations) = (unit.tx(), &self.archive.registrations);
         let named = sources::restore(tx, &unit.at, &registrations.sources)?;
         let (plugins_recorded, plugins_skipped) =
-            plugins::restore(tx, &registrations.plugins, &unit.at, catalog)?;
+            plugins::restore(tx, &registrations.plugins, &unit.at)?;
         let plugins_added = plugins_recorded.len();
         let connector_secrets_to_set = connector_settings::restore(
             tx,
@@ -337,6 +406,7 @@ impl Commit {
         let (mappings_added, mappings_skipped) = crate::app::mapping::restore(
             tx,
             &registrations.mappings,
+            &plugins_recorded,
             &unit.at,
             &unit.caller,
             &catalog.rules,
@@ -405,11 +475,18 @@ impl Commit {
         Ok(bound)
     }
 
-    fn restore_items(&self, unit: &Unit<'_, '_>, catalog: &Catalog) -> Result<Items> {
+    fn restore_items(
+        &self,
+        unit: &Unit<'_, '_>,
+        catalog: &Catalog,
+        unproved: &Unproved,
+        undeclared: Undeclared<'_>,
+    ) -> Result<Items> {
         let (tx, spools, cap) = (unit.tx(), &self.archive.spools, self.cap);
         let retained_from = self.settings.clock.latest();
         let held = restored::held_snapshots(tx, self.archive.snapshots.each())?;
         let (mut imported, mut duplicates) = (0usize, 0usize);
+        let mut links_taken = Vec::new();
         let mut written: HashMap<u128, i64> = HashMap::new();
         for (row, line) in lines(&spools[LineFile::Items.slot()])?.enumerate() {
             let line = line?;
@@ -420,7 +497,9 @@ impl Commit {
                 catalog,
                 &line,
                 &self.archive.mark_types,
+                unproved,
                 &retained_from,
+                undeclared,
             )? {
                 Restored::Written(seq) => {
                     imported += 1;
@@ -432,7 +511,13 @@ impl Commit {
                         written.insert(id, seq);
                     }
                 }
-                Restored::Duplicate => duplicates += 1,
+                Restored::LinkHeldBy(holder) if self.archive.item_ids.contains(&holder) => {
+                    links_taken.push(json!({
+                        "item_id": line.pointer("/item/id"),
+                        "held_by": holder,
+                    }));
+                }
+                Restored::Duplicate | Restored::LinkHeldBy(_) => duplicates += 1,
             }
             if (row + 1) % SETTLE_EVERY == 0 {
                 restored::settle(tx, catalog)?;
@@ -449,12 +534,24 @@ impl Commit {
         Ok(Items {
             imported,
             duplicates,
+            links_taken,
             written,
         })
     }
 
-    fn restore_edges(&self, unit: &Unit<'_, '_>, catalog: &Catalog) -> Result<Counted> {
+    fn restore_edges(
+        &self,
+        unit: &Unit<'_, '_>,
+        catalog: &Catalog,
+        items: &Items,
+        unproved: &Unproved,
+    ) -> Result<Counted> {
         let writing = Writing::of(unit, catalog, None);
+        let gained = edge_types::taking_gained(catalog, &self.archive.registrations.edge_types);
+        let believed = |edge_type: &str, from: &str, to: &str| {
+            (self.archive.own_backup && !gained.contains(edge_type))
+                || (items.wrote(from) && items.wrote(to))
+        };
         let mut edges = Counted::default();
         for (row, line) in lines(&self.archive.spools[LineFile::Edges.slot()])?.enumerate() {
             let line = line?;
@@ -463,7 +560,7 @@ impl Commit {
             {
                 return Err(refused.refusal);
             }
-            match writing.restore(&line)? {
+            match writing.restore(&line, believed, unproved)? {
                 None => edges.added += 1,
                 Some(reason) => edges.skip(&reason),
             }
@@ -520,7 +617,7 @@ impl Commit {
         for (row, line) in lines(&self.archive.spools[LineFile::Rows.slot()])?.enumerate() {
             let line = line?;
             let key = checks::row(&line, row + 1, versioned).map_err(|refused| refused.refusal)?;
-            let holds = bits(&key.item_id).is_some_and(|id| items.written.contains_key(&id));
+            let holds = items.wrote(&key.item_id);
             restoring.row(&line, key, holds, versioned)?;
         }
         restoring.finish()
@@ -535,6 +632,7 @@ impl Commit {
             states,
             bound,
             items,
+            blobs_not_lent,
             edges,
             agreements,
             rows_imported,
@@ -554,8 +652,8 @@ impl Commit {
             "blobs_missing": self.missing,
             "types_registered": registered.types_registered,
             "types_skipped": registered.types_skipped,
-            "edge_types_registered": registered.edge_types_registered,
-            "edge_types_skipped": registered.edge_types_skipped,
+            "edge_types_registered": registered.edge_types.added,
+            "edge_types_skipped": registered.edge_types.skipped,
             "type_icons_added": icons.added,
             "type_icons_skipped": icons.skipped,
             "type_icons_skipped_reasons": icons.reasons,
@@ -587,6 +685,12 @@ impl Commit {
             "entries_skipped": self.archive.skipped,
             "line_kinds_skipped": self.archive.unknown_kinds,
         });
+        // One literal of every member passes the macro's recursion limit.
+        answer["blobs_not_lent"] = json!(blobs_not_lent);
+        answer["links_taken"] = json!(items.links_taken);
+        answer["types_kept"] = json!(registered.types_kept);
+        answer["edge_types_kept"] = json!(registered.edge_types_kept);
+        answer["edge_types_skipped_reasons"] = json!(registered.edge_types.reasons);
         if !unwritable.is_empty() {
             answer["types_without_writer"] = json!(unwritable);
         }

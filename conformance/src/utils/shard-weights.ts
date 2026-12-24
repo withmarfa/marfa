@@ -1,5 +1,15 @@
 /** A file not named is weighed at `UNKNOWN_SECONDS`, so a new file still runs, by exactly one shard, and a stale number costs balance and never a file. */
 export const SHARD_SECONDS: Readonly<Record<string, number>> = {
+  "src/suites/cli/cloud.test.ts": 55,
+  "src/suites/cli/first-sync-requests.test.ts": 90,
+  "src/suites/cli/folder-rate-limit.test.ts": 100,
+  "src/suites/cli/folder.test.ts": 120,
+  "src/suites/cli/login.test.ts": 20,
+  "src/suites/cli/request-size.test.ts": 40,
+  "src/suites/cli/server-run-updates.test.ts": 515,
+  "src/suites/cli/tables-two-devices.test.ts": 20,
+  "src/suites/cli/transfer-failures.test.ts": 130,
+  "src/suites/cli/upgrade-put-back.test.ts": 40,
   "src/suites/compliance/approval-screens.test.ts": 110,
   "src/suites/compliance/backup-faults.test.ts": 35,
   "src/suites/compliance/backup-folder.test.ts": 85,
@@ -86,7 +96,7 @@ export const SHARD_SECONDS: Readonly<Record<string, number>> = {
   "src/suites/device/working-copy.test.ts": 30,
 };
 
-/** The median of every file of the two split projects, not of the named ones (45 seconds), which would balance the shards by file count again. */
+/** The median of every file of the split projects, not of the named ones (45 seconds), which would balance the shards by file count again. */
 export const UNKNOWN_SECONDS = 5;
 
 /** Files no shard runs, because a job of its own does: `--shard` leaves them out of every split. */

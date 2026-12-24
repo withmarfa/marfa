@@ -15,6 +15,10 @@ pub fn is_id(text: &str) -> bool {
         })
 }
 
+pub fn closes_front_matter(line: &str) -> bool {
+    line.trim_end_matches([' ', '\t', '\r', '\n']) == "---"
+}
+
 /// What was typed inside `[[ ]]`, and the name it is read as: what comes before a `|` or `#`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Typed {

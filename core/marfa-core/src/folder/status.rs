@@ -541,7 +541,7 @@ impl Folder {
             return Ok(entry.because(refused_flag(refused), refused.reason.clone()));
         }
         let mut named: Vec<&'static str> = Vec::new();
-        if changed {
+        if changed || bound.writes.misread {
             named.push("scan");
         }
         for row in waiting.iter().filter(|row| {

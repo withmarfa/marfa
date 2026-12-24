@@ -550,8 +550,14 @@ async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<
                     return Err(refusal);
                 }
             };
-            let (removed, unremoved) = thin(app, &destination, at).await;
-            let parts_removed = prune(app, &destination, &manifest, &mut stock).await;
+            let ((removed, unremoved), parts_removed) = if destination.astray(app).await {
+                ((0, 0), 0)
+            } else {
+                (
+                    thin(app, &destination, at).await,
+                    prune(app, &destination, &manifest, &mut stock).await,
+                )
+            };
             stock.rehash_due(app, &destination).await;
             Ok(Outcome::Put {
                 instance: app.instance_id.clone(),

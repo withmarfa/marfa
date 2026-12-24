@@ -174,6 +174,14 @@ If a bundle holds an edge type `POST /edge-types` would refuse for its definitio
 
 **Tests:** `device/plugins-check.test.ts › refuses an edge type that redefines a shipped one, or names a shipped edge as its reverse, as installing does`.
 
+### `plugins/install-edge-stored`
+
+If `POST /plugins` would register an edge type that `edges/types-register-cascade-to` or `edges/types-register-hosts-from` refuses at `POST /edge-types`, then the server MUST answer `403 type_not_permitted` with `details.edge_type` naming it.
+
+**Reason:** installing registers edge types as `POST /edge-types` does, and a removed edge type can have left its edges (`edges/types-delete-force-keeps`).
+
+**Tests:** `compliance/plugins.test.ts › refuses 403 a new plugin and a newer version whose edge type would take an item the key may not write to the bin with another, naming the edge type and not the item's type, and takes each from a key that may write it`.
+
 ## A plugin's connector
 
 A plugin's connector is described by the bundle's `connector` object and recorded when the plugin is installed. Its `source` is the source the connector writes under, which belongs to the plugin from then on: one source has one connector.
@@ -468,19 +476,57 @@ If `POST /plugins` sends a bundle of an earlier version than the plugin installe
 
 ### `plugins/update-only-adds`
 
-If `POST /plugins` sends a later version of an installed plugin that, compared with the bundle of the version installed or with the type as stored, would remove a field, a list member, a status word, an enum value, a table or a column, move a status word to another group, change a field's, member's or column's kind, lower a limit or raise a minimum anywhere, take fewer types at an item field or column, make a field, member or column required or add one as required, change a type's parent, or leave out a type the version installed published, then the server MUST answer `409 plugin_narrows` with `details.changes` naming each `type` and `path`, and write nothing.
+If `POST /plugins` sends a later version of an installed plugin that, compared with the bundle of the version installed or with the type as stored, would remove a field other than one `plugins/update-drops-reserved-name` names, a list member, a status word, an enum value, a table or a column, move a status word to another group, change a field's, member's or column's kind, lower a limit or raise a minimum anywhere, take fewer types at an item field or column, make a field, member or column required or add one as required, change a type's parent, or leave out a type the version installed published, then the server MUST answer `409 plugin_narrows` with `details.changes` naming each `type` and `path`, and write nothing.
 
 **Reason:** an app or another plugin builds on a published type, so a newer version only adds. A field is required when the type's `required` list names it or the field sets `required`, so moving the requirement between the two narrows nothing. The version installed is what was published, so a type it held stays refused to drop even after the owner deletes it. The owner can still change a type with `PUT /types/{id}`, and installing protects that change too by comparing with the type as stored.
 
 **Tests:** `compliance/plugins.test.ts › refuses 409 plugin_narrows a version that drops a field or a type, naming each, and keeps the type as installed`, `› refuses 409 plugin_narrows a version that adds a required field, makes a list member required, lowers a table column's limit or moves a status word to another group`, `› refuses 409 plugin_narrows a version that drops a type the owner already deleted, naming it`, `› takes a version that moves a requirement from the type's required list to the field`.
 
+### `plugins/update-drops-reserved-name`
+
+When `POST /plugins` sends a later version of an installed plugin that leaves out a type's field whose name `types/field-shadows-item` lists, the server MUST NOT name that field in `details.changes` of a `409 plugin_narrows`.
+
+**Reason:** a new install refuses such a name, so the maker of a plugin that used it before a release reserved it has to drop it for one version to install everywhere. The items keep the value (`types/field-removed`).
+
+**Tests:** `compliance/restore-definitions.test.ts › takes a plugin's newer version that drops a field of a reserved name, and refuses one that drops another field`.
+
 ### `plugins/update-adds`
 
-When `POST /plugins` sends a later version of an installed plugin that only adds optional fields, list members, columns, status words or enum values to its types, widens a limit, or adds types, the server MUST answer `200` with `outcome` `updated` and replace each type with the bundle's.
+When `POST /plugins` sends a later version of an installed plugin that only adds optional fields, list members, columns, status words or enum values to its types, widens a limit, or adds types, the server MUST answer `200` with `outcome` `updated` and replace each type with the bundle's, except the windows that `plugins/update-owner-windows` keeps.
 
 **Reason:** a status word or an enum value is a schema change beyond `types/evolve-free`, and installing already holds `schema.write`, the owner's permission for it.
 
 **Tests:** `compliance/plugins.test.ts › takes a version that adds a field and an enum value, and reads the new version on its types`, `› takes a version that adds a field, a status word, an enum value and an optional list member`.
+
+### `plugins/update-keeps-less`
+
+If `POST /plugins` sends a later version of an installed plugin whose `version_policy` or `retention_policy` on a type, beside the windows the server keeps as the type holds them (`plugins/update-owner-windows`, `plugins/update-owner-windows-order`, `plugins/install-again-windows`), would make that type or a type below it keep fewer versions of an item, or keep an item in the feed for less time, than it does as stored, then the server MUST answer `409 plugin_narrows` with `details.changes` naming the `type` whose member the version changes, the `path` of the member, such as `version_policy.max_versions`, and in `message` the type below where only that one would keep less, and write nothing.
+
+**Reason:** the `version-thinning` job removes for good what a shorter window no longer keeps. What each type keeps is compared as the jobs read it, through its parents and the instance's settings, and not by the numbers: a `feed_days` of `null` and a `weekly_snapshot_days` of 0 keep the most, so a member the version leaves out or names for the first time is refused only where the type then keeps less. The windows and `max_versions` are compared each on its own, so a longer window under the same `max_versions` can fill it with newer versions and push out older ones.
+
+**Tests:** `compliance/plugin-windows.test.ts › refuses 409 plugin_narrows a version whose windows would keep less than the type's do, naming each member on the type that changes it, and writes nothing`, `› takes a version that shortens a window the owner set, and refuses it where they did not`, `› refuses a version that makes the owner's own type below keep less, naming that type in the message where only it would`, `› takes a version whose windows keep as much or more, by what they keep and not by their numbers`.
+
+### `plugins/update-owner-windows`
+
+When `POST /plugins` updates a type on which a member of `version_policy` or `retention_policy` differs from the bundle of the version installed, one added or removed included, the server MUST keep that member as the type holds it.
+
+**Reason:** the difference is taken as the owner's own choice of what to keep, longer or shorter. A window kept by `plugins/install-again-windows` or `plugins/update-owner-windows-order` differs too, so it also stays through later versions until the owner changes it. A member that equals the installed version's is not told apart from one the owner never changed, so it takes the newer version's value, which keeps as much or more (`plugins/update-keeps-less`).
+
+**Tests:** `compliance/plugin-windows.test.ts › keeps each window the owner changed or added through newer versions, with the versions and feed items it keeps`, `› takes a version that shortens a window the owner set, and refuses it where they did not`, `› gives a window the owner did not change the newer version's beside one they removed`.
+
+### `plugins/update-owner-windows-order`
+
+If a member of `version_policy` that `plugins/update-owner-windows` keeps and a member of the newer version's would together break `types/version-policy-order`, then the server MUST keep the type's whole `version_policy` as the type holds it.
+
+**Tests:** `compliance/plugin-windows.test.ts › keeps the owner's whole version_policy where the newer version's windows and the owner's would end out of order`.
+
+### `plugins/install-again-windows`
+
+When `POST /plugins` replaces a type that was not installed by the version of the plugin installed, such as one a removed plugin left, the server MUST keep the type's `version_policy` and `retention_policy` as the type holds them.
+
+**Reason:** with no bundle of the version that installed the type, the server cannot tell which windows the owner chose.
+
+**Tests:** `compliance/plugin-windows.test.ts › keeps every window of the types it finds when a removed plugin is installed again`.
 
 ### `plugins/update-child-clash`
 
@@ -584,17 +630,9 @@ When `POST /restore` restores a plugin with a connector that the instance does n
 
 **Tests:** `compliance/plugin-connectors.test.ts › restores a plugin with a connector with its record and no host or key`.
 
-### `plugins/restore-default-mapping`
-
-If `POST /restore` would restore a plugin whose connector names a `default_mapping` that `plugins/connector-default-mapping` refuses, judged against the types as restored, then the server MUST answer `400 validation_error` with `details.entry` `instance.ndjson.gz` and `details.line` naming the plugin's line, and restore nothing.
-
-**Reason:** a restored plugin's default is the mapping its connector's key reaches by until the owner saves one, so it is judged as installing judges it.
-
-**Tests:** `compliance/connector-mapping.test.ts › refuses a restore whose plugin's default_mapping installing would refuse, naming its line, and restores nothing`.
-
 ### `plugins/restore-default-enabled`
 
-When `POST /restore` restores a plugin whose connector names a `default_mapping` that holds `enabled` and otherwise passes `plugins/connector-default-mapping`, the server MUST restore the plugin and answer that kind's `enabled` as the default gives it, as `plugins/mapping-default-enabled` does.
+When `POST /restore` restores a plugin whose connector names a `default_mapping` that holds `enabled` and no member that `plugins/connector-default-mapping` refuses a default to hold, the server MUST restore the plugin and answer that kind's `enabled` as the default gives it, as `plugins/mapping-default-enabled` does.
 
 **Tests:** `compliance/connector-mapping-choices.test.ts › accepts a restore of a plugin whose default_mapping holds enabled, and answers that kind off on the instance it lands on`.
 
@@ -836,11 +874,19 @@ When a host's key sends `POST /connector-hosts/self/connectors/{plugin}/key` for
 
 ### `plugins/host-mint-holds`
 
-When the server mints a connector's key for its host, the server MUST give the key the connector's `source` as its own source, no permission, write in its type map on the type of each of the connector's kinds, write in its edge map on each edge type the connector's `edge_types` names, no other entry in any map, no claimed source, and `default_tier` `feed`.
+When the server mints a connector's key for its host, the server MUST give the key the connector's `source` as its own source, no permission, write in its type map on the type of each of the connector's kinds that the instance holds from that plugin (`plugins/install-provenance`), write in its edge map on each edge type the connector's `edge_types` names, no other entry in any map, no claimed source, and `default_tier` `feed`.
 
-**Reason:** the key holds what its connector writes, and its types and edge types are already installed by the plugin. A key holds the maps it was minted with until its host mints again, through a newer version of the plugin as before one.
+**Reason:** the key holds what its connector writes, and a connector's own types are the ones its plugin brought. A type of the same ID that the owner registered is the owner's. A key holds the maps it was minted with until its host mints again, through a newer version of the plugin as before one, less a type deleted since (`plugins/connector-key-type-deleted`).
 
-**Tests:** `compliance/connector-hosts.test.ts › mints a connector key with the manifest's source and write on its kinds' types, which registers itself and writes its types`, `compliance/connector-reach.test.ts › mints a connector key holding write on the edge types its connector names, own and shipped, which writes both from its own item and no other`.
+**Tests:** `compliance/connector-hosts.test.ts › mints a connector key with the manifest's source and write on its kinds' types, which registers itself and writes its types`, `› takes a type its plugin brought out of a connector's key when the type is deleted, so neither that key nor the next reaches the owner's type of the same ID`, `› lists a type its plugin brought that a connector's key does not hold, until the owner revokes the key and the host mints another`, `compliance/connector-reach.test.ts › mints a connector key holding write on the edge types its connector names, own and shipped, which writes both from its own item and no other`.
+
+### `plugins/connector-key-type-deleted`
+
+When the server deletes a type that a plugin brought, the server MUST remove in the same write that type's entry from the type map of the plugin's connector key.
+
+**Reason:** a type of the same ID that the owner registers afterwards is the owner's, and the key reaches it no more than a key minted then would (`plugins/host-mint-holds`).
+
+**Tests:** `compliance/connector-hosts.test.ts › takes a type its plugin brought out of a connector's key when the type is deleted, so neither that key nor the next reaches the owner's type of the same ID`.
 
 ### `plugins/host-mint-revokes`
 

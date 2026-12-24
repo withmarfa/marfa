@@ -14,12 +14,13 @@ use super::wording::{counted, first_ten};
 use super::{instance_of, parse};
 use crate::app::App;
 use crate::app::access::{Caller, Permission};
-use crate::app::archive::restore::{Confirmed, Restoring};
+use crate::app::archive::restore::{Confirmed, Restoring, intake};
 use crate::app::archive::tar::{BLOCK, END, header, padding};
-use crate::app::archive::{self, FILES, MANIFEST};
+use crate::app::archive::{self, FILES, INSTANCE, MANIFEST};
 use crate::app::blobs::Kept;
 use crate::app::blobs::folder::{Area, Folder};
 use crate::app::blobs::restore::{Named, Readable};
+use crate::app::catalog::{self, Snapshot};
 use crate::app::faults::HOLD_RESTORE_REFUSED;
 use crate::app::mcp::confirm;
 use crate::app::mcp::guard::Guard;
@@ -34,6 +35,8 @@ pub struct BackupPreview {
     pub previous_instance: Option<Value>,
     /// `None` where backups go to an object store, which is asked only as a restore places files.
     pub missing_files: Option<Vec<String>>,
+    pub types_kept: Vec<String>,
+    pub edge_types_kept: Vec<String>,
     manifest_digest: String,
 }
 
@@ -121,6 +124,7 @@ impl App {
         let mut received = self
             .receive_backup(&destination, instance, name, &manifest)
             .await?;
+        received.own_backup = true;
         drop(restoring);
         drop(reading);
         if let Destination::Folder(folder) = &destination {
@@ -199,6 +203,9 @@ impl App {
             ),
             Destination::Bucket(_) => None,
         };
+        let (types_kept, edge_types_kept) = self
+            .definitions_kept(&destination, instance, name, &manifest)
+            .await?;
         let previous_instance = manifest
             .archive
             .get("instance_id")
@@ -213,7 +220,54 @@ impl App {
             archive: manifest.archive,
             previous_instance,
             missing_files,
+            types_kept,
+            edge_types_kept,
         })
+    }
+
+    async fn definitions_kept(
+        &self,
+        destination: &Destination,
+        instance: &str,
+        name: &str,
+        manifest: &Manifest,
+    ) -> Result<(Vec<String>, Vec<String>)> {
+        let Some(part) = manifest.parts.iter().find(|part| part.entry == INSTANCE) else {
+            return Err(Refusal::internal("a read manifest names no instance part"));
+        };
+        let named = parts::name_of(&part.sha256);
+        let reading = "reading the backup's registrations";
+        let got = destination
+            .get(Area::Parts, instance, &named, self.blob_read_idle())
+            .await;
+        let Some(Got { mut bytes, .. }) = destination.told(reading, got).await? else {
+            return Err(parts_missing(name, vec![named]));
+        };
+        let mut checked = Checked::default();
+        let mut held = Vec::new();
+        while let Some(chunk) = bytes.next().await {
+            let chunk = destination.told(reading, chunk).await?;
+            checked.update(&chunk);
+            if checked.size() > part.size_bytes {
+                break;
+            }
+            held.push(chunk);
+        }
+        if !checked.matches(part) {
+            return Err(parts_missing(name, vec![named]));
+        }
+        let archive = serde_json::to_vec(&manifest.archive)
+            .map_err(|_| Refusal::internal("a backup's archive manifest did not print"))?;
+        let (cache, line_cap) = (self.catalog_handle(), self.archive_line_cap());
+        let committed = self
+            .db
+            .read(move |tx| catalog::current(&cache, tx, Snapshot::Committed))
+            .await?;
+        tokio::task::spawn_blocking(move || {
+            intake::definitions_kept(committed, line_cap, &archive, &held)
+        })
+        .await
+        .map_err(|_| Refusal::internal("a backup's registrations were not read"))?
     }
 
     async fn read_backup_manifest(

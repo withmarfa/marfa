@@ -336,6 +336,47 @@ describe("listing an app's hidden data", () => {
     expect(ids(await dataOf(owner, second.vendor))).toEqual(second.items);
   });
 
+  it("names a part after its host for the owner's browser session and a key that reads the host's type, and never for a key that does not", async () => {
+    const vendor = freshVendor();
+    const signed = await signedIn(REGISTERS);
+    const type = `${vendor}.setting`;
+    await registerType(signed.token, type);
+    const writer = await mint(
+      [],
+      { "app.*": "write", "core.note": "write" },
+      { "*": "write" },
+    );
+    const made = async (body: Record<string, unknown>) =>
+      (
+        ok(await answer(writer, "/items", { method: "POST", body }), 201)
+          .item as { id: string }
+      ).id;
+    const host = await made({
+      type: "core.note",
+      properties: { title: "Offer letter" },
+    });
+    const part = await made({ type, properties: {} });
+    const edge = { from_id: part, to_id: host, edge_type: "attached-to" };
+    ok(await answer(writer, "/edges", { method: "POST", body: edge }), 201);
+
+    const named = (listed: unknown) =>
+      (listed as { data: { name: string }[] }).data.map((item) => item.name);
+    const page = await fetch(`${server.apiUrl}/app-vendors/${vendor}/data`, {
+      headers: { cookie },
+    });
+    expect(page.status).toBe(200);
+    expect(named(await page.json())).toEqual(["Attached To Offer letter"]);
+    const reader = await mint(["grants.manage"], {
+      "app.*": "read",
+      "core.note": "read",
+    });
+    expect(named(await dataOf(reader, vendor))).toEqual([
+      "Attached To Offer letter",
+    ]);
+    const narrow = await mint(["grants.manage"], { "app.*": "read" });
+    expect(named(await dataOf(narrow, vendor))).toEqual(["Untitled"]);
+  });
+
   it("pages a vendor's items with next_cursor", async () => {
     const { vendor, items } = await appWithData();
     const seen: string[] = [];

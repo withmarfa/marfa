@@ -3,15 +3,17 @@ use std::net::IpAddr;
 
 use marfa_rules::plugin_connector;
 use rusqlite::{OptionalExtension, Transaction, params};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::App;
-use super::access::{Axis, Caller, Grants, Permission};
+use super::access::{Axis, Caller, Grants, Level, Permission};
 use super::auth::limits::{connector_link_lanes, hold_to};
+use super::catalog;
 use super::clock::Stamp;
 use super::connector_control;
 use super::connectors;
 use super::keys::{self, Maker};
+use super::mapping;
 use super::plugins;
 use super::refusal::{Code, Refusal, Result};
 use super::sources::CONNECTOR_HOST;
@@ -154,6 +156,13 @@ pub(crate) fn plugin_holding(tx: &Transaction<'_>, source: &str) -> Result<Optio
         .prepare_cached("SELECT plugin FROM plugin_connectors WHERE source = ?1")?
         .query_row([source], |row| row.get(0))
         .optional()?)
+}
+
+pub(crate) fn plugin_sources(tx: &Transaction<'_>) -> Result<Vec<String>> {
+    let mut statement =
+        tx.prepare_cached("SELECT source FROM plugin_connectors ORDER BY source")?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub(crate) fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
@@ -712,6 +721,46 @@ pub async fn report_sandbox(
     .await
 }
 
+pub(crate) fn type_problems(tx: &Transaction<'_>, key_id: &str) -> Result<Map<String, Value>> {
+    let mut problems = Map::new();
+    let (Some(Record { plugin, .. }), Some(key)) = (
+        record_of_key(tx, key_id)?,
+        keys::unrevoked_by_id(tx, key_id)?,
+    ) else {
+        return Ok(problems);
+    };
+    let held = key.grants.map(Axis::Type);
+    for id in mapping::own_types_landed_on(tx, &plugin)? {
+        if Axis::Type.level(held, &id) == Level::Write {
+            continue;
+        }
+        let rest = match catalog::bringer_of(tx, &id)? {
+            Some(Some(bringer)) if bringer == plugin => format!(
+                "revoke its key, and its host makes a new one. The plugin {plugin} brought the type, but the key does not hold it."
+            ),
+            Some(_) => format!(
+                "remove the plugin {plugin}, delete the type, then install the plugin and set up its connector again. The plugin did not bring the type here."
+            ),
+            None => format!(
+                "remove the plugin {plugin}, then install it and set up its connector again. This instance does not hold the type."
+            ),
+        };
+        let said = format!("To let this connector write the type {id}, {rest}");
+        problems.insert(format!("type_not_written:{id}"), said.into());
+    }
+    Ok(problems)
+}
+
+pub(crate) fn drop_deleted_type(unit: &Unit<'_, '_>, id: &str) -> Result<()> {
+    let Some(Some(plugin)) = catalog::bringer_of(unit.tx(), id)? else {
+        return Ok(());
+    };
+    match record(unit.tx(), &plugin)?.and_then(|record| record.key_id) {
+        Some(key_id) => keys::drop_type(unit, &key_id, id),
+        None => Ok(()),
+    }
+}
+
 pub async fn mint(app: &App, caller: &Caller, plugin: String) -> Result<Value> {
     let (plain, hash) = keys::new_secret(app)?;
     app.write(caller, KEY_MINTED, move |unit| {
@@ -721,11 +770,14 @@ pub async fn mint(app: &App, caller: &Caller, plugin: String) -> Result<Value> {
             .ok_or_else(|| plugin_not_found(&plugin))?;
         let installed =
             plugins::installed(unit.tx(), &plugin)?.ok_or_else(|| plugin_not_found(&plugin))?;
-        let section = installed
-            .manifest
-            .get("connector")
-            .and_then(Value::as_object)
+        let section = plugins::connector_of(&installed.manifest)
             .ok_or_else(|| Refusal::internal("a recorded connector's plugin has no connector"))?;
+        let mut types = Vec::new();
+        for id in plugin_connector::kind_types(section) {
+            if catalog::bringer_of(unit.tx(), id)?.flatten().as_ref() == Some(&plugin) {
+                types.push(id);
+            }
+        }
         let writing = |names: Vec<&str>| -> Value {
             Value::Object(
                 names
@@ -735,8 +787,7 @@ pub async fn mint(app: &App, caller: &Caller, plugin: String) -> Result<Value> {
             )
         };
         let mut grants = Grants::default();
-        grants.maps[Axis::Type as usize] =
-            Axis::Type.from_body(&writing(plugin_connector::kind_types(section)))?;
+        grants.maps[Axis::Type as usize] = Axis::Type.from_body(&writing(types))?;
         grants.maps[Axis::Edge as usize] =
             Axis::Edge.from_body(&writing(plugin_connector::edge_types(section)))?;
         end_connector_key(unit, &record)?;

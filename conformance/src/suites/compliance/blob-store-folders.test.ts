@@ -29,7 +29,7 @@ import {
   runJob,
 } from "../../utils/own-blob-server.js";
 import { attentionOf } from "../../utils/backups.js";
-import { diskHolds, loseBlobs } from "../../utils/store-faults.js";
+import { damageBlobs, diskHolds, loseBlobs } from "../../utils/store-faults.js";
 
 // Boots a server of its own: with an object store attached an upload wakes replication and other files' integrity checks stamp copies, so here the one disk store is the only place a copy can be. The tests read in order: each leaves the blobs the next counts.
 let server: FreshServer | undefined;
@@ -239,6 +239,41 @@ describe("the copy record on an instance with one disk store", () => {
 });
 
 describe("a blob that lost its last copy", () => {
+  it("records a struck copy again when its bytes prove whole and no other copy is recorded", async ({
+    signal,
+  }) => {
+    const sent = await working.uploadBlob(
+      bytesOf("struck while whole", 130),
+      "text/plain",
+    );
+    expect(sent.status, JSON.stringify(sent.error)).toBe(201);
+    const { hash } = sent.data;
+    const strike = async () => {
+      const struck = await runJob(operator, "blob-integrity", signal);
+      expect(struck.result).toMatchObject({ struck: 1 });
+      expect((await operator.downloadBlob(hash)).status).toBe(404);
+    };
+    const foundAgain = async () => {
+      await runJob(operator, "blob-integrity", signal);
+      expect((await operator.downloadBlob(hash)).status).toBe(200);
+      expect((await copies(hash))[0]!.verified_at).not.toBeNull();
+    };
+
+    // Struck while the file is away, so no deletion waits.
+    const path = diskPath(server!, hash);
+    renameSync(path, `${path}.away`);
+    await strike();
+    renameSync(`${path}.away`, path);
+    await foundAgain();
+
+    // Struck while the file is there, so its deletion waits.
+    await loseBlobs(server!, [hash]);
+    await server!.setFault("fail:blob-delete");
+    await strike();
+    await server!.clearFault();
+    await foundAgain();
+  });
+
   it("answers HEAD as GET does for a blob that lost its last copy", async ({
     signal,
   }) => {
@@ -275,6 +310,61 @@ describe("a blob that lost its last copy", () => {
     ).toBe("blob_not_found");
     expect((await headLink()).status).toBe(404);
   });
+});
+
+describe("an integrity run over struck files and recorded copies", () => {
+  it(
+    "finds struck files again and checks the recorded copies in the same run, each with its share of the bytes",
+    async ({ signal }) => {
+      const own = await bootFreshServer("blob-store-search-bytes", {
+        ...DISK_ONLY,
+        MARFA_TEST_TUNING: "blob_integrity_batch_bytes=1000",
+      });
+      try {
+        const { operator, working } = clientsFor(own);
+        const uploaded = async (words: string) => {
+          const sent = await working.uploadBlob(
+            bytesOf(words, 300),
+            "text/plain",
+          );
+          expect(sent.status, JSON.stringify(sent.error)).toBe(201);
+          return sent.data.hash;
+        };
+        const struck = await Promise.all(
+          ["one", "two", "three"].map((each) => uploaded(`struck ${each}`)),
+        );
+        await damageBlobs(own, struck);
+        await runJob(operator, "blob-integrity", signal);
+        const recorded = async (hashes: string[]) =>
+          (
+            await Promise.all(
+              hashes.map(
+                async (hash) => (await operator.listBlobCopies(hash)).data.data,
+              ),
+            )
+          ).flat();
+        expect(await recorded(struck)).toEqual([]);
+        await own.clearFault();
+        const others = await Promise.all(
+          ["one", "two", "three", "four"].map((each) =>
+            uploaded(`recorded ${each}`),
+          ),
+        );
+
+        for (const run of [1, 2]) {
+          const { result } = await runJob(operator, "blob-integrity", signal);
+          expect(result).toMatchObject({ verified: 3, struck: 0, bytes: 900 });
+          expect(await recorded(struck)).toHaveLength(run);
+          expect(
+            (await recorded(others)).filter((copy) => copy.verified_at),
+          ).toHaveLength(run * 2);
+        }
+      } finally {
+        await own.stop();
+      }
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
 });
 
 describe("a store is its folder", () => {

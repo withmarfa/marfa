@@ -1683,3 +1683,27 @@ fn a_kept_edit_of_an_item_the_server_holds_in_the_bin_waits_for_the_restore() {
         }
     }
 }
+
+#[test]
+fn a_released_edit_whose_record_does_not_read_is_held_again_and_can_be_released_or_withdrawn() {
+    let server = Scripted::start();
+    let (core, id) = kept(&server, item(3, "mine"), item(1, "first"));
+    core.conn()
+        .unwrap()
+        .execute("UPDATE recoveries SET copy = substr(copy, 1, 20)", [])
+        .unwrap();
+    assert!(core.release(&id).unwrap());
+    assert_eq!(core.drain().unwrap().held, 1);
+    let blocked = core.queue().unwrap().remove(0);
+    assert_eq!(blocked.blocked_reason(), Some(BlockedReason::RecordUnread));
+    assert!(blocked.withdrawable());
+    assert!(sent(&server, "PATCH", &door()).is_empty());
+
+    assert!(core.release(&id).unwrap());
+    server.on(&door(), vec![written(2, "mine"), read(2, "mine", "active")]);
+    assert_eq!(core.drain().unwrap().answered, 1);
+    let patches = sent(&server, "PATCH", &door());
+    assert_eq!(patches.len(), 1);
+    assert_eq!(patches[0].1["version"], 1);
+    assert_eq!(patches[0].1["fingerprint"], print("first"));
+}

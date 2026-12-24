@@ -4,7 +4,6 @@ use super::completeness::{
 };
 use super::marks::item_held;
 use super::meta::{META_REFILL, meta_delete, meta_delete_under, meta_get, meta_set};
-use super::queue::edge_write_waits;
 use super::rows::{WAITING, evict_item, forget_edge, whole_edge_types};
 use crate::error::CoreError;
 use crate::model::{Subject, Tier};
@@ -84,16 +83,24 @@ fn bump_beneath_settle(conn: &Connection) -> Result<(), CoreError> {
 /// A condition on `edges` that the `parent-of` edges a walk of `beneath`
 /// follows meet. While a refill runs, an edge it has not brought may be gone
 /// from the server and leaves at its sweep, so only those it brought and
-/// those a waiting write of this device's names are followed.
-pub(crate) fn beneath_edges(conn: &Connection) -> Result<&'static str, CoreError> {
+/// those a waiting write of this device's names or carries are followed.
+pub(crate) fn beneath_edges(conn: &Connection) -> Result<String, CoreError> {
     Ok(if refilling(conn)? {
-        "(EXISTS (SELECT 1 FROM meta WHERE meta.key = 'edge_brought/' || edges.id)
-          OR edges.id IN (SELECT edge_id FROM queue
-                           WHERE edge_id IS NOT NULL
-                             AND (verdict IS NULL OR verdict IN ('blocked', 'dead'))))"
+        format!("({BROUGHT} OR {})", waiting_edges())
     } else {
-        "1"
+        "1".into()
     })
+}
+
+const BROUGHT: &str = "EXISTS (SELECT 1 FROM meta WHERE meta.key = 'edge_brought/' || edges.id)";
+
+/// A condition on `edges`: a waiting write names the edge, or a waiting create carries it, which shows it at version 0 from its item.
+fn waiting_edges() -> String {
+    format!(
+        "(edges.id IN (SELECT edge_id FROM queue WHERE edge_id IS NOT NULL AND {WAITING})
+          OR edges.version = 0 AND edges.from_id IN (
+               SELECT item_id FROM queue WHERE kind = 'create_item' AND {WAITING}))"
+    )
 }
 
 pub(super) fn edge_brought(id: &str) -> String {
@@ -191,6 +198,8 @@ fn named_by_waiting() -> String {
                 WHERE {WAITING}
          UNION SELECT edges.to_id FROM edges JOIN queue ON queue.edge_id = edges.id
                 WHERE {WAITING}
+         UNION SELECT edges.to_id FROM edges JOIN queue ON queue.item_id = edges.from_id
+                WHERE edges.version = 0 AND queue.kind = 'create_item' AND {WAITING}
          ) WHERE id IS NOT NULL"
     )
 }
@@ -232,6 +241,16 @@ pub(super) fn edge_write_ends(conn: &Connection, id: &str) -> Result<Vec<String>
             }
         }
     }
+    let mut carried = conn.prepare_cached(
+        "SELECT DISTINCT target.value
+           FROM queue,
+                json_each(CASE WHEN json_valid(queue.payload) THEN queue.payload ELSE '{}' END,
+                          '$.edges') AS drawn,
+                json_each(drawn.value) AS target
+          WHERE queue.id = ?1 AND queue.kind = 'create_item'",
+    )?;
+    let targets = carried.query_map([id], |row| row.get(0))?;
+    ends.extend(targets.collect::<Result<Vec<String>, _>>()?);
     Ok(ends)
 }
 
@@ -301,12 +320,11 @@ pub fn sweep_refill(conn: &Connection) -> Result<(u64, u64), CoreError> {
         }
     }
     let mut edges = 0;
-    for id in unbrought(
-        "SELECT id FROM edges
-          WHERE NOT EXISTS (SELECT 1 FROM meta WHERE key = 'edge_brought/' || edges.id)
-          ORDER BY id",
-    )? {
-        if !edge_write_waits(conn, &id)? && forget_edge(conn, &id)? {
+    for id in unbrought(&format!(
+        "SELECT id FROM edges WHERE NOT {BROUGHT} AND NOT {} ORDER BY id",
+        waiting_edges()
+    ))? {
+        if forget_edge(conn, &id)? {
             edges += 1;
         }
     }

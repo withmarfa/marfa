@@ -1,5 +1,7 @@
+use super::bases::{self, Bases, Generation, Since};
 use super::test_support::{
-    body_of, bound_paths, changed_elsewhere, landed, past_the_grace, read, settled_notes,
+    body_of, bound_paths, changed_elsewhere, landed, past_the_grace, read, set_item_state,
+    settled_notes,
 };
 use super::*;
 
@@ -321,4 +323,447 @@ fn a_pull_writes_into_a_present_file_changed_elsewhere() {
     let pulled = folder.pull().unwrap();
     assert_eq!(pulled.unwritten, 0, "{pulled:?}");
     assert!(read(dir.path(), "a.md").unwrap().contains("from b"));
+}
+
+const RULED: &str = "First.\n\n---\n\nSecond.\n";
+const SHORT: &str = "\nSecond.\n";
+
+/// A note as a build that read past `closing` left it: the file holds the whole text, and the item and the binding only what is below the rule.
+fn read_short(closing: &str) -> (super::test_support::ScannedDir, Folder, String) {
+    let (dir, folder) =
+        super::test_support::answered_notes_in(serde_json::json!({ "query": {} }), &["a.md"]);
+    folder.pull().unwrap();
+    folder.scan().unwrap();
+    let item_id = shortened(dir.path(), &folder, closing);
+    (dir, folder, item_id)
+}
+
+fn shortened(dir: &Path, folder: &Folder, closing: &str) -> String {
+    let item_id = landed(folder, "a.md");
+    let shown = read(dir, "a.md").unwrap();
+    let (front, _) = shown.rsplit_once("---\n").unwrap();
+    let text = format!("{front}{closing}\n{RULED}");
+    std::fs::write(dir.join("a.md"), &text).unwrap();
+    {
+        let conn = folder.core.conn().unwrap();
+        conn.execute(
+            "UPDATE items SET properties = json_set(properties, '$.body', ?2) WHERE id = ?1",
+            [&item_id, SHORT],
+        )
+        .unwrap();
+        let bound = state::bound_at(&conn, "a.md").unwrap().unwrap();
+        let hash = state::hash(text.as_bytes());
+        let mut bases = Bases::fresh();
+        bases.add_written(
+            Generation {
+                bytes: Some(hash.clone()),
+                read_back: true,
+                ..Generation::written(1, bases::print_at(&conn, &item_id, 1).unwrap(), Some(1))
+            },
+            Since::Nothing,
+        );
+        state::bind(
+            &conn,
+            &state::Bound {
+                content_hash: hash.clone(),
+                written_hash: Some(hash),
+                presentation: bound
+                    .presentation
+                    .clone()
+                    .map(|shown| shown.with_body(SHORT)),
+                bases,
+                ..bound
+            },
+        )
+        .unwrap();
+        // Only a file a quick scan passes over is met first by the pull.
+        let metadata = std::fs::metadata(dir.join("a.md")).unwrap();
+        state::set_stats(
+            &conn,
+            &[("a.md".into(), stat_metadata(&metadata).unwrap())],
+            false,
+        )
+        .unwrap();
+    }
+    item_id
+}
+
+fn tagged_elsewhere(folder: &Folder, item_id: &str) {
+    folder
+        .core
+        .conn()
+        .unwrap()
+        .execute_batch(&format!(
+            "INSERT INTO tags (item_id, tag, position) VALUES ('{item_id}', 'phone', 0);
+             UPDATE items SET version = version + 1 WHERE id = '{item_id}';"
+        ))
+        .unwrap();
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum First {
+    Stayed,
+    Moved,
+    Absent,
+    Locked,
+}
+
+fn run_first(dir: &Path, folder: &Folder, first: First, pushed: bool) -> &'static str {
+    use std::os::unix::fs::PermissionsExt;
+    let file = dir.join("a.md");
+    let aside = dir.join(STATE_DIR).join("a.md");
+    let mode = |mode| {
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    match first {
+        First::Stayed => {}
+        First::Moved => {
+            std::fs::create_dir(dir.join("sub")).unwrap();
+            std::fs::rename(&file, dir.join("sub/a.md")).unwrap();
+        }
+        First::Absent => std::fs::rename(&file, &aside).unwrap(),
+        First::Locked => mode(0o000),
+    }
+    if pushed {
+        folder.scan().unwrap();
+    }
+    folder.pull().unwrap();
+    match first {
+        First::Absent => std::fs::rename(&aside, &file).unwrap(),
+        First::Locked => mode(0o644),
+        First::Stayed | First::Moved => {}
+    }
+    match first {
+        First::Moved => "sub/a.md",
+        _ => "a.md",
+    }
+}
+
+const EVERY_FIRST: [First; 4] = [First::Stayed, First::Moved, First::Absent, First::Locked];
+
+#[test]
+fn a_pull_sends_the_text_of_a_note_an_earlier_build_read_short_before_it_writes_over_it() {
+    for (closing, readable) in [("--- ", true), ("...", false)] {
+        for (first, pushed) in EVERY_FIRST
+            .map(|first| [(first, false), (first, true)])
+            .concat()
+        {
+            let case = format!("{closing:?}, {first:?}, pushed first: {pushed}");
+            let (dir, folder, item_id) = read_short(closing);
+            let path = run_first(dir.path(), &folder, first, pushed);
+            folder.scan().unwrap();
+            tagged_elsewhere(&folder, &item_id);
+            for _ in 0..2 {
+                folder.pull().unwrap();
+                folder.scan().unwrap();
+            }
+            let text = read(dir.path(), path).unwrap();
+            assert!(
+                text.ends_with(&format!("\n{closing}\n{RULED}")),
+                "{case}: {text}"
+            );
+            assert_eq!(text.contains("phone"), readable, "{case}: {text}");
+            let body = if readable { RULED } else { SHORT };
+            assert_eq!(body_of(&folder, path), body, "{case}");
+            let held = state::bound_at(&folder.core.conn().unwrap(), path)
+                .unwrap()
+                .unwrap()
+                .held;
+            assert_eq!(held.is_none(), readable, "{case}: {held:?}");
+        }
+    }
+}
+
+#[test]
+fn a_pull_keeps_a_departed_note_an_earlier_build_read_short_and_makes_nothing_of_it() {
+    for purged in [false, true] {
+        for (first, pushed) in EVERY_FIRST
+            .map(|first| [(first, false), (first, true)])
+            .concat()
+        {
+            let case = format!("purged: {purged}, {first:?}, pushed first: {pushed}");
+            let (dir, folder, item_id) = read_short("--- ");
+            let whole = read(dir.path(), "a.md").unwrap();
+            let leave = || match purged {
+                true => {
+                    crate::store::purge_item(&folder.core.conn().unwrap(), &item_id).unwrap();
+                }
+                false => set_item_state(&folder, &item_id, "trashed"),
+            };
+            // A file moved once its item left goes as a new item, whatever it holds.
+            if first != First::Moved {
+                leave();
+            }
+            let path = run_first(dir.path(), &folder, first, pushed);
+            if first == First::Moved {
+                folder.scan().unwrap();
+                leave();
+            }
+            for _ in 0..2 {
+                folder.scan().unwrap();
+                let pulled = folder.pull().unwrap();
+                assert_eq!((pulled.removed, pulled.kept), (0, 1), "{case}: {pulled:?}");
+            }
+            assert_eq!(read(dir.path(), path).as_ref(), Some(&whole), "{case}");
+            assert_eq!(
+                super::test_support::queued_kinds(&folder, WriteKind::UpdateItem),
+                0,
+                "{case}"
+            );
+            assert_eq!(
+                super::test_support::queued_kinds(&folder, WriteKind::CreateItem),
+                0,
+                "{case}"
+            );
+        }
+    }
+}
+
+/// So a sent edit stays in the queue, where a test counts it.
+fn takes_no_edit(server: &crate::scripted::Scripted, item_id: &str) {
+    server.on(
+        &format!("/items/{item_id}"),
+        vec![crate::scripted::json(503, "{}")],
+    );
+}
+
+#[test]
+fn a_note_a_pull_marked_makes_no_new_item_once_its_item_leaves() {
+    let any = serde_json::json!({ "query": {} });
+    let active = serde_json::json!({ "query": { "state": ["active"] } });
+    // An archived item is still there to take the text; one binned or purged is not.
+    for (settings, away, sent) in [
+        (&any, "trashed", 0),
+        (&any, "purged", 0),
+        (&active, "archived", 1),
+    ] {
+        for by in ["push", "pull and push", "watch"] {
+            let case = format!("{away}, then a {by}");
+            let (dir, folder, server, mut passes) =
+                super::test_support::watched_notes_in(settings.clone(), &["a.md"]);
+            let item_id = shortened(dir.path(), &folder, "--- ");
+            takes_no_edit(&server, &item_id);
+            let whole = read(dir.path(), "a.md").unwrap();
+            tagged_elsewhere(&folder, &item_id);
+            assert_eq!(folder.pull().unwrap().unwritten, 1, "{case}");
+            let marked = state::bound_at(&folder.core.conn().unwrap(), "a.md")
+                .unwrap()
+                .unwrap();
+            assert!(marked.untaken(), "{case}: the witness, {marked:?}");
+
+            match away {
+                "purged" => {
+                    crate::store::purge_item(&folder.core.conn().unwrap(), &item_id).unwrap();
+                }
+                state => set_item_state(&folder, &item_id, state),
+            }
+            if by == "pull and push" {
+                assert_eq!(folder.pull().unwrap().kept, 1, "{case}");
+            }
+            for _ in 0..2 {
+                if by == "watch" {
+                    passes.run(&folder, false).unwrap();
+                } else {
+                    folder.scan().unwrap();
+                    let pulled = folder.pull().unwrap();
+                    assert_eq!((pulled.removed, pulled.kept), (0, 1), "{case}: {pulled:?}");
+                }
+            }
+            assert_eq!(read(dir.path(), "a.md").as_ref(), Some(&whole), "{case}");
+            for (kind, expected) in [(WriteKind::CreateItem, 0), (WriteKind::UpdateItem, sent)] {
+                let queued = super::test_support::queued_kinds(&folder, kind);
+                assert_eq!(queued, expected, "{case}: {kind:?}");
+            }
+            if by == "watch" && sent == 0 {
+                let ran = (0..30).filter(|_| passes.tick(&folder).unwrap()).count();
+                assert_eq!(ran, 0, "{case}: a watch with nothing to send ran passes");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_watch_sends_a_note_its_pull_marked_at_the_next_tick() {
+    let (dir, folder, server, mut passes) = super::test_support::watched_notes(&["a.md"]);
+    let item_id = shortened(dir.path(), &folder, "--- ");
+    takes_no_edit(&server, &item_id);
+    tagged_elsewhere(&folder, &item_id);
+    let sent = || super::test_support::queued_kinds(&folder, WriteKind::UpdateItem);
+    passes.run(&folder, false).unwrap();
+    assert_eq!(sent(), 0, "the witness: the pass only marked the file");
+    assert!(passes.tick(&folder).unwrap(), "the watch rested");
+    assert_eq!(sent(), 1);
+    assert_eq!(body_of(&folder, "a.md"), RULED);
+}
+
+#[test]
+fn a_note_an_earlier_build_could_not_read_is_sent_once_this_one_reads_it() {
+    let (_dir, folder, _) = read_short("--- ");
+    {
+        let conn = folder.core.conn().unwrap();
+        let bound = state::bound_at(&conn, "a.md").unwrap().unwrap();
+        let held = Some(Hold::Unreadable("a line is no property".into()));
+        state::bind(&conn, &state::Bound { held, ..bound }).unwrap();
+    }
+    assert_eq!(folder.scan().unwrap().updated, 1);
+    assert_eq!(body_of(&folder, "a.md"), RULED);
+    let bound = state::bound_at(&folder.core.conn().unwrap(), "a.md").unwrap();
+    assert_eq!(bound.unwrap().held, None);
+}
+
+#[test]
+fn a_departed_file_marked_as_holding_a_save_the_server_did_not_take_is_kept() {
+    for (untaken, expected) in [(false, (1, 0)), (true, (0, 1))] {
+        let (_dir, folder, item_id, _) = rewritten_over(serde_json::json!({ "query": {} }), None);
+        if untaken {
+            state::untake(&folder.core.conn().unwrap(), &item_id).unwrap();
+        }
+        set_item_state(&folder, &item_id, "trashed");
+        let pulled = folder.pull().unwrap();
+        assert_eq!((pulled.removed, pulled.kept), expected, "{pulled:?}");
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Left {
+    Waiting,
+    SetAside,
+    Refused,
+    RefusedAndSettled,
+}
+
+/// The kind of write a change queues, the line typed for it, where `B` is the other note's ID, and what the file shows of it.
+type Typed = (WriteKind, &'static str, &'static str);
+
+const TYPED: [Typed; 4] = [
+    (WriteKind::UpdateItem, "place: only here\n", "only here"),
+    (WriteKind::AddTag, "tags:\n  - mine\n", "mine"),
+    (WriteKind::TransitionItem, "state: archived\n", "archived"),
+    (WriteKind::CreateEdge, "about: \"[[B]]\"\n", "about:"),
+];
+
+/// A note changed here and tagged elsewhere before the change was sent, so its file holds both and is the folder's own bytes. Gives the change's queued write.
+fn rewritten_over(
+    settings: Value,
+    typed: Option<Typed>,
+) -> (super::test_support::ScannedDir, Folder, String, String) {
+    let (dir, folder) = super::test_support::answered_notes_in(settings, &["a.md", "b.md"]);
+    crate::store::replace_catalog(
+        &folder.core.conn().unwrap(),
+        &marfa_rules::builtin::catalog().unwrap(),
+    )
+    .unwrap();
+    let item_id = landed(&folder, "a.md");
+    folder.pull().unwrap();
+    folder.scan().unwrap();
+    let mut write = String::new();
+    if let Some((kind, line, _)) = typed {
+        let line = line.replace('B', &landed(&folder, "b.md"));
+        let text = read(dir.path(), "a.md")
+            .unwrap()
+            .replacen("---\n", &format!("---\n{line}"), 1);
+        std::fs::write(dir.path().join("a.md"), text).unwrap();
+        folder.scan().unwrap();
+        write = folder
+            .core
+            .conn()
+            .unwrap()
+            .query_row(
+                "SELECT id FROM queue WHERE kind = ?1",
+                [kind.as_str()],
+                |row| row.get(0),
+            )
+            .unwrap();
+    }
+    changed_elsewhere(&folder, &item_id, "from the phone\n");
+    assert_eq!(folder.pull().unwrap().rewritten, 1);
+    let bound = state::bound_at(&folder.core.conn().unwrap(), "a.md")
+        .unwrap()
+        .unwrap();
+    let bytes = std::fs::read(dir.path().join("a.md")).unwrap();
+    assert_eq!(bound.written_hash, Some(state::hash(&bytes)));
+    (dir, folder, item_id, write)
+}
+
+fn left_as(folder: &Folder, write: &str, left: Left) {
+    let answer = match left {
+        Left::Waiting => return,
+        Left::SetAside => "verdict = 'blocked', reason = 'failing_alone'",
+        Left::Refused | Left::RefusedAndSettled => "verdict = 'refused', reason = 'item_not_found'",
+    };
+    folder
+        .core
+        .conn()
+        .unwrap()
+        .execute(&format!("UPDATE queue SET {answer} WHERE id = ?1"), [write])
+        .unwrap();
+    if left == Left::RefusedAndSettled {
+        folder.hold_refused().unwrap();
+    }
+}
+
+#[test]
+fn a_departed_file_that_holds_a_change_the_server_never_took_stays_until_it_is_discarded() {
+    let any = serde_json::json!({ "query": {} });
+    let active = serde_json::json!({ "query": { "state": ["active"] } });
+    let lefts = [
+        Left::Waiting,
+        Left::SetAside,
+        Left::Refused,
+        Left::RefusedAndSettled,
+    ];
+    for (settings, away) in [(any, "trashed"), (active, "archived")] {
+        // The witness: with no change, the file goes.
+        let (dir, folder, item_id, _) = rewritten_over(settings.clone(), None);
+        set_item_state(&folder, &item_id, away);
+        let pulled = folder.pull().unwrap();
+        assert_eq!((pulled.removed, pulled.kept), (1, 0), "{pulled:?}");
+        assert!(read(dir.path(), "a.md").is_none());
+
+        for (typed, left) in TYPED
+            .iter()
+            .flat_map(|typed| lefts.map(|left| (*typed, left)))
+        {
+            if typed.0 == WriteKind::TransitionItem && away == "archived" {
+                continue;
+            }
+            let case = format!("{away}, {typed:?}, {left:?}");
+            let (dir, folder, item_id, write) = rewritten_over(settings.clone(), Some(typed));
+            left_as(&folder, &write, left);
+            // Away, back and away again.
+            let states = match typed.0 {
+                // A state set elsewhere takes the place of the one typed here.
+                WriteKind::TransitionItem => vec![away],
+                _ => vec![away, "active", away],
+            };
+            for state in states {
+                set_item_state(&folder, &item_id, state);
+                let pulled = folder.pull().unwrap();
+                let kept = usize::from(state == away);
+                assert_eq!(
+                    (pulled.removed, pulled.kept),
+                    (0, kept),
+                    "{case}: {pulled:?}"
+                );
+                assert!(
+                    read(dir.path(), "a.md").unwrap().contains(typed.2),
+                    "{case}, {state}"
+                );
+            }
+            match left {
+                Left::Waiting => continue,
+                // A withdrawn write leaves the queue; withdrawing it through the core reads the server.
+                Left::SetAside => {
+                    let conn = folder.core.conn().unwrap();
+                    conn.execute("DELETE FROM queue WHERE id = ?1", [&write])
+                        .unwrap();
+                }
+                Left::Refused | Left::RefusedAndSettled => {
+                    assert!(folder.core.discard(&write).unwrap(), "{case}");
+                }
+            }
+            let pulled = folder.pull().unwrap();
+            assert_eq!((pulled.removed, pulled.kept), (1, 0), "{case}: {pulled:?}");
+        }
+    }
 }

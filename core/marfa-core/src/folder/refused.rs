@@ -580,6 +580,7 @@ mod tests {
         ] {
             let row = answered("refused", kind, "refused", &extra);
             let recorded = state::Refused {
+                write: None,
                 change: state::Change::Edge {
                     line: line.clone(),
                     shown: true,
@@ -786,6 +787,7 @@ mod tests {
             other: "other".into(),
         };
         let recorded = bound_recording(&[state::Refused {
+            write: None,
             change: state::Change::Edge { line, shown: true },
             save: 2,
             reason: "validation_error".into(),

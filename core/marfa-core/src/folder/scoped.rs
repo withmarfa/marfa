@@ -251,7 +251,7 @@ impl Folder {
                         && (row.held.is_some()
                             || row.holds_refusal()
                             || row.identity.is_none()
-                            || state::untaken(&row.content_hash))
+                            || row.untaken())
                 })
                 .map(|row| row.path.clone())
                 .chain(

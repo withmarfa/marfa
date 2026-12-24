@@ -927,7 +927,7 @@ impl<'a, 'c> Reader<'a, 'c> {
                         .levers()?
                         .lists(&self.catalog.rules, &row.type_id, &row.source)
                     && (q.is_empty()
-                        || name_of(self.tx, &self.catalog, &row)?
+                        || name_of(self.tx, &self.catalog, &row, &self.caller)?
                             .to_lowercase()
                             .contains(&q))
                 {
@@ -972,7 +972,8 @@ impl Reader<'_, '_> {
         let data = page
             .iter()
             .map(|row| {
-                let mut summary = summary_of(self.tx, &self.catalog, row, &self.links)?;
+                let mut summary =
+                    summary_of(self.tx, &self.catalog, row, &self.links, &self.caller)?;
                 summary["state"] = json!(row.state);
                 Ok(summary)
             })
@@ -1055,7 +1056,7 @@ pub async fn summaries(app: &App, caller: &Caller, listing: Listing) -> Result<S
         let (page, next) = read.named_page(listing, false)?;
         let data = page
             .iter()
-            .map(|row| summary_of(read.tx, &read.catalog, row, &read.links))
+            .map(|row| summary_of(read.tx, &read.catalog, row, &read.links, &read.caller))
             .collect::<Result<Vec<Value>>>()?;
         Ok(json!({ "data": data, "next_cursor": next }).to_string())
     })
@@ -1079,7 +1080,8 @@ pub async fn bin(app: &App, caller: &Caller, listing: Listing) -> Result<String>
         let data = page
             .iter()
             .map(|row| {
-                let mut summary = summary_of(read.tx, &read.catalog, row, &read.links)?;
+                let mut summary =
+                    summary_of(read.tx, &read.catalog, row, &read.links, &read.caller)?;
                 summary["trashed_at"] = json!(row.trashed_at);
                 summary["trashed_by"] = json!(row.trashed_by);
                 summary["eligible_for_deletion_at"] =

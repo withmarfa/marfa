@@ -9,6 +9,7 @@ use super::{
     line_of, name_of, names, path_of, placement, plainly_inside, read_file, stat_metadata, state,
     suited,
 };
+use crate::model::Verdict;
 use crate::store::restored::{CHECKS_PENDING, OWN_WRITE_UNREAD};
 
 pub(super) type Basis<'a> = (&'a Catalog, &'a EdgeTypes, &'a Names);
@@ -173,6 +174,9 @@ pub struct PullReport {
     /// The limit a download or a read of the pull met. It asked for no file's bytes after it, and counts each such file in `absent`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limited: Option<super::Limited>,
+    /// The pull marked a file for the next scan to send, which nothing else asks a watch to run.
+    #[serde(skip)]
+    pub marked: bool,
     /// Why the pull wrote nothing, where the folder's directory is gone.
     pub root_gone: Option<String>,
 }
@@ -199,6 +203,7 @@ impl PullReport {
         self.purged += other.purged;
         self.relinked += other.relinked;
         self.unrelinked += other.unrelinked;
+        self.marked |= other.marked;
         super::turns::tell_first(&mut self.flagged, other.told_once());
     }
 
@@ -295,6 +300,19 @@ fn withdrawn_from(conn: &rusqlite::Connection, path: &str) -> Result<bool> {
         row.displacement.kind == landing::Displaced::Withdraw
             && super::joined(&row.dir, &row.displacement.target) == path
     }))
+}
+
+// Bytes the folder has a record of, that the record does not say: written over or removed, they take text no item holds with them.
+pub(super) fn misread(bound: &state::Bound, found: &[u8]) -> bool {
+    carries_frontmatter(Path::new(&bound.path))
+        && bound.blob.is_none()
+        && state::hash(found) == bound.content_hash
+        && bound.presentation.as_ref().is_some_and(|agreed| {
+            std::str::from_utf8(found).is_ok_and(|text| {
+                let read = document::read(text);
+                read.unreadable.is_some() || read.body != agreed.body()
+            })
+        })
 }
 
 pub(super) enum TakenAway {
@@ -1261,20 +1279,24 @@ impl Folder {
 
         // The bytes on the disk, not the mapping's memory of them: a file changed
         // since the scan read it, or one that cannot be read, is the person's.
-        let changed = |bound: &state::Bound| -> Result<Option<&str>> {
+        let agreed = |bound: &state::Bound| -> Result<std::result::Result<Vec<u8>, &str>> {
             Ok(match self.read(self.root.join(&bound.path)) {
-                Ok(found) => (state::hash(&found) != bound.content_hash).then_some(
-                    "the file changed since the scan read it, and the next scan sends it",
-                ),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => (bound.content_hash
-                    != super::removal::PUT_BACK
-                    && self.reaches(rendering.lists, &bound.path)
-                    && !journaled_for(&*self.core.conn()?, &bound.path, &item.id)?)
-                .then_some(
-                    "the file is gone since the scan read it, and the next scan tells whether it moved",
-                ),
+                Ok(found) if state::hash(&found) == bound.content_hash => Ok(found),
+                Ok(_) => Err("the file changed since the scan read it, and the next scan sends it"),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    if bound.content_hash != super::removal::PUT_BACK
+                        && self.reaches(rendering.lists, &bound.path)
+                        && !journaled_for(&*self.core.conn()?, &bound.path, &item.id)?
+                    {
+                        Err(
+                            "the file is gone since the scan read it, and the next scan tells whether it moved",
+                        )
+                    } else {
+                        Ok(Vec::new())
+                    }
+                }
                 Err(_) => {
-                    Some("the file could not be read to tell whether it changed since the scan")
+                    Err("the file could not be read to tell whether it changed since the scan")
                 }
             })
         };
@@ -1314,12 +1336,30 @@ impl Folder {
         let in_place = match &bound {
             Some(bound) if ours && bound.content_hash == hash && self.exists(&path) => true,
             Some(bound) => {
-                if let Some(reason) = changed(bound)? {
+                let left = |report: &mut PullReport, reason: &str| {
                     report.not_written(NotWritten::Unwritten, &item.id, &bound.path, reason);
-                    return Ok(PlacementWrite::Done);
+                    Ok(PlacementWrite::Done)
+                };
+                let found = match agreed(bound)? {
+                    Ok(found) => found,
+                    Err(reason) => return left(report, reason),
+                };
+                let in_place = ours
+                    && (bound.content_hash == hash
+                        || self.behind_by_its_line_alone(item, bound, rendering)?);
+                if !in_place && misread(bound, &found) {
+                    if !bound.writes.misread {
+                        let mut marked = bound.clone();
+                        marked.writes.misread = true;
+                        rendering.bind(&*self.core.conn()?, &marked)?;
+                        report.marked = true;
+                    }
+                    return left(
+                        report,
+                        "the file holds text its item does not, and the next scan sends it or says why it cannot",
+                    );
                 }
-                ours && (bound.content_hash == hash
-                    || self.behind_by_its_line_alone(item, bound, rendering)?)
+                in_place
             }
             None => false,
         };
@@ -1349,7 +1389,7 @@ impl Folder {
         let waiting: HashSet<String> =
             crate::store::waiting_writes_for_item(&*self.core.conn()?, &item.id)?
                 .into_iter()
-                .filter(|write| write.verdict != Some(crate::model::Verdict::Dead))
+                .filter(|write| write.verdict != Some(Verdict::Dead))
                 .map(|write| write.id)
                 .collect();
         // A move goes as a rename first, so an editor holding the file
@@ -1482,6 +1522,7 @@ impl Folder {
             .map(|bound| bound.writes.clone())
             .unwrap_or_default();
         writes.deferred_title = None;
+        writes.misread = false;
         let mut edit_line = bound.as_ref().and_then(|bound| bound.edit_line);
         if carries_frontmatter(Path::new(&want)) && !waiting.is_empty() {
             let mut lifted = false;
@@ -2145,7 +2186,35 @@ impl Folder {
         if !self.writes_at(lists, &row.path) {
             return Ok(Departing::No);
         }
-        self.departing_from(row, &row.path, members, settings)
+        let departing = self.departing_from(row, &row.path, members, settings)?;
+        Ok(match departing {
+            Departing::Yes if self.untaken_edit(row)?.is_some() => Departing::Kept,
+            departing => departing,
+        })
+    }
+
+    // A pull renders an unsent edit into the file it writes, so a file with the folder's own bytes can hold text the server never took.
+    pub(super) fn untaken_edit(&self, row: &state::Bound) -> Result<Option<&'static str>> {
+        const MENDING: &str = "an edit of it was held or refused, and mending that is the person's";
+        const WAITING: &str = "an edit of it waits to be sent";
+        if row.held.is_some() || row.holds_refusal() {
+            return Ok(Some(MENDING));
+        }
+        if row.untaken() {
+            return Ok(Some(WAITING));
+        }
+        let conn = self.core.conn()?;
+        for queued in row.writes.queued.iter().filter(|queued| !queued.default) {
+            let verdict = crate::store::queued_write(&conn, &queued.id)?.map(|row| row.verdict);
+            match verdict {
+                Some(None | Some(Verdict::Blocked | Verdict::Dead)) => {
+                    return Ok(Some(WAITING));
+                }
+                Some(Some(Verdict::Refused)) => return Ok(Some(MENDING)),
+                Some(Some(Verdict::Accepted | Verdict::Merged | Verdict::Conflicted)) | None => {}
+            }
+        }
+        Ok(None)
     }
 
     fn departing_from(
@@ -2185,6 +2254,7 @@ impl Folder {
             Ok(found) if row.written_hash.as_deref() != Some(state::hash(&found).as_str()) => {
                 Departing::Kept
             }
+            Ok(found) if misread(row, &found) => Departing::Kept,
             Ok(_) => Departing::Yes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound || beyond_a_link(&error) => {
                 if row.content_hash == super::removal::PUT_BACK {
@@ -2738,6 +2808,9 @@ impl Folder {
         row: &state::Bound,
         rendering: &Rendering<'_>,
     ) -> Result<Option<state::Bound>> {
+        if self.untaken_edit(row)?.is_some() {
+            return Ok(None);
+        }
         let held = {
             let conn = self.core.conn()?;
             crate::store::items_by_ids(&conn, std::slice::from_ref(&row.item_id))?.pop()

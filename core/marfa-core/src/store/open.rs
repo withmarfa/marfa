@@ -15,7 +15,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 /// and appends its step to `UPGRADES`.
 pub const SCHEMA_VERSION: i64 = 31;
 
-pub(super) const OLDEST_UPGRADED: i64 = 11;
+pub(crate) const OLDEST_UPGRADED: i64 = 11;
 
 pub(super) const UPGRADES: &[&str] = &[
     JOURNAL_BY_ITEM,
@@ -545,6 +545,16 @@ BEGIN
   DELETE FROM rows_laid WHERE write_id = OLD.id AND batch IS NULL;
 END;
 ";
+
+/// An item a recovery kept before items held their last activity stands in with its last change.
+pub(crate) fn fill_recovery_activity(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute(
+        "UPDATE recoveries SET copy = json_set(copy, '$.last_activity_at', json_extract(copy, '$.updated_at'))
+          WHERE json_valid(copy) AND json_type(copy, '$.last_activity_at') IS NULL",
+        [],
+    )?;
+    Ok(())
+}
 
 // A column added to `items` is empty or a stand-in on every row held until the row is read again.
 // A folder reads none of these columns, and a stale copy would stop its offline scan.

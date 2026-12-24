@@ -1671,13 +1671,14 @@ impl Folder {
         let embeds = bound.map(|bound| bound.embeds.clone()).unwrap_or_default();
         let lines = bound.map(|bound| bound.lines.clone()).unwrap_or_default();
         let mut writes = bound.map(|bound| bound.writes.clone()).unwrap_or_default();
-        writes.save += i64::from(bound.is_none_or(|bound| bound.content_hash != file.hash));
+        writes.save += i64::from(bound.is_none_or(|bound| !bound.took(&file.hash)));
         let kept = Kept {
             edit_line: bound.and_then(|bound| bound.edit_line),
             tags: None,
             held: Some(held),
             writes,
             named: named.cloned(),
+            body: None,
             bytes: false,
             blob: bound.and_then(|bound| bound.blob.clone()),
             bases: bound.map(|bound| bound.bases.clone()),
@@ -1782,8 +1783,11 @@ fn state_conflict(error: &CoreError) -> bool {
     matches!(error, CoreError::Validation { code, server: None, .. } if code == "state_conflict")
 }
 
-fn local_properties_refusal(bound: &state::Bound) -> bool {
-    bound.held.as_ref().is_some_and(Hold::local_refusal)
+fn held_until_reread(bound: &state::Bound) -> bool {
+    bound
+        .held
+        .as_ref()
+        .is_some_and(|held| held.local_refusal() || matches!(held, Hold::Unreadable(_)))
 }
 
 fn waited_on(bound: &state::Bound) -> Vec<String> {
@@ -1808,6 +1812,8 @@ struct Kept {
     held: Option<Hold>,
     writes: state::Writes,
     named: Option<(String, Option<Value>)>,
+    // What the record says of a body whose bytes did not change, which a pull compares with what they say now.
+    body: Option<String>,
     bytes: bool,
     blob: Option<String>,
     /// None for a new binding.

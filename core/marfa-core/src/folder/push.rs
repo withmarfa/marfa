@@ -8,8 +8,8 @@ use super::{
     BoundFiles, Catalog, CoreError, Draft, EdgeTypes, EdgeWork, Edit, FILE_TYPE, Flagged, Folder,
     HashSet, Hold, Item, ItemState, Kept, Map, Names, Path, Resolver, Result, Retitle, Scanned,
     Settings, Tags, Value, blank, bytes_of, bytes_type, carries_frontmatter, document, executable,
-    fields, identity, local_admission_refusal, local_properties_refusal, local_refusal_reason,
-    name_of, names, placement, pull, removal_holds, shown, state, state_conflict, title_of,
+    fields, held_until_reread, identity, local_admission_refusal, local_refusal_reason, name_of,
+    names, placement, pull, removal_holds, shown, state, state_conflict, title_of,
 };
 use crate::model::QueuedWrite;
 
@@ -40,6 +40,7 @@ fn record_refused_state(
         over_limit: false,
     });
     writes.keep_refused(state::Refused {
+        write: None,
         change: state::Change::State(state),
         save: writes.save,
         reason,
@@ -611,6 +612,7 @@ impl Folder {
                         && matches!(&error, CoreError::NotFound { server: None, code, .. } if code == "item_not_found") =>
             {
                 writes.keep_refused(state::Refused {
+                    write: None,
                     change: state::Change::InitialPlacement,
                     reason: local_refusal_reason(&error),
                     save: writes.save,
@@ -688,6 +690,7 @@ impl Folder {
                     default: false,
                 }),
                 Some(Err(error)) => bound.writes.keep_refused(state::Refused {
+                    write: None,
                     reason: local_refusal_reason(&error),
                     ..refused
                 }),
@@ -823,7 +826,7 @@ impl Folder {
             _ => standing,
         };
         if let (Some(bound), Standing::Unproven(identified)) = (bound, &standing)
-            && bound.content_hash != file.hash
+            && !bound.took(&file.hash)
         {
             self.hold_unproven(
                 item_id,
@@ -966,11 +969,9 @@ impl Folder {
             _ => unchanged,
         };
         let in_step = unchanged && changes.is_empty()
-            || bound.is_some_and(|bound| {
-                bound.content_hash == file.hash && !local_properties_refusal(bound)
-            });
+            || bound.is_some_and(|bound| bound.took(&file.hash) && !held_until_reread(bound));
         let mut writes = bound.map(|bound| bound.writes.clone()).unwrap_or_default();
-        let fresh = bound.is_none_or(|bound| bound.content_hash != file.hash);
+        let fresh = bound.is_none_or(|bound| !bound.took(&file.hash));
         if fresh {
             writes.save += 1;
         }
@@ -1191,6 +1192,10 @@ impl Folder {
                 held: None,
                 writes,
                 named,
+                body: bound
+                    .filter(|_| in_step)
+                    .filter(|bound| bound.took(&file.hash))
+                    .and_then(|bound| Some(bound.presentation.as_ref()?.body().to_string())),
                 bytes: false,
                 blob: bound.and_then(|bound| bound.blob.clone()),
                 bases: Some(match bound {
@@ -1240,6 +1245,7 @@ impl Folder {
                 held: None,
                 writes: bound.writes.clone(),
                 named: named.cloned(),
+                body: None,
                 bytes: false,
                 blob: bound.blob.clone(),
                 bases: Some(bases),
@@ -1274,6 +1280,7 @@ impl Folder {
                 held: Some(reason),
                 writes,
                 named: named.cloned(),
+                body: None,
                 bytes: bound.blob.is_some(),
                 blob: bound.blob.clone(),
                 bases: Some(bases),
@@ -1639,7 +1646,10 @@ impl Folder {
                 volume: file.volume.clone(),
                 content_hash: file.hash.clone(),
                 presentation: (file.unreadable.is_none() && !kept.bytes).then(|| {
-                    let presentation = file.document().presentation();
+                    let mut presentation = file.document().presentation();
+                    if let Some(body) = &kept.body {
+                        presentation = presentation.with_body(body);
+                    }
                     match kept.named {
                         Some((field, title)) => presentation.with(&field, title),
                         None => presentation,
@@ -1652,7 +1662,10 @@ impl Folder {
                 lines,
                 edit_line: kept.edit_line,
                 held: kept.held,
-                writes: kept.writes,
+                writes: state::Writes {
+                    misread: false,
+                    ..kept.writes
+                },
                 bases: kept.bases.unwrap_or_else(super::bases::Bases::fresh),
             },
         )

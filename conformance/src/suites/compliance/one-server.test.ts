@@ -25,8 +25,11 @@ import {
 } from "../../utils/fresh-server.js";
 import {
   blobFolder,
+  bytesOf,
   clientsFor,
   DISK_ONLY,
+  runJob,
+  whenCopied,
 } from "../../utils/own-blob-server.js";
 import { storeSettingRow } from "../../utils/instance-database.js";
 import { inspectStores } from "../../utils/store-faults.js";
@@ -482,6 +485,62 @@ describe("a blob folder that returns to a server started without it", () => {
           "text/plain",
         );
         expect(after.status, JSON.stringify(after.error)).toBe(201);
+      } finally {
+        await server.stop();
+      }
+    },
+    3 * FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "strikes no copy while other folders stand in for the blob folder and the backup folder's files, and finds every copy whole once they are back",
+    async ({ signal }) => {
+      const root = tempFolder("marfa-one-server-checked-");
+      const backup = join(root, "backup");
+      await mkdir(backup);
+      const server = await bootFreshServer("one-server-checked", {
+        ...DISK_ONLY,
+        MARFA_BLOB_PATH: join(root, "blobs"),
+        MARFA_BACKUP_PATH: backup,
+      });
+      const { operator, working: client } = clientsFor(server);
+      try {
+        const bytes = bytesOf("kept through a stand-in", 100);
+        const upload = await client.uploadBlob(bytes, "text/plain");
+        expect(upload.status, JSON.stringify(upload.error)).toBe(201);
+        const { hash } = upload.data;
+        await whenCopied(operator, [hash], signal);
+        const folders = (await operator.listBlobStores()).data.data.map(
+          (store) => store.locator,
+        );
+        expect(folders).toHaveLength(2);
+
+        for (const folder of folders) {
+          await rename(folder, `${folder}.moved`);
+          await mkdir(folder);
+          await copyFile(
+            join(`${folder}.moved`, ".marfa-store"),
+            join(folder, ".marfa-store"),
+          );
+        }
+        const replaced = await runJob(operator, "blob-integrity", signal);
+        expect(replaced.result).toMatchObject({ struck: 0, unreachable: 2 });
+
+        for (const folder of folders) {
+          await rm(folder, { recursive: true });
+          await rename(`${folder}.moved`, folder);
+        }
+        const back = await runJob(operator, "blob-integrity", signal);
+        expect(back.result).toMatchObject({ verified: 2, unreachable: 0 });
+        expect((await operator.downloadBlob(hash)).status).toBe(200);
+
+        // The witness: a copy missing from the folders the server took is struck.
+        const hex = hash.slice("sha256:".length);
+        for (const folder of folders) {
+          await rm(join(folder, hex.slice(0, 4), hex));
+        }
+        const gone = await runJob(operator, "blob-integrity", signal);
+        expect(gone.result).toMatchObject({ struck: 2, unreachable: 0 });
       } finally {
         await server.stop();
       }
