@@ -1077,13 +1077,16 @@ describe("a link queued behind a save that replaces links of its type", () => {
     expect(linked.ok, JSON.stringify(linked)).toBe(true);
   }
 
-  /** The writes each of `count` drains two minutes apart sent, each create by its title. The gateway refuses a create where `down` says so of its title and how often it was sent. */
+  /** The writes each of `count` drains `minutes` apart sent, each create by its title. The gateway answers a create the status `down` gives for its title and how often it was sent, if any. */
   async function drains(
     label: string,
     count: number,
-    down: (title: string, sends: number) => boolean,
+    down: (title: string, sends: number) => number | false,
     queue: (own: Harness) => Promise<unknown>,
+    minutes = 2,
   ): Promise<string[][]> {
+    await harness?.stop();
+    clockAt(0);
     const own = await hydratedHarness(label, {
       items: {
         "core.note": [HELD.id, ...ENDS].map((id) => ({ item: { id } })),
@@ -1097,8 +1100,8 @@ describe("a link queued behind a save that replaces links of its type", () => {
         (request) => {
           const title = titleOf(request);
           sends.set(title, (sends.get(title) ?? 0) + 1);
-          if (down(title, sends.get(title) ?? 0))
-            return gateway(502, BAD_GATEWAY);
+          const status = down(title, sends.get(title) ?? 0);
+          if (status !== false) return gateway(status, BAD_GATEWAY);
           if (title !== "saved") return createdAs(request);
           const drawn = { id: ENDS[0], from_id: HELD.id, to_id: ENDS[0] };
           return answers.created(
@@ -1123,7 +1126,7 @@ describe("a link queued behind a save that replaces links of its type", () => {
     );
     const sent: string[][] = [];
     for (let drain = 0; drain < count; drain += 1) {
-      clockAt(drain * 2);
+      clockAt(drain * minutes);
       const { requests } = await drainSeen(own);
       sent.push(
         requests
@@ -1144,7 +1147,7 @@ describe("a link queued behind a save that replaces links of its type", () => {
     const sent = await drains(
       "stuck-save-another",
       4,
-      (title, sends) => title === "saved" && sends <= 4,
+      (title, sends) => title === "saved" && sends <= 4 && 502,
       async (own) => {
         await saveThenLink(own);
         await note(own, "another");
@@ -1155,39 +1158,53 @@ describe("a link queued behind a save that replaces links of its type", () => {
   });
 
   it("sends the save, not the link, to test a write stuck ahead of both, though the save failed as the test before", async () => {
-    const sent = await drains(
-      "stuck-ahead-of-save",
-      5,
-      (title, sends) => title === "stuck" || sends === 1,
-      async (own) => {
-        await note(own, "stuck");
-        await saveThenLink(own);
-      },
-    );
+    for (const failure of [502, 429]) {
+      const sent = await drains(
+        "stuck-ahead-of-save",
+        5,
+        (title, sends) => (title === "stuck" ? 502 : sends === 1 && failure),
+        async (own) => {
+          await note(own, "stuck");
+          await saveThenLink(own);
+        },
+      );
 
-    expect(sent.slice(-2)).toEqual([
-      ["stuck", "saved"],
-      ["stuck", "saved", "stuck", "link"],
-    ]);
+      expect(sent.slice(-2), `the save answered ${failure}`).toEqual([
+        ["stuck", "saved"],
+        ["stuck", "saved", "stuck", "link"],
+      ]);
+    }
   });
 
-  it("sends the link to test the save once the other writes have failed for as long as a suspect has", async () => {
-    const sent = await drains(
-      "stuck-save-and-another",
-      7,
-      () => true,
-      async (own) => {
-        await saveThenLink(own);
-        await note(own, "another");
-      },
-    );
+  it("sends the link to test the save once each other stuck note has been sent since the save first failed", async () => {
+    for (const { notes, minutes, suspected } of [
+      { notes: 1, minutes: 2, suspected: 4 },
+      { notes: 2, minutes: 5, suspected: 3 },
+      { notes: 3, minutes: 5, suspected: 3 },
+      { notes: 4, minutes: 5, suspected: 3 },
+      { notes: 8, minutes: 2, suspected: 4 },
+      { notes: 3, minutes: 6, suspected: 3 },
+    ]) {
+      const others = Array.from({ length: notes }, (_, at) => `note ${at}`);
+      const sent = await drains(
+        "stuck-save-and-others",
+        suspected + notes,
+        () => 502,
+        async (own) => {
+          await saveThenLink(own);
+          for (const other of others) await note(own, other);
+        },
+        minutes,
+      );
 
-    expect(sent.slice(3)).toEqual([
-      ["saved", "another"],
-      ["saved", "another"],
-      ["saved", "another"],
-      ["saved", "link", "saved", "another"],
-    ]);
+      expect(
+        sent.slice(suspected - 1),
+        `${notes} other notes, a drain every ${minutes} minutes`,
+      ).toEqual([
+        ...others.map((other) => ["saved", other]),
+        ["saved", "link", "saved", "note 0"],
+      ]);
+    }
   });
 });
 

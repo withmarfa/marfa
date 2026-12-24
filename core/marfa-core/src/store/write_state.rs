@@ -228,6 +228,30 @@ pub(crate) fn record_unread_bases(
     meta_set(conn, &format!("{BASES_UNREAD}{id}"), rows)
 }
 
+const FIRST_FAILED: &str = "first_failed/";
+
+/// Notes the send that met a write's first environmental failure since it was queued or released, by its place in the order of sends.
+pub fn note_first_failure(conn: &Connection, id: &str) -> Result<(), CoreError> {
+    let key = format!("{FIRST_FAILED}{id}");
+    if meta_get(conn, &key)?.is_none()
+        && let Some(sent) = super::last_sent_seq(conn, id)?
+    {
+        meta_set(conn, &key, &sent.to_string())?;
+    }
+    Ok(())
+}
+
+/// 0, before every send, where the write has met no such failure.
+pub fn first_failed_send(conn: &Connection, id: &str) -> Result<i64, CoreError> {
+    Ok(meta_get(conn, &format!("{FIRST_FAILED}{id}"))?
+        .and_then(|sent| sent.parse().ok())
+        .unwrap_or_default())
+}
+
+pub(super) fn forget_first_failure(conn: &Connection, id: &str) -> Result<(), CoreError> {
+    super::meta::meta_delete(conn, &format!("{FIRST_FAILED}{id}"))
+}
+
 fn version_at(conn: &Connection, key: &str) -> Result<Option<i64>, CoreError> {
     meta_get(conn, key)?
         .map(|version| {
@@ -239,7 +263,7 @@ fn version_at(conn: &Connection, key: &str) -> Result<Option<i64>, CoreError> {
 }
 
 /// The `meta` prefixes of what a write keeps beside its queue row, each ending in the write's id.
-pub(crate) const WRITE_STATE: [&str; 10] = [
+pub(crate) const WRITE_STATE: [&str; 11] = [
     CHOSEN_TIER,
     CLEARED_TIME,
     SENT_AS,
@@ -249,6 +273,7 @@ pub(crate) const WRITE_STATE: [&str; 10] = [
     READ_REVISION,
     REFUSED_WHEN_MOVED,
     BASES_UNREAD,
+    FIRST_FAILED,
     super::attachments::BYTES_SENT_AGAIN,
 ];
 

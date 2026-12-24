@@ -14,8 +14,8 @@ use super::removing::refuse_removing;
 use super::rows::WAITING;
 use super::time::{now_iso, now_millis};
 use super::write_state::{
-    cleared_time_key, forget_read_revision, forget_read_tags, forget_versions_named,
-    forget_write_state, unsent,
+    cleared_time_key, forget_first_failure, forget_read_revision, forget_read_tags,
+    forget_versions_named, forget_write_state, unsent,
 };
 use crate::error::CoreError;
 use crate::model::{BlockedReason, QueuedWrite, Subject, Verdict, WriteKind};
@@ -230,25 +230,18 @@ pub fn count_environmental(
             RUN_GAP_MILLIS
         ],
     )?;
-    streak(conn, id)?
-        .ok_or_else(|| CoreError::Store(format!("no queued write {id} to count a failure against")))
-}
-
-/// `None` where no failure of the write is counted.
-pub fn streak(conn: &Connection, id: &str) -> Result<Option<Streak>, CoreError> {
-    Ok(conn
-        .query_row_cached(
-            "SELECT environmental_streak, environmental_since FROM queue
-              WHERE id = ?1 AND environmental_streak > 0",
-            [id],
-            |row| {
-                Ok(Streak {
-                    count: row.get(0)?,
-                    began_ms: row.get(1)?,
-                })
-            },
-        )
-        .optional()?)
+    conn.query_row_cached(
+        "SELECT environmental_streak, environmental_since FROM queue WHERE id = ?1",
+        [id],
+        |row| {
+            Ok(Streak {
+                count: row.get(0)?,
+                began_ms: row.get(1)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or_else(|| CoreError::Store(format!("no queued write {id} to count a failure against")))
 }
 
 pub fn note_last_failure(
@@ -588,6 +581,7 @@ pub fn release_tracking_instance_changes(
     for write in &batch {
         instance_changed.remove(write);
         forget_bytes_sent_again(conn, write)?;
+        forget_first_failure(conn, write)?;
         conn.execute_cached(
             &format!(
                 "UPDATE queue

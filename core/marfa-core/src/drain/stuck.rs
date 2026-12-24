@@ -102,7 +102,7 @@ pub(super) fn next_turn(
     };
     match stuck.phase {
         Phase::Resending => Ok(Some((stuck.at, Turn::Resend(stuck)))),
-        Phase::Testing => match next_test(core, all, cursor, tested, standing)? {
+        Phase::Testing => match next_test(core, &stuck, all, cursor, tested, standing)? {
             Some(at) => {
                 *suspect = Some(stuck);
                 tested.insert(all[at].id.clone());
@@ -118,24 +118,24 @@ pub(super) fn next_turn(
 
 struct Choice {
     at: usize,
-    row: QueuedWrite,
     sent: Option<i64>,
-    // An edge create that an unanswered create ahead of it would replace.
-    replaced: bool,
-    failing: bool,
+    // For an edge create that unanswered creates ahead of it would replace: the send by which they and the suspect had each first failed.
+    replaced_since: Option<i64>,
 }
 
 // The write sent least recently, so the test moves through the queue and a stuck write cannot hold it for good
 // (`queue-and-verdicts/stuck-write-tested`, `queue-and-verdicts/stuck-write-test-replaced`).
 fn next_test(
     core: &Core,
+    stuck: &Suspect,
     all: &[QueuedWrite],
     from: usize,
     tested: &HashSet<String>,
     standing: &Standing<'_>,
 ) -> Result<Option<usize>> {
+    let suspected = store::first_failed_send(&*core.conn()?, &stuck.id)?;
     let mut ahead = standing.waiting.clone();
-    let mut replaced: HashSet<&str> = HashSet::new();
+    let mut replaced: HashMap<&str, i64> = HashMap::new();
     let mut ready: Vec<Choice> = Vec::new();
     for (at, queued) in all.iter().enumerate() {
         if standing
@@ -146,52 +146,57 @@ fn next_test(
         {
             continue;
         }
-        let replaced_types = edge_types_replaced(queued);
-        if at < from || tested.contains(&queued.id) {
-            replaced.extend(replaced_types);
-            continue;
-        }
         let conn = core.conn()?;
-        let row = store::queued_write(&conn, &queued.id)?.unwrap_or_else(|| queued.clone());
-        if row.verdict.is_none()
-            && matches!(
-                readiness(
-                    &row,
-                    standing.rows,
-                    standing.answers,
-                    &ahead,
-                    standing.landing,
-                    held_back(&conn, &row)?,
-                ),
-                Readiness::Ready
-            )
-        {
-            ready.push(Choice {
-                at,
-                sent: store::last_sent_seq(&conn, &row.id)?,
-                replaced: row.kind == WriteKind::CreateEdge
-                    && edge_type(&row).is_some_and(|kind| replaced.contains(kind)),
-                failing: store::streak(&conn, &row.id)?.is_some_and(|streak| long_enough(&streak)),
-                row,
-            });
+        if at >= from && !tested.contains(&queued.id) {
+            let row = store::queued_write(&conn, &queued.id)?.unwrap_or_else(|| queued.clone());
+            if row.verdict.is_none()
+                && matches!(
+                    readiness(
+                        &row,
+                        standing.rows,
+                        standing.answers,
+                        &ahead,
+                        standing.landing,
+                        held_back(&conn, &row)?,
+                    ),
+                    Readiness::Ready
+                )
+                && crate::body::rule::lost_body(&conn, &row)?.is_none()
+            {
+                ready.push(Choice {
+                    at,
+                    sent: store::last_sent_seq(&conn, &row.id)?,
+                    replaced_since: edge_type(&row)
+                        .filter(|_| row.kind == WriteKind::CreateEdge)
+                        .and_then(|kind| replaced.get(kind))
+                        .copied(),
+                });
+            }
+            // Chosen or not, a later write on the same subject is not sent ahead
+            // of it.
+            ahead.insert(queued.id.clone());
         }
-        // Chosen or not, a later write on the same subject is not sent ahead
-        // of it.
-        ahead.insert(queued.id.clone());
-        replaced.extend(replaced_types);
+        for kind in edge_types_replaced(queued) {
+            let since = replaced.entry(kind).or_insert(suspected);
+            *since = store::first_failed_send(&conn, &queued.id)?.max(*since);
+        }
     }
-    let another = ready
+    let others = ready
         .iter()
-        .any(|candidate| !candidate.replaced && !candidate.failing);
-    // `None` orders before every number, and the sort is stable, so a tie
-    // stays in queue order.
-    ready.sort_by_key(|candidate| (candidate.replaced && another, candidate.sent));
-    for Choice { at, row, .. } in ready {
-        if crate::body::rule::lost_body(&*core.conn()?, &row)?.is_none() {
-            return Ok(Some(at));
-        }
-    }
-    Ok(None)
+        .filter(|choice| choice.replaced_since.is_none())
+        .map(|choice| choice.sent)
+        .min();
+    // `None` orders before every number, and the first of equals is taken, so a
+    // tie stays in queue order.
+    Ok(ready
+        .iter()
+        .min_by_key(|choice| {
+            let waits = choice
+                .replaced_since
+                .is_some_and(|since| others.is_some_and(|sent| sent <= Some(since)));
+            (waits, choice.sent)
+        })
+        .map(|choice| choice.at))
 }
 
 pub(super) fn leave_waiting(stuck: &Suspect, report: &mut DrainReport) {
@@ -217,6 +222,7 @@ pub(super) fn count_failure(
     turn: &Turn,
 ) -> Result<Met> {
     let failure = failure_of(answer);
+    store::note_first_failure(&*core.conn()?, &row.id)?;
     if rate_limited(answer) {
         store::note_last_failure(&*core.conn()?, &row.id, &failure)?;
         return Ok(Met::Nothing);
