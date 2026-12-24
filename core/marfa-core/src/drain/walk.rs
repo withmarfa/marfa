@@ -54,6 +54,8 @@ pub(super) struct Walk<'a> {
     // cannot be moved onto the answer ahead of it.
     pub(super) waiting: HashSet<String>,
     pub(super) lookups: Lookups,
+    // How often each create was sent again this pass for edges that moved.
+    pub(super) edges_again: HashMap<String, usize>,
     pub(super) suspect: Option<Suspect>,
     pub(super) tested: HashSet<String>,
     pub(super) cursor: usize,
@@ -81,6 +83,7 @@ pub(super) fn send_waiting(pass: &mut Pass<'_>) -> Result<()> {
             .chain(pass.reach.unanswered.iter().cloned())
             .collect(),
         lookups: Lookups::new(),
+        edges_again: HashMap::new(),
         suspect: None,
         tested: pass.reach.unanswered.clone(),
         cursor: 0,

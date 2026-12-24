@@ -30,6 +30,17 @@ pub fn made_version(conn: &Connection, item_id: &str) -> Result<Option<i64>, Cor
     Ok(meta_get(conn, &made_key(item_id))?.and_then(|version| version.parse().ok()))
 }
 
+const COPY_KEPT: i64 = 0;
+
+/// In place of the version its create made: an editor that read the item at version 0 may have read text that only the conflicted copy keeps.
+pub(crate) fn note_copy_kept(conn: &Connection, item_id: &str) -> Result<(), CoreError> {
+    note_made(conn, item_id, COPY_KEPT)
+}
+
+pub(crate) fn copy_kept(conn: &Connection, item_id: &str) -> Result<bool, CoreError> {
+    Ok(made_version(conn, item_id)? == Some(COPY_KEPT))
+}
+
 pub(crate) fn forget_made(conn: &Connection, item_id: &str) -> Result<(), CoreError> {
     super::meta::meta_delete(conn, &made_key(item_id))
 }
@@ -88,6 +99,35 @@ pub fn learned_source(
         .map(|learned| learned.source))
 }
 
+const META_STAMPED_SOURCE: &str = "stamped_source";
+
+// Kept apart from `learn_source`, which holds what the server says of the credential itself: for an app's token, nothing. A resend compares that with what it recorded at the first send.
+pub(crate) fn learn_stamped(
+    conn: &Connection,
+    credential: &str,
+    source: &str,
+) -> Result<(), CoreError> {
+    meta_set(
+        conn,
+        META_STAMPED_SOURCE,
+        &serde_json::to_string(&CredentialSource {
+            credential: credential.into(),
+            source: Some(source.into()),
+        })?,
+    )
+}
+
+pub(crate) fn stamped_source(
+    conn: &Connection,
+    credential: &str,
+) -> Result<Option<String>, CoreError> {
+    Ok(meta_get(conn, META_STAMPED_SOURCE)?
+        .map(|text| serde_json::from_str::<CredentialSource>(&text))
+        .transpose()?
+        .filter(|learned| learned.credential == credential)
+        .and_then(|learned| learned.source))
+}
+
 const SENT_AS: &str = "sent_as/";
 const SENT_SOURCE: &str = "sent_source/";
 
@@ -106,6 +146,9 @@ pub fn move_sent_as(conn: &Connection, from: &str, to: &str) -> Result<(), CoreE
         "UPDATE meta SET value = ?2 WHERE key >= ?3 AND key < ?4 AND value = ?1",
         params![from, to, SENT_AS, super::meta::prefix_end(SENT_AS)],
     )?;
+    if let Some(source) = stamped_source(conn, from)? {
+        learn_stamped(conn, to, &source)?;
+    }
     Ok(())
 }
 
@@ -207,6 +250,25 @@ pub(crate) fn refuse_when_moved(conn: &Connection, id: &str) -> Result<(), CoreE
     meta_set(conn, &format!("{REFUSED_WHEN_MOVED}{id}"), "1")
 }
 
+const UNSHOWN: &str = "unshown";
+
+/// Whether an exact edit was made over text the server's item does not hold, and so names a base it is refused on.
+pub(crate) fn note_exact_unshown(
+    conn: &Connection,
+    id: &str,
+    unshown: bool,
+) -> Result<(), CoreError> {
+    if refused_when_moved(conn, id)? {
+        let value = if unshown { UNSHOWN } else { "1" };
+        meta_set(conn, &format!("{REFUSED_WHEN_MOVED}{id}"), value)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn exact_unshown(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    Ok(meta_get(conn, &format!("{REFUSED_WHEN_MOVED}{id}"))?.as_deref() == Some(UNSHOWN))
+}
+
 pub(crate) fn refused_when_moved(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(meta_get(conn, &format!("{REFUSED_WHEN_MOVED}{id}"))?.is_some())
 }
@@ -302,7 +364,10 @@ pub fn source_of(
     let Some(credential) = credential else {
         return Ok(None);
     };
-    Ok(learned_source(conn, credential)?.flatten())
+    match learned_source(conn, credential)?.flatten() {
+        Some(source) => Ok(Some(source)),
+        None => stamped_source(conn, credential),
+    }
 }
 
 pub fn unsent(conn: &Connection, id: &str) -> Result<bool, CoreError> {

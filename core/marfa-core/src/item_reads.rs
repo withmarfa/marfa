@@ -118,7 +118,9 @@ impl Core {
     /// row that has not arrived is refused `HydrationIncomplete`.
     pub fn get(&self, id: &str) -> Result<Option<Item>> {
         store::read_marked(&mut *self.conn()?, |conn, completeness| {
-            store::held_or_refused(store::item_by_id(conn, id)?, completeness)
+            let mut found = store::item_by_id(conn, id)?;
+            store::restored::at_version_shown(conn, found.as_mut_slice())?;
+            store::held_or_refused(found, completeness)
         })
     }
 
@@ -136,7 +138,8 @@ impl Core {
         unreadable: &mut store::Unreadable,
     ) -> Result<Option<(Item, Shown)>> {
         store::read_marked(&mut *self.conn()?, |conn, completeness| {
-            let found = store::item_by_id_with(conn, id, unreadable)?;
+            let mut found = store::item_by_id_with(conn, id, unreadable)?;
+            store::restored::at_version_shown(conn, found.as_mut_slice())?;
             let Some(item) = store::held_or_refused(found, completeness)? else {
                 return Ok(None);
             };

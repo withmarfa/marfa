@@ -18,6 +18,7 @@ use crate::error::CoreError;
 use crate::model::{Item, ItemState, QueuedWrite, Subject, Tier, Verdict, WriteKind};
 use crate::wire::{WireEdge, WireItem};
 use marfa_rules::catalog::Indexing;
+use marfa_rules::conflict::same;
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -37,7 +38,7 @@ pub fn take_server_item(
 
 pub fn take_server_edge(conn: &Connection, edge: &WireEdge) -> Result<bool, CoreError> {
     let shown = crate::model::projected_edge_id(&edge.from_id, &edge.edge_type, &edge.to_id);
-    let moved = shown != edge.id && readdress_edge_writes(conn, &shown, &edge.id, true)?;
+    let moved = shown != edge.id && readdress_edge_writes(conn, &shown, &edge.id, Some(edge))?;
     let taken = put_server_edge(conn, edge)?;
     if shown != edge.id {
         forget_edge(conn, &shown)?;
@@ -55,7 +56,7 @@ pub fn readdress_edge_writes(
     conn: &Connection,
     from: &str,
     to: &str,
-    made: bool,
+    served: Option<&WireEdge>,
 ) -> Result<bool, CoreError> {
     let waiting = read_writes(
         conn,
@@ -65,15 +66,31 @@ pub fn readdress_edge_writes(
     for row in &waiting {
         let mut base = row.base_version;
         let mut payload = payload_of(conn, &row.id)?;
-        if made && row.kind == WriteKind::UpdateEdge && base == Some(0) {
+        // The copy showed the edge with no properties, so another writer's
+        // are refused rather than replaced or removed.
+        let drawn = served.filter(|_| match row.kind {
+            WriteKind::UpdateEdge => base == Some(0),
+            WriteKind::DeleteEdge => base.is_none(),
+            _ => false,
+        });
+        let fingerprint = if let Some(served) = drawn {
             base = Some(1);
-            let mut body: Value = serde_json::from_str(&payload)?;
-            body["version"] = Value::from(1);
-            payload = body.to_string();
-        }
-        let fingerprint = match base {
-            Some(version) => super::restored::fingerprint_at(conn, Subject::Edge, to, version)?,
-            None => None,
+            if row.kind == WriteKind::UpdateEdge {
+                let mut body: Value = serde_json::from_str(&payload)?;
+                body["version"] = Value::from(1);
+                payload = body.to_string();
+            }
+            Some(crate::fingerprints::of_edge(
+                &served.edge_type,
+                &served.from_id,
+                &served.to_id,
+                &Map::new(),
+            ))
+        } else {
+            match base {
+                Some(version) => super::restored::fingerprint_at(conn, Subject::Edge, to, version)?,
+                None => None,
+            }
         };
         conn.execute_cached(
             "UPDATE queue SET edge_id = ?2, base_version = ?3, payload = ?4, base_fingerprint = ?5
@@ -82,6 +99,23 @@ pub fn readdress_edge_writes(
         )?;
     }
     Ok(!waiting.is_empty())
+}
+
+// Only a delete of an edge a create drew names a version.
+pub(crate) fn move_edge_deletes_behind(
+    conn: &Connection,
+    edit: &QueuedWrite,
+    answered: &WireEdge,
+) -> Result<(), CoreError> {
+    if edit.kind != WriteKind::UpdateEdge {
+        return Ok(());
+    }
+    for (id, base) in unsent_writes_behind(conn, edit, &answered.id, WriteKind::DeleteEdge)? {
+        if base == Some(answered.version - 1) {
+            super::queue::set_base(conn, &id, answered.version, Some(&answered.fingerprint()))?;
+        }
+    }
+    Ok(())
 }
 
 pub fn refuse_edge_writes(conn: &Connection, id: &str, reason: &str) -> Result<(), CoreError> {
@@ -254,16 +288,31 @@ pub(super) fn lay_write(
             }
         }
         WriteKind::UpdateItem => {
+            let read = read
+                .and_then(|read| read.get("properties"))
+                .and_then(Value::as_object);
+            // A body that asks for a conflicted copy names the whole item, of which the edit changed what it read.
+            let copy = payload.get("conflicted_copy_of").is_some();
+            let whole = copy || replaces_properties(payload);
+            // `queue-and-verdicts/laid-update-unchanged`
+            let over_its_base = row.base_version == Some(item.version);
+            let sent_back = |key: &str, sent: &Value| {
+                !whole
+                    && !over_its_base
+                    && read
+                        .and_then(|read| read.get(key))
+                        .is_some_and(|was| same(was, sent))
+            };
             if let Some(Value::Object(properties)) = payload.get("properties") {
-                let read = match read {
-                    Some(read) if replaces_properties(payload) => {
-                        read.get("properties").and_then(Value::as_object).cloned()
-                    }
-                    _ => None,
-                };
-                if let Some(read) = read {
-                    lay_changes(&mut item.properties, properties, &read);
-                    if row.base_version == Some(item.version) {
+                let mut properties = properties.clone();
+                if let Some(read) = read.filter(|_| copy) {
+                    properties.retain(|key, _| read.contains_key(key));
+                }
+                properties.retain(|key, sent| !sent_back(key, sent));
+                let properties = &properties;
+                if let Some(read) = read.filter(|_| whole) {
+                    lay_changes(&mut item.properties, properties, read);
+                    if over_its_base {
                         item.properties = in_sent_order(&item.properties, properties);
                     }
                 } else {
@@ -283,7 +332,9 @@ pub(super) fn lay_write(
                 }
             }
             for name in cleared(payload) {
-                item.properties.shift_remove(name);
+                if !sent_back(name, &Value::Null) {
+                    item.properties.shift_remove(name);
+                }
             }
             if let Some(Value::String(key)) = payload.get("source_id") {
                 item.source_id = Some(key.clone());
@@ -633,7 +684,7 @@ pub fn readdress_item_edit(conn: &Connection, id: &str, to: &str) -> Result<(), 
 }
 
 /// Only edits never sent: a sent body is fixed by the key it went under, and
-/// a changed one is refused as that key reused.
+/// a changed one is refused as that key reused. Nor one whose body asks for a conflicted copy, which names no base.
 pub fn edits_behind(
     conn: &Connection,
     answered: &QueuedWrite,
@@ -660,6 +711,7 @@ pub fn unsent_writes_behind(
           WHERE kind = ?1 AND {column} = ?2 AND sent = 0
             AND (verdict IS NULL OR verdict = ?3)
             AND seq > (SELECT seq FROM queue WHERE id = ?4)
+            AND id NOT IN (SELECT write_id FROM recoveries WHERE phase = 'copy')
           ORDER BY seq"
     ))?;
     let behind = statement

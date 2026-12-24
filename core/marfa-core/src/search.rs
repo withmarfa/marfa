@@ -101,7 +101,8 @@ pub(crate) fn search_where(
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let ids: Vec<String> = ranked.iter().map(|(id, _, _)| id.clone()).collect();
-    let items = store::items_by_ids_with(conn, &ids, unreadable)?;
+    let mut items = store::items_by_ids_with(conn, &ids, unreadable)?;
+    store::restored::at_version_shown(conn, &mut items)?;
     Ok(ranked
         .into_iter()
         .filter_map(|(id, rank, snippet)| {

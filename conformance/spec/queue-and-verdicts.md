@@ -900,11 +900,11 @@ When this device's earlier write of an item is answered `accepted` or `merged` w
 
 ### `queue-and-verdicts/delete-released-current`
 
-When a caller releases by its ID a delete or a `trash_named_item` write blocked `conflict_unresolved` whose answer carried as `current` the item the write names, a device MUST send it naming the version `current` gives and the fingerprint `current` gives, or no fingerprint where `current` gives `null`.
+When a caller releases by its ID a delete of an item or an edge, or a `trash_named_item` write, blocked `conflict_unresolved` whose answer carried as `current` the item or edge the write names, a device MUST send it naming the version `current` gives and the fingerprint `current` gives, or no fingerprint where `current` gives `null`.
 
-**Reason:** the version the write named is one the item has left, so the server refuses it the same way on every send, and a release that sent it again could never land. The person released the write after the refusal showed the item as another writer left it, so the release puts that item in the bin, and a change made after the refusal is still refused. An archive or a restore names no version (`queue-and-verdicts/transition-names-from`), so another writer's edit never stops one. `current` gives `null` where the server withholds the fingerprint or has not filled it (`versions/fingerprint-unfilled-null`), and a delete that names none is judged by its version alone. An item someone binned or purged since is refused `404 item_not_found`, as for any delete.
+**Reason:** the version the write named is one the item has left, so the server refuses it the same way on every send, and a release that sent it again could never land. The person released the write after the refusal showed the item as another writer left it, so the release puts that item in the bin, or removes that edge, and a change made after the refusal is still refused. An archive or a restore names no version (`queue-and-verdicts/transition-names-from`), so another writer's edit never stops one. `current` gives `null` where the server withholds the fingerprint or has not filled it (`versions/fingerprint-unfilled-null`), and a delete that names none is judged by its version alone. An item someone binned or purged since is refused `404 item_not_found`, as for any delete.
 
-**Tests:** `device/versioned-deletes-live.test.ts › takes the %s another writer's edit raced, a trash once released on the version and fingerprint the refusal carried`.
+**Tests:** `device/versioned-deletes-live.test.ts › takes the %s another writer's edit raced, a trash once released on the version and fingerprint the refusal carried`, `device/behind-a-create-live.test.ts › keeps a link another writer gave properties where a removal of it, drawn with a keyed create, waits behind the create, and removes it once the removal is released`.
 
 ### `queue-and-verdicts/delete-released-reason-kept`
 
@@ -1980,7 +1980,7 @@ When the server answers a write `409 ancestor_unavailable`, other than the edit 
 
 ### `queue-and-verdicts/conflict-blocks`
 
-When the server answers a write `409 version_conflict`, other than the edit `device/restored-release-exact` or `device/restored-release-merge` sends or a write `device/restored-edge-changed` or `device/restored-lifecycle-changed` keeps blocked, a device MUST block it `conflict_unresolved`, unless it is a create carrying a natural key whose answer names another item or an update queued exact (`queue-and-verdicts/exact-update-refused`).
+When the server answers a write `409 version_conflict`, other than the edit `device/restored-release-exact` or `device/restored-release-merge` sends or a write `device/restored-edge-changed` or `device/restored-lifecycle-changed` keeps blocked, a device MUST block it `conflict_unresolved`, unless it is a create carrying a natural key whose answer names another item, a create `queue-and-verdicts/keyed-create-edges-again` sends again or an update queued exact (`queue-and-verdicts/exact-update-refused`).
 
 **Reason:** the server resolves a colliding update in the same write (`versions/auto-resolved`) but for one that also moves the type (`versions/auto-type-move`) or whose link it cannot keep (`items/link-keep-both-collision`, `items/link-keep-both-required`), and refuses a delete of an item that has moved; a device cannot resolve it itself and the same request is refused the same way. A delete blocked so keeps the newer item intact.
 
@@ -2536,6 +2536,14 @@ When a device applies an event to an item or an edge, by a catch-up or on a held
 
 **Tests:** `device/catch-up.test.ts › applies an event beneath a write it has not had answered`, `› applies an edge event beneath an edge edit it has not had answered`, `› applies an event beneath a blocked write, which a release sends again`, `› applies an event on a held stream beneath a write it has not had answered`, `› applies an edge event on a held stream beneath an edge edit it has not had answered`.
 
+### `queue-and-verdicts/laid-update-unchanged`
+
+When a device lays a waiting update that merges its properties over a version of the item other than the one it is based on, a device MUST NOT lay a property the update carries at the value it read, or a clear of a property it read no value for.
+
+**Reason:** an app that saves a whole form sends back what its person left alone. Laid over what another writer has made since, that value would show in place of the writer's, and the person's next save would send it back over a value they never saw. The device drops it from an update it moves for the same reason (`queue-and-verdicts/edit-drops-unchanged`).
+
+**Tests:** `device/behind-a-create-live.test.ts › shows what another writer changed beneath a waiting save of the whole form, and sends no old value back over it`.
+
 ### `queue-and-verdicts/dead-over-event`
 
 When a later item or edge from the server comes beneath a `dead` write, a device MUST keep its unresolved effects laid over it, except effects superseded under `queue-and-verdicts/dead-covered-effects`.
@@ -2568,7 +2576,7 @@ When a caller releases a dead write whose effects were superseded, a device MUST
 
 ### `queue-and-verdicts/blocked-covered-effects`
 
-When a later queued write to the same item or edge is answered `accepted` while an earlier update, tag change, metadata replacement, state change, or edge deletion is `blocked`, a device MUST omit from the blocked write's local projection only those effects that the accepted write applies to the same fields or state.
+When a later queued write to the same item or edge is answered `accepted` while an earlier update, tag change, metadata replacement, state change, or edge deletion is `blocked`, a device MUST omit from the blocked write's local projection only those effects that the accepted write applies to the same fields or state, a value `queue-and-verdicts/waiting-copy-unchanged` puts in the accepted write not among them.
 
 **Reason:** the server holds the later edit, so a copy that laid the older blocked write over it would show content the server no longer holds, and an app that edits from that copy would send the older content again. The blocked write keeps its verdict and body for a release or a withdraw, and a withdraw cannot read the item back while the server cannot be reached.
 
@@ -2630,15 +2638,15 @@ An edit is queued against the version the copy holds, and an edit waiting in the
 
 ### `queue-and-verdicts/own-create-edit-on-answer`
 
-When this device's create of an item or an edge is answered, a device MUST send each later unsent edit of it based on version 0 on the version the answer names, but where `queue-and-verdicts/create-merged-over`, `queue-and-verdicts/create-repeat-edit-rebased`, `queue-and-verdicts/resend-held-edit-rebased` or `queue-and-verdicts/page-create-edit-rebased` says otherwise.
+When this device's create of an item or an edge is answered, a device MUST send each later unsent edit of it based on version 0 on the version the answer names, but where `queue-and-verdicts/create-merged-over`, `queue-and-verdicts/keyed-create-edit-unshown`, `queue-and-verdicts/keyed-create-edit-unshown-exact`, `queue-and-verdicts/create-repeat-edit-rebased`, `queue-and-verdicts/resend-held-edit-rebased` or `queue-and-verdicts/page-create-edit-rebased` says otherwise.
 
 **Reason:** an item or edge of this device's own unanswered create is at version 0, which the server never mints (`versions/create-claim-none`), so sent as it stands the edit names a snapshot no server holds and is blocked `ancestor_unavailable`.
 
-**Tests:** `device/queue.test.ts › sends an edit of its own unanswered create based on the version that create was answered with`, `› sends an edit of its own unanswered edge based on the version that edge was answered with`, `› rebases the edits of its own unanswered create onto each answer in turn`, `› moves the copy onto the item a create lands on, with every write waiting on it`.
+**Tests:** `device/queue.test.ts › sends an edit of its own unanswered create based on the version that create was answered with`, `device/behind-a-create-live.test.ts › sends every edit behind a keyed create that made its item on the version it made`, `device/queue.test.ts › sends an edit of its own unanswered edge based on the version that edge was answered with`, `› rebases the edits of its own unanswered create onto each answer in turn`, `› moves the copy onto the item a create lands on, with every write waiting on it`.
 
 ### `queue-and-verdicts/create-merged-over`
 
-When a create carrying a version above 0 is answered more than one version past it, and not as a repeat, a device MUST send each later unsent edit of the item based on version 0 on the version the create carried, unless the edit is not queued exact and the answer holds, for every property the edit changed, what the copy held when the edit was made.
+When a create carrying a version above 0 is answered more than one version past it, or any version past it with `acknowledged: true`, and not as a repeat of a create that named the item's `id`, a device MUST send each later unsent edit of the item based on version 0 on the version the create carried, unless the edit is not queued exact and the answer holds, for every property the edit changed, what the copy held when the edit was made.
 
 **Reason:** the server merged the create over another device's write (`versions/create-stale-merges`), which an edit made from the copy never read; on the version the create read, the server merges or conflicts on the edit as the type's policy says.
 
@@ -2646,15 +2654,133 @@ When a create carrying a version above 0 is answered more than one version past 
 
 ### `queue-and-verdicts/create-merged-over-apart`
 
-When a create carrying a version above 0 is answered more than one version past it, and not as a repeat, with an answer holding, for every property a later unsent edit based on version 0 and not queued exact changed, what the copy held when the edit was made, a device MUST send that edit on the version of the answer.
+When a create carrying a version above 0 is answered more than one version past it, or any version past it with `acknowledged: true`, and not as a repeat of a create that named the item's `id`, with an answer holding, for every property a later unsent edit based on version 0 and not queued exact changed, what the copy held when the edit was made, a device MUST send that edit on the version of the answer.
 
 **Reason:** there it changes what the person changed, and the other device's write stands.
 
 **Tests:** `device/queue.test.ts › sends an edit of its own create on the answer where the server applied it over another device's write that left what the edit changed alone`.
 
+### `queue-and-verdicts/keyed-create-edit-unshown`
+
+When this device's create carrying a natural key and no version above 0 is answered with a status other than `201`, and not as a repeat of a create that named the item's `id`, with an item that holds, for a property a later unsent edit based on version 0 and not queued exact changed, a value neither `queue-and-verdicts/keyed-create-edit-shown` nor `queue-and-verdicts/keyed-create-edit-same` names, a device MUST base that edit on version 1 with the fingerprint of the item as the copy showed the create, and send it as `device/unproven-edit-released` sends a released one.
+
+**Reason:** the item can be one another writer made, whose text the copy never showed. Where version 1 holds what the copy showed, this device made the item, and the server merges or conflicts on the edit against it. Anywhere else the edit becomes a conflicted copy at once, with nobody asked: the item keeps the other writer's text, and the copy shows it. Sent on the version answered, or on version 1 with no fingerprint, the server could take the edit over a value that has stood since.
+
+**Tests:** `device/behind-a-create-live.test.ts › keeps the edits of text the copy never showed, behind a keyed create that landed on it, as one conflicted copy at once, and bases the next edit on the writer's text`.
+
+### `queue-and-verdicts/keyed-create-edit-unshown-exact`
+
+When this device's create carrying a natural key and no version above 0 is answered with a status other than `201`, and not as a repeat of a create that named the item's `id`, with an item that holds, for a property a later unsent edit based on version 0 and queued exact changed, a value `queue-and-verdicts/keyed-create-edit-shown` does not name, a device MUST send that edit on version 1 with the fingerprint of the item as the copy showed the create.
+
+**Reason:** the server refuses it `409 version_conflict` (`queue-and-verdicts/exact-update-refused`), as an edit queued exact asks where another writer has written.
+
+**Tests:** `device/behind-a-create-live.test.ts › refuses an exact edit behind a keyed create that landed on text the copy never showed`.
+
+### `queue-and-verdicts/copy-kept-edits-follow`
+
+Where a store follows no folder, when a device keeps an update of an item as a conflicted copy under `device/conflicted-copy-door`, a device MUST send to that copy, on version 1, each later unsent edit of the item that `queue-and-verdicts/edit-follows-copy` sends to a copy the server made.
+
+**Reason:** the later edits go on from the text the copy keeps, so several edits of one body make one conflicted copy that holds the whole text.
+
+**Tests:** `device/behind-a-create-live.test.ts › keeps the edits of text the copy never showed, behind a keyed create that landed on it, as one conflicted copy at once, and bases the next edit on the writer's text`, `› keeps an edit that goes on from text waiting to become a conflicted copy off the writer's text`, `› makes one conflicted copy with the whole text whichever answer is lost on the way`.
+
+### `queue-and-verdicts/copy-kept-edits-shown`
+
+Where a store follows no folder, when a device keeps an update of an item as a conflicted copy under `device/conflicted-copy-door`, and the item, once each later edit ahead is laid over it, holds, for every property a later unsent edit that names the update's version and fingerprint and does not follow the copy changed, what the copy held when the edit was made or, where the edit is not queued exact, the value it sends, a device MUST send that edit on the version of the item.
+
+**Reason:** the edit then replaces only what its person saw.
+
+**Tests:** `device/behind-a-create-live.test.ts › keeps an edit that goes on from text waiting to become a conflicted copy off the writer's text`.
+
+### `queue-and-verdicts/copy-kept-edits-unshown`
+
+Where a store follows no folder, when a device keeps an update of an item as a conflicted copy under `device/conflicted-copy-door`, a device MUST NOT move onto the version of the item a later unsent edit that names the update's version and fingerprint, and that neither `queue-and-verdicts/copy-kept-edits-follow` nor `queue-and-verdicts/copy-kept-edits-shown` moves.
+
+**Reason:** the item holds text its person never saw, so the edit becomes a conflicted copy of its own, or is refused where it is queued exact.
+
+**Tests:** `device/behind-a-create-live.test.ts › keeps an edit that goes on from text waiting to become a conflicted copy off the writer's text`.
+
+### `queue-and-verdicts/waiting-copy-version`
+
+Where a store follows no folder, while an edit of an item waits to become a conflicted copy (`device/conflicted-copy-door`) or for the server to judge its base (`device/unproven-edit-released`, `device/write-unproven-blocked`, `queue-and-verdicts/keyed-create-edit-unshown`, `queue-and-verdicts/keyed-create-edit-unshown-exact`), a device MUST show the item at minus the version of the server's item beneath it, such as −3 over version 3.
+
+**Reason:** the copy shows the edit's text over the server's item, which no version of the server's holds. A save names the version it was read at, so one made on this text and queued after the copy is made, or after a catch-up moved the item, can be told from one made on what the copy shows then.
+
+**Tests:** `device/behind-a-create-live.test.ts › shows an item at a version of its own while text over it waits to become a conflicted copy, and refuses a save that names it once the copy is made or the item moves`.
+
+### `queue-and-verdicts/waiting-copy-version-queued`
+
+When a caller queues an update naming the version `queue-and-verdicts/waiting-copy-version` shows an item at, a device MUST take it as made on what the copy shows.
+
+**Tests:** `device/behind-a-create-live.test.ts › lands only what a save of the whole form changed while the copy shows text waiting to become a conflicted copy`, `device/behind-a-create-live.test.ts › keeps an edit that goes on from text waiting to become a conflicted copy off the writer's text`.
+
+### `queue-and-verdicts/waiting-copy-late-save`
+
+If a caller queues an update naming a version below 0 that the copy does not show the item at, then a device MUST refuse it `invalid`, or `version_conflict` where it is queued exact, queueing nothing, but where `queue-and-verdicts/waiting-copy-late-save-kept` keeps it as a conflicted copy.
+
+**Reason:** the item shows other text than the person who made the save saw. Where the server makes the conflicted copy itself, the item's version moves, and an update on the version before it is refused the same way unless it is said to be read there.
+
+**Tests:** `device/behind-a-create-live.test.ts › shows an item at a version of its own while text over it waits to become a conflicted copy, and refuses a save that names it once the copy is made or the item moves`, `› keeps a save said to be read at a version the copy no longer shows as a conflicted copy, once the copy is made or the item moves`.
+
+### `queue-and-verdicts/waiting-copy-late-save-kept`
+
+Where a store follows no folder, when a caller queues an update said to be read, and not queued exact, of an item the copy shows at another version than 0, and the update names a version below 0 that the copy does not show the item at, or names version 0 of an item of which the device has kept an edit as a conflicted copy since it answered the item's create, a device MUST keep the update as a conflicted copy (`device/conflicted-copy-door`), unless the server's item holds what the update sends.
+
+**Reason:** an editor can hold the version it opened the item at for as long as its text is unsaved, so a refusal would meet each of its saves, and the text would never leave the editor. The version names text over the server's item that no version of the item holds, so the server has nothing to merge the save against.
+
+**Tests:** `device/behind-a-create-live.test.ts › keeps a save said to be read at a version the copy no longer shows as a conflicted copy, once the copy is made or the item moves`.
+
+### `queue-and-verdicts/waiting-copy-edit-shown`
+
+Where a store follows no folder, when a caller queues an update of an item while an edit of an item waits to become a conflicted copy (`device/conflicted-copy-door`) or for the server to judge its base (`device/unproven-edit-released`, `device/write-unproven-blocked`, `queue-and-verdicts/keyed-create-edit-unshown`, `queue-and-verdicts/keyed-create-edit-unshown-exact`), and the server's item beneath the waiting writes, once each of them that waits for no copy is laid over it, holds, for every property the update changes, what the copy showed or, where the update is not queued exact, the value it sends, a device MUST send the update on the version of that item.
+
+**Reason:** a title typed while a body waits to become a copy replaces only a title the person saw.
+
+**Tests:** `device/behind-a-create-live.test.ts › lands only what a save of the whole form changed while the copy shows text waiting to become a conflicted copy`, `device/behind-a-create-live.test.ts › holds what is typed over text whose conflicted copy the server refused, and keeps both in one copy once a release makes it`.
+
+### `queue-and-verdicts/waiting-copy-edit-unshown`
+
+Where a store follows no folder, when a caller queues an update of an item while an edit of an item waits to become a conflicted copy (`device/conflicted-copy-door`) or for the server to judge its base (`device/unproven-edit-released`, `device/write-unproven-blocked`, `queue-and-verdicts/keyed-create-edit-unshown`, `queue-and-verdicts/keyed-create-edit-unshown-exact`), and `queue-and-verdicts/waiting-copy-edit-shown` does not send the update on the version of the server's item, a device MUST base it on the version and fingerprint the waiting edit names, and send it, where it is not queued exact, as `device/unproven-edit-released` sends a released one.
+
+**Reason:** the update goes on from text the server's item does not hold, so on the version of that item it would replace text the person never saw. It follows the waiting edit to its copy (`queue-and-verdicts/copy-kept-edits-follow`) or becomes one of its own, and an update queued exact is refused.
+
+**Tests:** `device/behind-a-create-live.test.ts › keeps an edit that goes on from text waiting to become a conflicted copy off the writer's text`, `device/behind-a-create-live.test.ts › holds what is typed over text whose conflicted copy the server refused, and keeps both in one copy once a release makes it`.
+
+### `queue-and-verdicts/waiting-copy-unchanged`
+
+Where a store follows no folder, when a caller queues an update of an item while an edit of an item waits to become a conflicted copy (`device/conflicted-copy-door`) or for the server to judge its base (`device/unproven-edit-released`, `device/write-unproven-blocked`, `queue-and-verdicts/keyed-create-edit-unshown`, `queue-and-verdicts/keyed-create-edit-unshown-exact`), a device MUST NOT send over a value of the server's item a value the update carries as the copy showed it.
+
+**Reason:** an app that saves a whole form sends back what its person left alone. That is no change of theirs, and sent as one it would put the waiting text over the server's.
+
+**Tests:** `device/behind-a-create-live.test.ts › lands only what a save of the whole form changed while the copy shows text waiting to become a conflicted copy`.
+
+### `queue-and-verdicts/refused-copy-holds-edits`
+
+While an edit is blocked or dead because the server refused its conflicted copy (`device/conflicted-copy-refused`), a device MUST hold each later unsent edit of the item that is sent as `device/unproven-edit-released` sends a released one, `blocked` with the reason `awaiting_dependency`.
+
+**Reason:** what the person types next goes on from the text of the refused copy, and would be refused with it. Held, it follows that text to the copy a release makes.
+
+**Tests:** `device/behind-a-create-live.test.ts › holds what is typed over text whose conflicted copy the server refused, and keeps both in one copy once a release makes it`.
+
+### `queue-and-verdicts/keyed-create-edit-shown`
+
+When this device's create carrying a natural key and no version above 0 is answered with a status other than `201`, and not as a repeat of a create that named the item's `id`, with an item that holds, once each later edit ahead is laid over it, for every property a later unsent edit based on version 0 changed, what the copy held when the edit was made or what the copy showed of an item under that key when the create was queued, a device MUST send that edit on the version the answer names, an edit queued exact among them.
+
+**Reason:** the edit then replaces only what the copy showed. An answer that changed nothing carries `acknowledged: true` for another writer's item as for a repeat of this device's create, and version 1 of another writer's item is one the copy never showed and the server may have thinned. An app that saves an item again by its natural key and then edits it made the edit on the new create, which shows less than the item the copy held. The server's value beneath one of this device's own waiting writes was not shown: a catch-up can have brought it since the person wrote over it.
+
+**Tests:** `device/behind-a-create-live.test.ts › sends each edit behind a keyed create that landed on an item the copy never showed on the version answered, where the item holds what the edits change as the copy showed it`, `› sends an edit behind a keyed create on the version answered where the item holds what the copy held of it when the create was queued`, `› lands a title saved with the unchanged body behind a keyed create, and makes one conflicted copy`.
+
+### `queue-and-verdicts/keyed-create-edit-same`
+
+When this device's create carrying a natural key and no version above 0 is answered with a status other than `201`, and not as a repeat of a create that named the item's `id`, with an item that holds, for every property a later unsent edit based on version 0 and not queued exact changed, the value the edit sends or one `queue-and-verdicts/keyed-create-edit-shown` names, a device MUST send that edit on the version the answer names.
+
+**Reason:** the edit replaces no value with another, so an app that saves again what the server already holds leaves nothing in the queue for a person to decide.
+
+**Tests:** `device/behind-a-create-live.test.ts › empties its queue each time an app saves items by natural key and then sends each one's unchanged body`.
+
 ### `queue-and-verdicts/create-repeat-edit-rebased`
 
-When the server answers this device's create of an item or an edge as a repeat it had already taken, a device MUST send each later unsent edit of it based on version 0 on version 1.
+When the server answers this device's create of an edge, or of an item under the `id` the create named, as a repeat it had already taken, a device MUST send each later unsent edit of it based on version 0 on version 1.
 
 **Reason:** a repeat is answered with the item or edge as it stands, whoever has written it since (`items/create-repeat` and `edges/id-repeat`); version 1 is the one that create made, and the server merges an item's edit against it, or refuses an edge's edit as stale wherever the edge has moved on.
 
@@ -2708,6 +2834,14 @@ When this device's edit of an edge is answered `accepted` or `merged` at version
 
 **Tests:** `device/queue.test.ts › sends a second edit of an edge on the version the first was answered with`, `› holds an edit behind one that went out unanswered, and sends it on that answer`.
 
+### `queue-and-verdicts/edge-delete-on-answer`
+
+When this device's edit of an edge is answered `accepted` or `merged` at version N, a device MUST send each later unsent delete of the edge that names version N − 1 on N, with the fingerprint of the answer.
+
+**Reason:** a delete of an edge a create drew names a version (`device/create-edge-edit-base`), and the version it named is gone once this device's own edit lands.
+
+**Tests:** `device/behind-a-create-live.test.ts › keeps a link another writer gave properties where a removal of it, drawn with a keyed create, waits behind the create, and removes it once the removal is released`.
+
 ### `queue-and-verdicts/edit-on-answer-kept`
 
 When an earlier edit of an item or an edge is answered `accepted` or `merged` at the version a later unsent edit is already based on, and for an item that version holds what the later edit read, a device MUST leave the later edit on that version.
@@ -2734,11 +2868,11 @@ When an earlier edit of an item or an edge is answered `conflicted` or `refused`
 
 ### `queue-and-verdicts/edit-back-to-base`
 
-When an earlier edit of an item or an edge is answered, blocked for a reason other than `credential_refused`, or made `dead`, and a later unsent edit not queued exact that carries a property the earlier one carries is based on a later version than the earlier one and is not sent on the answer, a device MUST send the later edit on the earlier edit's version, but where `queue-and-verdicts/edit-follows-copy` sends it to the conflicted copy.
+When an earlier edit of an item or an edge is answered, blocked for a reason other than `credential_refused`, or made `dead`, and a later unsent edit that carries a property the earlier one carries is based on a later version than the earlier one and is not sent on the answer, a device MUST send the later edit on the earlier edit's version, but where `queue-and-verdicts/edit-follows-copy` sends it to the conflicted copy, the later edit waits to become a conflicted copy or for the server to judge its base (`queue-and-verdicts/waiting-copy-version`), or the earlier edit names a base `queue-and-verdicts/keyed-create-edit-unshown`, `queue-and-verdicts/keyed-create-edit-unshown-exact` or `queue-and-verdicts/waiting-copy-edit-unshown` gave it.
 
-**Reason:** the later edit was made, for every property the earlier one carries, against that edit's value laid over the copy, not the server's, so on its own base the server would take the earlier value it carries as newer than the item's and apply it without a word; on the earlier base the server merges or conflicts on it.
+**Reason:** the later edit was made, for every property the earlier one carries, against that edit's value laid over the copy, not the server's, so on its own base the server would take the earlier value it carries as newer than the item's and apply it without a word; on the earlier base the server merges or conflicts on it, and refuses one queued exact (`queue-and-verdicts/exact-update-refused`).
 
-**Tests:** `device/queue.test.ts › sends an edit made after a catch-up back onto the base of the edit it was made against where that one conflicted`, `device/edge-replay.test.ts › keeps an edge receipt safe with grant blocked $grantBlocked and catch-up version $caughtUpVersion`, `device/grant-recovery.test.ts › holds a later edit while an earlier receipt lacks a grant after catch-up to %s`.
+**Tests:** `device/queue.test.ts › sends an edit made after a catch-up back onto the base of the edit it was made against where that one conflicted`, `device/update-exact-live.test.ts › refuses a queued exact edit made over this copy's own waiting text once another writer's change lies beneath it`, `device/edge-replay.test.ts › keeps an edge receipt safe with grant blocked $grantBlocked and catch-up version $caughtUpVersion`, `device/grant-recovery.test.ts › holds a later edit while an earlier receipt lacks a grant after catch-up to %s`, `device/behind-a-create-live.test.ts › keeps a save said to be read at a version the copy no longer shows as a conflicted copy, once the copy is made or the item moves`.
 
 ### `queue-and-verdicts/edit-follows-copy`
 
@@ -2770,7 +2904,7 @@ When a caller queues an update said to be read at a version above 0 and earlier 
 
 ### `queue-and-verdicts/as-read-bounds`
 
-If a caller queues an update said to be read at version 0 while the copy holds a later version, or at a version later than the one the copy holds, then a device MUST refuse it `invalid`, queueing nothing, but where `queue-and-verdicts/as-read-own-create` sends it on the version its create made.
+If a caller queues an update said to be read at version 0 while the copy holds a later version, or at a version later than the one the copy holds, then a device MUST refuse it `invalid`, queueing nothing, but where `queue-and-verdicts/as-read-own-create` sends it on the version its create made or `queue-and-verdicts/waiting-copy-late-save-kept` keeps it as a conflicted copy.
 
 **Reason:** no server mints 0 (`versions/create-claim-none`), and a version the copy has not reached was not read.
 
@@ -2778,7 +2912,7 @@ If a caller queues an update said to be read at version 0 while the copy holds a
 
 ### `queue-and-verdicts/as-read-own-create`
 
-When a caller queues an update said to be read at version 0 of an item this device created under the id its create named, and the copy either has yet to settle the server's answer to that create or has held the item ever since it did, a device MUST send it on the version that create made.
+When a caller queues an update said to be read at version 0 of an item this device created under the id its create named, and the copy either has yet to settle the server's answer to that create or has held the item ever since it did, a device MUST send it on the version that create made, but where `queue-and-verdicts/waiting-copy-late-save-kept` keeps it as a conflicted copy.
 
 **Reason:** the copy shows its own create at version 0 until the server answers it, so an editor that read the item then read at least what that create made, and the copy cannot tell what more; on that version the server merges the edit (`versions/merge-stale`), or conflicts on it, against anything written since, this device's own later edits and anything a catch-up brought before the create's answer included. A copy that let the item go after settling the answer keeps no record of the create, so an item that left the copy and came back falls under `queue-and-verdicts/as-read-bounds`, as does a create a natural key resolved to an item made elsewhere.
 
@@ -2984,7 +3118,7 @@ When a create's answer moves the copy onto another item, a device MUST report th
 
 ### `queue-and-verdicts/landed-refused`
 
-When the server refuses a create carrying a natural key `409 version_conflict` or `409 ancestor_unavailable` with `current.id` naming another item than the create's own, a device MUST give it the verdict `refused` with the server's code as its reason.
+When the server refuses a create carrying a natural key `409 version_conflict` or `409 ancestor_unavailable` with `current.id` naming another item than the create's own, a device MUST give it the verdict `refused` with the server's code as its reason, but where `queue-and-verdicts/keyed-create-edges-again` sends it again or `queue-and-verdicts/keyed-create-edges-landed` takes it as landed.
 
 **Reason:** the envelope names the item the key resolved (`versions/create-names-item`), which exists, and the same create sent again meets the same refusal, so there is nothing for a release to send. A blocked create would leave the copy holding one item twice, and an edit of the minted item refused `item_not_found`.
 
@@ -3156,7 +3290,7 @@ When the lookup of a create's natural key answers no item, a device MUST send th
 
 ### `queue-and-verdicts/keyed-create-lookup-unknown`
 
-If the server refuses the lookup of a create's natural key with a status no retry clears, `400`, `403`, `404` and `413` among them, but for a `400` or `413` to a lookup of more than one key (`queue-and-verdicts/keyed-create-lookup-halves`), or answers it in a shape the device cannot read, or the key names an empty `source` or `source_id`, or `GET /keys/current` will not name the source of a create naming none, then a device MUST send the create with no `tier`.
+If the server refuses the lookup of a create's natural key with a status no retry clears, `400`, `403`, `404` and `413` among them, but for a `400` or `413` to a lookup of more than one key (`queue-and-verdicts/keyed-create-lookup-halves`), or answers it in a shape the device cannot read, or the key names an empty `source` or `source_id`, or `GET /keys/current` will not name the source of a create naming none and no answer has told it (`queue-and-verdicts/keyed-create-source-learned`), then a device MUST send the create with no `tier`.
 
 **Reason:** the copy cannot say whether an item holds the key. Sent with no tier, an item a person placed keeps its tier as it stands (`items/tier-upsert`), and a new item takes the credential's `default_tier` or its mapping's tier (`items/tier-connector`); moving an item a person placed is the harm, and a new item at another tier the lesser one. A refusal that no retry clears would otherwise hold the queue for good.
 
@@ -3185,6 +3319,78 @@ If the server answers the lookup of a create's natural key `401` naming its cont
 **Reason:** the lookup is the first step of sending the create, and its `401` is that write's, as `queue-and-verdicts/credential-blocks-queue` says of a write. Released, the create is looked up again, since it was never sent.
 
 **Tests:** `device/queue.test.ts › parks the queue when the lookup of a create's natural key refuses the credential`.
+
+### `queue-and-verdicts/keyed-create-edges-lookup`
+
+When a device first sends a create that carries a `source_id` and names `edges`, a device MUST first ask `POST /items/lookup` with `include: ["edges"]` for the item that holds the natural key.
+
+**Reason:** the server replaces the edges of each type such a create names (`items/update-inline-edges-all`), so the device asks which edges stand, whether or not the create names a tier and whether or not the copy holds the item. The keys of several such creates of one type and source are asked together, in requests of at most 100 keys and 256 KiB, since each answer carries up to 50 edges of each type. A create never sent is asked about again in a later drain, and one whose key this device's own write may have moved is asked about again in the same drain. No page carries such a create (`queue-and-verdicts/create-pages`), so a first sync of them sends one request more for each hundred.
+
+**Tests:** `device/create-edges-read-live.test.ts › keeps each edge the copy did not show with a create by natural key, and lands the rest of the create and the edits behind it`, `› takes a create by natural key that names every edge its item holds, with or without another, whether or not the copy holds the item`, `› reads the edges under a natural key again once an edit in the queue ahead has moved another item onto it`.
+
+### `queue-and-verdicts/keyed-create-names-edges`
+
+When a device first sends a create that carries a `source_id` and names `edges`, a device MUST name under `read_edges`, for each edge type the create names, each of the item's edges of that type the lookup gives, by its `id` and `version`, but one `queue-and-verdicts/keyed-create-edge-alone` leaves out.
+
+**Reason:** the server refuses the create `409 version_conflict` where the item holds any other edge of the type (`edges/inline-read-upsert-stale`), one drawn after the lookup among them, so the create never deletes an edge the device has not judged.
+
+**Tests:** `device/create-edges-read-live.test.ts › takes a create by natural key that names every edge its item holds, with or without another, whether or not the copy holds the item`, `› removes an edge the copy showed when a create by natural key left it out`, `› takes a create by natural key behind this device's own writes to the edges it replaces`, `› reads every edge of an item that holds more than one page of them before it sends a create by its natural key`, `› sends a create by natural key whose answer was lost again as it first went, and it is taken`.
+
+### `queue-and-verdicts/keyed-create-keeps-edges`
+
+When a device first sends a create that carries a `source_id` and names `edges`, a device MUST list under `edges`, beside the to items the create names, the to item of each edge the lookup gives of an item out of the bin that the copy did not show the item with, under the same properties, when the create was queued, but one `queue-and-verdicts/keyed-create-edge-alone` leaves out.
+
+**Reason:** a listed edge stays with its `id` and properties (`items/update-inline-edges-keep`), so nobody loses an edge the person never saw, and the rest of the create and the edits behind it land with nobody asked. An edge the copy showed and the create leaves out is removed. An edge the copy held beneath one of this device's own waiting writes counts as shown, and one another writer has changed since does not. Where the create names no source and the device did not know its credential's when the create was queued, it keeps what the copy showed of each item under the `source_id`, and judges by the one of that source once it is known. A create lands on no item in the bin, and one the server makes in its place takes none of its edges. An edge to an item whose type the credential may not read cannot be listed (`edges/end-to-hidden`), so the server refuses that create `404 item_not_found` and the edge stays.
+
+**Tests:** `device/create-edges-read-live.test.ts › keeps each edge the copy did not show with a create by natural key, and lands the rest of the create and the edits behind it`, `› keeps an edge the copy did not show to an item in the bin`, `› keeps an edge another writer changed since the copy showed it with a create by natural key`, `› keeps the edges of both devices where two save one natural key offline with different edges`, `› removes an edge it kept with a create by natural key made again once the copy shows it`, `› replaces the edges the copy showed with a create queued before the device knew its key's source`, `device/create-edges-read-live.test.ts › saves an item twice with a key that cannot read the item an unseen edge leads to, and keeps the edge`.
+
+### `queue-and-verdicts/keyed-create-edge-alone`
+
+If the item holds an edge the copy did not show, of a type that lets a from item hold one edge, and the create names another to item for that type, then a device MUST name that edge neither under `edges` nor under `read_edges`.
+
+**Reason:** the two edges cannot both stand, so the server refuses the create `409 version_conflict` and the item keeps the edge it holds. Once the copy shows that edge, the same create made again, or released where it is blocked, replaces it.
+
+**Tests:** `device/create-edges-read-live.test.ts › refuses a create by natural key whose edge cannot stand beside one the copy did not show, until the copy shows it`.
+
+### `queue-and-verdicts/keyed-create-edges-again`
+
+If the server refuses `409 version_conflict` a create that names `read_edges`, and a fresh lookup gives edges for which the device would name others, then a device MUST send the create again under a fresh idempotency key, naming those, up to three times in a drain.
+
+**Reason:** another writer can draw or change an edge between the lookup and the send. The refusal wrote nothing, and the person has nothing to decide that the device cannot. A create refused for another reason, or with edges the credential cannot read, is given the same edges by the lookup, so it is not sent again.
+
+**Tests:** `device/create-edges-read-live.test.ts › reads the edges again and sends a create by natural key again where another writer draws one after the read, and stops after four sends`.
+
+### `queue-and-verdicts/keyed-create-source-learned`
+
+When the server names no source for a device's credential, and answers a create that carries a `source_id` and names no `source` or `id` with an item, or refuses it `409 version_conflict` naming one, a device MUST look the credential's later creates up under that item's source.
+
+**Reason:** `GET /keys/current` answers no app's token (`keys-and-oauth/current-key-app`), and such a create resolves only an item under the credential's own source (`items/source-own`). A renewed token keeps the source.
+
+**Tests:** `device/create-edges-read-live.test.ts › saves an item by natural key under an app's token, which the server names no source for, keeping the edges the copy did not show`.
+
+### `queue-and-verdicts/keyed-create-edges-unread`
+
+If the server refuses the lookup `queue-and-verdicts/keyed-create-edges-lookup` describes with a status no retry clears, or nothing has told the device the source of a create naming none, then a device MUST name an empty list under `read_edges` for each edge type the create names.
+
+**Reason:** the device cannot say which edges the item holds. The server makes a new item from the create as from any other (`edges/inline-read-create-match`), and refuses one that would replace an edge.
+
+**Tests:** `device/queue.test.ts › names no edge as read in a create that names edges where a lookup cannot say which its item holds`.
+
+### `queue-and-verdicts/keyed-create-edges-landed`
+
+If the server refuses `409 version_conflict` a create that names `read_edges` and was sent before without an answer, and a read of the item the answer names finds each property, tier and own time the create sent, each edge it listed, and none it read and left out, then a device MUST give the create the verdict `accepted`.
+
+**Reason:** the server keeps the answer under an `Idempotency-Key` only for a time (`items/idempotency-expired`). After that, the create meets the edges its own first send drew. An edge another writer has drawn since does not undo it. The server takes no state and no place on an item a create lands on, so neither is compared.
+
+**Tests:** `device/create-edges-read-live.test.ts › accepts a create by natural key sent again once the server keeps no answer under its key, where the item holds what the create sent, and refuses one another writer overtook`.
+
+### `queue-and-verdicts/keyed-create-edges-released`
+
+When a caller releases a create that names `read_edges` and is blocked `conflict_unresolved`, a device MUST send it naming the edges `queue-and-verdicts/keyed-create-names-edges` and `queue-and-verdicts/keyed-create-keeps-edges` give for what the copy shows at the release.
+
+**Reason:** a create that names the `id` of the item its natural key holds is blocked rather than refused. The person who releases it decides on the edges the copy shows them then.
+
+**Tests:** `device/create-edges-read-live.test.ts › refuses a create by natural key whose edge cannot stand beside one the copy did not show, until the copy shows it`.
 
 ### `queue-and-verdicts/create-outside-pinned`
 

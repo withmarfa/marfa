@@ -9522,6 +9522,34 @@ describe("a create the slice does not hold", () => {
     }
   });
 
+  it("names no edge as read in a create that names edges where a lookup cannot say which its item holds", async () => {
+    harness = await feedSlice("queue-keyed-create-edges-unread");
+    const { device, server } = harness;
+    const created = await device.create({
+      type: "core.note",
+      properties: { title: "linked" },
+      source: "notes",
+      sourceId: "linked.md",
+      edges: { references: [FEED] },
+    });
+    if (!created.ok) throw new Error(JSON.stringify(created));
+    scriptWrites(server, {
+      create: [refusal(409, "version_conflict", "The edges differ")],
+      lookup: [answers.forbidden("type_not_permitted")],
+    });
+    await device.drain();
+    expect(
+      server.requests
+        .filter(
+          (request) =>
+            request.method === "POST" && request.pathname === "/items",
+        )
+        .map((request) => (JSON.parse(request.body) as object) ?? {}),
+    ).toMatchObject([
+      { edges: { references: [FEED] }, read_edges: { references: [] } },
+    ]);
+  });
+
   it("asks again in halves when a lookup of several keys is refused, and sends a key refused alone with no tier", async () => {
     harness = await feedSlice("queue-keyed-create-lookup-halves");
     const { device, server } = harness;
