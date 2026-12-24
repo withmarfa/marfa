@@ -6,7 +6,7 @@ use super::rows::WAITING;
 use super::stamps::{Stamp, beneath_edge, beneath_item, stamp};
 use super::time::now_millis;
 use crate::error::CoreError;
-use crate::model::{Edge, Item, ItemState, QueuedWrite, Subject, WriteKind};
+use crate::model::{BlockedReason, Edge, Item, ItemState, QueuedWrite, Subject, WriteKind};
 use crate::wire::EventPayload;
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -2911,25 +2911,62 @@ pub(crate) fn keep_unproven(conn: &Connection, row: &QueuedWrite) -> Result<(), 
     set_phase(conn, &row.id, Phase::Unproven)
 }
 
+type StoredRecovery = (Option<String>, String, Option<String>, String);
+
+fn parse_recovery((copy, copy_id, found_id, phase): StoredRecovery) -> Result<Recovery, CoreError> {
+    Ok(Recovery {
+        copy: copy.as_deref().map(serde_json::from_str).transpose()?,
+        copy_id,
+        found_id,
+        phase: Phase::named(&phase)?,
+    })
+}
+
 pub(crate) fn recovery(conn: &Connection, write_id: &str) -> Result<Option<Recovery>, CoreError> {
-    let found: Option<(Option<String>, String, Option<String>, String)> = conn
+    conn.prepare_cached(
+        "SELECT copy, copy_id, found_id, phase FROM recoveries WHERE write_id = ?1",
+    )?
+    .query_row([write_id], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    })
+    .optional()?
+    .map(parse_recovery)
+    .transpose()
+}
+
+/// Lets go of a record that does not parse, which would fail every send of its write; answers whether it did. An error SQLite gives is no proof about the record.
+pub(crate) fn let_go_unread(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
+    let stored = conn
         .prepare_cached(
-            "SELECT copy, copy_id, found_id, phase FROM recoveries WHERE write_id = ?1",
+            "SELECT copy, copy_id, found_id, phase, next_base FROM recoveries WHERE write_id = ?1",
         )?
         .query_row([write_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            let stored: StoredRecovery = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+            Ok((stored, row.get::<_, Option<String>>(4)?))
         })
-        .optional()?;
-    found
-        .map(|(copy, copy_id, found_id, phase)| {
-            Ok(Recovery {
-                copy: copy.as_deref().map(serde_json::from_str).transpose()?,
-                copy_id,
-                found_id,
-                phase: Phase::named(&phase)?,
-            })
-        })
-        .transpose()
+        .optional();
+    let reads = match stored {
+        Ok(None) => true,
+        Ok(Some((stored, next))) => {
+            parse_recovery(stored).is_ok() && next.is_none_or(|next| parse_next_base(&next).is_ok())
+        }
+        Err(error) if error.sqlite_error_code().is_some() => return Err(error.into()),
+        Err(_) => false,
+    };
+    if reads {
+        return Ok(false);
+    }
+    forget_recovery(conn, write_id)?;
+    Ok(true)
+}
+
+/// Whether a write blocked `server_restored` lacks the record it was kept with. A refused create of a conflicted copy never has one.
+pub(crate) fn record_lost(conn: &Connection, write: &QueuedWrite) -> Result<bool, CoreError> {
+    Ok(
+        write.blocked_reason() == Some(BlockedReason::ServerRestored)
+            && write.body.get("conflicted_copy_of").is_none()
+            && recovery(conn, &write.id)?.is_none(),
+    )
 }
 
 pub(crate) fn set_phase(conn: &Connection, write_id: &str, phase: Phase) -> Result<(), CoreError> {
@@ -3099,6 +3136,14 @@ pub(crate) fn set_next_base(
     Ok(())
 }
 
+fn parse_next_base(next: &str) -> Result<(i64, serde_json::Value), CoreError> {
+    let next: serde_json::Value = serde_json::from_str(next)?;
+    let version = next["version"]
+        .as_i64()
+        .ok_or_else(|| CoreError::Store("a recovery's next base names no version".into()))?;
+    Ok((version, next))
+}
+
 /// `device/restored-lifecycle-changed-base` and `device/restored-edge-changed-base`.
 pub(crate) fn take_next_base(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
     let next: Option<Option<String>> = conn
@@ -3108,10 +3153,7 @@ pub(crate) fn take_next_base(conn: &Connection, write_id: &str) -> Result<(), Co
     let Some(Some(next)) = next else {
         return Ok(());
     };
-    let next: serde_json::Value = serde_json::from_str(&next)?;
-    let version = next["version"]
-        .as_i64()
-        .ok_or_else(|| CoreError::Store("a recovery's next base names no version".into()))?;
+    let (version, next) = parse_next_base(&next)?;
     super::queue::set_base(conn, write_id, version, next["fingerprint"].as_str())?;
     super::queue::set_payload(conn, write_id, &next["body"].to_string())?;
     if let Some(kind) = next["kind"].as_str() {

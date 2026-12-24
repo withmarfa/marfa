@@ -8,10 +8,7 @@ use super::reach::{edge_write_ends, let_go_of_ends};
 use super::rows::remove_item;
 use super::stamps::{Owed, owe_read_back, settle_read_back};
 use super::verdicts::{RECEIPT_PENDING, held_for, take_out};
-use super::write_state::{
-    READ_REVISION, REFUSED_WHEN_MOVED, RESENT_AT_VERSION, SENT_AS, SENT_AT_VERSION, SENT_SOURCE,
-    forget_write_state,
-};
+use super::write_state::{WRITE_STATE, forget_write_state};
 use crate::error::CoreError;
 use crate::model::{EdgeDraft, Subject, Verdict, WriteKind};
 use rusqlite::{Connection, named_params, params};
@@ -178,18 +175,7 @@ pub(super) fn forget_answered_inner(
         let pass = forget_answered_once(conn, only, except)?;
         if pass == 0 {
             if clean_effects {
-                for prefix in [
-                    "dead_effect/",
-                    "chosen_tier/",
-                    SENT_AS,
-                    SENT_SOURCE,
-                    SENT_AT_VERSION,
-                    RESENT_AT_VERSION,
-                    READ_REVISION,
-                    REFUSED_WHEN_MOVED,
-                    "cleared_time/",
-                    "bytes_sent_again/",
-                ] {
+                for prefix in WRITE_STATE.into_iter().chain(["dead_effect/"]) {
                     conn.execute(
                         "DELETE FROM main.meta
                           WHERE key >= :prefix AND key < :end

@@ -904,6 +904,66 @@ describe("a narrowed copy kept by catch-up", () => {
     expect(await heldIds(harness!)).toEqual([id(1)]);
   });
 
+  async function createPointingOut(label: string): Promise<string> {
+    const log: SseFrame[] = [];
+    harness = await folderHarness(label, {
+      settings: { query: { types: ["core.note"], filter: TAGGED_A } },
+      items: {
+        "core.note": [note(2, "target", ["a"]), note(3, "witness", ["a"])],
+      },
+      events: [copyHeldLog(log)],
+    });
+    harness.server.answer(
+      "POST",
+      "/items",
+      refusal(422, "idempotency_key_reused", "The key was used"),
+    );
+    scriptFolderWrites(harness);
+    const device = harness.folder.device();
+    const created = value(
+      await device.create({
+        type: "core.note",
+        properties: { title: "new" },
+        edges: { references: [id(2)] },
+      }),
+    );
+    for (const [at, n, title] of [
+      ["2", 2, "target"],
+      ["3", 3, "witness"],
+    ] as const) {
+      log.push(
+        copyItemEvent(
+          at,
+          "metadata.changed",
+          wireItem(note(n, title, ["b"]).item),
+          { tags: ["b"] },
+        ),
+      );
+    }
+    value(await device.catchUp());
+    return String(created.id);
+  }
+
+  it("keeps the item an edge of a waiting create points to when an event takes it out of the query", async () => {
+    await createPointingOut("copy-query-create-target");
+    const held = await heldIds(harness!);
+    // The witness: the same event lets go of an item no write names.
+    expect(held).not.toContain(id(3));
+    expect(held).toContain(id(2));
+  });
+
+  it("lets go of the item an edge of a create points to once the create is withdrawn", async () => {
+    const create = await createPointingOut("copy-query-create-withdrawn");
+    const device = harness!.folder.device();
+    value(await device.drain());
+    expect(value(await device.queue())[0]?.verdict).toBe("blocked");
+    // The witness: while it waits, blocked, the create keeps the target.
+    expect(await heldIds(harness!)).toContain(id(2));
+
+    expect(value(await device.withdraw(create))).toEqual([create]);
+    expect(await heldIds(harness!)).toEqual([]);
+  });
+
   it("pins a create the query does not show, and holds it past its echo", async () => {
     const log = await narrowed("copy-query-create", [note(1, "kept", ["a"])]);
     const device = harness!.folder.device();
