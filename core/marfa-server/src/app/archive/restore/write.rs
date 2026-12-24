@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use arc_swap::ArcSwap;
 use flate2::read::MultiGzDecoder;
+use marfa_rules::catalog::Catalog as Rules;
 use serde_json::{Value, json};
 
 use super::intake::{Ids, LINE_FILES, LineFile, Received, Registrations, bits};
@@ -81,6 +82,7 @@ pub(super) struct Archive {
     spools: [Scratch; LINE_FILES.len()],
     snapshots: Ids,
     mark_types: HashMap<String, String>,
+    item_ids: Ids,
     skipped: Vec<String>,
     unknown_kinds: Vec<String>,
     version: u64,
@@ -94,6 +96,7 @@ impl Archive {
             spools,
             snapshots,
             mark_types,
+            item_ids,
             carried,
             skipped,
             unknown_kinds,
@@ -104,6 +107,7 @@ impl Archive {
             spools,
             snapshots,
             mark_types,
+            item_ids,
             skipped,
             unknown_kinds,
             version: manifest.version,
@@ -130,8 +134,10 @@ pub(super) struct Commit {
 struct Registered {
     types_registered: usize,
     types_skipped: usize,
+    types_kept: Vec<String>,
     edge_types_registered: usize,
     edge_types_skipped: usize,
+    edge_types_kept: Vec<String>,
 }
 
 struct Connected {
@@ -151,6 +157,7 @@ struct Configured {
 struct Items {
     imported: usize,
     duplicates: usize,
+    links_taken: Vec<Value>,
     written: HashMap<u128, i64>,
 }
 
@@ -227,7 +234,9 @@ impl Commit {
                 &unit.caller.credential_handle(),
                 &unit.at,
             )?;
-            let items = self.restore_items(unit, &catalog)?;
+            let archived_rules = (!registered.types_kept.is_empty())
+                .then(|| types::write::archived_rules(&catalog, &self.archive.registrations.types));
+            let items = self.restore_items(unit, &catalog, archived_rules.as_ref())?;
             let edges = self.restore_edges(unit, &catalog)?;
             let agreements = self.restore_agreements(unit)?;
             let (rows_imported, rows_skipped) = self.restore_rows(unit, &catalog, &items)?;
@@ -277,17 +286,17 @@ impl Commit {
         types_plan: types::write::Restoring,
         edges_plan: edge_types::Restoring,
     ) -> Result<Registered> {
-        let (types_registered, types_skipped) = (types_plan.registered(), types_plan.skipped);
-        let (edge_types_registered, edge_types_skipped) =
-            (edges_plan.registered(), edges_plan.skipped);
+        let registered = Registered {
+            types_registered: types_plan.registered(),
+            types_skipped: types_plan.skipped,
+            types_kept: types_plan.kept.clone(),
+            edge_types_registered: edges_plan.registered(),
+            edge_types_skipped: edges_plan.skipped,
+            edge_types_kept: edges_plan.kept.clone(),
+        };
         types::write::write_restored(unit, &self.cache, before, types_plan)?;
         edge_types::write_restored(unit, edges_plan)?;
-        Ok(Registered {
-            types_registered,
-            types_skipped,
-            edge_types_registered,
-            edge_types_skipped,
-        })
+        Ok(registered)
     }
 
     fn restore_icons(&self, unit: &Unit<'_, '_>, catalog: &Catalog) -> Result<Counted> {
@@ -326,7 +335,7 @@ impl Commit {
         let (tx, registrations) = (unit.tx(), &self.archive.registrations);
         let named = sources::restore(tx, &unit.at, &registrations.sources)?;
         let (plugins_recorded, plugins_skipped) =
-            plugins::restore(tx, &registrations.plugins, &unit.at, catalog)?;
+            plugins::restore(tx, &registrations.plugins, &unit.at)?;
         let plugins_added = plugins_recorded.len();
         let connector_secrets_to_set = connector_settings::restore(
             tx,
@@ -337,6 +346,7 @@ impl Commit {
         let (mappings_added, mappings_skipped) = crate::app::mapping::restore(
             tx,
             &registrations.mappings,
+            &plugins_recorded,
             &unit.at,
             &unit.caller,
             &catalog.rules,
@@ -405,11 +415,17 @@ impl Commit {
         Ok(bound)
     }
 
-    fn restore_items(&self, unit: &Unit<'_, '_>, catalog: &Catalog) -> Result<Items> {
+    fn restore_items(
+        &self,
+        unit: &Unit<'_, '_>,
+        catalog: &Catalog,
+        archived_rules: Option<&Rules>,
+    ) -> Result<Items> {
         let (tx, spools, cap) = (unit.tx(), &self.archive.spools, self.cap);
         let retained_from = self.settings.clock.latest();
         let held = restored::held_snapshots(tx, self.archive.snapshots.each())?;
         let (mut imported, mut duplicates) = (0usize, 0usize);
+        let mut links_taken = Vec::new();
         let mut written: HashMap<u128, i64> = HashMap::new();
         for (row, line) in lines(&spools[LineFile::Items.slot()])?.enumerate() {
             let line = line?;
@@ -421,6 +437,7 @@ impl Commit {
                 &line,
                 &self.archive.mark_types,
                 &retained_from,
+                archived_rules,
             )? {
                 Restored::Written(seq) => {
                     imported += 1;
@@ -432,7 +449,13 @@ impl Commit {
                         written.insert(id, seq);
                     }
                 }
-                Restored::Duplicate => duplicates += 1,
+                Restored::LinkHeldBy(holder) if self.archive.item_ids.contains(&holder) => {
+                    links_taken.push(json!({
+                        "item_id": line.pointer("/item/id"),
+                        "held_by": holder,
+                    }));
+                }
+                Restored::Duplicate | Restored::LinkHeldBy(_) => duplicates += 1,
             }
             if (row + 1) % SETTLE_EVERY == 0 {
                 restored::settle(tx, catalog)?;
@@ -449,6 +472,7 @@ impl Commit {
         Ok(Items {
             imported,
             duplicates,
+            links_taken,
             written,
         })
     }
@@ -587,6 +611,10 @@ impl Commit {
             "entries_skipped": self.archive.skipped,
             "line_kinds_skipped": self.archive.unknown_kinds,
         });
+        // One literal of every member passes the macro's recursion limit.
+        answer["links_taken"] = json!(items.links_taken);
+        answer["types_kept"] = json!(registered.types_kept);
+        answer["edge_types_kept"] = json!(registered.edge_types_kept);
         if !unwritable.is_empty() {
             answer["types_without_writer"] = json!(unwritable);
         }

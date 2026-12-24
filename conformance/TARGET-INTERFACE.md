@@ -468,6 +468,10 @@ stays because that thing is what it checks.
   schema version back to 18 (`asStoreBeforeFingerprints`), so that the next
   open upgrades a copy a build before fingerprints wrote. No command can make
   an earlier schema's store.
+- `device/server-restored-shown-live.test.ts`, "lets go of a row and a table an
+  earlier release left set aside at the next catch-up, and sends the row write
+  they held", writes the rows of a device's store that such a release left. No
+  command makes them, because this build lets them go.
 - `device/folders-unproven-restores.test.ts` drops the `bases` column of a
   folder's own store and sets its schema version back to 19
   (`asStoreBeforeFolderBases`), so that the next open seeds the record of

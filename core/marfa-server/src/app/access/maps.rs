@@ -49,6 +49,10 @@ impl Map {
         Value::Object(self.0.clone())
     }
 
+    pub fn remove(&mut self, name: &str) -> bool {
+        self.0.remove(name).is_some()
+    }
+
     pub fn grants_any(&self) -> bool {
         self.0
             .values()

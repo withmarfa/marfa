@@ -88,7 +88,7 @@ pub(super) fn take(
     leave_skipped: bool,
     stop: &AtomicBool,
 ) -> Result<Taken> {
-    if leave_skipped && untouched(core, catalog, slice, kind, payload)? {
+    if leave_skipped && untouched(core, context, catalog, slice, kind, payload)? {
         let conn = core.conn()?;
         if !(store::restored::removes_row(kind) && store::restored::restore_held(&conn)?) {
             store::restored::receipts_seen(&conn, kind, payload)?;
@@ -207,6 +207,10 @@ pub(super) fn take(
             if !restore_found {
                 store::restored::receipts_seen_in(tx, kind, payload, life.as_deref())?;
             }
+            // A fill lets go of what it set aside only once it has compared it.
+            if !context.building() {
+                store::restored::let_go_shown_by(tx, payload)?;
+            }
             if removes {
                 store::fill_aside::let_go_removed(tx, payload)?;
             }
@@ -240,6 +244,7 @@ pub(super) fn take(
 
 fn untouched(
     core: &Core,
+    context: &Context,
     catalog: &Catalog,
     slice: &Slice,
     kind: &str,
@@ -251,7 +256,9 @@ fn untouched(
     if !ITEM_CHANGES.contains(&kind) || in_slice(catalog, slice, item)? {
         return Ok(false);
     }
-    store::holds_nothing_of(&*core.conn()?, &item.id)
+    let conn = core.conn()?;
+    Ok(store::holds_nothing_of(&conn, &item.id)?
+        && (context.building() || store::restored::held_item(&conn, &item.id)?.is_none()))
 }
 
 pub(super) fn in_slice(catalog: &Catalog, slice: &Slice, item: &WireItem) -> Result<bool> {

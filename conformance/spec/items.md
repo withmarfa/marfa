@@ -796,6 +796,14 @@ When a write names a property whose value is a whole number written with the sho
 
 **Tests:** `compliance/exact-integers.test.ts › keeps %s as the number a float holds`, `› leaves the digits of a string alone`, `device/property-validation-live.test.ts › keeps %s on both paths as the same stored number`, `› keeps a large number in the digits a float is served as inside an array and a nested object on both paths`, `› holds the digits %s as written on the server and in the local item, before and after a drain`.
 
+### `items/property-named-as-own-field`
+
+While an item holds a property whose name `types/field-shadows-item` lists, the server MUST answer the item's own field under that name at the top level of the item, and the property under `properties`.
+
+**Reason:** a type stored before a release reserved a name keeps its field of that name (`types/replace-reserved-name-held`). A filter and a sort name the property as `properties.<name>`, so the two never meet.
+
+**Tests:** `compliance/restore-definitions.test.ts › answers an item's own field apart from a property of the same name, and filters by the property`.
+
 ### `items/property-name-empty`
 
 If a write names a property with no characters, other than an archive restore, then the server MUST answer `400 validation_error`.

@@ -186,7 +186,7 @@ fn presented(tx: &Transaction<'_>, installed: &Installed, catalog: &Catalog) -> 
     }))
 }
 
-fn connector_of(bundle: &Obj) -> Option<&Obj> {
+pub(crate) fn connector_of(bundle: &Obj) -> Option<&Obj> {
     bundle.get("connector").and_then(Value::as_object)
 }
 
@@ -594,11 +594,12 @@ pub fn archived(body: &Value, row: usize) -> std::result::Result<Archived, Strin
         .and_then(Value::as_object)
         .ok_or("names no bundle")?
         .clone();
-    if !plugin::bundle_faults(&bundle).is_empty() {
-        return Err("carries a bundle this server does not install".into());
-    }
-    let name = read("name").ok_or("names no name")?;
-    let version = read("version").ok_or("names no version")?;
+    let name = read("name")
+        .filter(|name| plugin::is_name(name))
+        .ok_or("names no name")?;
+    let version = read("version")
+        .filter(|version| Version::parse(version).is_some())
+        .ok_or("names no version")?;
     if bundle.get("name").and_then(Value::as_str) != Some(name.as_str())
         || bundle.get("version").and_then(Value::as_str) != Some(version.as_str())
     {
@@ -607,11 +608,7 @@ pub fn archived(body: &Value, row: usize) -> std::result::Result<Archived, Strin
     let edge_types = line
         .get("edge_types")
         .and_then(edge_type_names)
-        .filter(|names| {
-            names
-                .iter()
-                .all(|id| marfa_rules::schema::edge_id(id) && !plugin::is_shipped_edge(id))
-        })
+        .filter(|names| names.iter().all(|id| marfa_rules::schema::edge_id(id)))
         .filter(|names| {
             bundle_ids(&bundle, "edge_types")
                 .iter()
@@ -649,41 +646,24 @@ pub fn archived(body: &Value, row: usize) -> std::result::Result<Archived, Strin
     })
 }
 
-/// Each restored record's bundle judged as installing it judges its definitions on their own: a
-/// stored bundle is history, so a parent it names that no type holds now is not required.
-pub fn judge_restored(
-    before: &Catalog,
-    archived_types: &[Obj],
-    archived: &[Archived],
-) -> Result<()> {
-    let base = marfa_rules::schema::with_set_stored(&before.types, archived_types);
+pub fn judge_restored(tx: &Transaction<'_>, archived: &[Archived]) -> Result<()> {
     for line in archived {
-        let bundle = &line.line.manifest;
-        let definitions = bundle_objects(bundle, "types");
-        let held = marfa_rules::schema::with_set_stored(&base, &definitions);
-        let on_their_own: Vec<Obj> = definitions
-            .into_iter()
-            .map(|mut definition| {
-                let gone = definition
-                    .get("parent")
-                    .and_then(Value::as_str)
-                    .is_some_and(|parent| !held.contains(parent));
-                if gone {
-                    definition.remove("parent");
-                }
-                definition
-            })
-            .collect();
-        types::write::judge_bundle_types(&base, &on_their_own)
-            .and_then(|()| edge_types::judge_bundle(&bundle_objects(bundle, "edge_types")))
-            .map_err(|refused| {
-                Refusal::validation(format!(
-                    "The archive holds plugin {} with a bundle installing would refuse: {}",
-                    line.name, refused.message
-                ))
-                .with_detail("entry", "instance.ndjson.gz")
-                .with_detail("name", line.name.as_str())
-            })?;
+        if row(tx, &line.name)?.is_some() {
+            continue;
+        }
+        let faults = plugin::restored_bundle_faults(&line.line.manifest);
+        if !faults.is_empty() {
+            return Err(Refusal::validation(format!(
+                "Line {} of instance.ndjson.gz holds plugin {} with a bundle no restore takes: {}.",
+                line.row,
+                line.name,
+                paths_of(&faults)
+            ))
+            .with_detail("entry", "instance.ndjson.gz")
+            .with_detail("line", line.row)
+            .with_detail("name", line.name.as_str())
+            .with_detail("errors", problems_json(&faults)));
+        }
     }
     Ok(())
 }
@@ -707,7 +687,6 @@ pub fn restore(
     tx: &Transaction<'_>,
     archived: &[Archived],
     at: &str,
-    catalog: &Catalog,
 ) -> Result<(Vec<String>, usize)> {
     let (mut added, mut held) = (Vec::new(), 0);
     let mut connectors = Vec::new();
@@ -737,19 +716,6 @@ pub fn restore(
                 Value::from(installed.edge_types.clone()).to_string(),
             ],
         )?;
-        let faults = default_faults(catalog, &installed.manifest);
-        if !faults.is_empty() {
-            return Err(Refusal::validation(format!(
-                "Line {} of instance.ndjson.gz holds plugin {} whose connector holds a default mapping this instance refuses: {}.",
-                line.row,
-                installed.name,
-                paths_of(&faults)
-            ))
-            .with_detail("entry", "instance.ndjson.gz")
-            .with_detail("line", line.row)
-            .with_detail("name", installed.name.as_str())
-            .with_detail("errors", problems_json(&faults)));
-        }
         if let Some(source) =
             connector_of(&installed.manifest).and_then(marfa_rules::plugin_connector::source)
         {

@@ -414,6 +414,43 @@ describe("marfa_restore_backup restores a backup by name", () => {
     expect(restored.status).toBe("restored");
   });
 
+  it("names in the preview each type the instance defines differently from the backup, as the restore then does", async () => {
+    const { working } = clientsFor(origin);
+    const id = "user.previewed";
+    const fields = { title: { type: "string" as const } };
+    const registered = await working.registerType({ id, fields });
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    await origin.advanceClock(2000);
+    const name = await backedUp();
+    const { connection } = await appAdmin(origin);
+    const same = await previewed(connection, backup(name));
+    expect(same.types_kept).toEqual([]);
+
+    const changed = await working.replaceType(id, {
+      id,
+      description: "Changed since the backup.",
+      fields,
+    });
+    expect(changed.status, JSON.stringify(changed.error)).toBe(200);
+    const shown = await previewed(connection, backup(name));
+    expect(shown).toMatchObject({ types_kept: [id], edge_types_kept: [] });
+    const restored = toolResult(
+      await callTool(
+        connection,
+        RESTORE,
+        backup(name, { confirm: shown.confirm }),
+      ),
+    );
+    expect(restored).toMatchObject({
+      status: "restored",
+      types_kept: [id],
+      edge_types_kept: [],
+    });
+    expect((await working.getType(id)).data.description).toBe(
+      "Changed since the backup.",
+    );
+  });
+
   it("answers a stale confirmation with a new preview when allow_missing_files differs from the preview's", async () => {
     const { connection } = await appAdmin(target);
     const shown = await previewed(connection, backup(first));

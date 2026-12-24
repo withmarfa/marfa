@@ -7,17 +7,17 @@ use serde_json::{Map, Value, json};
 
 use super::compat::inherited_shape_conflicts;
 use super::field::{Shape, Stray, label_issue, normalize_field, validate_field_shape};
+use super::form;
 use super::registry::Ancestry;
-use super::tables::judge_tables;
+use super::tables::{judge_tables, stored_tables};
 use super::{
-    Issue, Limits, MAX_FEED_DAYS, MAX_FIELD_DESCRIPTION_LENGTH, MAX_GUIDANCE_LENGTH,
-    MAX_POLICY_DAYS, MAX_POLICY_VERSIONS, MAX_STATUS_WORD_DESCRIPTION_LENGTH,
-    MAX_TYPE_DESCRIPTION_LENGTH, MERGE_STRATEGIES, Obj, REFUSED_TYPE_KEYS, Registry, TYPE_ROLES,
-    as_obj, describe, icon_issue, kind, length_issue, names, number, required, text, unread_keys,
-    whole,
+    Issue, MAX_FEED_DAYS, MAX_FIELD_DESCRIPTION_LENGTH, MAX_GUIDANCE_LENGTH, MAX_POLICY_DAYS,
+    MAX_POLICY_VERSIONS, MAX_STATUS_WORD_DESCRIPTION_LENGTH, MAX_TYPE_DESCRIPTION_LENGTH,
+    MERGE_STRATEGIES, Obj, REFUSED_TYPE_KEYS, Registry, TYPE_ROLES, as_obj, describe, icon_issue,
+    kind, length_issue, names, number, required, text, unread_keys, whole,
 };
 use crate::builtin;
-use crate::catalog::{Naming, merge_field_definition};
+use crate::catalog::merge_field_definition;
 use crate::grammar;
 
 const SEARCHED_NAMES: [&str; 4] = ["title", "body", "description", "name"];
@@ -104,50 +104,73 @@ fn required_names(input: &Obj) -> Vec<String> {
 }
 
 pub fn validate_type(input: &Value, registry: &Registry) -> Result<Obj, Vec<Issue>> {
-    judge_type(
-        input,
-        registry,
-        Naming::Registered,
-        Stray::Refuse,
-        Limits::Enforced,
-    )
+    judge_type(input, registry, None)
 }
 
-/// `validate_type` for a type that replaces `held`: a member that keeps its type and `enum_values` as held is not refused for a list its type does not check.
+/// `validate_type` for a type that replaces `held`: a member that keeps its type and `enum_values` as held is not refused for a list its type does not check, nor a field `held` declares for a name reserved since.
 pub fn validate_replacing_type(
     input: &Value,
     registry: &Registry,
     held: &Obj,
 ) -> Result<Obj, Vec<Issue>> {
-    judge_type(
-        input,
-        registry,
-        Naming::Registered,
-        Stray::UnlessChanged(held),
-        Limits::Enforced,
+    judge_type(input, registry, Some(held))
+}
+
+/// Takes any definition a client can read, whatever a registration would now refuse in it.
+pub fn validate_restored_type(input: &Value, registry: &Registry) -> Result<Obj, Vec<Issue>> {
+    let obj = input
+        .as_object()
+        .ok_or_else(|| vec![not_an_object(input)])?;
+    let read = form::read(obj)?;
+    Ok(restored_form(obj, read, registry))
+}
+
+/// A definition as a restore would store it, for comparing one held with one archived, whether or not it reads.
+pub fn as_restored(definition: &Obj, registry: &Registry) -> Obj {
+    let read = form::read(definition).unwrap_or_else(|_| definition.clone());
+    restored_form(definition, read, registry)
+}
+
+fn restored_form(definition: &Obj, read: Obj, registry: &Registry) -> Obj {
+    let lineage = registry.lineage(&read);
+    let parent = text(&read, "parent").filter(|parent| !parent.is_empty());
+    stored_form(
+        &read,
+        as_obj(read.get("fields")),
+        &required_names(definition),
+        &lineage.ancestry,
+        parent,
+        stored_tables(read.get("tables"), &lineage.tables),
     )
 }
 
-/// Archives may contain dangling column targets or text from before the length limits.
-pub fn validate_restored_type(input: &Value, registry: &Registry) -> Result<Obj, Vec<Issue>> {
-    judge_type(input, registry, Naming::Any, Stray::Take, Limits::Stored)
+fn not_an_object(input: &Value) -> Issue {
+    Issue::new(
+        "",
+        "a JSON object describing the type",
+        describe(Some(input)),
+        "A type schema is an object with at least `id` and `fields`.",
+    )
 }
 
-fn judge_type(
-    input: &Value,
-    registry: &Registry,
-    naming: Naming,
-    stray: Stray<'_>,
-    limits: Limits,
-) -> Result<Obj, Vec<Issue>> {
-    let Some(obj) = input.as_object() else {
-        return Err(vec![Issue::new(
-            "",
-            "a JSON object describing the type",
-            describe(Some(input)),
-            "A type schema is an object with at least `id` and `fields`.",
-        )]);
-    };
+/// The refusal of guidance on a type an app owns, which every way a type arrives asks.
+pub fn app_guidance_issue(definition: &Obj) -> Option<Issue> {
+    let guidance = text(definition, "guidance").filter(|guidance| !guidance.is_empty())?;
+    (text(definition, "id")?.split('.').next() == Some("app")).then(|| {
+        Issue::new(
+            "/guidance",
+            "no guidance on a type an app owns",
+            format!("guidance of {} characters", guidance.chars().count()),
+            "An app.* type is an app's own machinery, and agents are not told how to use it. Remove guidance.",
+        )
+    })
+}
+
+fn judge_type(input: &Value, registry: &Registry, held: Option<&Obj>) -> Result<Obj, Vec<Issue>> {
+    let obj = input
+        .as_object()
+        .ok_or_else(|| vec![not_an_object(input)])?;
+    let stray = held.map_or(Stray::Refuse, Stray::UnlessChanged);
     let mut errors: Vec<Issue> = Vec::new();
     let id = obj.get("id").and_then(Value::as_str);
     match id {
@@ -177,7 +200,7 @@ fn judge_type(
         &mut errors,
         "The name for more than one item, such as People. Omit it to make one from the label.",
     );
-    validate_text(obj, id, limits, &mut errors);
+    validate_text(obj, &mut errors);
     if obj.get("parent").is_some_and(|p| !p.is_string()) {
         errors.push(Issue::new(
             "/parent",
@@ -235,8 +258,11 @@ fn judge_type(
             "Declare at least one field, e.g. { \"title\": { \"type\": \"string\" } }.",
         )),
         Some(fields) => {
-            let reserved = builtin::reserved_field_names().unwrap_or_default();
-            for name in fields.keys().filter(|name| reserved.contains(name)) {
+            let declared = held.and_then(|held| as_obj(held.get("fields")));
+            for name in fields.keys().filter(|name| {
+                builtin::RESERVED_FIELD_NAMES.contains(&name.as_str())
+                    && !declared.is_some_and(|declared| declared.contains_key(*name))
+            }) {
                 errors.push(
                     Issue::new(
                         format!("/fields/{}", token(name)),
@@ -323,7 +349,7 @@ fn judge_type(
         obj,
         registry,
         &lineage,
-        &|held| naming == Naming::Any || registry.contains(held) || id == Some(held),
+        &|named| registry.contains(named) || id == Some(named),
         stray,
     )
     .unwrap_or_else(|issues| {
@@ -605,17 +631,11 @@ fn thumbnail_names(fields: Option<&Obj>, ancestry: &Ancestry) -> HashSet<String>
 
 pub fn text_issues(obj: &Obj) -> Vec<Issue> {
     let mut errors = Vec::new();
-    validate_text(
-        obj,
-        obj.get("id").and_then(Value::as_str),
-        Limits::Enforced,
-        &mut errors,
-    );
+    validate_text(obj, &mut errors);
     errors
 }
 
-fn validate_text(obj: &Obj, id: Option<&str>, limits: Limits, errors: &mut Vec<Issue>) {
-    let enforced = limits == Limits::Enforced;
+fn validate_text(obj: &Obj, errors: &mut Vec<Issue>) {
     if obj.get("description").is_some_and(|d| !d.is_string()) {
         errors.push(Issue::new(
             "/description",
@@ -624,33 +644,22 @@ fn validate_text(obj: &Obj, id: Option<&str>, limits: Limits, errors: &mut Vec<I
             "description is rendered on the consent screen and in the type catalog.",
         ));
     }
-    if enforced {
-        errors.extend(length_issue(
-            "/description",
-            obj.get("description"),
-            MAX_TYPE_DESCRIPTION_LENGTH,
-            "Say in one sentence what the type is for. Put anything longer in guidance.",
-        ));
-    }
+    errors.extend(length_issue(
+        "/description",
+        obj.get("description"),
+        MAX_TYPE_DESCRIPTION_LENGTH,
+        "Say in one sentence what the type is for. Put anything longer in guidance.",
+    ));
     match obj.get("guidance") {
         None => {}
-        Some(Value::String(guidance)) => {
-            if !guidance.is_empty() && id.is_some_and(|id| id.split('.').next() == Some("app")) {
-                errors.push(Issue::new(
-                    "/guidance",
-                    "no guidance on a type an app owns",
-                    format!("guidance of {} characters", guidance.chars().count()),
-                    "An app.* type is an app's own machinery, and agents are not told how to use it. Remove guidance.",
-                ));
-            }
-            if enforced {
-                errors.extend(length_issue(
-                    "/guidance",
-                    obj.get("guidance"),
-                    MAX_GUIDANCE_LENGTH,
-                    "Keep guidance to what an agent needs to choose and fill the type.",
-                ));
-            }
+        Some(Value::String(_)) => {
+            errors.extend(app_guidance_issue(obj));
+            errors.extend(length_issue(
+                "/guidance",
+                obj.get("guidance"),
+                MAX_GUIDANCE_LENGTH,
+                "Keep guidance to what an agent needs to choose and fill the type.",
+            ));
         }
         Some(other) => errors.push(Issue::new(
             "/guidance",
@@ -658,9 +667,6 @@ fn validate_text(obj: &Obj, id: Option<&str>, limits: Limits, errors: &mut Vec<I
             describe(Some(other)),
             "Write guidance as Markdown text, or omit it.",
         )),
-    }
-    if !enforced {
-        return;
     }
     for (name, definition) in as_obj(obj.get("fields")).into_iter().flatten() {
         let Some(definition) = definition.as_object() else {
@@ -1538,9 +1544,6 @@ mod tests {
         let kept = validate_restored_type(&stored, &registry()).unwrap();
         assert_eq!(kept["description"], long.as_str());
         assert_eq!(kept["guidance"], text_of(2000, "a").as_str());
-        let app =
-            json!({"id": "app.acme.t", "guidance": "x", "fields": {"title": {"type": "string"}}});
-        assert!(validate_restored_type(&app, &registry()).is_err());
     }
 
     #[test]
@@ -1609,7 +1612,7 @@ mod tests {
         for definition in shipped {
             let id = text(definition, "id").unwrap_or_default();
             let mut errors = Vec::new();
-            validate_text(definition, Some(id), Limits::Enforced, &mut errors);
+            validate_text(definition, &mut errors);
             assert!(errors.is_empty(), "{id}: {errors:?}");
         }
     }

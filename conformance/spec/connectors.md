@@ -1794,6 +1794,14 @@ When `GET /connectors`, `GET /connectors/{id}`, `POST /connectors` or `GET /conn
 
 **Tests:** `compliance/connector-interfaces.test.ts › publishes source problems while keeping state private and preserves them across restart and key handover`.
 
+### `connectors/problems-type-not-written`
+
+While a connector's current key does not hold write on the type of one of the connector's kinds that an enabled kind lands on, when `GET /connectors`, `GET /connectors/{id}` or `POST /connectors` returns the registration that key made, the server MUST include in `problems`, before the source's own, an entry with the key `type_not_written:` followed by the type's ID and a message that says first what the owner does to give the connector the type and then why the key does not hold it.
+
+**Reason:** the way out depends on the cause. Where the plugin did not bring the type the instance holds, or the instance does not hold the type, the plugin has to bring it. Where the plugin did bring it, a new key holds it (`plugins/host-mint-holds`), and a host mints one after the owner revokes the key. The action comes first so that the attention list, which cuts a long problem (`instance/attention-problem-cut`), keeps it. The entry is the server's own, so the source's state document does not hold it.
+
+**Tests:** `compliance/connector-hosts.test.ts › takes a type its plugin brought out of a connector's key when the type is deleted, so neither that key nor the next reaches the owner's type of the same ID`, `› lists a type its plugin brought that a connector's key does not hold, until the owner revokes the key and the host mints another`, `› lists no type of a connector's kinds that no enabled kind lands on`.
+
 ### `connectors/problems-state-write`
 
 When the connector's own key sends `PUT /connectors/{id}/state` with a valid `problems` map under its process's live hold, the server MUST answer `200` and then answer both the state document and the problems it sent at `GET /connectors/{id}/state`.
