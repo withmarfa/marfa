@@ -2634,7 +2634,7 @@ When `PATCH /items/{id}`, a `POST /items` that lands on an item by its natural k
 
 **Reason:** the key reads that edge with its `to_id` already (`edges/to-named`), so the answer tells it nothing new. A device lists each edge its copy did not show, so that a save keeps it (`queue-and-verdicts/keyed-create-keeps-edges`), and refused here, an app that reads few types could never save the item again.
 
-**Tests:** `compliance/edge-permissions.test.ts › keeps an edge the item holds to an unreadable to item where a write lists it, and answers one the item does not hold as missing`, `device/create-edges-read-live.test.ts › saves an item twice with a key that cannot read the item an unseen edge leads to, and keeps the edge`.
+**Tests:** `compliance/connector-reach.test.ts › adds an edge to its own item of the mapped type in an item write and keeps it when a later write lists it, and finds the owner's item only where its own item already links to it`, `compliance/edge-permissions.test.ts › keeps an edge the item holds to an unreadable to item where a write lists it, and answers one the item does not hold as missing`, `device/create-edges-read-live.test.ts › saves an item twice with a key that cannot read the item an unseen edge leads to, and keeps the edge`.
 
 ### `edges/end-to-hidden-first`
 

@@ -1940,7 +1940,7 @@ While a plugin's connector key's mapping holds an enabled kind whose `target_typ
 
 **Reason:** a connector that links two of its own items sends the same list again when it updates the first (`items/update-inline-edges-keep`).
 
-**Tests:** `compliance/connector-reach.test.ts › adds an edge to its own item of the mapped type in an item write and keeps it when a later write lists it, and never finds the owner's item`.
+**Tests:** `compliance/connector-reach.test.ts › adds an edge to its own item of the mapped type in an item write and keeps it when a later write lists it, and finds the owner's item only where its own item already links to it`.
 
 ### `plugins/reach-edges-other-source`
 
