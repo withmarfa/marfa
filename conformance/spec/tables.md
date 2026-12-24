@@ -438,9 +438,9 @@ When `POST /restore` reads a `type` line that declares tables, the server MUST r
 
 When `POST /restore` reads a `type` line that declares a table with a column whose `type_constraints` names a type that is not registered once the archive's own types are, the server MUST register the type with the table as the archive holds it.
 
-**Reason:** a forced delete keeps the columns that name the deleted type (`tables/delete-constrained`), so an export carries them, and a backup that its own instance cannot restore is no backup. An empty list, a value that is not a list and an entry that is not a type identifier stay refused (`tables/item-unregistered`).
+**Reason:** a forced delete keeps the columns that name the deleted type (`tables/delete-constrained`), so an export carries them, and a backup that its own instance cannot restore is no backup.
 
-**Tests:** `compliance/type-tables.test.ts › restores a type whose table names a type deleted with force, and refuses an empty type_constraints on restore`.
+**Tests:** `compliance/type-tables.test.ts › restores a type whose table names a type deleted with force`.
 
 ### `tables/own-restore-columns`
 
@@ -2588,7 +2588,7 @@ When an undo names a batch that changed a row `POST /restore` wrote, the server 
 
 ### `tables/restore-rows-counts`
 
-When `POST /restore` succeeds, the server MUST answer in `rows_imported` the number of rows it wrote, and in `rows_skipped` the number of rows of items it counted as duplicates.
+When `POST /restore` succeeds, the server MUST answer in `rows_imported` the number of rows it wrote, and in `rows_skipped` the number of rows of items it counted as duplicates or named in `links_taken`.
 
 **Tests:** `compliance/table-rows-archive.test.ts › restores each row with its values, refs and updated_at, and the tables' row counts and bytes`, `› leaves the rows of an item counted as a duplicate as they are, counting the archive's in rows_skipped`.
 

@@ -669,7 +669,7 @@ pub fn normalize_table(raw: &Obj) -> Obj {
     out
 }
 
-fn stored_tables(raw: Option<&Value>, inherited: &[(String, String, Obj)]) -> Obj {
+pub(super) fn stored_tables(raw: Option<&Value>, inherited: &[(String, String, Obj)]) -> Obj {
     as_obj(raw)
         .into_iter()
         .flatten()
@@ -1648,7 +1648,7 @@ mod tests {
     }
 
     #[test]
-    fn a_restored_type_keeps_a_column_that_names_an_unregistered_type_but_not_a_malformed_list() {
+    fn a_restored_type_keeps_a_column_that_names_an_unregistered_type_but_not_a_list_of_no_text() {
         let held = Registry::default();
         let declared = |constraints: Value| {
             json!({"id": "user.links", "fields": {"title": {"type": "string"}},
@@ -1658,17 +1658,19 @@ mod tests {
         let named = declared(json!(["user.gone"]));
         assert!(validate_type(&named, &held).is_err());
         assert!(validate_restored_type(&named, &held).is_ok());
-        for refused in [
-            json!([]),
-            json!("user.gone"),
-            json!(["not an id"]),
-            json!([3]),
+        for (refused, at) in [
+            (json!("user.gone"), ""),
+            (json!([3]), "/0"),
+            (json!(["user.gone", null]), "/1"),
         ] {
             let found = validate_restored_type(&declared(refused), &held)
                 .err()
                 .unwrap_or_default();
             let fields: Vec<_> = found.into_iter().map(|issue| issue.field).collect();
-            assert_eq!(fields, ["/tables/lines/columns/link/type_constraints"]);
+            assert_eq!(
+                fields,
+                [format!("/tables/lines/columns/link/type_constraints{at}")]
+            );
         }
     }
 }

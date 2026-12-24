@@ -330,11 +330,15 @@ describe("a number in a type definition", () => {
     const differs = await owner.restoreArchive(
       archive({ ...REWRITTEN, kept: "6" }),
     );
-    expect(differs.status, JSON.stringify(differs.error)).toBe(409);
-    expect(differs.error?.error.details?.conflicting_ids).toEqual([id]);
+    expect(differs.status, JSON.stringify(differs.error)).toBe(200);
+    expect(differs.data).toMatchObject({ types_kept: [id], types_skipped: 0 });
 
     const held = await owner.restoreArchive(archive(REWRITTEN));
     expect(held.status, JSON.stringify(held.error)).toBe(200);
-    expect(held.data).toMatchObject({ types_registered: 0, types_skipped: 1 });
+    expect(held.data).toMatchObject({
+      types_registered: 0,
+      types_skipped: 1,
+      types_kept: [],
+    });
   });
 });

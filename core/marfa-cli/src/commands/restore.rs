@@ -74,6 +74,40 @@ fn notes(answer: &serde_json::Value) -> Vec<String> {
             kinds.join(", ")
         ));
     }
+    let taken: Vec<String> = answer
+        .get("links_taken")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|taken| {
+            let named = |key: &str| taken.get(key).and_then(serde_json::Value::as_str);
+            Some(format!(
+                "{} (link held by {})",
+                named("item_id")?,
+                named("held_by")?
+            ))
+        })
+        .collect();
+    if !taken.is_empty() {
+        notes.push(format!(
+            "Left out each item whose link another item of the archive has: {}.",
+            taken.join(", ")
+        ));
+    }
+    let kept = texts(answer, "types_kept");
+    if !kept.is_empty() {
+        notes.push(format!(
+            "Kept this instance's own definition of each type the archive defines differently: {}.",
+            kept.join(", ")
+        ));
+    }
+    let kept = texts(answer, "edge_types_kept");
+    if !kept.is_empty() {
+        notes.push(format!(
+            "Left out each edge type whose ID or name an edge type here has: {}.",
+            kept.join(", ")
+        ));
+    }
     let stored = texts(answer, "settings_stored");
     if !stored.is_empty() {
         notes.push(format!(
@@ -162,6 +196,11 @@ mod tests {
     #[test]
     fn prints_one_line_for_each_kind_the_archive_left_out_and_what_the_restore_did() {
         let answer = json!({
+            "links_taken": [
+                { "item_id": "0190a1b2-0000-7000-8000-00000000000a", "held_by": "0190a1b2-0000-7000-8000-00000000000b" },
+            ],
+            "types_kept": ["common.ticket", "user.meter"],
+            "edge_types_kept": ["cites"],
             "settings_stored": ["heartbeat_enabled", "trash_retention_days"],
             "settings_without_receiver": ["heartbeat_enabled"],
             "enforcement_added": ["source_filter"],
@@ -182,6 +221,9 @@ mod tests {
         assert_eq!(
             notes(&answer),
             [
+                "Left out each item whose link another item of the archive has: 0190a1b2-0000-7000-8000-00000000000a (link held by 0190a1b2-0000-7000-8000-00000000000b).",
+                "Kept this instance's own definition of each type the archive defines differently: common.ticket, user.meter.",
+                "Left out each edge type whose ID or name an edge type here has: cites.",
                 "Restored the archive's settings: heartbeat_enabled, trash_retention_days.",
                 "Stored heartbeat_enabled, which sends nothing until its receiver is set.",
                 "Restored the archive's enforcement settings: source_filter.",
