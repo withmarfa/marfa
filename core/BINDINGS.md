@@ -150,7 +150,7 @@ Name the version the item was read at in every edit, one of 0 or less included:
 
 An edit that names the negative version is taken as made on the text the copy shows. Once the conflicted copy is made, or a catch-up moves the server's item, the item shows another version, and an edit that still names the earlier one is refused `Invalid`: read the item again (`queue-and-verdicts/waiting-copy-late-save`).
 
-`update_item_as_read` takes that edit instead, and keeps it as a conflicted copy of its own, so an editor that still holds the version it opened the item at can always save. The same holds for an edit read at 0 once the core has kept another edit of the item as a conflicted copy (`queue-and-verdicts/waiting-copy-late-save-kept`). An edit with `exact` set is refused `version_conflict`.
+`update_item_as_read` takes that edit instead, and keeps it as a conflicted copy of its own, so an editor that still holds the negative version it opened the item at can save. The same holds for an edit read at 0 once the core has kept another edit of the item as a conflicted copy (`queue-and-verdicts/waiting-copy-late-save-kept`). An edit with `exact` set is refused `version_conflict`.
 
 ## Release a write only for the reason it is blocked
 
