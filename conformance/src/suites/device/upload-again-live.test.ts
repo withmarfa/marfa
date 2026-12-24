@@ -127,7 +127,7 @@ it(
 it(
   "keeps the bytes of a file whose item the server refused, through a clearing and a budget of zero, until the item is discarded",
   async () => {
-    const type = "user.scan";
+    const type = `user.scan-${String(Date.now())}`;
     const fields = {
       blob_ref: { type: "string" },
       mime_type: { type: "string" },

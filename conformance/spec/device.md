@@ -4070,11 +4070,11 @@ The file cache is the folder beside the store that holds the bytes a device fetc
 
 ### `device/file-budget-default`
 
-While the file budget is the default, a device MUST give as its file budget the lesser of the larger of 2 GiB and a tenth of the volume's size, and the bytes the cache holds other than those of attachments (`device/attachment-kept`) plus the volume's free bytes less a twentieth of the volume's size, and no less than 256 MiB.
+While the file budget is the default, a device MUST give as its file budget the lesser of the larger of 2 GiB and a tenth of the volume's size, and the bytes the cache holds plus the volume's free bytes less a twentieth of the volume's size, leaving out of the bytes held those of attachments (`device/attachment-kept`) and, where the other files a trim must keep come to more than the budget that counts them, theirs, and no less than 256 MiB.
 
-**Reason:** a tenth of the volume bounds what files take from the person's other uses of it, a twentieth left free keeps the volume usable, and the bytes the cache holds count as free because a trim hands them back. A trim never hands back an attachment's bytes, so they do not count. 256 MiB keeps the files in use on a nearly full volume, where a budget of nothing would fetch every file again at each read.
+**Reason:** a tenth of the volume bounds what files take from the person's other uses of it, a twentieth left free keeps the volume usable, and the bytes the cache holds count as free because a trim hands them back. A trim never hands back an attachment's bytes, so they do not count. Nor do those of the other files it must keep, such as queued uploads, once they alone pass the budget: counted, they would let fetched files fill the space meant to stay free. 256 MiB keeps the files in use on a nearly full volume, where a budget of nothing would fetch every file again at each read.
 
-**Tests:** `device/file-cache.test.ts › gives the default budget from the volume's size and free space, counting what it holds`, `device/attachments-offline.test.ts › is fetched when asked and kept through a trim to a budget of nothing, outside the budget`.
+**Tests:** `device/file-cache.test.ts › gives the default budget from the volume's size and free space, counting what it holds`, `› leaves a twentieth of the volume free when queued uploads alone pass the default budget`, `device/attachments-offline.test.ts › is fetched when asked and kept through a trim to a budget of nothing, outside the budget`.
 
 ### `device/file-budget-floor`
 

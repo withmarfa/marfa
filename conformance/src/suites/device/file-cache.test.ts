@@ -367,6 +367,41 @@ describe("a trim to the file budget", () => {
     expect(existsSync(heldAt(device, d))).toBe(true);
   });
 
+  it("leaves a twentieth of the volume free when queued uploads alone pass the default budget", async () => {
+    for (const uploads of [
+      ["one upload of thirty bytes...."],
+      ["x", "y", "z"],
+    ]) {
+      harness = await started("trim-default-uploads");
+      const { device } = harness;
+      const hashes: string[] = [];
+      await withFault(volume(TB, TB / 2), async () => {
+        for (const text of uploads) {
+          const queued = await device.putBlob(fileOf("note.txt", ten(text)));
+          expect(queued.ok, JSON.stringify(queued)).toBe(true);
+        }
+        for (const name of ["a", "b"]) {
+          hashes.push(await fetched(harness as Harness, ten(name)));
+        }
+      });
+      const trimmedAt = async (free: number) => {
+        const asked = await withFault(unbounded(TB, free), () =>
+          device.fileBudget(undefined, { trim: true }),
+        );
+        if (!asked.ok) throw new Error(JSON.stringify(asked));
+        const { trimmed_bytes, file_cache } = asked.value;
+        return [trimmed_bytes, file_cache.held, file_cache.budget];
+      };
+
+      // The witness: while the uploads fit, a trim hands back what is short and no more.
+      expect(await trimmedAt(TB / 20 - 10)).toEqual([10, 40, 30]);
+      expect(existsSync(heldAt(device, hashes[1]!))).toBe(true);
+      expect(await trimmedAt(TB / 20 - 15)).toEqual([10, 30, 0]);
+      await harness.stop();
+      harness = undefined;
+    }
+  });
+
   it("keeps the bytes being read, under a budget of zero", async () => {
     harness = await started("trim-keeps-read");
     const { device } = harness;

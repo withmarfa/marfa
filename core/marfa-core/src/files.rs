@@ -665,18 +665,18 @@ impl Core {
     }
 
     fn trim_blobs_under(&self, cache: &blob::Cache, setting: FileBudget) -> u64 {
-        self.take_blobs_under(cache, |held| {
+        self.take_blobs_under(cache, |counted| {
             let volume = (setting == FileBudget::Default)
                 .then(|| cache.volume())
                 .flatten();
-            file_cache::in_force(setting, volume, held).bytes
+            file_cache::in_force(setting, volume, counted.held, || counted.staying).bytes
         })
     }
 
     fn take_blobs_under(
         &self,
         cache: &blob::Cache,
-        budget: impl FnOnce(u64) -> Option<u64>,
+        budget: impl FnOnce(blob::Counted) -> Option<u64>,
     ) -> u64 {
         // Held until the trim ends, so no attachment lands between the reads
         // and the trim that spares what they name.
@@ -895,15 +895,26 @@ impl Core {
         // a trim counts them, so the default is worked from the rest. An
         // unknown count is worked from as none held, which is the smaller
         // default budget.
-        let kept = store::kept_attachments(conn)?;
-        let counted = sizes.as_ref().map_or(0, |sizes| {
-            sizes
+        let attached = store::kept_attachments(conn)?;
+        let counted: Vec<(&String, &u64)> = sizes
+            .iter()
+            .flatten()
+            .filter(|(name, _)| !blob::names_kept(&attached, name))
+            .collect();
+        let bytes = counted.iter().map(|(_, size)| **size).sum();
+        // Where the queue cannot be read a trim takes nothing, so what it
+        // would keep makes no difference.
+        let staying = || {
+            let (Some(cache), Ok(kept)) = (&self.cache, self.queue_keeps(conn)) else {
+                return 0;
+            };
+            counted
                 .iter()
-                .filter(|(name, _)| !blob::names_kept(&kept, name))
-                .map(|(_, size)| size)
+                .filter(|(name, _)| cache.stays(&kept, name))
+                .map(|(_, size)| **size)
                 .sum()
-        });
-        let in_force = file_cache::in_force(setting, volume, counted);
+        };
+        let in_force = file_cache::in_force(setting, volume, bytes, staying);
         Ok(FileCache {
             setting,
             budget: in_force.bytes,
