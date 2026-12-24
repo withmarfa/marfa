@@ -338,12 +338,14 @@ pub fn current(
     Ok(loaded)
 }
 
-pub fn brought_by(tx: &Transaction<'_>, plugin: &str, id: &str) -> Result<bool> {
+// `None` is a type the instance does not hold, `Some(None)` one that no plugin brought.
+pub fn bringer_of(tx: &Transaction<'_>, id: &str) -> Result<Option<Option<String>>> {
     Ok(tx
         .prepare_cached(
-            "SELECT 1 FROM types WHERE id = ?1 AND origin = 'plugin' AND plugin_name = ?2",
+            "SELECT CASE origin WHEN 'plugin' THEN plugin_name END FROM types WHERE id = ?1",
         )?
-        .exists([id, plugin])?)
+        .query_row([id], |row| row.get(0))
+        .optional()?)
 }
 
 pub fn reconcile(tx: &Transaction<'_>, at: &str) -> Result<()> {

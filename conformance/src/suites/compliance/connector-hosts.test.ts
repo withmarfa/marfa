@@ -511,67 +511,151 @@ describe("a connector's key", () => {
     expect(elsewhere.status).toBe(403);
   });
 
-  it("gives a connector's key write only on types its plugin brought, judged again at each mint, and names any other in the connector's problems", async () => {
-    const { name, type } = await plugin("brought");
+  const typeMap = async (id: string) =>
+    (await owner.listKeys()).data.data.find((held) => held.id === id)
+      ?.type_permissions;
+  const register = async (key: string): Promise<string> => {
+    const made = await client(key).registerConnector({ name: "Entries" });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    await expectMatchesSchema("POST", "/connectors", 201, made.data);
+    expect(await problems(made.data.id)).toEqual(made.data.problems);
+    return made.data.id;
+  };
+  const problems = async (id: string): Promise<Record<string, string>> => {
+    const read = await owner.getConnector(id);
+    expect(read.status, JSON.stringify(read.error)).toBe(200);
+    const { data } = (await owner.listConnectors()).data;
+    expect(data.find((held) => held.id === id)?.problems).toEqual(
+      read.data.problems,
+    );
+    return read.data.problems as Record<string, string>;
+  };
+  const attention = async (id: string): Promise<string | undefined> => {
+    const { data } = (await local.rawRequest("/attention")).data as {
+      data: { reference: string; description: string }[];
+    };
+    return data.find(({ reference }) => reference === id)?.description;
+  };
+  const note = (type: string) => ({ type, properties: { note: "an entry" } });
+  const refused = (answer: {
+    status: number;
+    error?: { error: { code: string } };
+  }) => {
+    expect(answer.status).toBe(403);
+    expect(answer.error?.error.code).toBe("type_not_permitted");
+  };
+
+  it("takes a type its plugin brought out of a connector's key when the type is deleted, so neither that key nor the next reaches the owner's type of the same ID", async () => {
+    const { name, type } = await plugin("voice-memos");
     const host = await linkedHost(server, `brought ${fresh()}`);
     expect((await owner.assignConnector(name, host.id)).status).toBe(200);
-    const holds = async (id: string) =>
-      (await owner.listKeys()).data.data.find((held) => held.id === id)
-        ?.type_permissions;
-    const registered = async (key: string) => {
-      const made = await client(key).registerConnector({ name: "Brought" });
-      expect(made.status, JSON.stringify(made.error)).toBe(201);
-      await expectMatchesSchema("POST", "/connectors", 201, made.data);
-      const read = await owner.getConnector(made.data.id);
-      expect(read.data.problems).toEqual(made.data.problems);
-      const { data } = (await owner.listConnectors()).data;
-      expect(data.find(({ id }) => id === made.data.id)?.problems).toEqual(
-        made.data.problems,
-      );
-      return made.data;
-    };
 
     // The witness: while the type is the plugin's, the key writes it.
-    const before = (await host.client.mintConnectorKey(name)).data;
-    expect(await holds(before.key_id)).toEqual({ [type]: "write" });
-    expect((await registered(before.key)).problems).toEqual({});
+    const first = await connectorKey(server, host, name);
+    expect(await typeMap(first.id)).toEqual({ [type]: "write" });
+    const id = await register(first.key);
+    expect(await problems(id)).toEqual({});
+    const brought = await first.client.createItem(note(type));
+    expect(brought.status, JSON.stringify(brought.error)).toBe(201);
 
+    expect((await owner.deleteType(type, true)).status).toBe(200);
+    expect(await typeMap(first.id)).toEqual({});
+    const gone = `To let this connector write the type ${type}, remove the plugin ${name}, then install it and set up its connector again. This instance does not hold the type.`;
+    expect(await problems(id)).toEqual({ [`type_not_written:${type}`]: gone });
+
+    const own = await owner.registerType({
+      id: type,
+      fields: { note: { type: "string" } },
+    });
+    expect(own.status, JSON.stringify(own.error)).toBe(201);
+    const item = await owner.createItem(note(type));
+    expect(item.status, JSON.stringify(item.error)).toBe(201);
+
+    const action = `To let this connector write the type ${type}, remove the plugin ${name}, delete the type, then install the plugin and set up its connector again.`;
+    const mintAgain = async () => {
+      const key = await connectorKey(server, host, name);
+      return { ...key, connector: await register(key.key) };
+    };
+    for (const held of [() => ({ ...first, connector: id }), mintAgain]) {
+      const { connector, ...key } = await held();
+      expect(await typeMap(key.id)).toEqual({});
+      expect(await problems(connector)).toEqual({
+        [`type_not_written:${type}`]: `${action} The plugin did not bring the type here.`,
+      });
+      expect(await attention(connector)).toContain(action);
+      refused(await key.client.getItem(item.data.item.id));
+      refused(await key.client.createItem(note(type)));
+      refused(await key.client.deleteItem(item.data.item.id));
+    }
+  });
+
+  it("lists a type its plugin brought that a connector's key does not hold, until the owner revokes the key and the host mints another", async () => {
+    const { name, type } = await plugin("restored");
+    const host = await linkedHost(server, `restored ${fresh()}`);
+    expect((await owner.assignConnector(name, host.id)).status).toBe(200);
+    const archive = await owner.exportArchive();
+    expect(archive.status).toBe(200);
+    expect((await owner.deleteType(type)).status).toBe(200);
+    const before = await connectorKey(server, host, name);
+    const id = await register(before.key);
+
+    const restored = await local.restoreArchive(archive.data);
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    refused(await before.client.createItem(note(type)));
+    const action = `To let this connector write the type ${type}, revoke its key, and its host makes a new one.`;
+    expect(await problems(id)).toEqual({
+      [`type_not_written:${type}`]: `${action} The plugin ${name} brought the type, but the key does not hold it.`,
+    });
+    expect(await attention(id)).toContain(action);
+
+    expect((await owner.revokeKey(before.id)).status).toBe(200);
+    expect(await problems(id)).toEqual({});
+    const self = (await host.client.connectorHostSelf()).data;
+    expect(self.connectors).toMatchObject([
+      { plugin: name, key_minted: false },
+    ]);
+    const after = await connectorKey(server, host, name);
+    expect(await problems(await register(after.key))).toEqual({});
+    expect((await after.client.createItem(note(type))).status).toBe(201);
+  });
+
+  it("lists no type of a connector's kinds that no enabled kind lands on", async () => {
+    const { name, type } = await plugin("elsewhere");
+    const host = await linkedHost(server, `elsewhere ${fresh()}`);
+    expect((await owner.assignConnector(name, host.id)).status).toBe(200);
+    const target = `user.elsewhere-${fresh()}`;
+    const made = await owner.registerType({
+      id: target,
+      fields: { note: { type: "string" } },
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const key = await connectorKey(server, host, name);
+    const id = await register(key.key);
     expect((await owner.deleteType(type)).status).toBe(200);
     const own = await owner.registerType({
       id: type,
       fields: { note: { type: "string" } },
     });
     expect(own.status, JSON.stringify(own.error)).toBe(201);
-    const item = await owner.createItem({
-      type,
-      properties: { note: "the owner's" },
-    });
-    expect(item.status, JSON.stringify(item.error)).toBe(201);
+    expect(Object.keys(await problems(id))).toEqual([
+      `type_not_written:${type}`,
+    ]);
 
-    const after = (await host.client.mintConnectorKey(name)).data;
-    expect(await holds(after.key_id)).toEqual({});
-    const connector = client(after.key);
-    const read = await connector.getItem(item.data.item.id);
-    expect(read.status).toBe(403);
-    expect(read.error?.error.code).toBe("type_not_permitted");
-    const written = await connector.createItem({
-      type,
-      properties: { note: "from the connector" },
+    const saved = await owner.saveConnectorMapping(name, {
+      version: 0,
+      kinds: {
+        entry: {
+          enabled: true,
+          target_type: target,
+          tier: "feed",
+          status_overrides: {},
+          fields: { note: { from: "note" } },
+        },
+      },
     });
-    expect(written.status).toBe(403);
-    expect(written.error?.error.code).toBe("type_not_permitted");
-
-    const { id, problems } = await registered(after.key);
-    expect(Object.keys(problems)).toEqual([`type_not_brought:${type}`]);
-    const [said] = Object.values(problems);
-    expect(said).toContain(type);
-    expect(said).toContain(name);
-    const attention = await local.rawRequest("/attention");
-    expect(
-      (
-        attention.data as { data: { reference: string; description: string }[] }
-      ).data.find(({ reference }) => reference === id)?.description,
-    ).toContain(`no write access to the type ${type}`);
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    expect(await problems(id)).toEqual({});
+    expect((await key.client.createItem(note(target))).status).toBe(201);
   });
 
   it("revokes the connector key a host minted when it mints again, and when the connector moves to another host or is unassigned", async () => {

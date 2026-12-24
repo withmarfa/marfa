@@ -838,9 +838,17 @@ When a host's key sends `POST /connector-hosts/self/connectors/{plugin}/key` for
 
 When the server mints a connector's key for its host, the server MUST give the key the connector's `source` as its own source, no permission, write in its type map on the type of each of the connector's kinds that the instance holds from that plugin (`plugins/install-provenance`), write in its edge map on each edge type the connector's `edge_types` names, no other entry in any map, no claimed source, and `default_tier` `feed`.
 
-**Reason:** the key holds what its connector writes, and a connector's own types are the ones its plugin brought. A type of the same ID that the owner registered is the owner's. A key holds the maps it was minted with until its host mints again, through a newer version of the plugin as before one.
+**Reason:** the key holds what its connector writes, and a connector's own types are the ones its plugin brought. A type of the same ID that the owner registered is the owner's. A key holds the maps it was minted with until its host mints again, through a newer version of the plugin as before one, less a type deleted since (`plugins/connector-key-type-deleted`).
 
-**Tests:** `compliance/connector-hosts.test.ts › mints a connector key with the manifest's source and write on its kinds' types, which registers itself and writes its types`, `› gives a connector's key write only on types its plugin brought, judged again at each mint, and names any other in the connector's problems`, `compliance/connector-reach.test.ts › mints a connector key holding write on the edge types its connector names, own and shipped, which writes both from its own item and no other`.
+**Tests:** `compliance/connector-hosts.test.ts › mints a connector key with the manifest's source and write on its kinds' types, which registers itself and writes its types`, `› takes a type its plugin brought out of a connector's key when the type is deleted, so neither that key nor the next reaches the owner's type of the same ID`, `› lists a type its plugin brought that a connector's key does not hold, until the owner revokes the key and the host mints another`, `compliance/connector-reach.test.ts › mints a connector key holding write on the edge types its connector names, own and shipped, which writes both from its own item and no other`.
+
+### `plugins/connector-key-type-deleted`
+
+When the server deletes a type that a plugin brought, the server MUST remove in the same write that type's entry from the type map of the plugin's connector key.
+
+**Reason:** a type of the same ID that the owner registers afterwards is the owner's, and the key reaches it no more than a key minted then would (`plugins/host-mint-holds`).
+
+**Tests:** `compliance/connector-hosts.test.ts › takes a type its plugin brought out of a connector's key when the type is deleted, so neither that key nor the next reaches the owner's type of the same ID`.
 
 ### `plugins/host-mint-revokes`
 

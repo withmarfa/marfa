@@ -236,6 +236,29 @@ pub(crate) fn enabled_kinds(
         .collect())
 }
 
+// A mapping that does not read leaves the key its type map alone, so its kinds count as unmapped.
+pub(crate) fn own_types_landed_on(tx: &Transaction<'_>, plugin: &str) -> Result<BTreeSet<String>> {
+    let connector = plugins::find(tx, plugin)?
+        .and_then(|installed| connector::connector_of(&installed.manifest));
+    let Some(connector) = connector else {
+        unread(plugin, "connector");
+        return Ok(BTreeSet::new());
+    };
+    let held = match saved(tx, plugin) {
+        Err(refused) if refused.unread => {
+            unread(plugin, "mapping");
+            None
+        }
+        held => held?,
+    };
+    let kinds = connector::in_force(held.as_ref().map(|held| &held.kinds), &connector, None);
+    Ok(kinds
+        .into_values()
+        .filter(|entry| entry.enabled && connector.owns(&entry.target_type))
+        .map(|entry| entry.target_type)
+        .collect())
+}
+
 pub(crate) fn standing(tx: &Transaction<'_>, plugin: &str) -> Result<(i64, i64)> {
     let version: Option<i64> = tx
         .prepare_cached("SELECT version FROM connector_mappings WHERE plugin = ?1")?

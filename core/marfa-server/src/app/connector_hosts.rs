@@ -2,18 +2,18 @@ use std::collections::BTreeSet;
 use std::net::IpAddr;
 
 use marfa_rules::plugin_connector;
-use marfa_rules::schema::Obj;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value, json};
 
 use super::App;
-use super::access::{Axis, Caller, Grants, Permission};
+use super::access::{Axis, Caller, Grants, Level, Permission};
 use super::auth::limits::{connector_link_lanes, hold_to};
 use super::catalog;
 use super::clock::Stamp;
 use super::connector_control;
 use super::connectors;
 use super::keys::{self, Maker};
+use super::mapping;
 use super::plugins;
 use super::refusal::{Code, Refusal, Result};
 use super::sources::CONNECTOR_HOST;
@@ -714,41 +714,44 @@ pub async fn report_sandbox(
     .await
 }
 
-fn types_brought_or_not<'a>(
-    tx: &Transaction<'_>,
-    plugin: &str,
-    section: &'a Obj,
-) -> Result<(Vec<&'a str>, Vec<&'a str>)> {
-    let (mut brought, mut others) = (Vec::new(), Vec::new());
-    for id in plugin_connector::kind_types(section) {
-        if catalog::brought_by(tx, plugin, id)? {
-            brought.push(id);
-        } else {
-            others.push(id);
+pub(crate) fn type_problems(tx: &Transaction<'_>, key_id: &str) -> Result<Map<String, Value>> {
+    let mut problems = Map::new();
+    let (Some(Record { plugin, .. }), Some(key)) = (
+        record_of_key(tx, key_id)?,
+        keys::unrevoked_by_id(tx, key_id)?,
+    ) else {
+        return Ok(problems);
+    };
+    let held = key.grants.map(Axis::Type);
+    for id in mapping::own_types_landed_on(tx, &plugin)? {
+        if Axis::Type.level(held, &id) == Level::Write {
+            continue;
         }
+        let rest = match catalog::bringer_of(tx, &id)? {
+            Some(Some(bringer)) if bringer == plugin => format!(
+                "revoke its key, and its host makes a new one. The plugin {plugin} brought the type, but the key does not hold it."
+            ),
+            Some(_) => format!(
+                "remove the plugin {plugin}, delete the type, then install the plugin and set up its connector again. The plugin did not bring the type here."
+            ),
+            None => format!(
+                "remove the plugin {plugin}, then install it and set up its connector again. This instance does not hold the type."
+            ),
+        };
+        let said = format!("To let this connector write the type {id}, {rest}");
+        problems.insert(format!("type_not_written:{id}"), said.into());
     }
-    Ok((brought, others))
+    Ok(problems)
 }
 
-pub(crate) fn type_problems(tx: &Transaction<'_>, key_id: &str) -> Result<Map<String, Value>> {
-    let Some(Record { plugin, .. }) = record_of_key(tx, key_id)? else {
-        return Ok(Map::new());
+pub(crate) fn drop_deleted_type(unit: &Unit<'_, '_>, id: &str) -> Result<()> {
+    let Some(Some(plugin)) = catalog::bringer_of(unit.tx(), id)? else {
+        return Ok(());
     };
-    let installed = plugins::installed(tx, &plugin)?
-        .ok_or_else(|| Refusal::internal("a plugin's connector outlived its plugin"))?;
-    let Some(section) = plugins::connector_of(&installed.manifest) else {
-        return Ok(Map::new());
-    };
-    let (_, others) = types_brought_or_not(tx, &plugin, section)?;
-    Ok(others
-        .into_iter()
-        .map(|id| {
-            let said = format!(
-                "This connector gets no write access to the type {id}, because this instance holds none that the plugin {plugin} brought. To give it, remove the plugin, delete the type and install the plugin again."
-            );
-            (format!("type_not_brought:{id}"), Value::from(said))
-        })
-        .collect())
+    match record(unit.tx(), &plugin)?.and_then(|record| record.key_id) {
+        Some(key_id) => keys::drop_type(unit, &key_id, id),
+        None => Ok(()),
+    }
 }
 
 pub async fn mint(app: &App, caller: &Caller, plugin: String) -> Result<Value> {
@@ -762,7 +765,12 @@ pub async fn mint(app: &App, caller: &Caller, plugin: String) -> Result<Value> {
             plugins::installed(unit.tx(), &plugin)?.ok_or_else(|| plugin_not_found(&plugin))?;
         let section = plugins::connector_of(&installed.manifest)
             .ok_or_else(|| Refusal::internal("a recorded connector's plugin has no connector"))?;
-        let (types, _) = types_brought_or_not(unit.tx(), &plugin, section)?;
+        let mut types = Vec::new();
+        for id in plugin_connector::kind_types(section) {
+            if catalog::bringer_of(unit.tx(), id)?.flatten().as_ref() == Some(&plugin) {
+                types.push(id);
+            }
+        }
         let writing = |names: Vec<&str>| -> Value {
             Value::Object(
                 names

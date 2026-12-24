@@ -20,6 +20,7 @@ use super::{
 use crate::app::App;
 use crate::app::access::{Axis, Caller, Door, Level, Permission, SchemaKind};
 use crate::app::catalog::{self, Catalog, Origin, Snapshot};
+use crate::app::connector_hosts;
 use crate::app::faults::{Faults, TYPE_DEFINITION};
 use crate::app::instance;
 use crate::app::items;
@@ -475,6 +476,12 @@ fn require_evolution(
     .with_detail("changes", changes))
 }
 
+fn remove_row(unit: &Unit<'_, '_>, id: &str) -> Result<()> {
+    connector_hosts::drop_deleted_type(unit, id)?;
+    unit.tx().execute("DELETE FROM types WHERE id = ?1", [id])?;
+    Ok(())
+}
+
 /// `force` keeps a type's items, unregistered; the local command removes only unused types.
 pub async fn delete(
     app: &App,
@@ -534,7 +541,7 @@ pub async fn delete(
             .with_detail("settings", settings)
             .with_detail("columns", columns));
         }
-        unit.tx().execute("DELETE FROM types WHERE id = ?1", [&id])?;
+        remove_row(unit, &id)?;
         catalog::raise(unit.tx())?;
         instance::raise_reach(unit.tx())?;
         let after = catalog::current(&cache, unit.tx(), Snapshot::Pending)?;
@@ -650,7 +657,7 @@ pub(crate) fn delete_set(
         if items::count_of_type(unit.tx(), id)? > 0 {
             return Err(Refusal::internal("a type to delete still holds items"));
         }
-        unit.tx().execute("DELETE FROM types WHERE id = ?1", [id])?;
+        remove_row(unit, id)?;
     }
     catalog::raise(unit.tx())?;
     instance::raise_reach(unit.tx())?;
