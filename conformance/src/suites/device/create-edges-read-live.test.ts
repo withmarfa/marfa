@@ -334,6 +334,17 @@ it("keeps a link this device made after a create by natural key, though the copy
   expect((await served(item.id)).links).toEqual([a, b, c].sort());
 }, 60_000);
 
+it("removes a link this device made and another client made first, when a create by natural key behind it leaves it out", async () => {
+  const item = await linked("library");
+  const device = await deviceOf();
+  value(await device.createEdge({ source: item.id, target: b, type: TYPE }));
+  await draw(item.id, b);
+  const saved = await save(device, item.key, [a]);
+  value(await device.drain());
+  expect(await verdictOf(device, saved.id)).toEqual(ACCEPTED);
+  expect((await served(item.id)).links).toEqual([a]);
+});
+
 it("keeps an edge another writer changed since the copy showed it with a create by natural key", async () => {
   const key = `linked-${randomUUID()}`;
   const id = await note({ source_id: key });
