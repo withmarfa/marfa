@@ -1001,7 +1001,11 @@ pub struct CreateArgs {
     /// Edges to make with it, as a JSON object of edge type to a list of the
     /// ids of the items they point to. Queued and sent as one write with the item: if the server
     /// refuses any, it makes none of them and the item stays in the queue as
-    /// refused.
+    /// refused. Where `--source-id` names an item the server holds, each list
+    /// replaces the item's edges of its type, but an edge that the working
+    /// copy did not show when the item was queued stays. Of a type that lets
+    /// an item hold one edge, such an edge makes the server refuse the item
+    /// with `version_conflict`.
     #[arg(long, value_name = "JSON")]
     pub edges: Option<String>,
     /// The source to stamp it with.
@@ -1038,9 +1042,11 @@ pub struct UpdateArgs {
     /// Repeat it to remove more than one.
     #[arg(long = "clear-property", value_name = "NAME")]
     pub clear_properties: Vec<String>,
-    /// The version the edit was based on. Required: the device refuses an
-    /// update that names no version, as the server does.
-    #[arg(long)]
+    /// The version the edit was based on, as the item was read. Required: the
+    /// device refuses an update that names no version, as the server does. An
+    /// item reads at a negative version while text over it waits to become a
+    /// conflicted copy.
+    #[arg(long, allow_negative_numbers = true)]
     pub version: Option<i64>,
     /// The natural key to move the item to. The server refuses one another
     /// item already holds, so a rename does not take a name off a note.
@@ -1048,7 +1054,8 @@ pub struct UpdateArgs {
     pub source_id: Option<String>,
     /// The version is one read before the version the copy holds now, and
     /// the server merges the edit against it rather than taking it as newer
-    /// than what came in since.
+    /// than what came in since. An edit read at a negative version that the
+    /// item no longer reads at becomes a conflicted copy.
     #[arg(long)]
     pub as_read: bool,
     /// The server refuses the edit with `version_conflict`, merging nothing,

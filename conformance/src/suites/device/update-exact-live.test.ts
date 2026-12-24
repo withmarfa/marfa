@@ -3,6 +3,11 @@ import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
 import { CliDevice, newStore } from "../../device/cli-adapter.js";
 import type { Item, Outcome } from "../../device/protocol.js";
+import {
+  type CreateProxy,
+  type Fate,
+  createProxy,
+} from "../../utils/create-proxy.js";
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
@@ -10,6 +15,7 @@ let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
 let apiKey: string;
+const proxies: CreateProxy[] = [];
 beforeAll(async () => {
   ({ client, ctx, apiUrl, apiKey } = await createTestContext(
     "device",
@@ -17,6 +23,7 @@ beforeAll(async () => {
   ));
 });
 afterAll(async () => {
+  for (const proxy of proxies) await proxy.stop();
   if (ctx) await cleanup(ctx);
 });
 
@@ -26,11 +33,11 @@ function value<T>(result: Outcome<T>): T {
   return result.value;
 }
 
-async function device(label: string): Promise<CliDevice> {
+async function device(label: string, url = apiUrl): Promise<CliDevice> {
   const made = new CliDevice({
     binary: requireBinary(),
     store: newStore(`update-exact-${label}`),
-    url: apiUrl,
+    url,
     key: apiKey,
   });
   value(await made.hydrate(["core.note"], "library"));
@@ -310,3 +317,55 @@ it("shows the server's item beneath a waiting exact edit the item has moved past
   const row = value(await a.queue()).find((queued) => queued.id === exact.id);
   expect(row?.verdict).toBeNull();
 });
+
+it("refuses a queued exact edit made over this copy's own waiting text once another writer's change lies beneath it", async () => {
+  let fate: Fate = "pass";
+  const proxy = await createProxy(
+    apiUrl,
+    () => "pass",
+    () => fate,
+  );
+  proxies.push(proxy);
+  for (const exact of [true, false]) {
+    const at = `exact ${String(exact)}`;
+    const id = await note(`typed over, ${at}`);
+    const a = await device(`over-${String(exact)}`, proxy.url);
+    const read = (await held(a, id)).version;
+    value(await a.update(id, { properties: { body: "mine" }, version: read }));
+    const elsewhere = await client.updateItem(id, {
+      properties: { body: "theirs" },
+      version: read,
+    });
+    expect(elsewhere.ok, JSON.stringify(elsewhere.error)).toBe(true);
+    // The server keeps the edit as a conflicted copy, and the device never hears of it.
+    fate = "lose";
+    value(await a.drain());
+    fate = "pass";
+    value(await a.catchUp());
+    const shown = await held(a, id);
+    expect(shown, at).toMatchObject({
+      version: read + 2,
+      properties: { body: "mine" },
+    });
+    value(
+      await a.update(id, {
+        properties: { body: "mine and more" },
+        version: shown.version,
+        exact,
+      }),
+    );
+
+    value(await a.drain());
+
+    const [first, second] = value(await a.queue());
+    expect(first?.verdict, at).toBe("conflicted");
+    trackItem(ctx, first?.conflicted_copy_id ?? "");
+    // The witness: an edit that is not exact goes on to the conflicted copy.
+    expect(second, at).toMatchObject(
+      exact
+        ? { verdict: "refused", reason: "version_conflict", item_id: id }
+        : { verdict: "accepted", item_id: first?.conflicted_copy_id },
+    );
+    expect((await onServer(id)).properties.body, at).toBe("theirs");
+  }
+}, 60_000);

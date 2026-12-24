@@ -232,7 +232,9 @@ pub(crate) fn conflicted_copies_in(
         .filter(|edge| edge.edge_type == CONFLICTED_COPY_EDGE)
         .map(|edge| edge.from_id)
         .collect();
-    Ok(store::items_by_ids_with(conn, &sources, unreadable)?
+    let mut copies = store::items_by_ids_with(conn, &sources, unreadable)?;
+    store::restored::at_version_shown(conn, &mut copies)?;
+    Ok(copies
         .into_iter()
         .filter(|item| {
             item.state != ItemState::Trashed

@@ -106,7 +106,8 @@ impl Core {
         unreadable: &mut store::Unreadable,
     ) -> Result<Rows<(Item, Shown)>> {
         store::read_marked(&mut *self.conn()?, |conn, completeness| {
-            let items = store::items_by_ids_with(conn, ids, unreadable)?;
+            let mut items = store::items_by_ids_with(conn, ids, unreadable)?;
+            store::restored::at_version_shown(conn, &mut items)?;
             let catalog = crate::catalog::load(conn)?;
             Ok(Rows {
                 rows: items

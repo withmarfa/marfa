@@ -81,6 +81,11 @@ const MINTED_ID_SHAPE: &str = "00000000-0000-7000-8000-000000000000";
 
 fn refuse_unmakeable_create(catalog: &marfa_rules::catalog::Catalog, draft: &Draft) -> Result<()> {
     refuse_invalid_names(&draft.tags, &draft.properties)?;
+    if draft.base_version.is_some_and(|base| base < 0) {
+        return Err(CoreError::Invalid(
+            "a create names a version only the copy shows, over text that waits to become a conflicted copy; update the item instead".into(),
+        ));
+    }
     if let Some(id) = &draft.id {
         marfa_rules::validation::id("id", id)?;
     }
@@ -351,6 +356,23 @@ pub(crate) fn queue_create(
     catalog.refuse_over_request_limit(&payload)?;
     let mut row = draft.wire(&id);
     row.tier = shown_tier.map(|tier| tier.as_str().into());
+    let under_key = match &draft.source_id {
+        Some(source_id) => {
+            let stand_in = draft.source.is_none().then_some(row.source.as_str());
+            // A known source whose key holds nothing is not searched twice.
+            let searched = if key_source.is_none() || target.is_some() {
+                Some(key_source.as_deref())
+            } else {
+                stand_in.map(Some)
+            };
+            match searched {
+                Some(source) => store::items_under_key(tx, source, source_id, stand_in)?,
+                None => Vec::new(),
+            }
+        }
+        None => Vec::new(),
+    };
+    let shown = store::shown_of(tx, draft, &under_key)?;
     store::upsert_item(
         tx,
         &row,
@@ -392,6 +414,9 @@ pub(crate) fn queue_create(
     )?;
     if let Some(tier) = chosen {
         store::choose_tier(tx, &queued.id, tier)?;
+    }
+    if !shown.is_empty() {
+        store::record_shown(tx, &queued.id, shown)?;
     }
     if let (Some(source), Some(source_id)) = (&key_source, &draft.source_id) {
         store::follow_row_under_key(tx, &queued, source, source_id)?;
@@ -493,6 +518,20 @@ pub(crate) fn queue_update(
         return Err(CoreError::Invalid(format!(
             "an update to {id} carries no version; name the version the edit was based on"
         )));
+    };
+    let shown_over =
+        base < 0 && base == -held.version && !store::restored::waiting_copies(tx, id)?.is_empty();
+    // `queue-and-verdicts/waiting-copy-late-save-kept`
+    let late = based == Based::AsRead
+        && !edit.exact
+        && !shown_over
+        && held.version > 0
+        && (base < 0 || base == 0 && store::copy_kept(tx, id)?)
+        && !store::restored::in_folder(tx)?;
+    let base = if shown_over || late {
+        held.version
+    } else {
+        base
     };
     if edit.clear_occurred_at && edit.occurred_at.is_some() {
         return Err(CoreError::Invalid(
@@ -659,7 +698,7 @@ pub(crate) fn queue_update(
     // Recorded only where based on the held version: an edit based on an
     // earlier one was not made against the copy's row. A whole-properties
     // edit also changes every property it leaves out.
-    let read = (base == held.version).then(|| {
+    let read = (base == held.version && !late).then(|| {
         let cleared = held.properties.keys().filter(|_| edit.replace_properties);
         serde_json::json!({
             "properties": projected
@@ -771,6 +810,12 @@ pub(crate) fn queue_update(
     if edit.exact {
         store::refuse_when_moved(tx, &queued.id)?;
     }
+    // On 0 the edit waits for the create's answer, which judges it.
+    if late {
+        crate::drain::keep_late(tx, &queued)?;
+    } else if base > 0 && read.is_some() {
+        crate::drain::place_queued(tx, &queued)?;
+    }
     Ok(queued)
 }
 
@@ -789,7 +834,7 @@ impl Core {
         self.noting_limit_refusal(self.write_update(id, edit, Based::OnHeld, Body::Read))
     }
 
-    /// The base may be a version earlier than the one held, which the server merges against, so another device's write since is kept. A base of 0 on an item this copy created is read as the version the server gave that create.
+    /// The base may be a version earlier than the one held, which the server merges against, so another device's write since is kept. A base of 0 on an item this copy created is read as the version the server gave that create. An edit read at a base below 0 that the item no longer shows, or at 0 before an edit of the item became a conflicted copy, becomes a conflicted copy of its own.
     pub fn update_item_as_read(&self, id: &str, edit: &Edit) -> Result<QueuedWrite> {
         self.lock.refuse_unless_writer()?;
         self.noting_limit_refusal(self.write_update(id, edit, Based::AsRead, Body::Read))

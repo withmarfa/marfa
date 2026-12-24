@@ -1335,8 +1335,13 @@ pub(crate) fn inline_gates(
         for to in new {
             ends.push((*kind, writing.row_as_to(kind, to, By::Inline)?));
         }
-        for to in kept {
-            writing.readable_item(to)?.ok_or_else(|| to_missing(to))?;
+        if !writing
+            .caller()
+            .may_read_edge_from(&kind.id, item.type_id, item.source)
+        {
+            for to in kept {
+                writing.readable_item(to)?.ok_or_else(|| to_missing(to))?;
+            }
         }
     }
     // An endpoint type can't be judged for an item of a type nothing registered.
