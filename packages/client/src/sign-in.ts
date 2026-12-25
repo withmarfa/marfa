@@ -400,6 +400,19 @@ export function createSignIn(
   const keyOf = (clientId: string, refreshToken: string) =>
     JSON.stringify([server.token_endpoint, clientId, refreshToken]);
 
+  // The last token a refresh of this one led to, and that refresh's answer.
+  const follow = (clientId: string, refreshToken: string) => {
+    let newest = refreshToken;
+    let given: RefreshedTokens | undefined;
+    let held = refreshes.get(keyOf(clientId, newest));
+    while (held?.given) {
+      given = held.given;
+      newest = given.refresh_token;
+      held = refreshes.get(keyOf(clientId, newest));
+    }
+    return { newest, given, underWay: held?.tokens };
+  };
+
   const spend = (clientId: string, refreshToken: string) => {
     const key = keyOf(clientId, refreshToken);
     const renew = async () => {
@@ -548,23 +561,20 @@ export function createSignIn(
 
     async refresh({ clientId, refreshToken }) {
       // Nothing waits between a read of the map and a send, or two callers would both send.
-      let newest = refreshToken;
-      let held = refreshes.get(keyOf(clientId, newest));
-      while (held?.given) {
-        const { given } = held;
-        const next = keyOf(clientId, given.refresh_token);
-        if (!refreshes.has(next) && given.expires_at > Date.now()) {
-          return { ...given };
-        }
-        newest = given.refresh_token;
-        held = refreshes.get(next);
+      const { newest, given, underWay } = follow(clientId, refreshToken);
+      if (
+        given &&
+        given.expires_at > Date.now() &&
+        !refreshes.has(keyOf(clientId, newest))
+      ) {
+        return { ...given };
       }
-      return { ...(await (held?.tokens ?? spend(clientId, newest))) };
+      return { ...(await (underWay ?? spend(clientId, newest))) };
     },
 
     async revoke({ clientId, token }) {
       await revokeToken(clientId, token);
-      refreshes.set(keyOf(clientId, token), undefined);
+      refreshes.set(keyOf(clientId, follow(clientId, token).newest), undefined);
     },
   };
 }

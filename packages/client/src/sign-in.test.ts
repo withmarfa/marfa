@@ -508,7 +508,9 @@ describe("refreshing", () => {
 
     await signIn.refresh(spend("refused-later"));
     await signIn.refresh(spend("revoked-later"));
-    await signIn.revoke({ clientId: "c", token: "revoked-later+" });
+    await signIn.refresh(spend("revoked-later+"));
+    // Any token of the sign-in ends all of it.
+    await signIn.revoke({ clientId: "c", token: "revoked-later" });
     over = true;
     await expect(signIn.refresh(spend("refused-later+"))).rejects.toMatchObject(
       ended,
@@ -516,13 +518,13 @@ describe("refreshing", () => {
     await expect(signIn.refresh(spend("refused-later"))).rejects.toMatchObject(
       ended,
     );
-    await expect(signIn.refresh(spend("revoked-later"))).rejects.toMatchObject(
+    await expect(signIn.refresh(spend("revoked-later+"))).rejects.toMatchObject(
       ended,
     );
-    expect(server.sent.map(({ body }) => body).slice(3)).toEqual([
+    expect(server.sent.map(({ body }) => body).slice(4)).toEqual([
       expect.stringContaining("refresh_token=refused-later%2B&"),
       expect.stringContaining("refresh_token=refused-later%2B&"),
-      expect.stringContaining("refresh_token=revoked-later%2B&"),
+      expect.stringContaining("refresh_token=revoked-later%2B%2B&"),
     ]);
   });
 
