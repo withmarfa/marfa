@@ -210,6 +210,205 @@ it("lists the items of the type it names and no other, matching the identifier e
   ).toEqual([]);
 });
 
+const idsOf = (page: BinPage) => page.data.map((row) => row.id);
+async function refusedNaming(field: string, path: string, method = "GET") {
+  const refused = await owner(path, { method });
+  expect(refused.status, path).toBe(400);
+  const { error } = (await refused.json()) as {
+    error: { code: string; details?: { field?: string } };
+  };
+  expect(error.code, path).toBe("validation_error");
+  expect(error.details?.field, path).toBe(field);
+}
+
+it("lists the items ids names and no other, each once and with its eligible_for_deletion_at", async () => {
+  const tag = tagged();
+  const first = await binned(`${tag} first`);
+  const unnamed = await binned(`${tag} unnamed`);
+  const last = await binned(`${tag} last`);
+  const whole = await bin(`?q=${tag}`);
+  expect(idsOf(whole)).toEqual([last, unnamed, first]);
+
+  const named = await bin(`?ids=${first},${last},${first}`);
+  await expectMatchesSchema("GET", "/trash", 200, named);
+  expect(named).toEqual({
+    ...whole,
+    data: whole.data.filter((row) => row.id !== unnamed),
+  });
+  for (const row of named.data) {
+    expect(row.eligible_for_deletion_at).toEqual(expect.any(String));
+  }
+});
+
+it("leaves an ID it does not list out with no error, whether unknown, active, hidden by the source filter or of a type the key may not write", async () => {
+  const tag = tagged();
+  const listed = await binned(`${tag} listed`);
+  const active = (await note(`${tag} active`)).id;
+  const marked = await key("/items", {
+    type: "core.bookmark",
+    state: "trashed",
+    properties: { url: "https://example.com/named", title: `${tag} bookmark` },
+  });
+  expect(marked.status).toBe(201);
+  const bookmark = ((await marked.json()) as { item: { id: string } }).item.id;
+  const unknown = generateId();
+  const all = [listed, active, bookmark, unknown].join(",");
+
+  const minted = await owner("/keys", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      label: `${tag} purger`,
+      source: tag,
+      permissions: ["items.purge"],
+      type_permissions: { "core.note": "write", "core.bookmark": "read" },
+    }),
+  });
+  expect(minted.status).toBe(201);
+  const purger = ((await minted.json()) as { key: string }).key;
+  const asPurger = async (ids: string) => {
+    const answer = await fetch(`${server.apiUrl}/trash?ids=${ids}`, {
+      headers: { authorization: `Bearer ${purger}` },
+    });
+    expect(answer.status).toBe(200);
+    return (await answer.json()) as BinPage;
+  };
+  expect(idsOf(await asPurger(all))).toEqual([listed]);
+  const nothing = await asPurger(unknown);
+  expect(nothing.data).toEqual([]);
+  expect(await asPurger(bookmark)).toEqual(nothing);
+  expect(await asPurger(active)).toEqual(nothing);
+
+  // The witness: the owner, who may write both types, is listed both.
+  expect(idsOf(await bin(`?ids=${all}`))).toEqual([bookmark, listed]);
+  await setConfig({
+    enforcement: {
+      source_filter: { types: ["core.note"], sources: ["unwritten-source"] },
+    },
+  });
+  try {
+    expect(idsOf(await bin(`?ids=${all}`))).toEqual([bookmark]);
+  } finally {
+    await setConfig({ enforcement: null });
+  }
+});
+
+it("narrows by ids together with type and q", async () => {
+  const tag = tagged();
+  const apple = await binned(`${tag} apple`);
+  const pear = await binned(`${tag} pear`);
+  const marked = await key("/items", {
+    type: "core.bookmark",
+    state: "trashed",
+    properties: { url: "https://example.com/apple", title: `${tag} apple` },
+  });
+  expect(marked.status).toBe(201);
+  const bookmark = ((await marked.json()) as { item: { id: string } }).item.id;
+  await binned(`${tag} apple unnamed`);
+  const ids = [apple, pear, bookmark].join(",");
+  const both = `q=${tag}%20apple&type=core.note`;
+  // The witness: without ids the unnamed item is listed too.
+  expect((await bin(`?${both}`)).data).toHaveLength(2);
+  expect(idsOf(await bin(`?ids=${ids}&type=core.note`))).toEqual([pear, apple]);
+  expect(idsOf(await bin(`?ids=${ids}&q=${tag}%20apple`))).toEqual([
+    bookmark,
+    apple,
+  ]);
+  expect(idsOf(await bin(`?ids=${ids}&${both}`))).toEqual([apple]);
+});
+
+it("pages more named items than the limit, newest created first", async () => {
+  const tag = tagged();
+  const made: string[] = [];
+  for (const at of [0, 1, 2, 3, 4, 5]) {
+    made.push(await binned(`${tag} ${String(at)}`));
+  }
+  const named = made.filter((_, at) => at !== 2);
+  const pages: string[][] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await bin(
+      `?ids=${named.join(",")}&limit=2${cursor === null ? "" : `&cursor=${cursor}`}`,
+    );
+    pages.push(idsOf(page));
+    cursor = page.next_cursor;
+  } while (cursor !== null && pages.length < made.length);
+  expect(pages).toEqual([[made[5], made[4]], [made[3], made[1]], [made[0]]]);
+});
+
+it("takes 50 distinct IDs and refuses 51, none or a second ids, naming ids", async () => {
+  const listed = await binned(tagged());
+  const fifty = [listed, ...Array.from({ length: 49 }, () => generateId())];
+  const taken = await bin(`?ids=${[...fifty, listed, " ", ""].join(",")}`);
+  expect(idsOf(taken)).toEqual([listed]);
+  await refusedNaming("ids", `/trash?ids=${[...fifty, generateId()].join()}`);
+  for (const none of ["", ",", "%20"]) {
+    await refusedNaming("ids", `/trash?ids=${none}`);
+  }
+  await refusedNaming("ids", `/trash?ids=${listed}&ids=${fifty[1]!}`);
+});
+
+it("refuses an entry of ids that is not an item ID, naming ids", async () => {
+  const listed = await binned(tagged());
+  expect(idsOf(await bin(`?ids=${listed}`))).toEqual([listed]);
+  for (const malformed of [
+    "invalid",
+    `${listed},invalid`,
+    `${listed}%00`,
+    randomUUID(),
+  ]) {
+    await refusedNaming("ids", `/trash?ids=${malformed}`);
+  }
+});
+
+it("refuses a cursor issued under other ids or none, and continues one whose ids come in another order", async () => {
+  const tag = tagged();
+  const [first, second, third] = [
+    await binned(`${tag} first`),
+    await binned(`${tag} second`),
+    await binned(`${tag} third`),
+  ];
+  const three = `ids=${first},${second},${third}`;
+  const cursorOf = async (query: string) => {
+    const { next_cursor: cursor } = await bin(`?${query}&limit=1`);
+    expect(cursor, query).toEqual(expect.any(String));
+    return cursor!;
+  };
+  const issued = await cursorOf(three);
+  const reordered = `ids=${third},${first},${second},${first}`;
+  expect(idsOf(await bin(`?${reordered}&cursor=${issued}`))).toEqual([
+    second,
+    first,
+  ]);
+  const unnamed = await cursorOf(`q=${tag}`);
+  for (const [query, cursor] of [
+    [`ids=${first},${second}`, issued],
+    ["limit=1", issued],
+    [`${three}&q=${tag}`, issued],
+    [`${three}&q=${tag}`, unnamed],
+  ]) {
+    await refusedNaming("cursor", `/trash?${query}&cursor=${cursor}`);
+  }
+  await refusedNaming("cursor", `/trash/empty?cursor=${issued}`, "POST");
+  expect((await bin(`?${three}`)).data).toHaveLength(3);
+});
+
+it("refuses ids on POST /trash/empty and GET /items/summaries as a key they do not declare, and purges nothing", async () => {
+  const listed = await binned(tagged());
+  for (const [method, path] of [
+    ["POST", "/trash/empty"],
+    ["GET", "/items/summaries"],
+  ]) {
+    const refused = await owner(`${path}?ids=${listed}`, { method });
+    expect(refused.status, path).toBe(400);
+    const { error } = (await refused.json()) as {
+      error: { details?: { unknown_parameters?: string[] } };
+    };
+    expect(error.details?.unknown_parameters, path).toEqual(["ids"]);
+  }
+  expect(idsOf(await bin(`?ids=${listed}`))).toEqual([listed]);
+});
+
 it("matches q as a case-insensitive substring of the name alone, with the query trimmed", async () => {
   const tag = tagged();
   const named = await binned(`Needle ${tag} Name`);

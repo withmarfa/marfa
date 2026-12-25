@@ -41,7 +41,7 @@ pub fn definition() -> Definition {
                     "description": format!("The items' IDs, at most {MAX_IDS}. Each must be in the trash.") },
                 "page": { "type": "object",
                     "properties": { "cursor": { "type": "string", "minLength": 1,
-                        "description": "A next_cursor from a preview, or from marfa_trash called without type or q." } },
+                        "description": "A next_cursor from a preview, or from marfa_trash called without type, ids or q." } },
                     "additionalProperties": false,
                     "description": "Preview one page of the trash instead of naming ids." },
                 "confirm": { "type": "string", "minLength": 1,

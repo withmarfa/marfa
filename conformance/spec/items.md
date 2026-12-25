@@ -3908,6 +3908,42 @@ When `GET /trash` names `type`, the server MUST list only items whose type is ex
 
 **Tests:** `compliance/owner-trash.test.ts › lists the items of the type it names and no other, matching the identifier exactly`.
 
+### `items/owner-trash-ids`
+
+When `GET /trash` names `ids`, a comma-separated list of item IDs, the server MUST list, of the items it lists without `ids`, only the ones the list names.
+
+**Reason:** an app that draws the bin from its own copy asks for the deletion dates of the rows on screen without reading the whole bin.
+
+**Tests:** `compliance/owner-trash.test.ts › lists the items ids names and no other, each once and with its eligible_for_deletion_at`, `› narrows by ids together with type and q`, `› pages more named items than the limit, newest created first`.
+
+### `items/owner-trash-ids-left-out`
+
+If `ids` on `GET /trash` names an ID that `GET /trash` does not list without `ids`, then the server MUST answer `200` with a page that does not mention that ID.
+
+**Reason:** a caller that names an item it may not write learns nothing about it, not even whether the ID is an item's.
+
+**Tests:** `compliance/owner-trash.test.ts › leaves an ID it does not list out with no error, whether unknown, active, hidden by the source filter or of a type the key may not write`.
+
+### `items/owner-trash-ids-bounds`
+
+If `GET /trash` carries `ids` more than once, or names in it no ID or more than 50 distinct IDs, then the server MUST answer `400 validation_error` naming `ids`.
+
+**Reason:** 50 is the most values an `in` condition takes (`search-and-filters/filter-in-values`), so a client splits its rows by one number. A blank entry, as a trailing comma leaves, and a repeat name nothing new, so neither counts.
+
+**Tests:** `compliance/owner-trash.test.ts › takes 50 distinct IDs and refuses 51, none or a second ids, naming ids`.
+
+### `items/owner-trash-ids-malformed`
+
+If `ids` on `GET /trash` names an entry that is not an item ID, then the server MUST answer `400 validation_error` naming `ids`.
+
+**Tests:** `compliance/owner-trash.test.ts › refuses an entry of ids that is not an item ID, naming ids`.
+
+### `items/owner-trash-ids-cursor`
+
+If `GET /trash` sends a `cursor` that a page issued under a different set of `ids`, then the server MUST answer `400 validation_error` naming `cursor`.
+
+**Tests:** `compliance/owner-trash.test.ts › refuses a cursor issued under other ids or none, and continues one whose ids come in another order`.
+
 ### `items/owner-trash-search`
 
 When `GET /trash` names `q`, the server MUST list only items whose name contains `q`, trimmed, without regard to case.

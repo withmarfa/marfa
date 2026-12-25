@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use rusqlite::{
     Connection, OptionalExtension, Row, Statement, ToSql, Transaction, params, params_from_iter,
 };
@@ -873,31 +875,42 @@ pub(super) fn holding(tx: &Transaction<'_>, seq: i64) -> Result<Holding> {
 
 pub(super) type Position = (String, String);
 
-pub(super) fn newest(
-    tx: &Transaction<'_>,
-    trashed: bool,
-    type_id: Option<&str>,
-    after: Option<&Position>,
-    limit: i64,
-) -> Result<Vec<Item>> {
+fn newest_sql(trashed: bool, named: bool, continued: bool) -> String {
     let state = if trashed {
         "state = 'trashed' AND type NOT GLOB 'system.*'"
     } else {
         "state <> 'trashed' AND type NOT GLOB 'system.*' AND type NOT GLOB 'app.*'"
     };
-    let bound = if after.is_some() {
+    let bound = if continued {
         "(created_at, id) < (?2, ?3)"
     } else {
         "?2 IS NULL AND ?3 IS NULL"
     };
-    let sql = format!(
-        "{ITEM} WHERE {state} AND (?1 IS NULL OR type = ?1) AND {bound}
+    let chosen = if named {
+        "id IN (SELECT value FROM json_each(?5))"
+    } else {
+        "?5 IS NULL"
+    };
+    format!(
+        "{ITEM} WHERE {state} AND (?1 IS NULL OR type = ?1) AND {bound} AND {chosen}
          ORDER BY created_at DESC, id DESC LIMIT ?4"
-    );
+    )
+}
+
+pub(super) fn newest(
+    tx: &Transaction<'_>,
+    trashed: bool,
+    type_id: Option<&str>,
+    ids: Option<&BTreeSet<String>>,
+    after: Option<&Position>,
+    limit: i64,
+) -> Result<Vec<Item>> {
+    let sql = newest_sql(trashed, ids.is_some(), after.is_some());
     let (at, id) = after.map_or((None, None), |(at, id)| (Some(at), Some(id)));
+    let ids = ids.map(|ids| serde_json::json!(ids).to_string());
     Ok(tx
         .prepare_cached(&sql)?
-        .query_map(params![type_id, at, id, limit], item_of)?
+        .query_map(params![type_id, at, id, limit, ids], item_of)?
         .collect::<rusqlite::Result<_>>()?)
 }
 
@@ -1644,6 +1657,38 @@ mod tests {
             lines.push(row.get::<_, String>(3).unwrap());
         }
         lines.join("\n")
+    }
+
+    #[test]
+    fn a_bin_of_named_items_costs_the_ids_asked_for_and_not_the_bin_held() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&conn).unwrap();
+        let tx = conn.transaction().unwrap();
+        let id = |at: u32| format!("01a1bdba-8640-72ba-b7d6-{at:012x}");
+        for at in 1..=5_000u32 {
+            tx.execute(
+                "INSERT INTO items (seq, id, type, state, tier, source, version, schema_version, \
+                 occurred_at, created_at, updated_at, last_activity_at, properties) \
+                 VALUES (?1, ?2, 'core.note', 'trashed', 'library', 'test', 1, 0, '', \
+                 printf('%04d', ?1), '', '', jsonb('{}'))",
+                params![at, id(at)],
+            )
+            .unwrap();
+        }
+        let asked = BTreeSet::from([id(7), id(4_000), id(9_999)]);
+        for after in [None, Some(("4500".to_string(), id(4_500)))] {
+            let found = newest(&tx, true, None, Some(&asked), after.as_ref(), 200).unwrap();
+            let found: Vec<String> = found.into_iter().map(|row| row.id).collect();
+            assert_eq!(found, [id(4_000), id(7)]);
+            let statement = tx
+                .prepare_cached(&newest_sql(true, true, after.is_some()))
+                .unwrap();
+            let steps = statement.get_status(StatementStatus::VmStep);
+            assert!(
+                steps < 500,
+                "{steps} steps for three ids in a bin of 5,000 items"
+            );
+        }
     }
 
     #[test]

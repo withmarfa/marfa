@@ -841,6 +841,44 @@ describe("the owner tasks at /mcp/admin", () => {
     );
   });
 
+  it("lists the items ids names in the trash tool and refuses a list the API refuses, with the API's code", async () => {
+    const run = randomUUID();
+    const { key } = await mint({
+      permissions: ["items.purge"],
+      type_permissions: { "core.note": "write" },
+    });
+    const binned = async (title: string) => {
+      const id = await made(key, `${title} ${run}`);
+      expect((await call(key, "DELETE", `/items/${id}`)).status).toBe(200);
+      return id;
+    };
+    const first = await binned("first");
+    const second = await binned("second");
+    await binned("unnamed");
+    const ids = [first, second];
+    const connection = await admin(key);
+    const listed = toolResult(
+      await callTool(connection, "marfa_trash", { ids }),
+    );
+    const api = await call(key, "GET", `/trash?ids=${ids.join(",")}`);
+    expect(listed.items).toEqual(api.body.data);
+    expect((listed.items as { id: string }[]).map((row) => row.id)).toEqual([
+      second,
+      first,
+    ]);
+    for (const refused of [
+      [],
+      ["not-an-id"],
+      Array.from({ length: 51 }, () => uuidv7()),
+    ]) {
+      expectSameRefusal(
+        await call(key, "GET", `/trash?ids=${refused.join(",")}`),
+        await callTool(connection, "marfa_trash", { ids: refused }),
+        `${String(refused.length)} ids`,
+      );
+    }
+  });
+
   it("lists and narrows an app's grant through the tools, refusing a stale expectation as the API does", async () => {
     const app = await approvedApp(server, ["core.note:write"]);
     const { key } = await mint({ permissions: ["grants.manage"] });

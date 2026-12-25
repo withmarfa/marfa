@@ -1,9 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::{StatusCode, Uri};
 use axum::response::Response;
+use marfa_rules::filter::MAX_LIST_VALUES;
 use marfa_rules::{fingerprint, validation};
 use serde_json::{Map, Value, json};
 
@@ -322,8 +323,29 @@ pub(super) fn named_in(uri: &Uri, field: &str) -> Result<Option<String>> {
         .map(|(_, value)| value))
 }
 
+fn ids_of(uri: &Uri) -> Result<Option<BTreeSet<String>>> {
+    let Some(named) = query::text(uri, "ids")? else {
+        return Ok(None);
+    };
+    let ids: BTreeSet<String> = named
+        .split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .collect();
+    if ids.is_empty() || ids.len() > MAX_LIST_VALUES {
+        return Err(invalid_field(
+            "ids",
+            format!("ids names from 1 to {MAX_LIST_VALUES} items."),
+        ));
+    }
+    if let Some(id) = ids.iter().find(|id| validation::id("ids", id).is_err()) {
+        return Err(invalid_field("ids", format!("{id} is not an item ID.")));
+    }
+    Ok(Some(ids))
+}
+
 fn listing_of(uri: &Uri, page: i64) -> Result<Listing> {
-    query::only(uri, &["type", "q", "limit", "cursor"])?;
     let type_id = named_in(uri, "type")?;
     if let Some(type_id) = &type_id {
         check_id(type_id, "type")?;
@@ -337,6 +359,7 @@ fn listing_of(uri: &Uri, page: i64) -> Result<Listing> {
     }
     Ok(Listing {
         type_id,
+        ids: None,
         q,
         limit: limit_of(uri, page)?,
         cursor: named_in(uri, "cursor")?,
@@ -345,6 +368,7 @@ fn listing_of(uri: &Uri, page: i64) -> Result<Listing> {
 
 pub async fn summaries(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
     caller.require_reach()?;
+    query::only(&uri, &["type", "q", "limit", "cursor"])?;
     let listing = listing_of(&uri, SUMMARIES_PAGE)?;
     let answer = items::summaries(&app, &caller, listing).await?;
     Ok(text_answer(StatusCode::OK, answer))
@@ -352,7 +376,11 @@ pub async fn summaries(State(app): State<Arc<App>>, caller: Caller, uri: Uri) ->
 
 pub async fn bin(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
     caller.require(Permission::ItemsPurge)?;
-    let listing = listing_of(&uri, BIN_PAGE)?;
+    query::only(&uri, &["type", "ids", "q", "limit", "cursor"])?;
+    let listing = Listing {
+        ids: ids_of(&uri)?,
+        ..listing_of(&uri, BIN_PAGE)?
+    };
     let answer = items::bin(&app, &caller, listing).await?;
     Ok(text_answer(StatusCode::OK, answer))
 }
@@ -408,6 +436,7 @@ pub async fn empty(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Ans
     query::only(&uri, &["cursor"])?;
     let listing = Listing {
         type_id: None,
+        ids: None,
         q: String::new(),
         limit: MAX_PAGE,
         cursor: named_in(&uri, "cursor")?,
