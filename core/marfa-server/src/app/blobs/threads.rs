@@ -272,40 +272,47 @@ mod tests {
      {
         let (limit, a_second_more) = (SOON * 10, 256 * 1024);
         for (size, takes, others_end, strictly, unless_silent) in [
-            (0, SOON * 6, false, true, true),
+            (0, SOON * 4, false, true, true),
             (0, SOON * 20, false, false, false),
             (a_second_more, SOON * 20, false, true, true),
             (0, SOON * 20, true, false, true),
         ] {
-            let work = move || {
-                std::thread::sleep(takes);
-                Ok(())
-            };
-            let threads = Threads::new(2, limit);
-            let other = async {
-                // The time spent behind other work is not the work's own.
-                let held = [threads.take(limit).await, threads.take(limit).await];
-                sleep(SOON * 8).await;
-                drop(held);
-                loop {
-                    sleep(SOON).await;
-                    if others_end {
-                        threads.run(|| Ok(())).await.unwrap();
+            let asked = ["within", "unless_silent", "wait"].map(|by| async move {
+                let threads = Threads::new(2, limit);
+                let work = move || {
+                    std::thread::sleep(takes);
+                    Ok(())
+                };
+                let other = async {
+                    // The time spent behind other work is not the work's own.
+                    let held = [threads.take(limit).await, threads.take(limit).await];
+                    sleep(SOON * 8).await;
+                    drop(held);
+                    loop {
+                        sleep(SOON).await;
+                        if others_end {
+                            threads.run(|| Ok(())).await.unwrap();
+                        }
                     }
+                };
+                let waiting = threads.clone();
+                let ended = async {
+                    sleep(SOON).await;
+                    match by {
+                        "within" => threads.within(limit, size, work).await,
+                        "unless_silent" => threads.unless_silent(limit, size, work).await,
+                        _ => {
+                            let waited = move || waiting.wait(size, work);
+                            tokio::task::spawn_blocking(waited).await.unwrap()
+                        }
+                    }
+                };
+                tokio::select! {
+                    ended = ended => ended.is_ok(),
+                    () = other => false,
                 }
-            };
-            let waiting = threads.clone();
-            let ended = async {
-                sleep(SOON).await;
-                let strict = threads.within(limit, size, work).await;
-                let patient = threads.unless_silent(limit, size, work).await;
-                let waited = tokio::task::spawn_blocking(move || waiting.wait(size, work));
-                [strict, patient, waited.await.unwrap()].map(|ended| ended.is_ok())
-            };
-            let ended = tokio::select! {
-                ended = ended => ended,
-                () = other => return,
-            };
+            });
+            let ended = futures_util::future::join_all(asked).await;
             let expected = [strictly, unless_silent, unless_silent];
             assert_eq!(ended, expected, "{size} bytes in {takes:?}, {others_end}");
         }
