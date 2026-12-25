@@ -1285,7 +1285,7 @@ export interface ScanReport {
   missing: number;
   deleted: number;
   trashed: string[];
-  unsure: Array<{ path: string; reason: string }>;
+  unsure: Array<{ path: string; reason: string; directory?: string }>;
   registry: string | null;
   moved_away: number;
   skipped: number;
@@ -1318,6 +1318,7 @@ export interface StatusReport {
     waits?: string[];
     flag?: string;
     reason?: string;
+    directory?: string;
     warning?: string;
   }>;
   paused: {
@@ -1477,6 +1478,8 @@ export interface HeldFile {
   item: string;
   missing_since: string;
   reason: string;
+  directory?: string;
+  kept: boolean;
 }
 
 export interface HeldSettled {
@@ -1484,6 +1487,7 @@ export interface HeldSettled {
   gone: string[];
   moved: string[];
   kept: string[];
+  left_in_place: string[];
   written_back: string[];
   not_written_back: Array<{ path: string; flag: string; reason: string }>;
   not_settled: Array<{ path: string; reason: string }>;

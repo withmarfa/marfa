@@ -157,13 +157,11 @@ fn a_pull_that_errors_part_way_still_flushes_the_files_it_ordered() {
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[test]
 fn a_file_on_another_volume_than_the_store_lands_in_full() {
-    use std::os::unix::fs::MetadataExt;
     let (dir, folder) = settled_notes(&["a.md"]);
     for name in ["same", "other"] {
         std::fs::create_dir(dir.path().join(name)).unwrap();
     }
-    let other = std::fs::metadata(dir.path().join("other")).unwrap().ino();
-    FOREIGN_VOLUME.with(|foreign| foreign.borrow_mut().push(other));
+    let other = super::test_support::OnAnotherVolume::at(&dir.path().join("other"), "other");
     let land = |path: &str| {
         landing::COUNTS.with(|counts| counts.set((0, 0)));
         folder
@@ -177,7 +175,7 @@ fn a_file_on_another_volume_than_the_store_lands_in_full() {
         landing::COUNTS.with(std::cell::Cell::get)
     };
     let (same, elsewhere) = (land("same/a.md"), land("other/a.md"));
-    FOREIGN_VOLUME.with(|foreign| foreign.borrow_mut().clear());
+    drop(other);
     assert_eq!(same, (2, 0), "the witness: one volume is ordered only");
     assert_eq!(elsewhere, (0, 2), "another volume is made durable in full");
     landing::COUNTS.with(|counts| counts.set((0, 0)));

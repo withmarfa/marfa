@@ -107,6 +107,9 @@ pub struct FileStatus {
     pub flag: Option<String>,
     pub reason: Option<String>,
     pub warning: Option<String>,
+    /// The entry of `directories` that holds the file, where its place cannot be read. One the person keeps has no entry there.
+    #[uniffi(default = None)]
+    pub directory: Option<String>,
 }
 
 /// A large removal, or a large drop of new files, waiting for `confirm`; a removal can also be cancelled by `restore`.
@@ -412,7 +415,7 @@ impl From<marfa_core::Removal> for FolderRemoval {
     }
 }
 
-/// A missing file whose deletion is held, because Marfa cannot tell whether it was deleted or moved into another folder.
+/// A missing file whose deletion is held, because Marfa cannot tell whether it was deleted.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct HeldFile {
     pub path: String,
@@ -420,6 +423,12 @@ pub struct HeldFile {
     /// When this folder first found it missing.
     pub missing_since: String,
     pub reason: String,
+    /// The directory whose files are held because their places cannot be read, empty for the folder's own. `trashHeld` and `keepHeld` take it for every held file beneath it, and `.` for every held file.
+    #[uniffi(default = None)]
+    pub directory: Option<String>,
+    /// The person kept a file with a `directory`, so nothing else names it.
+    #[uniffi(default = false)]
+    pub kept: bool,
 }
 
 /// What settling held files did.
@@ -433,6 +442,9 @@ pub struct SettledHeld {
     pub moved: Vec<String>,
     /// Files whose items stay, and which the folder lets go.
     pub kept: Vec<String>,
+    /// The kept files that stay their items' files, because their places cannot be read.
+    #[uniffi(default = [])]
+    pub left_in_place: Vec<String>,
     /// Kept files written again.
     pub written_back: Vec<String>,
     /// Kept files not written again, each with why.
@@ -665,6 +677,7 @@ guarded! {
                             flag: file.flag.map(str::to_string),
                             reason: file.reason,
                             warning: file.warning,
+                            directory: file.directory,
                         })
                     })
                     .collect::<Result<_, MarfaError>>()?,
@@ -824,6 +837,7 @@ guarded! {
 
         /// Keeps each named held file's item and lets the folder's file of it go.
         /// With `write_back`, writes the file again where the folder's query holds the item, never over a file now at its path.
+        /// Without it, a file with a `directory` stays the item's file, and only `held` names it.
         pub fn keep_held(
             &self,
             dir: String,
@@ -1118,6 +1132,7 @@ fn settled_held(settled: marfa_core::Settled) -> SettledHeld {
         gone: settled.gone,
         moved: settled.moved,
         kept: settled.kept,
+        left_in_place: settled.left_in_place,
         written_back: settled.written_back,
         not_written_back: settled
             .not_written_back
@@ -1346,6 +1361,8 @@ fn held_file(file: marfa_core::HeldFile) -> HeldFile {
         item: file.item,
         missing_since: file.missing_since,
         reason: file.reason,
+        directory: file.directory,
+        kept: file.kept,
     }
 }
 
@@ -1416,6 +1433,8 @@ fn shown(remembered: Remembered) -> marfa_core::Remembered {
                             item: held.item,
                             missing_since: held.missing_since,
                             reason: held.reason,
+                            directory: None,
+                            kept: false,
                         },
                         still_waits_on: held.still_waits_on.into_iter().map(Into::into).collect(),
                     })
@@ -1477,6 +1496,8 @@ mod tests {
                         item: "01a00000-0000-7000-8000-000000357823".into(),
                         missing_since: "2026-01-01T00:00:00Z".into(),
                         reason: "the folder /volumes/old/notes cannot be reached".into(),
+                        directory: None,
+                        kept: false,
                     },
                     still_waits_on: vec!["/volumes/other/notes".into()],
                 }],

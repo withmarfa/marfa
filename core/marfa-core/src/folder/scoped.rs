@@ -5,6 +5,7 @@ use notify::EventKind;
 use notify::event::{ModifyKind, RenameMode};
 use unicode_normalization::UnicodeNormalization;
 
+use super::detached::{On, Unread, Volumes};
 use super::pull::PullReport;
 use super::settings::Settings;
 use super::{
@@ -124,6 +125,7 @@ pub(super) struct Inventory {
     pub(super) dirty: HashSet<String>,
     pub(super) skipped: HashSet<String>,
     pub(super) directories: Vec<Flagged>,
+    pub(super) unread: Unread,
     pub(super) secrets: Vec<String>,
 }
 
@@ -194,6 +196,16 @@ impl Folder {
         let Some(mut inventory) = self.inventory.lock().expect("inventory lock").take() else {
             return Ok(None);
         };
+        // Mounting a volume need not raise a file event.
+        let volumes = Volumes::default();
+        let places = self.places(&volumes);
+        if inventory
+            .unread
+            .values()
+            .any(|(path, read)| places.away(path, read).is_none())
+        {
+            return Ok(None);
+        }
         let began = std::time::SystemTime::now();
         let (snapshot, carriers, journaled, lost) = {
             let conn = self.core.conn()?;
@@ -222,7 +234,12 @@ impl Folder {
         let (named, mut gone) = self.spelled(&inventory, scope);
         let mut active: BTreeSet<String> = named;
         active.extend(inventory.dirty.iter().cloned());
-        active.extend(journaled.into_iter().map(|row| row.path));
+        active.extend(
+            journaled
+                .into_iter()
+                .filter(|row| row.away().is_none())
+                .map(|row| row.path),
+        );
         active.extend(
             snapshot
                 .iter()
@@ -459,6 +476,10 @@ impl Folder {
         use crate::directory::FileType;
         let known = inventory.keys.contains(key);
         let secret = inventory.secrets.iter().any(|held| held == key);
+        let holds_files = || {
+            let dir = format!("{key}/");
+            inventory.keys.iter().any(|held| held.starts_with(&dir))
+        };
         let relative = Path::new(key);
         let looked = match self.root_dir.entry_kind(relative) {
             Ok(FileType::RegularFile) => self.look_at_file(lists, known, key)?,
@@ -466,19 +487,14 @@ impl Folder {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 if known {
                     self.parent_stands(relative).then_some(Looked::Gone)?
-                } else if landing::left_behind(relative)
-                    || !inventory
-                        .keys
-                        .iter()
-                        .any(|held| held.starts_with(&format!("{key}/")))
-                {
+                } else if landing::left_behind(relative) || !holds_files() {
                     Looked::Ignored
                 } else {
                     return None;
                 }
             }
             Ok(_) => {
-                if known {
+                if known || holds_files() {
                     return None;
                 }
                 Looked::Ignored
@@ -512,6 +528,8 @@ impl Folder {
         let mut at = String::new();
         let mut parts = key.split('/').peekable();
         let mut last = "";
+        let on = On::root(&directory);
+        let on_device = super::device(&directory);
         while let Some(part) = parts.next() {
             if parts.peek().is_none() {
                 last = part;
@@ -532,7 +550,8 @@ impl Folder {
             {
                 return ignored();
             }
-            if lists::is_package_at(&path, &child) {
+            // Only a walk records the volume of each file it reads.
+            if lists::is_package_at(&path, &child) || super::device(&child) != on_device {
                 return None;
             }
             route = route.child(std::ffi::OsStr::new(part), &child).ok()?;
@@ -545,6 +564,7 @@ impl Folder {
         take_file(
             (&self.root, &dir, &directory, &route),
             (&name, path.clone(), key.to_string()),
+            &on,
             lists,
             &mut walked,
         );

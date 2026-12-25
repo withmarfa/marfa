@@ -47,7 +47,7 @@ impl Mode {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 #[allow(
     dead_code,
     reason = "no entry can be opened on an unsupported platform"
@@ -136,6 +136,9 @@ impl Directory {
         unsupported()
     }
     pub(crate) fn same(&self, _: &Self) -> io::Result<bool> {
+        unsupported()
+    }
+    pub(crate) fn volume(&self) -> io::Result<String> {
         unsupported()
     }
 }

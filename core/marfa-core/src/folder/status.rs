@@ -15,6 +15,9 @@ use crate::Result;
 use crate::model::{ItemState, QueuedWrite, Verdict, WriteKind};
 use marfa_rules::catalog::Catalog;
 
+/// The flag of a held file that the person keeps while its place cannot be read. No other flag says so of it.
+pub(super) const LEFT_IN_PLACE: &str = "left_in_place";
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FileStatus {
     pub path: String,
@@ -28,6 +31,9 @@ pub struct FileStatus {
     pub flag: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The entry of `directories` that holds the file, where its place cannot be read. One the person keeps has no entry there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
     /// Held as `Hold::OverLimit`: set from the hold's kind, never read back from the words.
@@ -96,6 +102,7 @@ impl FileStatus {
             waits: Vec::new(),
             flag: None,
             reason: None,
+            directory: None,
             warning: None,
             over_limit: false,
         }
@@ -105,6 +112,12 @@ impl FileStatus {
         self.flag = Some(flag);
         self.reason = Some(reason.into());
         self
+    }
+
+    fn unsure(mut self, unsure: &state::Unsure) -> FileStatus {
+        self.directory = unsure.away.as_ref().map(|away| away.directory.clone());
+        let kept = unsure.away.is_some() && unsure.said().is_none();
+        self.because(if kept { LEFT_IN_PLACE } else { "unsure" }, &unsure.reason)
     }
 
     fn flagged(mut self, flagged: Flagged) -> FileStatus {
@@ -172,7 +185,7 @@ impl Folder {
         let lists = settings.lists()?;
         let walked = walked.unwrap_or_else(|| self.walked(&lists));
         let waiting = self.displaced_paths()?;
-        let (snapshot, disk, pull, unmatched, added, outside) = {
+        let (mut snapshot, disk, pull, unmatched, added, outside) = {
             let conn = self.core.conn()?;
             (
                 // As the next scan settles any write a crash cut off.
@@ -205,7 +218,11 @@ impl Folder {
             .map(|path| identity::relative(&self.root, path))
             .collect::<Result<Vec<String>>>()?;
         let mut named = ScanReport::default();
+        let on_disk: HashSet<String> = found.iter().cloned().collect();
         let (paths, keys) = one_per_name(&walked.files, found, &snapshot, &mut named);
+        for (at, key) in self.respelled(&snapshot, &on_disk, &keys, &walked)? {
+            snapshot[at].path = key;
+        }
         let by_path: HashMap<&str, &state::Bound> = snapshot
             .iter()
             .map(|row| (row.path.as_str(), row))
@@ -233,18 +250,11 @@ impl Folder {
             let conn = self.core.conn()?;
             (state::journaled(&conn)?, state::every_carried(&conn)?)
         };
-        let unsure: HashMap<&str, &str> = journaled
+        let places = self.places(&walked.volumes);
+        let mut away: Vec<state::Unsure> = Vec::new();
+        let missing: HashMap<(&str, &str), &state::Journaled> = journaled
             .iter()
-            .filter_map(|row| match &row.kept {
-                Some(state::Kept::Unsure(state::Unsure { reason, .. }))
-                    if by_path
-                        .get(row.path.as_str())
-                        .is_some_and(|bound| bound.item_id == row.item_id) =>
-                {
-                    Some((row.path.as_str(), reason.as_str()))
-                }
-                _ => None,
-            })
+            .map(|row| ((row.path.as_str(), row.item_id.as_str()), row))
             .collect();
         let limit = catalog.request_limit();
         let mut seen: HashSet<String> = HashSet::new();
@@ -332,24 +342,55 @@ impl Folder {
             .map(|flagged| flagged.reason);
             files.push(entry);
         }
+        for row in &journaled {
+            if let Some(state::Kept::Unsure(unsure)) = &row.kept
+                && !records
+                    .iter()
+                    .any(|record| record.item_id() == row.item_id && unsure.away.is_some())
+                && by_path
+                    .get(row.path.as_str())
+                    .is_none_or(|bound| bound.item_id != row.item_id)
+                && let Some(held) = places.held(&row.path, &state::Volume::Unrecorded, Some(row))
+            {
+                files.push(FileStatus::new(&row.path, Some(&row.item_id), "held").unsure(&held));
+                away.push(held);
+            }
+        }
+        for record in &records {
+            let (path, item_id) = (record.carrier(), record.item_id());
+            if files.iter().any(|file| file.path == path) {
+                continue;
+            }
+            let row = missing.get(&(path, item_id)).copied();
+            if let Some(held) = places.held(path, &record.record().volume, row) {
+                files.push(FileStatus::new(path, Some(item_id), "held").unsure(&held));
+                away.push(held);
+            }
+        }
         name_carriers(&records, &mut files);
         for bound in &snapshot {
             if seen.contains(&bound.path) {
                 continue;
             }
             let at = Some(bound.item_id.as_str());
-            files.push(if let Some(reason) = unsure.get(bound.path.as_str()) {
-                FileStatus::new(&bound.path, at, "held").because("unsure", *reason)
-            } else if !lists.takes(&bound.path) {
+            let row = missing
+                .get(&(bound.path.as_str(), bound.item_id.as_str()))
+                .copied();
+            let held = places
+                .held(&bound.path, &bound.volume, row)
+                .filter(|_| bound.content_hash != super::removal::PUT_BACK);
+            // What an earlier scan holds stays held where this walk cannot look.
+            let reached = lists.takes(&bound.path) && walked.holder(&bound.path).is_none();
+            if let Some(held) = held.filter(|_| reached || row.is_some_and(state::Journaled::held))
+            {
+                files.push(FileStatus::new(&bound.path, at, "held").unsure(&held));
+                away.push(held);
+                continue;
+            }
+            files.push(if !lists.takes(&bound.path) {
                 FileStatus::new(&bound.path, at, "unreached")
                     .because("lists", "the folder's lists no longer take it, so it is held rather than deleted")
-            } else if let Some(dir) = walked.directories.iter().find(|dir| {
-                dir.path.is_empty()
-                    || bound
-                        .path
-                        .strip_prefix(&dir.path)
-                        .is_some_and(|rest| rest.starts_with('/'))
-            }) {
+            } else if let Some(dir) = walked.holder(&bound.path) {
                 FileStatus::new(&bound.path, at, "unreached").because(
                     dir.flag,
                     format!("{} {}", display_dir(&dir.path), dir.reason),
@@ -386,21 +427,12 @@ impl Folder {
             } else {
                 FileStatus {
                     waits: vec!["delete"],
+                    reason: places
+                        .away(&bound.path, &bound.volume)
+                        .map(|away| away.reason),
                     ..FileStatus::new(&bound.path, at, "waiting")
                 }
             });
-        }
-        for row in &journaled {
-            if let Some(state::Kept::Unsure(state::Unsure { reason, .. })) = &row.kept
-                && by_path
-                    .get(row.path.as_str())
-                    .is_none_or(|bound| bound.item_id != row.item_id)
-            {
-                files.push(
-                    FileStatus::new(&row.path, Some(&row.item_id), "held")
-                        .because("unsure", reason.clone()),
-                );
-            }
         }
         if let Some(reads) = reads {
             reads.finish(self, &walked);
@@ -426,7 +458,11 @@ impl Folder {
             .count();
         Ok(StatusReport {
             files,
-            directories: walked.directories,
+            directories: walked
+                .directories
+                .into_iter()
+                .chain(super::detached::directories(&away))
+                .collect(),
             paused: Paused {
                 disk: disk.len(),
                 pull: pull.len(),
@@ -753,8 +789,10 @@ fn name_carriers(records: &[state::Carried], files: &mut Vec<FileStatus>) {
         let item_id = record.item_id();
         match files
             .iter_mut()
-            .find(|file| file.path == record.carrier() && file.item_id.is_none())
-        {
+            .find(|file| {
+                file.path == record.carrier()
+                    && file.item_id.as_deref().is_none_or(|held| held == item_id)
+            }) {
             Some(file) => file.item_id = Some(item_id.to_string()),
             None => files.push(
                 FileStatus::new(record.carrier(), Some(item_id), "held").because(

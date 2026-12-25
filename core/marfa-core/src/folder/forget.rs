@@ -337,6 +337,8 @@ fn read(
                     item: row.item_id,
                     missing_since: row.missing_since,
                     reason: unsure.reason,
+                    directory: None,
+                    kept: false,
                 },
             }),
             _ => None,
@@ -512,6 +514,7 @@ fn forget_in(
                         },
                         waits_on: Some(rest.clone()),
                         unanswered: unsure.unanswered,
+                        away: None,
                     };
                     state::journal_keep(
                         &tx,

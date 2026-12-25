@@ -878,6 +878,29 @@ fn a_missing_note_renamed_into_another_folder_is_moved() {
 }
 
 #[test]
+fn a_note_held_for_a_directory_that_became_a_link_into_another_folder_is_moved() {
+    let (_, _registry) = registry::tests::own_registry();
+    let (a_dir, a) = folder(A);
+    let (b_dir, _b) = folder(B);
+    let archive = a_dir.path().join("Archive");
+    std::fs::create_dir(&archive).unwrap();
+    note(&a_dir, &a, "Archive/note.md");
+    let away = b_dir.path().join("Archive");
+    let outside = a_dir.path().join(STATE_DIR).join("outside");
+    std::fs::rename(&archive, &outside).unwrap();
+    std::os::unix::fs::symlink(&away, &archive).unwrap();
+    // The witness: held while no folder has it.
+    a.scan().unwrap();
+    assert_eq!(a.scan().unwrap().unsure.len(), 1);
+    assert!(held_reason(&a, "Archive/note.md").contains("symbolic link"));
+
+    std::fs::rename(&outside, &away).unwrap();
+    let report = a.scan().unwrap();
+    assert_eq!(report.moved_away, 1, "{report:?}");
+    assert!(a.held_files().unwrap().is_empty());
+}
+
+#[test]
 fn a_missing_note_renamed_into_another_folder_beside_a_copy_of_it_is_held() {
     let (_, _registry) = registry::tests::own_registry();
     let (a_dir, a) = folder(A);

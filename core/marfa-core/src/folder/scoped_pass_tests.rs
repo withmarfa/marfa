@@ -1,7 +1,9 @@
 use super::health::tests::aged;
+#[cfg(unix)]
+use super::test_support::OnAnotherVolume;
 use super::test_support::{
-    FILES_CAPTURED, FILES_READ, ScannedDir, deletes_queued, settle, unsynced_fixtures,
-    watched_notes, watched_notes_in,
+    FILES_CAPTURED, FILES_READ, ScannedDir, bound_paths, deletes_queued, past_the_grace, settle,
+    unsynced_fixtures, watched_notes, watched_notes_in,
 };
 use super::watched;
 use super::*;
@@ -677,32 +679,12 @@ fn a_write_through_a_link_outside_the_folder_is_found_by_a_quick_pass_an_event_e
 }
 
 #[cfg(unix)]
-struct OnAnotherVolume;
-
-#[cfg(unix)]
-impl OnAnotherVolume {
-    fn at(directory: &Path) -> OnAnotherVolume {
-        use std::os::unix::fs::MetadataExt;
-        let inode = std::fs::metadata(directory).unwrap().ino();
-        FOREIGN_VOLUME.with(|foreign| foreign.borrow_mut().push(inode));
-        OnAnotherVolume
-    }
-}
-
-#[cfg(unix)]
-impl Drop for OnAnotherVolume {
-    fn drop(&mut self) {
-        FOREIGN_VOLUME.with(|foreign| foreign.borrow_mut().clear());
-    }
-}
-
-#[cfg(unix)]
 #[test]
 fn a_quick_pass_walks_while_the_scan_enters_a_directory_on_another_volume() {
     let mut all = names(12);
     all.push("shared/plan.md".into());
     let (dir, folder, _server, mut passes) = watched(&all);
-    let volume = OnAnotherVolume::at(&dir.path().join("shared"));
+    let volume = OnAnotherVolume::at(&dir.path().join("shared"), "shared");
     passes.run(&folder, true).unwrap();
     for _ in 0..3 {
         passes.run(&folder, false).unwrap();
@@ -973,4 +955,40 @@ fn pass_bench_times_a_quick_pass_after_one_save() {
     }
     times.sort();
     eprintln!("{count} notes: median quick pass {:?}", times[4]);
+}
+
+#[test]
+fn a_quick_pass_walks_before_it_lets_a_missing_file_go() {
+    let mut all = names(12);
+    all.push("sub/deep.md".into());
+    for moved in [true, false] {
+        let (dir, folder, _server, mut passes) = watched(&all);
+        let item = super::test_support::id_at(&folder, "n003.md");
+        let limbo = dir.path().join(STATE_DIR).join("limbo");
+        std::fs::rename(dir.path().join("n003.md"), &limbo).unwrap();
+        passes.run(&folder, false).unwrap();
+        if moved {
+            std::fs::rename(&limbo, dir.path().join("sub/n003.md")).unwrap();
+        }
+        let quick = || {
+            let scope = scoped::Scope::default();
+            let named = scoped::Reading::Named(&scope);
+            folder
+                .scan_watching_within(false, Duration::from_millis(1), named)
+                .unwrap()
+        };
+        counted();
+        quick();
+        assert_eq!(counted().0, 0, "walked inside the grace");
+        past_the_grace(&folder, "n003.md");
+        let report = quick();
+        let followed = bound_paths(&folder).contains(&("sub/n003.md".to_string(), item));
+        assert_eq!((followed, report.deleted), (moved, usize::from(!moved)));
+
+        counted();
+        for _ in 0..3 {
+            quick();
+        }
+        assert!(counted().0 < 12, "walked with nothing missing");
+    }
 }

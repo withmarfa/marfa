@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 30;
+pub const SCHEMA_VERSION: i64 = 31;
 
 pub(crate) const OLDEST_UPGRADED: i64 = 11;
 
@@ -37,7 +37,17 @@ pub(super) const UPGRADES: &[&str] = &[
     JOURNAL_UNANSWERED,
     FILL_ASIDE,
     ASIDE_ROWS,
+    FILE_VOLUMES,
 ];
+
+// Null would say that each file was last read on the folder's own volume.
+const FILE_VOLUMES: &str = r#"
+ALTER TABLE folder_files ADD COLUMN volume TEXT;
+ALTER TABLE folder_carried ADD COLUMN volume TEXT;
+ALTER TABLE folder_journal ADD COLUMN away TEXT;
+UPDATE folder_files SET volume = '"unrecorded"';
+UPDATE folder_carried SET volume = '"unrecorded"';
+"#;
 
 const ASIDE_ROWS: &str = "
 CREATE TABLE aside_rows (

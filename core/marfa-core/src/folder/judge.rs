@@ -408,6 +408,7 @@ impl Folder {
                 .as_ref()
                 .and_then(identity::of)
                 .map(|found| found.key()),
+            volume: self.volume_now(key),
             linked: metadata.as_ref().is_some_and(identity::hard_linked),
             born: metadata.as_ref().and_then(identity::born),
             executable: self
@@ -699,6 +700,7 @@ impl Folder {
                 path: file.key.clone(),
                 item_id: item.id.clone(),
                 identity: file.recorded_mark(),
+                volume: file.volume.clone(),
                 content_hash: file.hash.clone(),
                 presentation: (blob.is_none()).then(|| file.document().presentation()),
                 blob,
@@ -899,6 +901,7 @@ impl Folder {
                     path: file.key.clone(),
                     item_id: copy_id.clone(),
                     identity: file.recorded_mark(),
+                    volume: file.volume.clone(),
                     content_hash,
                     presentation,
                     blob,
@@ -1077,6 +1080,7 @@ impl Folder {
             path: file.key.clone(),
             item_id: item_id.to_string(),
             identity: file.recorded_mark(),
+            volume: file.volume.clone(),
             content_hash: file.hash.clone(),
             presentation: None,
             blob: None,
@@ -1138,6 +1142,7 @@ impl Folder {
                 path: path.to_string(),
                 item_id: original,
                 identity,
+                volume: bound.volume.clone(),
                 content_hash: hash.to_string(),
                 presentation: None,
                 blob: None,

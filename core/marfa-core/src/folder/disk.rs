@@ -702,8 +702,7 @@ impl Folder {
             .and_then(|(directory, name)| directory.entry_kind(Path::new(&name)));
         match kind {
             Ok(kind) => Ok(kind == crate::directory::FileType::RegularFile),
-            // A parent replaced by a symbolic link is not walked into, so the
-            // walk takes the path as absent; Linux says so as a loop.
+            // Linux reports a parent that is a symbolic link as a loop.
             Err(error)
                 if matches!(
                     error.kind(),

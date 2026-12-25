@@ -224,7 +224,7 @@ fn count(value: usize) -> u64 {
 
 fn problem_of(flag: &str) -> Option<Code> {
     match flag {
-        "removal" | "query" | "gone" | "put_back" => None,
+        "removal" | "query" | "gone" | "put_back" | super::status::LEFT_IN_PLACE => None,
         "refused" | "default_edge_refused" => Some(Code::Refused),
         "credential_refused" => Some(Code::CredentialRefused),
         "encoding" | "unreadable" => Some(Code::Unreadable),
@@ -1534,6 +1534,7 @@ pub(in crate::folder) mod tests {
             waits: vec!["edit", "tag", "upload"],
             flag,
             reason: Some("private content and /private/path".into()),
+            directory: None,
             warning: Some("private hash".into()),
             over_limit: false,
         };
@@ -1594,6 +1595,7 @@ pub(in crate::folder) mod tests {
             waits: Vec::new(),
             flag: Some("refused"),
             reason: Some("example.unknown is not a type this copy holds".into()),
+            directory: None,
             warning: None,
             over_limit: false,
         };
@@ -1880,6 +1882,7 @@ pub(in crate::folder) mod tests {
                     path: "note.md".into(),
                     item_id: "original".into(),
                     identity: None,
+                    volume: state::Volume::Own,
                     content_hash: "hash".into(),
                     presentation: None,
                     blob: None,
@@ -2184,6 +2187,7 @@ pub(in crate::folder) mod tests {
                     path: "Note.md".into(),
                     item_id: "note".into(),
                     identity: None,
+                    volume: state::Volume::Own,
                     content_hash: state::hash(content.as_bytes()),
                     presentation: None,
                     blob: None,

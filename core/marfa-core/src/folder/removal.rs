@@ -123,15 +123,15 @@ impl Folder {
                 super::pull::TakenAway::Ended(_) => confirmed.removed += 1,
                 super::pull::TakenAway::Kept => {}
                 super::pull::TakenAway::Refused(reason) | super::pull::TakenAway::Held(reason) => {
-                    confirmed.refused.push(Unsure {
-                        path: path.clone(),
-                        reason: format!("Marfa left the file rather than remove it: {reason}"),
-                    })
+                    confirmed.refused.push(Unsure::why(
+                        path,
+                        format!("Marfa left the file rather than remove it: {reason}"),
+                    ))
                 }
-                super::pull::TakenAway::Busy(reason) => confirmed.refused.push(Unsure {
-                    path: path.clone(),
-                    reason: format!("Marfa left the file for now: {reason}"),
-                }),
+                super::pull::TakenAway::Busy(reason) => confirmed.refused.push(Unsure::why(
+                    path,
+                    format!("Marfa left the file for now: {reason}"),
+                )),
             }
         }
         {
@@ -168,6 +168,8 @@ impl Folder {
                 })
                 .collect();
         let unread = unread_reason(scanned);
+        let volumes = super::detached::Volumes::default();
+        let places = self.places(&volumes);
         let now = crate::store::millis_at(crate::clock::system_time());
         let mut missing = Vec::new();
         for Paused {
@@ -176,11 +178,10 @@ impl Folder {
             missing_since,
         } in paused
         {
-            let bound = state::bound_at(&*self.core.conn()?, path)?
-                .is_some_and(|bound| &bound.item_id == item_id);
-            if !bound {
+            let bound = state::bound_at(&*self.core.conn()?, path)?;
+            let Some(bound) = bound.filter(|bound| &bound.item_id == item_id) else {
                 continue;
-            }
+            };
             let since = journaled.get(&(path.clone(), item_id.clone()));
             let in_grace = match since {
                 Some((since, None)) => Some(since),
@@ -189,32 +190,40 @@ impl Folder {
             }
             .is_some_and(|since| !super::scan::elapsed_past(since, now, super::RENAME_GRACE));
             let unseen = since.is_none() && missing_since.is_none();
+            let away = places
+                .away(path, &bound.volume)
+                .filter(|_| matches!(since, Some((_, None))));
             let unsure = match self.file_at(&self.root.join(path)) {
                 Ok(true) => continue,
                 Ok(false) if !scanned.swept => {
                     waiting.push(path.clone());
-                    confirmed.unsure.push(Unsure {
-                        path: path.clone(),
-                        reason: unread.clone(),
-                    });
+                    confirmed.unsure.push(Unsure::why(path, &unread));
                     continue;
                 }
                 _ if in_grace => {
                     waiting.push(path.clone());
-                    confirmed.unsure.push(Unsure {
-                        path: path.clone(),
-                        reason: "it went missing less than the rename grace ago, so its removal stays paused for a later confirm or scan to decide".into(),
-                    });
+                    confirmed.unsure.push(Unsure::why(
+                        path,
+                        "it went missing less than the rename grace ago, so its removal stays paused for a later confirm or scan to decide",
+                    ));
+                    continue;
+                }
+                Ok(false) if let Some(mut away) = away => {
+                    waiting.push(path.clone());
+                    away.reason.push_str(
+                        ", so its removal waits for a later confirm or scan that can read its place",
+                    );
+                    confirmed.unsure.push(Unsure::held(path, &away));
                     continue;
                 }
                 Err(error) if unseen => {
                     waiting.push(path.clone());
-                    confirmed.unsure.push(Unsure {
-                        path: path.clone(),
-                        reason: format!(
+                    confirmed.unsure.push(Unsure::why(
+                        path,
+                        format!(
                             "its path cannot be checked ({error}), and no scan that read it has found it missing for the rename grace, so its removal stays paused for a later confirm or scan to decide"
                         ),
-                    });
+                    ));
                     continue;
                 }
                 Err(error) => state::Unsure::why(format!("its path cannot be checked ({error})")),
@@ -230,14 +239,11 @@ impl Folder {
             let conn = self.core.conn()?;
             let tx = conn.unchecked_transaction()?;
             state::journal_missing(&tx, path, item_id)?;
-            let reason = unsure.reason.clone();
+            let held = Unsure::held(path, &unsure);
             state::journal_keep(&tx, path, item_id, Some(&state::Kept::Unsure(unsure)))?;
             tx.commit()?;
             drop(conn);
-            confirmed.unsure.push(Unsure {
-                path: path.clone(),
-                reason,
-            });
+            confirmed.unsure.push(held);
         }
         let peers = self.peers();
         let sweep = Sweep::default();
@@ -253,12 +259,9 @@ impl Folder {
             )? {
                 Missing::Moved => confirmed.moved += 1,
                 Missing::Arriving | Missing::Changed(_) => {}
-                Missing::Unsure(reason) => confirmed.unsure.push(Unsure {
-                    path: path.clone(),
-                    reason,
-                }),
+                Missing::Unsure(reason) => confirmed.unsure.push(Unsure::why(path, reason)),
                 Missing::Deleted => confirmed.deleted += 1,
-                Missing::Gone | Missing::Carried | Missing::BoundAt(_) => {}
+                Missing::Gone | Missing::Carried | Missing::BoundAt(_) | Missing::Unwalked => {}
             }
         }
         Ok(waiting)
@@ -1345,7 +1348,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_confirmed_removal_takes_a_file_under_a_directory_now_a_symbolic_link_as_gone() {
+    fn a_confirmed_removal_holds_a_file_under_a_directory_now_a_symbolic_link() {
         let (_, _registry) = registry::tests::own_registry();
         let paused = paused_over("01a00000-0000-7000-8000-00000000c606", &["sub/original.md"]);
         let Paused {
@@ -1360,9 +1363,10 @@ mod tests {
         .unwrap();
         std::os::unix::fs::symlink(away.path().join("sub"), dir.path().join("sub")).unwrap();
         let confirmed = folder.confirm().unwrap();
-        assert!(confirmed.unsure.is_empty(), "{confirmed:?}");
-        assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
-        assert_eq!(deletes_queued(folder).len(), 1);
+        assert_eq!(confirmed.unsure.len(), 1, "{confirmed:?}");
+        assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
+        assert!(deletes_queued(folder).is_empty());
+        assert_eq!(folder.held_files().unwrap().len(), 1);
     }
 
     fn kept(folder: &Folder) -> String {

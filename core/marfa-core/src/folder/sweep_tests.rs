@@ -605,7 +605,7 @@ fn not_a_file_at(dir: &Path, name: &str, kind: usize) {
 }
 
 #[test]
-fn a_sweep_trashes_the_item_of_a_file_replaced_by_what_is_no_file() {
+fn a_sweep_trashes_the_item_of_a_file_replaced_by_a_directory_and_holds_one_replaced_by_a_link() {
     for kind in 0..3 {
         let (_, _registry) = registry::tests::own_registry();
         let (dir, folder) = folder_with(
@@ -622,6 +622,11 @@ fn a_sweep_trashes_the_item_of_a_file_replaced_by_what_is_no_file() {
         past_the_grace(&folder, "a.md");
         not_a_file_at(dir.path(), "a.md", kind);
         let swept = folder.scan().unwrap();
+        if kind > 0 {
+            assert_eq!(folder.held_files().unwrap().len(), 1, "{kind}: {swept:?}");
+            assert!(deletes_queued(&folder).is_empty(), "{kind}: {swept:?}");
+            continue;
+        }
         assert_eq!(swept.trashed, ["a.md"], "{kind}: {swept:?}");
         assert_eq!(
             deletes_queued(&folder).len(),
@@ -638,7 +643,8 @@ fn a_sweep_trashes_the_item_of_a_file_replaced_by_what_is_no_file() {
 }
 
 #[test]
-fn a_confirmed_removal_trashes_the_item_of_a_file_replaced_by_what_is_no_file() {
+fn a_confirmed_removal_trashes_the_item_of_a_file_replaced_by_a_directory_and_holds_one_replaced_by_a_link()
+ {
     for kind in 0..3 {
         let (_, _registry) = registry::tests::own_registry();
         let (dir, folder) = folder_with(
@@ -660,6 +666,11 @@ fn a_confirmed_removal_trashes_the_item_of_a_file_replaced_by_what_is_no_file() 
         assert_eq!(held.paused, 1, "{kind}: {held:?}");
         not_a_file_at(dir.path(), "a.md", kind);
         let confirmed = folder.confirm().unwrap();
+        if kind > 0 {
+            assert_eq!(confirmed.unsure.len(), 1, "{kind}: {confirmed:?}");
+            assert!(deletes_queued(&folder).is_empty(), "{kind}: {confirmed:?}");
+            continue;
+        }
         assert_eq!(confirmed.deleted, 1, "{kind}: {confirmed:?}");
         assert_eq!(deletes_queued(&folder).len(), 1, "{kind}");
         assert!(

@@ -5,6 +5,7 @@ pub(crate) mod bases;
 mod beneath;
 mod bounded;
 mod default_edges;
+mod detached;
 mod disk;
 pub mod document;
 mod drain;
@@ -50,6 +51,7 @@ mod usage;
 mod walk;
 pub use access::{MACOS_ASKING, MACOS_REFUSED, access_said, access_title, macos_asks_about};
 pub use beneath::BeneathReport;
+pub use detached::AWAY;
 pub use drain::Drained;
 pub(crate) use drain::{hold_unproven_edit, untake_latest_save};
 pub(crate) use first::waiting;
@@ -303,6 +305,7 @@ impl ScanReport {
         self.updated += quick.updated;
         self.renamed += quick.renamed;
         self.requeued += quick.requeued;
+        self.moved_away += quick.moved_away;
         self.flagged = merged_flagged(&self.flagged, &quick.flagged);
     }
 
@@ -321,6 +324,26 @@ impl ScanReport {
 pub struct Unsure {
     pub path: String,
     pub reason: String,
+    /// The entry of `directories` that holds the file, where its place cannot be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
+}
+
+impl Unsure {
+    fn held(path: impl Into<String>, held: &state::Unsure) -> Unsure {
+        Unsure {
+            directory: held.away.as_ref().map(|away| away.directory.clone()),
+            ..Unsure::why(path, &held.reason)
+        }
+    }
+
+    fn why(path: impl Into<String>, reason: impl Into<String>) -> Unsure {
+        Unsure {
+            path: path.into(),
+            reason: reason.into(),
+            directory: None,
+        }
+    }
 }
 
 /// The flag of a file whose folder default edge was refused.
@@ -1199,8 +1222,8 @@ fn device(directory: &Directory) -> Option<u64> {
     use std::os::unix::fs::MetadataExt;
     let metadata = directory.metadata().ok()?;
     #[cfg(test)]
-    if FOREIGN_VOLUME.with(|foreign| foreign.borrow().contains(&metadata.ino())) {
-        return Some(metadata.dev() ^ 1);
+    if let Some((at, _)) = foreign_volume(directory) {
+        return Some(metadata.dev() ^ (at + 1));
     }
     Some(metadata.dev())
 }
@@ -1212,7 +1235,28 @@ fn device(_: &Directory) -> Option<u64> {
 
 #[cfg(all(test, unix))]
 thread_local! {
-    static FOREIGN_VOLUME: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
+    static FOREIGN_VOLUMES: std::cell::RefCell<Vec<(u64, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+// The volume a test says `directory` is on, and its place among them: that of the nearest directory above it named so.
+#[cfg(all(test, unix))]
+fn foreign_volume(directory: &Directory) -> Option<(u64, String)> {
+    use std::os::unix::fs::MetadataExt;
+    let foreign = FOREIGN_VOLUMES.with(|foreign| foreign.borrow().clone());
+    let mut directory = directory.clone();
+    let mut inode = directory.metadata().ok()?.ino();
+    while !foreign.is_empty() {
+        if let Some(at) = foreign.iter().position(|(top, _)| *top == inode) {
+            return Some((at as u64, foreign[at].1.clone()));
+        }
+        directory = directory.up().ok()?;
+        let above = directory.metadata().ok()?.ino();
+        if above == inode {
+            break;
+        }
+        inode = above;
+    }
+    None
 }
 
 fn in_nested_folder(root: &Directory, relative: &str) -> bool {
@@ -1483,6 +1527,7 @@ struct Scanned {
     text: String,
     hash: String,
     mark: Option<String>,
+    volume: state::Volume,
     linked: bool,
     born: Option<u128>,
     id: Option<String>,
@@ -1525,6 +1570,9 @@ impl Scanned {
             key: identity::relative(root, path)?,
             path: path.to_path_buf(),
             mark,
+            volume: captured.map_or(state::Volume::Unrecorded, |captured| {
+                captured.volume.clone()
+            }),
             linked: captured
                 .is_some_and(|captured| identity::hard_linked(&captured.metadata.borrow())),
             born: captured.and_then(|captured| identity::born(&captured.metadata.borrow())),
@@ -1885,6 +1933,8 @@ mod answered_tests;
 #[cfg(test)]
 mod carried_tests;
 #[cfg(all(test, unix))]
+mod detached_tests;
+#[cfg(all(test, unix))]
 mod displaced_tests;
 #[cfg(test)]
 mod edge_refusal_tests;
@@ -1953,6 +2003,8 @@ mod refused_edge_tests;
 mod relink_tests;
 #[cfg(test)]
 mod removal_hold_tests;
+#[cfg(test)]
+mod respelled_tests;
 #[cfg(test)]
 mod same_name_tests;
 #[cfg(test)]
