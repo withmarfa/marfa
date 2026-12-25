@@ -108,6 +108,7 @@ pub struct FileStatus {
     pub reason: Option<String>,
     pub warning: Option<String>,
     /// The entry of `directories` that holds the file, where its place cannot be read. One the person keeps has no entry there.
+    #[uniffi(default = None)]
     pub directory: Option<String>,
 }
 
@@ -423,8 +424,10 @@ pub struct HeldFile {
     pub missing_since: String,
     pub reason: String,
     /// The directory whose files are held because their places cannot be read, empty for the folder's own. `trashHeld` and `keepHeld` take it for every held file beneath it, and `.` for every held file.
+    #[uniffi(default = None)]
     pub directory: Option<String>,
     /// The person kept a file with a `directory`, so nothing else names it.
+    #[uniffi(default = false)]
     pub kept: bool,
 }
 
@@ -440,6 +443,7 @@ pub struct SettledHeld {
     /// Files whose items stay, and which the folder lets go.
     pub kept: Vec<String>,
     /// The kept files that stay their items' files, because their places cannot be read.
+    #[uniffi(default = [])]
     pub left_in_place: Vec<String>,
     /// Kept files written again.
     pub written_back: Vec<String>,
