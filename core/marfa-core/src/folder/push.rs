@@ -1657,6 +1657,12 @@ impl Folder {
             edit.properties
                 .insert(executable::FIELD.into(), Value::Bool(runs));
         }
+        // Read before the transaction, which holds the store.
+        let blob = if changed {
+            file.source.as_deref().map(crate::blob::name_of)
+        } else {
+            bound.blob.clone()
+        };
         let record = |tx: &Connection, queued: Option<&QueuedWrite>| -> Result<()> {
             let sent = match queued {
                 Some(queued) => {
@@ -1677,11 +1683,7 @@ impl Folder {
             let mut kept = Kept {
                 writes: bound.writes.clone(),
                 bytes: true,
-                blob: if bound.content_hash == file.hash {
-                    bound.blob.clone()
-                } else {
-                    file.source.as_deref().map(crate::blob::name_of)
-                },
+                blob: blob.clone(),
                 bases: Some({
                     let mut bases = recorded(Some(bound), sent);
                     // A permission changed since binding has been sent, so the item holds it from now on.

@@ -494,6 +494,12 @@ stays because that thing is what it checks.
   a link put the link back over another writer's later version
   (`asPuttingBack`). No command of this build makes any of these in a
   folder's store.
+- `device/folders-second-save-live.test.ts`, "goes to a conflicted copy of its
+  own, after an upgrade of a store that held no record of what the save before
+  it met", takes the fields a file shows otherwise than its item out of the
+  file's `bases` record and sets the store's schema version back to 31
+  (`asStoreBeforeFieldBases`), so that the next open upgrades a store whose
+  answers name no such field. No command can make an earlier schema's store.
 - `device/table-row-versions-live.test.ts` removes the row version columns, and
   the later `restored_at` column, from a store its device filled and sets the
   schema version back to 16, so that the next open upgrades a copy a live server

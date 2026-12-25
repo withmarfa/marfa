@@ -1398,11 +1398,27 @@ When a device opens a folder store that holds a binding with no record of its fi
 
 ### `folder-documents/version-field-base`
 
-When a file that shows a field otherwise than its item holds it is saved with that field changed, other than a change `folder-documents/version-copy-base` sends to a conflicted copy, a device MUST send the change in an edit based on the newest version whose value of that field the file showed or, where the file never showed one, on the newest version it knows to hold the value the item was made with, or on the item's current version where the type's `merge_policy` gives the field `last_writer_wins` and no refused edit carried it, with that version's fingerprint.
+When a file that shows a field otherwise than its item holds it is saved with that field changed, other than a change `folder-documents/version-copy-base` sends to a conflicted copy, a device MUST send the change in an edit based on the newest version whose value of that field the file showed, with that version's fingerprint.
 
-**Reason:** the file showed the person an older value, such as after another writer's change became the item's text and the person's a conflicted copy, after a merge, or while an edit of the file is held. An edit based on the item's current version would replace the other writer's value with nobody having seen it. Based on the version the file showed, the server judges it as any concurrent edit (`versions/auto-keep-both`). A field the file shows as the item holds it goes in an edit of its own on the current version, so it conflicts with nothing the device itself sent. No writer's change is at stake in a value the folder's own defaults gave the item, or in a field the type gives to the last writer, so the base moves forward with the item: on an old version, the edit would make a conflicted copy once the server thins that version (`versions/ancestor-thinned`). A property another writer added, which the file never showed, is a change at stake where the type keeps both copies. A file's name shows its title where the file has no title line, or one a rename left as it was.
+**Reason:** the file showed the person an older value, such as after another writer's change became the item's text and the person's a conflicted copy, after a merge, or while an edit of the file is held. An edit based on the item's current version would replace the other writer's value with nobody having seen it. Based on the version the file showed, the server judges it as any concurrent edit (`versions/auto-keep-both`). A field the file shows as the item holds it goes in an edit of its own on the current version, so it conflicts with nothing the device itself sent. A file's name shows its title where the file has no title line, or one a rename left as it was.
 
-**Tests:** `device/folders-second-save-live.test.ts › is judged on the version the file showed after a save that merged, and sends a property of its own on the newest`, `› keeps its property on the item and its text in the one copy, where saves of both waited for the server`, `› holds each later save on the version the file showed, one made after the held ones are withdrawn too: %s`, `› takes each new name of the file as the title, with no copy`, `› leaves another writer's property on the item, where the save after the one that met it met the person's own earlier text`, `› goes to the copy, after a push that stopped between two writes of the save before it`, `› makes no copy where it adds what the file never showed and the older versions are thinned: %s`.
+**Tests:** `device/folders-second-save-live.test.ts › is judged on the version the file showed after a save that merged, and sends a property of its own on the newest`, `› keeps its property on the item and its text in the one copy, where saves of both waited for the server`, `› holds each later save on the version the file showed, one made after the held ones are withdrawn too: %s`, `› takes each new name of the file as the title, with no copy`, `› leaves another writer's property on the item, where the save after the one that met it met the person's own earlier text`, `› goes to the copy, after a push that stopped between two writes of the save before it`.
+
+### `folder-documents/version-unseen-base`
+
+When a file is saved with a field that its item holds and the file never showed, a device MUST send that field in an edit based on the newest version it knows to hold the value the item was made with, with that version's fingerprint.
+
+**Reason:** no writer's change is at stake in a value the folder's own defaults gave the item, so the base moves forward with the item: on an old version, the edit would make a conflicted copy once the server thins that version (`versions/ancestor-thinned`). A property another writer added, which the file never showed, is a change at stake where the type keeps both copies.
+
+**Tests:** `device/folders-second-save-live.test.ts › makes no copy where it adds what the file never showed and the older versions are thinned: %s`.
+
+### `folder-documents/version-last-writer-base`
+
+When a file that shows a field otherwise than its item holds it is saved with that field changed, the type's `merge_policy` gives the field `last_writer_wins`, and no refused edit of the file carried the field, a device MUST base the edit on the item's current version in place of the one `folder-documents/version-field-base` or `folder-documents/version-unseen-base` gives.
+
+**Reason:** the server takes the later write of such a field whatever its base, so nothing is at stake, and an older base would make a conflicted copy once the server thins that version (`versions/ancestor-thinned`).
+
+**Tests:** `device/folders-second-save-live.test.ts › makes no copy where it adds what the file never showed and the older versions are thinned: %s`.
 
 ### `folder-documents/version-copy-base`
 

@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CliFolder } from "../../device/cli-adapter.js";
@@ -55,9 +56,11 @@ afterEach(() => {
   w.loseAnswers(() => false);
 });
 
+const fresh = (name: string): string => `${name}-${randomUUID().slice(0, 8)}`;
+
 /** A directory with one file in step at version 1, of a type that keeps both copies of a conflict, or with `linked` of one whose required link no copy can share. */
 async function followed(
-  label: string,
+  named: string,
   {
     linked = false,
     name = "Note.md",
@@ -69,6 +72,7 @@ async function followed(
   } = {},
 ): Promise<Followed> {
   const client = w.client();
+  const label = fresh(named);
   const type = `user.${label}`;
   const registered = await client.registerType({
     id: type,
@@ -292,25 +296,26 @@ describe("a later save of a file another writer's change met", () => {
     "keeps what another writer put in the copy, and what the file shows in a copy of its own",
     async () => {
       const f = await followed("later-copy-changed");
-      f.beside("Named.md");
+      const named = fresh("Named");
+      f.beside(`${named}.md`);
       await f.theirs({ body: "their text\n" });
       f.save(["one\n", "mine\n"]);
       await f.push();
       f.save(["mine\n", "mine, later\n"]);
       await f.push();
       await f.inCopy({ body: "their words in the copy\n" });
-      f.save(["mine, later\n", "mine, last [[Named]]\n"]);
+      f.save(["mine, later\n", `mine, last [[${named}]]\n`]);
       await f.push();
       f.save(["mine, last", "mine, end"]);
       await f.push();
       expect(await f.item()).toMatchObject({ body: "their text\n" });
       expect(await f.copies()).toEqual([
-        ["mine, end [[Named]]\n", "as read"],
+        [`mine, end [[${named}]]\n`, "as read"],
         ["their words in the copy\n", "as read"],
       ]);
       const links = await f.links();
       expect(links.item).toEqual([]);
-      expect(links.copies.sort()).toEqual([[], ["Named"]]);
+      expect(links.copies.sort()).toEqual([[], [named]]);
     },
     TIMEOUT,
   );
@@ -617,10 +622,7 @@ describe("a later save, after what came between it and the one before", () => {
     async (waited) => {
       const f = await followed(`copy-links-${String(waited)}`);
       // A name of its own: one that another folder's item has too names neither.
-      const [first, second] = [
-        `First ${String(waited)}`,
-        `Then ${String(waited)}`,
-      ];
+      const [first, second] = [fresh("First"), fresh("Then")];
       f.beside(`${first}.md`);
       f.beside(`${second}.md`);
       f.save(["one\n", `one [[${first}]]\n`]);
