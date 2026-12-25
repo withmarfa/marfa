@@ -892,7 +892,11 @@ impl<'a, 'c> Reader<'a, 'c> {
     /// A name exists only once worked out from the row, so a search walks the rows.
     fn named_page(&self, listing: Listing, trashed: bool) -> Result<(Vec<Item>, Option<String>)> {
         let q = listing.q.trim().to_lowercase();
-        let scope = json!(["summaries", listing.type_id, q, trashed, listing.ids]).to_string();
+        let listed = json!(["summaries", listing.type_id, q, trashed]);
+        let scope = match &listing.ids {
+            Some(ids) => json!([listed, ids]).to_string(),
+            None => listed.to_string(),
+        };
         let mut after = listing
             .cursor
             .as_deref()
