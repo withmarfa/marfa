@@ -255,6 +255,7 @@ impl App {
         Ok(Proof::Whole)
     }
 
+    // Asked after a late read, because one file can hang in a store that answers for the others.
     async fn stands(&self, store: &Store) -> bool {
         match store {
             Store::Disk(disk) | Store::Folder(disk) => {
@@ -388,7 +389,9 @@ async fn copy_to(
         {
             Ok(bytes) => bytes,
             Err(Failed::Late) => {
-                unreachable.insert(id);
+                if !app.stands(&source).await {
+                    unreachable.insert(id);
+                }
                 unanswered.get_or_insert_with(|| SOURCE_SILENT.to_string());
                 continue;
             }
@@ -480,7 +483,9 @@ async fn copy_to(
                 );
                 let why = match failure {
                     Failed::Late => {
-                        unreachable.insert(id);
+                        if !app.stands(&source).await {
+                            unreachable.insert(id);
+                        }
                         SOURCE_SILENT.to_string()
                     }
                     Failed::Io(error) => told(&source, Act::Read, &error),

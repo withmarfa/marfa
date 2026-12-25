@@ -256,6 +256,20 @@ async fn a_run_asks_a_silent_folder_once_and_says_which_one_it_is() {
     assert_eq!(copied.body["result"]["copied"], 8, "{}", copied.body);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_copies_the_other_files_when_one_file_does_not_answer() {
+    let backups = TempDir::new().unwrap();
+    let instance = Instance::start(backups.path()).await;
+    for at in 0..4 {
+        instance.file(vec![at; 100]).await;
+    }
+    instance.arm("store-check-deadline", Some("500"));
+    instance.arm("hold:blob-read", Some("1"));
+    let copied = instance.run("blob-replicate").await;
+    assert_eq!(copied.body["result"]["copied"], 3, "{}", copied.body);
+    assert_eq!(copied.body["result"]["remaining"], 1, "{}", copied.body);
+}
+
 async fn caught_by_a_silence(copied: bool, asks: &[(&str, Method, &str)]) {
     let backups = TempDir::new().unwrap();
     let instance = Instance::start(backups.path()).await;
