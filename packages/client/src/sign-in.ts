@@ -20,6 +20,8 @@ export type Tokens =
     expires_at: number;
   };
 
+export type RefreshedTokens = Tokens & { refresh_token: string };
+
 /**
  * An instance's authorization server metadata (RFC 8414).
  *
@@ -78,12 +80,20 @@ export interface AuthorizationRequest {
  *
  * Give `code` only when the platform's own OAuth helper has already checked the answer: nothing is checked here.
  */
-export type AuthorizationAnswer = { url: string | URL } | { code: string };
+export type AuthorizationAnswer =
+  { url: string | URL; code?: never } | { code: string; url?: never };
 
 /** Signs an app in to one instance. No call needs a credential. */
 export interface SignIn {
   /** Registers the app with `POST /oauth/register`. */
   register(registration: AppRegistration): Promise<RegisteredApp>;
+
+  /**
+   * Whether Marfa still knows the app. Ask before another approval with a stored `clientId`: Marfa's page for an app it doesn't know never comes back to the app.
+   *
+   * A web page can read the answer only while an approval or the `cors_origins` setting allows its address.
+   */
+  isRegistered(clientId: string): Promise<boolean>;
 
   /**
    * Makes the address of Marfa's approval page, with PKCE (S256) and `state`. Sends nothing.
@@ -95,7 +105,7 @@ export interface SignIn {
   ): Promise<AuthorizationRequest>;
 
   /**
-   * Checks the answer to an approval and exchanges its code for tokens. A code works once: if the request fails, ask for approval again.
+   * Checks the answer to an approval and exchanges its code for tokens. A code works once, and sending it again ends the tokens it gave: if the request fails, ask for approval again.
    *
    * An answer with another `state` or `iss` throws {@link SignInMismatchError}, and an error such as `access_denied` throws {@link SignInRefusedError} with status `0`. Nothing is sent for either.
    */
@@ -107,12 +117,12 @@ export interface SignIn {
   /**
    * Spends a refresh token for new tokens. Save them before anything uses them.
    *
-   * Marfa ends the sign-in when a refresh token is used twice, so one is sent once in a JavaScript context: callers with the same token share the request and its result, a caller that comes later included. After a failure the token can be sent again.
+   * Marfa ends the sign-in when a refresh token is used twice, so each loaded copy of this package sends one once: callers with the same token share the request, and a later caller gets the newest tokens. After a failure the token can be sent again.
    */
   refresh(spend: {
     clientId: string;
     refreshToken: string;
-  }): Promise<Tokens & { refresh_token: string }>;
+  }): Promise<RefreshedTokens>;
 
   /**
    * Ends a token with `POST /oauth/revoke`. While the sign-in lasts, a refresh token ends the app's grant with it, even one that a refresh has replaced; an access token ends alone.
@@ -215,11 +225,15 @@ async function send(
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Raced as well as aborted, since a caller's own `fetch` may ignore the signal.
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      const reason = new Error(`it took over ${String(timeoutMs)} ms`);
-      reject(reason);
-      controller.abort(reason);
-    }, timeoutMs);
+    timer = setTimeout(
+      () => {
+        const reason = new Error(`it took over ${String(timeoutMs)} ms`);
+        reject(reason);
+        controller.abort(reason);
+      },
+      // A timer for longer fires at once.
+      Math.min(timeoutMs, 2 ** 31 - 1),
+    );
   });
   const answer = async () => {
     const response = await fetcher(
@@ -354,15 +368,16 @@ const random = (): string =>
 const CODE_VERIFIER = /^[A-Za-z0-9\-._~]{43,128}$/;
 
 interface Refresh {
-  tokens: ReturnType<SignIn["refresh"]>;
-  // The key of the token this one gave.
-  next?: string;
+  tokens: Promise<RefreshedTokens>;
+  // Set once it succeeded.
+  given?: RefreshedTokens;
 }
 
-// One map for the process: an app may make a `SignIn` for each call. A refresh
-// that succeeded stays until the token it gave is refreshed in turn, for a
-// caller that read the old token before the new one was saved.
-const refreshes = new Map<string, Refresh>();
+// One map for the process: an app may make a `SignIn` for each call. A spent
+// token stays, however old, since sending it again ends the sign-in.
+// `undefined` marks a token to send again, because its refresh failed or it
+// was revoked.
+const refreshes = new Map<string, Refresh | undefined>();
 
 /** A sign-in to the instance whose metadata {@link readAuthorizationServer} read. */
 export function createSignIn(
@@ -372,6 +387,42 @@ export function createSignIn(
 
   const post = (url: string, form: Record<string, string>) =>
     send(options, url, { method: "POST", body: new URLSearchParams(form) });
+
+  const revokeToken = async (clientId: string, token: string) => {
+    const answer = await post(server.revocation_endpoint, {
+      token,
+      client_id: clientId,
+    });
+    const { status, headers } = answer.response;
+    if (status !== 200 || !headers.has(CONTRACT_HEADER)) throw failure(answer);
+  };
+
+  const keyOf = (clientId: string, refreshToken: string) =>
+    JSON.stringify([server.token_endpoint, clientId, refreshToken]);
+
+  const spend = (clientId: string, refreshToken: string) => {
+    const key = keyOf(clientId, refreshToken);
+    const renew = async () => {
+      try {
+        const answered = await tokensFor({
+          grant_type: "refresh_token",
+          refresh_token: refreshToken,
+          client_id: clientId,
+        });
+        const { refresh_token = refreshToken } = answered;
+        own.given = { ...answered, refresh_token };
+        // Marfa just gave it, so it is not spent, even where it is the one sent.
+        refreshes.delete(keyOf(clientId, refresh_token));
+        return own.given;
+      } catch (error) {
+        refreshes.set(key, undefined);
+        throw error;
+      }
+    };
+    const own: Refresh = { tokens: renew() };
+    refreshes.set(key, own);
+    return own.tokens;
+  };
 
   const tokensFor = async (form: Record<string, string>): Promise<Tokens> => {
     const asked = Date.now();
@@ -422,12 +473,28 @@ export function createSignIn(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(registration),
       });
-      const { client_id, error } = answer.body;
+      const { client_id } = answer.body;
       if (answer.response.status === 201 && typeof client_id === "string") {
         return answer.body as RegisteredApp;
       }
       // A web page can't read the contract header here, and a refusal ends nothing.
-      throw typeof error === "string" ? failure(answer, true) : failure(answer);
+      throw failure(answer, true);
+    },
+
+    async isRegistered(clientId) {
+      try {
+        // Marfa judges the client before the token, and confirms the end of a token it doesn't hold.
+        await revokeToken(clientId, "none");
+        return true;
+      } catch (error) {
+        if (
+          error instanceof SignInRefusedError &&
+          error.code === "invalid_client"
+        ) {
+          return false;
+        }
+        throw error;
+      }
     },
 
     async authorizationRequest({
@@ -470,7 +537,9 @@ export function createSignIn(
       return tokensFor({
         grant_type: "authorization_code",
         code:
-          "code" in answer ? answer.code : codeIn(answer.url, request.state),
+          answer.url === undefined
+            ? answer.code
+            : codeIn(answer.url, request.state),
         code_verifier: request.codeVerifier,
         redirect_uri: request.redirectUri,
         client_id: request.clientId,
@@ -478,46 +547,24 @@ export function createSignIn(
     },
 
     async refresh({ clientId, refreshToken }) {
-      const keyOf = (token: string) =>
-        JSON.stringify([server.token_endpoint, clientId, token]);
-      const key = keyOf(refreshToken);
-
-      const spend = async () => {
-        try {
-          const answered = await tokensFor({
-            grant_type: "refresh_token",
-            refresh_token: refreshToken,
-            client_id: clientId,
-          });
-          const refresh_token = answered.refresh_token ?? refreshToken;
-          const next = keyOf(refresh_token);
-          for (const [older, held] of refreshes) {
-            if (held.next === key) refreshes.delete(older);
-          }
-          // A token the answer did not replace is still the one to send.
-          if (next === key) refreshes.delete(key);
-          else own.next = next;
-          return { ...answered, refresh_token };
-        } catch (error) {
-          refreshes.delete(key);
-          throw error;
+      // Nothing waits between a read of the map and a send, or two callers would both send.
+      let newest = refreshToken;
+      let held = refreshes.get(keyOf(clientId, newest));
+      while (held?.given) {
+        const { given } = held;
+        const next = keyOf(clientId, given.refresh_token);
+        if (!refreshes.has(next) && given.expires_at > Date.now()) {
+          return { ...given };
         }
-      };
-
-      const own: Refresh = refreshes.get(key) ?? { tokens: spend() };
-      refreshes.set(key, own);
-      return { ...(await own.tokens) };
+        newest = given.refresh_token;
+        held = refreshes.get(next);
+      }
+      return { ...(await (held?.tokens ?? spend(clientId, newest))) };
     },
 
     async revoke({ clientId, token }) {
-      const answer = await post(server.revocation_endpoint, {
-        token,
-        client_id: clientId,
-      });
-      const { status, headers } = answer.response;
-      if (status !== 200 || !headers.has(CONTRACT_HEADER)) {
-        throw failure(answer);
-      }
+      await revokeToken(clientId, token);
+      refreshes.set(keyOf(clientId, token), undefined);
     },
   };
 }

@@ -94,7 +94,7 @@ const request = await signIn.authorizationRequest({
   redirectUri,
   scope,
 });
-// `url` is the whole address the browser came back to.
+// `url` is the whole address that the browser came back to.
 const tokens = await signIn.exchange(request, { url });
 
 const marfa = createClient({
@@ -114,7 +114,16 @@ if (tokens.refresh_token) {
 }
 ```
 
-`server`, `request` and the tokens are plain JSON. Store `server` and `clientId` to refresh and disconnect later without reading or registering again. Store `request` to finish the exchange in another process or after a restart, and keep it secret until then.
+`server`, `request` and the tokens are plain JSON. Store `server`, `clientId` and the tokens together, to refresh and disconnect later without reading or registering again. To finish the exchange in another process or after a restart, store `request`, keep it secret, and delete it before you call `exchange`: a code sent twice, as when a callback page reloads, ends the tokens that it gave.
+
+### Ask for approval again
+
+Marfa removes an app that nobody approved, after an hour by default, and an owner can change the address that the instance signs people in at. In both cases, Marfa shows the owner an error page that never returns to the app. Before each approval that uses a stored `server` and `clientId`, do the following:
+
+1. Read the metadata again with `readAuthorizationServer(server.issuer)`. If the address changed, it throws `SignInMismatchError` with the new `issuer`.
+2. Call `signIn.isRegistered(clientId)`. If it resolves to `false`, register again. A web page without an approval can't read this answer and gets `SignInInterruptedError`, so it also registers again.
+
+### Handle errors
 
 The sign-in helpers throw these errors:
 
@@ -129,7 +138,7 @@ A web page can read Marfa's answers to `exchange`, `refresh` and `revoke` only w
 
 ### Refresh from one place at a time
 
-Marfa replaces the refresh token at each refresh, and ends the sign-in when a refresh token is used twice. Within one JavaScript context, the client sends each refresh token once and gives every caller the same new tokens. A browser extension's pages and its worker are separate contexts, and so are two tabs or two processes. Two loaded copies of this package, such as one through `import` and one through `require`, count as two contexts. An app with more than one takes a lock around the whole of these steps: read the stored tokens, check that they still need a refresh, refresh, and save.
+Marfa replaces the refresh token at each refresh, and ends the sign-in when a refresh token is used twice. Within one JavaScript context, the client sends each refresh token once and gives every caller the newest tokens. A browser extension's pages and its worker are separate contexts, and so are two tabs or two processes. Two loaded copies of this package, such as one through `import` and one through `require`, count as two contexts. An app with more than one takes a lock around the whole of these steps: read the stored tokens, check that they still need a refresh, refresh, and save.
 
 ```ts
 const accessToken = () =>
@@ -145,9 +154,12 @@ const accessToken = () =>
   });
 ```
 
-Separate processes use a file lock, or leave refreshing to one process.
+- **Keep one stored copy that every context reads,** such as `localStorage`, or `chrome.storage.local` in an extension. `sessionStorage` isn't one: a browser copies it into a tab that the page opens, and the lock can't protect two copies.
+- **Take the same lock for every other change to the stored tokens:** when you save the tokens of an exchange and when you disconnect. Otherwise, a refresh that is under way can overwrite a new sign-in.
+- **Separate processes use a file lock,** or leave refreshing to one process.
+- **Save the new tokens before anything uses them.**
 
-Save the new tokens before anything uses them. If a refresh gets no answer, you can send it again with the same token: if the first one went through, Marfa answers `invalid_grant`, and the owner approves the app again.
+If a refresh gets no answer, you can send it again with the same token: if the first one went through, Marfa answers `invalid_grant`, and the owner approves the app again.
 
 ## What it does not do
 

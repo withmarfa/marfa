@@ -213,16 +213,24 @@ describe("registering", () => {
     ]);
   });
 
-  it("reads an OAuth error as a refusal even where a page cannot see the header", async () => {
-    const refused = { error: "invalid_scope", error_description: "No such" };
-    await expect(
-      signInAt(stubServer(() => answer(refused, 400, {}))).register(app),
-    ).rejects.toMatchObject({
-      name: "SignInRefusedError",
-      status: 400,
-      code: "invalid_scope",
-      message: "No such",
-    });
+  it.each([
+    [400, { error: "invalid_scope", error_description: "No such" }],
+    [413, { error: { code: "request_too_large", message: "Too large" } }],
+  ])(
+    "reads a %s as a refusal even where a page cannot see the header",
+    async (status, body) => {
+      const { error } = body;
+      await expect(
+        signInAt(stubServer(() => answer(body, status, {}))).register(app),
+      ).rejects.toMatchObject({
+        name: "SignInRefusedError",
+        status,
+        code: typeof error === "string" ? error : error.code,
+      });
+    },
+  );
+
+  it("reads a page that is no answer to a registration as none", async () => {
     await expect(
       signInAt(stubServer(() => answer("<html>", 201))).register(app),
     ).rejects.toBeInstanceOf(SignInInterruptedError);
@@ -387,6 +395,18 @@ describe("exchanging the answer", () => {
     expect(server.sent[0]?.body).toContain("code=from-platform");
   });
 
+  it("checks the address even when a code comes with it", async () => {
+    const { server, request, signIn, url } = await answered({
+      code: "abc",
+      state: "another",
+    });
+    const both = { url, code: "abc" } as unknown as { url: string };
+    await expect(signIn.exchange(request, both)).rejects.toMatchObject({
+      reason: "another_state",
+    });
+    expect(server.sent).toEqual([]);
+  });
+
   it("does not repeat an address it cannot read, which holds the code", async () => {
     const { request, signIn } = await answered({});
     const refused = await signIn
@@ -448,15 +468,84 @@ describe("refreshing", () => {
     ]);
   });
 
-  it("gives a late caller with the old token the new ones, until those are refreshed", async () => {
+  it("sends no token twice, and gives a caller with any old one the newest tokens", async () => {
     const server = rotating();
     const signIn = signInAt(server);
     const first = await signIn.refresh(spend("late"));
     expect(await signIn.refresh(spend("late"))).toEqual(first);
     expect(server.sent).toHaveLength(1);
-    expect((await signIn.refresh(spend("late+"))).refresh_token).toBe("late++");
+    const second = await signIn.refresh(spend("late+"));
+    expect(second.refresh_token).toBe("late++");
+    expect(await signIn.refresh(spend("late"))).toEqual(second);
     expect(server.sent).toHaveLength(2);
-    await signIn.refresh(spend("late"));
+  });
+
+  it("refreshes the newest token for a late caller once the access token has expired", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const server = rotating();
+    const signIn = signInAt(server);
+    await signIn.refresh(spend("aged"));
+    vi.setSystemTime(Date.now() + 3_600_000);
+    const got = await Promise.all([
+      signIn.refresh(spend("aged")),
+      signIn.refresh(spend("aged+")),
+    ]);
+    expect(got.map((t) => t.refresh_token)).toEqual(["aged++", "aged++"]);
+    expect(server.sent).toHaveLength(2);
+  });
+
+  it("asks Marfa again for a late caller once the newest token was refused or revoked", async () => {
+    let over = false;
+    const server = stubServer(async (request) => {
+      const form = new URLSearchParams(await request.text());
+      if (form.has("token")) return answer({});
+      return over
+        ? answer({ error: "invalid_grant" }, 400)
+        : answer(tokens(`${form.get("refresh_token") ?? ""}+`));
+    });
+    const signIn = signInAt(server);
+    const ended = { name: "SignInRefusedError", code: "invalid_grant" };
+
+    await signIn.refresh(spend("refused-later"));
+    await signIn.refresh(spend("revoked-later"));
+    await signIn.revoke({ clientId: "c", token: "revoked-later+" });
+    over = true;
+    await expect(signIn.refresh(spend("refused-later+"))).rejects.toMatchObject(
+      ended,
+    );
+    await expect(signIn.refresh(spend("refused-later"))).rejects.toMatchObject(
+      ended,
+    );
+    await expect(signIn.refresh(spend("revoked-later"))).rejects.toMatchObject(
+      ended,
+    );
+    expect(server.sent.map(({ body }) => body).slice(3)).toEqual([
+      expect.stringContaining("refresh_token=refused-later%2B&"),
+      expect.stringContaining("refresh_token=refused-later%2B&"),
+      expect.stringContaining("refresh_token=revoked-later%2B&"),
+    ]);
+  });
+
+  it("ends when a server hands out a token it already took", async () => {
+    const server = stubServer(async (request) => {
+      const form = new URLSearchParams(await request.text());
+      return answer(tokens(form.get("refresh_token") === "ab" ? "ba" : "ab"));
+    });
+    const signIn = signInAt(server);
+    await signIn.refresh(spend("ab"));
+    await signIn.refresh(spend("ba"));
+    expect((await signIn.refresh(spend("ba"))).refresh_token).toBe("ab");
+  });
+
+  it("keeps two apps and two instances apart", async () => {
+    const server = rotating();
+    await signInAt(server).refresh(spend("apart"));
+    await signInAt(server).refresh({ clientId: "d", refreshToken: "apart" });
+    const elsewhere = createSignIn({
+      server: documentOf("https://other.example"),
+      fetch: server.fetch,
+    });
+    await elsewhere.refresh(spend("apart"));
     expect(server.sent).toHaveLength(3);
   });
 
@@ -523,25 +612,35 @@ describe("refreshing", () => {
   });
 
   it.each([
-    ["never answers", () => new Promise<Response>(() => undefined)],
+    ["never answers", undefined, () => new Promise<Response>(() => undefined)],
     [
       "never finishes its answer",
+      200,
       () => new Response(new ReadableStream(), { headers: MARFA }),
     ],
   ])(
     "ends in time when the server %s, and frees the token",
-    async (name, reply) => {
+    async (name, status, reply) => {
       let stuck = true;
       const server = stubServer(() => (stuck ? reply() : answer(tokens("up"))));
       const signIn = signInAt(server, 20);
-      await expect(signIn.refresh(spend(name))).rejects.toBeInstanceOf(
-        SignInInterruptedError,
-      );
+      const late = signIn.refresh(spend(name));
+      await expect(late).rejects.toBeInstanceOf(SignInInterruptedError);
+      await expect(late).rejects.toMatchObject({ status });
       expect(server.sent[0]?.request.signal.aborted).toBe(true);
       stuck = false;
       expect((await signIn.refresh(spend(name))).refresh_token).toBe("up");
     },
   );
+
+  it("waits for a slow answer when no limit is asked for", async () => {
+    const server = stubServer(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return answer(tokens("slow+"));
+    });
+    const signIn = signInAt(server, Number.POSITIVE_INFINITY);
+    expect((await signIn.refresh(spend("slow"))).refresh_token).toBe("slow+");
+  });
 });
 
 describe("revoking", () => {
@@ -570,5 +669,23 @@ describe("revoking", () => {
       status: 401,
       code: "invalid_client",
     });
+  });
+});
+
+describe("asking whether an app is registered", () => {
+  const known = (reply: () => Response) => {
+    const server = stubServer(reply);
+    return { server, known: signInAt(server).isRegistered("c") };
+  };
+
+  it("takes only Marfa's own answer", async () => {
+    const yes = known(() => answer({}));
+    await expect(yes.known).resolves.toBe(true);
+    expect(yes.server.sent[0]?.request.url).toBe(DOCUMENT.revocation_endpoint);
+    const refusal = { error: "invalid_client" };
+    await expect(known(() => answer(refusal, 401)).known).resolves.toBe(false);
+    await expect(
+      known(() => answer(refusal, 401, {})).known,
+    ).rejects.toBeInstanceOf(SignInInterruptedError);
   });
 });
