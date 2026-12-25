@@ -75,20 +75,24 @@ import {
 } from "@withmarfa/client";
 
 const redirectUri = "com.example.photoframe:/callback";
+const scope = "core.file.image:read offline_access";
 
 const server = await readAuthorizationServer("https://marfa.example.com");
 const signIn = createSignIn({ server });
 const { client_id: clientId } = await signIn.register({
   client_name: "Photo frame",
+  software_id: "com.example.photoframe",
   application_type: "native",
   redirect_uris: [redirectUri],
+  grant_types: ["authorization_code", "refresh_token"],
+  scope,
 });
 
 // Ask for approval: open request.url in the owner's browser.
 const request = await signIn.authorizationRequest({
   clientId,
   redirectUri,
-  scope: "core.file.image:read offline_access",
+  scope,
 });
 // `url` is the whole address the browser came back to.
 const tokens = await signIn.exchange(request, { url });
