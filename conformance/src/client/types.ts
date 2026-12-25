@@ -345,6 +345,7 @@ export interface UpdateStatus {
   check_enabled: boolean;
   checked_at: string | null;
   check_error: { at: string | null; message: string } | null;
+  next_check_at: string | null;
   latest: { release: string; published_at: string } | null;
   available: boolean;
   method: "server" | "manual";

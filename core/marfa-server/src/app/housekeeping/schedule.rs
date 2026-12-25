@@ -232,13 +232,13 @@ pub fn clear_unfinished(tx: &Transaction<'_>) -> Result<usize> {
 }
 
 /// A run ahead of schedule keeps it; otherwise the next run follows the finish, with no catching up.
-fn next_after(held: Option<i64>, started: i64, finished: i64, interval: i64, again: bool) -> i64 {
+fn next_after(next: Option<i64>, started: i64, finished: i64, interval: i64, again: bool) -> i64 {
     if again {
         return finished;
     }
     let scheduled = finished.saturating_add(interval);
-    match held {
-        Some(held) if held > started => held.min(scheduled),
+    match next {
+        Some(next) if next > started => next.min(scheduled),
         _ => scheduled,
     }
 }
@@ -287,6 +287,7 @@ pub struct Finish<'a> {
     pub finished_at: &'a str,
     pub interval_ms: i64,
     pub again: bool,
+    pub next_at: Option<Stamp>,
     pub outcome: &'a str,
     pub error: Option<&'a str>,
     pub result: Option<&'a str>,
@@ -303,7 +304,9 @@ pub fn finish(tx: &Transaction<'_>, run: &Finish<'_>) -> Result<()> {
         .optional()?;
     let finished = Stamp::read(run.finished_at)?.ms();
     let next = next_after(
-        held.as_ref().and_then(|(at, _)| parsed_ms(at)),
+        run.next_at
+            .map(Stamp::ms)
+            .or_else(|| held.as_ref().and_then(|(at, _)| parsed_ms(at))),
         Stamp::read(run.started_at)?.ms(),
         finished,
         run.interval_ms,
@@ -350,6 +353,7 @@ mod tests {
                 finished_at: &at(from + 1_000),
                 interval_ms: 60_000,
                 again: false,
+                next_at: None,
                 outcome,
                 error: None,
                 result: None,
@@ -397,6 +401,7 @@ mod tests {
                 finished_at: &at(NOW + 10),
                 interval_ms: 60_000,
                 again: false,
+                next_at: None,
                 outcome: "succeeded",
                 error: None,
                 result: None,
@@ -717,6 +722,46 @@ mod tests {
             next_after(None, NOW, finished, 60_000, false),
             finished + 60_000
         );
+    }
+
+    #[test]
+    fn a_run_that_gives_its_next_time_replaces_the_one_held_unless_a_wake_came_during_it() {
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&db).unwrap();
+        let tx = db.transaction().unwrap();
+        let next_of = |held: i64, asked: i64, woken: bool| {
+            let enter = Step::Enter {
+                name: "job",
+                next_ms: held,
+                wakes_on_files: false,
+            };
+            tx.execute("DELETE FROM housekeeping_jobs", []).unwrap();
+            apply(&tx, &[enter], None).unwrap();
+            assert!(claim(&tx, "job", None, &at(NOW)).unwrap());
+            if woken {
+                bring_forward(&tx, "job", &at(NOW + 1)).unwrap();
+            }
+            let end = Finish {
+                name: "job",
+                started_at: &at(NOW),
+                finished_at: &at(NOW + 10),
+                interval_ms: 60_000,
+                again: false,
+                next_at: Some(Stamp::from_ms(asked).unwrap()),
+                outcome: "succeeded",
+                error: None,
+                result: None,
+                keep_result: false,
+            };
+            finish(&tx, &end).unwrap();
+            parsed_ms(&rows(&tx).unwrap()[0].next_run_at).unwrap() - NOW
+        };
+        assert_eq!(next_of(NOW + 500, NOW + 40_000, false), 40_000);
+        assert_eq!(next_of(NOW + 40_000, NOW + 500, false), 500);
+        assert_eq!(next_of(NOW + 500, NOW + 40_000, true), 10);
+        for outside in [NOW - 1, NOW, NOW + 60_011] {
+            assert_eq!(next_of(NOW + 500, outside, false), 60_010, "{outside}");
+        }
     }
 
     #[test]

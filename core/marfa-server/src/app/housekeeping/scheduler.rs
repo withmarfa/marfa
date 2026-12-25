@@ -23,12 +23,16 @@ const HELD_LOOKS_AGAIN_MS: u64 = 3_600_000;
 const HELD: &str = "held";
 const CLOCK_AHEAD: &str = "clock_ahead";
 
+fn interval_ms(app: &App, job: &Job) -> i64 {
+    i64::try_from(job.interval.ms(job.name, app)).unwrap_or(i64::MAX)
+}
+
 pub fn wanted(app: &App) -> Vec<Wanted> {
     JOBS.iter()
         .filter(|job| job.runs_here(app))
         .map(|job| Wanted {
             name: job.name,
-            interval_ms: i64::try_from(job.interval.ms(job.name, app)).unwrap_or(i64::MAX),
+            interval_ms: interval_ms(app, job),
             first_run_ms: i64::try_from(job.first_run_ms).unwrap_or(i64::MAX),
             wakes_on_files: job.wakes_on_files,
             wake_ms: i64::try_from(app.settings.start.tuning.housekeeping_wake.as_millis())
@@ -184,7 +188,7 @@ async fn while_restoring(app: &Arc<App>) {
                 continue;
             }
             run_unclaimed(app, job, None).await;
-            let interval = i64::try_from(job.interval.ms(job.name, app)).unwrap_or(i64::MAX);
+            let interval = interval_ms(app, job);
             *at = app.clock.now_ms().saturating_add(interval);
         }
         let Some(next) = due.iter().map(|(_, at)| *at).min() else {
@@ -196,7 +200,7 @@ async fn while_restoring(app: &Arc<App>) {
 }
 
 fn next_unclaimed_ms(app: &App, job: &Job) -> i64 {
-    let interval = i64::try_from(job.interval.ms(job.name, app)).unwrap_or(i64::MAX);
+    let interval = interval_ms(app, job);
     app.clock.now_ms().saturating_add(interval)
 }
 
@@ -204,6 +208,7 @@ fn next_unclaimed_ms(app: &App, job: &Job) -> i64 {
 async fn run_unclaimed(app: &Arc<App>, job: &'static Job, hold: Option<UnclaimedRun>) {
     let run = Run {
         job: job.name,
+        interval_ms: interval_ms(app, job),
         given_up: Arc::new(AtomicBool::new(false)),
         stopping: app.housekeeping.stopping.subscribe(),
         kept_unread: Arc::new(AtomicI64::new(0)),
@@ -348,7 +353,13 @@ fn report(app: &Arc<App>, name: &str, fault: &Arc<Fault>) {
 
 /// Records a run. A busy database must not lose the record, so this goes on
 /// trying until a stop gives up on it, which leaves the next start to clear it.
-async fn record(app: &Arc<App>, job: &'static Job, ended: &Ended, again: bool) {
+async fn record(
+    app: &Arc<App>,
+    job: &'static Job,
+    ended: &Ended,
+    again: bool,
+    next_at: Option<Stamp>,
+) {
     let mut cut = app.housekeeping.cut.subscribe();
     let held = ended.outcome == HELD;
     let mut wait = RECORD_RETRY_FIRST;
@@ -379,6 +390,7 @@ async fn record(app: &Arc<App>, job: &'static Job, ended: &Ended, again: bool) {
                         finished_at: &finished_at,
                         interval_ms: i64::try_from(interval_ms).unwrap_or(i64::MAX),
                         again,
+                        next_at,
                         outcome,
                         error: error.as_deref(),
                         result: result.as_deref(),
@@ -401,7 +413,7 @@ async fn record(app: &Arc<App>, job: &'static Job, ended: &Ended, again: bool) {
         }
         if job.unclaimed {
             // The job stays marked as running until this record lands.
-            let interval = i64::try_from(job.interval.ms(job.name, app)).unwrap_or(i64::MAX);
+            let interval = interval_ms(app, job);
             let finished = Stamp::parsed(&ended.finished_at).map_or(app.clock.now_ms(), Stamp::ms);
             app.housekeeping
                 .unclaimed
@@ -443,7 +455,7 @@ pub async fn supervise(
             error: None,
             kept_unread: 0,
         };
-        record(&app, job, &held, false).await;
+        record(&app, job, &held, false, None).await;
         app.housekeeping.wake.notify_one();
         return Ok(held);
     }
@@ -452,6 +464,7 @@ pub async fn supervise(
     let deadline = app.faults.deadline(job.name).unwrap_or(job.deadline);
     let run = Run {
         job: job.name,
+        interval_ms: interval_ms(&app, job),
         given_up: given_up.clone(),
         stopping: app.housekeeping.stopping.subscribe(),
         kept_unread: kept_unread.clone(),
@@ -466,7 +479,7 @@ pub async fn supervise(
         () = tokio::time::sleep(deadline) => Ending::Late(deadline),
         _ = cut.wait_for(|cut| *cut) => Ending::Cut,
     };
-    let (result, failure, again) = match ending {
+    let (result, failure, again, next_at) = match ending {
         Ending::Finished(Ok(report)) => (
             Some(report.result),
             report.failure.map(|message| Failed {
@@ -475,8 +488,9 @@ pub async fn supervise(
                 busy: false,
             }),
             report.again,
+            report.next_at,
         ),
-        Ending::Finished(Err(failed)) => (None, Some(failed), false),
+        Ending::Finished(Err(failed)) => (None, Some(failed), false, None),
         Ending::Late(deadline) => {
             given_up.store(true, Ordering::Release);
             let failed = Failed {
@@ -489,7 +503,7 @@ pub async fn supervise(
                 ))),
                 busy: false,
             };
-            (None, Some(failed), false)
+            (None, Some(failed), false, None)
         }
         Ending::Cut => {
             return Err(Refusal::new(
@@ -533,7 +547,7 @@ pub async fn supervise(
             kept_unread: kept_unread.load(Ordering::Relaxed),
         }
     };
-    record(&app, job, &ended, again || restoring).await;
+    record(&app, job, &ended, again || restoring, next_at).await;
     if let Some(failed) = failure.as_ref().filter(|_| !restoring) {
         tracing::error!(error = %failed.message, "Housekeeping {} error", job.name);
         if let Some(fault) = &failed.fault {

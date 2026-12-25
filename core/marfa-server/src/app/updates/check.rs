@@ -6,7 +6,7 @@ use serde_json::json;
 use tokio::sync::oneshot;
 use url::Url;
 
-use super::feed::{CHECK_HOSTS, Feed, latest_address};
+use super::feed::{CHECK_HOSTS, Failed, Feed, latest_address};
 use super::release::{self, Asset, Latest};
 use crate::app::App;
 use crate::app::housekeeping::{self, Report, Run};
@@ -17,6 +17,10 @@ pub const JOB: &str = "release-check";
 
 const ANSWER_BYTES: u64 = 1 << 20;
 const TIME: Duration = Duration::from_secs(15);
+
+const RETRY_MS: i64 = 15 * 60_000;
+const LIMIT_LEAST_MS: i64 = 60_000;
+const LIMIT_MARGIN_MS: i64 = 5_000;
 
 pub fn enabled(app: &App) -> bool {
     app.settings.live().get(UPDATE_CHECK_ENABLED)
@@ -96,12 +100,55 @@ pub async fn kept(app: &App) -> Result<Kept> {
     app.db.read(kept_in).await
 }
 
-fn ask(feed: &Feed, address: &str) -> std::result::Result<Latest, String> {
-    let url = Url::parse(address).map_err(|_| "the release address does not read".to_string())?;
+pub async fn kept_and_next(app: &App) -> Result<(Kept, Option<String>)> {
+    app.db
+        .read(|tx| Ok((kept_in(tx)?, housekeeping::next_run_at(tx, JOB)?)))
+        .await
+}
+
+enum Missed {
+    Unfetched(Failed),
+    Unread(String),
+}
+
+impl Missed {
+    fn words(&self) -> String {
+        match self {
+            Missed::Unfetched(Failed::Limited(_)) => {
+                "GitHub's limit on requests from this network address refused the check".to_string()
+            }
+            Missed::Unfetched(failed) => failed.words(),
+            Missed::Unread(why) => why.clone(),
+        }
+    }
+
+    fn wait_ms(&self, now_ms: i64, interval_ms: i64) -> i64 {
+        let wait = match self {
+            Missed::Unfetched(Failed::Limited(limit)) => {
+                limit.wait_ms(now_ms).map_or(RETRY_MS, |wait| {
+                    wait.saturating_add(LIMIT_MARGIN_MS).max(LIMIT_LEAST_MS)
+                })
+            }
+            Missed::Unfetched(
+                Failed::Unreachable
+                | Failed::TimedOut
+                | Failed::NotPublic
+                | Failed::Status(500..=599),
+            ) => RETRY_MS,
+            Missed::Unfetched(_) | Missed::Unread(_) => interval_ms,
+        };
+        wait.min(interval_ms)
+    }
+}
+
+fn ask(feed: &Feed, address: &str) -> std::result::Result<Latest, Missed> {
+    let url = Url::parse(address)
+        .map_err(|_| Missed::Unread("the release address does not read".to_string()))?;
     let body = feed
         .document(&url, ANSWER_BYTES, TIME, &CHECK_HOSTS)
-        .map_err(|failed| failed.words())?;
-    release::read_latest(&body, release::platform(), &feed.downloads()).map_err(str::to_string)
+        .map_err(Missed::Unfetched)?;
+    release::read_latest(&body, release::platform(), &feed.downloads())
+        .map_err(|why| Missed::Unread(why.to_string()))
 }
 
 pub async fn job(app: Arc<App>, run: Run) -> Result<Report> {
@@ -123,20 +170,109 @@ pub async fn job(app: Arc<App>, run: Run) -> Result<Report> {
         })
         .map_err(|_| Refusal::internal("the release check's thread did not start"))?;
     let found = tokio::select! {
-        found = answered => found.unwrap_or_else(|_| Err("the check did not finish".to_string())),
+        found = answered => found
+            .unwrap_or_else(|_| Err(Missed::Unread("the check did not finish".to_string()))),
         () = run.stopped() => return before.map(unchanged),
     };
-    let at = app.clock.stamp();
-    let after = match found {
-        Ok(latest) => Kept::found(latest, at),
-        Err(message) => {
-            tracing::warn!("The check for a new release failed: {message}");
-            Kept {
-                failed_at: Some(at),
+    let now = app.clock.instant();
+    let (after, next_at) = match found {
+        Ok(latest) => (
+            Kept::found(latest, now.text()),
+            now.plus_ms(run.interval_ms)?,
+        ),
+        Err(missed) => {
+            let next_at = now.plus_ms(missed.wait_ms(now.ms(), run.interval_ms))?;
+            let why = missed.words();
+            let message = match missed {
+                Missed::Unfetched(Failed::Limited(_)) => {
+                    format!("{why}. The server checks again at {next_at}.")
+                }
+                _ => why.clone(),
+            };
+            // The stored message can end with a time, so only how it starts says whether the reason is new.
+            let told =
+                matches!(&before, Ok(Kept { error: Some(error), .. }) if error.starts_with(&why));
+            if !told {
+                tracing::warn!("The check for a new release failed: {message}");
+            }
+            let after = Kept {
+                failed_at: Some(now.text()),
                 error: Some(message),
                 ..before?
-            }
+            };
+            (after, next_at)
         }
     };
-    Ok(unchanged(after))
+    Ok(Report {
+        next_at: Some(next_at),
+        ..Report::done(json!(after))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::app::access::Caller;
+    use crate::log::Capture;
+    use crate::settings::{Environment, Settings};
+
+    #[tokio::test]
+    async fn a_check_that_keeps_failing_is_logged_once_for_each_reason() {
+        let capture = Capture::start();
+        let dir = tempfile::tempdir().unwrap();
+        let (database, blobs, socket) = (
+            dir.path().join("marfa.db"),
+            dir.path().join("blobs"),
+            dir.path().join("s.sock"),
+        );
+        let pairs = [
+            ("MARFA_DATABASE_PATH", database.to_str().unwrap()),
+            ("MARFA_BLOB_PATH", blobs.to_str().unwrap()),
+            ("MARFA_CONTROL_SOCKET", socket.to_str().unwrap()),
+            ("MARFA_TEST_HOOKS", "true"),
+        ];
+        let settings = Settings::read(Environment::from_pairs(&pairs)).unwrap();
+        let app = App::start(settings).await.unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/latest", listener.local_addr().unwrap());
+        let head = Arc::new(Mutex::new(String::new()));
+        let answering = head.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.read(&mut [0u8; 2048]);
+                let head = answering.lock().unwrap().clone();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {head}Content-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            }
+        });
+        app.faults.set("release-feed", Some(&address)).unwrap();
+        let failing = async |answer: &str| {
+            *head.lock().unwrap() = answer.to_string();
+            let ended = housekeeping::run_now(&app, &Caller::Server, JOB)
+                .await
+                .unwrap();
+            assert_eq!(ended.outcome, "succeeded");
+            let warned = capture
+                .log()
+                .matches("The check for a new release failed")
+                .count();
+            (warned, kept(&app).await.unwrap().error.unwrap())
+        };
+
+        assert_eq!(failing("500 X\r\n").await.0, 1);
+        assert_eq!(failing("500 X\r\n").await.0, 1);
+        let (warned, sooner) = failing("429 X\r\nRetry-After: 600\r\n").await;
+        assert_eq!(warned, 2, "the witness: another reason is logged");
+        let (warned, later) = failing("429 X\r\nRetry-After: 1200\r\n").await;
+        assert_ne!(sooner, later, "the message names another time");
+        assert_eq!(warned, 2);
+        assert_eq!(failing("500 X\r\n").await.0, 3);
+    }
 }

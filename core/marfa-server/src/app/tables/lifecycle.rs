@@ -86,6 +86,7 @@ impl Tally {
                 "pages": self.pages,
             }),
             again,
+            next_at: None,
             failure: None,
         }
     }

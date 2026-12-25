@@ -22,6 +22,12 @@ pub enum CliError {
     /// is that secret's refusal and not the credential's, so it is not exit `5`.
     #[error("{error}")]
     SecretRefused { error: Box<CliError> },
+    #[error(
+        "the server's check for new releases is off: turn it on with `marfa config set update_check_enabled true`"
+    )]
+    ReleaseCheckOff { error: Box<CliError> },
+    #[error("the check for a new release failed: {0}")]
+    ReleaseCheckFailed(String),
     #[error("{0}")]
     Io(io::Error),
     #[error("{}", marfa_core::folder::held_by_another(.0))]
@@ -319,7 +325,7 @@ impl Exit {
                 "the command line or the profile file was wrong, or named no store or server"
             }
             Exit::Environment => {
-                "the environment failed (unreachable, timed out, a 5xx, a 408, a 425, a 429, an answer naming no contract, full local storage, a working copy another program was writing to, a folder `folders forget` could not read or change, a docs site that cannot be read, a new build installed under `folders watch --exit-on-new-build`, a sign-in code that is no longer valid); try again"
+                "the environment failed (unreachable, timed out, a 5xx, a 408, a 425, a 429, an answer naming no contract, full local storage, a working copy another program was writing to, a folder `folders forget` could not read or change, a docs site that cannot be read, a check for a new release that failed, a new build installed under `folders watch --exit-on-new-build`, a sign-in code that is no longer valid); try again"
             }
             Exit::Local => {
                 "the working copy or the queue refused under the device rules, a folder's server answers as another Marfa instance, the keychain cannot be used (locked, missing, unreadable, or none on this system), or the core stopped on a fault of its own"
@@ -345,7 +351,8 @@ macro_rules! own_codes {
                     CliError::Core(core) => core.code(),
                     CliError::CatchUp { error, .. }
                 | CliError::BinPartlyEmptied { error, .. }
-                | CliError::SecretRefused { error } => error.code(),
+                | CliError::SecretRefused { error }
+                | CliError::ReleaseCheckOff { error } => error.code(),
                     CliError::Refused { status, .. } => refused_code(*status),
                     $($pattern => $code,)*
                 }
@@ -386,6 +393,7 @@ own_codes! {
     CliError::DocsUnreachable { .. } => "docs_unreachable",
     CliError::PluginsUnreachable { .. } => "plugins_unreachable",
     CliError::PluginsUnproven { .. } => "plugins_unproven",
+    CliError::ReleaseCheckFailed(_) => "release_check_failed",
 }
 
 pub(crate) fn refused_code(status: u16) -> &'static str {
@@ -435,9 +443,9 @@ impl CliError {
                 CliError::Refused { status: 401, .. } => Exit::Refused,
                 other => other.exit(),
             },
-            CliError::CatchUp { error, .. } | CliError::BinPartlyEmptied { error, .. } => {
-                error.exit()
-            }
+            CliError::CatchUp { error, .. }
+            | CliError::BinPartlyEmptied { error, .. }
+            | CliError::ReleaseCheckOff { error } => error.exit(),
             CliError::Core(core) => match core {
                 CoreError::RenewalFailed(cause) => CliError::from(*cause.clone()).exit(),
                 CoreError::Redirected { .. }
@@ -486,7 +494,8 @@ impl CliError {
             | CliError::Install(_)
             | CliError::DeviceCodeEnded
             | CliError::DocsUnreachable { .. }
-            | CliError::PluginsUnreachable { .. } => Exit::Environment,
+            | CliError::PluginsUnreachable { .. }
+            | CliError::ReleaseCheckFailed(_) => Exit::Environment,
             CliError::Invalid(_)
             | CliError::PreviewEnded { .. }
             | CliError::FileNameMismatch(_)
@@ -530,7 +539,8 @@ impl CliError {
         match self {
             CliError::CatchUp { error, .. }
             | CliError::BinPartlyEmptied { error, .. }
-            | CliError::SecretRefused { error } => error.server(),
+            | CliError::SecretRefused { error }
+            | CliError::ReleaseCheckOff { error } => error.server(),
             CliError::Core(core) => core.answer(),
             CliError::Watch(_, answer) => answer.as_deref().cloned(),
             CliError::Refused {
@@ -951,6 +961,7 @@ mod tests {
             "docs_unreachable",
             "plugins_unreachable",
             "plugins_unproven",
+            "release_check_failed",
             "file_name_mismatch",
             "blobs_missing",
             "install",
@@ -1041,6 +1052,7 @@ mod tests {
                 address: String::new(),
                 reason: String::new(),
             },
+            CliError::ReleaseCheckFailed(String::new()),
             CliError::Core(CoreError::BytesAbsent {
                 hash: String::new(),
                 reason: String::new(),

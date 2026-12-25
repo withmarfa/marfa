@@ -202,8 +202,8 @@ const OWNER_TASKS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "See whether a newer release exists, and update the server",
-        &["update status", "update start"],
+        "See whether a newer release exists, check for one now, and update the server",
+        &["update status", "update check", "update start"],
     ),
     (
         "List, take and restore backups, and start afresh on a replaced backup disk",

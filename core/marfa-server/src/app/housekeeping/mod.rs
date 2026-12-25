@@ -171,6 +171,7 @@ impl Job {
 pub struct Report {
     pub result: Value,
     pub again: bool,
+    pub next_at: Option<Stamp>,
     pub failure: Option<String>,
 }
 
@@ -179,6 +180,7 @@ impl Report {
         Report {
             result,
             again: false,
+            next_at: None,
             failure: None,
         }
     }
@@ -186,6 +188,7 @@ impl Report {
 
 pub struct Run {
     pub job: &'static str,
+    pub interval_ms: i64,
     given_up: Arc<AtomicBool>,
     stopping: watch::Receiver<bool>,
     kept_unread: Arc<AtomicI64>,
@@ -518,6 +521,14 @@ pub fn last_result(tx: &rusqlite::Transaction<'_>, name: &str) -> Result<Option<
         .into_iter()
         .find(|row| row.name == name)
         .and_then(|row| row.last_result))
+}
+
+pub fn next_run_at(tx: &rusqlite::Transaction<'_>, name: &str) -> Result<Option<String>> {
+    Ok(schedule::rows(tx)?
+        .into_iter()
+        .find(|row| row.name == name)
+        .map(|row| row.next_run_at)
+        .filter(|at| schedule::readable(at)))
 }
 
 pub async fn failed(app: &App) -> Result<Vec<(String, Option<String>)>> {

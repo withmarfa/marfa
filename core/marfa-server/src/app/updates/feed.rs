@@ -3,11 +3,11 @@ use std::io::{Read, Write};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 use tokio::runtime::Handle;
-use ureq::http::{Response, header};
+use ureq::http::{HeaderMap, Response, header};
 use url::Url;
 
 use super::release::DOWNLOADS;
@@ -62,6 +62,50 @@ const MOST_ADDRESSES: usize = 16;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const CHUNK: usize = 64 * 1024;
 
+// What GitHub's headers say of a limit, in whole seconds:
+// https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
+#[derive(Debug, PartialEq, Eq)]
+pub struct Limit {
+    status: u16,
+    retry_after: Option<i64>,
+    resets_at: Option<i64>,
+    answered_at: Option<i64>,
+}
+
+impl Limit {
+    fn read(status: u16, headers: &HeaderMap) -> Option<Limit> {
+        let text = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+        let seconds = |name: &str| {
+            let count = text(name)?.trim().parse::<u64>().ok()?;
+            Some(i64::try_from(count).unwrap_or(i64::MAX))
+        };
+        let refused = match status {
+            429 => true,
+            403 => {
+                headers.contains_key("retry-after") || seconds("x-ratelimit-remaining") == Some(0)
+            }
+            _ => false,
+        };
+        refused.then(|| Limit {
+            status,
+            retry_after: seconds("retry-after"),
+            resets_at: seconds("x-ratelimit-reset"),
+            answered_at: text("date")
+                .and_then(|date| httpdate::parse_http_date(date.trim()).ok())
+                .and_then(|date| date.duration_since(UNIX_EPOCH).ok())
+                .and_then(|since| i64::try_from(since.as_secs()).ok()),
+        })
+    }
+
+    // The reset is on GitHub's clock, so it is measured from the answer's own date where that reads.
+    pub fn wait_ms(&self, now_ms: i64) -> Option<i64> {
+        let ms = |seconds: i64| seconds.saturating_mul(1_000);
+        let answered_ms = self.answered_at.map_or(now_ms, ms);
+        let to_reset = self.resets_at.map(|at| ms(at).saturating_sub(answered_ms));
+        self.retry_after.map(ms).max(to_reset)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Failed {
     Unaddressable,
@@ -69,6 +113,7 @@ pub enum Failed {
     TimedOut,
     NotPublic,
     Status(u16),
+    Limited(Limit),
     Redirected,
     TooLarge,
     Disk(String),
@@ -81,7 +126,9 @@ impl Failed {
             Failed::Unreachable => "the host could not be reached".to_string(),
             Failed::TimedOut => "the host took too long to answer".to_string(),
             Failed::NotPublic => "the host is at an address that is not public".to_string(),
-            Failed::Status(status) => format!("the host answered {status}"),
+            Failed::Status(status) | Failed::Limited(Limit { status, .. }) => {
+                format!("the host answered {status}")
+            }
             Failed::Redirected => {
                 "the host redirected too often, or to somewhere this server does not fetch from"
                     .to_string()
@@ -213,7 +260,10 @@ impl Feed {
                         .and_then(|location| url.join(location).ok())
                         .ok_or(Failed::Redirected)?;
                 }
-                status => return Err(Failed::Status(status)),
+                status => {
+                    return Err(Limit::read(status, response.headers())
+                        .map_or(Failed::Status(status), Failed::Limited));
+                }
             }
         }
         Err(Failed::Redirected)

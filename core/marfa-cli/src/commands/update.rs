@@ -1,6 +1,7 @@
 use clap::Subcommand;
 use serde_json::Value;
 
+use super::housekeeping;
 use crate::error::CliError;
 use crate::output::{Printer, printable};
 use crate::remote::Remote;
@@ -8,9 +9,16 @@ use crate::remote::request::Request;
 
 #[derive(Debug, Subcommand)]
 pub enum UpdateCommand {
-    /// The release the server runs, the newest release it found and when, and
-    /// whether and how it can be updated. Requires `instance.read`.
+    /// The release the server runs, the newest release it found and when, when
+    /// it next checks, and whether and how it can be updated. It asks GitHub
+    /// nothing: `marfa update check` checks now. Requires `instance.read`.
     Status,
+    /// Have the server ask GitHub for the newest release now, then print what
+    /// `marfa update status` prints. When the check fails, the command exits 3
+    /// and gives the reason. Requires `instance.maintain` to check and
+    /// `instance.read` to print what the check found: with `instance.maintain`
+    /// alone, the check runs and the server then refuses to say what it found.
+    Check,
     /// Have the server update itself to the newest release it found, where it
     /// runs as the service `marfa server install` set up. Elsewhere it changes
     /// nothing and says the step to take on the host. It also changes nothing
@@ -37,6 +45,10 @@ pub fn status_request() -> Request {
     Request::get(&["update"])
 }
 
+pub fn check_request() -> Request {
+    housekeeping::run_request("release-check")
+}
+
 pub fn start_request() -> Request {
     Request::post(&["update"])
 }
@@ -44,6 +56,7 @@ pub fn start_request() -> Request {
 pub fn run(command: UpdateCommand, remote: &Remote, out: &Printer) -> Result<(), CliError> {
     match command {
         UpdateCommand::Status => out.value(&remote.json(&status_request())?),
+        UpdateCommand::Check => check(remote, out),
         UpdateCommand::Start => {
             let answer = remote.json(&start_request())?;
             out.report(&answer, |answer| {
@@ -54,5 +67,30 @@ pub fn run(command: UpdateCommand, remote: &Remote, out: &Printer) -> Result<(),
                 format!("updating to {}", printable(to))
             })
         }
+    }
+}
+
+fn check(remote: &Remote, out: &Printer) -> Result<(), CliError> {
+    let run = remote.json(&check_request()).map_err(|error| match error {
+        CliError::Refused { ref code, .. } if code == "housekeeping_job_not_found" => {
+            CliError::ReleaseCheckOff {
+                error: Box::new(error),
+            }
+        }
+        error => error,
+    })?;
+    let failed = |reason: &Value| {
+        let reason = reason.as_str().unwrap_or("the server did not say why");
+        CliError::ReleaseCheckFailed(printable(reason))
+    };
+    // A failed run left the stored answer as an earlier check wrote it.
+    if run["outcome"] != "succeeded" {
+        return Err(failed(&run["error"]));
+    }
+    let update = remote.json(&status_request())?;
+    out.value(&update)?;
+    match update.pointer("/check_error/message") {
+        Some(reason) => Err(failed(reason)),
+        None => Ok(()),
     }
 }

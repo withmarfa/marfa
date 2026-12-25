@@ -2700,6 +2700,38 @@ When `config settings` prints without `--json`, the CLI MUST list each setting t
 
 **Tests:** `cli/owner-commands.test.ts › lists in plain output every setting only the environment sets, and whether it is set`.
 
+## Checking for a new release
+
+`marfa update check` has the server check for a new release now, and `marfa update status` reads what the last check found.
+
+### `cli/update-check-request`
+
+When a person runs `update check`, the CLI MUST send one `POST /housekeeping/release-check/run`, and once that run succeeds print what `update status` prints.
+
+**Tests:** `cli/update-check.test.ts › runs the release check and prints what update status prints`.
+
+### `cli/update-check-failed`
+
+If the check that `update check` ran did not find the newest release, because the run failed or `check_error` of `GET /update` is not `null` after it, then the CLI MUST exit 3 with the code `release_check_failed` and the server's reason.
+
+**Reason:** the server ends the run of a failed check as `succeeded` (`updates/check-run-succeeds`), so a script that read exit 0 would take a failed check for no newer release.
+
+**Tests:** `cli/update-check.test.ts › exits 3 with the reason when the check fails, so a script does not read it as nothing newer`.
+
+### `cli/update-check-off`
+
+If a person runs `update check` while the stored setting `update_check_enabled` is `false`, then the CLI MUST exit 1, saying that the check is off and that `marfa config set update_check_enabled true` turns it on.
+
+**Tests:** `cli/update-check.test.ts › says that the check is off and how to turn it on while update_check_enabled is false`.
+
+### `cli/update-check-needs-read`
+
+If the credential of `update check` holds `instance.maintain` and lacks `instance.read`, then the CLI MUST exit 1 with the server's refusal of `GET /update` once the check has run.
+
+**Reason:** the check needs one permission and what it found needs the other, so the refusal names the one that is missing.
+
+**Tests:** `cli/update-check.test.ts › refuses a key without instance.maintain before anything is asked, and one without instance.read once the check has run`.
+
 ## Bin commands
 
 ### `cli/owner-trash-cli`

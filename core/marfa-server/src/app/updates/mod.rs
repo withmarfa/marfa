@@ -325,10 +325,10 @@ fn progress_of(state: State) -> Value {
 
 pub async fn status(app: &App) -> Result<Value> {
     let enabled = check::enabled(app);
-    let kept = if enabled {
-        check::kept(app).await?
+    let (kept, next_check_at) = if enabled {
+        check::kept_and_next(app).await?
     } else {
-        check::Kept::default()
+        Default::default()
     };
     let newer = latest_newer(kept.latest(), judged(app)?);
     let (method, step) = match &newer {
@@ -388,6 +388,7 @@ pub async fn status(app: &App) -> Result<Value> {
             "at": kept.failed_at,
             "message": message,
         })),
+        "next_check_at": next_check_at,
         "latest": kept.latest().map(|latest| json!({
             "release": latest.version,
             "published_at": latest.published_at,
