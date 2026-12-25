@@ -370,6 +370,9 @@ pub enum BinCommand {
         /// Only this exact item type.
         #[arg(long = "type")]
         type_: Option<String>,
+        /// Only this item, by its id; repeat for more, up to 50.
+        #[arg(long = "id", value_name = "ID")]
+        ids: Vec<String>,
         /// Match item names, ignoring case.
         #[arg(long)]
         query: Option<String>,
@@ -391,8 +394,14 @@ pub enum BinCommand {
 
 pub fn bin_request(command: &BinCommand) -> Result<Request, CliError> {
     Ok(match command {
-        BinCommand::List { type_, query, page } => Request::get(&["trash"])
+        BinCommand::List {
+            type_,
+            ids,
+            query,
+            page,
+        } => Request::get(&["trash"])
             .query_opt("type", type_.as_deref())
+            .query_list("ids", ids)
             .query_opt("q", query.as_deref())
             .query_opt("limit", page.limit.map(|n| n.to_string()))
             .query_opt("cursor", page.cursor.as_deref()),

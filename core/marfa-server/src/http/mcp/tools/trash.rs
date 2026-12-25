@@ -1,8 +1,10 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use marfa_rules::filter::MAX_LIST_VALUES;
 use serde_json::{Map, Value, json};
 
-use super::{Definition, parsed, text};
+use super::{Definition, item_id, parsed, text, texts};
 use crate::app::App;
 use crate::app::access::{Caller, Permission};
 use crate::app::items::{self, Listing};
@@ -24,6 +26,9 @@ pub fn definition() -> Definition {
             "type": "object",
             "properties": {
                 "type": { "type": "string", "minLength": 1, "description": "Only items of this type." },
+                "ids": { "type": "array", "minItems": 1, "maxItems": MAX_LIST_VALUES,
+                    "items": { "type": "string", "minLength": 1 },
+                    "description": format!("Only the items with these IDs, at most {MAX_LIST_VALUES}. An ID the trash does not list is left out.") },
                 "q": { "type": "string", "maxLength": 500, "description": "Only items that match this text." },
                 "limit": { "type": "integer", "minimum": 1, "maximum": MAX_PAGE,
                     "description": format!("How many items, {BIN_PAGE} when left out.") },
@@ -57,6 +62,12 @@ pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>)
     if let Some(type_id) = &type_id {
         check_id(type_id, "/type")?;
     }
+    let ids: Option<BTreeSet<String>> = arguments
+        .contains_key("ids")
+        .then(|| texts(&arguments, "ids").into_iter().collect());
+    for id in ids.iter().flatten() {
+        item_id(id)?;
+    }
     let q = text(&arguments, "q").unwrap_or_default();
     let cursor = text(&arguments, "cursor");
     let limit = arguments
@@ -66,6 +77,7 @@ pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>)
     let read = fitted_page(limit, ROOM, |limit| {
         let listing = Listing {
             type_id: type_id.clone(),
+            ids: ids.clone(),
             q: q.clone(),
             limit,
             cursor: cursor.clone(),
