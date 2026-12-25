@@ -562,8 +562,8 @@ impl Folder {
             .collect();
         if !held.is_empty() {
             entry = entry.because(super::CONFLICT, self.in_conflict_said(&held));
-        } else if bound.bases.copies().next().is_some() {
-            entry = entry.because(super::COPIED, self.in_a_copy_said());
+        } else if let Some((flag, said)) = self.copied_said(&*self.core.conn()?, bound)? {
+            entry = entry.because(flag, said);
         }
         for row in waiting
             .iter()

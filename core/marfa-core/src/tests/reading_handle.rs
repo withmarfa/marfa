@@ -416,7 +416,7 @@ fn a_reading_handle_is_refused_at_every_write_door() {
         "follow_from",
         "hydrate_filling",
         "transition_locally",
-        "tag_write",
+        "tagging",
         "extension_write",
         "write_create",
         "queueing",

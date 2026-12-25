@@ -138,6 +138,8 @@ CREATE TABLE IF NOT EXISTS answer_receipts (
 CREATE INDEX IF NOT EXISTS answer_receipts_subject ON answer_receipts (subject, id);
 CREATE INDEX IF NOT EXISTS answer_receipts_unseen ON answer_receipts (seen, answered_at);
 CREATE INDEX IF NOT EXISTS answer_receipts_answered ON answer_receipts (answered_at);
+CREATE INDEX IF NOT EXISTS answer_receipts_copies ON answer_receipts (conflicted_copy_id)
+  WHERE conflicted_copy_id IS NOT NULL;
 
 -- An event of a row the stream took while a write of this device to that row
 -- waited for its answer: an answer recorded after it is shown by it.

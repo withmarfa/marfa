@@ -58,6 +58,7 @@ fn captured_binary_upload_does_not_reopen_the_replacement_path() {
             ..Edit::default()
         },
         Based::OnHeld,
+        |_, _| Ok(()),
     )
     .unwrap();
     assert_eq!(

@@ -648,7 +648,7 @@ fn a_carried_items_answers_land_on_its_record() {
                 crate::store::record_refusal(&conn, &edit, "item_locked", Some(said), false)
                     .unwrap();
                 drop(conn);
-                folder.hold_refused().unwrap();
+                folder.settle_answers().unwrap();
                 folder.scan().unwrap();
                 assert!(record().record().bases.sent_writes().is_empty());
                 assert!(record().record().writes.queued.is_empty());

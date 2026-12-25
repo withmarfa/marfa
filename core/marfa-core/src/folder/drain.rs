@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::bases::{self, Generation, InCopy};
+use super::bases::{self, InCopy};
 use super::basing;
 use super::edge_types::EdgeTypes;
 use super::judge::Judging;
@@ -44,8 +44,22 @@ pub(crate) fn hold_unproven_edit(
         .filter(|queued| queued.save >= save && queued.id != row.id)
         .map(|queued| queued.id.clone())
         .collect();
+    let withdrawn = withdraw_unsent(conn, bound, &later)?;
+    for id in &withdrawn {
+        bound.bases.remove_sent(id);
+    }
+    bound.held = Some(Hold::BaseGone);
+    record.keep(conn)?;
+    Ok(withdrawn)
+}
+
+fn withdraw_unsent(
+    conn: &rusqlite::Connection,
+    bound: &mut state::Bound,
+    ids: &[String],
+) -> Result<Vec<String>> {
     let mut withdrawn = Vec::new();
-    for id in later.iter().rev() {
+    for id in ids.iter().rev() {
         let Some(write) = crate::store::queued_write(conn, id)? else {
             continue;
         };
@@ -57,15 +71,77 @@ pub(crate) fn hold_unproven_edit(
         withdrawn.push(id.clone());
     }
     crate::row_writes::flush(conn)?;
-    bound
-        .writes
+    let writes = &mut bound.writes;
+    writes
         .queued
         .retain(|queued| !withdrawn.contains(&queued.id));
-    for id in &withdrawn {
-        bound.bases.remove_sent(id);
+    writes.linked.retain(|id| !withdrawn.contains(id));
+    Ok(withdrawn)
+}
+
+// A text with the links and embeds of `body` and nothing else.
+fn links_alone(body: &str) -> String {
+    let links = marfa_rules::body::links(body)
+        .into_iter()
+        .map(|link| format!("[[{link}]]"));
+    let embeds = marfa_rules::body::embeds(body);
+    links
+        .chain(embeds.iter().map(|embed| embed.raw().to_string()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// folder-documents/version-copy-links: in the transaction that takes `answer`, which sent the text of `row`'s file to a conflicted copy of the item it was for, the edge writes that text asked of that item leave the queue unsent. The server gave the copy the links of the text it holds, and those of the file's text now are due once the copy is read. Gives the withdrawn writes' ids.
+pub(crate) fn send_links_to_copy(
+    conn: &rusqlite::Connection,
+    row: &crate::model::QueuedWrite,
+    answer: &WireWriteAnswer,
+) -> Result<Vec<String>> {
+    let (Some(item), Some((_, holds))) = (row.item_id.as_deref(), copy_of(conn, answer)?) else {
+        return Ok(Vec::new());
+    };
+    let catalog = crate::catalog::load(conn)?;
+    let body = super::fields::body_field(&catalog, &answer.item.r#type);
+    if !holds.contains(body) {
+        return Ok(Vec::new());
     }
-    bound.held = Some(Hold::BaseGone);
-    record.keep(conn)?;
+    let payload: Value = serde_json::from_str(&crate::store::payload_of(conn, &row.id)?)?;
+    let text = payload["properties"][body].as_str().unwrap_or_default();
+    let mut records = state::records_of(conn, item)?;
+    // The item can itself be the conflicted copy a file's text goes to.
+    records.extend(
+        state::records_in_copies(conn)?
+            .into_iter()
+            .filter(|record| record.bound.bases.copies().any(|held| held.item == item)),
+    );
+    let mut withdrawn = Vec::new();
+    for mut record in records {
+        // The saves whose text still goes to the item.
+        let mut stays = BTreeSet::new();
+        for queued in &record.bound.writes.queued {
+            if let Some(write) = crate::store::queued_write(conn, &queued.id)?
+                && write.id != row.id
+                && write.kind == WriteKind::UpdateItem
+                && write.item_id.as_deref() == Some(item)
+                && basing::named_by(&write.body).contains(body)
+            {
+                stays.insert(queued.save);
+            }
+        }
+        let bound = &mut record.bound;
+        let mut asked = bound.writes.linked.clone();
+        for queued in &bound.writes.queued {
+            if stays.contains(&queued.save) {
+                asked.retain(|id| *id != queued.id);
+            }
+        }
+        withdrawn.extend(withdraw_unsent(conn, bound, &asked)?);
+        bound.links.clear();
+        bound.embeds.clear();
+        bound.writes.unattached.clear();
+        bound.writes.links_due = Some(links_alone(text));
+        record.keep(conn)?;
+    }
     Ok(withdrawn)
 }
 
@@ -174,7 +250,7 @@ fn settle_copies(conn: &rusqlite::Connection, bound: &mut state::Bound) -> Resul
 fn answer_sent(
     conn: &rusqlite::Connection,
     bound: &mut state::Bound,
-    write: &str,
+    (write, row): (&str, Option<&crate::model::QueuedWrite>),
     types: (&Catalog, &EdgeTypes),
 ) -> Result<()> {
     let answered = match crate::store::restored::answer_of(conn, write)? {
@@ -185,14 +261,10 @@ fn answer_sent(
         bound.bases.remove_sent(write);
         return Ok(());
     };
-    let row = crate::store::queued_write(conn, write)?;
-    let answer: Option<WireWriteAnswer> = row
-        .as_ref()
-        .and_then(|row| serde_json::from_str(row.answer.as_deref()?).ok());
+    let answer: Option<WireWriteAnswer> =
+        row.and_then(|row| serde_json::from_str(row.answer.as_deref()?).ok());
     // A repeated create answers the item as it stands, which may have moved on elsewhere: the file holds version 1.
-    if row
-        .as_ref()
-        .is_some_and(|row| row.kind == WriteKind::CreateItem)
+    if row.is_some_and(|row| row.kind == WriteKind::CreateItem)
         && answer.as_ref().is_some_and(|answer| answer.acknowledged)
     {
         let print = match version {
@@ -206,19 +278,13 @@ fn answer_sent(
         Some(print) => Some(print),
         None => bases::print_at(conn, &receipt.id, version)?,
     };
-    if receipt.kind == Some(WriteKind::CreateItem) {
-        bound
-            .bases
-            .answer(write, version, print, Default::default());
-        return Ok(());
-    }
     let base = match &receipt.base {
         crate::store::restored::Base::Proven {
             version,
             fingerprint,
         } => Some((*version, Some(fingerprint.clone()))),
         crate::store::restored::Base::Unproven => {
-            row.as_ref().and_then(|row| Some((row.base_version?, None)))
+            row.and_then(|row| Some((row.base_version?, None)))
         }
         crate::store::restored::Base::Absent => None,
     };
@@ -228,7 +294,7 @@ fn answer_sent(
         None => None,
     };
     let conflicts_with_own = bound.content_hash == state::UNTAKEN
-        && match (&row, &answer) {
+        && match (row, &answer) {
             (Some(row), Some(answer)) => crate::drain::against_its_own(conn, row, answer)?,
             _ => false,
         };
@@ -339,6 +405,181 @@ fn edge_change(
     }))
 }
 
+/// folder-documents/version-record-base: an answered send becomes the file's base, and a refused, dead or withdrawn one leaves the record.
+fn settle_generations(
+    conn: &rusqlite::Connection,
+    bound: &mut state::Bound,
+    rows: &[crate::model::QueuedWrite],
+    types: (&Catalog, &EdgeTypes),
+) -> Result<()> {
+    use crate::model::Verdict;
+    for write in bound.bases.sent_writes() {
+        match rows.iter().find(|row| row.id == write) {
+            Some(row) if went_to_a_copy(row, &bound.item_id) => follow_to_copy(bound, row),
+            Some(row) => match row.verdict {
+                None | Some(Verdict::Blocked) => {}
+                Some(Verdict::Refused) => {
+                    let changed = basing::refused(conn, bound, row, types)?;
+                    bound.bases.remove_sent(&write);
+                    // Where a whole save is still sent, it carries what the refused one changed.
+                    if bound
+                        .bases
+                        .latest()
+                        .is_some_and(|left| left.is_sent() || !left.apart.is_empty())
+                    {
+                        bound.bases.owe(changed);
+                    }
+                }
+                Some(Verdict::Dead) => {
+                    bound.bases.mark_dead(&write);
+                }
+                Some(Verdict::Accepted | Verdict::Merged | Verdict::Conflicted) => {
+                    answer_sent(conn, bound, (&write, Some(row)), types)?;
+                }
+            },
+            None => answer_sent(conn, bound, (&write, None), types)?,
+        }
+    }
+    settle_copies(conn, bound)?;
+    Ok(())
+}
+
+fn take_off_answered(
+    conn: &rusqlite::Connection,
+    bound: &mut state::Bound,
+    rows: &[crate::model::QueuedWrite],
+) -> Result<()> {
+    for verdict in rows {
+        let Some(at) = bound.writes.queued.iter().position(|q| q.id == verdict.id) else {
+            continue;
+        };
+        let save = bound.writes.queued[at].save;
+        let row = verdict;
+        // `settle_copies` keeps what became of it.
+        if went_to_a_copy(row, &bound.item_id) {
+            if !matches!(row.verdict, None | Some(crate::model::Verdict::Blocked)) {
+                bound.writes.queued.remove(at);
+            }
+            continue;
+        }
+        let mut moved: Option<MovedLine> = None;
+        let change = match row.kind {
+            WriteKind::UpdateItem => state::Change::Edit,
+            WriteKind::AddTag => state::Change::AddTag(row.tag.clone().unwrap_or_default()),
+            WriteKind::RemoveTag => state::Change::RemoveTag(row.tag.clone().unwrap_or_default()),
+            WriteKind::TransitionItem => {
+                let body: Value = serde_json::from_str(&crate::store::payload_of(conn, &row.id)?)?;
+                match body["state"].as_str().and_then(|state| state.parse().ok()) {
+                    Some(state) => state::Change::State(state),
+                    None => continue,
+                }
+            }
+            WriteKind::CreateEdge | WriteKind::DeleteEdge => {
+                match edge_change(conn, row, &bound.item_id)? {
+                    Some(change) => change,
+                    None => continue,
+                }
+            }
+            WriteKind::UpdateEdge => match moved_line(conn, row, bound)? {
+                Some(line) => {
+                    let change = state::Change::Edge {
+                        line: line.to.clone(),
+                        shown: true,
+                    };
+                    moved = Some(line);
+                    change
+                }
+                None => continue,
+            },
+            _ => continue,
+        };
+        let change = default_edges::as_default(change, bound, at);
+        if moved.is_some() && gone_before_its_move(row) {
+            continue;
+        }
+        let gone = row.kind == WriteKind::DeleteEdge
+            && verdict.reason.as_deref() == Some("edge_not_found");
+        let over_limit = verdict
+            .reason
+            .as_deref()
+            .and_then(|reason| over_limit_held(reason, verdict.refusal.as_ref()));
+        let ends_size_hold = over_limit.is_none()
+            && verdict.verdict != Some(crate::model::Verdict::Conflicted)
+            && matches!(change, state::Change::Edit)
+            && save == bound.writes.save
+            && bound.writes.queued[at].line.is_some();
+        match verdict.verdict {
+            Some(crate::model::Verdict::Refused) if over_limit.is_some() => {
+                bound.held = over_limit;
+            }
+            Some(crate::model::Verdict::Refused) if !gone => {
+                let code = verdict.reason.clone().unwrap_or_default();
+                let message = row
+                    .answer
+                    .as_deref()
+                    .and_then(|answer| serde_json::from_str::<Value>(answer).ok())
+                    .and_then(|answer| answer["error"]["message"].as_str().map(str::to_string));
+                let after = match &change {
+                    state::Change::Edge { shown: true, .. }
+                        if row.kind == WriteKind::CreateEdge =>
+                    {
+                        crate::met::refused_at(conn, &row.id, row.answer.as_deref())?
+                    }
+                    _ => None,
+                };
+                if let Some(moved) = &moved {
+                    for line in &mut bound.lines {
+                        if *line == moved.to {
+                            line.other = moved.from.clone();
+                        }
+                    }
+                }
+                let refused = state::Refused {
+                    reason: default_edges::reason_of(
+                        &change,
+                        match message {
+                            Some(message) => format!("{code}: {message}"),
+                            None => code,
+                        },
+                    ),
+                    write: Some(row.id.clone()),
+                    change,
+                    save,
+                    after,
+                };
+                bound.writes.keep_refused(refused);
+            }
+            Some(
+                crate::model::Verdict::Accepted
+                | crate::model::Verdict::Merged
+                | crate::model::Verdict::Refused,
+            ) => {
+                bound
+                    .writes
+                    .refused
+                    .retain(|refused| refused.save >= save || !change.supersedes(&refused.change));
+            }
+            Some(crate::model::Verdict::Conflicted) => {}
+            Some(crate::model::Verdict::Dead) => continue,
+            _ => continue,
+        }
+        if ends_size_hold && matches!(bound.held, Some(Hold::OverLimit(_))) {
+            bound.held = None;
+        }
+        let spent = bound.writes.queued.remove(at).line;
+        if verdict.verdict != Some(crate::model::Verdict::Refused)
+            && let Some(line) = spent
+        {
+            bound.edit_line = Some(bound.edit_line.unwrap_or(0).max(line));
+        }
+    }
+    bound
+        .writes
+        .linked
+        .retain(|id| rows.iter().any(|row| row.id == *id && state::unsent(row)));
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Drained {
     #[serde(flatten)]
@@ -418,8 +659,7 @@ impl Folder {
         if let Some(drain_error) = ended {
             let error = self
                 .remember_refusals(&report)
-                .and_then(|()| self.settle_generations())
-                .and_then(|()| self.hold_refused())
+                .and_then(|()| self.settle_answers())
                 .err()
                 .unwrap_or(drain_error);
             return Err(Cut {
@@ -439,8 +679,7 @@ impl Folder {
             // After the refusals and give-ways that settle a copy's placement, before the pull.
             self.place_landed_copies()?;
             self.keep_wait(&report)?;
-            self.settle_generations()?;
-            self.hold_refused()?;
+            self.settle_answers()?;
             flagged.extend(self.conflict_flags()?);
             Ok(gave_way)
         })();
@@ -482,230 +721,24 @@ impl Folder {
         }
     }
 
-    /// folder-documents/version-record-base: an answered send becomes the file's base, and a refused, dead or withdrawn one leaves the record.
-    pub(super) fn settle_generations(&self) -> Result<()> {
-        use crate::model::Verdict;
+    // One step for each file: an answer the record took stands in the list of its writes no longer, or a later pass would take it again, as the newest.
+    pub(super) fn settle_answers(&self) -> Result<()> {
         let conn = self.core.conn()?;
         let records = state::records_sending(&conn)?;
         if records.is_empty() {
             return Ok(());
         }
         let (catalog, edge_types) = (crate::catalog::load(&conn)?, EdgeTypes::load(&conn)?);
-        let types = (&catalog, &edge_types);
         for mut record in records {
+            let was = record.bound.clone();
             let bound = &mut record.bound;
-            let before = bound.bases.clone();
-            let settled = bound.bases.sent_writes();
-            for write in settled.clone() {
-                let row = crate::store::queued_write(&conn, &write)?;
-                if let Some(row) = row
-                    .as_ref()
-                    .filter(|row| went_to_a_copy(row, &bound.item_id))
-                {
-                    follow_to_copy(bound, row);
-                    continue;
-                }
-                match row {
-                    Some(row) => match row.verdict {
-                        None | Some(Verdict::Blocked) => {}
-                        Some(Verdict::Refused) => {
-                            let changed = basing::refused(&conn, bound, &row, types)?;
-                            bound.bases.remove_sent(&write);
-                            // Where a whole save is still sent, it carries what the refused one changed.
-                            if bound
-                                .bases
-                                .latest()
-                                .is_some_and(|left| left.is_sent() || !left.apart.is_empty())
-                            {
-                                bound.bases.owe(changed);
-                            }
-                        }
-                        Some(Verdict::Dead) => {
-                            bound.bases.mark_dead(&write);
-                        }
-                        Some(Verdict::Accepted | Verdict::Merged | Verdict::Conflicted) => {
-                            answer_sent(&conn, bound, &write, types)?;
-                        }
-                    },
-                    None => answer_sent(&conn, bound, &write, types)?,
-                }
-            }
-            settle_copies(&conn, bound)?;
-            for at in 0..bound.writes.queued.len() {
-                let queued = bound.writes.queued[at].clone();
-                let Some(line) = queued.line else {
-                    continue;
-                };
-                // The bound may have let an answered send go; it is not taken again.
-                if settled.contains(&queued.id)
-                    || bound
-                        .bases
-                        .held
-                        .iter()
-                        .any(|generation| generation.write() == Some(&queued.id))
-                {
-                    continue;
-                }
-                let answered = crate::store::queued_write(&conn, &queued.id)?.is_some_and(|row| {
-                    !went_to_a_copy(&row, &bound.item_id)
-                        && matches!(row.verdict, Some(Verdict::Accepted | Verdict::Merged))
-                });
-                if answered {
-                    let mut generation = Generation::sent(&queued.id, 0, Some(line), false);
-                    generation.read_back = true;
-                    bound.bases.add_sent(generation, None);
-                    answer_sent(&conn, bound, &queued.id, types)?;
-                }
-            }
-            if bound.bases != before {
-                record.keep(&conn)?;
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn hold_refused(&self) -> Result<()> {
-        let conn = self.core.conn()?;
-        for mut record in state::records_awaiting(&conn)? {
-            let bound = &mut record.bound;
-            let was = (
-                bound.writes.clone(),
-                bound.lines.clone(),
-                bound.edit_line,
-                bound.held.clone(),
-            );
-            let queue = crate::store::queued_writes_named(&conn, &waited_on(bound))?;
-            for verdict in &queue {
-                let Some(at) = bound.writes.queued.iter().position(|q| q.id == verdict.id) else {
-                    continue;
-                };
-                let save = bound.writes.queued[at].save;
-                let row = verdict;
-                // `settle_copies` keeps what became of it.
-                if went_to_a_copy(row, &bound.item_id) {
-                    if !matches!(row.verdict, None | Some(crate::model::Verdict::Blocked)) {
-                        bound.writes.queued.remove(at);
-                    }
-                    continue;
-                }
-                let mut moved: Option<MovedLine> = None;
-                let change = match row.kind {
-                    WriteKind::UpdateItem => state::Change::Edit,
-                    WriteKind::AddTag => state::Change::AddTag(row.tag.clone().unwrap_or_default()),
-                    WriteKind::RemoveTag => {
-                        state::Change::RemoveTag(row.tag.clone().unwrap_or_default())
-                    }
-                    WriteKind::TransitionItem => {
-                        let body: Value =
-                            serde_json::from_str(&crate::store::payload_of(&conn, &row.id)?)?;
-                        match body["state"].as_str().and_then(|state| state.parse().ok()) {
-                            Some(state) => state::Change::State(state),
-                            None => continue,
-                        }
-                    }
-                    WriteKind::CreateEdge | WriteKind::DeleteEdge => {
-                        match edge_change(&conn, row, &bound.item_id)? {
-                            Some(change) => change,
-                            None => continue,
-                        }
-                    }
-                    WriteKind::UpdateEdge => match moved_line(&conn, row, bound)? {
-                        Some(line) => {
-                            let change = state::Change::Edge {
-                                line: line.to.clone(),
-                                shown: true,
-                            };
-                            moved = Some(line);
-                            change
-                        }
-                        None => continue,
-                    },
-                    _ => continue,
-                };
-                let change = default_edges::as_default(change, bound, at);
-                if moved.is_some() && gone_before_its_move(row) {
-                    continue;
-                }
-                let gone = row.kind == WriteKind::DeleteEdge
-                    && verdict.reason.as_deref() == Some("edge_not_found");
-                let over_limit = verdict
-                    .reason
-                    .as_deref()
-                    .and_then(|reason| over_limit_held(reason, verdict.refusal.as_ref()));
-                let ends_size_hold = over_limit.is_none()
-                    && verdict.verdict != Some(crate::model::Verdict::Conflicted)
-                    && matches!(change, state::Change::Edit)
-                    && save == bound.writes.save
-                    && bound.writes.queued[at].line.is_some();
-                match verdict.verdict {
-                    Some(crate::model::Verdict::Refused) if over_limit.is_some() => {
-                        bound.held = over_limit;
-                    }
-                    Some(crate::model::Verdict::Refused) if !gone => {
-                        let code = verdict.reason.clone().unwrap_or_default();
-                        let message = row
-                            .answer
-                            .as_deref()
-                            .and_then(|answer| serde_json::from_str::<Value>(answer).ok())
-                            .and_then(|answer| {
-                                answer["error"]["message"].as_str().map(str::to_string)
-                            });
-                        let after = match &change {
-                            state::Change::Edge { shown: true, .. }
-                                if row.kind == WriteKind::CreateEdge =>
-                            {
-                                crate::met::refused_at(&conn, &row.id, row.answer.as_deref())?
-                            }
-                            _ => None,
-                        };
-                        if let Some(moved) = &moved {
-                            for line in &mut bound.lines {
-                                if *line == moved.to {
-                                    line.other = moved.from.clone();
-                                }
-                            }
-                        }
-                        let refused = state::Refused {
-                            reason: default_edges::reason_of(
-                                &change,
-                                match message {
-                                    Some(message) => format!("{code}: {message}"),
-                                    None => code,
-                                },
-                            ),
-                            write: Some(row.id.clone()),
-                            change,
-                            save,
-                            after,
-                        };
-                        bound.writes.keep_refused(refused);
-                    }
-                    Some(
-                        crate::model::Verdict::Accepted
-                        | crate::model::Verdict::Merged
-                        | crate::model::Verdict::Refused,
-                    ) => {
-                        bound.writes.refused.retain(|refused| {
-                            refused.save >= save || !change.supersedes(&refused.change)
-                        });
-                    }
-                    Some(crate::model::Verdict::Conflicted) => {}
-                    Some(crate::model::Verdict::Dead) => continue,
-                    _ => continue,
-                }
-                if ends_size_hold && matches!(bound.held, Some(Hold::OverLimit(_))) {
-                    bound.held = None;
-                }
-                let spent = bound.writes.queued.remove(at).line;
-                if verdict.verdict != Some(crate::model::Verdict::Refused)
-                    && let Some(line) = spent
-                {
-                    bound.edit_line = Some(bound.edit_line.unwrap_or(0).max(line));
-                }
-            }
-            if (&bound.writes, &bound.lines, bound.edit_line, &bound.held)
-                != (&was.0, &was.1, was.2, &was.3)
-            {
+            let mut named = waited_on(bound);
+            named.extend(bound.bases.sent_writes());
+            named.extend(bound.writes.linked.iter().cloned());
+            let rows = crate::store::queued_writes_named(&conn, &named)?;
+            settle_generations(&conn, bound, &rows, (&catalog, &edge_types))?;
+            take_off_answered(&conn, bound, &rows)?;
+            if record.bound != was {
                 record.keep(&conn)?;
             }
         }

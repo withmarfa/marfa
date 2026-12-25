@@ -50,17 +50,29 @@ UPDATE folder_files SET volume = '"unrecorded"';
 UPDATE folder_carried SET volume = '"unrecorded"';
 "#;
 
-// folder-documents/version-merged-unproven: a merged edit's answer that names no field the file shows apart proves nothing.
-const MERGED_BASES: &str = "
+// folder-documents/version-merged-unproven: a merged or conflicted edit's answer that names no field the file shows apart proves nothing.
+const MERGED_BASES: &str = r#"
+CREATE INDEX answer_receipts_copies ON answer_receipts (conflicted_copy_id)
+  WHERE conflicted_copy_id IS NOT NULL;
 UPDATE folder_files SET bases = json_set(bases, '$.held', json((
-  SELECT json_group_array(json(iif(value ->> 'kept' IS NULL, value, json_remove(value, '$.kept', '$.fingerprint'))))
+  SELECT json_group_array(json(iif(
+           value ->> 'kept' IS NOT NULL
+             OR value ->> '$.how.write' IN (
+                  SELECT id FROM queue WHERE conflicted_copy_id IS NOT NULL
+                  UNION SELECT write_id FROM answer_receipts WHERE conflicted_copy_id IS NOT NULL),
+           json_remove(value, '$.kept', '$.fingerprint'), value)))
     FROM json_each(bases, '$.held'))))
-  WHERE bases LIKE '%\"kept\":{%';
+  WHERE bases LIKE '%"answered"%';
 UPDATE folder_carried SET bases = json_set(bases, '$.held', json((
-  SELECT json_group_array(json(iif(value ->> 'kept' IS NULL, value, json_remove(value, '$.kept', '$.fingerprint'))))
+  SELECT json_group_array(json(iif(
+           value ->> 'kept' IS NOT NULL
+             OR value ->> '$.how.write' IN (
+                  SELECT id FROM queue WHERE conflicted_copy_id IS NOT NULL
+                  UNION SELECT write_id FROM answer_receipts WHERE conflicted_copy_id IS NOT NULL),
+           json_remove(value, '$.kept', '$.fingerprint'), value)))
     FROM json_each(bases, '$.held'))))
-  WHERE bases LIKE '%\"kept\":{%';
-";
+  WHERE bases LIKE '%"answered"%';
+"#;
 
 const ASIDE_ROWS: &str = "
 CREATE TABLE aside_rows (

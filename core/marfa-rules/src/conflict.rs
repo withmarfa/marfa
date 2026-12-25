@@ -35,7 +35,7 @@ pub struct MergePolicy {
 }
 
 impl MergePolicy {
-    fn strategy_for(&self, field: &str) -> Strategy {
+    pub fn strategy_for(&self, field: &str) -> Strategy {
         self.fields
             .get(field)
             .copied()

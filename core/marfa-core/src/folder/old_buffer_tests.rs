@@ -1495,7 +1495,7 @@ fn a_refused_copy_of_an_old_buffer_is_made_once_and_sends_nothing_for_the_other_
         false,
     )
     .unwrap();
-    world.folder.hold_refused().unwrap();
+    world.folder.settle_answers().unwrap();
     assert!(
         world.folder.core.get(&copy).unwrap().is_none(),
         "the refusal took the copy back"

@@ -887,7 +887,7 @@ const SHAPES: [&str; 32] = [
     "76cfadcb6bfa732a",
     "3b848280ddcba93c",
     "90449fe19dcedb37",
-    "90449fe19dcedb37",
+    "b8e6443e48309c2a",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -2089,37 +2089,67 @@ fn a_folder_store_upgraded_from_schema_21_proves_the_line_an_items_one_binding_c
 }
 
 #[test]
-fn a_merged_answer_of_schema_31_proves_nothing_once_upgraded() {
+fn a_merged_or_conflicted_answer_of_schema_31_proves_nothing_once_upgraded() {
+    use crate::folder::bases::{Bases, Generation, Since};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.sqlite");
     let conn = open(&path).unwrap();
-    let mut answer = crate::folder::bases::Bases::fresh();
-    answer.add_written(
-        crate::folder::bases::Generation::written(3, Some("f3".into()), Some(1)),
-        crate::folder::bases::Since::Nothing,
-    );
-    let plain = serde_json::to_value(&answer).unwrap();
-    let mut merged = plain.clone();
-    merged["held"][0]["kept"] = serde_json::json!({ "body": "mine" });
-    for (path, bases) in [("Merged.md", merged), ("Plain.md", plain)] {
-        conn.execute(
+    conn.execute_batch(
+        "INSERT INTO queue (id, kind, payload, queued_at, idempotency_key, verdict, conflicted_copy_id)
+           VALUES ('Queued.md', 'update_item', '{}', '', 'k', 'conflicted', 'copy'),
+                  ('Taken.md', 'update_item', '{}', '', 'l', 'accepted', NULL);
+         INSERT INTO answer_receipts (write_id, subject, id, removal, answered_at, conflicted_copy_id)
+           VALUES ('Cleared.md', 'item', 'a', 0, 1, 'copy'),
+                  ('Kept.md', 'item', 'a', 0, 1, NULL);",
+    )
+    .unwrap();
+    let expected = [
+        ("Merged.md", None),
+        ("Queued.md", None),
+        ("Cleared.md", None),
+        ("Taken.md", Some("f3")),
+        ("Kept.md", Some("f3")),
+    ];
+    for (path, _) in expected {
+        let mut bases = Bases::of(Generation::written(2, Some("f2".into()), Some(1)));
+        bases.add_sent(Generation::sent(path, 2, Some(1), false), None);
+        assert!(bases.answer(path, 3, Some("f3".into()), Default::default()));
+        bases.add_written(
+            Generation::written(4, Some("f4".into()), Some(4)),
+            Since::Line,
+        );
+        let mut bases = serde_json::to_value(&bases).unwrap();
+        if path == "Merged.md" {
+            bases["held"][0]["kept"] = serde_json::json!({ "body": "mine" });
+        }
+        for insert in [
             "INSERT INTO folder_files (path, item_id, content_hash, links, edge_lines, seen_at, bases)
                VALUES (?1, ?1, 'h', '[]', '[]', '', ?2)",
-            [path, &bases.to_string()],
-        )
-        .unwrap();
+            "INSERT INTO folder_carried (item_id, home, carrier, since, content_hash, links, edge_lines, bases)
+               VALUES ('carried ' || ?1, 'h', 'c', '', 'h', '[]', '[]', ?2)",
+        ] {
+            conn.execute(insert, [path, &bases.to_string()]).unwrap();
+        }
     }
-    conn.pragma_update(None, "user_version", 31).unwrap();
+    conn.execute_batch("DROP INDEX answer_receipts_copies; PRAGMA user_version = 31;")
+        .unwrap();
     drop(conn);
     let conn = open(&path).unwrap();
-    let print = |path: &str| -> Option<String> {
-        let held = crate::folder::state::bound_at(&conn, path)
-            .unwrap()
-            .unwrap();
-        held.bases.held[0].fingerprint.clone()
-    };
-    assert_eq!(print("Merged.md"), None);
-    assert_eq!(print("Plain.md").as_deref(), Some("f3"));
+    for (path, print) in expected {
+        for read in [
+            "SELECT bases FROM folder_files WHERE item_id = ?1",
+            "SELECT bases FROM folder_carried WHERE item_id = 'carried ' || ?1",
+        ] {
+            let bases: String = conn.query_row(read, [path], |row| row.get(0)).unwrap();
+            let bases: Bases = serde_json::from_str(&bases).unwrap();
+            let prints: Vec<Option<&str>> = bases
+                .held
+                .iter()
+                .map(|generation| generation.fingerprint.as_deref())
+                .collect();
+            assert_eq!(prints, [print, Some("f4")], "{path}: {read}");
+        }
+    }
 }
 
 #[test]

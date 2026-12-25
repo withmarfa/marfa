@@ -736,12 +736,12 @@ pub(super) fn settle_success(
         }
         Err(error) => return Err(error),
     };
-    let follows = recorded(core, || {
+    let landed = recorded(core, || {
         store::with_journals_in_memory(&mut *core.conn()?, |tx| {
             same_attempt(tx, row)?;
             check_read_back(tx, &read)?;
             restore_settled_overlay(tx, row, &read)?;
-            let follows = match &item {
+            let landed = match &item {
                 Some(parsed) => land_item_answer(tx, row, verdict, parsed, created, made, &read)?,
                 None => {
                     if let Some(parsed) = &edge {
@@ -762,7 +762,7 @@ pub(super) fn settle_success(
                         store::move_edge_deletes_behind(tx, row, &parsed.edge)?;
                     }
                     apply_read_back_unchecked(tx, &read)?;
-                    false
+                    AnswerLanded::default()
                 }
             };
             // Everything the receipt settles is settled; an unread answer leaves
@@ -771,10 +771,11 @@ pub(super) fn settle_success(
                 store::settle_read_back(tx, owed.subject, &owed.id)?;
             }
             store::meta_delete(tx, &receipt_key(&row.id))?;
-            Ok(follows)
+            Ok(landed)
         })
     })?;
-    pass.follow_up |= follows;
+    pass.follow_up |= landed.follows;
+    settled.withdrawn = landed.withdrawn;
     if row.kind == WriteKind::CreateItem
         && let Some(parsed) = &item
     {
@@ -815,7 +816,14 @@ fn shown_print(
     ))
 }
 
-/// Takes the answer and `read`, the read of it, in the caller's transaction. Answers whether it queued a time clear.
+#[derive(Default)]
+pub(super) struct AnswerLanded {
+    // A time clear was queued, for the next pass.
+    follows: bool,
+    withdrawn: Vec<String>,
+}
+
+/// Takes the answer and `read`, the read of it, in the caller's transaction.
 pub(super) fn land_item_answer(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,
@@ -824,7 +832,7 @@ pub(super) fn land_item_answer(
     created: bool,
     made: Option<i64>,
     read: &ReadBack,
-) -> Result<bool> {
+) -> Result<AnswerLanded> {
     let named = |key: &str| row.body.get(key).and_then(serde_json::Value::as_str);
     let may_be_anothers = row.kind == WriteKind::CreateItem
         && named("source_id").is_some()
@@ -884,11 +892,13 @@ pub(super) fn land_item_answer(
     if matches!(verdict, Verdict::Accepted | Verdict::Merged) {
         move_deletes_behind(conn, row, &parsed.item, parsed.acknowledged)?;
     }
-    if verdict == Verdict::Conflicted
-        && row.kind == WriteKind::UpdateItem
-        && against_its_own(conn, row, parsed)?
-    {
-        crate::folder::untake_latest_save(conn, row, &parsed.item.id)?;
+    let mut withdrawn = Vec::new();
+    if verdict == Verdict::Conflicted && row.kind == WriteKind::UpdateItem {
+        if against_its_own(conn, row, parsed)? {
+            crate::folder::untake_latest_save(conn, row, &parsed.item.id)?;
+        } else {
+            withdrawn = crate::folder::send_links_to_copy(conn, row, parsed)?;
+        }
     }
     // The receipt can rename a pin, but the fresh response was checked
     // against the exact pre-adoption pin set while this transaction held
@@ -903,11 +913,9 @@ pub(super) fn land_item_answer(
     {
         store::note_made(conn, &parsed.item.id, version)?;
     }
-    if row.kind == WriteKind::CreateItem {
-        queue_owed_time_clear(conn, row, &parsed.item, verdict)
-    } else {
-        Ok(false)
-    }
+    let follows = row.kind == WriteKind::CreateItem
+        && queue_owed_time_clear(conn, row, &parsed.item, verdict)?;
+    Ok(AnswerLanded { follows, withdrawn })
 }
 
 /// The clear is queued as the edit it would have been once the row was known: the row's creation time. An edit of this row the copy refuses is dropped with the clear, since it would be refused at every later pass.

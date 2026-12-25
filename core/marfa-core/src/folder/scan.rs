@@ -350,11 +350,12 @@ impl Folder {
             ControlFlow::Continue(start) => start,
         };
         self.seed_unseeded()?;
-        self.settle_generations()?;
+        self.settle_answers()?;
         if mode == Files::Write {
             // Before the files are read, so a held-back state is not read as the file's change.
             self.settle_held_states()?;
         }
+        self.look_at_copies(mode == Files::Write)?;
         let reread_embeds = crate::store::meta_get(&*self.core.conn()?, EMBEDS_REREAD)?.is_none();
         let watching = !full && !reread_embeds && mode == Files::Write && settle.is_some();
         let plan = match reading {
@@ -1990,6 +1991,9 @@ impl Folder {
         let now = state::copy_moment(&*self.core.conn()?)?;
         for pending in &mut work {
             pending.embeds = shown.remove(&pending.path).unwrap_or_default();
+            if self.copy_with_body(&pending.path, catalog)?.is_some() {
+                pending.leave_body();
+            }
         }
         let names: Vec<String> = work
             .iter()
@@ -2013,6 +2017,7 @@ impl Folder {
             }
             self.record_edges(&pending, judged, queued, &now, report)?;
         }
+        self.link_copies(&mut report.flagged)?;
         report.lookup_refused = resolver.refused_call().map(str::to_string);
         report.lookup_answered = resolver.answered();
         report.limited = resolver.limited();
@@ -2033,9 +2038,10 @@ impl Folder {
         if judged.as_ref().is_err_and(removal_holds) {
             state::add_removal_wait(&*self.core.conn()?, &pending.path)?;
         }
-        let outcome = judged.unwrap_or_else(|error| lines::Outcome {
+        let mut outcome = judged.unwrap_or_else(|error| lines::Outcome {
             links: pending.had_links.clone(),
             embedded: pending.had_embeds.clone(),
+            linked: Vec::new(),
             unattached: pending.had_unattached.clone(),
             lines: pending.had_lines.clone(),
             held: Some(Hold::edges_failed(&error)),
@@ -2065,9 +2071,25 @@ impl Folder {
                     over_limit: false,
                 });
             }
+            let mut writes = bound.writes.clone();
+            writes.links_due = (pending.part == lines::Part::Front)
+                .then(|| writes.links_due.take().unwrap_or_default());
+            match pending.part {
+                lines::Part::Whole => {}
+                lines::Part::Front => {
+                    outcome.links.clone_from(&bound.links);
+                    outcome.embedded.clone_from(&bound.embeds);
+                    outcome.unattached.clone_from(&bound.writes.unattached);
+                }
+                lines::Part::Body | lines::Part::Known => outcome.lines.clone_from(&bound.lines),
+            }
+            // The lines of the frontmatter were read before the body.
+            let kept = (pending.part == lines::Part::Body && outcome.held.is_none())
+                .then(|| bound.held.clone())
+                .flatten();
             // folder-documents/old-buffer-edges: what an edge work that could not run left proves nothing new.
             let record = match super::shown::shown(&conn, &bound.item_id)? {
-                Some(mut record) if rejudged => {
+                Some(mut record) if rejudged && pending.part != lines::Part::Body => {
                     let kept = match pending.names_original {
                         true => &mut record.original,
                         false => &mut record.edges,
@@ -2077,17 +2099,18 @@ impl Folder {
                 }
                 _ => None,
             };
-            let mut writes = bound.writes.clone();
-            writes.rejudge = outcome.held.as_ref().map(|_| {
-                if outcome.unmatched {
-                    state::Rejudge::Moved(now.to_string())
-                } else {
-                    state::Rejudge::FileChanged
-                }
-            });
+            if kept.is_none() {
+                writes.rejudge = outcome.held.as_ref().map(|_| {
+                    if outcome.unmatched {
+                        state::Rejudge::Moved(now.to_string())
+                    } else {
+                        state::Rejudge::FileChanged
+                    }
+                });
+            }
             writes.refused_lookups = outcome.refused_lookups;
             writes.unattached = outcome.unattached;
-            let held = outcome.held;
+            let held = outcome.held.or(kept);
             let save = writes.save;
             writes
                 .queued
@@ -2097,6 +2120,7 @@ impl Folder {
                     line: None,
                     default: false,
                 }));
+            writes.linked.extend(outcome.linked);
             writes.refused.retain(|refused| match &refused.change {
                 state::Change::Edge { .. } if rejudged && copy_refused(refused) => false,
                 state::Change::Edge { line, shown } => outcome.lines.contains(line) == *shown,
@@ -2110,6 +2134,10 @@ impl Folder {
                     item: None,
                     over_limit: false,
                 });
+                // An edge of a conflicted copy is no line of this file's.
+                if pending.part == lines::Part::Body {
+                    continue;
+                }
                 let change = state::Change::Edge { line, shown: true };
                 writes
                     .refused

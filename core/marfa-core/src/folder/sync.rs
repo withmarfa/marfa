@@ -584,7 +584,7 @@ fn stopped_by(drain: &crate::DrainReport) -> Option<CoreError> {
 }
 
 fn places(pulled: &PullReport) -> bool {
-    pulled.placed + pulled.ended + pulled.relinked > 0
+    pulled.placed + pulled.ended + pulled.relinked > 0 || pulled.linked
 }
 
 fn sends_again(caught_up: bool, first: &crate::DrainReport) -> bool {

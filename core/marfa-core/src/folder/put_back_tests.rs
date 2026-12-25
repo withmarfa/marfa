@@ -582,6 +582,7 @@ fn bytes_apart() -> std::collections::BTreeMap<String, super::bases::Apart> {
     let apart = super::bases::Apart {
         version: 1,
         fingerprint: Some("p1".into()),
+        held: None,
         owed: false,
         copy: None,
     };

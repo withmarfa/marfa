@@ -79,6 +79,9 @@ pub struct Apart {
     pub version: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
+    /// The hash of the value the item held of the field at `version`, where that is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<String>,
     /// The edit that carried the person's change of it was refused, so the next save carries it again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub owed: bool,
@@ -97,6 +100,9 @@ pub struct InCopy {
     /// The edit of the copy that carries what the file shows now, until it is answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sent: Option<String>,
+    /// The copy was in the bin or purged when a scan last looked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lost: bool,
 }
 
 impl InCopy {
@@ -106,6 +112,7 @@ impl InCopy {
             version,
             fingerprint,
             sent: None,
+            lost: false,
         }
     }
 }
@@ -268,12 +275,19 @@ impl Bases {
         }
     }
 
-    /// The conflicted copies that hold what the file shows.
-    pub fn copies(&self) -> impl Iterator<Item = String> + '_ {
+    /// The conflicted copies that hold, or held, what the file shows.
+    pub fn copies(&self) -> impl Iterator<Item = &InCopy> {
         self.latest()
             .into_iter()
             .flat_map(|latest| latest.apart.values())
-            .filter_map(|apart| Some(apart.copy.as_ref()?.item.clone()))
+            .filter_map(|apart| apart.copy.as_ref())
+    }
+
+    pub fn copies_mut(&mut self) -> impl Iterator<Item = &mut InCopy> {
+        self.latest_mut()
+            .into_iter()
+            .flat_map(|latest| latest.apart.values_mut())
+            .filter_map(|apart| apart.copy.as_mut())
     }
 
     /// The edits of conflicted copies the file waits on.
@@ -297,6 +311,20 @@ impl Bases {
             {
                 apart.copy = holds(copy);
                 apart.owed = apart.copy.is_none();
+            }
+        }
+    }
+
+    /// Has the next save carry again what a lost conflicted copy held.
+    pub fn owe_lost(&mut self) {
+        for apart in self
+            .latest_mut()
+            .into_iter()
+            .flat_map(|latest| latest.apart.values_mut())
+        {
+            if apart.copy.as_ref().is_some_and(|copy| copy.lost) {
+                apart.copy = None;
+                apart.owed = true;
             }
         }
     }
@@ -783,6 +811,7 @@ mod tests {
             Apart {
                 version: 3,
                 fingerprint: print("a"),
+                held: None,
                 owed: false,
                 copy: None,
             },

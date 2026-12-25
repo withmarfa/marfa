@@ -246,7 +246,10 @@ pub(crate) use files::{name_bytes, unpin_held};
 #[cfg(test)]
 pub(crate) use holds::pin_pass_ends;
 pub(crate) use streams::{Mover, Stream, one_at_a_time, streaming_of};
-pub(crate) use write::{Based, Body, check_create, queue_create, queue_update};
+pub(crate) use write::{
+    Based, Body, add_tag_in, check_create, queue_create, queue_update, remove_tag_in,
+    transition_in, update_in,
+};
 
 pub type Result<T> = std::result::Result<T, CoreError>;
 

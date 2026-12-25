@@ -442,14 +442,15 @@ pub fn block_creates_naming(conn: &Connection, source: &str) -> Result<Vec<Strin
     Ok(blocked)
 }
 
-/// A pinned row's purge is remembered, even past a later pin of the gone
-/// row, so whatever pinned it can tell a purge from a row it can no longer
-/// read; `forget_purged` lets it go.
+/// The purge of a pinned row, or of a conflicted copy an answer named, is
+/// remembered, even past a later pin of the gone row, so whatever pinned or
+/// named it can tell a purge from a row it can no longer read;
+/// `forget_purged` lets it go.
 pub fn purge_item(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     // Even an unheld row may be on its way in an outstanding door readback.
     crate::reach::purged(conn)?;
     let unpinned = unpin(conn, id)?;
-    if unpinned {
+    if unpinned || super::restored::is_answered_copy(conn, id)? {
         meta_set(conn, &purged_key(id), "true")?;
     }
     crate::folder::shown::forget(conn, id)?;

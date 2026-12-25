@@ -12,6 +12,7 @@ use crate::store::Unreadable;
 use marfa_rules::catalog::{
     Catalog, CatalogEntry, EdgeType, ItemType, Lineage, lineage_of, resolve_item_type,
 };
+use marfa_rules::conflict::MergePolicy;
 use marfa_rules::display::ItemDisplay;
 use marfa_rules::wire::{WireCatalog, WireEdgeType};
 
@@ -97,6 +98,29 @@ fn chain_types(
         chain.insert(at, row);
     }
     Ok(chain)
+}
+
+/// The type's merge policy as the server resolves it, root to leaf. None where the store lacks the type or one above it.
+pub(crate) fn merge_policy(conn: &Connection, id: &str) -> Result<Option<MergePolicy>, CoreError> {
+    let mut chain = chain_types(conn, id)?;
+    let mut declared = Vec::new();
+    let mut next = Some(id.to_string());
+    while let Some(at) = next {
+        let Some(row) = chain.remove(&at) else {
+            return Ok(None);
+        };
+        next = row
+            .get("parent")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        declared.extend(row.get("merge_policy").cloned());
+    }
+    Ok(Some(
+        declared
+            .iter()
+            .rev()
+            .fold(MergePolicy::default(), MergePolicy::laid_over_by),
+    ))
 }
 
 fn resolved(

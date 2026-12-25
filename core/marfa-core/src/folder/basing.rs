@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use marfa_rules::conflict::{MergePolicy, Strategy};
 use marfa_rules::number::same_value;
 use rusqlite::Connection;
 
@@ -19,6 +20,15 @@ fn same(a: Option<&Value>, b: Option<&Value>) -> bool {
         (None, None) => true,
         _ => false,
     }
+}
+
+fn print_of(value: Option<&Value>) -> String {
+    state::hash(
+        present(value)
+            .unwrap_or(&Value::Null)
+            .to_string()
+            .as_bytes(),
+    )
 }
 
 fn shown_by(
@@ -120,6 +130,7 @@ pub(super) struct Ground {
     known: Option<At>,
     title: String,
     name: String,
+    policy: Option<MergePolicy>,
 }
 
 impl Ground {
@@ -151,6 +162,7 @@ impl Ground {
                 .map(|known| (known.version, known.fingerprint.clone())),
             title: fields::title_field(catalog, &beneath.r#type).into(),
             name: name_of(path).into(),
+            policy: crate::catalog::merge_policy(conn, &beneath.r#type)?,
             item: beneath,
         })
     }
@@ -190,6 +202,19 @@ impl Ground {
         edit.known && (!edit.stuck || self.beneath(edit, field).is_none())
     }
 
+    // Whether a change of the field is judged alike on every version from the one it is based on: the item holds the value it held then, or the type gives the later writer's. A change a refused edit carried stays on the version that edit named (`folder-documents/version-rewrite-refused`).
+    fn stands(&self, field: &str) -> bool {
+        let apart = self.apart.get(field);
+        !apart.is_some_and(|apart| apart.owed)
+            && (self
+                .policy
+                .as_ref()
+                .is_some_and(|policy| policy.strategy_for(field) == Strategy::LastWriterWins)
+                || apart
+                    .and_then(|apart| apart.held.as_ref())
+                    .is_some_and(|held| *held == print_of(self.held(field))))
+    }
+
     // The version a change of the field from `shown` is based on, where it is not the one the copy holds.
     pub(super) fn base(&self, field: &str, shown: Option<&Value>) -> Option<At> {
         let carrying = self.carrying(field);
@@ -198,6 +223,7 @@ impl Ground {
         }
         let found = match (carrying, self.apart.get(field)) {
             (Some(edit), _) => self.beneath(edit, field),
+            _ if self.stands(field) => None,
             (None, Some(apart)) => Some((apart.version, apart.fingerprint.clone())),
             (None, None) => self.known.clone(),
         };
@@ -213,11 +239,13 @@ impl Ground {
         }
     }
 
-    fn apart(&self, at: Option<At>, owed: bool) -> Apart {
+    fn apart(&self, field: &str, at: Option<At>, owed: bool) -> Apart {
+        let held = at.is_none().then(|| print_of(self.held(field)));
         let (version, fingerprint) = at.unwrap_or_else(|| (self.item.version, self.print.clone()));
         Apart {
             version,
             fingerprint,
+            held,
             owed,
             copy: None,
         }
@@ -229,7 +257,8 @@ impl Ground {
         for edit in self.waiting.iter().filter(|edit| edit.version > 0) {
             for field in edit.changes.keys().chain(&edit.clears) {
                 if !self.shows(field, shown.get(field)) {
-                    apart.insert(field.clone(), self.apart(self.beneath(edit, field), false));
+                    let at = self.beneath(edit, field);
+                    apart.insert(field.clone(), self.apart(field, at, false));
                 }
             }
         }
@@ -278,19 +307,23 @@ pub(super) struct Changed {
     pub(super) apart: bool,
     // What the file still shows apart from the item beside `parts`.
     pub(super) left: BTreeMap<String, Apart>,
-    held: Apart,
+    current: At,
 }
 
 impl Changed {
     fn fields<'a>(&'a self, part: &'a Part) -> impl Iterator<Item = (String, Apart)> + 'a {
-        let apart = match part.base.as_ref().or(part.behind.as_ref()) {
-            Some((version, fingerprint)) => Apart {
-                version: *version,
-                fingerprint: fingerprint.clone(),
-                owed: false,
-                copy: part.copy.clone(),
-            },
-            None => self.held.clone(),
+        let (version, fingerprint) = part
+            .base
+            .as_ref()
+            .or(part.behind.as_ref())
+            .unwrap_or(&self.current)
+            .clone();
+        let apart = Apart {
+            version,
+            fingerprint,
+            held: None,
+            owed: false,
+            copy: part.copy.clone(),
         };
         part.properties
             .keys()
@@ -509,14 +542,14 @@ pub(super) fn changed(
         let shows = ground.shows(field, shown.get(field));
         if !left.contains_key(field) && (older || !shows) {
             let at = ground.base(field, shown.get(field));
-            left.insert(field.clone(), ground.apart(at, false));
+            left.insert(field.clone(), ground.apart(field, at, false));
         }
     }
     Ok(Some(Changed {
         parts,
         apart,
         left,
-        held: ground.apart(None, false),
+        current: (ground.item.version, ground.print.clone()),
     }))
 }
 
@@ -624,10 +657,12 @@ pub(super) fn answered(
         }
         let own = answer.conflicts_with_own && changed.contains(field);
         let at = |at: Option<At>| {
+            let held = at.is_none().then(|| print_of(value));
             let (version, fingerprint) = at.unwrap_or_else(|| answer.at.clone());
             Apart {
                 version,
                 fingerprint,
+                held: held.filter(|_| answer.item.is_some()),
                 owed: own,
                 copy: None,
             }
@@ -652,7 +687,22 @@ pub(super) fn answered(
             (Some(before), None) => before.clone(),
             (None, None) => at(answer.base.clone()),
         };
-        apart.insert(field.clone(), shows);
+        // The item holds the value it held at the version `shows` names, so the change would be judged alike on this one.
+        let stands = match changed.contains(field) {
+            true => same(answer.sent["properties"].get(field), value),
+            false => {
+                shows
+                    .held
+                    .as_ref()
+                    .is_some_and(|held| *held == print_of(value))
+                    || answer
+                        .base
+                        .as_ref()
+                        .is_some_and(|(base, _)| *base == shows.version && base + 1 == answer.at.0)
+            }
+        };
+        let moves = answer.item.is_some() && stands && !shows.owed && shows.copy.is_none();
+        apart.insert(field.clone(), if moves { at(None) } else { shows });
     }
     Ok(apart)
 }
@@ -684,7 +734,7 @@ pub(super) fn refused(
         .chain(&edit.clears)
         .map(|field| {
             let at = ground.beneath(&edit, field);
-            (field.clone(), ground.apart(at, true))
+            (field.clone(), ground.apart(field, at, true))
         })
         .collect())
 }

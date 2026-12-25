@@ -53,10 +53,10 @@ mod usage;
 mod walk;
 pub use access::{MACOS_ASKING, MACOS_REFUSED, access_said, access_title, macos_asks_about};
 pub use beneath::BeneathReport;
-pub use conflicts::{CONFLICT, COPIED};
+pub use conflicts::{CONFLICT, COPIED, UNCOPIED};
 pub use detached::AWAY;
 pub use drain::Drained;
-pub(crate) use drain::{hold_unproven_edit, untake_latest_save};
+pub(crate) use drain::{hold_unproven_edit, send_links_to_copy, untake_latest_save};
 pub(crate) use first::waiting;
 pub use first::{FirstSync, Synced};
 pub(crate) use judge::hold_to_judge;
@@ -1063,19 +1063,11 @@ impl Folder {
         crate::store::restored::behind_own_write(&*self.core.conn()?)
     }
 
-    // Whether a file shows what a conflicted copy holds that no catch-up has brought, which its next save is an edit of.
-    fn awaits_a_copy(&self) -> Result<bool> {
-        let conn = self.core.conn()?;
-        let unread = crate::store::conflicted_copies_unread(&conn)?;
-        Ok(!unread.is_empty()
-            && state::bound_in_copies(&conn)?
-                .iter()
-                .any(|bound| bound.bases.copies().any(|copy| unread.contains(&copy))))
-    }
-
-    /// Catches up where the copy is behind a write of this folder that the server answered, or a file awaits its conflicted copy. Answers whether it did.
+    /// Catches up where the copy is behind a write of this folder that the server answered, or no catch-up has brought a conflicted copy, which a file's next save can be an edit of. Answers whether it did.
     pub(super) fn read_own_writes(&self) -> Result<bool> {
-        if !self.behind_own_write()? && !self.awaits_a_copy()? {
+        if !self.behind_own_write()?
+            && !crate::store::restored::conflicted_copy_unread(&*self.core.conn()?, None)?
+        {
             return Ok(false);
         }
         match self.catch_up() {
@@ -1667,6 +1659,7 @@ impl Folder {
         drop(conn);
         let (had_lines, shown, names_original) = lines_shown(bound, file, record.as_ref());
         Ok(EdgeWork {
+            part: lines::Part::Whole,
             path: file.key.clone(),
             item_id: item_id.to_string(),
             links: document.links,
@@ -1692,6 +1685,17 @@ impl Folder {
         held: Hold,
         named: Option<&(String, Option<Value>)>,
     ) -> Result<()> {
+        self.recording(|tx| Self::bind_held_in(tx, file, item_id, bound, held, named))
+    }
+
+    fn bind_held_in(
+        tx: &rusqlite::Connection,
+        file: &Scanned,
+        item_id: &str,
+        bound: Option<&state::Bound>,
+        held: Hold,
+        named: Option<&(String, Option<Value>)>,
+    ) -> Result<()> {
         let links = bound.map(|bound| bound.links.clone()).unwrap_or_default();
         let embeds = bound.map(|bound| bound.embeds.clone()).unwrap_or_default();
         let lines = bound.map(|bound| bound.lines.clone()).unwrap_or_default();
@@ -1708,7 +1712,7 @@ impl Folder {
             blob: bound.and_then(|bound| bound.blob.clone()),
             bases: bound.map(|bound| bound.bases.clone()),
         };
-        self.bind_scanned(file, item_id, (links, embeds), lines, kept)
+        Self::bind_in(tx, file, item_id, (links, embeds), lines, kept)
     }
 
     fn follows_title(&self, path: &str, was: Option<&str>, title: &str) -> bool {

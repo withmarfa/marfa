@@ -31,6 +31,112 @@ fn in_bin(id: &str) -> CoreError {
     }
 }
 
+// Each `_in` below queues in the caller's transaction, whose lock on the store it holds.
+pub(crate) fn update_in(
+    tx: &Connection,
+    id: &str,
+    edit: &Edit,
+    based: Based,
+    body: Body,
+) -> Result<QueuedWrite> {
+    let completeness = store::refuse_unless_writable(tx)?;
+    let catalog = crate::catalog::load(tx)?;
+    store::refuse_removing(tx, id)?;
+    let before = store::item_by_id(tx, id)?;
+    if !store::item_held(tx, id)? {
+        store::refuse_unless_held(completeness)?;
+    }
+    #[cfg(debug_assertions)]
+    fault::gate("gate-local-update");
+    let queued = queue_update(tx, &catalog, id, edit, &[], based)?;
+    if body == Body::Read
+        && let Some(before) = before
+        && let Some(after) = store::item_by_id(tx, id)?
+    {
+        let old = body::rule::body_of(&catalog, &before).to_string();
+        if completeness != Completeness::Complete
+            || edit.base_version.is_some_and(|base| base < before.version)
+        {
+            body::rule::derive_on_answer(tx, id, &old, &queued.id)?;
+        } else {
+            body::rule::derive(tx, &catalog, &old, &after, &queued.id)?;
+        }
+    }
+    Ok(queued)
+}
+
+pub(crate) fn transition_in(
+    tx: &Connection,
+    id: &str,
+    kind: WriteKind,
+    state: ItemState,
+    from: Option<ItemState>,
+    payload: &str,
+) -> Result<QueuedWrite> {
+    let completeness = store::refuse_unless_writable(tx)?;
+    store::refuse_removing(tx, id)?;
+    let Some(held) = store::items_by_ids(tx, &[id.to_string()])?.pop() else {
+        store::refuse_unless_held(completeness)?;
+        return Err(CoreError::NotFound {
+            server: None,
+            code: "item_not_found".into(),
+            message: format!("{id} is not a row this copy holds"),
+        });
+    };
+    queue_transition(tx, &held, kind, state, from, payload)
+}
+
+pub(crate) fn add_tag_in(tx: &Connection, id: &str, tag: &str) -> Result<QueuedWrite> {
+    let payload = serde_json::to_string(&serde_json::json!({ "tags": [tag] }))?;
+    let tags = [tag.to_string()];
+    tag_write(tx, id, WriteKind::AddTag, Some(tag), &tags, |tx| {
+        store::add_tags(tx, id, &tags)?;
+        Ok(payload)
+    })
+}
+
+pub(crate) fn remove_tag_in(tx: &Connection, id: &str, tag: &str) -> Result<QueuedWrite> {
+    tag_write(tx, id, WriteKind::RemoveTag, Some(tag), &[], |tx| {
+        store::remove_tag(tx, id, tag)?;
+        Ok("{}".to_string())
+    })
+}
+
+fn tag_write(
+    tx: &Connection,
+    id: &str,
+    kind: WriteKind,
+    tag: Option<&str>,
+    admitted: &[String],
+    apply: impl FnOnce(&Connection) -> Result<String>,
+) -> Result<QueuedWrite> {
+    marfa_rules::validation::tags(admitted)?;
+    let completeness = store::refuse_unless_writable(tx)?;
+    store::refuse_removing(tx, id)?;
+    refuse_unheld_or_binned(tx, completeness, id)?;
+    let depends_on = store::untaken_creates_for_item(tx, id)?;
+    store::hold_beneath_item(tx, id)?;
+    let before = store::tag_count(tx, id)?;
+    let payload = apply(tx)?;
+    marfa_rules::validation::tag_count(before, store::tag_count(tx, id)?)?;
+    store::reindex_item(tx, id)?;
+    store::enqueue(
+        tx,
+        &store::NewWrite {
+            kind,
+            item_id: Some(id),
+            to_id: None,
+            edge_id: None,
+            namespace: None,
+            tag,
+            blob: None,
+            base_version: None,
+            payload: &payload,
+            depends_on: &depends_on,
+        },
+    )
+}
+
 fn refuse_unheld_or_binned(conn: &Connection, completeness: Completeness, id: &str) -> Result<()> {
     let Some(state) = store::held_state(conn, id)? else {
         store::refuse_unless_held(completeness)?;
@@ -968,30 +1074,8 @@ impl Core {
     ) -> Result<QueuedWrite> {
         self.lock.refuse_unless_writer()?;
         let mut conn = self.conn()?;
-        let completeness = store::refuse_unless_writable(&conn)?;
         let tx = conn.transaction()?;
-        let catalog = crate::catalog::load(&tx)?;
-        store::refuse_removing(&tx, id)?;
-        let before = store::item_by_id(&tx, id)?;
-        if !store::item_held(&tx, id)? {
-            store::refuse_unless_held(completeness)?;
-        }
-        #[cfg(debug_assertions)]
-        fault::gate("gate-local-update");
-        let queued = queue_update(&tx, &catalog, id, edit, &[], based)?;
-        if body == Body::Read
-            && let Some(before) = before
-            && let Some(after) = store::item_by_id(&tx, id)?
-        {
-            let old = body::rule::body_of(&catalog, &before).to_string();
-            if completeness != Completeness::Complete
-                || edit.base_version.is_some_and(|base| base < before.version)
-            {
-                body::rule::derive_on_answer(&tx, id, &old, &queued.id)?;
-            } else {
-                body::rule::derive(&tx, &catalog, &old, &after, &queued.id)?;
-            }
-        }
+        let queued = update_in(&tx, id, edit, based, body)?;
         tx.commit()?;
         Ok(queued)
     }
@@ -1120,18 +1204,11 @@ impl Core {
         payload: &str,
     ) -> Result<QueuedWrite> {
         self.lock.refuse_unless_writer()?;
-        let conn = self.conn()?;
-        let completeness = store::refuse_unless_writable(&conn)?;
-        store::refuse_removing(&conn, id)?;
-        let Some(held) = store::items_by_ids(&conn, &[id.to_string()])?.pop() else {
-            store::refuse_unless_held(completeness)?;
-            return Err(CoreError::NotFound {
-                server: None,
-                code: "item_not_found".into(),
-                message: format!("{id} is not a row this copy holds"),
-            });
-        };
-        self.transition_held(conn, held, kind, state, from, payload)
+        let mut conn = self.conn()?;
+        let tx = conn.transaction()?;
+        let queued = transition_in(&tx, id, kind, state, from, payload)?;
+        tx.commit()?;
+        Ok(queued)
     }
 
     /// Under the lock `conn` holds since `held` was read, so the write is queued against the row as read (`queue-and-verdicts/transition-names-from`).
@@ -1151,70 +1228,36 @@ impl Core {
     }
 
     pub fn add_tag(&self, id: &str, tag: &str) -> Result<QueuedWrite> {
-        let payload = serde_json::to_string(&serde_json::json!({ "tags": [tag] }))?;
-        let tags = [tag.to_string()];
-        self.tag_write(id, WriteKind::AddTag, Some(tag), &tags, |tx| {
-            store::add_tags(tx, id, &tags)?;
-            Ok(payload)
-        })
+        self.tagging(|tx| add_tag_in(tx, id, tag))
     }
 
     /// A removal is not held to the bound on a tag's name: an archive restore
     /// writes tags as recorded, so a row can hold one the bound refuses and
     /// must still be able to shed it.
     pub fn remove_tag(&self, id: &str, tag: &str) -> Result<QueuedWrite> {
-        self.tag_write(id, WriteKind::RemoveTag, Some(tag), &[], |tx| {
-            store::remove_tag(tx, id, tag)?;
-            Ok("{}".to_string())
-        })
+        self.tagging(|tx| remove_tag_in(tx, id, tag))
     }
 
-    fn tag_write(
+    fn tagging(
         &self,
-        id: &str,
-        kind: WriteKind,
-        tag: Option<&str>,
-        admitted: &[String],
-        apply: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<String>,
+        write: impl FnOnce(&Connection) -> Result<QueuedWrite>,
     ) -> Result<QueuedWrite> {
         self.lock.refuse_unless_writer()?;
-        marfa_rules::validation::tags(admitted)?;
         let mut conn = self.conn()?;
-        let completeness = store::refuse_unless_writable(&conn)?;
-        store::refuse_removing(&conn, id)?;
-        refuse_unheld_or_binned(&conn, completeness, id)?;
-        let depends_on = store::untaken_creates_for_item(&conn, id)?;
         let tx = conn.transaction()?;
-        store::hold_beneath_item(&tx, id)?;
-        let before = store::tag_count(&tx, id)?;
-        let payload = apply(&tx)?;
-        marfa_rules::validation::tag_count(before, store::tag_count(&tx, id)?)?;
-        store::reindex_item(&tx, id)?;
-        let queued = store::enqueue(
-            &tx,
-            &store::NewWrite {
-                kind,
-                item_id: Some(id),
-                to_id: None,
-                edge_id: None,
-                namespace: None,
-                tag,
-                blob: None,
-                base_version: None,
-                payload: &payload,
-                depends_on: &depends_on,
-            },
-        )?;
+        let queued = write(&tx)?;
         tx.commit()?;
         Ok(queued)
     }
 
     /// Only the tags land locally; an extension namespace is not part of the copy and is its own write.
     pub fn replace_tags(&self, id: &str, write: &TagsWrite) -> Result<QueuedWrite> {
-        self.tag_write(id, WriteKind::ReplaceTags, None, &write.tags, |tx| {
-            let read = store::tags_held(tx, id)?;
-            store::replace_tags(tx, id, &write.tags)?;
-            write.payload(&read)
+        self.tagging(|tx| {
+            tag_write(tx, id, WriteKind::ReplaceTags, None, &write.tags, |tx| {
+                let read = store::tags_held(tx, id)?;
+                store::replace_tags(tx, id, &write.tags)?;
+                write.payload(&read)
+            })
         })
     }
 

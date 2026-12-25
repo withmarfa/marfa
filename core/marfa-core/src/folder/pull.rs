@@ -205,6 +205,9 @@ pub struct PullReport {
     /// The limit a download or a read of the pull met. It asked for no file's bytes after it, and counts each such file in `absent`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limited: Option<super::Limited>,
+    /// The pull queued edges of a conflicted copy.
+    #[serde(skip)]
+    pub linked: bool,
     /// The pull marked a file for the next scan to send, which nothing else asks a watch to run.
     #[serde(skip)]
     pub marked: bool,
@@ -235,6 +238,7 @@ impl PullReport {
         self.relinked += other.relinked;
         self.unrelinked += other.unrelinked;
         self.marked |= other.marked;
+        self.linked |= other.linked;
         super::turns::tell_first(&mut self.flagged, other.told_once());
     }
 
@@ -501,6 +505,10 @@ impl Folder {
         if let Some(gone) = self.root_gone() {
             report.root_gone = Some(gone);
             return Ok(true);
+        }
+        if planning.is_none() {
+            // While the files still show the text a conflicted copy took.
+            report.linked |= self.link_copies(&mut report.flagged)?;
         }
         let context = crate::reach::Context::capture(&*self.core.conn()?)?;
         self.seed_unseeded()?;
@@ -1325,6 +1333,11 @@ impl Folder {
             if !bound.bases.sent_to_copies().is_empty() {
                 return Ok(Err("its text waits to be sent to a conflicted copy"));
             }
+            if bound.writes.links_due.is_some() {
+                return Ok(Err(
+                    "its links wait for the conflicted copy that has its text",
+                ));
+            }
             Ok(match self.read(self.root.join(&bound.path)) {
                 Ok(found) if state::hash(&found) == bound.content_hash => Ok(found),
                 Ok(_) => Err("the file changed since the scan read it, and the next scan sends it"),
@@ -1392,6 +1405,10 @@ impl Folder {
                 let in_place = ours
                     && (bound.content_hash == hash
                         || self.behind_by_its_line_alone(item, bound, rendering)?);
+                if !in_place && super::conflicts::uncopied(&*self.core.conn()?, bound)? {
+                    report.marked = true;
+                    return left(report, super::conflicts::UNCOPIED_LEFT);
+                }
                 if !in_place && misread(bound, &found) {
                     if !bound.writes.misread {
                         let mut marked = bound.clone();
