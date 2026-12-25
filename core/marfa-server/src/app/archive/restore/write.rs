@@ -13,9 +13,10 @@ use super::intake::{Ids, LINE_FILES, LineFile, Received, Registrations, bits};
 use super::{Confirmed, checks, judge};
 use crate::app::access::{Permission, types_without_writer};
 use crate::app::archive::ROW_VERSIONS_SINCE;
+use crate::app::blobs::files::CHUNK;
 use crate::app::blobs::references::Unproved;
 use crate::app::blobs::restore::{self as blobs, Copy, Placed, Sealed};
-use crate::app::blobs::{Hash, Scratch};
+use crate::app::blobs::{Hash, Scratch, no_working_file};
 use crate::app::catalog::{self, Catalog, Snapshot};
 use crate::app::edges::write::Writing;
 use crate::app::faults::{Faults, HOLD_RESTORE_COMMIT, HOLD_RESTORE_ITEM};
@@ -52,14 +53,11 @@ impl Counted {
     }
 }
 
-pub(super) fn lines(scratch: &Scratch) -> Result<impl Iterator<Item = Result<Value>>> {
-    let file = scratch
-        .reopen()
-        .map_err(|error| Refusal::internal(&format!("a restore's spool did not open: {error}")))?;
-    let mut reader =
-        BufReader::with_capacity(256 * 1024, MultiGzDecoder::new(BufReader::new(file)));
+pub(super) fn lines(scratch: &Scratch) -> impl Iterator<Item = Result<Value>> {
+    let file = BufReader::with_capacity(CHUNK, scratch.file());
+    let mut reader = BufReader::with_capacity(CHUNK, MultiGzDecoder::new(file));
     let mut buffer = Vec::new();
-    Ok(std::iter::from_fn(move || {
+    std::iter::from_fn(move || {
         loop {
             buffer.clear();
             match reader.read_until(b'\n', &mut buffer) {
@@ -73,14 +71,10 @@ pub(super) fn lines(scratch: &Scratch) -> Result<impl Iterator<Item = Result<Val
                         Refusal::internal("a checked line of a restore's spool does not read")
                     }));
                 }
-                Err(error) => {
-                    return Some(Err(Refusal::internal(&format!(
-                        "a restore's spool did not read: {error}"
-                    ))));
-                }
+                Err(error) => return Some(Err(no_working_file(error))),
             }
         }
-    }))
+    })
 }
 
 pub(super) struct Archive {
@@ -488,7 +482,7 @@ impl Commit {
         let (mut imported, mut duplicates) = (0usize, 0usize);
         let mut links_taken = Vec::new();
         let mut written: HashMap<u128, i64> = HashMap::new();
-        for (row, line) in lines(&spools[LineFile::Items.slot()])?.enumerate() {
+        for (row, line) in lines(&spools[LineFile::Items.slot()]).enumerate() {
             let line = line?;
             checks::item(catalog, cap, &line, row + 1).map_err(|refused| refused.refusal)?;
             self.faults.hold_writing(HOLD_RESTORE_ITEM);
@@ -523,7 +517,7 @@ impl Commit {
                 restored::settle(tx, catalog)?;
             }
         }
-        for (row, line) in lines(&spools[LineFile::Versions.slot()])?.enumerate() {
+        for (row, line) in lines(&spools[LineFile::Versions.slot()]).enumerate() {
             let line = line?;
             let key = checks::version(cap, &line, row + 1).map_err(|refused| refused.refusal)?;
             if let Some(seq) = bits(&key.item_id).and_then(|id| written.get(&id)) {
@@ -553,7 +547,7 @@ impl Commit {
                 || (items.wrote(from) && items.wrote(to))
         };
         let mut edges = Counted::default();
-        for (row, line) in lines(&self.archive.spools[LineFile::Edges.slot()])?.enumerate() {
+        for (row, line) in lines(&self.archive.spools[LineFile::Edges.slot()]).enumerate() {
             let line = line?;
             if let Err(refused) = checks::edge(catalog, self.cap, &line, row + 1, |_| None)
                 && refused.skip.is_none()
@@ -570,7 +564,7 @@ impl Commit {
 
     fn restore_agreements(&self, unit: &Unit<'_, '_>) -> Result<Counted> {
         let mut agreements = Counted::default();
-        for line in lines(&self.archive.spools[LineFile::Instance.slot()])? {
+        for line in lines(&self.archive.spools[LineFile::Instance.slot()]) {
             let line = line?;
             let Some(agreement) = line.get("connector_agreement") else {
                 continue;
@@ -614,7 +608,7 @@ impl Commit {
     ) -> Result<(usize, usize)> {
         let mut restoring = tables::archive::Restoring::new(unit, catalog);
         let versioned = self.archive.version >= ROW_VERSIONS_SINCE;
-        for (row, line) in lines(&self.archive.spools[LineFile::Rows.slot()])?.enumerate() {
+        for (row, line) in lines(&self.archive.spools[LineFile::Rows.slot()]).enumerate() {
             let line = line?;
             let key = checks::row(&line, row + 1, versioned).map_err(|refused| refused.refusal)?;
             let holds = items.wrote(&key.item_id);

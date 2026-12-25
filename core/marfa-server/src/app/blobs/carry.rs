@@ -6,7 +6,7 @@ use futures_util::future::join_all;
 use rusqlite::Transaction;
 use serde_json::json;
 
-use super::disk::Scratch;
+use super::disk::{Disk, Scratch};
 use super::rows::{self, Held};
 use super::store::{self, Answer, ByteStream, Failed, Hasher, Store};
 use super::upkeep::Spent;
@@ -276,16 +276,16 @@ impl App {
     }
 
     pub async fn scratch(&self) -> Result<Scratch> {
-        let disk = self.blobs.disk.clone();
-        tokio::task::spawn_blocking(move || disk.scratch())
+        self.blobs
+            .disk
+            .unless_silent(self.blobs.check(), 0, Disk::scratch)
             .await
-            .map_err(|_| Refusal::internal("a scratch file was not made"))?
             .map_err(super::no_working_file)
     }
 
     pub fn scratches(&self) -> impl Fn() -> Result<Scratch> + Send + 'static {
         let disk = self.blobs.disk.clone();
-        move || disk.scratch().map_err(super::no_working_file)
+        move || disk.wait(0, Disk::scratch).map_err(super::no_working_file)
     }
 }
 

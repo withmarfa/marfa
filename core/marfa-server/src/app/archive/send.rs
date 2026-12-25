@@ -1,6 +1,5 @@
 //! Sends a prepared archive; only a whole archive finishes its body, any other end is an error.
 
-use std::fs::File;
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,7 +8,7 @@ use bytes::Bytes;
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 
-use super::spool::{Spooled, read_chunk};
+use super::spool::Spooled;
 use super::tar;
 use super::{
     EDGES, EdgeNeed, FILES, INSTANCE, ITEMS, InstanceNeed, ItemNeed, MANIFEST, Prepared, ROWS,
@@ -141,14 +140,13 @@ impl Out<'_> {
         need: impl Fn(&N) -> Judge,
     ) -> Result<(), Stop> {
         self.header(name, spooled.size).await?;
-        let mut file = Some(spooled.open()?);
+        let file = spooled.file();
         let mut at = 0;
         for (end, needs) in &spooled.segments {
             let judge = need(needs);
             self.holds(move |read| judge(read)).await?;
             while at < *end {
-                let (back, chunk) = read(file.take(), at, *end).await?;
-                file = Some(back);
+                let chunk = file.read_at(at, *end - at).await?;
                 at += chunk.len() as u64;
                 self.emit(Bytes::from(chunk)).await?;
             }
@@ -279,14 +277,3 @@ fn rows_need(need: &RowNeed) -> Judge {
 }
 
 type Judge = Box<dyn Fn(&Reader<'_, '_>) -> crate::app::refusal::Result<bool> + Send>;
-
-async fn read(file: Option<File>, at: u64, end: u64) -> Result<(File, Vec<u8>), Stop> {
-    let mut file = file.ok_or_else(|| failed("a spool file was lost"))?;
-    let read = tokio::task::spawn_blocking(move || {
-        let chunk = read_chunk(&mut file, at, end);
-        chunk.map(|chunk| (file, chunk))
-    })
-    .await
-    .map_err(|_| failed("a spool read stopped"))??;
-    Ok(read)
-}

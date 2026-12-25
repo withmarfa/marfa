@@ -86,7 +86,7 @@ fn types(
         return Ok(Vec::new());
     }
     let mut found = BTreeSet::new();
-    for line in lines(&archive.spools[LineFile::Items.slot()])? {
+    for line in lines(&archive.spools[LineFile::Items.slot()]) {
         let line = line?;
         let Some(sort) = sort_of(&line["item"]) else {
             continue;
@@ -118,7 +118,7 @@ fn states(tx: &Transaction<'_>, archive: &Archive) -> Result<Vec<String>> {
 // Read a line at a time, never collected: an archive can carry an agreement for every item.
 fn agreements(tx: &Transaction<'_>, archive: &Archive) -> Result<Vec<String>> {
     let mut sources = BTreeSet::new();
-    for line in lines(&archive.spools[LineFile::Instance.slot()])? {
+    for line in lines(&archive.spools[LineFile::Instance.slot()]) {
         let line = line?;
         let text = |key: &str| {
             line.pointer(&format!("/connector_agreement/{key}"))

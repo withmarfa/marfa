@@ -12,6 +12,7 @@ use marfa_rules::folder_access::{self, Withheld};
 use uuid::Uuid;
 
 use super::disk::{self, Disk, Lent, Place};
+use super::files::Files;
 use super::hash::Hash;
 use super::store::ByteStream;
 use super::threads::Threads;
@@ -366,7 +367,12 @@ impl Folder {
         &self.root
     }
 
-    pub fn files(&self) -> Arc<Disk> {
+    pub fn files(&self) -> Files {
+        self.disk().into()
+    }
+
+    // For work already on the folder's threads: what it answers blocks.
+    pub fn disk(&self) -> Arc<Disk> {
         self.files
             .read()
             .unwrap_or_else(PoisonError::into_inner)
@@ -377,7 +383,7 @@ impl Folder {
         self: &Arc<Self>,
         work: impl FnOnce(&Folder) -> io::Result<T> + Send + 'static,
     ) -> io::Result<T> {
-        let (folder, threads) = (self.clone(), self.files().threads().clone());
+        let (folder, threads) = (self.clone(), self.disk().threads().clone());
         threads.run(move || work(&folder)).await
     }
 
@@ -386,13 +392,13 @@ impl Folder {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        self.files().let_go()
+        self.disk().let_go()
     }
 
     /// Takes the folder for a backup: its lock is held, and its writes here go on, until the
     /// answer is dropped, even once the destination changes. It blocks.
     pub fn hold(&self) -> io::Result<Lock> {
-        let lock = self.files().hold()?;
+        let lock = self.disk().hold()?;
         *self.writing.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&lock);
         Ok(lock)
     }
@@ -412,12 +418,12 @@ impl Folder {
                 lock.kept(&self.area())?;
                 Ok(lock)
             }
-            None => self.files().hold(),
+            None => self.disk().hold(),
         }
     }
 
     pub fn reachable(&self) -> bool {
-        self.files().reached()
+        self.disk().reached()
     }
 
     pub fn area(&self) -> PathBuf {
@@ -530,7 +536,7 @@ impl Folder {
         let area = self.area();
         make_inside(&self.root.join(FILES))?;
         make_inside(&area)?;
-        self.files().claim(&area, id)
+        self.disk().claim(&area, id)
     }
 
     pub fn give_up(&self, claim: &disk::Claim) -> io::Result<bool> {
@@ -578,7 +584,7 @@ impl Folder {
     }
 
     pub fn swap(&self, disk: Disk) {
-        disk.wait_for(self.files().locks());
+        disk.wait_for(self.disk().locks());
         let old = std::mem::replace(
             &mut *self.files.write().unwrap_or_else(PoisonError::into_inner),
             Arc::new(disk),
@@ -598,7 +604,7 @@ impl Folder {
         let settled = match held {
             Some(claim) => self.settle_held(claim, recorded.as_deref()),
             None if self.reachable() => Ok(()),
-            None => match self.files().pending(&area) {
+            None => match self.disk().pending(&area) {
                 Ok(Some(claim)) => self.settle_held(claim, recorded.as_deref()),
                 Ok(None) => Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -625,7 +631,7 @@ impl Folder {
 
     fn follow_record(&self, recorded: Option<String>, area: PathBuf) {
         if let Some(recorded) = recorded
-            && recorded != self.files().id()
+            && recorded != self.disk().id()
         {
             self.swap(Disk::unmounted(recorded, area, Place::BackupFiles));
         }
@@ -649,7 +655,7 @@ impl Folder {
     }
 
     fn checked(&self) -> io::Result<()> {
-        self.files().reach().map_err(|untaken| {
+        self.disk().reach().map_err(|untaken| {
             untaken.unwrap_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::NotFound,
@@ -745,7 +751,7 @@ impl Folder {
     pub fn clear_leftovers(&self) -> io::Result<usize> {
         self.checked()?;
         let _lock = self.writing()?;
-        let files = self.files();
+        let files = self.disk();
         let mut cleared = files.clear_tmp_before(self.started)?;
         if files.unlocked().is_some() {
             return Ok(cleared);
@@ -925,7 +931,7 @@ pub async fn write(
     mut bytes: ByteStream,
     faults: Arc<Faults>,
 ) -> io::Result<Written> {
-    let threads = folder.files().threads().clone();
+    let threads = folder.disk().threads().clone();
     let mut partial = threads.run(move || folder.partial(area, &name)).await?;
     let mut size = 0u64;
     let mut first = true;
@@ -1074,11 +1080,11 @@ mod tests {
      {
         let root = TempDir::new().unwrap();
         let folder = opened(root.path());
-        let old_work = folder.files().hold().unwrap();
+        let old_work = folder.disk().hold().unwrap();
         fs::remove_file(folder.area().join(disk::MARKER)).unwrap();
         let claim = folder.claim(&Uuid::now_v7().to_string()).unwrap();
         folder.promote(claim, |_| ()).0.unwrap();
-        let new_work = folder.files().hold().unwrap();
+        let new_work = folder.disk().hold().unwrap();
         let lent = Lent::default();
         lent.keep(folder.let_go());
         assert!(Disk::shared_from(&folder.area(), &lent).is_some());
@@ -1089,7 +1095,7 @@ mod tests {
     fn a_folder_named_again_is_shared_while_only_work_begun_before_its_adopt_runs() {
         let root = TempDir::new().unwrap();
         let folder = opened(root.path());
-        let old_work = folder.files().hold().unwrap();
+        let old_work = folder.disk().hold().unwrap();
         fs::remove_file(folder.area().join(disk::MARKER)).unwrap();
         let claim = folder.claim(&Uuid::now_v7().to_string()).unwrap();
         folder.promote(claim, |_| ()).0.unwrap();
@@ -1108,21 +1114,21 @@ mod tests {
         let backup = folder.hold().unwrap();
         let away = parent.path().join("away");
         fs::rename(&root, &away).unwrap();
-        folder_lock::as_removed(|| assert!(folder.files().unwritable().is_some()));
+        folder_lock::as_removed(|| assert!(folder.disk().unwritable().is_some()));
         let recorded = Uuid::now_v7().to_string();
         folder.settle(Some(recorded.clone())).unwrap();
-        assert_eq!(folder.files().id(), recorded);
+        assert_eq!(folder.disk().id(), recorded);
 
         // The folder is back with the claim for the store the record names.
         fs::rename(&away, &root).unwrap();
         fs::remove_file(folder.area().join(disk::MARKER)).unwrap();
         fs::write(folder.area().join(disk::PENDING), &recorded).unwrap();
-        let said = folder.files().unwritable().unwrap();
+        let said = folder.disk().unwritable().unwrap();
         assert!(said.waits, "{}", said.why);
         assert!(!said.why.contains("another Marfa server"), "{}", said.why);
 
         drop(backup);
-        assert!(folder.files().unwritable().is_none());
+        assert!(folder.disk().unwritable().is_none());
         assert!(folder.reachable());
     }
 
@@ -1339,7 +1345,7 @@ mod tests {
     fn an_area_without_locks_clears_no_leftover_it_did_not_make() {
         let dir = TempDir::new().unwrap();
         let folder = crate::server_lock::without_locks(|| opened(dir.path()));
-        assert!(folder.files().unlocked().is_some());
+        assert!(folder.disk().unlocked().is_some());
         let own = dir.path().join(BACKUPS).join("instance");
         fs::create_dir_all(&own).unwrap();
         let partial = own.join(".x.json.0190.partial");
@@ -1489,7 +1495,7 @@ mod tests {
         assert!(!given_up.claim_unended());
         assert!(!pending.exists(), "the claim given up on was not undone");
         assert!(!marker.exists());
-        assert_eq!(given_up.files().id(), "old");
+        assert_eq!(given_up.disk().id(), "old");
         (held, refused, again)
     }
 
@@ -1503,7 +1509,7 @@ mod tests {
             "a folder at the same area could claim while the first claim ran"
         );
         assert!(refused);
-        assert_eq!(again.files().id(), "old");
+        assert_eq!(again.disk().id(), "old");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1519,7 +1525,7 @@ mod tests {
             "a folder named through a link could claim while the first claim ran"
         );
         assert!(refused);
-        assert_eq!(again.files().id(), "old");
+        assert_eq!(again.disk().id(), "old");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1537,7 +1543,7 @@ mod tests {
         assert!(late.is_none());
         assert!(held);
         assert!(!folder.claim_unended());
-        assert_eq!(folder.files().id(), "old");
+        assert_eq!(folder.disk().id(), "old");
         assert!(!folder.reachable());
         assert!(!pending.exists());
         let claim = claim_within(&folder, "retry", Duration::from_secs(2))
@@ -1555,7 +1561,7 @@ mod tests {
         let folder = claimed_for(dir.path(), &recorded, &recorded);
         folder.settle(Some(recorded.clone())).unwrap();
         assert!(folder.reachable());
-        assert_eq!(folder.files().id(), recorded);
+        assert_eq!(folder.disk().id(), recorded);
         let area = dir.path().join(FILES).join("instance");
         assert_eq!(
             fs::read_to_string(area.join(disk::MARKER)).unwrap(),
@@ -1739,14 +1745,14 @@ mod tests {
         assert_eq!(folder.fingerprint().unwrap(), before, "the claim");
         let (written, after) = folder.promote(claim, |folder| {
             (
-                folder.files().id().to_string(),
+                folder.disk().id().to_string(),
                 folder.fingerprint().unwrap(),
             )
         });
         written.unwrap();
         assert_eq!(after.0, "old", "read before the new store is in use");
         assert_eq!(after.1, before, "the marker");
-        assert_eq!(folder.files().id(), "adopted");
+        assert_eq!(folder.disk().id(), "adopted");
     }
 
     #[test]

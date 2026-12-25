@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rusqlite::Transaction;
@@ -9,10 +10,10 @@ use super::disk::Look;
 use super::rows::Held;
 use super::s3::S3;
 use super::store::{self, Answer, Failed, Store};
-use super::{App, Hash, Wanted, failed, folder_shortfall, rows, shortfall};
+use super::{App, Hash, Wanted, blob_shortfall, failed, folder_shortfall, rows};
 use crate::app::access::Caller;
 use crate::app::clock::Stamp;
-use crate::app::faults::{FAIL_BLOB_READ, HOLD_BLOB_PURGE, HOLD_BLOB_READ, Lie, Volume};
+use crate::app::faults::{HOLD_BLOB_PURGE, Lie};
 use crate::app::housekeeping::{Report, Run};
 use crate::app::outbound::store::Refused;
 use crate::app::refusal::Result;
@@ -23,6 +24,7 @@ use crate::settings::registry::{
 };
 
 const LEFTOVERS: u64 = 500;
+const SOURCE_SILENT: &str = "a store that holds it did not answer";
 
 // What one run read to prove the bytes that no recorded copy names, and the stores it asks no more.
 #[derive(Default)]
@@ -253,11 +255,12 @@ impl App {
         Ok(Proof::Whole)
     }
 
+    // Asked after a late read, because one file can hang in a store that answers for the others.
     async fn stands(&self, store: &Store) -> bool {
         match store {
             Store::Disk(disk) | Store::Folder(disk) => {
-                let held = disk.run(|disk| disk.hold().map(|_| ()));
-                store::within(self.blobs.check(), held).await.is_ok()
+                let held = disk.within(self.blobs.check(), 0, |disk| disk.hold().map(|_| ()));
+                held.await.is_ok()
             }
             Store::S3(_) => self.blobs.is_itself(store).await,
         }
@@ -282,8 +285,9 @@ impl App {
                     continue;
                 }
                 let looked = hash.clone();
-                let there = disk.run(move |disk| disk.judged_look(&looked));
-                let there = match store::within(self.blobs.check(), there).await {
+                let there =
+                    disk.within(self.blobs.check(), 0, move |disk| disk.judged_look(&looked));
+                let there = match there.await {
                     Ok(Some(there)) if there.size == blob.size_bytes => there,
                     Ok(_) => continue,
                     Err(_) => {
@@ -352,7 +356,8 @@ impl App {
 
 enum Copy {
     Made { from: String, object: String },
-    Skipped(Option<String>),
+    Skipped(String),
+    Unanswered(String),
     Unreadable,
     TargetSilent,
 }
@@ -375,7 +380,7 @@ async fn copy_to(
             continue;
         };
         if unreachable.contains(&id) {
-            unanswered.get_or_insert_with(|| "a store that holds it did not answer".to_string());
+            unanswered.get_or_insert_with(|| SOURCE_SILENT.to_string());
             continue;
         }
         let bytes = match blobs
@@ -384,9 +389,10 @@ async fn copy_to(
         {
             Ok(bytes) => bytes,
             Err(Failed::Late) => {
-                unreachable.insert(id);
-                unanswered
-                    .get_or_insert_with(|| "a store that holds it did not answer".to_string());
+                if !app.stands(&source).await {
+                    unreachable.insert(id);
+                }
+                unanswered.get_or_insert_with(|| SOURCE_SILENT.to_string());
                 continue;
             }
             Err(Failed::Io(error)) => {
@@ -398,8 +404,9 @@ async fn copy_to(
                 continue;
             }
         };
-        let mut bytes = store::idle_limited(bytes, blobs.check());
+        let (mut bytes, owed) = store::given(store::idle_limited(bytes, blobs.check()));
         let (hash, size, mime_type) = (blob.hash.clone(), blob.size_bytes, blob.mime_type.clone());
+        let deadline = store::write_deadline(blobs.check(), size);
         let (written, object) = match target {
             Store::Disk(disk) | Store::Folder(disk) => {
                 let (kept, store_id) = (hash.clone(), target.id().to_string());
@@ -411,23 +418,23 @@ async fn copy_to(
                     Store::Folder(folder) => folder_shortfall(app, folder, shared, taking).await,
                     _ => {
                         let reserve = app.settings.live().get(DISK_RESERVE_BYTES);
-                        let (faults, root) = (app.faults.clone(), disk.root().to_path_buf());
-                        tokio::task::spawn_blocking(move || {
-                            shortfall(&faults, Volume::Blobs, &root, reserve, taking)
-                                .map(|short| short.reason())
+                        let faults = app.faults.clone();
+                        disk.within(blobs.check(), 0, move |disk| {
+                            Ok(blob_shortfall(&faults, disk, reserve, taking)
+                                .map(|short| short.reason()))
                         })
                         .await
-                        .unwrap_or_else(|_| {
-                            Some("the room on the blob volume could not be read".to_string())
-                        })
                     }
+                };
+                let Ok(short) = short else {
+                    return Ok(Copy::TargetSilent);
                 };
                 if let Some(why) = short {
                     tracing::warn!(
                         store = target.kind(),
                         "A store has no room for a blob's copy"
                     );
-                    return Ok(Copy::Skipped(Some(why)));
+                    return Ok(Copy::Skipped(why));
                 }
                 if matches!(target, Store::Folder(_)) {
                     bytes = super::folder::filling(bytes, app.faults.clone());
@@ -435,7 +442,7 @@ async fn copy_to(
                 let healed = matches!(target, Store::Disk(_));
                 let (disk, faults) = (disk.clone(), app.faults.clone());
                 let written = blobs
-                    .writing(&blob.hash, size, async move {
+                    .writing(&blob.hash, tokio::time::sleep(deadline), async move {
                         let name = hash.clone();
                         store::place_on_disk(disk, hash, size, bytes).await?;
                         if healed {
@@ -458,7 +465,7 @@ async fn copy_to(
                 let (s3, named) = (s3.clone(), object.clone());
                 let limit = store::stall_limit(store::write_deadline(blobs.check(), size));
                 let written = blobs
-                    .writing(&blob.hash, size, async move {
+                    .writing(&blob.hash, tokio::time::sleep(deadline), async move {
                         s3.write(&named, &hash, &mime_type, size, bytes, limit)
                             .await
                     })
@@ -468,18 +475,36 @@ async fn copy_to(
         };
         return Ok(match written {
             Ok(()) => Copy::Made { from: id, object },
+            Err(failure) if owed.load(Ordering::Acquire) => {
+                tracing::warn!(
+                    ?failure,
+                    store = source.kind(),
+                    "A store stopped giving a blob's bytes"
+                );
+                let why = match failure {
+                    Failed::Late => {
+                        if !app.stands(&source).await {
+                            unreachable.insert(id);
+                        }
+                        SOURCE_SILENT.to_string()
+                    }
+                    Failed::Io(error) => told(&source, Act::Read, &error),
+                };
+                unanswered.get_or_insert(why);
+                continue;
+            }
             Err(Failed::Late) => Copy::TargetSilent,
             Err(Failed::Io(error)) => {
                 tracing::warn!(%error, store = target.kind(), "A blob's copy was not written");
                 if error.kind() == io::ErrorKind::InvalidData {
                     continue;
                 }
-                Copy::Skipped(Some(told(target, Act::Write, &error)))
+                Copy::Skipped(told(target, Act::Write, &error))
             }
         });
     }
     Ok(match unanswered {
-        Some(why) => Copy::Skipped(Some(why)),
+        Some(why) => Copy::Unanswered(why),
         None => Copy::Unreadable,
     })
 }
@@ -508,7 +533,9 @@ async fn written_by_target(app: &App, target: &Store, blob: &super::Blob, object
 pub enum Replicated {
     Copied,
     Passed,
-    Failed(Option<String>),
+    Failed(String),
+    // No store that holds the blob gave its bytes, and one of them failed or did not answer.
+    Unanswered(String),
     Unreadable,
 }
 
@@ -575,9 +602,7 @@ pub async fn replicate_one(
         return Ok(Replicated::Passed);
     }
     let mut made = if clears && found.waits {
-        Copy::Skipped(Some(
-            "an earlier copy there is still being deleted".to_string(),
-        ))
+        Copy::Skipped("an earlier copy there is still being deleted".to_string())
     } else {
         copy_to(app, target, &found.holders, blob, unreachable, shared).await?
     };
@@ -588,9 +613,10 @@ pub async fn replicate_one(
     }
     let (from, object) = match made {
         Copy::Made { from, object } => (from, object),
-        Copy::Skipped(_) | Copy::Unreadable | Copy::TargetSilent => {
+        Copy::Skipped(_) | Copy::Unanswered(_) | Copy::Unreadable | Copy::TargetSilent => {
             let failed = match made {
                 Copy::Skipped(why) => Replicated::Failed(why),
+                Copy::Unanswered(why) => Replicated::Unanswered(why),
                 Copy::Unreadable => Replicated::Unreadable,
                 _ => {
                     unreachable.insert(target_id.clone());
@@ -599,7 +625,7 @@ pub async fn replicate_one(
                     } else {
                         "the store did not answer in time"
                     };
-                    Replicated::Failed(Some(why.to_string()))
+                    Replicated::Failed(why.to_string())
                 }
             };
             let (hash, to) = (hash.clone(), target_id.clone());
@@ -631,7 +657,7 @@ pub async fn replicate_one(
     Ok(if recorded {
         Replicated::Copied
     } else {
-        Replicated::Failed(Some("the copy was not recorded".to_string()))
+        Replicated::Failed("the copy was not recorded".to_string())
     })
 }
 
@@ -691,7 +717,7 @@ fn folder_said(act: Act, error: &io::Error) -> String {
 const OBJECT_STORE: &str = "The object store";
 const NOT_MARKED: &str = "the bucket does not hold this store's marker";
 
-fn refusal_to_copy(store: &Store, why: Option<&str>) -> String {
+fn refusal_to_copy(store: &Store, why: &str) -> String {
     let place = match store {
         Store::Disk(_) => "The blob folder",
         Store::Folder(_) => "The backup folder",
@@ -700,19 +726,16 @@ fn refusal_to_copy(store: &Store, why: Option<&str>) -> String {
     told_at(place, why)
 }
 
-fn told_at(place: &str, why: Option<&str>) -> String {
-    format!(
-        "{place} did not take a copy: {}",
-        why.unwrap_or("it gave no reason")
-    )
+fn told_at(place: &str, why: &str) -> String {
+    format!("{place} did not take a copy: {why}")
 }
 
 pub(crate) fn refused_by_address(refused: Refused) -> String {
-    told_at(OBJECT_STORE, Some(refused.reason()))
+    told_at(OBJECT_STORE, refused.reason())
 }
 
 fn not_marked() -> String {
-    told_at(OBJECT_STORE, Some(NOT_MARKED))
+    told_at(OBJECT_STORE, NOT_MARKED)
 }
 
 // Said by a run of a state the store itself keeps, which can have ended since.
@@ -789,7 +812,7 @@ async fn copy_missing(app: &Arc<App>, run: &Run) -> Result<Report> {
         }
         if app.blobs.gate.unfinished(&pair.blob.hash) {
             refused.entry(target.id().to_string()).or_insert_with(|| {
-                refusal_to_copy(&target, Some("an earlier write to it has not finished"))
+                refusal_to_copy(&target, "an earlier write to it has not finished")
             });
             continue;
         }
@@ -798,10 +821,10 @@ async fn copy_missing(app: &Arc<App>, run: &Run) -> Result<Report> {
                 copied += 1;
                 bytes = bytes.saturating_add(size);
             }
-            Replicated::Failed(why) => {
+            Replicated::Failed(why) | Replicated::Unanswered(why) => {
                 refused
                     .entry(target.id().to_string())
-                    .or_insert_with(|| refusal_to_copy(&target, why.as_deref()));
+                    .or_insert_with(|| refusal_to_copy(&target, &why));
             }
             Replicated::Passed | Replicated::Unreadable => {}
         }
@@ -833,38 +856,25 @@ async fn check(app: &App, store: &Store, copy: &rows::ToCheck) -> Checked {
     let blobs = &app.blobs;
     match store {
         Store::Disk(disk) | Store::Folder(disk) => {
-            let lied = matches!(store, Store::Disk(_));
-            let (faults, disk, hash) = (app.faults.clone(), disk.clone(), copy.hash.clone());
-            let read = async move {
-                faults.hold(HOLD_BLOB_READ, None).await;
-                if faults.fail(FAIL_BLOB_READ, None) {
-                    return Err(io::Error::other("the store failed the read"));
-                }
-                let lie = if lied {
-                    faults.lie(hash.as_str())
-                } else {
-                    None
-                };
-                match lie {
-                    Some(Lie::Lost) => return disk.run(|disk| disk.hold().map(|_| None)).await,
-                    Some(Lie::Unreadable) => return Err(store::unreadable()),
-                    Some(Lie::Damaged) | None => {}
-                }
-                let changed = lie == Some(Lie::Damaged);
-                disk.run(move |disk| disk.rehash(&hash, changed)).await
+            let (hash, lie) = (copy.hash.clone(), blobs.lie_for(store, &copy.hash));
+            let read = async {
+                blobs
+                    .begin_read(lie.filter(|lie| *lie != Lie::Lost))
+                    .await?;
+                let read = disk.within(blobs.check(), copy.size, move |disk| match lie {
+                    Some(Lie::Lost) => disk.hold().map(|_| None),
+                    lie => disk.rehash(&hash, lie == Some(Lie::Damaged)),
+                });
+                Ok::<_, Failed>(read.await?)
             };
-            let deadline = store::write_deadline(blobs.check(), copy.size);
-            match tokio::time::timeout(deadline, read).await {
-                Ok(Ok(Some((size, hash)))) if size == copy.size && hash == copy.hash => {
-                    Checked::Intact
-                }
-                Ok(Ok(Some((size, _)))) => Checked::Damaged(size),
-                Ok(Ok(None)) => Checked::Missing,
-                Ok(Err(error)) => {
-                    tracing::warn!(%error, "The disk store did not read a copy");
+            match read.await {
+                Ok(Some((size, hash))) if size == copy.size && hash == copy.hash => Checked::Intact,
+                Ok(Some((size, _))) => Checked::Damaged(size),
+                Ok(None) => Checked::Missing,
+                Err(failure) => {
+                    tracing::warn!(?failure, "The disk store did not read a copy");
                     Checked::Silent
                 }
-                Err(_) => Checked::Silent,
             }
         }
         Store::S3(_) => match blobs.answer_of(store, &copy.hash, &copy.object).await {
@@ -1165,8 +1175,14 @@ pub async fn orphans(app: Arc<App>, run: Run) -> Result<Report> {
         let purged = u64::try_from(gone.len()).unwrap_or(u64::MAX);
         for hash in gone {
             for store in app.blobs.attached() {
+                if spent.unreachable.contains(store.id()) || app.blobs.gate.unfinished(&hash) {
+                    continue;
+                }
                 if let Err(failure) = app.retry_deletion(&store, &hash, &mut spent).await {
                     tracing::warn!(?failure, "A purged blob's bytes wait for a later run");
+                    if matches!(failure, Failed::Late) {
+                        spent.unreachable.insert(store.id().to_string());
+                    }
                 }
             }
         }
@@ -1186,8 +1202,9 @@ mod tests {
 
     use rusqlite::Connection;
 
+    use super::super::room;
     use super::*;
-    use crate::app::faults::Faults;
+    use crate::app::faults::{Faults, Volume};
 
     #[test]
     fn the_bytes_kept_at_a_disk_place_count_as_room_its_copy_gets_back() {
@@ -1206,7 +1223,8 @@ mod tests {
         let faults = Faults::default();
         let free = reserve + size / 2;
         faults.set("free:blobs", Some(&free.to_string())).unwrap();
-        let short = |taking| shortfall(&faults, Volume::Blobs, Path::new("."), reserve, taking);
+        let short =
+            |taking| room::shortfall(&faults, Volume::Blobs, Path::new("."), reserve, taking);
 
         // The witness: with nothing kept there, the copy would cross the reserve.
         assert!(short(room_taken(&tx, &blob.hash, "disk", size).unwrap()).is_some());
@@ -1224,16 +1242,15 @@ mod tests {
             });
             assert!(said_by_state(&told_at(
                 OBJECT_STORE,
-                Some(object_store_said(&wrapped))
+                object_store_said(&wrapped)
             )));
         }
         // The witness: the object store's other refusals are not.
         let denied = io::Error::from(io::ErrorKind::PermissionDenied);
         assert!(!said_by_state(&told_at(
             OBJECT_STORE,
-            Some(object_store_said(&denied))
+            object_store_said(&denied)
         )));
-        assert!(!said_by_state(&told_at(OBJECT_STORE, None)));
     }
 
     #[test]

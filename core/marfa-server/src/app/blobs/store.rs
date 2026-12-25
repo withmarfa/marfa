@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -11,20 +12,19 @@ use sha2::{Digest, Sha256};
 use tokio::sync::OwnedMutexGuard;
 
 use super::disk::Disk;
+use super::files::{Files, FolderFile};
 use super::hash::Hash;
 use super::s3::S3;
-use super::threads::Threads;
 
 pub type ByteStream = BoxStream<'static, io::Result<Bytes>>;
 
 pub const CHECK_DEADLINE: Duration = Duration::from_secs(15);
 const BYTES_PER_SECOND: u64 = 256 * 1024;
-const CHUNK: usize = 256 * 1024;
 
 #[derive(Clone, Debug)]
 pub enum Store {
-    Disk(Arc<Disk>),
-    Folder(Arc<Disk>),
+    Disk(Files),
+    Folder(Files),
     S3(Arc<S3>),
 }
 
@@ -63,7 +63,10 @@ pub enum Failed {
 
 impl From<io::Error> for Failed {
     fn from(error: io::Error) -> Failed {
-        Failed::Io(error)
+        match error.kind() {
+            io::ErrorKind::TimedOut => Failed::Late,
+            _ => Failed::Io(error),
+        }
     }
 }
 
@@ -85,6 +88,30 @@ pub async fn within<T>(
             "the object store stalled",
         ))
     })
+}
+
+pub async fn answered<T>(
+    limit: Duration,
+    work: impl Future<Output = io::Result<T>>,
+) -> Result<T, Failed> {
+    match tokio::time::timeout(limit, work).await {
+        Ok(answer) => Ok(answer?),
+        Err(_) => Err(Failed::Late),
+    }
+}
+
+// The bytes one store gives another, and whether it still owes some or failed to give them, which
+// is no failure of the store that takes them.
+pub fn given(bytes: ByteStream) -> (ByteStream, Arc<AtomicBool>) {
+    let owed = Arc::new(AtomicBool::new(false));
+    let told = owed.clone();
+    let bytes = stream::unfold((bytes, told), |(mut bytes, told)| async move {
+        told.store(true, Ordering::Release);
+        let chunk = bytes.next().await;
+        told.store(matches!(chunk, Some(Err(_))), Ordering::Release);
+        Some((chunk?, (bytes, told)))
+    });
+    (bytes.boxed(), owed)
 }
 
 pub fn idle_limited(bytes: ByteStream, idle: Duration) -> ByteStream {
@@ -169,7 +196,7 @@ impl Gate {
     pub async fn outlast<T, W>(
         self: &Arc<Gate>,
         hash: &Hash,
-        deadline: Duration,
+        given_up: impl Future<Output = ()>,
         work: W,
     ) -> Result<T, Failed>
     where
@@ -191,18 +218,17 @@ impl Gate {
             hash: hash.clone(),
             phase,
         };
-        let joined = match tokio::time::timeout(deadline, &mut task).await {
-            Ok(joined) => joined,
-            Err(_) => {
+        let joined = tokio::select! {
+            biased;
+            joined = &mut task => joined,
+            () = given_up => {
                 if waiting.leave() {
                     return Err(Failed::Late);
                 }
                 task.await
             }
         };
-        joined
-            .map_err(|error| Failed::Io(io::Error::other(error)))?
-            .map_err(Failed::Io)
+        Ok(joined.map_err(io::Error::other)??)
     }
 }
 
@@ -307,29 +333,18 @@ pub fn ended_short(bytes: ByteStream, length: u64) -> ByteStream {
         .boxed()
 }
 
-pub fn file_stream(file: std::fs::File, first: u64, length: u64, threads: &Threads) -> ByteStream {
-    use std::os::unix::fs::FileExt;
-    let read = (Arc::new(file), threads.clone());
-    stream::unfold((read, first, length), |(from, at, left)| async move {
+pub fn file_stream(file: FolderFile, first: u64, length: u64) -> ByteStream {
+    stream::unfold((file, first, length), |(file, at, left)| async move {
         if left == 0 {
             return None;
         }
-        let want = usize::try_from(left).map_or(CHUNK, |left| left.min(CHUNK));
-        let (file, threads) = &from;
-        let reader = file.clone();
-        let read = threads.run(move || {
-            let mut buffer = vec![0; want];
-            let count = reader.read_at(&mut buffer, at)?;
-            buffer.truncate(count);
-            Ok(buffer)
-        });
-        let chunk = match read.await {
-            Ok(buffer) if !buffer.is_empty() => buffer,
-            Ok(_) => return Some((Err(io::ErrorKind::UnexpectedEof.into()), (from, at, 0))),
-            Err(error) => return Some((Err(error), (from, at, 0))),
-        };
-        let count = chunk.len() as u64;
-        Some((Ok(Bytes::from(chunk)), (from, at + count, left - count)))
+        match file.read_at(at, left).await {
+            Ok(chunk) => {
+                let count = chunk.len() as u64;
+                Some((Ok(Bytes::from(chunk)), (file, at + count, left - count)))
+            }
+            Err(error) => Some((Err(error), (file, at, 0))),
+        }
     })
     .boxed()
 }
@@ -343,31 +358,33 @@ pub fn not_the_blob() -> io::Error {
 
 /// Writes a stream to the disk store, and places it only once it hashes to `hash`.
 pub async fn place_on_disk(
-    disk: Arc<Disk>,
+    files: Files,
     hash: Hash,
     size: u64,
     mut bytes: ByteStream,
 ) -> io::Result<()> {
-    let mut staged = disk.run(Disk::stage).await?;
+    let mut staged = files.run(Disk::stage).await?;
     while let Some(chunk) = bytes.next().await {
         let chunk = chunk?;
-        staged = disk
+        staged = files
             .run(move |_| staged.append(&chunk).map(|()| staged))
             .await?;
     }
-    disk.run(move |disk| {
-        let sealed = staged.seal()?;
-        if sealed != hash || staged.size() != size {
-            return Err(not_the_blob());
-        }
-        disk.publish(&mut staged, &hash)
-    })
-    .await
+    files
+        .run(move |disk| {
+            let sealed = staged.seal()?;
+            if sealed != hash || staged.size() != size {
+                return Err(not_the_blob());
+            }
+            disk.publish(&mut staged, &hash)
+        })
+        .await
 }
 
 #[cfg(test)]
 mod tests {
     use tokio::sync::oneshot;
+    use tokio::time::sleep;
 
     use super::*;
 
@@ -383,7 +400,9 @@ mod tests {
             Ok(())
         };
 
-        let late = gate.outlast(&hash, Duration::from_millis(20), work).await;
+        let late = gate
+            .outlast(&hash, sleep(Duration::from_millis(20)), work)
+            .await;
         assert!(matches!(late, Err(Failed::Late)));
         assert!(gate.unfinished(&hash));
 
@@ -411,7 +430,7 @@ mod tests {
 
         let waited = tokio::time::timeout(
             Duration::from_millis(20),
-            gate.outlast(&hash, Duration::from_secs(60), work),
+            gate.outlast(&hash, sleep(Duration::from_secs(60)), work),
         )
         .await;
         assert!(waited.is_err());
@@ -431,13 +450,13 @@ mod tests {
         let gate = Arc::new(Gate::default());
         let hash = Hash::from_digest(&Sha256::digest(b"quick"));
         let answer = gate
-            .outlast(&hash, Duration::from_secs(5), async { Ok(7) })
+            .outlast(&hash, sleep(Duration::from_secs(5)), async { Ok(7) })
             .await;
         assert!(matches!(answer, Ok(7)));
         assert!(!gate.unfinished(&hash));
 
         let failed = gate
-            .outlast(&hash, Duration::from_secs(5), async {
+            .outlast(&hash, sleep(Duration::from_secs(5)), async {
                 Err::<(), _>(io::Error::other("refused"))
             })
             .await;
@@ -454,7 +473,7 @@ mod tests {
             std::future::pending::<io::Result<()>>(),
         );
         let late = gate
-            .outlast(&hash, Duration::from_millis(20), stalled)
+            .outlast(&hash, sleep(Duration::from_millis(20)), stalled)
             .await;
         assert!(matches!(late, Err(Failed::Late)));
         let began = std::time::Instant::now();
@@ -462,6 +481,24 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(!gate.unfinished(&hash));
+    }
+
+    #[tokio::test]
+    async fn bytes_one_store_owes_another_are_told_from_those_it_gave() {
+        let failed = stream::once(async { Err(io::Error::other("unread")) });
+        for (source, given_first, owes) in [
+            (stream::empty().boxed(), 2, false),
+            (failed.boxed(), 2, true),
+            (stream::pending().boxed(), 2, true),
+            (stream::pending().boxed(), 1, false),
+        ] {
+            let first = stream::once(async { Ok(Bytes::from_static(b"some")) });
+            let (mut bytes, owed) = given(first.chain(source).boxed());
+            for _ in 0..given_first {
+                let _ = tokio::time::timeout(Duration::from_millis(10), bytes.next()).await;
+            }
+            assert_eq!(owed.load(Ordering::Acquire), owes);
+        }
     }
 
     #[tokio::test]

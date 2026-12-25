@@ -1,8 +1,7 @@
 //! Spools archive rows while keeping their cross-row indexes in memory.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fs::File;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, Write};
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -17,9 +16,10 @@ use crate::app::archive::{
     BLOBS, EDGES, ENTRIES, FILES, FORMAT, INSTANCE, ITEMS, MANIFEST, ROW_VERSIONS_SINCE, ROWS,
     VERSION, VERSIONS, checks,
 };
-use crate::app::blobs::Hash;
+use crate::app::blobs::files::{CHUNK, FolderFile};
 use crate::app::blobs::references::listing;
 use crate::app::blobs::restore::{Arriving, Named, Sealed, Spool};
+use crate::app::blobs::{Hash, Scratch, no_working_file};
 use crate::app::catalog::{Catalog, Origin};
 use crate::app::items::restored::restored_source;
 use crate::app::refusal::{Code, Refusal, Result};
@@ -1063,7 +1063,8 @@ enum Entry {
     Manifest(Vec<u8>),
     Lines {
         decoder: Box<MultiGzDecoder<Splitter>>,
-        spool: BufWriter<File>,
+        spool: FolderFile,
+        unwritten: Vec<u8>,
     },
     Blob {
         name: String,
@@ -1083,7 +1084,7 @@ pub struct Intake {
     disorder: Option<String>,
     manifest: Option<Manifest>,
     rows: Option<Rows>,
-    spools: [Option<crate::app::blobs::Scratch>; LINE_FILES.len()],
+    spools: [Option<Scratch>; LINE_FILES.len()],
     carried: Vec<(Sealed, String)>,
     blob_entries: u64,
     skipped: Vec<String>,
@@ -1181,12 +1182,12 @@ impl Intake {
                 rows.begin_rows()?;
             }
             let scratch = self.spools[file.slot()]
-                .as_mut()
+                .as_ref()
                 .ok_or_else(|| Refusal::internal("a restore's spool was lost"))?;
-            let spool = BufWriter::new(scratch.file().try_clone().map_err(spooled)?);
             self.entry = Entry::Lines {
                 decoder: Box::new(MultiGzDecoder::new(Splitter::new(file, rows))),
-                spool,
+                spool: scratch.file(),
+                unwritten: Vec::new(),
             };
             return Ok(());
         }
@@ -1239,9 +1240,18 @@ impl Intake {
                 held.extend_from_slice(bytes);
                 Ok(())
             }
-            Entry::Lines { decoder, spool } => {
-                self.spool.room(bytes.len() as u64)?;
-                spool.write_all(bytes).map_err(spooled)?;
+            Entry::Lines {
+                decoder,
+                spool,
+                unwritten,
+            } => {
+                unwritten.extend_from_slice(bytes);
+                if unwritten.len() >= CHUNK {
+                    self.spool.room(unwritten.len() as u64)?;
+                    spool
+                        .append(std::mem::take(unwritten))
+                        .map_err(no_working_file)?;
+                }
                 decode(decoder, bytes)
             }
             Entry::Blob { arriving, .. } => arriving.append(&self.spool, bytes),
@@ -1259,8 +1269,13 @@ impl Intake {
                 self.manifest = Some(read);
                 Ok(())
             }
-            Entry::Lines { decoder, mut spool } => {
-                spool.flush().map_err(spooled)?;
+            Entry::Lines {
+                decoder,
+                mut spool,
+                unwritten,
+            } => {
+                self.spool.room(unwritten.len() as u64)?;
+                spool.append(unwritten).map_err(no_working_file)?;
                 self.rows = Some(decoded(*decoder)?);
                 Ok(())
             }
@@ -1270,7 +1285,7 @@ impl Intake {
                 mime_type,
                 arriving,
             } => {
-                let sealed = arriving.seal()?;
+                let sealed = arriving.seal(&self.spool)?;
                 if sealed.hash == hash {
                     self.carried.push((sealed, mime_type));
                 } else {
@@ -1425,10 +1440,6 @@ pub fn definitions_kept(
         &rows.registrations.edge_types,
     )?;
     Ok((types.kept, edge_types.kept))
-}
-
-fn spooled(error: io::Error) -> Refusal {
-    crate::app::blobs::restore::unwritten(error)
 }
 
 /// A type that is not printable ASCII becomes no named type, as an upload naming none does.

@@ -278,7 +278,7 @@ impl Tally {
     }
 }
 
-fn blocked(error: tokio::task::JoinError) -> Refusal {
+fn blocked(error: std::io::Error) -> Refusal {
     Refusal::internal(&format!("a file reading did not finish: {error}"))
 }
 
@@ -499,19 +499,15 @@ enum Step {
     Refunded,
 }
 
-/// The reading itself, on a thread of its own: the file is read in a process of its own too.
+// It keeps one of the folder's threads until the process that reads the file ends.
 async fn read_blocking(
     file: Opened,
     mime: String,
     options: Options,
 ) -> Result<std::result::Result<Reading, Unread>> {
-    tokio::task::spawn_blocking(move || {
-        let read = marfa_enrichment::read(file.file(), &mime, &options);
-        file.close();
-        read
-    })
-    .await
-    .map_err(blocked)
+    file.read(move |file| marfa_enrichment::read(file, &mime, &options))
+        .await
+        .map_err(blocked)
 }
 
 async fn one(

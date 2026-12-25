@@ -5,12 +5,17 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use futures_util::FutureExt as _;
+use futures_util::future::{BoxFuture, Shared};
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
+use tokio::task::AbortHandle;
 
 use super::App;
 use super::backups::BackupHealth;
 use super::blobs::bytes_in_words;
+use super::blobs::disk::Disk;
+use super::blobs::files::Files;
 use super::clock::Standing;
 use super::faults::{FAIL_HEALTH_WRITE, HOLD_DISK_PROBE, REFUSE_BLOB_STORE, Volume};
 use super::instance;
@@ -180,10 +185,50 @@ enum Attempt {
     Finished(Instant, Component),
 }
 
-/// The write probe's last attempt, which answers for the calls around it.
+// A look at a folder that does not answer keeps its thread, so the calls that come meanwhile
+// share it and start none.
+struct Look<T>(Mutex<Option<(AbortHandle, Answer<T>)>>);
+
+type Answer<T> = Shared<BoxFuture<'static, Option<T>>>;
+
+impl<T> Default for Look<T> {
+    fn default() -> Look<T> {
+        Look(Mutex::default())
+    }
+}
+
+impl<T: Clone + Send + Sync + 'static> Look<T> {
+    // `None` when there is no answer within the probe's wait.
+    async fn ask(
+        &self,
+        files: &Files,
+        look: impl FnOnce(&Disk) -> T + Send + 'static,
+    ) -> Option<T> {
+        let answer = {
+            let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            match &*last {
+                Some((look, answer)) if !look.is_finished() => answer.clone(),
+                _ => {
+                    let files = files.clone();
+                    let look =
+                        tokio::spawn(async move { files.run(move |disk| Ok(look(disk))).await });
+                    let task = look.abort_handle();
+                    let answer = look.map(|ended| ended.ok()?.ok()).boxed().shared();
+                    *last = Some((task, answer.clone()));
+                    answer
+                }
+            }
+        };
+        tokio::time::timeout(PROBE_WAIT, answer).await.ok()?
+    }
+}
+
 #[derive(Default)]
 pub struct Health {
+    /// The write probe's last attempt, which answers for the calls around it.
     attempt: Mutex<Attempt>,
+    disk: Look<([Measured; 2], u64)>,
+    blob_storage: Look<Option<(Status, String)>>,
 }
 
 impl Health {
@@ -288,8 +333,9 @@ pub(super) async fn bounded<T: Send + 'static>(
 }
 
 async fn disk(app: &Arc<App>) -> Component {
-    let app = app.clone();
-    let measured = bounded(move || {
+    let looking = app.clone();
+    let look = move |disk: &Disk| {
+        let app = looking;
         app.faults.hold_blocking(HOLD_DISK_PROBE);
         let start = &app.settings.start;
         let free = |volume: Volume, path: &Path| match app.faults.free(volume) {
@@ -300,7 +346,7 @@ async fn disk(app: &Arc<App>) -> Component {
             Some(set) => set,
             None => volume::size_bytes(path),
         };
-        let (database_folder, blob_folder) = (start.database.folder(), &start.blob_path);
+        let (database_folder, blob_folder) = (start.database.folder(), disk.root());
         let reserve = app
             .settings
             .live()
@@ -318,8 +364,8 @@ async fn disk(app: &Arc<App>) -> Component {
             ),
         ];
         (volumes, reserve)
-    })
-    .await;
+    };
+    let measured = app.health.disk.ask(app.blobs.files(), look).await;
     let Some((volumes, reserve)) = measured else {
         return Component::silent("free space read");
     };
@@ -359,19 +405,19 @@ fn judge_disk(volumes: [Measured; 2], reserve: u64) -> Component {
 }
 
 async fn blob_storage(app: &Arc<App>) -> Component {
-    let app = app.clone();
-    let looked = bounded(move || {
-        app.faults.hold_blocking(HOLD_DISK_PROBE);
-        if app.faults.refusing(REFUSE_BLOB_STORE) || !app.blobs.folder_reachable() {
+    let faults = app.faults.clone();
+    let look = move |disk: &Disk| {
+        faults.hold_blocking(HOLD_DISK_PROBE);
+        if faults.refusing(REFUSE_BLOB_STORE) || !disk.reachable() {
             return Some((
                 Status::Down,
                 "the blob folder is missing or holds no marker of this store".to_string(),
             ));
         }
-        if let Some(why) = app.blobs.folder_unwritable() {
-            return Some((Status::Down, why));
+        if let Some(unwritable) = disk.unwritable() {
+            return Some((Status::Down, unwritable.why));
         }
-        app.blobs.folder_shared().map(|fs| {
+        disk.shared().map(|fs| {
             (
                 Status::Degraded,
                 format!(
@@ -380,9 +426,8 @@ async fn blob_storage(app: &Arc<App>) -> Component {
                 ),
             )
         })
-    })
-    .await;
-    match looked {
+    };
+    match app.health.blob_storage.ask(app.blobs.files(), look).await {
         Some(None) => Component::ok(None),
         Some(Some((status, fault))) => Component::not_ok(status, fault),
         None => Component::silent("blob folder answer"),

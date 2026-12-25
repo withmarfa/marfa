@@ -117,6 +117,7 @@ pub struct App {
     pub limiter: Limiter,
     pub refusal_records: auth::allowance::RefusalRecords,
     pub metrics: metrics::Permit,
+    pub archiving: archive::Permit,
     pub passwords: Passwords,
     pub housekeeping: Housekeeping,
     pub backups: backups::Backups,
@@ -251,15 +252,14 @@ impl App {
         )
         .await?;
         if blobs.folder_opened() {
-            let opened = blobs
-                .with_folder(|dir| dir.try_clone())
-                .transpose()
+            blobs
+                .files()
+                .run(move |disk| Ok(disk.with_dir(|dir| kept.blobs_opened(dir))))
+                .await
                 .map_err(|error| {
                     Failure::start(format!("The blob folder could not be opened: {error}"))
-                })?;
-            if let Some(opened) = opened {
-                blocking(move || kept.blobs_opened(&opened)).await?;
-            }
+                })?
+                .transpose()?;
         }
         db.write(Write::own(), move |tx| {
             catalog::reconcile(tx, &at)?;
@@ -297,6 +297,7 @@ impl App {
             limiter: Limiter::default(),
             refusal_records: auth::allowance::RefusalRecords::default(),
             metrics: metrics::Permit::default(),
+            archiving: archive::Permit::default(),
             passwords: Passwords::default(),
             housekeeping: Housekeeping::default(),
             backups: backups::Backups::default(),

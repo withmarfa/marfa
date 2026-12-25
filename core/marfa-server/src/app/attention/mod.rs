@@ -305,7 +305,7 @@ async fn healthy(app: &Arc<App>) -> Result<Vec<Concern>> {
     found.extend(backing(report.backups()));
     if let Some(folder) = app.blobs.folder() {
         let looked = folder.run(|folder| {
-            let mut found = locking(&folder.files());
+            let mut found = locking(&folder.disk());
             found.extend(claim_kept(folder));
             Ok(found)
         });

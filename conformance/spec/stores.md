@@ -232,6 +232,28 @@ Where the blob folder is on a network file system, the server MUST answer the `b
 
 **Tests:** `compliance/one-server.test.ts › answers blob storage as degraded naming the network file system, where a server whose blob folder is local answers it as ok`.
 
+### `stores/folder-silent-serves`
+
+While the blob folder does not answer, when a request that needs nothing in the folder arrives, the server MUST answer it as it does while the folder answers.
+
+**Reason:** the folder can be on a disk or a network share that hangs, and an owner's items, sync and sign-in do not depend on it, however many health checks and file reads wait for it.
+
+**Tests:** `compliance/blob-folder-silent.test.ts › answers what needs no file while the blob folder does not answer, however many health checks and file reads wait for it, and serves and takes files once it does`, `› answers 503 blob_store_unavailable to an export and a restore the silence catches, and takes other writes again`.
+
+### `stores/folder-silent-caught`
+
+If the blob folder stops answering while the server uses it for a `GET /export?format=archive` whose body has not begun or for a `POST /restore`, then the server MUST answer the request with `503 blob_store_unavailable`.
+
+**Reason:** an export and a restore keep their working files in the folder, and a restore keeps every other write out until it ends, so neither waits for a folder that may never answer.
+
+**Tests:** `compliance/blob-folder-silent.test.ts › answers 503 blob_store_unavailable to an export and a restore the silence catches, and takes other writes again`.
+
+### `stores/folder-silent-returns`
+
+When a blob folder that did not answer answers again, the server MUST serve and store blobs in it again, without a restart.
+
+**Tests:** `compliance/blob-folder-silent.test.ts › answers what needs no file while the blob folder does not answer, however many health checks and file reads wait for it, and serves and takes files once it does`.
+
 ### `stores/unread-setting-folder-returns`
 
 When the folder of the disk store that `stores/unread-setting-store-kept` keeps listed holds that store's marker again and `stores/returned-folder-taken` does not describe it, the server MUST serve and store blobs through that store, without a restart.
@@ -592,7 +614,7 @@ If an attached store leaves a write of a blob's bytes from a run of `blob-replic
 
 While a write or a deletion of a blob's bytes that the server stopped waiting for has neither been answered by its store nor given up by the server, the server MUST count the blob's copy in `remaining` on each run of `blob-replicate` without asking any store to write or delete the blob.
 
-**Reason:** a run that asked the store again would hang on it as the first did. On the disk a blob's bytes have one file, so a late deletion there could remove a copy made meanwhile, and the server never gives up a request to the disk. The server gives up a request to an object store at four times the time it allowed, and one that lands after that names an object that no recorded copy uses (`stores/object-per-write`).
+**Reason:** a run that asked the store again would hang on it as the first did. On the disk a blob's bytes have one file, so a late deletion there could remove a copy made meanwhile, and the server never gives up a request that the disk has begun. The server gives up a request to an object store at four times the time it allowed, and one that lands after that names an object that no recorded copy uses (`stores/object-per-write`).
 
 **Tests:** `compliance/blob-store-silent.test.ts › leaves the deletion queued, skips the blob in later runs without waiting, refuses an upload and a restore of its bytes, and keeps the copy made once the delete ends`, `› finishes the run, counts the copy in remaining, skips the blob in later runs without waiting, and refuses an upload of its bytes`.
 
@@ -890,7 +912,7 @@ When `GET /blobs/{hash}` or a link the instance serves reads the bytes of a blob
 
 **Reason:** a store that cannot answer says nothing of the bytes, so `404 blob_not_found` would claim they are gone.
 
-**Tests:** `compliance/blob-store-folders.test.ts › strikes nothing, answers 503 for the blob while no store can, and serves it again when the folder returns`, `› strikes nothing while an empty folder stands where the store was, as a mount point does without its drive`, `compliance/blob-store-silent.test.ts › answers 503 blob_store_unavailable when no store opens the bytes, and serves them from a store that does`, `compliance/destination-settings.test.ts › starts over a missing or empty blob folder while a stored backup_path does not read, leaves the folder and its store alone, and serves the files once the folder returns`.
+**Tests:** `compliance/blob-store-folders.test.ts › strikes nothing, answers 503 for the blob while no store can, and serves it again when the folder returns`, `› strikes nothing while an empty folder stands where the store was, as a mount point does without its drive`, `compliance/blob-store-silent.test.ts › answers 503 blob_store_unavailable when no store opens the bytes, and serves them from a store that does`, `compliance/destination-settings.test.ts › starts over a missing or empty blob folder while a stored backup_path does not read, leaves the folder and its store alone, and serves the files once the folder returns`, `compliance/blob-folder-silent.test.ts › answers what needs no file while the blob folder does not answer, however many health checks and file reads wait for it, and serves and takes files once it does`.
 
 ### `stores/read-no-answer`
 
