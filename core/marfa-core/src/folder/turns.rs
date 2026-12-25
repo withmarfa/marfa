@@ -36,6 +36,7 @@ pub struct Progress {
     replay: Option<store::LogPosition>,
     owed_reads: usize,
     unchecked_writes: usize,
+    judged: usize,
 }
 
 impl Folder {
@@ -47,6 +48,7 @@ impl Folder {
             replay: store::log_position(&conn)?,
             owed_reads: store::owed_read_backs(&conn)?.len(),
             unchecked_writes: store::restored::unseen_count(&conn)?,
+            judged: store::restored::judged_count(&conn)?,
         })
     }
 }

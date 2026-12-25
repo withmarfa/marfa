@@ -7,7 +7,7 @@ use crate::scripted::{self, Answer, Scripted, Then};
 use crate::stop_tests::copy;
 use crate::{Completeness, Core, CoreError, Edit, HydrateReport, SliceTier, store};
 
-const TOO_OLD: &str = "event: catchup_too_old\ndata: {\"event_type\":\"catchup_too_old\",\"min_retained_id\":\"50\",\"requested\":\"10\"}\n\n";
+pub(crate) const TOO_OLD: &str = "event: catchup_too_old\ndata: {\"event_type\":\"catchup_too_old\",\"min_retained_id\":\"50\",\"requested\":\"10\"}\n\n";
 
 pub(crate) fn row(id: &str, version: i64, edges: &[(&str, &str)]) -> Value {
     let payload: Value = serde_json::from_str(&scripted::item_payload(

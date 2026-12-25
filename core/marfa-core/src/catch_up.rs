@@ -215,7 +215,7 @@ fn adopt(
     }
 }
 
-fn whole_stream(core: &Core) -> Duration {
+pub(crate) fn whole_stream(core: &Core) -> Duration {
     match crate::fault::named("whole-stream").and_then(|millis| millis.parse().ok()) {
         Some(millis) => Duration::from_millis(millis),
         None => core.watch.follow_pace().whole_stream,
@@ -837,7 +837,7 @@ fn opened_again(
 }
 
 // ureq 3.6 gives a body read past its limit as `ErrorKind::Other` around its own timeout (`Error::into_io`).
-fn past_its_bound(error: &io::Error) -> bool {
+pub(crate) fn past_its_bound(error: &io::Error) -> bool {
     error
         .get_ref()
         .and_then(|inner| inner.downcast_ref::<ureq::Error>())

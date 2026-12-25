@@ -1168,6 +1168,46 @@ When a pull finds that the copy holds an item at a lower version than the folder
 
 **Tests:** `device/folders-unproven.test.ts › stops the folder where its copy no longer holds a file's recorded version, and writes, sends and asks for nothing`, `device/folders-rolled-back-live.test.ts › stops at %s, with the key's reach %s, where the server was put back to before the edit, and keeps the edit`, `device/folders-unproven-restores.test.ts › sends an edit of a file whose version the restored server %s only where the content is the same, and otherwise stops the folder`.
 
+### `folder-setup/restored-refill-judged`
+
+If a hydration that fills a folder's copy again finds that the server has lost a create or an edit from the folder that no event has shown, as `device/expire-write-lost` gives, and the server holds the item, or holds the edge at the version the answer gave or an earlier one, then a device MUST stop the folder under `folder-setup/restored-stops`.
+
+**Reason:** where a run ended between the server's answer to an edit and the read of the item, the copy holds the item as it was before the edit. A server restored to before the edit holds that version too, so comparing the copy's row shows nothing, and another client's edit since takes the item to the answer's version or past it. A server that holds no such item proves nothing (`folder-setup/restored-item-not-given`), and a link keeps no history, so a later version of one is another writer's.
+
+**Tests:** `device/folders-rolled-back-live.test.ts › stops at %s, with the key's reach %s, where another client then edited the note %s times on the server put back, and keeps the edit`.
+
+### `folder-setup/restored-refill-judged-again`
+
+When a hydration that fills a folder's copy again starts afresh after one that did not complete, a device MUST judge again under `folder-setup/restored-refill-judged` each write that the earlier one found the server to hold.
+
+**Reason:** a server can be put back between the two, and a log that aged past the cursor of the first shows no restore. What a hydration found stands while that hydration goes on from its cursor, which the log still holds, so that one that a rate limit ends asks only for the rest. It stands for good once the hydration completes.
+
+**Tests:** `device/folders-rolled-back-live.test.ts › stops at a refill that starts afresh, where a cut one had found the edit held, the server was then put back to before it and its log aged`.
+
+### `folder-setup/restored-item-not-given`
+
+While a file of a folder is bound to an item that the server does not give a hydration which fills the folder's copy again, a device MUST keep the answer to a write from the folder to that item that no event has shown, and judge it under `folder-setup/restored-refill-judged` at the hydration that brings the item.
+
+**Reason:** a purge, a restore to before the item was made and a key that no longer reads the item's type all answer `404 item_not_found`. None of them shows that the server kept the write, and a pull writes over the file once a later hydration brings the item. The device asks for the item once and then waits until a hydration brings it, so the answers it keeps cost no request and are no more than the writes to the items its files name. An event of the item, as an archive that the owner restores gives, shows that the server holds it again, so the catch-up that takes the event judges the answer at the log's head (`device/expire-write-lost`) and the wait ends.
+
+**Tests:** `device/folders-rolled-back-live.test.ts › stops at the push that brings the note back, where the key lost its reach of notes after the server was put back`, `› judges an edit at the pull that takes the note back, where a refill found the note purged and the owner then restored an archive from %s the edit`.
+
+### `folder-setup/restored-history-silent`
+
+If a catch-up or a hydration of a folder's copy finds the item of a write from the folder that no event has shown at a later version than the answer gave, and the item's history does not hold the answer's version or its read is refused as `device/expire-write-unreadable` gives, then a device MUST hold the item's file as `folder-files/unproven-held` gives, unless the server's log still holds the last event the copy took and, after it, an event with the version and fingerprint of the answer and no `item.purged` of the item at or after that event.
+
+**Reason:** the version thinner removes a version from a server that kept the write and from a restored one alike, so its absence proves neither and stops no folder (`folder-setup/restored-false-alarm`). An event of the write shows that the server kept it, and the folder takes the later version. A purge ends what the events before it show, since an archive the owner restores can bring the item back as it was before the write. Without such an event, the file can hold work that the server lost, so a pull writes nothing over the file until the device has compared its text with the item, the item's history and its conflicted copies (`folder-files/unproven-different-copy`).
+
+**Tests:** `device/folders-rolled-back-live.test.ts › writes no other text over an edit that neither the thinned history nor the log shows at %s, and keeps it as a conflicted copy`, `› writes no other text over any of %s edits that the thinned history does not show, where a send came first`, `› writes no other text over an edit at a refill where another client purged the note, the owner restored an archive from before the edit and the history was thinned`, `› takes another client's edit through a refill of a server not put back, where the note's history is then %s`.
+
+### `folder-setup/restored-aged-history-silent`
+
+When a device fills a folder's copy again and the server's log no longer holds the copy's cursor, and the copy holds an item at the version and fingerprint the server answered for the last write from the folder to that item whose answer the device keeps (`device/receipt-shown-kept`), a device MUST hold the item's file as `folder-files/unproven-held` gives where the server holds the item at a later version and its history does not hold that version or its read is refused as `device/expire-write-unreadable` gives.
+
+**Reason:** a log that aged past the cursor shows neither the write nor a restore, and a thinned history looks the same on a server that kept the write and on a restored one, so taking the later version can write over the only copy of what the person wrote. The device then compares the file's text as for any file whose base is unproven, and keeps it as a conflicted copy where nothing matches. An edit answered more than 30 days before is not checked (`device/restored-aged-cursor-checked`).
+
+**Tests:** `device/folders-rolled-back-live.test.ts › writes no other text over an edit the folder read back at %s, where the log then aged past it and the history was thinned`.
+
 ### `folder-setup/own-write-unread`
 
 While a folder's copy holds an item at a lower version than the server's answer to a write from the folder gave, with the read after that answer still to be made and no catch-up completed since the answer, a device MUST NOT queue a change from a file of the folder or write a file into its directory.
@@ -1200,9 +1240,9 @@ While a connection to a folder's server has not passed its restore checks, the c
 
 ### `folder-setup/restored-check-made-again`
 
-When a restore check made before a send passes, a device MUST check again, before the first send of the folder's next run, each write the check covered, except one it read from the item or edge itself while more than 10 writes waited for the check.
+When a restore check made before a send passes, a device MUST check again, before the first send of the folder's next run, each write the check covered, except one it found held by a read of the item or edge itself while more than 10 writes waited for the check.
 
-**Reason:** a run can check, have nothing answered and end, as a push does when it waits out a rate limit (`folder-sync/command-rate-limit-waits`). A server put back in that time to a point after the copy's last event gives a log that agrees with the copy, so only the check of those writes finds what it lost. Where more than 10 writes wait, the device reads the log from the copy's last event and reads from its item or edge only a write no event there showed: one the log let go, or one whose event did not come before the stream broke off. It does not read that one again, so that a check a rate limit ends has less to read the next time. A server put back after that to a point after the copy's last event, and before the folder's next catch-up, is not found by that write.
+**Reason:** a run can check, have nothing answered and end, as a push does when it waits out a rate limit (`folder-sync/command-rate-limit-waits`). A server put back in that time to a point after the copy's last event gives a log that agrees with the copy, so only the check of those writes finds what it lost. Where more than 10 writes wait, the device reads the log from the copy's last event and reads from its item or edge only a write no event there showed: one the log let go, or one whose event did not come before the stream broke off. One the read shows is not read again, so that a check a rate limit ends has less to read the next time. One the read leaves open, because the item's history no longer holds its version, is checked again, and the next catch-up holds its file (`folder-setup/restored-history-silent`). A server put back after that to a point after the copy's last event, and before the folder's next catch-up, is not found by that write.
 
 **Tests:** `device/folders-rolled-back-live.test.ts › stops at the next push with %s edits the server lost, and sends nothing`, `› stops after the wait of one push, where the server was put back while it waited, and sends nothing`.
 
@@ -1282,7 +1322,7 @@ While a folder's server holds every change the folder sent or received, a device
 
 **Reason:** a server that restarts on the same data, another client that moves to the bin or purges an item the folder wrote, another writer's delete of a link the folder wrote or later version of an item or a link it wrote, a log that aged past the copy's cursor and a fingerprint withheld from the key each change nothing the folder took. An item the folder just made or edited, whose read a rate limit then refused, is held as it was before the write until the read is made (`folder-setup/own-write-unread`). A row the server lacks proves nothing, since a purge or a delete leaves the same absence, and a link keeps no history, so a later version with another fingerprint is another writer's change. The checks compare content by fingerprint, so the same values spelled another way are the same.
 
-**Tests:** `device/folders-rolled-back-live.test.ts › goes on after its server restarts on the same data`, `› goes on after another client moves a note this folder wrote to the bin and purges it`, `› stops the Mac whose writes the server lost and lets the Mac that lost nothing go on, then follows the first Mac's re-add`, `› goes on when another writer changes a note and its link after this folder sent them, and a refill runs before the folder takes its own events`, `device/folders-frontmatter.test.ts › makes the edge a gone move's line asks for at the next drain, where the first one stops`, `device/folders-unproven-restores.test.ts › sends an edit of a file whose version the restored server %s only where the content is the same, and otherwise stops the folder`, `device/folders.test.ts › does not take a server for a restored one when a rate limit refuses the read of an item it just made`, `› does not take a server for a restored one when a rate limit refuses the read of an item whose %s it just edited`.
+**Tests:** `device/folders-rolled-back-live.test.ts › goes on after its server restarts on the same data`, `› goes on after another client moves a note this folder wrote to the bin and purges it`, `› stops the Mac whose writes the server lost and lets the Mac that lost nothing go on, then follows the first Mac's re-add`, `› goes on when another writer changes a note and its link after this folder sent them, and a refill runs before the folder takes its own events`, `› takes another client's edit through a refill of a server not put back, where the note's history is then %s`, `device/folders-frontmatter.test.ts › makes the edge a gone move's line asks for at the next drain, where the first one stops`, `device/folders-unproven-restores.test.ts › sends an edit of a file whose version the restored server %s only where the content is the same, and otherwise stops the folder`, `device/folders.test.ts › does not take a server for a restored one when a rate limit refuses the read of an item it just made`, `› does not take a server for a restored one when a rate limit refuses the read of an item whose %s it just edited`.
 
 ### `folder-setup/remove-names-folder`
 

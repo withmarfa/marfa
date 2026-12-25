@@ -741,6 +741,9 @@ pub(crate) fn receipts_seen_in(
             gone,
         )?;
     }
+    if row.subject == Subject::Item {
+        judge_after(conn, row.id, gone)?;
+    }
     for receipt in shown_by(conn, kind, payload, life)? {
         if receipt.removal {
             conn.prepare_cached(
@@ -1156,6 +1159,78 @@ pub(crate) fn any_unseen(conn: &Connection) -> Result<bool, CoreError> {
     Ok(rows.is_some() || !unseen_receipts(conn, i64::MAX)?.is_empty())
 }
 
+const WAITS_FOR_ITEM: &str = "waits_for_item/";
+
+const WAITING_FOR_ITEM: &str = "EXISTS (
+  SELECT 1 FROM meta WHERE key = 'waits_for_item/' || answer_receipts.write_id)";
+
+pub(crate) fn waits_for_item(conn: &Connection, receipt: &Receipt) -> Result<bool, CoreError> {
+    Ok(super::meta_get(conn, &format!("{WAITS_FOR_ITEM}{}", receipt.write_id))?.is_some())
+}
+
+/// `folder-setup/restored-item-not-given`: a server that gives no item proves nothing of an answer to it or of the row set aside.
+pub(crate) fn wait_for_item(conn: &Connection, receipt: &Receipt) -> Result<(), CoreError> {
+    super::meta_set(
+        conn,
+        &format!("{WAITS_FOR_ITEM}{}", receipt.write_id),
+        "true",
+    )?;
+    row_judged(conn, &receipt.id)
+}
+
+// An item an event carries is one the server gives again, so its answers wait no longer, and a purge ends what a fill found before it.
+fn judge_after(conn: &Connection, id: &str, purged: bool) -> Result<(), CoreError> {
+    let unshown = "WHERE subject = 'item' AND id = ?1 AND seen = 0";
+    for receipt in receipts_where(conn, unshown, [id])? {
+        if purged {
+            super::meta_delete(conn, &format!("{FILL_JUDGED}write/{}", receipt.write_id))?;
+        } else if waits_for_item(conn, &receipt)? {
+            super::meta_delete(conn, &format!("{WAITS_FOR_ITEM}{}", receipt.write_id))?;
+        }
+    }
+    if purged {
+        super::meta_delete(conn, &format!("{FILL_JUDGED}row/{id}"))?;
+        super::meta_delete(conn, &format!("{FILL_JUDGED}unproven/{id}"))?;
+    }
+    Ok(())
+}
+
+// An answer guards the text of the files bound to its item, so none waits without one.
+fn stop_waiting_unbound(conn: &Connection) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "DELETE FROM meta
+          WHERE key >= ?1 AND key < ?2
+            AND NOT EXISTS (
+              SELECT 1 FROM answer_receipts r
+               WHERE r.write_id = substr(meta.key, length(?1) + 1) AND r.seen = 0
+                 AND (EXISTS (SELECT 1 FROM folder_files WHERE item_id = r.id)
+                      OR EXISTS (SELECT 1 FROM folder_carried WHERE item_id = r.id)))",
+    )?
+    .execute(params![
+        WAITS_FOR_ITEM,
+        super::meta::prefix_end(WAITS_FOR_ITEM)
+    ])?;
+    Ok(())
+}
+
+/// Leaves each answer a later answered write of this device was made from to that later one, which the server holds only where it held the earlier.
+pub(crate) fn leave_to_later(conn: &Connection) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "UPDATE answer_receipts AS earlier SET seen = 1
+          WHERE seen = 0 AND removal = 0
+            AND EXISTS (
+              SELECT 1 FROM answer_receipts later
+               WHERE later.subject = earlier.subject AND later.id = earlier.id
+                 AND later.kind IN ('update_item', 'update_edge')
+                 AND later.version IS NOT NULL AND later.fingerprint IS NOT NULL
+                 AND later.base_version = earlier.version
+                 AND later.base_fingerprint = earlier.fingerprint
+                 AND (later.answered_at, later.write_id) > (earlier.answered_at, earlier.write_id))",
+    )?
+    .execute([])?;
+    Ok(())
+}
+
 /// What the answers of the receipts `r` in `which` name (`device/shown-set-aside`).
 fn named(
     conn: &Connection,
@@ -1231,17 +1306,31 @@ pub(crate) fn receipt_types(
     Ok((types, edge_types))
 }
 
+/// The answers a catch-up reads, without those that wait for an item (`folder-setup/restored-item-not-given`).
 pub(crate) fn unseen_receipts(conn: &Connection, before: i64) -> Result<Vec<Receipt>, CoreError> {
     receipts_where(
         conn,
-        "WHERE seen = 0 AND answered_at < ?1 ORDER BY answered_at",
+        &format!(
+            "WHERE seen = 0 AND answered_at < ?1 AND NOT {WAITING_FOR_ITEM} ORDER BY answered_at"
+        ),
         [before],
+    )
+}
+
+/// The answers no event has shown and the fill under way has not judged.
+pub(crate) fn unjudged_receipts(conn: &Connection) -> Result<Vec<Receipt>, CoreError> {
+    receipts_where(
+        conn,
+        "WHERE seen = 0 AND NOT EXISTS (
+           SELECT 1 FROM meta WHERE key = 'fill_judged/write/' || write_id)
+         ORDER BY answered_at",
+        [],
     )
 }
 
 pub(crate) fn unseen_count(conn: &Connection) -> Result<usize, CoreError> {
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM answer_receipts WHERE seen = 0",
+        &format!("SELECT COUNT(*) FROM answer_receipts WHERE seen = 0 AND NOT {WAITING_FOR_ITEM}"),
         [],
         |row| row.get(0),
     )?;
@@ -1272,6 +1361,57 @@ pub(crate) fn set_aside(conn: &Connection, subject: Subject, id: &str) -> Result
 pub(crate) fn receipt_confirmed(conn: &Connection, receipt: &Receipt) -> Result<(), CoreError> {
     mark_seen(conn, &receipt.write_id)?;
     let_go_shown_of(conn, receipt.subject, &receipt.id)
+}
+
+// What the fill under way found of the writes no event has shown and of the rows set aside. It holds only while that fill goes on: a server put back since can hold them no more.
+const FILL_JUDGED: &str = "fill_judged/";
+
+/// Records that the fill found the server to hold the write, and the item set aside where it is the write's outcome or the writes made from it lead there.
+pub(crate) fn receipt_judged(conn: &Connection, receipt: &Receipt) -> Result<(), CoreError> {
+    super::meta_set(
+        conn,
+        &format!("{FILL_JUDGED}write/{}", receipt.write_id),
+        "true",
+    )?;
+    let row = (receipt.subject, receipt.id.as_str());
+    if let Some((version, print)) = receipt.content_answered()
+        && row.0 == Subject::Item
+        && let Some(held) = held_item(conn, row.1)?.map(|item| RowAt::of_item(&item))
+        && let answered = (version, Some(print))
+        && (answered == (held.version, held.fingerprint.as_deref())
+            || made_from(conn, row, answered, &held)?)
+    {
+        row_judged(conn, row.1)?;
+    }
+    Ok(())
+}
+
+/// Records that the fill needs no comparison of the item set aside.
+pub(crate) fn row_judged(conn: &Connection, id: &str) -> Result<(), CoreError> {
+    super::meta_set(conn, &format!("{FILL_JUDGED}row/{id}"), "true")
+}
+
+/// Records that the fill found nothing to say whether the server kept this device's text of the item.
+pub(crate) fn item_unproven(conn: &Connection, id: &str) -> Result<(), CoreError> {
+    super::meta_set(conn, &format!("{FILL_JUDGED}unproven/{id}"), "true")
+}
+
+pub(crate) fn unproven_items(conn: &Connection) -> Result<Vec<String>, CoreError> {
+    let items = super::meta_under(conn, &format!("{FILL_JUDGED}unproven/"))?;
+    Ok(items.into_iter().map(|(id, _)| id).collect())
+}
+
+pub(crate) fn judged_count(conn: &Connection) -> Result<usize, CoreError> {
+    Ok(super::meta_under(conn, FILL_JUDGED)?.len())
+}
+
+pub(crate) fn forget_judged(conn: &Connection) -> Result<(), CoreError> {
+    super::meta_delete_under(conn, FILL_JUDGED)
+}
+
+pub(crate) fn let_go_of_edges(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute("DELETE FROM held_back WHERE subject = 'edge'", [])?;
+    Ok(())
 }
 
 /// `device/set-aside-let-go`: whether a write of this device that no event has shown gave the row content.
@@ -1359,12 +1499,17 @@ pub(crate) fn hold_before_taking(
 
 pub(crate) fn forget_receipts(conn: &Connection) -> Result<(), CoreError> {
     conn.execute("DELETE FROM answer_receipts", [])?;
+    super::meta_delete_under(conn, WAITS_FOR_ITEM)?;
     forget_events_taken(conn)?;
     crate::restored_rows::forget(conn)
 }
 
 pub(crate) fn forget_change_receipts(conn: &Connection) -> Result<(), CoreError> {
-    conn.execute("UPDATE answer_receipts SET seen = 1 WHERE seen = 0", [])?;
+    stop_waiting_unbound(conn)?;
+    conn.execute(
+        &format!("UPDATE answer_receipts SET seen = 1 WHERE seen = 0 AND NOT {WAITING_FOR_ITEM}"),
+        [],
+    )?;
     super::meta_delete_under(conn, READ_AHEAD)?;
     crate::restored_rows::forget_changes(conn)
 }
@@ -1954,7 +2099,13 @@ fn hold<T: serde::Serialize + serde::de::DeserializeOwned>(
         .execute(params![subject_name(subject), id, text])?;
     if added == 0
         && let Some(held) = held_row::<T>(conn, subject, id)?
-        && made_from(conn, (subject, id), &at(row), &at(&held))?
+        && let now = at(row)
+        && made_from(
+            conn,
+            (subject, id),
+            (now.version, now.fingerprint.as_deref()),
+            &at(&held),
+        )?
     {
         conn.prepare_cached("UPDATE held_back SET row = ?3 WHERE subject = ?1 AND id = ?2")?
             .execute(params![subject_name(subject), id, text])?;
@@ -1966,10 +2117,10 @@ fn hold<T: serde::Serialize + serde::de::DeserializeOwned>(
 fn made_from(
     conn: &Connection,
     (subject, id): (Subject, &str),
-    now: &RowAt,
+    now: (i64, Option<&str>),
     held: &RowAt,
 ) -> Result<bool, CoreError> {
-    if now.version <= held.version {
+    if now.0 <= held.version {
         return Ok(false);
     }
     let receipts = receipts_where(
@@ -1977,7 +2128,7 @@ fn made_from(
         "WHERE subject = ?1 AND id = ?2 AND removal = 0",
         params![subject_name(subject), id],
     )?;
-    let mut reached = (now.version, now.fingerprint.as_deref());
+    let mut reached = now;
     while reached.0 > held.version {
         let base = receipts
             .iter()
@@ -2006,8 +2157,13 @@ fn holds_back(conn: &Connection) -> Result<bool, CoreError> {
         .is_some())
 }
 
+/// The rows set aside that the fill under way has not judged.
 pub(crate) fn held_back(conn: &Connection) -> Result<(Vec<Item>, Vec<Edge>), CoreError> {
-    let mut statement = conn.prepare("SELECT subject, row FROM held_back ORDER BY subject, id")?;
+    let mut statement = conn.prepare(
+        "SELECT subject, row FROM held_back
+          WHERE NOT EXISTS (SELECT 1 FROM meta WHERE key = 'fill_judged/row/' || id)
+          ORDER BY subject, id",
+    )?;
     let rows = statement
         .query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -2054,6 +2210,7 @@ pub(crate) fn release_compared(conn: &Connection) -> Result<(), CoreError> {
 
 pub(crate) fn release_held_back(conn: &Connection) -> Result<(), CoreError> {
     release_compared(conn)?;
+    forget_judged(conn)?;
     conn.execute("DELETE FROM fill_aside", [])?;
     release_held_states(conn)?;
     super::meta_delete(conn, META_LOG_CHECK)?;

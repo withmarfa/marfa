@@ -56,6 +56,7 @@ pub use drain::Drained;
 pub(crate) use drain::{hold_unproven_edit, untake_latest_save};
 pub(crate) use first::waiting;
 pub use first::{FirstSync, Synced};
+pub(crate) use judge::hold_to_judge;
 pub(crate) use met::refusals_met;
 pub(crate) use paused::paused;
 pub use pull::{PullReport, copy_changed};
