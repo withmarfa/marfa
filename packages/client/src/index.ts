@@ -11,6 +11,7 @@ import type { paths } from "./generated/schema.js";
 
 export type { components, operations, paths } from "./generated/schema.js";
 export { CONTRACT_VERSION };
+export * from "./sign-in.js";
 export * from "./transfers.js";
 
 /** The header that carries the contract version, on every request but `/` and `/health` and on every answer. */
