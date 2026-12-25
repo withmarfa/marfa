@@ -1,7 +1,7 @@
 //! Each read runs in one transaction: it authorizes and hydrates from the same snapshot, so
 //! nothing it answers is newer than what it judged.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use marfa_rules::names;
@@ -878,6 +878,7 @@ pub async fn trash_preview(app: &App, caller: &Caller, ids: Vec<String>) -> Resu
 #[derive(Clone, Debug)]
 pub struct Listing {
     pub type_id: Option<String>,
+    pub ids: Option<BTreeSet<String>>,
     pub q: String,
     pub limit: i64,
     pub cursor: Option<String>,
@@ -891,7 +892,11 @@ impl<'a, 'c> Reader<'a, 'c> {
     /// A name exists only once worked out from the row, so a search walks the rows.
     fn named_page(&self, listing: Listing, trashed: bool) -> Result<(Vec<Item>, Option<String>)> {
         let q = listing.q.trim().to_lowercase();
-        let scope = json!(["summaries", listing.type_id, q, trashed]).to_string();
+        let listed = json!(["summaries", listing.type_id, q, trashed]);
+        let scope = match &listing.ids {
+            Some(ids) => json!([listed, ids]).to_string(),
+            None => listed.to_string(),
+        };
         let mut after = listing
             .cursor
             .as_deref()
@@ -913,6 +918,7 @@ impl<'a, 'c> Reader<'a, 'c> {
                 self.tx,
                 trashed,
                 listing.type_id.as_deref(),
+                listing.ids.as_ref(),
                 after.as_ref(),
                 batch_size,
             )?;
@@ -1174,6 +1180,7 @@ pub async fn purge_preview(app: &App, caller: &Caller, choosing: Choosing) -> Re
         let page = |cursor: Option<String>, limit: i64| -> Result<(Vec<String>, Option<String>)> {
             let listing = Listing {
                 type_id: None,
+                ids: None,
                 q: String::new(),
                 limit,
                 cursor,

@@ -29978,6 +29978,16 @@
           {
             "schema": {
               "type": "string",
+              "description": "Only return these items, as a comma-separated list of 1 to 50 item IDs. Set `limit` to 50 to get them all in one page. An ID the trash doesn't list for you is left out, with no error. Blank entries and repeats don't count."
+            },
+            "required": false,
+            "description": "Only return these items, as a comma-separated list of 1 to 50 item IDs. Set `limit` to 50 to get them all in one page. An ID the trash doesn't list for you is left out, with no error. Blank entries and repeats don't count.",
+            "name": "ids",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "maxLength": 500,
               "description": "Only return item names containing this text, ignoring case and surrounding whitespace."
             },
@@ -30053,7 +30063,7 @@
             }
           },
           "400": {
-            "description": "`validation_error`: invalid page or cursor.",
+            "description": "`validation_error`: invalid `ids`, page or cursor.",
             "content": {
               "application/json": {
                 "schema": {

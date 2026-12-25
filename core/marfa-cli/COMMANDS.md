@@ -711,6 +711,7 @@ marfa items bin list [OPTIONS]
 | Option | Description |
 | --- | --- |
 | `--type <TYPE>` | Only this exact item type. |
+| `--id <ID>` | Only this item, by its id; repeat for more, up to 50. |
 | `--query <QUERY>` | Match item names, ignoring case. |
 | `--limit <LIMIT>` | How many at most. |
 | `--cursor <CURSOR>` | The cursor the previous page answered with. |

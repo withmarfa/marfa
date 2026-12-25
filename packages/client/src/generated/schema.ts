@@ -18012,6 +18012,8 @@ export interface operations {
             query?: {
                 /** @description Only return items of this exact type. */
                 type?: string;
+                /** @description Only return these items, as a comma-separated list of 1 to 50 item IDs. Set `limit` to 50 to get them all in one page. An ID the trash doesn't list for you is left out, with no error. Blank entries and repeats don't count. */
+                ids?: string;
                 /** @description Only return item names containing this text, ignoring case and surrounding whitespace. */
                 q?: string;
                 /** @description The `next_cursor` from the previous page. Leave it out to get the first page. */
@@ -18061,7 +18063,7 @@ export interface operations {
                     "application/json": components["schemas"]["TrashPage"];
                 };
             };
-            /** @description `validation_error`: invalid page or cursor. */
+            /** @description `validation_error`: invalid `ids`, page or cursor. */
             400: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];

@@ -2794,6 +2794,22 @@ fn summaries_send_only_name_type_and_page_filters() {
 }
 
 #[test]
+fn a_bin_listing_sends_the_items_it_names_as_one_list() {
+    let sent = |ids: &[&str]| {
+        items::bin_request(&items::BinCommand::List {
+            type_: None,
+            ids: ids.iter().map(|id| id.to_string()).collect(),
+            query: None,
+            page: PageArgs::default(),
+        })
+        .unwrap()
+        .query
+    };
+    assert_eq!(sent(&["a", "b"]), vec![("ids".into(), "a,b".into())]);
+    assert_eq!(sent(&[]), vec![]);
+}
+
+#[test]
 fn an_avatar_is_put_to_its_door_as_the_file_itself() {
     let scratch = tempfile::Builder::new()
         .prefix("marfa-avatar-")
