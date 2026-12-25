@@ -33,6 +33,7 @@ pub use attachments::*;
 pub(crate) use cached::Cached;
 pub use catalog::*;
 pub use completeness::*;
+pub(crate) use covered::{as_merge, open_changes};
 pub use forget::*;
 pub use index::*;
 pub use laying::*;

@@ -269,7 +269,9 @@ pub(super) fn landed(folder: &Folder, path: &str) -> String {
         .unwrap()
         .and_then(|item| item.fingerprint());
     for write in bound.bases.sent_writes() {
-        bound.bases.answer(&write, 1, print.clone(), None);
+        bound
+            .bases
+            .answer(&write, 1, print.clone(), Default::default());
     }
     state::bind(&conn, &bound).unwrap();
     bound.item_id

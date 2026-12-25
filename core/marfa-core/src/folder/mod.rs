@@ -2,8 +2,10 @@ mod access;
 mod answered;
 mod away;
 pub(crate) mod bases;
+mod basing;
 mod beneath;
 mod bounded;
+mod conflicts;
 mod default_edges;
 mod detached;
 mod disk;
@@ -51,6 +53,7 @@ mod usage;
 mod walk;
 pub use access::{MACOS_ASKING, MACOS_REFUSED, access_said, access_title, macos_asks_about};
 pub use beneath::BeneathReport;
+pub use conflicts::{CONFLICT, COPIED};
 pub use detached::AWAY;
 pub use drain::Drained;
 pub(crate) use drain::{hold_unproven_edit, untake_latest_save};
@@ -1060,9 +1063,19 @@ impl Folder {
         crate::store::restored::behind_own_write(&*self.core.conn()?)
     }
 
-    /// Catches up where the copy is behind a write of this folder that the server answered, and answers whether it did.
+    // Whether a file shows what a conflicted copy holds that no catch-up has brought, which its next save is an edit of.
+    fn awaits_a_copy(&self) -> Result<bool> {
+        let conn = self.core.conn()?;
+        let unread = crate::store::conflicted_copies_unread(&conn)?;
+        Ok(!unread.is_empty()
+            && state::bound_in_copies(&conn)?
+                .iter()
+                .any(|bound| bound.bases.copies().any(|copy| unread.contains(&copy))))
+    }
+
+    /// Catches up where the copy is behind a write of this folder that the server answered, or a file awaits its conflicted copy. Answers whether it did.
     pub(super) fn read_own_writes(&self) -> Result<bool> {
-        if !self.behind_own_write()? {
+        if !self.behind_own_write()? && !self.awaits_a_copy()? {
             return Ok(false);
         }
         match self.catch_up() {
@@ -1545,6 +1558,8 @@ struct Retitle {
     field: String,
     title: String,
     held: Option<Value>,
+    // The file's name showed the title the item holds.
+    shown: bool,
     version: i64,
 }
 

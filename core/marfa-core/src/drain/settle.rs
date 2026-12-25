@@ -143,11 +143,6 @@ pub(super) fn move_edits_to_copy(
     let Some(copy) = resolution.conflicted_copy_id.as_deref() else {
         return Ok(());
     };
-    // A folder's conflicted copy is a file of its own, which a later save of
-    // the original's file does not write.
-    if store::meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_some() {
-        return Ok(());
-    }
     let keep_both = Strategy::KeepBothCopies.word();
     // The server gives the copy no link (`items/link-keep-both`).
     let link = store::link_field(conn, &answer.item.r#type)?;
@@ -186,6 +181,9 @@ pub(super) fn follow_copy(
         let Some(before) = store::queued_write(conn, &id)? else {
             continue;
         };
+        if store::replaces_properties(&before.body) {
+            store::set_unsent_payload(conn, &id, &store::as_merge(conn, &before)?.to_string())?;
+        }
         store::readdress_item_edit(conn, &id, copy)?;
         store::restored::forget_recovery(conn, &id)?;
         store::move_edit(conn, &id, 1, None)?;
@@ -217,7 +215,14 @@ fn continues(
     if store::refused_when_moved(conn, id)? {
         return Ok(None);
     }
-    let body: serde_json::Value = serde_json::from_str(&store::payload_of(conn, id)?)?;
+    let mut body: serde_json::Value = serde_json::from_str(&store::payload_of(conn, id)?)?;
+    // A folder sends a save whole, and its read says what the save changes.
+    if store::replaces_properties(&body)
+        && store::meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_some()
+        && let Some(row) = store::queued_write(conn, id)?
+    {
+        body = store::as_merge(conn, &row)?;
+    }
     let Some(fields) = body.as_object() else {
         return Ok(None);
     };
@@ -423,7 +428,7 @@ pub(super) fn holds(conn: &rusqlite::Connection, id: &str, at: &AnsweredAt<'_>) 
     Ok(true)
 }
 
-fn against_its_own(
+pub(crate) fn against_its_own(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,
     answer: &WireWriteAnswer,

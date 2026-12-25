@@ -4745,7 +4745,7 @@ describe("what a folder takes", () => {
         .filter((line) => line.includes("changed in two places")),
       pushed.value,
     ).toEqual([
-      "Note.md changed in two places; the other edit is in Note (2).md",
+      "Note.md changed in two places; its item keeps the other change, and Note (2).md holds yours",
     ]);
   });
 
@@ -4796,7 +4796,7 @@ describe("what a folder takes", () => {
       await vi.waitFor(
         () =>
           expect(watching.stdout, watching.stdout).toContain(
-            "Note (2).md now holds the other edit of Note.md",
+            "Note (2).md now holds your change to Note.md",
           ),
         { timeout: 30_000, interval: 100 },
       );
@@ -4805,12 +4805,12 @@ describe("what a folder takes", () => {
     }
     const said = watching.stdout
       .split("\n")
-      .filter((line) => line.includes("the other edit"));
+      .filter((line) => /changed in two places|now holds your/.test(line));
     expect(said, watching.stdout).toHaveLength(2);
     expect(said[0]).toBe(
-      "Note.md changed in two places; the other edit is in a new file that is not in this directory yet",
+      "Note.md changed in two places; its item keeps the other change, and yours is in a new file that is not in this directory yet",
     );
-    expect(said[1]).toBe("Note (2).md now holds the other edit of Note.md");
+    expect(said[1]).toBe("Note (2).md now holds your change to Note.md");
   });
 
   it("says a conflicted edit while watching, and that its copy is not a file yet", async () => {
@@ -4853,7 +4853,7 @@ describe("what a folder takes", () => {
       .filter((line) => line.includes("changed in two places"));
     expect(said, watching.stdout).toHaveLength(1);
     expect(said[0]).toBe(
-      "Note.md changed in two places; the other edit is in a new file that is not in this directory yet",
+      "Note.md changed in two places; its item keeps the other change, and yours is in a new file that is not in this directory yet",
     );
     expect(door?.conflictedCopies()).toHaveLength(1);
   });

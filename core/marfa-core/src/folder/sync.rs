@@ -178,10 +178,11 @@ impl Folder {
             Some(error) => Err(error),
             None => self.held_back(self.drain_rebuilding(&mut rebuilt))?,
         };
-        let drain = match drained {
+        let mut drain = match drained {
             Ok(drained) => drained,
             Err(error) => self.unchecked(&error)?,
         };
+        drain.flagged.extend(self.copied_flags()?);
         let standing = state::bound_held_or_refused(&*self.core.conn()?)?
             .into_iter()
             .map(|bound| bound.path)

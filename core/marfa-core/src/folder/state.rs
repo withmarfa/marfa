@@ -1476,6 +1476,11 @@ pub fn records_sending(conn: &Connection) -> Result<Vec<ItemRecord>, CoreError> 
     )
 }
 
+/// The files that can show a field as a conflicted copy holds it.
+pub fn bound_in_copies(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
+    bound_where(conn, "WHERE instr(bases, '\"copy\":{') > 0", [])
+}
+
 pub fn records_unseeded(conn: &Connection) -> Result<Vec<ItemRecord>, CoreError> {
     records_where(conn, "WHERE bases IS NULL", [])
 }
@@ -2406,17 +2411,17 @@ mod tests {
         }
     }
 
-    // What a person writes into an item that the record keeps: the names and values of the fields an edit sent.
+    // What a person writes into an item that the record keeps: the names of the fields a file shows apart.
     fn kept_from_a_person(text: &str) -> super::super::bases::Bases {
-        use super::super::bases::{Bases, Generation};
-        let kept: serde_json::Map<String, serde_json::Value> = [
-            (text.to_string(), serde_json::json!(text)),
-            ("kind".into(), serde_json::json!(text)),
-        ]
-        .into_iter()
-        .collect();
+        use super::super::bases::{Apart, Bases, Generation};
+        let apart = Apart {
+            version: 1,
+            fingerprint: None,
+            owed: false,
+            copy: None,
+        };
         Bases::of(Generation {
-            kept: Some(kept),
+            apart: [(text.to_string(), apart)].into(),
             ..Generation::written(1, None, Some(1))
         })
     }

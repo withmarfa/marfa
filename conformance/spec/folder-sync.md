@@ -1126,6 +1126,32 @@ When a conflicted write belongs to an item with no file in the watched or pushed
 
 **Tests:** `device/folders.test.ts › does not name a conflict on a write that is no file of the folder's, in a push`, `device/folders.test.ts › does not name a conflict on a write that is no file of the folder's, in a watch`.
 
+### `folder-sync/conflict-held-flag`
+
+While an edit from a file is blocked `conflict_unresolved` and no later save of the file is held or refused, a device MUST list the file in the folder's status with the flag `conflict` and a reason that says the item changed somewhere else too and gives the commands that settle it.
+
+**Reason:** the server makes no conflicted copy where the item's type requires its link (`items/link-keep-both-required`), so the person's text is in the file alone, and only they can settle it.
+
+**Tests:** `device/folders-second-save-live.test.ts › is named with the commands that settle it, which do, with a watch running: %s`.
+
+### `folder-sync/conflict-held-report`
+
+When a `folders push` or a `folders watch` pass that sends ends while an edit from a file is blocked `conflict_unresolved`, the CLI MUST name the file and give the commands that settle it in its text output.
+
+**Tests:** `device/folders-second-save-live.test.ts › is named with the commands that settle it, which do, with a watch running: %s`.
+
+### `folder-sync/conflict-copied-flag`
+
+While a conflicted copy holds what a file shows of a field its item holds otherwise, a device MUST list the file in the folder's status with the flag `copied`, unless it lists another flag, and a reason that says how to write the item's text to the file.
+
+**Tests:** `device/folders-second-save-live.test.ts › goes to a conflicted copy, never over the other writer's text: %s`.
+
+### `folder-sync/conflict-copied-report`
+
+When a `folders push --send-only` ends while a conflicted copy holds what a file shows of a field its item holds otherwise, the CLI MUST name the file and say in its text output that a conflicted copy keeps its text.
+
+**Tests:** `device/folders-second-save-live.test.ts › goes to a conflicted copy, never over the other writer's text: %s`.
+
 ## Sending without pulling
 
 A send-only run is `folders push --send-only`.
@@ -1336,7 +1362,7 @@ When `folders status` flags a file `encoding` or `unreadable` and the file does 
 
 ### `folder-sync/report-held-files`
 
-When `folders status` flags a file with a flag other than `removal`, `query`, `gone`, `put_back`, `refused`, `default_edge_refused`, `credential_refused`, `encoding` or `unreadable`, a device MUST count that file in its report under `held_file`.
+When `folders status` flags a file with a flag other than `removal`, `query`, `gone`, `put_back`, `copied`, `refused`, `default_edge_refused`, `credential_refused`, `encoding` or `unreadable`, a device MUST count that file in its report under `held_file`.
 
 **Reason:** a file held for any cause the other statements do not name is one the person still has to act on. The fixtures below witness `empty`, `addition`, `outside_query`, `edges`, `dead` and `unsure`; `name`, `lost` and `lists` have none.
 
@@ -1344,11 +1370,11 @@ When `folders status` flags a file with a flag other than `removal`, `query`, `g
 
 ### `folder-sync/report-unproblematic-files`
 
-When `folders status` flags a file `removal`, `query`, `gone` or `put_back`, a device MUST NOT count that file in its report under any problem code.
+When `folders status` flags a file `removal`, `query`, `gone`, `put_back` or `copied`, a device MUST NOT count that file in its report under any problem code.
 
-**Reason:** a removal held back is counted by `folder-sync/report-paused-removals`, a file the query leaves alone is not a fault, a file whose item is already in the bin only waits for a scan to let it go, and a file a stopped restore marked to be written back only waits for a pull.
+**Reason:** a removal held back is counted by `folder-sync/report-paused-removals`, a file the query leaves alone is not a fault, a file whose item is already in the bin only waits for a scan to let it go, a file a stopped restore marked to be written back only waits for a pull, and a file whose text a conflicted copy holds is counted by that copy.
 
-**Tests:** `device/folder-health.test.ts › counts the removals a large removal holds on disk or from a pull as paused removals and no problem`, `› counts an empty file as a held file, and a file the query leaves alone as no problem`, `› counts no problem for a file whose item is already in the bin`, `device/folders.test.ts › lets go of a file a stopped restore did not write back once its item goes to the bin, and says until then that it waits for a pull`.
+**Tests:** `device/folder-health.test.ts › counts the removals a large removal holds on disk or from a pull as paused removals and no problem`, `› counts an empty file as a held file, and a file the query leaves alone as no problem`, `› counts no problem for a file whose item is already in the bin`, `device/folders.test.ts › lets go of a file a stopped restore did not write back once its item goes to the bin, and says until then that it waits for a pull`, `device/folders-second-save-live.test.ts › goes to a conflicted copy, never over the other writer's text: %s`.
 
 ### `folder-sync/report-unreadable-once`
 

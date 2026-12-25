@@ -544,7 +544,10 @@ describe("an edge line a buffer read before a pull never showed", () => {
         .slice(mark)
         .filter(
           (request) =>
-            request.method === "POST" && request.pathname.startsWith("/edges"),
+            request.method === "POST" &&
+            request.pathname.startsWith("/edges") &&
+            // The conflicted copy's own file asks for its place in the folder.
+            !String(request.body).includes('"in-folder"'),
         )
         .map((request) => request.body),
       "the old buffer made again an edge removed elsewhere",

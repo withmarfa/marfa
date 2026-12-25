@@ -1,4 +1,5 @@
 use super::bases::{self, Bases, Generation, Since};
+use super::basing;
 use super::selective::{Pick, Selection};
 use super::shown;
 use super::{
@@ -1321,6 +1322,9 @@ impl Folder {
         // The bytes on the disk, not the mapping's memory of them: a file changed
         // since the scan read it, or one that cannot be read, is the person's.
         let agreed = |bound: &state::Bound| -> Result<std::result::Result<Vec<u8>, &str>> {
+            if !bound.bases.sent_to_copies().is_empty() {
+                return Ok(Err("its text waits to be sent to a conflicted copy"));
+            }
             Ok(match self.read(self.root.join(&bound.path)) {
                 Ok(found) if state::hash(&found) == bound.content_hash => Ok(found),
                 Ok(_) => Err("the file changed since the scan read it, and the next scan sends it"),
@@ -1547,7 +1551,12 @@ impl Folder {
         }
         if in_place && let Some(bound) = bound {
             let found = self.found_as_written(item, bound, Found::InPlace(&hash), rendering)?;
-            let left = self.left_in_place(item, found.as_ref().unwrap_or(bound), &hash)?;
+            let left = self.left_in_place(
+                item,
+                found.as_ref().unwrap_or(bound),
+                &hash,
+                (catalog, rendering.edge_types),
+            )?;
             return self.stay(
                 item,
                 left.as_ref().or(found.as_ref()).unwrap_or(bound),
@@ -1611,7 +1620,11 @@ impl Folder {
                 .rfind(|write| waiting.contains(&write.id));
             if let Some(last) = last {
                 let on = bases.base_of(last.base_version);
-                bases.add_sent(Generation::sent(&last.id, item.version, line, true), on);
+                let written = Generation {
+                    read_back: true,
+                    ..Generation::sent(&last.id, item.version, line, true)
+                };
+                bases.add_sent(written, on);
             }
         }
         let print = bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
@@ -1629,10 +1642,17 @@ impl Folder {
             }
             _ => Since::Content,
         };
+        let apart = basing::laid_over(
+            &*self.core.conn()?,
+            item,
+            (&want, &bases, presentation.as_ref()),
+            (catalog, rendering.edge_types),
+        )?;
         bases.add_written(
             Generation {
                 bytes: Some(hash.clone()),
                 read_back: true,
+                apart,
                 ..Generation::written(item.version, print, line)
             },
             since,
@@ -2984,6 +3004,7 @@ impl Folder {
         item: &Item,
         bound: &state::Bound,
         rendered: &str,
+        types: (&Catalog, &EdgeTypes),
     ) -> Result<Option<state::Bound>> {
         let line = if !carries_frontmatter(Path::new(&bound.path)) {
             None
@@ -3004,11 +3025,18 @@ impl Folder {
         {
             return Ok(None);
         }
+        let apart = basing::laid_over(
+            &conn,
+            item,
+            (&bound.path, &bound.bases, bound.presentation.as_ref()),
+            types,
+        )?;
         let mut recorded = bound.clone();
         recorded.bases.add_written(
             Generation {
                 bytes: Some(bound.content_hash.clone()),
                 read_back: true,
+                apart,
                 ..Generation::written(item.version, print, line)
             },
             Since::Nothing,

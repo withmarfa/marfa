@@ -1288,7 +1288,7 @@ When a document edit has no usable version line, a device MUST send its properti
 
 ### `folder-documents/version-consumed`
 
-When accepted edits from a file consumed its version line, and a pull wrote that line over the last of them while it waited, or the device has written into the file, since it read the bytes the last of them sent, nothing but the `marfa_version` line `folder-documents/version-own-edit-landed` writes, a device MUST base the next edit from that line on the version and fingerprint the server answered for the last accepted edit from that line, sent as `folder-documents/version-merged-diff` sends it where `folder-documents/version-merged-base` kept content beside them.
+When accepted edits from a file consumed its version line, and a pull wrote that line over the last of them while it waited, or the device has written into the file, since it read the bytes the last of them sent, nothing but the `marfa_version` line `folder-documents/version-own-edit-landed` writes, a device MUST base the next edit from that line on the version and fingerprint the server answered for the last accepted edit from that line, other than a field `folder-documents/version-field-base` bases on an older version.
 
 **Reason:** a buffer of a line a pull wrote over the waiting edit holds that edit, and a file into which the device has written, since the edit was sent, only the line that names the edit's answer is the buffer that sent it, with or without that line. An editor that does not reload saves its buffer over the rewritten line and names the same line in every save, so several accepted edits consume it, and the base is the answer of the last of them. Once the device writes anything else into the file, such as a pull's content, a save that still names the edit's own line may come from a buffer made before the edit (`folder-documents/version-buffer-identified`).
 
@@ -1314,7 +1314,7 @@ When a pull writes a newer version line over a waiting edit that is then refused
 
 ### `folder-documents/version-dead-unchanged`
 
-When a pull writes a newer version line over a waiting edit that is then refused after an earlier edit died, a device MUST base the next edit from that newer buffer on its own version line.
+When a pull writes a newer version line over a waiting edit that is then refused after an earlier edit died, a device MUST send in the next edit from that newer buffer only what the save changes from the file as the pull wrote it (`folder-documents/version-merged-diff`).
 
 **Tests:** `device/folders-placement.test.ts › lifts no dead edit's line when a pull writes over a later waiting one`.
 
@@ -1396,27 +1396,35 @@ When a device opens a folder store that holds a binding with no record of its fi
 
 **Tests:** `device/folders-unproven-restores.test.ts › moves no file of a conflicted copy and its original made before the upgrade`.
 
-### `folder-documents/version-merged-base`
+### `folder-documents/version-field-base`
 
-When an edit from a file lands at a version more than one past the version it was based on, a device MUST keep beside the answered version and fingerprint, as the file's base, the content of the file that edit sent, until a pull writes the answered version or a later one into the file.
+When a file that shows a field otherwise than its item holds it is saved with that field changed, other than a change `folder-documents/version-copy-base` sends to a conflicted copy, a device MUST send the change in an edit based on the newest version whose value of that field the file showed, with that version's fingerprint.
 
-**Reason:** such an edit was merged over another writer's change (`versions/merge-version`), which the answered version holds and the file does not. The next save from the file, sent whole on the answered version, would read as removing that change, and sent on the edit's own base, would read a field the person set back to its old value as an echo of that base and drop it. The content the edit sent is what the file held at the answer, so what the next save changes from it is the person's.
+**Reason:** the file showed the person an older value, such as after another writer's change became the item's text and the person's a conflicted copy, after a merge, or while an edit of the file is held. An edit based on the item's current version would replace the other writer's value with nobody having seen it. Based on the version the file showed, the server judges it as any concurrent edit (`versions/auto-keep-both`). A field the file shows as the item holds it goes in an edit of its own on the current version, so it conflicts with nothing the device itself sent. A file's name shows its title where the file has no title line, or one a rename left as it was.
 
-**Tests:** `device/folders-placement.test.ts › sends only what changed since an edit merged over another machine's change`.
+**Tests:** `device/folders-second-save-live.test.ts › is judged on the version the file showed after a save that merged, and sends a property of its own on the newest`, `› keeps its property on the item and its text in the one copy, where saves of both waited for the server`, `› holds each later save on the version the file showed, one made after the held ones are withdrawn too: %s`, `› takes each new name of the file as the title, with no copy`, `› leaves another writer's property on the item, where the save after the one that met it met the person's own earlier text`.
+
+### `folder-documents/version-copy-base`
+
+When a conflicted copy that the device holds outside the bin has what a document shows of a field its item holds otherwise, a device MUST send a change of that field in the document as an edit of the copy, based on the version of the copy that holds what the file showed.
+
+**Reason:** the copy is where the person's text went, so a person has one copy to compare however often they save. Where another writer has changed the copy, the server judges the edit as any concurrent one, and keeps both.
+
+**Tests:** `device/folders-second-save-live.test.ts › goes to a conflicted copy, never over the other writer's text: %s`, `› keeps what another writer put in the copy, and what the file shows in a copy of its own`.
 
 ### `folder-documents/version-merged-diff`
 
-When a device sends an edit from a file whose base `folder-documents/version-merged-base` kept content beside, a device MUST send on that base only the fields that differ from the kept content, under `properties_mode: merge`, with each property the kept content held and the file no longer holds named in `clear_properties`.
+When a file that shows a field otherwise than its item holds it is saved from the buffer the device last recorded, a device MUST send only the fields that the save changes from the recorded text, or that an earlier edit from the file changed and the server has not taken, under `properties_mode: merge`, with each property removed from the file named in `clear_properties`.
 
-**Reason:** the answered version holds the other writer's change and the accepted edit, and the file holds only the accepted edit, so only what the person changed since the edit was sent is theirs to send. From `v1 {x:0,y:0}`, another writer sets `y:1`, the file sets `x:1` and is merged to `v3 {x:1,y:1}`, and the person sets `x` back to `0`: the device sends `x:0` on `v3`, and the item holds `{x:0,y:1}`. A property the person removed is a change, so it is cleared (`items/update-clear`) rather than left out.
+**Reason:** the item can hold another writer's change that the file does not show, so a save sent whole would read as removing or replacing it, and only what the person changed is theirs to send. From `v1 {x:0,y:0}`, another writer sets `y:1`, the file sets `x:1` and is merged to `v3 {x:1,y:1}`, and the person sets `x` back to `0`: the device sends `x:0` on `v3`, and the item holds `{x:0,y:1}`. A property the person removed is a change, so it is cleared (`items/update-clear`) rather than left out. An earlier edit the server refused, holds for a conflict or never took would otherwise keep what it changed from the item.
 
-**Tests:** `device/folders-placement.test.ts › sends only what changed since an edit merged over another machine's change`.
+**Tests:** `device/folders-placement.test.ts › sends only what changed since an edit merged over another machine's change`, `device/folders-second-save-live.test.ts › makes no copy where the only other edit is one of its own that is stuck`, `› sends with the next save what of a held edit met no other change`, `› keeps a new name and what another writer added, once the save that carried the name met the person's own earlier one`.
 
 ### `folder-documents/version-merged-unproven`
 
-If an edit from a file lands at a version more than one past the version it was based on, and the device kept no content that edit sent, then a device MUST hold the file as `folder-files/unproven-held` holds a file whose base is unproven.
+If an edit from a file lands at a version more than one past the version it was based on, and the device has no record of the fields the file shows otherwise than the item, then a device MUST hold the file as `folder-files/unproven-held` holds a file whose base is unproven.
 
-**Reason:** a store a build before devices kept fingerprints wrote holds its answers without the content each edit sent, so an edit merged before the device upgraded, whose answer the folder takes after the upgrade, leaves `folder-documents/version-merged-base` nothing to keep. The next save from the file, sent whole on the answered version, would take back the other writer's change (`versions/merge-version`), and nothing shows which fields are the person's.
+**Reason:** a store a build before devices kept fingerprints wrote holds its answers without the content each edit sent, so nothing says which fields the file shows otherwise than the item (`folder-documents/version-field-base`). The next save from the file, sent whole on the answered version, would take back the other writer's change (`versions/merge-version`), and nothing shows which fields are the person's.
 
 **Tests:** `device/folders-unproven-restores.test.ts › holds a save on a merged edit's answer an upgrade kept no sent content for, and sends it as a diff where the content was kept`.
 
