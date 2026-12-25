@@ -118,9 +118,9 @@ if (tokens.refresh_token) {
 
 ### Ask for approval again
 
-Marfa removes an app that nobody approved, after an hour by default, and an owner can change the address that the instance signs people in at. In both cases, Marfa shows the owner an error page that never returns to the app. Before each approval that uses a stored `server` and `clientId`, do the following:
+Marfa removes an app that nobody approved, after an hour by default, and an owner can change the address that the instance signs people in at. In both cases, the approval stops on one of Marfa's own pages and never returns to the app. Before each approval that uses a stored `server` and `clientId`, do the following:
 
-1. Read the metadata again with `readAuthorizationServer(server.issuer)`. If the address changed, it throws `SignInMismatchError` with the new `issuer`.
+1. Read the metadata again with `readAuthorizationServer(server.issuer)`. If the address changed, it throws `SignInMismatchError` with the new `issuer`, or `SignInInterruptedError` when nothing answers at the old one.
 2. Call `signIn.isRegistered(clientId)`. If it resolves to `false`, register again. A web page without an approval can't read this answer and gets `SignInInterruptedError`, so it also registers again.
 
 ### Handle errors
@@ -154,7 +154,7 @@ const accessToken = () =>
   });
 ```
 
-- **Keep one stored copy that every context reads,** such as `localStorage`, or `chrome.storage.local` in an extension. `sessionStorage` isn't one: a browser copies it into a tab that the page opens, and the lock can't protect two copies.
+- **Keep one stored copy that every context reads,** such as `localStorage`, or `chrome.storage.local` in an extension. `sessionStorage` isn't one: a browser can copy it into a tab that the page opens, and the lock can't protect two copies.
 - **Take the same lock for every other change to the stored tokens:** when you save the tokens of an exchange and when you disconnect. Otherwise, a refresh that is under way can overwrite a new sign-in.
 - **Separate processes use a file lock,** or leave refreshing to one process.
 - **Save the new tokens before anything uses them.**

@@ -125,7 +125,7 @@ export interface SignIn {
   }): Promise<RefreshedTokens>;
 
   /**
-   * Ends a token with `POST /oauth/revoke`. While the sign-in lasts, a refresh token ends the app's grant with it, even one that a refresh has replaced; an access token ends alone.
+   * Ends a token with `POST /oauth/revoke`. While the sign-in lasts, a refresh token that hasn't expired ends the app's grant with it, even one that a refresh has replaced; an access token ends alone.
    *
    * Resolves only when Marfa confirmed it, which it also does for a token it doesn't hold.
    */
@@ -373,7 +373,7 @@ interface Refresh {
   given?: RefreshedTokens;
 }
 
-// One map for the process: an app may make a `SignIn` for each call. A spent
+// Every `SignIn` shares it: an app may make one for each call. A spent
 // token stays, however old, since sending it again ends the sign-in.
 // `undefined` marks a token to send again, because its refresh failed or it
 // was revoked.
