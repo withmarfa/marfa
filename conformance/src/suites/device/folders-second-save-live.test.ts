@@ -2,6 +2,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CliFolder } from "../../device/cli-adapter.js";
+import { runJob } from "../../utils/own-blob-server.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import {
   queue,
@@ -10,7 +11,7 @@ import {
   world,
   type World,
 } from "./server-restored.shared.js";
-import { requireBinary } from "./harness.js";
+import { asStoreBeforeFieldBases, requireBinary } from "./harness.js";
 
 interface Held {
   body?: unknown;
@@ -36,6 +37,11 @@ interface Followed {
   problems(): Promise<unknown>;
   /** The body and notes of each conflicted copy. */
   copies(): Promise<[body: unknown, notes: unknown][]>;
+  dropCopy(purged: boolean): Promise<void>;
+  /** Adds the file `name` beside this one. */
+  beside(name: string): void;
+  /** The titles the item and each conflicted copy link to. */
+  links(): Promise<{ item: unknown[]; copies: unknown[][] }>;
 }
 
 let w: World;
@@ -58,6 +64,8 @@ async function followed(
     pull = true,
     front = true,
     titleBy = "keep_both_copies",
+    extraBy = "keep_both_copies",
+    defaults = {},
   } = {},
 ): Promise<Followed> {
   const client = w.client();
@@ -74,14 +82,14 @@ async function followed(
     ...(linked ? { link_field: "url" } : {}),
     merge_policy: {
       default: "keep_both_copies",
-      fields: { title: titleBy },
+      fields: { title: titleBy, extra: extraBy },
     },
   } as never);
   expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
   const made = await client.createFolder({
     title: label,
     query: { types: [type] },
-    defaults: { type },
+    defaults: { type, properties: defaults },
   });
   expect(made.ok, JSON.stringify(made.error)).toBe(true);
   const root = tempFolder(`marfa-${label}-`);
@@ -118,6 +126,8 @@ async function followed(
     );
   };
   const id = (await all())[0]?.id ?? "";
+  const copy = async (): Promise<string> =>
+    (await all()).find((item) => item.copy)?.id ?? "";
   const text = (): string => readFileSync(path, "utf8");
   return {
     folder,
@@ -146,9 +156,9 @@ async function followed(
       expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
     },
     inCopy: async (properties) => {
-      const copy = (await all()).find((item) => item.copy)?.id ?? "";
-      const { version } = (await client.getItem(copy)).data.item;
-      const edited = await client.updateItem(copy, { version, properties });
+      const held = await copy();
+      const { version } = (await client.getItem(held)).data.item;
+      const edited = await client.updateItem(held, { version, properties });
       expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
     },
     item: async () =>
@@ -168,6 +178,30 @@ async function followed(
         .filter((item) => item.copy)
         .map(({ body, notes }): [unknown, unknown] => [body, notes])
         .sort(),
+    dropCopy: async (purged) => {
+      const held = await copy();
+      expect((await client.deleteItem(held)).ok).toBe(true);
+      if (purged) expect((await client.purgeItem(held)).ok).toBe(true);
+    },
+    beside: (other) => {
+      writeFileSync(join(dir, other), "beside\n");
+    },
+    links: async () => {
+      const items = await all();
+      const of = async (from: string): Promise<unknown[]> => {
+        const edges = await client.listItemEdges(from, {
+          edge_type: "references",
+        });
+        return edges.data.data
+          .filter(({ from_id }) => from_id === from)
+          .map(({ to_id }) => items.find((item) => item.id === to_id)?.title);
+      };
+      const copies = items.filter((item) => item.copy);
+      return {
+        item: await of(id),
+        copies: await Promise.all(copies.map((item) => of(item.id))),
+      };
+    },
   };
 }
 
@@ -258,21 +292,25 @@ describe("a later save of a file another writer's change met", () => {
     "keeps what another writer put in the copy, and what the file shows in a copy of its own",
     async () => {
       const f = await followed("later-copy-changed");
+      f.beside("Named.md");
       await f.theirs({ body: "their text\n" });
       f.save(["one\n", "mine\n"]);
       await f.push();
       f.save(["mine\n", "mine, later\n"]);
       await f.push();
       await f.inCopy({ body: "their words in the copy\n" });
-      f.save(["mine, later\n", "mine, last\n"]);
+      f.save(["mine, later\n", "mine, last [[Named]]\n"]);
       await f.push();
-      f.save(["mine, last\n", "mine, end\n"]);
+      f.save(["mine, last", "mine, end"]);
       await f.push();
       expect(await f.item()).toMatchObject({ body: "their text\n" });
       expect(await f.copies()).toEqual([
-        ["mine, end\n", "as read"],
+        ["mine, end [[Named]]\n", "as read"],
         ["their words in the copy\n", "as read"],
       ]);
+      const links = await f.links();
+      expect(links.item).toEqual([]);
+      expect(links.copies.sort()).toEqual([[], ["Named"]]);
     },
     TIMEOUT,
   );
@@ -426,6 +464,182 @@ describe("a later save of a file another writer's change met", () => {
         notes: "theirs",
       });
       expect((await f.copies()).map(([, notes]) => notes)).toContain("mine");
+    },
+    TIMEOUT,
+  );
+});
+
+describe("a later save, after what came between it and the one before", () => {
+  it(
+    "goes to the copy, after a push that stopped between two writes of the save before it",
+    async () => {
+      const f = await followed("later-stopped");
+      await f.theirs({ body: "their text\n" });
+      f.save(["notes: as read", "notes: first"]);
+      await f.push();
+
+      let reached = (): void => undefined;
+      let release = (): void => undefined;
+      const sent = new Promise<void>((resolve) => (reached = resolve));
+      const free = new Promise<void>((resolve) => (release = resolve));
+      let edits = 0;
+      w.answerInstead(async (method) => {
+        if (method !== "PATCH" || (edits += 1) < 2) return undefined;
+        reached();
+        await free;
+        return undefined;
+      });
+      f.save(["notes: first", "notes: second"], ["one\n", "mine\n"]);
+      const push = f.folder.hold([
+        "folders",
+        "push",
+        "--send-only",
+        f.folder.dir,
+      ]);
+      await sent;
+      await push.stop();
+      release();
+      w.answerInstead(() => undefined);
+
+      await f.push();
+      f.save(["notes: second", "notes: third"], ["mine\n", "mine, later\n"]);
+      await f.push();
+      expect(await f.item()).toMatchObject({
+        body: "their text\n",
+        notes: "third",
+      });
+      expect((await f.copies()).map(([body]) => body)).toEqual([
+        "mine, later\n",
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "goes to a conflicted copy of its own, after an upgrade of a store that held no record of what the save before it met",
+    async () => {
+      const f = await followed("later-upgraded");
+      await f.theirs({ body: "their text\n" });
+      f.save(["one\n", "mine\n"]);
+      await f.push();
+      asStoreBeforeFieldBases(join(f.folder.dir, ".marfa", "core.sqlite"));
+      f.save(["mine\n", "mine, later\n"]);
+      await f.push();
+      await f.push();
+      expect(await f.item()).toMatchObject({ body: "their text\n" });
+      expect((await f.copies()).map(([body]) => body)).toEqual([
+        "mine\n",
+        "mine, later\n",
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  const unseen: [string, Parameters<typeof followed>[1]][] = [
+    [
+      "a default of the folder",
+      { pull: false, defaults: { extra: "by default" } },
+    ],
+    [
+      "a property the newest edit wins",
+      { pull: false, extraBy: "last_writer_wins" },
+    ],
+  ];
+  it.each(unseen)(
+    "makes no copy where it adds what the file never showed and the older versions are thinned: %s",
+    async (label, options) => {
+      const f = await followed(
+        `later-thinned-${String(options?.defaults === undefined)}`,
+        options,
+      );
+      if (options?.defaults === undefined) await f.theirs({ extra: "theirs" });
+      const saves = ["one\n", "two\n", "three\n", "four\n", "five\n"];
+      for (const [at, from] of saves.slice(0, -1).entries()) {
+        f.save([from, saves[at + 1] ?? ""]);
+        await f.push();
+      }
+      const config = (await w.operator().getConfig()).data as Record<
+        string,
+        unknown
+      >;
+      const thin = await w
+        .operator()
+        .updateConfig({ ...config, version_max_versions: 1 });
+      expect(thin.ok, JSON.stringify(thin.error)).toBe(true);
+      await runJob(
+        w.operator(),
+        "version-thinning",
+        AbortSignal.timeout(30_000),
+      );
+      const { extra } = await f.item();
+      expect(extra, label).toBeDefined();
+      f.save(["notes: as read\n", "notes: as read\nextra: mine\n"]);
+      await f.push();
+      expect(await f.item()).toMatchObject({ body: "five\n", extra: "mine" });
+      expect(await f.copies()).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it.each([[false], [true]])(
+    "goes to a new copy before the item's text takes its place, once its copy is gone from the server for good: %s",
+    async (purged) => {
+      const f = await followed(`copy-gone-${String(purged)}`);
+      await f.theirs({ body: "their text\n" });
+      f.save(["one\n", "mine\n"]);
+      await f.push();
+      const flag = async (): Promise<[unknown, string]> => {
+        const [file] = value(await f.folder.status()).files;
+        return [file?.flag, file?.reason ?? ""];
+      };
+      expect((await flag())[0]).toBe("copied");
+
+      await f.dropCopy(purged);
+      const said = await f.push();
+      const [gone, reason] = await flag();
+      expect(gone).toBe("uncopied");
+      expect(reason).toContain("is in the bin or purged");
+      expect(reason).not.toContain("a conflicted copy keeps your text");
+      expect(said).toContain(`Note.md: ${reason}`);
+      expect(await f.problems()).toEqual([{ code: "held_file", count: 1 }]);
+
+      await f.push(false);
+      expect(f.text()).toMatch(/their text\n$/);
+      expect(await f.item()).toMatchObject({ body: "their text\n" });
+      expect(await f.copies()).toEqual([["mine\n", "as read"]]);
+      expect((await flag())[0]).toBeUndefined();
+    },
+    TIMEOUT,
+  );
+
+  it.each([[false], [true]])(
+    "links the copy to what its text names and leaves the item's links alone, with both saves made before the server answered: %s",
+    async (waited) => {
+      const f = await followed(`copy-links-${String(waited)}`);
+      // A name of its own: one that another folder's item has too names neither.
+      const [first, second] = [
+        `First ${String(waited)}`,
+        `Then ${String(waited)}`,
+      ];
+      f.beside(`${first}.md`);
+      f.beside(`${second}.md`);
+      f.save(["one\n", `one [[${first}]]\n`]);
+      await f.push();
+      expect(await f.links()).toEqual({ item: [first], copies: [] });
+      await f.theirs({ body: "their text\n" });
+      if (waited) refuseEdits();
+      f.save([`one [[${first}]]\n`, "mine\n"]);
+      await f.push();
+      f.save(["mine\n", `mine [[${second}]]\n`]);
+      await f.push();
+      w.answerInstead(() => undefined);
+      await f.push(false);
+      await f.push(false);
+      expect(await f.copies()).toEqual([[`mine [[${second}]]\n`, "as read"]]);
+      expect(await f.links()).toEqual({
+        item: [first],
+        copies: [[second]],
+      });
     },
     TIMEOUT,
   );

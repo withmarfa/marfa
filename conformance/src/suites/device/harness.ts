@@ -66,8 +66,28 @@ export function asStoreBeforeRestoredAt(store: string): void {
   }
 }
 
+/** Leaves a store as schema 31 held it, before a file's record named the fields it shows otherwise than its item. */
+export function asStoreBeforeFieldBases(store: string): void {
+  const db = new DatabaseSync(store);
+  try {
+    db.exec(
+      [
+        "DROP INDEX IF EXISTS answer_receipts_copies",
+        `UPDATE folder_files SET bases = json_set(bases, '$.held', json((
+           SELECT json_group_array(json(json_remove(value, '$.apart')))
+             FROM json_each(bases, '$.held'))))
+           WHERE bases IS NOT NULL`,
+        "PRAGMA user_version = 31",
+      ].join("; "),
+    );
+  } finally {
+    db.close();
+  }
+}
+
 /** A store as a build before folders kept a record of each carried item left it, at schema 26, where each was bound at the path its file left and a journal row named the file that carries it. */
 export function asStoreBeforeCarriedRecords(store: string): void {
+  asStoreBeforeFieldBases(store);
   const db = new DatabaseSync(store);
   try {
     const columns =

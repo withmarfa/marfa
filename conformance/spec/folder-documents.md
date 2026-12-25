@@ -1398,11 +1398,11 @@ When a device opens a folder store that holds a binding with no record of its fi
 
 ### `folder-documents/version-field-base`
 
-When a file that shows a field otherwise than its item holds it is saved with that field changed, other than a change `folder-documents/version-copy-base` sends to a conflicted copy, a device MUST send the change in an edit based on the newest version whose value of that field the file showed, with that version's fingerprint.
+When a file that shows a field otherwise than its item holds it is saved with that field changed, other than a change `folder-documents/version-copy-base` sends to a conflicted copy, a device MUST send the change in an edit based on the newest version whose value of that field the file showed or, where the file never showed one, on the newest version it knows to hold the value the item was made with, or on the item's current version where the type's `merge_policy` gives the field `last_writer_wins` and no refused edit carried it, with that version's fingerprint.
 
-**Reason:** the file showed the person an older value, such as after another writer's change became the item's text and the person's a conflicted copy, after a merge, or while an edit of the file is held. An edit based on the item's current version would replace the other writer's value with nobody having seen it. Based on the version the file showed, the server judges it as any concurrent edit (`versions/auto-keep-both`). A field the file shows as the item holds it goes in an edit of its own on the current version, so it conflicts with nothing the device itself sent. A file's name shows its title where the file has no title line, or one a rename left as it was.
+**Reason:** the file showed the person an older value, such as after another writer's change became the item's text and the person's a conflicted copy, after a merge, or while an edit of the file is held. An edit based on the item's current version would replace the other writer's value with nobody having seen it. Based on the version the file showed, the server judges it as any concurrent edit (`versions/auto-keep-both`). A field the file shows as the item holds it goes in an edit of its own on the current version, so it conflicts with nothing the device itself sent. No writer's change is at stake in a value the folder's own defaults gave the item, or in a field the type gives to the last writer, so the base moves forward with the item: on an old version, the edit would make a conflicted copy once the server thins that version (`versions/ancestor-thinned`). A property another writer added, which the file never showed, is a change at stake where the type keeps both copies. A file's name shows its title where the file has no title line, or one a rename left as it was.
 
-**Tests:** `device/folders-second-save-live.test.ts › is judged on the version the file showed after a save that merged, and sends a property of its own on the newest`, `› keeps its property on the item and its text in the one copy, where saves of both waited for the server`, `› holds each later save on the version the file showed, one made after the held ones are withdrawn too: %s`, `› takes each new name of the file as the title, with no copy`, `› leaves another writer's property on the item, where the save after the one that met it met the person's own earlier text`.
+**Tests:** `device/folders-second-save-live.test.ts › is judged on the version the file showed after a save that merged, and sends a property of its own on the newest`, `› keeps its property on the item and its text in the one copy, where saves of both waited for the server`, `› holds each later save on the version the file showed, one made after the held ones are withdrawn too: %s`, `› takes each new name of the file as the title, with no copy`, `› leaves another writer's property on the item, where the save after the one that met it met the person's own earlier text`, `› goes to the copy, after a push that stopped between two writes of the save before it`, `› makes no copy where it adds what the file never showed and the older versions are thinned: %s`.
 
 ### `folder-documents/version-copy-base`
 
@@ -1411,6 +1411,22 @@ When a conflicted copy that the device holds outside the bin has what a document
 **Reason:** the copy is where the person's text went, so a person has one copy to compare however often they save. Where another writer has changed the copy, the server judges the edit as any concurrent one, and keeps both.
 
 **Tests:** `device/folders-second-save-live.test.ts › goes to a conflicted copy, never over the other writer's text: %s`, `› keeps what another writer put in the copy, and what the file shows in a copy of its own`.
+
+### `folder-documents/version-copy-links`
+
+While a conflicted copy holds the body a document shows, a device MUST send the changes of that body's links and embeds as edges of the copy and none of them as edges of the item.
+
+**Reason:** the copy's edges then match its text, and the item's edges match the other writer's. The document's edge lines are the item's own, so a change of them still goes to the item.
+
+**Tests:** `device/folders-second-save-live.test.ts › links the copy to what its text names and leaves the item's links alone, with both saves made before the server answered: %s`.
+
+### `folder-documents/version-copy-lost`
+
+If the conflicted copy that held what a document shows is in the bin or purged, then a device MUST send that content to a new conflicted copy before a pull writes the item's values over it in the document.
+
+**Reason:** outside the bin, the document is then the only place with the person's text.
+
+**Tests:** `device/folders-second-save-live.test.ts › goes to a new copy before the item's text takes its place, once its copy is gone from the server for good: %s`.
 
 ### `folder-documents/version-merged-diff`
 
@@ -1422,11 +1438,11 @@ When a file that shows a field otherwise than its item holds it is saved from th
 
 ### `folder-documents/version-merged-unproven`
 
-If an edit from a file lands at a version more than one past the version it was based on, and the device has no record of the fields the file shows otherwise than the item, then a device MUST hold the file as `folder-files/unproven-held` holds a file whose base is unproven.
+If an edit from a file is answered `conflicted`, or lands at a version more than one past the version it was based on, and the device has no record of the fields the file shows otherwise than the item, then a device MUST hold the file as `folder-files/unproven-held` holds a file whose base is unproven.
 
-**Reason:** a store a build before devices kept fingerprints wrote holds its answers without the content each edit sent, so nothing says which fields the file shows otherwise than the item (`folder-documents/version-field-base`). The next save from the file, sent whole on the answered version, would take back the other writer's change (`versions/merge-version`), and nothing shows which fields are the person's.
+**Reason:** a store an earlier build wrote can hold its answers without the content each edit sent, so nothing says which fields the file shows otherwise than the item (`folder-documents/version-field-base`). The next save from the file, sent whole on the answered version, would take back the other writer's change (`versions/merge-version`), and nothing shows which fields are the person's.
 
-**Tests:** `device/folders-unproven-restores.test.ts › holds a save on a merged edit's answer an upgrade kept no sent content for, and sends it as a diff where the content was kept`.
+**Tests:** `device/folders-unproven-restores.test.ts › holds a save on a merged edit's answer an upgrade kept no sent content for, and sends it as a diff where the content was kept`, `device/folders-second-save-live.test.ts › goes to a conflicted copy of its own, after an upgrade of a store that held no record of what the save before it met`.
 
 ### `folder-documents/version-buffer-identified`
 
