@@ -32,7 +32,9 @@ An operation that takes raw bytes, such as `POST /blobs`, takes them as a `Blob`
 
 ## The contract
 
-The client carries the contract version it was generated for as `CONTRACT_VERSION`, and every answer the server sends carries its own as the `X-Marfa-Contract` header. The client checks that header on each answer before handing it on: one that names another contract, or a success that names none, is refused with `ContractMismatchError`. An error answer with no header is handed on as it came, since a proxy in front of the server answers without one and its status is still the truth. The credential is sent only under the `baseUrl` the client was made for, and never after a redirect. One that is empty, or holds a character a bearer token cannot (RFC 6750's `b64token`), is refused by `createClient` with a `TypeError` that never repeats it. Both happen inside the client's own `fetch`, so middleware added with `client.use` sees a request without the credential and an answer already checked.
+The client carries the contract version it was generated for as `CONTRACT_VERSION`, and every answer the server sends carries its own as the `X-Marfa-Contract` header. A client that `createClient` made checks that header on each answer before handing it on: one that names another contract, or a success that names none, is refused with `ContractMismatchError`. An error answer with no header is handed on as it came, since a proxy in front of the server answers without one and its status is still the truth. The credential is sent only under the `baseUrl` the client was made for, and never after a redirect. One that is empty, or holds a character a bearer token cannot (RFC 6750's `b64token`), is refused by `createClient` with a `TypeError` that never repeats it. Both happen inside the client's own `fetch`, so middleware added with `client.use` sees a request without the credential and an answer already checked.
+
+The requests that sign an app in are the OAuth standards', and name no contract. `readAuthorizationServer` refuses an instance on another contract with `ContractMismatchError`, except in a web page, where a browser hides the header of that answer.
 
 ## Pages
 
@@ -61,9 +63,91 @@ await confirmTransfer(marfa, started.id);
 const report = await waitForTransfer(marfa, started.id);
 ```
 
+## Sign an app in
+
+An app signs in with OAuth, once the owner approves it. The app opens the approval page, catches the address the browser comes back to and stores the tokens. The client makes the requests and checks the answers.
+
+```ts
+import {
+  createClient,
+  createSignIn,
+  readAuthorizationServer,
+} from "@withmarfa/client";
+
+const redirectUri = "com.example.photoframe:/callback";
+
+const server = await readAuthorizationServer("https://marfa.example.com");
+const signIn = createSignIn({ server });
+const { client_id: clientId } = await signIn.register({
+  client_name: "Photo frame",
+  application_type: "native",
+  redirect_uris: [redirectUri],
+});
+
+// Ask for approval: open request.url in the owner's browser.
+const request = await signIn.authorizationRequest({
+  clientId,
+  redirectUri,
+  scope: "core.file.image:read offline_access",
+});
+// `url` is the whole address the browser came back to.
+const tokens = await signIn.exchange(request, { url });
+
+const marfa = createClient({
+  baseUrl: server.issuer,
+  credential: tokens.access_token,
+});
+
+if (tokens.refresh_token) {
+  // When tokens.expires_at is near:
+  const next = await signIn.refresh({
+    clientId,
+    refreshToken: tokens.refresh_token,
+  });
+
+  // To disconnect:
+  await signIn.revoke({ clientId, token: next.refresh_token });
+}
+```
+
+`server`, `request` and the tokens are plain JSON. Store `server` and `clientId` to refresh and disconnect later without reading or registering again. Store `request` to finish the exchange in another process or after a restart, and keep it secret until then.
+
+The sign-in helpers throw these errors:
+
+- **`SignInRefusedError`**: Marfa refused. Its `code` says what to do next:
+  - `invalid_grant`: The sign-in is over. Ask for approval again.
+  - `invalid_client`: Marfa no longer knows the app. Register again, and then ask for approval.
+  - Any other code: Keep the tokens. A `status` of `0` means that the refusal came back to the redirect address, such as `access_denied` when the owner doesn't allow the app.
+- **`SignInInterruptedError`**: The request got no answer, or an answer from something other than Marfa, such as a proxy. What Marfa did is unknown, so keep the tokens and try again later.
+- **`SignInMismatchError`**: What answered isn't what was asked, and nothing more was sent. When its `reason` is `another_issuer` after `readAuthorizationServer`, the instance signs apps in at `issuer`: confirm that address with the owner, and then read the metadata there.
+
+A web page can read Marfa's answers to `exchange`, `refresh` and `revoke` only while the owner's approval covers its address or the `cors_origins` setting names it. After the owner disconnects the app, `refresh` therefore throws `SignInInterruptedError` in a web page, not `invalid_grant`. If `readAuthorizationServer` succeeds while `refresh` keeps throwing that error, offer to sign in again.
+
+### Refresh from one place at a time
+
+Marfa replaces the refresh token at each refresh, and ends the sign-in when a refresh token is used twice. Within one JavaScript context, the client sends each refresh token once and gives every caller the same new tokens. A browser extension's pages and its worker are separate contexts, and so are two tabs or two processes. An app with more than one takes a lock around the whole of these steps: read the stored tokens, check that they still need a refresh, refresh, and save.
+
+```ts
+const accessToken = () =>
+  navigator.locks.request("marfa-refresh", async () => {
+    const stored = await loadTokens();
+    if (stored.expires_at > Date.now() + 60_000) return stored.access_token;
+    const next = await signIn.refresh({
+      clientId,
+      refreshToken: stored.refresh_token,
+    });
+    await saveTokens(next);
+    return next.access_token;
+  });
+```
+
+Separate processes use a file lock, or leave refreshing to one process.
+
+Save the new tokens before anything uses them. If a refresh gets no answer, you can send it again with the same token: if the first one went through, Marfa answers `invalid_grant`, and the owner approves the app again.
+
 ## What it does not do
 
-It sends what the document declares and hands back what the server answered. Apart from the transfer helpers, it does not retry, poll a bulk job, read the event stream, verify a webhook's signature or resolve a conflict: a refusal comes back as the server's envelope, with `Retry-After` on the response where the server sent one.
+It sends what the document declares and hands back what the server answered. Apart from the transfer helpers, it does not retry, poll a bulk job, read the event stream, verify a webhook's signature or resolve a conflict: a refusal comes back as the server's envelope, with `Retry-After` on the response where the server sent one. The sign-in helpers don't open the approval page, store tokens or refresh before a token expires.
 
 ## Generating
 

@@ -1,5 +1,6 @@
 import type { components } from "./generated/schema.js";
 import type { MarfaClient } from "./index.js";
+import { retryAfter } from "./retry-after.js";
 
 export type Transfer = components["schemas"]["Transfer"];
 export type TransferPhase = components["schemas"]["TransferPhase"];
@@ -113,13 +114,11 @@ function refusal(
   transferId?: string,
 ): TransferRefusedError {
   const held = (body as Refusal | undefined)?.error;
-  const header = response.headers.get("Retry-After")?.trim();
-  const asked = header ? Number(header) : Number.NaN;
   return new TransferRefusedError(
     response.status,
     held?.code ?? "unknown",
     held?.message ?? `The server answered ${String(response.status)}.`,
-    Number.isFinite(asked) && asked >= 0 ? asked : undefined,
+    retryAfter(response),
     transferId,
   );
 }
