@@ -306,6 +306,45 @@ it("removes an edge the copy showed when a create by natural key left it out", a
   }
 }, 60_000);
 
+it("keeps a link this device made after a create by natural key, though the copy had shown another to the same item and the link's answer is let go before the create lands", async () => {
+  let down = true;
+  const proxy = await proxied(apiUrl, () => (down ? "drop" : "pass"));
+  const others = await Promise.all(Array.from({ length: 8 }, () => note()));
+  const item = await linked("library", a);
+  const device = await deviceOf(proxy.url);
+  const [shown] = value(await device.edgesFrom(item.id));
+  value(await device.deleteEdge(shown?.id ?? ""));
+  const saved = await save(device, item.key, [c]);
+  value(await device.drain());
+
+  value(await device.createEdge({ source: item.id, target: a, type: TYPE }));
+  value(await device.createEdge({ source: item.id, target: b, type: TYPE }));
+  // Enough links for a page, which lands though the create ahead of them does not (`queue-and-verdicts/create-pages`).
+  for (const source of others)
+    for (const target of others.filter((other) => other !== source))
+      value(await device.createEdge({ source, target, type: TYPE }));
+  value(await device.drain());
+  expect((await served(item.id)).links).toEqual([a, b].sort());
+  value(await device.forget());
+  expect(value(await device.queue()).map(({ id }) => id)).toEqual([saved.id]);
+
+  down = false;
+  value(await device.drain());
+  expect(await verdictOf(device, saved.id)).toEqual(ACCEPTED);
+  expect((await served(item.id)).links).toEqual([a, b, c].sort());
+}, 60_000);
+
+it("removes a link this device made and another client made first, when a create by natural key behind it leaves it out", async () => {
+  const item = await linked("library");
+  const device = await deviceOf();
+  value(await device.createEdge({ source: item.id, target: b, type: TYPE }));
+  await draw(item.id, b);
+  const saved = await save(device, item.key, [a]);
+  value(await device.drain());
+  expect(await verdictOf(device, saved.id)).toEqual(ACCEPTED);
+  expect((await served(item.id)).links).toEqual([a]);
+});
+
 it("keeps an edge another writer changed since the copy showed it with a create by natural key", async () => {
   const key = `linked-${randomUUID()}`;
   const id = await note({ source_id: key });

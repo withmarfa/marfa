@@ -538,3 +538,53 @@ fn a_folder_s_edit_moved_back_behind_a_refused_one_goes_on_its_base_though_no_fi
         "an edit that read a refused one's fields stayed ahead of it"
     );
 }
+
+#[test]
+fn a_save_drops_the_link_an_unanswered_save_drew_and_keeps_one_made_behind_both() {
+    const FIRST: &str = "01a00000-0000-7000-8000-00000000000a";
+    const SECOND: &str = "01a00000-0000-7000-8000-00000000000b";
+    let core = held_copy();
+    for id in ["saved", FIRST, SECOND] {
+        let mut row = store::testing::note(id, id, "", "2026-01-01T00:00:00Z");
+        row.source_id = Some(id.into());
+        let catalog = marfa_rules::catalog::Catalog::empty();
+        store::put_server_item(&core.conn().unwrap(), &row, None, &catalog).unwrap();
+    }
+    let save = |target: &str| {
+        core.create_item(&Draft {
+            r#type: "core.note".into(),
+            properties: properties(serde_json::json!({ "title": "saved" })),
+            source: Some("test".into()),
+            source_id: Some("saved".into()),
+            edges: std::collections::BTreeMap::from([("references".into(), vec![target.into()])]),
+            ..Draft::default()
+        })
+        .unwrap()
+    };
+    save(FIRST);
+    let second = save(SECOND);
+    let linked = core
+        .create_edge(&EdgeDraft {
+            from_id: "saved".into(),
+            to_id: FIRST.into(),
+            edge_type: "references".into(),
+            ..EdgeDraft::default()
+        })
+        .unwrap();
+    let conn = core.conn().unwrap();
+    let listed = |edge: &str| {
+        let served = store::testing::wire_edge(edge, "saved", FIRST, "references");
+        store::decide_edges(&conn, &second.id, &second.body, Some("test"), &[served])
+            .unwrap()
+            .unwrap()
+            .edges
+    };
+    assert_eq!(
+        listed("drawn by the first save"),
+        serde_json::json!({ "references": [SECOND] })
+    );
+    assert_eq!(
+        listed(&linked.edge_id.unwrap()),
+        serde_json::json!({ "references": [SECOND, FIRST] })
+    );
+}

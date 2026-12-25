@@ -113,10 +113,11 @@ fn edges_shown(
         return Ok(shown);
     }
     let mut statement = conn.prepare_cached(
-        "SELECT edge_type, to_id, properties FROM edges WHERE from_id = ?1
+        "SELECT edge_type, to_id, properties, iif(version > 0, id, NULL) FROM edges WHERE from_id = ?1
          UNION ALL
          SELECT json_extract(row, '$.edge_type'), json_extract(row, '$.to_id'),
-                json_extract(row, '$.properties')
+                json_extract(row, '$.properties'),
+                iif(json_extract(row, '$.version') > 0, json_extract(row, '$.id'), NULL)
            FROM beneath
           WHERE subject = 'edge' AND json_valid(row)
             AND json_extract(row, '$.from_id') = ?1",
@@ -127,7 +128,10 @@ fn edges_shown(
         if let Ok(properties) = serde_json::from_str::<Value>(&row.get::<_, String>(2)?)
             && named.edges.contains_key(&edge_type)
         {
+            let id: Option<String> = row.get(3)?;
             shown.entry(edge_type).or_default().push(json!({
+                // `None` until the server has answered: it can hold the same edge under an ID another writer made.
+                "id": id,
                 "to_id": row.get::<_, String>(1)?,
                 "properties": properties,
             }));
@@ -210,19 +214,15 @@ pub(crate) fn decide_edges(
         let shown: Vec<&Value> = held_of(&read, source)
             .flat_map(|held| listed(held["edges"].get(edge_type)))
             .collect();
-        let (mut known, unseen): (Vec<&WireEdge>, Vec<&WireEdge>) = served
-            .iter()
-            .filter(|edge| edge.edge_type == *edge_type)
-            .partition(|edge| {
-                targets.iter().any(|to| *to == *edge.to_id)
-                    || shown.iter().any(|shown| {
-                        shown["to_id"] == *edge.to_id
-                            && same(
-                                &shown["properties"],
-                                &Value::Object(edge.properties.clone()),
-                            )
-                    })
-            });
+        let (mut known, mut unseen): (Vec<&WireEdge>, Vec<&WireEdge>) = (Vec::new(), Vec::new());
+        for edge in served.iter().filter(|edge| edge.edge_type == *edge_type) {
+            if targets.iter().any(|to| *to == *edge.to_id) || was_shown(conn, create, &shown, edge)?
+            {
+                known.push(edge);
+            } else {
+                unseen.push(edge);
+            }
+        }
         // An item holds one edge of such a type, so the person's and the unseen one cannot both stand, and the server is left to refuse the create.
         if !unseen.is_empty() && !one_from_each(conn, edge_type)? {
             let stay: Vec<Value> = unseen
@@ -247,6 +247,32 @@ pub(crate) fn decide_edges(
         read_edges: read_edges.into(),
         kept: kept.into(),
     }))
+}
+
+// An edge under another ID is another edge, though it joins the same items. The queue can have let an edge's create go, so it is asked only about one shown with no ID.
+fn was_shown(
+    conn: &Connection,
+    create: &str,
+    shown: &[&Value],
+    edge: &WireEdge,
+) -> Result<bool, CoreError> {
+    let properties = Value::Object(edge.properties.clone());
+    let alike: Vec<&Value> = shown
+        .iter()
+        .filter(|shown| shown["to_id"] == *edge.to_id && same(&shown["properties"], &properties))
+        .map(|shown| &shown["id"])
+        .collect();
+    Ok(alike.iter().any(|id| **id == *edge.id)
+        || alike.iter().any(|id| id.is_null()) && !queued_behind(conn, create, &edge.id)?)
+}
+
+fn queued_behind(conn: &Connection, create: &str, edge: &str) -> Result<bool, CoreError> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM queue WHERE edge_id = ?2 AND kind = 'create_edge'
+                AND seq > (SELECT seq FROM queue WHERE id = ?1))",
+        )?
+        .query_row([create, edge], |row| row.get(0))?)
 }
 
 fn one_from_each(conn: &Connection, edge_type: &str) -> Result<bool, CoreError> {
