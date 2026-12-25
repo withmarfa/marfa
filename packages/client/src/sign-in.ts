@@ -115,7 +115,7 @@ export interface SignIn {
   }): Promise<Tokens & { refresh_token: string }>;
 
   /**
-   * Ends a token with `POST /oauth/revoke`. A refresh token that still works ends the app's grant with it; an access token ends alone.
+   * Ends a token with `POST /oauth/revoke`. While the sign-in lasts, a refresh token ends the app's grant with it, even one that a refresh has replaced; an access token ends alone.
    *
    * Resolves only when Marfa confirmed it, which it also does for a token it doesn't hold.
    */
@@ -123,7 +123,7 @@ export interface SignIn {
 }
 
 /**
- * Marfa refused a step of the sign-in. Keep the tokens for any `code` but `invalid_grant` and `invalid_client`.
+ * Marfa refused a step of the sign-in. Keep the app's tokens unless `code` is `invalid_client`, or is `invalid_grant` from `refresh`: from `exchange`, `invalid_grant` refuses the code.
  *
  * `status` is `0` when the refusal came in the answer at the redirect address, such as `access_denied`.
  */

@@ -119,17 +119,17 @@ if (tokens.refresh_token) {
 The sign-in helpers throw these errors:
 
 - **`SignInRefusedError`**: Marfa refused. Its `code` says what to do next:
-  - `invalid_grant`: The sign-in is over. Ask for approval again.
+  - `invalid_grant`: Ask for approval again. From `refresh`, the sign-in is over. From `exchange`, the code can't be used, so keep any tokens the app already holds.
   - `invalid_client`: Marfa no longer knows the app. Register again, and then ask for approval.
   - Any other code: Keep the tokens. A `status` of `0` means that the refusal came back to the redirect address, such as `access_denied` when the owner doesn't allow the app.
 - **`SignInInterruptedError`**: The request got no answer, or an answer from something other than Marfa, such as a proxy. What Marfa did is unknown, so keep the tokens and try again later.
 - **`SignInMismatchError`**: What answered isn't what was asked, and nothing more was sent. When its `reason` is `another_issuer` after `readAuthorizationServer`, the instance signs apps in at `issuer`: confirm that address with the owner, and then read the metadata there.
 
-A web page can read Marfa's answers to `exchange`, `refresh` and `revoke` only while the owner's approval covers its address or the `cors_origins` setting names it. After the owner disconnects the app, `refresh` therefore throws `SignInInterruptedError` in a web page, not `invalid_grant`. If `readAuthorizationServer` succeeds while `refresh` keeps throwing that error, offer to sign in again.
+A web page can read Marfa's answers to `exchange`, `refresh` and `revoke` only while the owner's approval covers its address or the `cors_origins` setting names it. After the owner disconnects the app, `refresh` therefore throws `SignInInterruptedError`, not `invalid_grant`, in a web page that `cors_origins` doesn't name. If `readAuthorizationServer` succeeds while `refresh` keeps throwing that error, offer to sign in again.
 
 ### Refresh from one place at a time
 
-Marfa replaces the refresh token at each refresh, and ends the sign-in when a refresh token is used twice. Within one JavaScript context, the client sends each refresh token once and gives every caller the same new tokens. A browser extension's pages and its worker are separate contexts, and so are two tabs or two processes. An app with more than one takes a lock around the whole of these steps: read the stored tokens, check that they still need a refresh, refresh, and save.
+Marfa replaces the refresh token at each refresh, and ends the sign-in when a refresh token is used twice. Within one JavaScript context, the client sends each refresh token once and gives every caller the same new tokens. A browser extension's pages and its worker are separate contexts, and so are two tabs or two processes. Two loaded copies of this package, such as one through `import` and one through `require`, count as two contexts. An app with more than one takes a lock around the whole of these steps: read the stored tokens, check that they still need a refresh, refresh, and save.
 
 ```ts
 const accessToken = () =>
