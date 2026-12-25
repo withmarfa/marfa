@@ -4,13 +4,13 @@ use super::edge_refusal_tests::{
 };
 #[cfg(debug_assertions)]
 use super::sweep_tests::scan_while_held;
-#[cfg(debug_assertions)]
-use super::test_support::trashed_elsewhere;
 use super::test_support::{
     BINNED_SHELF, SHELF, ScannedDir, bound_paths, deletes_queued, drop_notes,
     folder_beside_shelves, folder_with, landed, past_the_grace, queued_kinds, scanned_folder,
     set_item_state,
 };
+#[cfg(debug_assertions)]
+use super::test_support::{scanned_folder_with, trashed_elsewhere};
 use super::*;
 use crate::store::{EVERY_ITEM, HeldRemoving, Removing};
 
@@ -265,6 +265,55 @@ fn a_new_file_is_told_only_to_wait_where_a_hold_on_every_item_starts_during_the_
     for path in new {
         assert_eq!(queued_between(&folder, &item_of(&folder, path), SHELF), 1);
     }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_save_a_hold_stops_before_its_last_write_leaves_no_edit_the_record_of_its_file_does_not_name() {
+    let settings = serde_json::json!({
+        "query": { "types": ["core.note"], "state": ["active", "archived"] },
+        "defaults": { "type": "core.note" }
+    });
+    let (dir, folder) = scanned_folder_with(settings, None);
+    let path = dir.path().join("a.md");
+    std::fs::write(&path, "---\nstate: archived\n---\nfirst words\n").unwrap();
+    assert_eq!(folder.scan().unwrap().created, 1);
+    let id = landed(&folder, "a.md");
+    let clear = "DELETE FROM queue";
+    folder.core.conn().unwrap().execute(clear, []).unwrap();
+    folder.pull().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        &path,
+        text.replace("state: archived", "state: active")
+            .replace("first words", "second words"),
+    )
+    .unwrap();
+    let edits = || {
+        let queue = folder.core.queue().unwrap();
+        let edits = queue
+            .iter()
+            .filter(|row| matches!(row.kind, WriteKind::UpdateItem | WriteKind::TransitionItem));
+        edits.map(|row| row.id.clone()).collect::<Vec<_>>()
+    };
+    let unnamed = || {
+        let bound = state::bound_at(&folder.core.conn().unwrap(), "a.md");
+        let named = bound.unwrap().unwrap().writes.queued;
+        let mut edits = edits();
+        edits.retain(|id| !named.iter().any(|queued| queued.id == *id));
+        edits
+    };
+
+    let held = std::sync::Mutex::new(None);
+    scan_while_held(&folder, &format!("folder-state-decided:{id}"), || {
+        *held.lock().unwrap() = Some(hold_for(&folder, &id, Removing::Trash));
+    })
+    .unwrap();
+    assert_eq!(unnamed(), Vec::<String>::new());
+    drop(held);
+    folder.scan().unwrap();
+    assert_eq!(edits().len(), 2);
+    assert_eq!(unnamed(), Vec::<String>::new());
 }
 
 /// The record of a file whose first writes a hold refused after its item was made, of which only the item's create is queued.
@@ -667,7 +716,7 @@ fn an_edge_remade_after_its_move_found_it_gone_waits_while_a_removal_holds_its_s
         let remade = |folder: &Folder| queued_between(folder, NOTE, SECOND);
         for _ in 0..2 {
             assert_eq!(folder.make_edges_gone_before_their_move().unwrap(), 0);
-            folder.hold_refused().unwrap();
+            folder.settle_answers().unwrap();
             let writes = state::bound_at(&folder.core.conn().unwrap(), "a.md")
                 .unwrap()
                 .unwrap()

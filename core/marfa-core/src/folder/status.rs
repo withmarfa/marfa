@@ -550,10 +550,25 @@ impl Folder {
         if changed || bound.writes.misread {
             named.push("scan");
         }
-        for row in waiting.iter().filter(|row| {
-            row.item_id.as_deref() == Some(bound.item_id.as_str())
-                || row.to_id.as_deref() == Some(bound.item_id.as_str())
-        }) {
+        let in_copies = bound.bases.sent_to_copies();
+        let edits_file = |row: &&QueuedWrite| {
+            row.item_id.as_deref() == Some(bound.item_id.as_str()) || in_copies.contains(&row.id)
+        };
+        let held: Vec<String> = waiting
+            .iter()
+            .filter(edits_file)
+            .filter(|row| super::conflicts::in_conflict(row))
+            .map(|row| row.id.clone())
+            .collect();
+        if !held.is_empty() {
+            entry = entry.because(super::CONFLICT, self.in_conflict_said(&held));
+        } else if let Some((flag, said)) = self.copied_said(&*self.core.conn()?, bound)? {
+            entry = entry.because(flag, said);
+        }
+        for row in waiting
+            .iter()
+            .filter(|row| edits_file(row) || row.to_id.as_deref() == Some(bound.item_id.as_str()))
+        {
             named.push(self.wait_of(row));
             if row.verdict == Some(Verdict::Dead) {
                 entry = entry.because(

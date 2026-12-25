@@ -531,7 +531,7 @@ fn a_kept_base_sent_and_since_answered_is_read_as_the_answer() {
         bases.put_back_from(Some(&base)),
         super::bases::PutBack::Waiting
     );
-    bases.answer("w1", 2, Some("p2".into()), None);
+    bases.answer("w1", 2, Some("p2".into()), Default::default());
     let super::bases::PutBack::From(answered) = bases.put_back_from(Some(&base)) else {
         panic!("{bases:?}");
     };
@@ -578,18 +578,21 @@ fn a_put_back_is_read_from_its_kept_base_past_a_placement_the_pull_left_waiting(
     assert_eq!(bases.for_no_line(), Mapped::Waiting);
 }
 
+fn bytes_apart() -> std::collections::BTreeMap<String, super::bases::Apart> {
+    let apart = super::bases::Apart {
+        version: 1,
+        fingerprint: Some("p1".into()),
+        held: None,
+        owed: false,
+        copy: None,
+    };
+    [("blob_ref".to_string(), apart)].into()
+}
+
 #[test]
 fn a_file_item_put_back_from_its_own_edit_answered_as_a_merge_is_checked_against_what_the_pull_wrote()
  {
     use super::bases::{Bases, Since};
-    let merged = || {
-        let mut kept = serde_json::Map::new();
-        kept.insert(
-            "blob_ref".into(),
-            serde_json::Value::String("theirs".into()),
-        );
-        kept
-    };
     let mut bases = Bases::fresh();
     bases.add_written(
         Generation {
@@ -607,7 +610,7 @@ fn a_file_item_put_back_from_its_own_edit_answered_as_a_merge_is_checked_against
         Some(1),
     );
     let moved_out_at = bases.read_as("ours").unwrap().clone();
-    bases.answer("w1", 2, Some("p2".into()), Some(merged()));
+    bases.answer("w1", 2, Some("p2".into()), bytes_apart());
     let super::bases::PutBack::From(answered) = bases.put_back_from(Some(&moved_out_at)) else {
         panic!("{bases:?}");
     };
@@ -654,11 +657,6 @@ fn a_file_item_put_back_from_its_own_edit_answered_as_a_merge_is_checked_against
 fn a_file_item_put_back_whose_base_an_answer_merged_is_held_and_not_uploaded() {
     let moved = file_item_moved_out();
     let current = latest(&moved.folder, BYTES);
-    let mut kept = serde_json::Map::new();
-    kept.insert(
-        "blob_ref".into(),
-        serde_json::Value::String("theirs".into()),
-    );
     set_retained_base(
         &moved.folder,
         Some(Generation {
@@ -667,7 +665,7 @@ fn a_file_item_put_back_whose_base_an_answer_merged_is_held_and_not_uploaded() {
                 outside: false,
             },
             bytes: Some(state::hash(&[0x80_u8; 64])),
-            kept: Some(kept),
+            apart: bytes_apart(),
             ..current
         }),
     );

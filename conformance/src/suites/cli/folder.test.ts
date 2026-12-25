@@ -1136,7 +1136,7 @@ describe("a folder round trip", () => {
         .split("\n")
         .filter((line) => line.includes("changed in two places")),
     ).toEqual([
-      `${title}.md changed in two places; the other edit is in ${title} (2).md`,
+      `${title}.md changed in two places; its item keeps the other change, and ${title} (2).md holds yours`,
     ]);
     expect(pushed.stdout).not.toContain("update_item");
     const next = await c.cli.run(["folders", "push", dir]);

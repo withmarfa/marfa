@@ -2290,8 +2290,10 @@ pub fn flagged_lines(flagged: &[marfa_core::folder::Flagged]) -> Vec<String> {
                 printable(&file.path),
                 printable(&file.reason)
             ),
-            "behind" => format!("{}: {}", printable(&file.path), printable(&file.reason)),
-            "unproven" | "judging" => format!(
+            "behind" | marfa_core::folder::COPIED | marfa_core::folder::UNCOPIED => {
+                format!("{}: {}", printable(&file.path), printable(&file.reason))
+            }
+            "unproven" | "judging" | marfa_core::folder::CONFLICT => format!(
                 "{} is held, not sent: {}",
                 printable(&file.path),
                 printable(&file.reason)
@@ -3128,7 +3130,7 @@ impl Conflicts {
         self.awaiting.retain(|(file, copy)| match file_of(copy) {
             Some(path) => {
                 arrived.push(format!(
-                    "{} now holds the other edit of {}",
+                    "{} now holds your change to {}",
                     printable(&path),
                     printable(file)
                 ));
@@ -3149,11 +3151,14 @@ impl Conflicts {
             let mut line = format!("{} changed in two places", printable(&file));
             match (&copy, &verdict.conflicted_copy_id) {
                 (Some(copy), _) => {
-                    line.push_str(&format!("; the other edit is in {}", printable(copy)));
+                    line.push_str(&format!(
+                        "; its item keeps the other change, and {} holds yours",
+                        printable(copy)
+                    ));
                 }
                 (None, Some(id)) => {
                     line.push_str(
-                        "; the other edit is in a new file that is not in this directory yet",
+                        "; its item keeps the other change, and yours is in a new file that is not in this directory yet",
                     );
                     self.awaiting.push((file, id.clone()));
                 }
@@ -3784,7 +3789,9 @@ mod tests {
         );
         assert_eq!(
             said,
-            ["note.md changed in two places; the other edit is in note (2).md"]
+            [
+                "note.md changed in two places; its item keeps the other change, and note (2).md holds yours"
+            ]
         );
     }
 
@@ -3803,7 +3810,9 @@ mod tests {
         );
         assert_eq!(
             said,
-            ["Packing list.md changed in two places; the other edit is in Packing list (2).md"]
+            [
+                "Packing list.md changed in two places; its item keeps the other change, and Packing list (2).md holds yours"
+            ]
         );
         // The witness: the queue's own line for the same verdict names all of them.
         let queue = output::verdict_line(
@@ -3830,7 +3839,7 @@ mod tests {
         assert_eq!(
             said,
             [
-                "note.md changed in two places; the other edit is in a new file that is not in this directory yet"
+                "note.md changed in two places; its item keeps the other change, and yours is in a new file that is not in this directory yet"
             ]
         );
         let quiet = drain(Vec::new());
@@ -3842,7 +3851,7 @@ mod tests {
         );
         files.insert("copy", "note (2).md");
         let arrived = conflicts.say_with(|id| files.get(id).map(|path| path.to_string()), &quiet);
-        assert_eq!(arrived, ["note (2).md now holds the other edit of note.md"]);
+        assert_eq!(arrived, ["note (2).md now holds your change to note.md"]);
         assert!(
             conflicts
                 .say_with(|id| files.get(id).map(|path| path.to_string()), &quiet)

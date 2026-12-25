@@ -698,7 +698,7 @@ fn left_as(folder: &Folder, write: &str, left: Left) {
         .execute(&format!("UPDATE queue SET {answer} WHERE id = ?1"), [write])
         .unwrap();
     if left == Left::RefusedAndSettled {
-        folder.hold_refused().unwrap();
+        folder.settle_answers().unwrap();
     }
 }
 

@@ -3748,6 +3748,29 @@ pub(crate) fn behind_own_write(conn: &Connection) -> Result<bool, CoreError> {
     )?)
 }
 
+/// Whether the stream has yet to show an answer that named a conflicted copy, `copy` or any. The copy's edges come before the event that shows it (`versions/copy-edges-announced`), and no read of the copy brings them.
+pub(crate) fn conflicted_copy_unread(
+    conn: &Connection,
+    copy: Option<&str>,
+) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (
+           SELECT 1 FROM answer_receipts
+            WHERE seen = 0 AND conflicted_copy_id IS NOT NULL
+              AND conflicted_copy_id = ifnull(?1, conflicted_copy_id))",
+        [copy],
+        |row| row.get(0),
+    )?)
+}
+
+pub(super) fn is_answered_copy(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (SELECT 1 FROM answer_receipts WHERE conflicted_copy_id = ?1)",
+        [id],
+        |row| row.get(0),
+    )?)
+}
+
 /// The reason a folder gives for writing no file while [`behind_own_write`].
 pub(crate) const OWN_WRITE_UNREAD: &str = "own_write_unread";
 

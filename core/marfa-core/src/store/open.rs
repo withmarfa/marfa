@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 31;
+pub const SCHEMA_VERSION: i64 = 32;
 
 pub(crate) const OLDEST_UPGRADED: i64 = 11;
 
@@ -38,6 +38,7 @@ pub(super) const UPGRADES: &[&str] = &[
     FILL_ASIDE,
     ASIDE_ROWS,
     FILE_VOLUMES,
+    MERGED_BASES,
 ];
 
 // Null would say that each file was last read on the folder's own volume.
@@ -47,6 +48,30 @@ ALTER TABLE folder_carried ADD COLUMN volume TEXT;
 ALTER TABLE folder_journal ADD COLUMN away TEXT;
 UPDATE folder_files SET volume = '"unrecorded"';
 UPDATE folder_carried SET volume = '"unrecorded"';
+"#;
+
+// folder-documents/version-merged-unproven: a merged or conflicted edit's answer that names no field the file shows apart proves nothing.
+const MERGED_BASES: &str = r#"
+CREATE INDEX answer_receipts_copies ON answer_receipts (conflicted_copy_id)
+  WHERE conflicted_copy_id IS NOT NULL;
+UPDATE folder_files SET bases = json_set(bases, '$.held', json((
+  SELECT json_group_array(json(iif(
+           value ->> 'kept' IS NOT NULL
+             OR value ->> '$.how.write' IN (
+                  SELECT id FROM queue WHERE conflicted_copy_id IS NOT NULL
+                  UNION SELECT write_id FROM answer_receipts WHERE conflicted_copy_id IS NOT NULL),
+           json_remove(value, '$.kept', '$.fingerprint'), value)))
+    FROM json_each(bases, '$.held'))))
+  WHERE bases LIKE '%"answered"%';
+UPDATE folder_carried SET bases = json_set(bases, '$.held', json((
+  SELECT json_group_array(json(iif(
+           value ->> 'kept' IS NOT NULL
+             OR value ->> '$.how.write' IN (
+                  SELECT id FROM queue WHERE conflicted_copy_id IS NOT NULL
+                  UNION SELECT write_id FROM answer_receipts WHERE conflicted_copy_id IS NOT NULL),
+           json_remove(value, '$.kept', '$.fingerprint'), value)))
+    FROM json_each(bases, '$.held'))))
+  WHERE bases LIKE '%"answered"%';
 "#;
 
 const ASIDE_ROWS: &str = "

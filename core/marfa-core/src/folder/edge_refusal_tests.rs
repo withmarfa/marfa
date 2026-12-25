@@ -283,7 +283,7 @@ fn a_default_edge_refused_by_the_server_is_sent_again_only_after_the_file_change
             )
             .unwrap();
         }
-        folder.hold_refused().unwrap();
+        folder.settle_answers().unwrap();
     };
     refuse(&folder);
     let held = default_refusals(&folder, "a.md");

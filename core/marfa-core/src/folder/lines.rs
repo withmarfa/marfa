@@ -19,7 +19,19 @@ use marfa_rules::catalog::Catalog;
 use marfa_rules::catalog::{EdgeType, End, WrittenFrom};
 use marfa_rules::resolve::{Resolved, resolve_reference};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Part {
+    Whole,
+    // The lines of the frontmatter alone, where a conflicted copy took the body.
+    Front,
+    // The links and embeds of a body, as edges of the conflicted copy that took it.
+    Body,
+    // Those of the text the server read the copy's edges from, to learn what they name. Nothing is queued.
+    Known,
+}
+
 pub(super) struct EdgeWork {
+    pub part: Part,
     pub path: String,
     pub item_id: String,
     pub links: Vec<String>,
@@ -168,6 +180,15 @@ fn listed(said: &[String]) -> String {
 }
 
 impl EdgeWork {
+    pub fn leave_body(&mut self) {
+        self.part = Part::Front;
+        self.links.clear();
+        self.embeds.clear();
+        self.had_links.clear();
+        self.had_embeds.clear();
+        self.had_unattached.clear();
+    }
+
     pub fn lookup_names(&self, types: &EdgeTypes) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         let mut take = |typed: Typed| {
@@ -198,6 +219,8 @@ impl EdgeWork {
 pub(super) struct Outcome {
     pub links: Vec<String>,
     pub embedded: Vec<String>,
+    // The writes the body's links and embeds asked for.
+    pub linked: Vec<String>,
     pub unattached: Vec<String>,
     pub lines: Vec<Line>,
     pub held: Option<super::Hold>,
@@ -306,6 +329,8 @@ fn front_groups<'t>(
 struct Planned {
     op: EdgeOp,
     effect: Effect,
+    // A link or an embed of the body asks for it, not a line of the frontmatter.
+    linked: bool,
 }
 
 enum Effect {
@@ -798,6 +823,7 @@ impl Folder {
                         batch.push(Planned {
                             op: EdgeOp::Delete(edge.id.clone()),
                             effect: Effect::Removed(Some(line_of(edge_type, end, &other_of(edge)))),
+                            linked: false,
                         });
                     }
                 }
@@ -848,6 +874,7 @@ impl Folder {
                         to: adds[0].clone(),
                         from: other_of(old),
                     },
+                    linked: false,
                 });
                 removes.retain(|edge| edge.id != old.id);
             } else {
@@ -855,6 +882,7 @@ impl Folder {
                     batch.push(Planned {
                         op: EdgeOp::Create(draft(other)),
                         effect: Effect::Created(line_of(edge_type, end, other)),
+                        linked: (links_group || embeds_group) && !shown.contains(other),
                     });
                 }
             }
@@ -862,18 +890,27 @@ impl Folder {
                 batch.push(Planned {
                     op: EdgeOp::Delete(edge.id.clone()),
                     effect: Effect::Removed(None),
+                    linked: links_group && !recorded.contains(&other_of(edge)),
                 });
             }
             shown_by_group.push((edge_type.to_string(), end, shown));
         }
 
+        if work.part == Part::Known {
+            batch.clear();
+            unattached = attach;
+        }
+        let mut linked = Vec::new();
         if !batch.is_empty() {
-            let (ops, effects): (Vec<EdgeOp>, Vec<Effect>) = batch
+            let (ops, effects): (Vec<EdgeOp>, Vec<(Effect, bool)>) = batch
                 .into_iter()
-                .map(|planned| (planned.op, planned.effect))
+                .map(|planned| (planned.op, (planned.effect, planned.linked)))
                 .unzip();
             let results = self.core.queue_edge_ops(&ops, local_admission_refusal)?;
-            for (effect, result) in effects.into_iter().zip(results) {
+            for ((effect, by_body), result) in effects.into_iter().zip(results) {
+                if by_body && let Ok(Some(written)) = &result {
+                    linked.push(written.id.clone());
+                }
                 match (effect, result) {
                     (Effect::Created(line), Err(error)) => {
                         refused.push((line, local_refusal_reason(&error)));
@@ -958,6 +995,7 @@ impl Folder {
         Ok(Outcome {
             links,
             embedded,
+            linked,
             unattached,
             lines,
             held,

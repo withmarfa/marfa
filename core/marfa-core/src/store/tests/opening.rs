@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 31] = [
+const SHAPES: [&str; 32] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -887,6 +887,7 @@ const SHAPES: [&str; 31] = [
     "76cfadcb6bfa732a",
     "3b848280ddcba93c",
     "90449fe19dcedb37",
+    "b8e6443e48309c2a",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -2085,6 +2086,70 @@ fn a_folder_store_upgraded_from_schema_21_proves_the_line_an_items_one_binding_c
         None,
         "a store made at this schema keeps no record of an item no pull wrote"
     );
+}
+
+#[test]
+fn a_merged_or_conflicted_answer_of_schema_31_proves_nothing_once_upgraded() {
+    use crate::folder::bases::{Bases, Generation, Since};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    let conn = open(&path).unwrap();
+    conn.execute_batch(
+        "INSERT INTO queue (id, kind, payload, queued_at, idempotency_key, verdict, conflicted_copy_id)
+           VALUES ('Queued.md', 'update_item', '{}', '', 'k', 'conflicted', 'copy'),
+                  ('Taken.md', 'update_item', '{}', '', 'l', 'accepted', NULL);
+         INSERT INTO answer_receipts (write_id, subject, id, removal, answered_at, conflicted_copy_id)
+           VALUES ('Cleared.md', 'item', 'a', 0, 1, 'copy'),
+                  ('Kept.md', 'item', 'a', 0, 1, NULL);",
+    )
+    .unwrap();
+    let expected = [
+        ("Merged.md", None),
+        ("Queued.md", None),
+        ("Cleared.md", None),
+        ("Taken.md", Some("f3")),
+        ("Kept.md", Some("f3")),
+    ];
+    for (path, _) in expected {
+        let mut bases = Bases::of(Generation::written(2, Some("f2".into()), Some(1)));
+        bases.add_sent(Generation::sent(path, 2, Some(1), false), None);
+        assert!(bases.answer(path, 3, Some("f3".into()), Default::default()));
+        bases.add_written(
+            Generation::written(4, Some("f4".into()), Some(4)),
+            Since::Line,
+        );
+        let mut bases = serde_json::to_value(&bases).unwrap();
+        if path == "Merged.md" {
+            bases["held"][0]["kept"] = serde_json::json!({ "body": "mine" });
+        }
+        for insert in [
+            "INSERT INTO folder_files (path, item_id, content_hash, links, edge_lines, seen_at, bases)
+               VALUES (?1, ?1, 'h', '[]', '[]', '', ?2)",
+            "INSERT INTO folder_carried (item_id, home, carrier, since, content_hash, links, edge_lines, bases)
+               VALUES ('carried ' || ?1, 'h', 'c', '', 'h', '[]', '[]', ?2)",
+        ] {
+            conn.execute(insert, [path, &bases.to_string()]).unwrap();
+        }
+    }
+    conn.execute_batch("DROP INDEX answer_receipts_copies; PRAGMA user_version = 31;")
+        .unwrap();
+    drop(conn);
+    let conn = open(&path).unwrap();
+    for (path, print) in expected {
+        for read in [
+            "SELECT bases FROM folder_files WHERE item_id = ?1",
+            "SELECT bases FROM folder_carried WHERE item_id = 'carried ' || ?1",
+        ] {
+            let bases: String = conn.query_row(read, [path], |row| row.get(0)).unwrap();
+            let bases: Bases = serde_json::from_str(&bases).unwrap();
+            let prints: Vec<Option<&str>> = bases
+                .held
+                .iter()
+                .map(|generation| generation.fingerprint.as_deref())
+                .collect();
+            assert_eq!(prints, [print, Some("f4")], "{path}: {read}");
+        }
+    }
 }
 
 #[test]

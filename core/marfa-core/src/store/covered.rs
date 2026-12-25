@@ -5,7 +5,7 @@ use super::verdicts::read_of;
 use crate::error::CoreError;
 use crate::model::{QueuedWrite, WriteKind};
 use rusqlite::{Connection, params};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::HashSet;
 
 pub(super) type EditField = (bool, String);
@@ -267,8 +267,70 @@ pub(super) fn uncovered_fields(
             return Ok(None);
         }
         fields.retain(|field| !effect.fields.contains(field));
+        // Beside what a later write took, a property sent as it was read asks for nothing.
+        if !effect.fields.is_empty()
+            && let Some(read) = read_of(conn, &row.id)?
+        {
+            let read: Value = serde_json::from_str(&read)?;
+            let sent = &row.body["properties"];
+            fields.retain(|(property, key)| {
+                !property || sent.get(key).is_none() || sent.get(key) != read["properties"].get(key)
+            });
+        }
         Ok(Some(fields))
     } else {
         Ok(None)
     }
+}
+
+// The property changes a waiting write still asks for: what it sets otherwise than it `read`, and what it clears.
+pub fn open_changes(
+    conn: &Connection,
+    row: &QueuedWrite,
+    read: &Map<String, Value>,
+) -> Result<(Map<String, Value>, Vec<String>), CoreError> {
+    let effect = match row.verdict {
+        None => CoveredEffect::default(),
+        Some(_) => covered_effect(conn, row)?,
+    };
+    if effect.whole {
+        return Ok((Map::new(), Vec::new()));
+    }
+    let open = |field: &String| !effect.fields.contains(&(true, field.clone()));
+    let mut changes = row
+        .body
+        .get("properties")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut clears: Vec<String> = cleared(&row.body).map(str::to_string).collect();
+    if replaces_properties(&row.body) {
+        let left_out = |(field, was): &(&String, &Value)| {
+            !was.is_null() && !changes.contains_key(field.as_str())
+        };
+        clears.extend(read.iter().filter(left_out).map(|(field, _)| field.clone()));
+    }
+    changes.retain(|field, value| read.get(field) != Some(value) && open(field));
+    clears.retain(open);
+    Ok((changes, clears))
+}
+
+/// The body of an unsent whole edit as a merge of what it changes from what it read.
+pub fn as_merge(conn: &Connection, row: &QueuedWrite) -> Result<Value, CoreError> {
+    let read: Value = match read_of(conn, &row.id)? {
+        Some(read) => serde_json::from_str(&read)?,
+        None => Value::Null,
+    };
+    let empty = Map::new();
+    let read = read["properties"].as_object().unwrap_or(&empty);
+    let (changes, clears) = open_changes(conn, row, read)?;
+    let mut body = row.body.clone();
+    if let Some(body) = body.as_object_mut() {
+        body.shift_remove("properties_mode");
+        body.insert("properties".into(), Value::Object(changes));
+        if !clears.is_empty() {
+            body.insert("clear_properties".into(), clears.into());
+        }
+    }
+    Ok(body)
 }

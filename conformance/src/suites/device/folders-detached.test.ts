@@ -25,7 +25,12 @@ import {
   heldIn,
   oneMacKeeping,
 } from "./folders-one-mac.shared.js";
-import { EdgeDoor, idIn, scriptFolderWrites } from "./folders.shared.js";
+import {
+  EdgeDoor,
+  idIn,
+  lastReport,
+  scriptFolderWrites,
+} from "./folders.shared.js";
 import { folderHarness, type FolderHarness } from "./harness.js";
 
 let harness: FolderHarness | undefined;
@@ -284,6 +289,8 @@ describe("files missing from their paths", () => {
     expect(told).toHaveLength(1);
     expect(told[0]).toContain("Deletion of 2 file(s) in Archive is on hold");
     expect(said.ok && said.value).not.toContain(ARCHIVED[0]);
+    // The witness: the notes count until the person keeps them.
+    expect(lastReport(h).problems).toEqual([{ code: "held_file", count: 2 }]);
 
     const written = await h.folder.keepHeld(["Archive"], { writeBack: true });
     expect(
@@ -302,6 +309,11 @@ describe("files missing from their paths", () => {
       ]);
       expect([pull?.flagged, pull?.written]).toEqual([[], 0]);
     }
+    const status = await h.folder.status();
+    expect(
+      status.ok && status.value.files.flatMap((file) => file.flag ?? []),
+    ).toEqual(["left_in_place", "left_in_place"]);
+    expect(lastReport(h).problems).toEqual([]);
     const listed = await h.folder.held();
     expect(
       listed.ok && listed.value.held.map((file) => [file.path, file.kept]),

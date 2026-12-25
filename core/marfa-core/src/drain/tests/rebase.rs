@@ -713,7 +713,7 @@ fn an_edit_made_over_a_conflicted_ones_kept_values_follows_it_to_the_copy() {
 }
 
 #[test]
-fn no_edit_follows_a_copy_where_the_server_kept_nothing_of_it_or_the_store_is_a_folders() {
+fn no_edit_follows_a_copy_where_the_server_kept_nothing_of_it() {
     // The witness: the same queue follows a copy the server kept the body on.
     let witness = store::testing::conn();
     let (first, behind) = edits_behind_a_conflict(&witness);
@@ -726,14 +726,23 @@ fn no_edit_follows_a_copy_where_the_server_kept_nothing_of_it_or_the_store_is_a_
     for (id, _) in &behind {
         assert_eq!(sent_to(&conn, id).as_deref(), Some("mine"));
     }
+}
 
+#[test]
+fn a_folders_whole_save_follows_the_copy_as_what_it_changes() {
     let conn = store::testing::conn();
     store::meta_set(&conn, crate::folder::settings_file::META_FOLDER, "folder").unwrap();
     let (first, behind) = edits_behind_a_conflict(&conn);
     move_edits_to_copy(&conn, &first, &conflicted("copy", "keep_both_copies")).unwrap();
-    for (id, _) in &behind {
-        assert_eq!(sent_to(&conn, id).as_deref(), Some("mine"));
-    }
+    let to: Vec<_> = behind.iter().map(|(id, _)| sent_to(&conn, id)).collect();
+    let to: Vec<_> = to.iter().map(|to| to.as_deref() == Some("copy")).collect();
+    // The witness: outside a folder, the whole save stays with the item, as the exact, unread, titled and tiered ones do here.
+    assert_eq!(to, [true, true, false, false, false, true, false, false]);
+    let moved = store::payload_of(&conn, &behind[5].0).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&moved).unwrap(),
+        json!({ "version": 1, "properties": { "body": "whole" } })
+    );
 }
 
 /// The row writes taken to move `edits` chained edits from `mine` to the copy.

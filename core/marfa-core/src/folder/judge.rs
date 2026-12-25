@@ -356,7 +356,7 @@ impl Folder {
         Ok(any)
     }
 
-    fn edge_catalog(&self) -> Result<(Catalog, EdgeTypes)> {
+    pub(super) fn edge_catalog(&self) -> Result<(Catalog, EdgeTypes)> {
         let conn = self.core.conn()?;
         Ok((crate::catalog::load(&conn)?, EdgeTypes::load(&conn)?))
     }
@@ -394,7 +394,7 @@ impl Folder {
         Ok(())
     }
 
-    fn read_now(&self, key: &str, edge_types: &EdgeTypes) -> Result<Option<Scanned>> {
+    pub(super) fn read_now(&self, key: &str, edge_types: &EdgeTypes) -> Result<Option<Scanned>> {
         let path = self.root.join(key);
         let bytes = match self.read(&path) {
             Ok(bytes) => bytes,

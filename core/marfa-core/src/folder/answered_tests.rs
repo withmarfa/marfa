@@ -152,7 +152,7 @@ fn a_drain_reads_the_writes_its_files_wait_on_by_id_not_the_whole_queue() {
     edited(dir.path(), &folder, "a.md", "edited");
     let edit = answered(&folder, Verdict::Accepted, None);
     rows_read();
-    folder.hold_refused().unwrap();
+    folder.settle_answers().unwrap();
     folder.make_edges_gone_before_their_move().unwrap();
     let read = rows_read();
     assert!(read <= edit.len(), "read {read} queue rows");
@@ -362,11 +362,14 @@ fn clearing_an_answered_edit_renders_its_file_no_more() {
     let (a, b) = (item_of(&folder, "a.md"), item_of(&folder, "b.md"));
     edited(dir.path(), &folder, "a.md", "edited");
     let edit = answered(&folder, Verdict::Accepted, None);
+    let owed = format!("receipt_pending/{}", edit[0].id);
+    store::meta_set(&folder.core.conn().unwrap(), &owed, "refused").unwrap();
     passes.run(&folder, false).unwrap();
     assert!(
         queue(&folder).iter().any(|row| row.id == edit[0].id),
         "the witness: the answer is in the queue"
     );
+    store::meta_delete(&folder.core.conn().unwrap(), &owed).unwrap();
     super::test_support::rendered();
 
     edited(dir.path(), &folder, "b.md", "edited too");

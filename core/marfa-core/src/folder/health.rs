@@ -224,7 +224,12 @@ fn count(value: usize) -> u64 {
 
 fn problem_of(flag: &str) -> Option<Code> {
     match flag {
-        "removal" | "query" | "gone" | "put_back" | super::status::LEFT_IN_PLACE => None,
+        "removal"
+        | "query"
+        | "gone"
+        | "put_back"
+        | super::COPIED
+        | super::status::LEFT_IN_PLACE => None,
         "refused" | "default_edge_refused" => Some(Code::Refused),
         "credential_refused" => Some(Code::CredentialRefused),
         "encoding" | "unreadable" => Some(Code::Unreadable),

@@ -66,6 +66,12 @@ pub struct Writes {
     /// The item bound at the path until this held file replaced it, given a file beside once judging takes the file as its own item's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beside: Option<String>,
+    /// The queued edge writes the links and embeds of the body asked for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked: Vec<String>,
+    /// A conflicted copy took the body, and its edges are to be brought to the body's links and embeds. Holds the links and embeds of the text the server read them from, where the binding's `links` and `embeds` don't name them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links_due: Option<String>,
     /// A pull read text in the recorded bytes that the record does not say, so they are sent as an edit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub misread: bool,
@@ -1476,6 +1482,15 @@ pub fn records_sending(conn: &Connection) -> Result<Vec<ItemRecord>, CoreError> 
     )
 }
 
+/// The files that can show a field as a conflicted copy holds it.
+pub fn records_in_copies(conn: &Connection) -> Result<Vec<ItemRecord>, CoreError> {
+    records_where(conn, "WHERE instr(bases, '\"copy\":{') > 0", [])
+}
+
+pub fn bound_links_due(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
+    bound_where(conn, "WHERE instr(writes, '\"links_due\"') > 0", [])
+}
+
 pub fn records_unseeded(conn: &Connection) -> Result<Vec<ItemRecord>, CoreError> {
     records_where(conn, "WHERE bases IS NULL", [])
 }
@@ -2406,17 +2421,18 @@ mod tests {
         }
     }
 
-    // What a person writes into an item that the record keeps: the names and values of the fields an edit sent.
+    // What a person writes into an item that the record keeps: the names of the fields a file shows apart.
     fn kept_from_a_person(text: &str) -> super::super::bases::Bases {
-        use super::super::bases::{Bases, Generation};
-        let kept: serde_json::Map<String, serde_json::Value> = [
-            (text.to_string(), serde_json::json!(text)),
-            ("kind".into(), serde_json::json!(text)),
-        ]
-        .into_iter()
-        .collect();
+        use super::super::bases::{Apart, Bases, Generation};
+        let apart = Apart {
+            version: 1,
+            fingerprint: None,
+            held: None,
+            owed: false,
+            copy: None,
+        };
         Bases::of(Generation {
-            kept: Some(kept),
+            apart: [(text.to_string(), apart)].into(),
             ..Generation::written(1, None, Some(1))
         })
     }

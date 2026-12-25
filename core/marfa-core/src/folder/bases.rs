@@ -1,5 +1,6 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 
 use crate::error::CoreError;
 use crate::model::Subject;
@@ -60,15 +61,60 @@ pub struct Generation {
     pub lifted: bool,
     #[serde(default)]
     pub since: Since,
-    /// The fields an edit sent that the server merged with another change.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kept: Option<Map<String, Value>>,
+    /// The fields the file shows otherwise than the item holds them at `version`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub apart: BTreeMap<String, Apart>,
     /// The `seq` of the generation a send was based on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<i64>,
     /// folder-files/write-retained-put-back-kinds: the file holds what a program wrote to a file moved out at this generation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub put_back: bool,
+}
+
+/// Where a save of a field the file shows apart from the item is based.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Apart {
+    /// The newest version whose value of the field the file showed.
+    pub version: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// The hash of the value the item held of the field at `version`, where that is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<String>,
+    /// The edit that carried the person's change of it was refused, so the next save carries it again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owed: bool,
+    /// Where a conflicted copy holds what the file shows of the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<InCopy>,
+}
+
+/// The version of a conflicted copy that holds what the file shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InCopy {
+    pub item: String,
+    pub version: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// The edit of the copy that carries what the file shows now, until it is answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<String>,
+    /// The copy was in the bin or purged when a scan last looked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lost: bool,
+}
+
+impl InCopy {
+    pub fn at(item: String, version: i64, fingerprint: Option<String>) -> InCopy {
+        InCopy {
+            item,
+            version,
+            fingerprint,
+            sent: None,
+            lost: false,
+        }
+    }
 }
 
 /// What a file a device moved back holds the buffer of.
@@ -137,7 +183,7 @@ impl Generation {
             read_back: false,
             lifted: false,
             since: Since::Nothing,
-            kept: None,
+            apart: BTreeMap::new(),
             on: None,
             put_back: false,
         }
@@ -211,6 +257,78 @@ impl Bases {
             })
     }
 
+    fn latest_mut(&mut self) -> Option<&mut Generation> {
+        self.held.iter_mut().max_by_key(|generation| generation.seq)
+    }
+
+    /// Marks fields the latest generation shows as changes the next save carries again.
+    pub fn owe(&mut self, fields: BTreeMap<String, Apart>) {
+        if let Some(latest) = self.latest_mut() {
+            latest.apart.extend(fields);
+        }
+    }
+
+    /// Records what the file shows apart since a save that sent the item nothing.
+    pub fn set_apart(&mut self, fields: BTreeMap<String, Apart>) {
+        if let Some(latest) = self.latest_mut() {
+            latest.apart = fields;
+        }
+    }
+
+    /// The conflicted copies that hold, or held, what the file shows.
+    pub fn copies(&self) -> impl Iterator<Item = &InCopy> {
+        self.latest()
+            .into_iter()
+            .flat_map(|latest| latest.apart.values())
+            .filter_map(|apart| apart.copy.as_ref())
+    }
+
+    pub fn copies_mut(&mut self) -> impl Iterator<Item = &mut InCopy> {
+        self.latest_mut()
+            .into_iter()
+            .flat_map(|latest| latest.apart.values_mut())
+            .filter_map(|apart| apart.copy.as_mut())
+    }
+
+    /// The edits of conflicted copies the file waits on.
+    pub fn sent_to_copies(&self) -> BTreeSet<String> {
+        self.held
+            .iter()
+            .flat_map(|generation| generation.apart.values())
+            .filter_map(|apart| apart.copy.as_ref()?.sent.clone())
+            .collect()
+    }
+
+    /// Records where a conflicted copy holds what the file shows, once an edit of the copy is settled. Where `holds` answers none, the next save carries it again.
+    pub fn settle_in_copy(&mut self, write: &str, holds: impl Fn(&InCopy) -> Option<InCopy>) {
+        for apart in self
+            .held
+            .iter_mut()
+            .flat_map(|generation| generation.apart.values_mut())
+        {
+            if let Some(copy) = &apart.copy
+                && copy.sent.as_deref() == Some(write)
+            {
+                apart.copy = holds(copy);
+                apart.owed = apart.copy.is_none();
+            }
+        }
+    }
+
+    /// Has the next save carry again what a lost conflicted copy held.
+    pub fn owe_lost(&mut self) {
+        for apart in self
+            .latest_mut()
+            .into_iter()
+            .flat_map(|latest| latest.apart.values_mut())
+        {
+            if apart.copy.as_ref().is_some_and(|copy| copy.lost) {
+                apart.copy = None;
+                apart.owed = true;
+            }
+        }
+    }
+
     pub fn waiting(&self) -> bool {
         self.held.iter().any(Generation::is_sent)
     }
@@ -277,7 +395,7 @@ impl Bases {
                 .all(|generation| generation.bytes != base.bytes);
         }
         // An answer that merged another change does not prove the item kept the bytes the edit sent.
-        !(base.kept.is_none() && base.version == version && base.fingerprint.as_deref() == print)
+        !(base.apart.is_empty() && base.version == version && base.fingerprint.as_deref() == print)
     }
 
     /// The generation a buffer carrying `line` was read from.
@@ -308,6 +426,13 @@ impl Bases {
             .max_by_key(|generation| generation.seq)
         {
             None => Mapped::Unknown,
+            // The file has been written since, so nothing says what this buffer shows of the fields apart.
+            Some(generation)
+                if !generation.apart.is_empty()
+                    && self.last_known().map(|last| last.seq) != Some(generation.seq) =>
+            {
+                Mapped::Unknown
+            }
             Some(generation) => match generation.how {
                 How::Answered { outside: false, .. }
                     if generation.since == Since::Content && !generation.lifted =>
@@ -359,12 +484,6 @@ impl Bases {
     pub fn add_written(&mut self, generation: Generation, since: Since) {
         for earlier in &mut self.held {
             earlier.since = earlier.since.max(since);
-            if since == Since::Content
-                && matches!(earlier.how, How::Answered { .. })
-                && earlier.version <= generation.version
-            {
-                earlier.kept = None;
-            }
         }
         if let Some(line) = generation.line
             && !self.twice.contains(&line)
@@ -432,7 +551,7 @@ impl Bases {
         write: &str,
         version: i64,
         fingerprint: Option<String>,
-        kept: Option<Map<String, Value>>,
+        apart: BTreeMap<String, Apart>,
     ) -> bool {
         let Some(at) = self.held.iter().position(
             |generation| matches!(&generation.how, How::Sent { write: sent, .. } if sent == write),
@@ -449,7 +568,7 @@ impl Bases {
         };
         generation.version = version;
         generation.fingerprint = fingerprint;
-        generation.kept = kept;
+        generation.apart = apart;
         generation.since = Since::Nothing;
         generation.on = None;
         self.stamp(generation);
@@ -623,7 +742,7 @@ mod tests {
         let on = bases.latest().map(|generation| generation.seq);
         bases.add_sent(Generation::sent("w1", 3, Some(3), false), on);
         assert_eq!(bases.for_line(3), Mapped::Waiting);
-        assert!(bases.answer("w1", 4, print("b"), None));
+        assert!(bases.answer("w1", 4, print("b"), BTreeMap::new()));
         match bases.for_line(3) {
             Mapped::Identified(generation) => {
                 assert_eq!(
@@ -639,7 +758,7 @@ mod tests {
     fn an_answered_edit_after_content_was_written_is_unknown_but_after_a_line_only_write_is_kept() {
         let mut bases = Bases::fresh();
         bases.add_sent(Generation::sent("w1", 3, Some(3), false), None);
-        bases.answer("w1", 4, print("b"), None);
+        bases.answer("w1", 4, print("b"), BTreeMap::new());
         bases.add_written(written(4, "b"), Since::Line);
         assert!(matches!(bases.for_line(3), Mapped::Identified(g) if g.version == 4));
         bases.add_written(written(5, "c"), Since::Content);
@@ -650,7 +769,7 @@ mod tests {
     fn an_outside_write_answered_is_identified_whatever_was_written_since() {
         let mut bases = Bases::fresh();
         bases.add_sent(Generation::sent("o1", 3, Some(3), true), None);
-        bases.answer("o1", 4, print("b"), None);
+        bases.answer("o1", 4, print("b"), BTreeMap::new());
         bases.add_written(written(5, "c"), Since::Content);
         assert!(matches!(bases.for_line(3), Mapped::Identified(g) if g.version == 4));
     }
@@ -667,7 +786,7 @@ mod tests {
             Mapped::Unknown,
             "the edit's own line, though a generation was written with it"
         );
-        assert!(bases.answer("w1", 5, print("b"), None));
+        assert!(bases.answer("w1", 5, print("b"), BTreeMap::new()));
         assert_eq!(bases.for_line(3), Mapped::Unknown);
         bases.add_written(written(6, "c"), Since::Content);
         assert!(
@@ -686,26 +805,30 @@ mod tests {
     }
 
     #[test]
-    fn content_written_over_an_answer_clears_what_it_kept() {
-        let mut bases = Bases::fresh();
-        bases.add_sent(Generation::sent("w1", 3, Some(3), false), None);
-        let mut kept = Map::new();
-        kept.insert("body".into(), Value::String("x".into()));
-        bases.answer("w1", 5, print("m"), Some(kept));
-        bases.add_written(written(5, "m"), Since::Line);
-        assert!(
-            bases
-                .held
-                .iter()
-                .any(|generation| generation.kept.is_some())
-        );
-        bases.add_written(written(6, "n"), Since::Content);
-        assert!(
-            bases
-                .held
-                .iter()
-                .all(|generation| generation.kept.is_none())
-        );
+    fn an_answer_with_fields_apart_is_a_base_until_the_file_is_written_again() {
+        let apart = BTreeMap::from([(
+            "body".to_string(),
+            Apart {
+                version: 3,
+                fingerprint: print("a"),
+                held: None,
+                owed: false,
+                copy: None,
+            },
+        )]);
+        let after = |apart: BTreeMap<String, Apart>| {
+            let mut bases = Bases::of(written(3, "a"));
+            bases.add_sent(Generation::sent("w1", 3, Some(3), false), Some(1));
+            bases.add_written(written(4, "b"), Since::Content);
+            assert!(bases.lift_waiting(Some(4)));
+            bases.answer("w1", 5, print("c"), apart);
+            assert!(matches!(bases.for_line(4), Mapped::Identified(g) if g.version == 5));
+            bases.add_written(written(6, "d"), Since::Content);
+            matches!(bases.for_line(4), Mapped::Identified(_))
+        };
+        assert!(!after(apart));
+        // The witness: with no field apart, the buffer of that line still names the answer.
+        assert!(after(BTreeMap::new()));
     }
 
     #[test]
@@ -777,7 +900,7 @@ mod tests {
         let mut bases = Bases::fresh();
         bases.add_written(written(1, "a"), Since::Content);
         bases.add_sent(Generation::sent("w1", 1, Some(1), false), Some(1));
-        bases.answer("w1", 2, print("b"), None);
+        bases.answer("w1", 2, print("b"), BTreeMap::new());
         bases.add_written(written(2, "b"), Since::Line);
         assert_eq!(bases.held.len(), 2);
         assert_eq!(bases.for_line(1), Mapped::Identified(&bases.held[0]));

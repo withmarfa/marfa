@@ -66,7 +66,8 @@ pub fn as_schema_30(path: &std::path::Path) {
     Connection::open(path)
         .unwrap()
         .execute_batch(
-            "ALTER TABLE folder_files DROP COLUMN volume;
+            "DROP INDEX answer_receipts_copies;
+             ALTER TABLE folder_files DROP COLUMN volume;
              ALTER TABLE folder_carried DROP COLUMN volume;
              ALTER TABLE folder_journal DROP COLUMN away;
              PRAGMA user_version = 30;",

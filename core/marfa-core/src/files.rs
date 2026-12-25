@@ -286,7 +286,7 @@ impl Core {
         let file = std::fs::File::open(path).map_err(|error| {
             CoreError::Invalid(format!("{} cannot be read: {error}", path.display()))
         })?;
-        self.update_file_item_from(id, path, file, edit, based)
+        self.update_file_item_from(id, path, file, edit, based, |_, _| Ok(()))
     }
 
     pub(crate) fn update_file_item_from(
@@ -296,6 +296,7 @@ impl Core {
         reader: impl std::io::Read,
         edit: &Edit,
         based: Based,
+        then: impl FnOnce(&Connection, &QueuedWrite) -> Result<()>,
     ) -> Result<QueuedWrite> {
         refuse_invalid_names(&[], &edit.properties)?;
         // Before any bytes are taken in, as `refuse_unwritable_type` is.
@@ -323,14 +324,16 @@ impl Core {
             if let Some(r#type) = r#type {
                 name_bytes(&mut edit.properties, catalog, &r#type, taken, &mime_type);
             }
-            queue_update(
+            let queued = queue_update(
                 tx,
                 catalog,
                 id,
                 &edit,
                 std::slice::from_ref(&upload.id),
                 based,
-            )
+            )?;
+            then(tx, &queued)?;
+            Ok(queued)
         })
     }
 

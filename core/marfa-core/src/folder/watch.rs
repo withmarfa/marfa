@@ -217,7 +217,7 @@ pub fn server_restored_said(dir: &std::path::Path, folder: &str) -> String {
 }
 
 /// The path as one word a shell reads back unchanged.
-fn shell_word(path: &str) -> String {
+pub(super) fn shell_word(path: &str) -> String {
     if !path.is_empty()
         && path
             .chars()

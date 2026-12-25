@@ -442,6 +442,20 @@ pub fn items_awaiting_their_write(conn: &Connection) -> Result<HashSet<String>, 
     Ok(items)
 }
 
+/// The edits of items held blocked for a conflict, less each whose fields later writes took, oldest first.
+pub fn edits_in_conflict(conn: &Connection) -> Result<Vec<QueuedWrite>, CoreError> {
+    let held = read_writes(
+        conn,
+        "WHERE kind = ?1 AND verdict = ?2 AND reason = ?3",
+        [
+            WriteKind::UpdateItem.as_str(),
+            Verdict::Blocked.as_str(),
+            crate::model::BlockedReason::ConflictUnresolved.as_str(),
+        ],
+    )?;
+    current_waiting_writes(conn, &held)
+}
+
 pub fn unanswered_keyed_create(conn: &Connection, item: &Item) -> Result<bool, CoreError> {
     if item.version != 0 {
         return Ok(false);
