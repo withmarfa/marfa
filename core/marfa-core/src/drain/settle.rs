@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 
 use super::address::Shape;
@@ -10,7 +11,7 @@ use super::read_back::{
 };
 use super::report::DrainVerdict;
 use super::send::unavailable;
-use super::unshown::{Base, Properties, decide_edits_behind, place};
+use super::unshown::{Base, Properties, decide_edits_behind, place, said_read};
 use crate::catch_up::ask_unless_stopped;
 use crate::error::CoreError;
 use crate::http::Answer;
@@ -143,6 +144,13 @@ pub(super) fn move_edits_to_copy(
     let Some(copy) = resolution.conflicted_copy_id.as_deref() else {
         return Ok(());
     };
+    let said_read = said_read(conn, &row.id)?;
+    let to = store::held_version(conn, &answer.item.id)?.unwrap_or_default();
+    let shown = store::ShownAt {
+        from: row.base_version.unwrap_or_default() + i64::from(!said_read),
+        to,
+        then_without: answer.item.version <= to,
+    };
     let keep_both = Strategy::KeepBothCopies.word();
     // The server gives the copy no link (`items/link-keep-both`).
     let link = store::link_field(conn, &answer.item.r#type)?;
@@ -160,21 +168,28 @@ pub(super) fn move_edits_to_copy(
             held.map(|value| (field.clone(), value.clone()))
         })
         .collect();
-    follow_copy(conn, row, &answer.item.id, copy, copied)
+    follow_copy(conn, row, &answer.item, copy, copied, shown)
 }
 
 pub(super) fn follow_copy(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,
-    item: &str,
+    item: &WireItem,
     copy: &str,
     mut copied: Properties,
+    // Where the item was shown with `row` over it.
+    shown: store::ShownAt,
 ) -> Result<()> {
     if copied.is_empty() {
         return Ok(());
     }
+    let in_folder = store::restored::in_folder(conn)?;
+    let mut latest: HashMap<String, String> = copied
+        .keys()
+        .map(|field| (field.clone(), row.id.clone()))
+        .collect();
     let mut moved = None;
-    for (id, _) in store::edits_behind(conn, row, item)? {
+    for (id, _) in store::edits_behind(conn, row, &item.id)? {
         let Some(changed) = continues(conn, &id, &copied)? else {
             continue;
         };
@@ -188,16 +203,18 @@ pub(super) fn follow_copy(
         store::restored::forget_recovery(conn, &id)?;
         store::move_edit(conn, &id, 1, None)?;
         moved.get_or_insert(before);
+        if !in_folder {
+            crate::body::rule::derive_from_copy(conn, copy, &item.r#type, &id)?;
+        }
+        latest.extend(changed.keys().map(|field| (field.clone(), id.clone())));
         copied.extend(changed);
+    }
+    if !in_folder {
+        store::note_own_text(conn, row, latest, shown)?;
     }
     // Once for all the moved edits: each rewrites a whole row.
     if let Some(before) = moved {
-        store::put_back(conn, &before)?;
-        if store::item_held(conn, copy)? {
-            store::hold_beneath_item(conn, copy)?;
-            let catalog = crate::catalog::load(conn)?;
-            store::lay_waiting_writes_over(conn, copy, &|laid| catalog.indexing(laid))?;
-        }
+        store::lay_moved(conn, &before, copy)?;
     }
     Ok(())
 }
@@ -242,6 +259,7 @@ fn continues(
         .flat_map(|properties| properties.keys().map(String::as_str))
         .chain(store::cleared(&body));
     let mut changed = serde_json::Map::new();
+    let mut goes_on = false;
     for key in carried {
         let Some(value) = sent_value(&body, key) else {
             continue;
@@ -252,12 +270,15 @@ fn continues(
         if value == was {
             continue;
         }
-        if copied.get(key) != Some(was) {
-            return Ok(None);
+        match copied.get(key) {
+            Some(copied) if copied == was => goes_on = true,
+            // An editor's save goes whole to the copy that its text is on.
+            None if read["as_read"] == true => {}
+            _ => return Ok(None),
         }
         changed.insert(key.to_string(), value.clone());
     }
-    Ok((!changed.is_empty()).then_some(changed))
+    Ok(goes_on.then_some(changed))
 }
 
 fn move_deletes_behind(
@@ -872,8 +893,11 @@ pub(super) fn land_item_answer(
         take_answered_edges(conn, &parsed.item)?;
         create_edges::owe(conn, row, &parsed.item)?;
     }
-    if verdict == Verdict::Conflicted && row.kind == WriteKind::UpdateItem {
-        move_edits_to_copy(conn, row, parsed)?;
+    if row.kind == WriteKind::UpdateItem {
+        store::note_shown_now(conn, row, Some(parsed.item.version))?;
+        if verdict == Verdict::Conflicted {
+            move_edits_to_copy(conn, row, parsed)?;
+        }
     }
     move_edits_behind(
         conn,

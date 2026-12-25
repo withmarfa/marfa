@@ -385,6 +385,21 @@ pub(super) fn lay_write(
     Ok(())
 }
 
+// Takes `moved` off the item it was laid over.
+pub(crate) fn lay_moved(
+    conn: &Connection,
+    moved: &QueuedWrite,
+    copy: &str,
+) -> Result<(), CoreError> {
+    put_back(conn, moved)?;
+    if item_held(conn, copy)? {
+        super::stamps::hold_beneath_item(conn, copy)?;
+        let catalog = crate::catalog::load(conn)?;
+        lay_waiting_writes_over(conn, copy, &|laid| catalog.indexing(laid))?;
+    }
+    Ok(())
+}
+
 pub fn record_refusal(
     conn: &Connection,
     row: &QueuedWrite,
@@ -679,6 +694,16 @@ pub fn readdress_item_edit(conn: &Connection, id: &str, to: &str) -> Result<(), 
     conn.execute_cached(
         "UPDATE queue SET item_id = ?2 WHERE id = ?1 AND sent = 0",
         params![id, to],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn follow_to_copy(conn: &Connection, id: &str, copy: &str) -> Result<(), CoreError> {
+    let ahead = super::queue::last_write_to(conn, Subject::Item, copy)?;
+    readdress_item_edit(conn, id, copy)?;
+    conn.execute_cached(
+        "UPDATE queue SET follows = ?2 WHERE id = ?1",
+        params![id, ahead],
     )?;
     Ok(())
 }

@@ -161,6 +161,11 @@ fn record_verdict_inner(
     {
         removal_accepted(conn, Subject::Edge, &edge)?;
     }
+    if answered.verdict == Verdict::Refused
+        && let Some(row) = queued_write(conn, id)?
+    {
+        super::own_text::note_shown_now(conn, &row, None)?;
+    }
     if answered.verdict == Verdict::Accepted && !already_accepted {
         learn_covered_effects(conn, &queued_write(conn, id)?.expect("answered row exists"))?;
     }
@@ -571,6 +576,12 @@ pub fn release_tracking_instance_changes(
     if refused_by_dependency && waits_for_withdrawn(conn, id)? {
         return Ok(false);
     }
+    // Released, it can go to a conflicted copy, and the item is then shown without it at the same version.
+    if verdict == Some(Verdict::Blocked)
+        && let Some(write) = queued_write(conn, id)?
+    {
+        super::own_text::note_shown_now(conn, &write, None)?;
+    }
     let batch = crate::row_writes::batch_of(conn, id)?;
     for write in &batch {
         refuse_released_while_removing(conn, write)?;
@@ -822,6 +833,7 @@ pub fn withdraw_landed(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreE
 
 fn remove(conn: &Connection, row: &QueuedWrite, put: bool) -> Result<(), CoreError> {
     let ends = edge_write_ends(conn, &row.id)?;
+    super::own_text::note_shown_now(conn, row, None)?;
     conn.execute_cached("DELETE FROM queue WHERE id = ?1", [&row.id])?;
     meta_delete(conn, &effect_key(&row.id))?;
     forget_write_state(conn, &row.id)?;

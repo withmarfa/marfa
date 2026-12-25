@@ -8,6 +8,7 @@ use super::read_back::changes_reach;
 use super::send::{Pass, refuse_unsent};
 use super::settle::{Settled, verdict_of};
 use super::stuck::{Suspect, Turn, leave_waiting, next_turn};
+use super::unshown::waits_with_kept;
 use super::{judged, pages, rows};
 use crate::Result;
 use crate::model::{BlockedReason, QueuedWrite, Verdict};
@@ -315,9 +316,13 @@ impl Walk<'_> {
                 conflicted_copy_id: None,
             },
         )?;
+        // An edit that waits for a person's decision holds up no write of anything else.
+        let kept_back = waits_with_kept(&tx, row)?;
         tx.commit()?;
         self.answers.insert(row.id.clone(), Some(Verdict::Blocked));
-        self.waiting.insert(row.id.clone());
+        if !kept_back {
+            self.waiting.insert(row.id.clone());
+        }
         pass.report.held += 1;
         Ok(())
     }

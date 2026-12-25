@@ -1123,6 +1123,20 @@ pub(crate) fn answer_of(
     Ok(Some((receipt, body)))
 }
 
+pub(crate) fn copy_answered(
+    conn: &Connection,
+    write_id: &str,
+) -> Result<Option<String>, CoreError> {
+    Ok(conn
+        .query_row_cached(
+            "SELECT conflicted_copy_id FROM answer_receipts WHERE write_id = ?1",
+            [write_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
 /// This device's kept answered writes to an item, earliest first, shown by an event or not.
 pub(crate) fn item_receipts(conn: &Connection, id: &str) -> Result<Vec<Receipt>, CoreError> {
     receipts_where(
@@ -3661,6 +3675,16 @@ pub(crate) fn behind_refused_copy(conn: &Connection, row: &QueuedWrite) -> Resul
              JOIN recoveries AS asked ON asked.write_id = ahead.id AND asked.phase = 'copy'
             WHERE behind.id = ?1 AND behind.kind = 'update_item')",
         [&row.id],
+        |row| row.get(0),
+    )?)
+}
+
+pub(crate) fn edit_kept(conn: &Connection, item: &str) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (SELECT 1 FROM queue
+                         WHERE item_id = ?1 AND kind = 'update_item' AND verdict = 'blocked'
+                           AND reason = ?2)",
+        params![item, BlockedReason::ServerRestored.as_str()],
         |row| row.get(0),
     )?)
 }

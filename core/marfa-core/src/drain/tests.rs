@@ -136,6 +136,7 @@ mod ends;
 mod interrupted;
 mod landing;
 mod neither_lost;
+mod open_editors;
 mod pass;
 mod read_back;
 mod rebase;

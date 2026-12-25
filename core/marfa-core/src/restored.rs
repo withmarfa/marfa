@@ -2022,6 +2022,9 @@ fn keep_edit(
         depends_on,
     )?;
     store::set_base_fingerprint(tx, &update, server.fingerprint().as_deref())?;
+    // What the edit changes is what a later edit waits with.
+    let read = serde_json::json!({ "properties": server.properties });
+    store::record_read(tx, &update, &read)?;
     store::restored::keep_recovery(tx, &update, &held.id, Some(held))?;
     Ok(update)
 }
