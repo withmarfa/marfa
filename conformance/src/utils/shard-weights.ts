@@ -150,6 +150,7 @@ export const SHARD_SECONDS: Readonly<Record<string, number>> = {
   "src/suites/device/folders-watch-every.test.ts": 90,
   "src/suites/device/folders.test.ts": 445,
   "src/suites/device/item-fields-live.test.ts": 20,
+  "src/suites/device/open-editor-live.test.ts": 40,
   "src/suites/device/pages-live.test.ts": 50,
   "src/suites/device/pages.test.ts": 270,
   "src/suites/device/queue.test.ts": 50,
