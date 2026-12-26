@@ -27,6 +27,7 @@ const DESTINATION: readonly (readonly [string, string | boolean])[] = [
   ["object_store_region", "eu-west-2"],
   ["object_store_path_style", false],
   ["object_store_prefix", "elsewhere"],
+  ["object_store_access_key_id", "an-access-key"],
 ];
 
 beforeAll(async () => {

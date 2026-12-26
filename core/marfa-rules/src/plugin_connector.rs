@@ -487,6 +487,21 @@ impl Judge {
                         path,
                         format!("{key} names {name}, which must be a secret setting"),
                     ),
+                    Some((_, held_secret)) if !secret && *held_secret => self.wrong(
+                        path,
+                        format!(
+                            "{key} names {name}, which must not be a secret setting: the sign-in address shows the client ID"
+                        ),
+                    ),
+                    Some(_)
+                        if key == "token_setting"
+                            && sign_in.get("client_secret_setting") == sign_in.get(key) =>
+                    {
+                        self.wrong(
+                            path,
+                            format!("{key} names {name}, which client_secret_setting names too"),
+                        );
+                    }
                     Some(_) => {}
                 },
                 Some(_) => self.wrong(path, format!("{key} must name a setting")),
@@ -1060,6 +1075,14 @@ pub struct SignIn {
     pub token_setting: String,
 }
 
+impl SignIn {
+    /// Whether a token got under `earlier` is one this sign-in uses: the same provider's, in the
+    /// same setting.
+    pub fn keeps_token(&self, earlier: &SignIn) -> bool {
+        self.provider == earlier.provider && self.token_setting == earlier.token_setting
+    }
+}
+
 /// `Some(None)` when the section declares no sign-in; `None` when it is not one the install check passed.
 pub fn sign_in(section: &Obj) -> Option<Option<SignIn>> {
     let Some(held) = section.get("sign_in") else {
@@ -1575,6 +1598,47 @@ mod tests {
         });
         assert_eq!(
             paths(held),
+            [
+                "/connector/sign_in/client_secret_setting",
+                "/connector/sign_in/token_setting"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_sign_in_names_a_client_id_that_is_no_secret_and_three_settings() {
+        let faults = |changed: Value| {
+            let mut held = base();
+            held["settings"] = json!([
+                { "name": "id", "label": "ID", "kind": "text", "required": false },
+                { "name": "secret", "label": "Secret", "kind": "text", "secret": true, "required": false },
+                { "name": "token", "label": "Token", "kind": "text", "secret": true, "required": false },
+            ]);
+            held["sign_in"] = json!({
+                "kind": "oauth2", "provider": "google", "scopes": [],
+                "client_id_setting": "id", "client_secret_setting": "secret",
+                "token_setting": "token",
+            });
+            for (key, name) in changed.as_object().unwrap() {
+                held["sign_in"][key] = name.clone();
+            }
+            paths(held)
+        };
+        assert!(faults(json!({})).is_empty());
+        for changed in ["secret", "token"] {
+            assert_eq!(
+                faults(json!({ "client_id_setting": changed })),
+                ["/connector/sign_in/client_id_setting"]
+            );
+        }
+        for changed in [
+            json!({ "token_setting": "secret" }),
+            json!({ "client_secret_setting": "token" }),
+        ] {
+            assert_eq!(faults(changed), ["/connector/sign_in/token_setting"]);
+        }
+        assert_eq!(
+            faults(json!({ "client_secret_setting": "id", "token_setting": "id" })),
             [
                 "/connector/sign_in/client_secret_setting",
                 "/connector/sign_in/token_setting"

@@ -2,7 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
-import { listEntries } from "../../utils/archive.js";
+import { editLineFile, listEntries, ndjson } from "../../utils/archive.js";
+import { ownerOf } from "../../utils/backups.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -59,6 +60,14 @@ const SETTINGS = [
     secret: true,
     required: false,
   },
+  {
+    name: "spare",
+    label: "Spare",
+    kind: "text",
+    secret: true,
+    required: false,
+  },
+  { name: "spare_id", label: "Spare ID", kind: "text", required: false },
 ];
 
 const SIGN_IN = {
@@ -94,20 +103,26 @@ afterAll(async () => {
   await Promise.all([server?.stop(), provider?.close()]);
 }, FRESH_SERVER_TIMEOUT_MS);
 
+function bundleOf(
+  name: string,
+  signIn: Record<string, unknown> | null,
+  version = "1.0.0",
+): Record<string, unknown> {
+  const root = name.replaceAll("-", "");
+  const extra: Record<string, unknown> = { settings: SETTINGS };
+  if (signIn !== null) extra.sign_in = signIn;
+  return connectorBundle(name, root, name, {
+    version,
+    connector: connectorSection(`${root}.entry`, name, extra),
+  });
+}
+
 function signInBundle(
   prefix: string,
   signIn: Record<string, unknown> | null = SIGN_IN,
 ): { name: string; bundle: Record<string, unknown> } {
   const name = `${prefix}-${fresh()}`;
-  const root = name.replaceAll("-", "");
-  const extra: Record<string, unknown> = { settings: SETTINGS };
-  if (signIn !== null) extra.sign_in = signIn;
-  return {
-    name,
-    bundle: connectorBundle(name, root, name, {
-      connector: connectorSection(`${root}.entry`, name, extra),
-    }),
-  };
+  return { name, bundle: bundleOf(name, signIn) };
 }
 
 async function ready(
@@ -171,19 +186,27 @@ async function statusOf(name: string): Promise<Record<string, any>> {
   return read.data;
 }
 
+async function connectorOf(
+  name: string,
+): Promise<{ client: MarfaClient; id: string; settings: Entry[] }> {
+  const assigned = await owner.assignConnector(name, host.id);
+  expect(assigned.status, JSON.stringify(assigned.error)).toBe(200);
+  const { client } = await connectorKey(server, host, name);
+  const registered = await client.registerConnector({ name });
+  expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+  const { id } = registered.data;
+  const own = await client.readOwnConnectorSettings(id);
+  expect(own.status, JSON.stringify(own.error)).toBe(200);
+  return { client, id, settings: own.data.settings as Entry[] };
+}
+
 // No request is answered the stored refresh token, so the provider's request for an access token shows it.
 async function tokenForConnector(
   name: string,
   shown: string[] = [],
 ): Promise<unknown> {
-  const assigned = await owner.assignConnector(name, host.id);
-  expect(assigned.status, JSON.stringify(assigned.error)).toBe(200);
-  const key = await connectorKey(server, host, name);
-  const registered = await key.client.registerConnector({ name });
-  expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-  const own = await key.client.readOwnConnectorSettings(registered.data.id);
-  expect(own.status, JSON.stringify(own.error)).toBe(200);
-  shown.push(JSON.stringify(own.data.settings));
+  const { client, id, settings } = await connectorOf(name);
+  shown.push(JSON.stringify(settings));
   const scripted = provider.answer;
   provider.answer = () => ({
     status: 200,
@@ -196,7 +219,7 @@ async function tokenForConnector(
   const from = provider.asked.length;
   try {
     await server.advanceClock(3600 * 1000);
-    const answer = await key.client.getConnectorAccessToken(registered.data.id);
+    const answer = await client.getConnectorAccessToken(id);
     expect(answer.status, JSON.stringify(answer.error)).toBe(200);
   } finally {
     provider.answer = scripted;
@@ -781,6 +804,68 @@ describe("the callback", () => {
     ).toEqual(["changed_since_start"]);
   });
 
+  it("records changed_since_start and stores nothing when a newer version that declares no sign-in, or names another token setting, lands while the provider answers, and stores the token when the newer version names the same one", async () => {
+    for (const [prefix, signIn, stores] of [
+      ["waited-none", null, false],
+      ["waited-renamed", { ...SIGN_IN, token_setting: "spare" }, false],
+      // The witness: an update that lands in the same place and keeps the token setting.
+      [
+        "waited-kept",
+        {
+          ...SIGN_IN,
+          client_id_setting: "spare_id",
+          client_secret_setting: "spare",
+        },
+        true,
+      ],
+    ] as const) {
+      const { name } = await ready(prefix);
+      const start = await started(name);
+      const token = `1//waited-${randomUUID()}`;
+      let release = () => {};
+      const until = new Promise<void>((done) => (release = done));
+      provider.answer = () => {
+        const answer = granted();
+        (answer.body as Record<string, unknown>).refresh_token = token;
+        return { ...answer, until };
+      };
+      try {
+        const from = provider.asked.length;
+        const arriving = arrive({ state: start.state, code: "c" });
+        await expect.poll(() => provider.asked.length).toBe(from + 1);
+        // A change to the sign-in needs a recent sign-in, which a key never has.
+        const updated = await ownerOf(server).installPlugin(
+          bundleOf(name, signIn, "1.1.0"),
+        );
+        expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+        release();
+        expectPage(await arriving, stores ? 200 : 400);
+      } finally {
+        release();
+        provider.answer = granted;
+      }
+
+      const { settings } = await connectorOf(name);
+      const held = (setting: string) =>
+        settings.find((entry) => entry.name === setting);
+      expect(held("refresh_token"), prefix).toMatchObject({
+        set: stores,
+        value: null,
+      });
+      expect(held("spare"), prefix).toMatchObject({ set: false });
+      expect(JSON.stringify(settings), prefix).not.toContain(token);
+      expect(
+        (await failedEntries(name)).map((entry) => entry.details.outcome),
+        prefix,
+      ).toEqual(stores ? [] : ["changed_since_start"]);
+      if (signIn !== null) {
+        expect((await statusOf(name)).status, prefix).toBe(
+          stores ? "signed_in" : "failed",
+        );
+      }
+    }
+  });
+
   it("answers each of its pages with nothing from another origin", async () => {
     provider.answer = granted;
     const finished = await ready("own-finished");
@@ -985,6 +1070,62 @@ describe("what a sign-in shows and keeps", () => {
       expect(text.includes(held), held).toBe(false);
     }
   });
+});
+
+describe("a plugin installed before the rules for a sign-in's settings", () => {
+  it(
+    "answers 409 connector_sign_in_not_declared to a start for a plugin a restore brought whose client ID is a secret setting, showing nothing of it, and starts the sign-in of the plugin beside it",
+    async () => {
+      const broken = await ready("restored-broken");
+      const sound = await ready("restored-sound");
+      const exported = await owner.exportArchive({ state: "any" });
+      expect(exported.status, JSON.stringify(exported.error)).toBe(200);
+      const archive = editLineFile(exported.data, "instance", (text) =>
+        ndjson(
+          text
+            .split("\n")
+            .filter((line) => line !== "")
+            .map((line) => JSON.parse(line) as Record<string, any>)
+            .map((line) => {
+              const settings = line.plugin?.bundle?.connector?.settings as
+                Entry[] | undefined;
+              if (line.plugin?.name !== broken.name) return line;
+              settings!.find((entry) => entry.name === "client_id")!.secret =
+                true;
+              return line;
+            }),
+        ),
+      );
+      const target = await bootFreshServer("connector-sign-in-restored");
+      try {
+        const local = ownerOf(target);
+        const restored = await local.restoreArchive(archive);
+        expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+        const hidden = `hidden-${randomUUID()}`;
+        for (const { name } of [broken, sound]) {
+          const set = await local.setConnectorSettings(name, {
+            client_id: hidden,
+            client_secret: `GOCSPX-${randomUUID()}`,
+          });
+          expect(set.status, JSON.stringify(set.error)).toBe(200);
+        }
+        const refused = await local.startConnectorSignIn(broken.name);
+        expect(refused.status, JSON.stringify(refused.data)).toBe(409);
+        expect(refused.error?.error.code).toBe(
+          "connector_sign_in_not_declared",
+        );
+        expect(refused.error?.error.details).toEqual({ plugin: broken.name });
+        expect(JSON.stringify(refused.error)).not.toContain(hidden);
+        // The witness: the same value, in a setting that is no secret, is in the address.
+        const begun = await local.startConnectorSignIn(sound.name);
+        expect(begun.status, JSON.stringify(begun.error)).toBe(201);
+        expect(begun.data.url).toContain(hidden);
+      } finally {
+        await target.stop();
+      }
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
 });
 
 describe("the callback's limit", () => {

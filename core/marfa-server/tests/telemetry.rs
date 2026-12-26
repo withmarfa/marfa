@@ -645,7 +645,9 @@ async fn a_report_queued_before_reporting_is_switched_off_or_moved_is_dropped() 
         .configure(json!({ "telemetry_enabled": true }))
         .await;
     instance.fail_note("before-the-move").await;
-    let (status, answer) = instance.configure(json!({ "posthog_host": other })).await;
+    let (status, answer) = instance
+        .configure(json!({ "posthog_host": other, "posthog_project_token": "phc_test" }))
+        .await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     let changed = mark();
     instance.fail_note("kept").await;

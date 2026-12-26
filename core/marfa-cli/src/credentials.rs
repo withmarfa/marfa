@@ -168,13 +168,14 @@ pub fn refusal(instead: &str) -> CliError {
     ))
 }
 
-const KEY_INSTEAD: &str = "pass a key with --key or MARFA_API_KEY on each command instead";
+const KEY_INSTEAD: &str =
+    "pass --key on each command, or set MARFA_API_URL and MARFA_API_KEY, instead";
 
 pub fn advice() -> &'static str {
     if is_off() {
-        "set MARFA_API_KEY or pass --key"
+        "set MARFA_API_URL and MARFA_API_KEY, or pass --key"
     } else {
-        "set MARFA_API_KEY, keep a key with `marfa keys keep`, sign in with `marfa login`, or pass --key"
+        "set MARFA_API_URL and MARFA_API_KEY, keep a key with `marfa keys keep`, sign in with `marfa login`, or pass --key"
     }
 }
 

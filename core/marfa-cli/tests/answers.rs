@@ -343,7 +343,9 @@ fn a_sign_in_address_that_fails_the_check_is_named_with_why_and_the_flag_that_sk
     let failed = r#"{"error":{"code":"sign_in_address_check_failed","message":"The new sign-in address did not answer in time, so it was not changed.","details":{"reason":"timed_out"}}}"#;
     let body = r#"{"sign_in_address":"https://moved.example"}"#;
     let door = Door::open(vec![
+        Answer::json("200 OK", "{}"),
         Answer::json("409 Conflict", failed),
+        Answer::json("200 OK", "{}"),
         Answer::json("200 OK", "{}"),
     ]);
     let args = [
@@ -367,8 +369,8 @@ fn a_sign_in_address_that_fails_the_check_is_named_with_why_and_the_flag_that_sk
     let ran = run(&home, &door.url, &skipping);
     assert_eq!(ran.code, 0, "{}{}", ran.stdout, ran.stderr);
     let sent = door.received();
-    assert!(!sent[0].body.contains("skip_sign_in_address_check"));
-    let skipped: serde_json::Value = serde_json::from_str(&sent[1].body).unwrap();
+    assert!(!sent[1].body.contains("skip_sign_in_address_check"));
+    let skipped: serde_json::Value = serde_json::from_str(&sent[3].body).unwrap();
     assert_eq!(skipped["skip_sign_in_address_check"], true);
     assert_eq!(skipped["confirm_sign_in_address_change"], true);
 }
@@ -379,7 +381,9 @@ fn a_sign_in_address_change_names_its_consequences_and_the_flag_that_confirms_it
     let unconfirmed = r#"{"error":{"code":"sign_in_address_change_unconfirmed","message":"Changing the sign-in address needs your confirmation.","details":{"consequences":[{"code":"sessions_end","sentence":"Everyone signed in is signed out.","count":3}]}}}"#;
     let body = r#"{"sign_in_address":"https://moved.example"}"#;
     let door = Door::open(vec![
+        Answer::json("200 OK", "{}"),
         Answer::json("409 Conflict", unconfirmed),
+        Answer::json("200 OK", "{}"),
         Answer::json("200 OK", "{}"),
     ]);
     let ran = run(&home, &door.url, &["config", "update", "--body", body]);
@@ -403,11 +407,11 @@ fn a_sign_in_address_change_names_its_consequences_and_the_flag_that_confirms_it
     );
     assert_eq!(ran.code, 0, "{}{}", ran.stdout, ran.stderr);
     let sent = door.received();
-    assert!(!sent[0].body.contains("confirm_sign_in_address_change"));
-    let confirmed: serde_json::Value = serde_json::from_str(&sent[1].body).unwrap();
+    assert!(!sent[1].body.contains("confirm_sign_in_address_change"));
+    let confirmed: serde_json::Value = serde_json::from_str(&sent[3].body).unwrap();
     assert_eq!(confirmed["confirm_sign_in_address_change"], true);
     assert_eq!(confirmed["sign_in_address"], "https://moved.example");
-    assert_eq!(sent[1].method(), "PATCH");
+    assert_eq!(sent[3].method(), "PATCH");
 
     let ran = run(
         &home,
@@ -497,5 +501,81 @@ fn an_install_in_another_folder_is_found_from_the_service_that_runs_it() {
                 .contains(&format!("marfa server start --dir {quoted}")),
         "{}",
         ran.stderr
+    );
+}
+
+#[test]
+fn a_config_write_says_which_stored_secrets_it_removed_without_being_asked() {
+    let home = scratch("removed-secrets");
+    let before = r#"{"secrets_set":["object_store_secret_access_key","otel_exporter_otlp_endpoint","otel_exporter_otlp_headers","otel_exporter_otlp_logs_headers"]}"#;
+    let after = r#"{"secrets_set":["otel_exporter_otlp_endpoint"]}"#;
+    let listing = r#"{"data":[
+        {"key":"object_store_secret_access_key","secret":true,"set":true,"value":null},
+        {"key":"otel_exporter_otlp_endpoint","secret":true,"set":true,"value":null},
+        {"key":"otel_exporter_otlp_headers","secret":true,"set":true,"value":null},
+        {"key":"otel_exporter_otlp_logs_headers","secret":true,"set":true,"value":null},
+        {"key":"otel_exporter_otlp_metrics_headers","secret":true,"set":false,"value":null},
+        {"key":"object_store_bucket","secret":false,"value":"old"}]}"#;
+    // Each write names `otel_exporter_otlp_logs_headers` to remove it, where its form can.
+    let asked = r#"{"object_store_bucket":"new","otel_exporter_otlp_logs_headers":null}"#;
+    for (args, reads, unasked_logs) in [
+        (vec!["config", "update", "--body", asked], before, false),
+        (vec!["config", "replace", "--body", asked], before, false),
+        (
+            vec!["config", "set", "object_store_bucket", "new"],
+            listing,
+            true,
+        ),
+        (vec!["config", "unset", "object_store_bucket"], before, true),
+        (
+            vec!["config", "unset", "otel_exporter_otlp_logs_headers"],
+            before,
+            false,
+        ),
+    ] {
+        let door = Door::open(vec![
+            Answer::json("200 OK", reads),
+            Answer::json("200 OK", after),
+        ]);
+        let ran = run(&home, &door.url, &args);
+        assert_eq!(ran.code, 0, "{args:?}: {}{}", ran.stdout, ran.stderr);
+        let line = |name: &str| {
+            format!("this write removed {name}; set it again with `marfa config set {name}`")
+        };
+        for name in [
+            "object_store_secret_access_key",
+            "otel_exporter_otlp_headers",
+        ] {
+            assert!(ran.stdout.contains(&line(name)), "{args:?}: {}", ran.stdout);
+        }
+        assert_eq!(
+            ran.stdout
+                .contains(&line("otel_exporter_otlp_logs_headers")),
+            unasked_logs,
+            "{args:?}: {}",
+            ran.stdout
+        );
+        for kept in [
+            "otel_exporter_otlp_endpoint",
+            "otel_exporter_otlp_metrics_headers",
+        ] {
+            assert!(!ran.stdout.contains(kept), "{args:?}: {}", ran.stdout);
+        }
+        assert_eq!(door.received().len(), 2);
+    }
+
+    let door = Door::open(vec![
+        Answer::json("200 OK", before),
+        Answer::json("200 OK", after),
+    ]);
+    let ran = run(
+        &home,
+        &door.url,
+        &["--json", "config", "update", "--body", asked],
+    );
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&ran.stdout).unwrap(),
+        serde_json::from_str::<serde_json::Value>(after).unwrap()
     );
 }

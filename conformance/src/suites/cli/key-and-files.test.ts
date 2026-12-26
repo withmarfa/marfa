@@ -204,6 +204,46 @@ describe("a key from MARFA_API_KEY", () => {
     expect(given.code).not.toBe(0);
     expect(other.arrivals.length).toBeGreaterThan(0);
   });
+
+  it("is refused beside a --url while MARFA_API_URL is unset, empty or no server address, for a command and for logout, and nothing is sent", async () => {
+    const other = await listen("127.0.0.1", unavailable);
+    const otherUrl = `http://127.0.0.1:${String(other.port)}`;
+    const commands: [CliContext["cli"], string[]][] = [
+      [c.cli, ["whoami"]],
+      [
+        c.cli.withEnv({
+          MARFA_NO_KEYCHAIN: "1",
+          MARFA_API_KEY: "marfa_at_handed",
+        }),
+        ["logout", "--client-id", "fixture"],
+      ],
+    ];
+    for (const [cli, command] of commands) {
+      for (const [named, why] of [
+        [undefined, "unset or empty"],
+        ["", "unset or empty"],
+        ["not a server address", "not a server address"],
+      ] as const) {
+        const label = `${command.join(" ")} with ${String(named)}`;
+        const refused = await cli
+          .withEnv({ MARFA_API_URL: named })
+          .refused(["--url", otherUrl, ...command]);
+        expect(refused.code, label).toBe(2);
+        expect(refused.envelope.error.code, label).toBe("usage");
+        const { message } = refused.envelope.error;
+        expect(message, label).toContain(`MARFA_API_URL is ${why}`);
+        expect(message, label).toContain(`set MARFA_API_URL to ${otherUrl}`);
+        expect(message, label).toContain("--key");
+        expect(other.arrivals, label).toEqual([]);
+      }
+      // The witness: with MARFA_API_URL naming that server, the same command reaches it.
+      await cli
+        .withEnv({ MARFA_API_URL: otherUrl })
+        .run(["--json", "--url", otherUrl, ...command]);
+      expect(other.arrivals.length, command.join(" ")).toBeGreaterThan(0);
+      other.arrivals.splice(0);
+    }
+  });
 });
 
 const BODY = Buffer.from("the bytes of a stored file\n");

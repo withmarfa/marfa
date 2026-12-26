@@ -576,15 +576,15 @@ When the provider answers a refresh with a new `refresh_token`, the server MUST 
 
 ### `connectors/access-token-rotated-guard`
 
-If the stored refresh token or the client settings changed after the server sent a refresh and before the provider answered it, then the server MUST NOT store the refresh token that answer carried.
+If the stored refresh token, the client settings or the setting `token_setting` names changed after the server sent a refresh and before the provider answered it, then the server MUST NOT store the refresh token that answer carried.
 
-**Reason:** a sign-in the owner finished in between is newer than the answer, and storing the answer would undo it.
+**Reason:** a sign-in the owner finished in between is newer than the answer, and storing the answer would undo it. A newer version of the plugin that names another token setting, or none, would hand the connector what the earlier setting holds.
 
-**Tests:** `compliance/connector-access-token.test.ts › answers 503 changed_since_start to a refresh that began before a new sign-in finished, storing, auditing and holding nothing it carried`.
+**Tests:** `compliance/connector-access-token.test.ts › answers 503 changed_since_start to a refresh that began before a new sign-in finished, storing, auditing and holding nothing it carried`, `› answers 503 changed_since_start to a refresh whose newer version declares no sign-in, or names another token setting that holds the same refresh token, while the provider answers, storing, auditing and holding nothing it carried`.
 
 ### `connectors/access-token-rotated-kept`
 
-If the provider answers a refresh with a new `refresh_token` that the plugin's token setting takes, and the plugin's refresh token and client settings have not changed since the server sent the refresh, then the server MUST store the new refresh token even where it answers the caller `401 unauthorized`, `404 connector_not_found` or `503 connector_sign_in_unavailable` with `details.reason` `unreadable_answer`.
+If the provider answers a refresh with a new `refresh_token` that the plugin's token setting takes, and the plugin's token setting, refresh token and client settings have not changed since the server sent the refresh, then the server MUST store the new refresh token even where it answers the caller `401 unauthorized`, `404 connector_not_found` or `503 connector_sign_in_unavailable` with `details.reason` `unreadable_answer`.
 
 **Reason:** a provider that rotates refresh tokens has cancelled the old one, so dropping the new one leaves the owner to sign in again.
 
@@ -592,7 +592,7 @@ If the provider answers a refresh with a new `refresh_token` that the plugin's t
 
 ### `connectors/access-token-rotated-refused`
 
-If the provider answers a refresh with a new `refresh_token` that is not text the plugin's token setting takes, and the plugin's refresh token and client settings have not changed since the server sent the refresh, then the server MUST answer `503 connector_sign_in_unavailable` with `details.reason` `unreadable_answer`.
+If the provider answers a refresh with a new `refresh_token` that is not text the plugin's token setting takes, and the plugin's token setting, refresh token and client settings have not changed since the server sent the refresh, then the server MUST answer `503 connector_sign_in_unavailable` with `details.reason` `unreadable_answer`.
 
 **Reason:** the provider has cancelled the refresh token the server used and the server cannot keep its replacement, so it must not tell the connector the refresh went well. `plugins/sign-in-outcome-unreadable` says the same of the sign-in's own answer.
 
@@ -606,17 +606,17 @@ If the server answers a refresh as `connectors/access-token-rotated-refused` say
 
 ### `connectors/access-token-changed-answer`
 
-If the plugin's refresh token or client settings changed after the server sent a refresh and before the provider answered it, then the server MUST answer `503 connector_sign_in_unavailable` with `details.reason` `changed_since_start` and `Retry-After` of `1`.
+If the plugin's refresh token, client settings or the setting `token_setting` names changed after the server sent a refresh and before the provider answered it, then the server MUST answer `503 connector_sign_in_unavailable` with `details.reason` `changed_since_start` and `Retry-After` of `1`.
 
 **Reason:** the answer was made from a sign-in the owner has since replaced, so no part of it is the connector's to use, and the next request asks the provider again with the new one.
 
-**Tests:** `compliance/connector-access-token.test.ts › answers 503 changed_since_start to a refresh that began before a new sign-in finished, storing, auditing and holding nothing it carried`.
+**Tests:** `compliance/connector-access-token.test.ts › answers 503 changed_since_start to a refresh that began before a new sign-in finished, storing, auditing and holding nothing it carried`, `› answers 503 changed_since_start to a refresh whose newer version declares no sign-in, or names another token setting that holds the same refresh token, while the provider answers, storing, auditing and holding nothing it carried`.
 
 ### `connectors/access-token-changed-nothing`
 
 If the server answers a refresh as `connectors/access-token-changed-answer` says, then the server MUST NOT hold the access token that answer carried or record an audit entry for it.
 
-**Tests:** `compliance/connector-access-token.test.ts › answers 503 changed_since_start to a refresh that began before a new sign-in finished, storing, auditing and holding nothing it carried`.
+**Tests:** `compliance/connector-access-token.test.ts › answers 503 changed_since_start to a refresh that began before a new sign-in finished, storing, auditing and holding nothing it carried`, `› answers 503 changed_since_start to a refresh whose newer version declares no sign-in, or names another token setting that holds the same refresh token, while the provider answers, storing, auditing and holding nothing it carried`.
 
 ### `connectors/access-token-ended-answer`
 

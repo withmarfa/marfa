@@ -511,6 +511,7 @@ fn logout_off(keychain: &Isolated, url: &str, token: &str, extra: &[&str]) -> st
     keychain
         .marfa()
         .env("MARFA_NO_KEYCHAIN", "1")
+        .env("MARFA_API_URL", url)
         .env("MARFA_API_KEY", token)
         .args(["--json", "--url", url, "logout"])
         .args(extra)

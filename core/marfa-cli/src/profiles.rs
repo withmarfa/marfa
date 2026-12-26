@@ -83,7 +83,7 @@ impl Chosen {
                 .collect();
             if !beside.is_empty() {
                 return Err(format!(
-                    "{ENVIRONMENT} cannot be combined with {}: unset one of them, or pass --profile, --url or --key, which take precedence over all three",
+                    "{ENVIRONMENT} cannot be combined with {}: unset one of them, or pass --profile, or --url with --key, which take precedence over all three",
                     beside.join(" or ")
                 ));
             }

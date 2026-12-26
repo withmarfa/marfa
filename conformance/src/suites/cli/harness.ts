@@ -76,7 +76,7 @@ export class Cli {
     readonly url: string,
     readonly key: string | undefined,
     readonly socketPath?: string,
-    readonly extraEnv: Readonly<Record<string, string>> = {},
+    readonly extraEnv: Readonly<NodeJS.ProcessEnv> = {},
   ) {}
 
   as(key: string | undefined): Cli {
@@ -87,7 +87,7 @@ export class Cli {
     return new Cli(this.binary, url, this.key, undefined, this.extraEnv);
   }
 
-  withEnv(extraEnv: Record<string, string>): Cli {
+  withEnv(extraEnv: NodeJS.ProcessEnv): Cli {
     return new Cli(this.binary, this.url, this.key, this.socketPath, {
       ...this.extraEnv,
       ...extraEnv,

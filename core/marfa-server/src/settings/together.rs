@@ -68,7 +68,7 @@ pub const TOGETHER: &[Together] = &[
     },
     Together {
         name: "posthog_pair",
-        description: "posthog_host and posthog_project_token are set together or not at all.",
+        description: "posthog_host and posthog_project_token are set together or not at all, and a posthog_host of another scheme, host or port needs the token set with it.",
         keys: &["posthog_host", "posthog_project_token"],
         judge: posthog_pair,
     },
@@ -232,18 +232,25 @@ pub fn lacks_receiver(settings: &Snapshot, key: &str) -> bool {
 fn posthog_pair(judged: &Judged) -> Vec<Breach> {
     let host = POSTHOG_HOST.entry.key;
     let token = POSTHOG_PROJECT_TOKEN.entry.key;
+    let origin = |settings: &Snapshot| {
+        let held = settings.get(POSTHOG_HOST)?;
+        Some(url::Url::parse(held.expose()).ok()?.origin())
+    };
     let (set, unset) = match (
         judged.after.secret_set(POSTHOG_HOST.entry),
         judged.after.secret_set(POSTHOG_PROJECT_TOKEN.entry),
     ) {
         (true, false) => (host, token),
         (false, true) => (token, host),
+        (true, true) if !judged.names(token) && origin(judged.before) != origin(judged.after) => {
+            (host, token)
+        }
         _ => return Vec::new(),
     };
     let breach = if judged.names(set) {
         Breach {
             key: set,
-            message: format!("needs {unset} set too"),
+            message: format!("needs {unset} set in the same write"),
         }
     } else {
         Breach {

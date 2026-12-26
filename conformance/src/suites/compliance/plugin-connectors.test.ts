@@ -287,6 +287,61 @@ describe("the connector section", () => {
     expect(taken.status, JSON.stringify(taken.error)).toBe(201);
   });
 
+  it("refuses 400 validation_error a sign-in whose client ID is a secret setting, or two of whose settings are one, naming the field and installing nothing", async () => {
+    const part = fresh();
+    const root = `signin${part}`;
+    const name = `signin-${part}`;
+    const setting = (held: string, secret: boolean) => ({
+      name: held,
+      label: held,
+      kind: "text",
+      secret,
+      required: false,
+    });
+    const section = (signIn: Record<string, string>) =>
+      connectorSection(`${root}.entry`, name, {
+        settings: [
+          setting("client_id", false),
+          setting("client_secret", true),
+          setting("token", true),
+          setting("spare", true),
+        ],
+        sign_in: {
+          kind: "oauth2",
+          provider: "google",
+          scopes: [],
+          client_id_setting: "client_id",
+          client_secret_setting: "client_secret",
+          token_setting: "token",
+          ...signIn,
+        },
+      });
+    const cases: [Record<string, string>, string[]][] = [
+      [{ client_id_setting: "spare" }, ["client_id_setting"]],
+      [{ client_id_setting: "client_secret" }, ["client_id_setting"]],
+      [{ client_id_setting: "token" }, ["client_id_setting"]],
+      [{ token_setting: "client_secret" }, ["token_setting"]],
+      [{ client_secret_setting: "token" }, ["token_setting"]],
+    ];
+    for (const [signIn, fields] of cases) {
+      const label = JSON.stringify(signIn);
+      const refused = await owner.installPlugin(
+        connectorBundle(name, root, name, { connector: section(signIn) }),
+      );
+      expect(refused.status, label).toBe(400);
+      expect(refused.error?.error.code, label).toBe("validation_error");
+      expect(errorPaths(refused), label).toEqual(
+        fields.map((field) => `/connector/sign_in/${field}`),
+      );
+      expect((await owner.getPlugin(name)).status, label).toBe(404);
+    }
+    // The witness: the same bundle naming three settings, the client ID's no secret, installs.
+    const taken = await owner.installPlugin(
+      connectorBundle(name, root, name, { connector: section({}) }),
+    );
+    expect(taken.status, JSON.stringify(taken.error)).toBe(201);
+  });
+
   it("refuses 400 validation_error a connector code that is not https, a sha256 that is not 64 lowercase hex characters or a size out of range, naming each path and installing nothing", async () => {
     const part = fresh();
     const root = `code${part}`;

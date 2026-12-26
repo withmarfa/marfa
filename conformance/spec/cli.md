@@ -780,7 +780,7 @@ If `logout` signs out of a sign-in that kept no revocation endpoint, or whose re
 
 ### `cli/command-logout-off`
 
-While the keychain is off, when `logout` is given a sign-in token with `--key` or `MARFA_API_KEY` and the client id it was issued to with `--client-id`, the CLI MUST ask the revocation endpoint that the discovery document of the server `--url` or `MARFA_API_URL` names gives, and no other server, to revoke the token for that client, with the token's type.
+While the keychain is off, when `logout` is given a sign-in token with `--key`, or with a `MARFA_API_KEY` that `cli/command-key-own-server` does not refuse, and the client id it was issued to with `--client-id`, the CLI MUST ask the revocation endpoint that the discovery document of the server `--url` or `MARFA_API_URL` names gives, and no other server, to revoke the token for that client, with the token's type.
 
 **Reason:** a token printed by `login --print-token` is kept nowhere, so a sign-out that only forgot it would end nothing. The revocation door needs the client the token was issued to.
 
@@ -1016,11 +1016,11 @@ If a command follows a redirect from the docs site or from a link to a blob that
 
 ### `cli/command-key-own-server`
 
-If `--url` names a server other than the one `MARFA_API_URL` names, `MARFA_API_KEY` is set and `--key` is not given, then the CLI MUST exit 2 with `usage` and send no request.
+If a command given no `--key` would send the key in `MARFA_API_KEY` to the server `--url` names, and `MARFA_API_URL` is unset, empty, not a server address or names another server, then the CLI MUST exit 2 with `usage` and send no request.
 
-**Reason:** the two variables are exported as a pair for one server, and the key must not go to another.
+**Reason:** the two variables are exported as a pair for one server, and the key goes to no other. A key exported alone does not say which server it is for, and `--url` does not say so either.
 
-**Tests:** `cli/key-and-files.test.ts › goes only to the server MARFA_API_URL names, and a --url for another server refuses`, `› sends logout's token only to the server MARFA_API_URL names, and refuses a --url for another server`.
+**Tests:** `cli/key-and-files.test.ts › goes only to the server MARFA_API_URL names, and a --url for another server refuses`, `› sends logout's token only to the server MARFA_API_URL names, and refuses a --url for another server`, `› is refused beside a --url while MARFA_API_URL is unset, empty or no server address, for a command and for logout, and nothing is sent`.
 
 ### `cli/command-output-owner-only`
 

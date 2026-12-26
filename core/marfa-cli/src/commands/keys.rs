@@ -668,9 +668,9 @@ fn keep(remote: &Remote, out: &Printer, resume: &dyn Fn(&str)) -> Result<(), Cli
     };
     let key = match key {
         Some(key) => key,
-        None => {
-            read_line("no key to keep: set MARFA_API_KEY, write the key on stdin, or pass --key")?
-        }
+        None => read_line(
+            "no key to keep: set MARFA_API_URL and MARFA_API_KEY, write the key on stdin, or pass --key",
+        )?,
     };
     crate::auth::with_credential_lock(remote.origin(), || {
         let checked = Remote::keyed(remote.url(), &key)?;

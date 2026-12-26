@@ -1,6 +1,6 @@
 //! The instance's configuration as one body; only `name` and `enforcement` live outside the registry.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,13 +17,15 @@ use super::sign_in_check;
 use super::sources;
 use super::unit::Unit;
 use super::{App, cloud, instance, stored, types};
+use crate::settings::Settings;
 use crate::settings::registry::{
-    ADDRESSES, ALLOW_PRIVATE_ADDRESSES, BACKUP_PATH, ENTRIES, Entry, OBJECT_STORE_BUCKET,
-    OBJECT_STORE_ENDPOINT, OBJECT_STORE_PATH_STYLE, OBJECT_STORE_PREFIX, OBJECT_STORE_REGION,
-    OBJECT_STORE_SECRET_ACCESS_KEY, SIGN_IN_ADDRESS,
+    ADDRESSES, ALLOW_PRIVATE_ADDRESSES, BACKUP_PATH, ENTRIES, Entry, OBJECT_STORE_ACCESS_KEY_ID,
+    OBJECT_STORE_BUCKET, OBJECT_STORE_ENDPOINT, OBJECT_STORE_PATH_STYLE, OBJECT_STORE_PREFIX,
+    OBJECT_STORE_REGION, OBJECT_STORE_SECRET_ACCESS_KEY, SIGN_IN_ADDRESS,
 };
 use crate::settings::sealed::Sealer;
 use crate::settings::together::{self, Breach, Together};
+use crate::telemetry::config::headers_sent;
 
 pub const ENFORCEMENT_ROW: &str = "enforcement";
 pub const ENFORCEMENT_REVISION: &str = "enforcement_revision";
@@ -32,13 +34,14 @@ const CONFIRMATION: &str = "confirm_sign_in_address_change";
 const SKIP_CHECK: &str = "skip_sign_in_address_check";
 /// Names the secrets that are set; a body may send it back, and it sets nothing.
 const SECRETS_SET: &str = "secrets_set";
-const DESTINATION: [&Entry; 6] = [
+const DESTINATION: [&Entry; 7] = [
     BACKUP_PATH.entry,
     OBJECT_STORE_BUCKET.entry,
     OBJECT_STORE_ENDPOINT.entry,
     OBJECT_STORE_REGION.entry,
     OBJECT_STORE_PATH_STYLE.entry,
     OBJECT_STORE_PREFIX.entry,
+    OBJECT_STORE_ACCESS_KEY_ID.entry,
 ];
 const SIGNED_FOR: [&Entry; 2] = [OBJECT_STORE_ENDPOINT.entry, OBJECT_STORE_BUCKET.entry];
 
@@ -348,9 +351,21 @@ struct Plan {
     touched: Vec<&'static str>,
     rewrites_addresses: bool,
     drops_levers: bool,
-    drops_secret: bool,
+    dropped: BTreeSet<&'static str>,
     before: Rows,
     after: Rows,
+}
+
+fn given_for_elsewhere(settings: &Settings, before: &Rows, after: &Rows) -> Vec<&'static str> {
+    let sent = |rows: &Rows| headers_sent(&settings.candidate(&pairs(rows)));
+    let moved = SIGNED_FOR
+        .iter()
+        .any(|entry| before.get(entry.key) != after.get(entry.key));
+    sent(after)
+        .difference(&sent(before))
+        .map(|sent| sent.setting)
+        .chain(moved.then_some(OBJECT_STORE_SECRET_ACCESS_KEY.entry.key))
+        .collect()
 }
 
 fn rows_of(rows: Vec<(String, String)>) -> Rows {
@@ -364,7 +379,7 @@ fn pairs(rows: &Rows) -> Vec<(String, String)> {
 }
 
 impl Plan {
-    fn of(request: &Request, before: Rows) -> Result<Plan> {
+    fn of(request: &Request, before: Rows, settings: &Settings) -> Result<Plan> {
         let stored_list = |text: &str| {
             addresses::parse_list(text).map_err(|_| {
                 invalid(vec![(
@@ -401,13 +416,13 @@ impl Plan {
             }
             None => None,
         };
-        let settings: Vec<(&Entry, &Ask<String>)> = request
+        let asked: Vec<(&Entry, &Ask<String>)> = request
             .settings
             .iter()
             .map(|(entry, ask)| (*entry, ask))
             .chain(put_back.as_ref().map(|ask| (SIGN_IN_ADDRESS.entry, ask)))
             .collect();
-        for (entry, ask) in &settings {
+        for (entry, ask) in &asked {
             let text = match ask {
                 Ask::Set(text) => Some(text.clone()),
                 Ask::Clear => None,
@@ -418,7 +433,7 @@ impl Plan {
             }
         }
         // A sign-in address is always one of the addresses.
-        if let Some((_, Ask::Set(sign_in))) = settings
+        if let Some((_, Ask::Set(sign_in))) = asked
             .iter()
             .find(|(entry, _)| entry.key == SIGN_IN_ADDRESS.entry.key)
             && !request.names(ADDRESSES.entry.key)
@@ -493,15 +508,19 @@ impl Plan {
                 None => after.remove(key),
             };
         }
-        let secret = OBJECT_STORE_SECRET_ACCESS_KEY.entry.key;
-        let drops_secret = !request.names(secret)
-            && after.contains_key(secret)
-            && SIGNED_FOR
-                .iter()
-                .any(|entry| before.get(entry.key) != after.get(entry.key));
-        if drops_secret {
-            ops.insert(secret.to_string(), None);
-            after.remove(secret);
+        let mut dropped = BTreeSet::new();
+        // Without a signal's own headers, the general ones they replaced would be sent in their place.
+        loop {
+            let mut gone = given_for_elsewhere(settings, &before, &after);
+            gone.retain(|key| !request.names(key) && after.contains_key(*key));
+            if gone.is_empty() {
+                break;
+            }
+            for key in gone {
+                ops.insert(key.to_string(), None);
+                after.remove(key);
+                dropped.insert(key);
+            }
         }
         Ok(Plan {
             ops: ops.into_iter().collect(),
@@ -509,7 +528,7 @@ impl Plan {
             touched,
             rewrites_addresses,
             drops_levers,
-            drops_secret,
+            dropped,
             before,
             after,
         })
@@ -590,9 +609,7 @@ impl Plan {
 
     fn audited(&self, request: &Request) -> Vec<&'static str> {
         let mut fields = request.field_names();
-        if self.drops_secret {
-            fields.push(OBJECT_STORE_SECRET_ACCESS_KEY.entry.key);
-        }
+        fields.extend(&self.dropped);
         if request.put_back.is_some() {
             for key in [SIGN_IN_ADDRESS.entry.key, ADDRESSES.entry.key] {
                 if !fields.contains(&key) {
@@ -809,7 +826,7 @@ async fn check_sign_in(
     let (request, step_up, moved) = app
         .db
         .read(move |tx| {
-            let plan = Plan::of(&request, rows_of(stored::rows(tx)?))?;
+            let plan = Plan::of(&request, rows_of(stored::rows(tx)?), &reading.settings)?;
             let step_up = plan.needs_step_up(&reading);
             let moved = plan
                 .judge(&reading)
@@ -881,7 +898,7 @@ where
                 unit.caller.require(Permission::ConfigManage)?;
                 let tx = unit.tx();
                 let before = rows_of(stored::rows(tx)?);
-                let plan = Plan::of(&request, before)?;
+                let plan = Plan::of(&request, before, &writing.settings)?;
                 if asked && plan.needs_step_up(&writing) {
                     unit.caller
                         .require_step_up(Permission::ConfigManage, &unit.at)?;
@@ -1000,7 +1017,7 @@ pub async fn adopt_sign_in_address(
                 if instance::is_claimed(tx)? {
                     return Ok((Adopted::Owned, None));
                 }
-                let plan = Plan::of(&request, before)?;
+                let plan = Plan::of(&request, before, &writing.settings)?;
                 plan.judge(&writing)?;
                 let moved = plan.addresses_at(&writing, tx)?;
                 let change = plan.sign_in_change(&writing, &moved);
@@ -1023,7 +1040,7 @@ pub async fn check(app: &Arc<App>, caller: &Caller, request: Request) -> Result<
         .db
         .read(move |tx| {
             let before = rows_of(stored::rows(tx)?);
-            let plan = Plan::of(&request, before)?;
+            let plan = Plan::of(&request, before, &checking.settings)?;
             plan.judge(&checking)?;
             plan.addresses_at(&checking, tx)
         })
@@ -1142,6 +1159,22 @@ fn origins(list: &[addresses::Address]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::Environment;
+
+    fn settings(seeds: &[(&str, &str)]) -> Settings {
+        let environment = Environment::from_pairs(
+            &[
+                &[
+                    ("MARFA_DATABASE_PATH", ":memory:"),
+                    ("MARFA_TEST_HOOKS", "true"),
+                ],
+                seeds,
+            ]
+            .concat(),
+        );
+        let accepted = Settings::read(environment).map_err(|refused| refused.to_string());
+        accepted.unwrap().open_secrets().unwrap()
+    }
 
     fn unreadable_addresses() -> Rows {
         let mut rows = Rows::new();
@@ -1155,19 +1188,135 @@ mod tests {
 
     #[test]
     fn a_stored_addresses_row_that_does_not_read_is_never_rewritten_as_empty() {
-        let sealer = Sealer::for_tests();
+        let settings = settings(&[]);
+        let sealer = settings.sealer();
         let dropped = addresses::Address::parse("https://b.example").unwrap();
         let to = addresses::Address::parse("https://a.example").unwrap();
         let own = addresses::Address::parse("http://localhost:8080").unwrap();
         for request in [
-            Request::sign_in_put_back(Some(to.clone()), own, dropped, true, &sealer).unwrap(),
-            Request::sign_in_move(&to, true, &sealer).unwrap(),
+            Request::sign_in_put_back(Some(to.clone()), own, dropped, true, sealer).unwrap(),
+            Request::sign_in_move(&to, true, sealer).unwrap(),
         ] {
-            let refused = Plan::of(&request, unreadable_addresses())
+            let refused = Plan::of(&request, unreadable_addresses(), &settings)
                 .err()
                 .expect("the plan rewrote the unreadable addresses row");
             assert_eq!(refused.code, Code::ValidationError);
         }
+    }
+
+    fn plan_of(settings: &Settings, before: Rows, mode: Mode, body: Value) -> Plan {
+        let body = body.as_object().unwrap();
+        let request = Request::from_body(mode, body, &fields(), settings.sealer()).unwrap();
+        Plan::of(&request, before, settings).unwrap()
+    }
+
+    #[test]
+    fn a_header_goes_only_where_it_was_sent_before_or_its_setting_is_removed() {
+        const BASE: &str = "otel_exporter_otlp_endpoint";
+        const TRACES: &str = "otel_exporter_otlp_traces_endpoint";
+        const GENERAL: &str = "otel_exporter_otlp_headers";
+        const OWN: &str = "otel_exporter_otlp_traces_headers";
+        let settings = settings(&[]);
+        let both = json!({
+            BASE: "https://one.example", TRACES: "https://two.example/in",
+            GENERAL: "authorization=one", OWN: "Authorization=two",
+        });
+        let added = json!({
+            BASE: "https://one.example", TRACES: "https://two.example/in",
+            GENERAL: "authorization=one", OWN: "x-key=two",
+        });
+        let cases: [(&str, &Value, Value, &[&str]); 9] = [
+            (
+                "the base moves",
+                &both,
+                json!({ BASE: "https://three.example" }),
+                &[GENERAL],
+            ),
+            (
+                "a replaced header stays home",
+                &both,
+                json!({ TRACES: "https://three.example", OWN: "authorization=three" }),
+                &[],
+            ),
+            (
+                "the general header would take the place of the signal's",
+                &both,
+                json!({ TRACES: "https://three.example" }),
+                &[GENERAL, OWN],
+            ),
+            (
+                "the signal's own headers go",
+                &both,
+                json!({ OWN: null }),
+                &[GENERAL],
+            ),
+            (
+                "the signal's address goes, and its headers would follow the base",
+                &both,
+                json!({ TRACES: null }),
+                &[OWN],
+            ),
+            (
+                "the signal moves to the base's address",
+                &added,
+                json!({ TRACES: "https://one.example/in" }),
+                &[OWN],
+            ),
+            (
+                "the base moves to the signal's address",
+                &added,
+                json!({ BASE: "https://two.example" }),
+                &[],
+            ),
+            (
+                "every address goes",
+                &both,
+                json!({ BASE: null, TRACES: null }),
+                &[],
+            ),
+            (
+                "the switch goes off",
+                &both,
+                json!({ "telemetry_enabled": false }),
+                &[],
+            ),
+        ];
+        for (label, stored, changes, dropped) in cases {
+            let before = plan_of(&settings, Rows::new(), Mode::Patch, stored.clone()).after;
+            let plan = plan_of(&settings, before, Mode::Patch, changes);
+            assert_eq!(plan.dropped, dropped.iter().copied().collect(), "{label}");
+            for key in dropped {
+                assert!(!plan.after.contains_key(*key), "{label}: {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_header_does_not_follow_a_removed_address_to_the_environments() {
+        let settings = settings(&[("MARFA_OTEL_EXPORTER_OTLP_ENDPOINT", "https://one.example")]);
+        let stored = json!({
+            "otel_exporter_otlp_endpoint": "https://two.example",
+            "otel_exporter_otlp_headers": "authorization=two",
+        });
+        let before = plan_of(&settings, Rows::new(), Mode::Patch, stored).after;
+        let changes = json!({ "otel_exporter_otlp_endpoint": null });
+        assert_eq!(
+            plan_of(&settings, before, Mode::Patch, changes).dropped,
+            BTreeSet::from(["otel_exporter_otlp_headers"])
+        );
+    }
+
+    #[test]
+    fn a_header_setting_that_does_not_read_is_kept_to_set_again() {
+        let settings = settings(&[]);
+        let mut before = Rows::new();
+        before.insert("otel_exporter_otlp_headers".into(), "set-again".into());
+        let changes = json!({ "otel_exporter_otlp_endpoint": "https://one.example" });
+        assert!(
+            plan_of(&settings, before, Mode::Patch, changes)
+                .dropped
+                .is_empty()
+        );
     }
 
     #[test]

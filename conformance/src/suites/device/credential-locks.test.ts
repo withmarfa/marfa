@@ -835,7 +835,11 @@ describe("a kept credential", ON_MACOS, () => {
         keychain.path,
         origin,
         ["logout", "--client-id", clientId],
-        { MARFA_NO_KEYCHAIN: "1", MARFA_API_KEY: "marfa_at_handed" },
+        {
+          MARFA_NO_KEYCHAIN: "1",
+          MARFA_API_URL: origin,
+          MARFA_API_KEY: "marfa_at_handed",
+        },
       ).done;
       const revoke = server.requests.find(
         (request) =>

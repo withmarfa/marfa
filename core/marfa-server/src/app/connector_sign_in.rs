@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+use marfa_rules::plugin_connector::SignIn;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -173,6 +174,17 @@ pub(super) fn not_declared(plugin: &str) -> Refusal {
     .with_detail("plugin", plugin)
 }
 
+fn client_id_sealed(plugin: &str) -> Refusal {
+    Refusal::new(
+        Code::ConnectorSignInNotDeclared,
+        format!(
+            "Plugin {plugin}'s connector keeps its client ID in a secret setting, which a sign-in's \
+             address would show. Install a newer version of the plugin that doesn't."
+        ),
+    )
+    .with_detail("plugin", plugin)
+}
+
 pub(super) fn settings_missing(plugin: &str, missing: Vec<String>) -> Refusal {
     Refusal::new(
         Code::ConnectorSignInSettingsMissing,
@@ -297,7 +309,7 @@ fn authorization_url(
     Ok(url.into())
 }
 
-fn declared(connector: &ForSignIn, plugin: &str) -> Result<marfa_rules::plugin_connector::SignIn> {
+fn declared(connector: &ForSignIn, plugin: &str) -> Result<SignIn> {
     connector
         .sign_in
         .clone()
@@ -328,6 +340,10 @@ pub async fn start(
         };
         let connector = connector_settings::for_sign_in(tx, &plugin)?;
         let sign_in = declared(&connector, &plugin)?;
+        // A restore keeps a bundle an install refuses, and the address below shows the client ID.
+        if connector.seals(&sign_in.client_id_setting) {
+            return Err(client_id_sealed(&plugin));
+        }
         let client_id = connector.text(&sign_in.client_id_setting, &sealer)?;
         let has_secret = connector
             .text(&sign_in.client_secret_setting, &sealer)?
@@ -527,7 +543,7 @@ struct Exchange {
     id: String,
     plugin: String,
     install: String,
-    token_setting: String,
+    sign_in: SignIn,
     token: Option<String>,
     local: bool,
     form: String,
@@ -665,7 +681,7 @@ fn claim(
         id: pending.id,
         plugin: pending.plugin,
         install: pending.install,
-        token_setting: sign_in.token_setting,
+        sign_in,
         token: provider.token,
         local: provider.local,
         form,
@@ -841,7 +857,7 @@ pub async fn callback(
         id,
         plugin,
         install,
-        token_setting,
+        sign_in,
         token,
         local,
         form,
@@ -865,10 +881,22 @@ pub async fn callback(
                 return Ok(None);
             }
             let connector = connector_settings::for_sign_in(tx, &plugin)?;
+            // An update of the plugin can land while the provider answers.
+            let unchanged = connector.install == install
+                && connector
+                    .sign_in
+                    .as_ref()
+                    .is_some_and(|now| now.keeps_token(&sign_in));
             let stored = match refresh {
-                Ok(_) if connector.install != install => Err(Failure::ChangedSinceStart),
+                Ok(_) if !unchanged => Err(Failure::ChangedSinceStart),
                 Ok(token) => {
-                    if connector.store_secret(tx, &token_setting, &token, &sealer, &unit.at)? {
+                    if connector.store_secret(
+                        tx,
+                        &sign_in.token_setting,
+                        &token,
+                        &sealer,
+                        &unit.at,
+                    )? {
                         Ok(())
                     } else {
                         Err(Failure::UnreadableAnswer)
@@ -892,6 +920,7 @@ pub async fn callback(
         .await?;
     Ok(match (stored, return_to) {
         (None, _) => Finished::NotFinished,
+        (Some(Err(failure @ Failure::ChangedSinceStart)), _) => Finished::Ended(failure),
         (Some(Err(failure)), _) => Finished::ProviderFailed(failure),
         (Some(Ok(())), Some(back)) => Finished::Back(with_signed_in(&back, &named)),
         (Some(Ok(())), None) => Finished::SignedIn,

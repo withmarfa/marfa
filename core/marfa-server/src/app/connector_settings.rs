@@ -232,9 +232,7 @@ impl Held {
         let mut settings = Vec::new();
         for setting in &self.declared {
             let now = self.now(setting, sealer)?;
-            let withheld = sign_in.is_some_and(|held| {
-                setting.name == held.token_setting || setting.name == held.client_secret_setting
-            });
+            let withheld = secret_settings(sign_in).contains(&Some(setting.name.as_str()));
             let value = match &now {
                 Now::Plain(value) => value.clone(),
                 Now::Opened(_) if withheld => Value::Null,
@@ -304,6 +302,12 @@ fn sign_in_of(installed: &plugins::Installed) -> Result<Option<plugin_connector:
         })
 }
 
+fn secret_settings(sign_in: Option<&plugin_connector::SignIn>) -> [Option<&str>; 2] {
+    sign_in.map_or([None; 2], |held| {
+        [Some(&held.client_secret_setting), Some(&held.token_setting)]
+    })
+}
+
 pub(crate) fn for_sign_in(tx: &Transaction<'_>, plugin: &str) -> Result<ForSignIn> {
     let held = held(tx, plugin)?;
     let installed = plugins::installed(tx, plugin)?.ok_or_else(|| plugin_not_found(plugin))?;
@@ -316,6 +320,13 @@ pub(crate) fn for_sign_in(tx: &Transaction<'_>, plugin: &str) -> Result<ForSignI
 }
 
 impl ForSignIn {
+    pub(crate) fn seals(&self, name: &str) -> bool {
+        self.held
+            .declared
+            .iter()
+            .any(|setting| setting.name == name && setting.secret)
+    }
+
     pub(crate) fn text(&self, name: &str, sealer: &Sealer) -> Result<Option<String>> {
         let Some(setting) = self.held.declared.iter().find(|held| held.name == name) else {
             return Ok(None);
@@ -461,10 +472,15 @@ pub(crate) fn follow_update(
 ) -> Result<()> {
     let earlier = declared_of(before)?;
     let later = declared_of(after)?;
-    let grant = sign_in_of(before)?.map(|held| held.token_setting);
-    let grant_kept = sign_in_of(after)?.map(|held| held.token_setting) == grant;
+    let (old_sign_in, new_sign_in) = (sign_in_of(before)?, sign_in_of(after)?);
+    let dropped: Vec<&str> = secret_settings(old_sign_in.as_ref())
+        .into_iter()
+        .zip(secret_settings(new_sign_in.as_ref()))
+        .filter(|(old, new)| old != new)
+        .filter_map(|(old, _)| old)
+        .collect();
     for (name, text) in rows(tx, plugin)? {
-        if !grant_kept && grant.as_deref() == Some(name.as_str()) {
+        if dropped.contains(&name.as_str()) {
             clear(tx, plugin, &name)?;
             continue;
         }

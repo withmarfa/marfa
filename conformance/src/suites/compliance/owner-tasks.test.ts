@@ -657,6 +657,7 @@ const STEP_UP_SETTINGS: Record<string, unknown> = {
   object_store_region: "eu-west-1",
   object_store_path_style: false,
   object_store_prefix: "elsewhere",
+  object_store_access_key_id: "another-access-key",
   backup_path: "/tmp/elsewhere",
 };
 

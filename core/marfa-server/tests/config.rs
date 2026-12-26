@@ -892,7 +892,7 @@ async fn the_root_answers_the_request_cap_as_it_stands_with_no_restart() {
     );
 }
 
-fn destinations(folder: &str) -> [(&'static str, Value); 6] {
+fn destinations(folder: &str) -> [(&'static str, Value); 7] {
     [
         ("backup_path", json!(folder)),
         ("object_store_bucket", json!("a-bucket")),
@@ -900,6 +900,7 @@ fn destinations(folder: &str) -> [(&'static str, Value); 6] {
         ("object_store_region", json!("eu-west-2")),
         ("object_store_path_style", json!(false)),
         ("object_store_prefix", json!("elsewhere")),
+        ("object_store_access_key_id", json!("another-key")),
     ]
 }
 

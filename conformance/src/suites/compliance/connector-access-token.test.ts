@@ -1060,6 +1060,53 @@ describe("a refresh that outlasts what it answers", () => {
     }
   });
 
+  it("answers 503 changed_since_start to a refresh whose newer version declares no sign-in, or names another token setting that holds the same refresh token, while the provider answers, storing, auditing and holding nothing it carried", async () => {
+    for (const [prefix, signInSection] of [
+      ["undeclared", null],
+      ["moved", { ...SIGN_IN, token_setting: "spare" }],
+    ] as const) {
+      const connector = await signedIn(prefix);
+      const same = await owner.setConnectorSettings(connector.name, {
+        spare: connector.refresh,
+      });
+      expect(same.status, JSON.stringify(same.error)).toBe(200);
+      const from = provider.asked.length;
+      const rotated = `1//rotated-${randomUUID()}`;
+      let release = () => {};
+      const until = new Promise<void>((done) => (release = done));
+      refresh = () => {
+        const answer = refreshed();
+        (answer.body as Record<string, unknown>).refresh_token = rotated;
+        return { ...answer, until };
+      };
+      try {
+        const waiting = connector.client.getConnectorAccessToken(connector.id);
+        await expect.poll(() => refreshesFrom(from).length).toBe(1);
+        const updated = await ownerOf(server).installPlugin(
+          newerVersion(connector, signInSection),
+        );
+        expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+        release();
+        const answered = await waiting;
+        expect(answered.status, JSON.stringify(answered.error)).toBe(503);
+        expect(answered.error?.error.details?.reason).toBe(
+          "changed_since_start",
+        );
+      } finally {
+        release();
+        restore();
+      }
+      const own = await ownSettings(connector);
+      expect(own.of("refresh_token"), prefix).toMatchObject(UNSET);
+      expect(own.text, prefix).not.toContain(rotated);
+      expect(await tokenEntries(connector.name), prefix).toEqual([]);
+      if (signInSection !== null) {
+        // The witness: the sign-in still answers, from the token its new setting holds.
+        expect(await nextRefreshToken(connector)).toBe(connector.refresh);
+      }
+    }
+  });
+
   it("answers 401 to a refresh the provider refused after its key was replaced, and still marks the sign-in it refused", async () => {
     const connector = await signedIn("refused-reminted");
     const from = provider.asked.length;
@@ -1350,6 +1397,21 @@ function newerVersion(
   };
 }
 
+async function ownSettings(
+  connector: Pick<Connector, "client" | "id">,
+): Promise<{ text: string; of: (name: string) => unknown }> {
+  const read = await connector.client.readOwnConnectorSettings(connector.id);
+  expect(read.status, JSON.stringify(read.error)).toBe(200);
+  const settings = read.data.settings as Record<string, unknown>[];
+  return {
+    text: JSON.stringify(read.data),
+    of: (name) => settings.find((entry) => entry.name === name),
+  };
+}
+
+const WITHHELD = { value: null, set: true, unreadable: false };
+const UNSET = { value: null, set: false, unreadable: false };
+
 describe("a sign-in's secrets", () => {
   it("answers a signed-in connector's own key no refresh token and no client secret, set true beside every other secret opened, and still answers an access token", async () => {
     const connector = await signedIn("withheld");
@@ -1461,6 +1523,69 @@ describe("a sign-in's secrets", () => {
     expect((await statusOf(connector.name)).status).toBe("none");
   });
 
+  it("drops the client secret when a newer version declares no sign-in, so the connector's settings answer it unset, where they withheld it before", async () => {
+    const connector = await signedIn("secret-dropped");
+    expect((await ownSettings(connector)).of("client_secret")).toMatchObject(
+      WITHHELD,
+    );
+    const updated = await ownerOf(server).installPlugin(
+      newerVersion(connector, null),
+    );
+    expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+    const after = await ownSettings(connector);
+    expect(after.of("client_secret")).toMatchObject(UNSET);
+    expect(after.text).not.toContain(connector.clientSecret);
+    // The witness: a value the sign-in's secrets do not include follows the update.
+    expect(after.of("client_id")).toMatchObject({ value: connector.clientId });
+  });
+
+  it("drops the client secret when a newer version names another secret setting as the client secret setting, keeps the refresh token, and answers an access token once the owner sets the new one", async () => {
+    const connector = await signedIn("secret-renamed");
+    expect((await ownSettings(connector)).of("client_secret")).toMatchObject(
+      WITHHELD,
+    );
+    const updated = await ownerOf(server).installPlugin(
+      newerVersion(connector, { ...SIGN_IN, client_secret_setting: "spare" }),
+    );
+    expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+    const after = await ownSettings(connector);
+    expect(after.of("client_secret")).toMatchObject(UNSET);
+    expect(after.of("refresh_token")).toMatchObject(WITHHELD);
+    expect(after.text).not.toContain(connector.clientSecret);
+    const missing = await connector.client.getConnectorAccessToken(
+      connector.id,
+    );
+    expect(missing.status).toBe(409);
+    expect(missing.error?.error.code).toBe(
+      "connector_sign_in_settings_missing",
+    );
+    expect(missing.error?.error.details).toEqual({ settings: ["spare"] });
+
+    const set = await owner.setConnectorSettings(connector.name, {
+      spare: `GOCSPX-${randomUUID()}`,
+    });
+    expect(set.status, JSON.stringify(set.error)).toBe(200);
+    expect(await nextRefreshToken(connector)).toBe(connector.refresh);
+  });
+
+  it("drops the client secret and the refresh token when a newer version names each one's setting for the other, so both answer unset", async () => {
+    const connector = await signedIn("swapped");
+    const before = await ownSettings(connector);
+    expect(before.of("client_secret")).toMatchObject(WITHHELD);
+    expect(before.of("refresh_token")).toMatchObject(WITHHELD);
+    const updated = await ownerOf(server).installPlugin(
+      newerVersion(connector, {
+        ...SIGN_IN,
+        client_secret_setting: "refresh_token",
+        token_setting: "client_secret",
+      }),
+    );
+    expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+    const after = await ownSettings(connector);
+    expect(after.of("client_secret")).toMatchObject(UNSET);
+    expect(after.of("refresh_token")).toMatchObject(UNSET);
+  });
+
   it("answers the sign-in as none once the refresh token is cleared, where it was signed in", async () => {
     const connector = await signedIn("cleared-grant");
     expect((await statusOf(connector.name)).status).toBe("signed_in");
@@ -1542,17 +1667,18 @@ describe("a sign-in's secrets", () => {
     3 * FRESH_SERVER_TIMEOUT_MS,
   );
 
-  it("keeps the grant when a newer version keeps the sign-in and its token setting", async () => {
+  it("keeps the grant and the client secret when a newer version keeps the sign-in and the settings it names", async () => {
     const connector = await signedIn("kept");
     const updated = await owner.installPlugin(newerVersion(connector, SIGN_IN));
     expect(updated.status, JSON.stringify(updated.error)).toBe(200);
-    const read = await connector.client.readOwnConnectorSettings(connector.id);
-    expect(
-      (read.data.settings as Record<string, unknown>[]).find(
-        (entry) => entry.name === "refresh_token",
-      ),
-    ).toMatchObject({ value: null, set: true });
+    const after = await ownSettings(connector);
+    expect(after.of("refresh_token")).toMatchObject(WITHHELD);
+    expect(after.of("client_secret")).toMatchObject(WITHHELD);
+    const from = provider.asked.length;
     expect(await nextRefreshToken(connector)).toBe(connector.refresh);
+    expect(refreshesFrom(from)[0]!.form.get("client_secret")).toBe(
+      connector.clientSecret,
+    );
   });
 
   it("answers an access token after the server restarts, made from the refresh token the earlier run stored, with no new sign-in", async () => {

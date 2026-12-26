@@ -306,6 +306,22 @@ If a bundle's `connector.sign_in` names in `client_id_setting`, `client_secret_s
 
 **Tests:** `compliance/plugin-connectors.test.ts › refuses 400 validation_error a connector section with an unknown key, no kinds, a kind type outside the bundle, a choice with no choices, a secret with a default or a sign-in naming an undeclared setting, naming each path and installing nothing`.
 
+### `plugins/connector-sign-in-client-id`
+
+If a bundle's `connector.sign_in` names in `client_id_setting` a setting whose `secret` is `true`, then the server MUST answer `400 validation_error` with `details.errors` naming `/connector/sign_in/client_id_setting`.
+
+**Reason:** the address a sign-in starts at shows the client ID (`plugins/sign-in-url`), and the value of a secret setting is shown nowhere.
+
+**Tests:** `compliance/plugin-connectors.test.ts › refuses 400 validation_error a sign-in whose client ID is a secret setting, or two of whose settings are one, naming the field and installing nothing`.
+
+### `plugins/connector-sign-in-distinct`
+
+If a bundle's `connector.sign_in` names one setting in both `client_secret_setting` and `token_setting`, then the server MUST answer `400 validation_error` with `details.errors` naming `/connector/sign_in/token_setting`.
+
+**Reason:** the refresh token a sign-in stores would replace the client secret that the next request to the provider needs.
+
+**Tests:** `compliance/plugin-connectors.test.ts › refuses 400 validation_error a sign-in whose client ID is a secret setting, or two of whose settings are one, naming the field and installing nothing`.
+
 ### `plugins/connector-code-url`
 
 If a bundle's `connector.code` gives a `url` that is not an absolute address with the scheme `https` and a host, that holds a user name or a password, or that is longer than 2048 characters, then the server MUST answer `400 validation_error` with `details.errors` naming `/connector/code/url`.
@@ -1114,7 +1130,7 @@ When the server stores a `PATCH /plugins/{name}/connector/settings` that names a
 
 ### `plugins/settings-update-keeps`
 
-When `POST /plugins` updates a plugin with a connector, the server MUST keep the value set for each setting the newer version declares with the same `kind` and `secret` and, for a `choice`, among its `choices`, unless `plugins/settings-update-drops-grant` names it, and remove every other value set.
+When `POST /plugins` updates a plugin with a connector, the server MUST keep the value set for each setting the newer version declares with the same `kind` and `secret` and, for a `choice`, among its `choices`, unless `plugins/settings-update-drops-grant` or `plugins/settings-update-drops-secret` names it, and remove every other value set.
 
 **Reason:** a value kept under a setting that changed its kind or secrecy would reach the connector as something it no longer is.
 
@@ -1126,7 +1142,15 @@ When `POST /plugins` updates a plugin whose earlier version declared `sign_in`, 
 
 **Reason:** a refresh token the newer version no longer declares as a sign-in's grant would otherwise reach the connector as an ordinary secret setting.
 
-**Tests:** `compliance/connector-access-token.test.ts › drops the grant when a newer version declares no sign-in, so the connector's settings answer it unset and the provider is asked nothing more`, `› drops the grant when a newer version names another secret setting as the token setting, so the old one answers unset and no access token is issued`, `› keeps the grant when a newer version keeps the sign-in and its token setting`.
+**Tests:** `compliance/connector-access-token.test.ts › drops the grant when a newer version declares no sign-in, so the connector's settings answer it unset and the provider is asked nothing more`, `› drops the grant when a newer version names another secret setting as the token setting, so the old one answers unset and no access token is issued`, `› keeps the grant and the client secret when a newer version keeps the sign-in and the settings it names`.
+
+### `plugins/settings-update-drops-secret`
+
+When `POST /plugins` updates a plugin whose earlier version declared `sign_in`, and the newer version declares no `sign_in` or one whose `client_secret_setting` names another setting, the server MUST remove the value set for the earlier version's `client_secret_setting`.
+
+**Reason:** the server keeps a sign-in's client secret from the connector (`connectors/settings-client-secret-withheld`), so a value the owner gave as one never becomes an ordinary secret setting.
+
+**Tests:** `compliance/connector-access-token.test.ts › drops the client secret when a newer version declares no sign-in, so the connector's settings answer it unset, where they withheld it before`, `› drops the client secret when a newer version names another secret setting as the client secret setting, keeps the refresh token, and answers an access token once the owner sets the new one`, `› drops the client secret and the refresh token when a newer version names each one's setting for the other, so both answer unset`, `› keeps the grant and the client secret when a newer version keeps the sign-in and the settings it names`.
 
 ### `plugins/settings-removed`
 
@@ -1180,7 +1204,7 @@ A plugin's connector whose section declares `sign_in` is signed in to its provid
 
 ### `plugins/sign-in-start`
 
-When a caller holding `connectors.manage` sends `POST /plugins/{name}/connector/sign-in` for a plugin whose connector declares `sign_in`, and the settings `client_id_setting` and `client_secret_setting` name hold values the server can read, the server MUST answer `201` with `id`, `url`, and `expires_at` ten minutes after the start.
+When a caller holding `connectors.manage` sends `POST /plugins/{name}/connector/sign-in` for a plugin whose connector declares `sign_in` with a `client_id_setting` that names no secret setting, and the settings `client_id_setting` and `client_secret_setting` name hold values the server can read, the server MUST answer `201` with `id`, `url`, and `expires_at` ten minutes after the start.
 
 **Tests:** `compliance/connector-sign-in.test.ts › starts a sign-in answering the provider's address with every parameter, a state and an S256 challenge, ten minutes to finish`.
 
@@ -1205,6 +1229,14 @@ Where the server was built without test hooks, the server MUST answer the `url` 
 If a caller sends `POST /plugins/{name}/connector/sign-in` or `GET /plugins/{name}/connector/sign-in` for a plugin whose connector declares no `sign_in`, then the server MUST answer `409 connector_sign_in_not_declared` with `details.plugin`.
 
 **Tests:** `compliance/connector-sign-in.test.ts › refuses 409 a start while the client ID or secret is unset, naming each, and for a connector that declares no sign-in`.
+
+### `plugins/sign-in-client-id-secret`
+
+If a caller holding `connectors.manage` sends `POST /plugins/{name}/connector/sign-in` for a plugin whose connector's `client_id_setting` names a setting whose `secret` is `true`, then the server MUST answer `409 connector_sign_in_not_declared` with `details.plugin`.
+
+**Reason:** an install refuses such a plugin (`plugins/connector-sign-in-client-id`), but a restore keeps one (`archive/restore-plugin-history`). The server runs it and every other plugin, and a sign-in for it waits for a newer version that names another setting.
+
+**Tests:** `compliance/connector-sign-in.test.ts › answers 409 connector_sign_in_not_declared to a start for a plugin a restore brought whose client ID is a secret setting, showing nothing of it, and starts the sign-in of the plugin beside it`.
 
 ### `plugins/sign-in-settings-missing`
 
@@ -1296,7 +1328,7 @@ When a browser sends `GET /connect/oauth/callback` with the `state` of a pending
 
 ### `plugins/sign-in-token-stored`
 
-When the provider answers the token request `200` with a JSON object whose `refresh_token` is text, the server MUST store that text as the value of the secret setting `token_setting` names.
+When the provider answers the token request `200` with a JSON object whose `refresh_token` is text, and the plugin has stayed installed since the start and its `sign_in` names the `token_setting` it named when the server sent that request, the server MUST store that text as the value of the setting `token_setting` names.
 
 **Tests:** `compliance/connector-sign-in.test.ts › finishes at the callback: the provider gets the code, the verifier, the client ID and secret, the refresh token is sealed into the token setting, and the browser goes back to return_to with signed_in`.
 
@@ -1348,7 +1380,7 @@ If the provider's token address does not answer the token request within 15 seco
 
 If the server answers `GET /connect/oauth/callback` other than as `plugins/sign-in-return` or `plugins/sign-in-finished-page` says, then the server MUST NOT change the value of any setting.
 
-**Tests:** `compliance/connector-sign-in.test.ts › finishes nothing for a wrong, replayed, expired or replaced state, showing each the page that says the sign-in did not finish, storing nothing and asking the provider nothing`, `› ends the sign-in on an error from the provider, showing the page that says it did not finish and storing nothing`, `› stores nothing when the provider answers without a refresh token, and shows a page saying the sign-in failed`, `› ends the sign-in as failed when the provider does not answer within the bound`.
+**Tests:** `compliance/connector-sign-in.test.ts › finishes nothing for a wrong, replayed, expired or replaced state, showing each the page that says the sign-in did not finish, storing nothing and asking the provider nothing`, `› ends the sign-in on an error from the provider, showing the page that says it did not finish and storing nothing`, `› stores nothing when the provider answers without a refresh token, and shows a page saying the sign-in failed`, `› ends the sign-in as failed when the provider does not answer within the bound`, `› records changed_since_start and stores nothing when a newer version that declares no sign-in, or names another token setting, lands while the provider answers, and stores the token when the newer version names the same one`.
 
 ### `plugins/sign-in-only-request`
 
@@ -1460,9 +1492,17 @@ When a browser sends `GET /connect/oauth/callback` with the `state` of a pending
 
 **Tests:** `compliance/connector-sign-in.test.ts › ends the sign-in on an error from the provider, showing the page that says it did not finish and storing nothing`.
 
+### `plugins/sign-in-outcome-changed-waiting`
+
+If the provider answers the token request with a `refresh_token` that is text, and the plugin's connector then declares no `sign_in`, or one whose `token_setting` names another setting than when the server sent that request, then the server MUST record `changed_since_start` as the outcome.
+
+**Reason:** a refresh token stored in a setting the installed version does not name as its sign-in's grant would reach the connector as an ordinary secret setting (`plugins/settings-update-drops-grant`). A newer version that names other client settings keeps a stored refresh token, so it keeps this one.
+
+**Tests:** `compliance/connector-sign-in.test.ts › records changed_since_start and stores nothing when a newer version that declares no sign-in, or names another token setting, lands while the provider answers, and stores the token when the newer version names the same one`.
+
 ### `plugins/sign-in-outcome-changed`
 
-When a browser sends `GET /connect/oauth/callback` with the `state` and a `code` of a pending sign-in whose plugin's connector no longer declares `sign_in`, whose client ID or client secret setting no longer holds a value the server can read, or whose plugin was installed again since the start, the server MUST record `changed_since_start` as the outcome.
+When a browser sends `GET /connect/oauth/callback` with the `state` and a `code` of a pending sign-in whose plugin's connector no longer declares `sign_in` or whose client ID or client secret setting no longer holds a value the server can read, the server MUST record `changed_since_start` as the outcome.
 
 **Tests:** `compliance/connector-sign-in.test.ts › records changed_since_start when the client secret was cleared between the start and the callback`.
 

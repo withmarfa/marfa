@@ -372,14 +372,14 @@ impl Remote {
         if named.url.is_none() {
             return Ok(());
         }
-        let Some(exported) = exported else {
-            return Ok(());
+        let why = match exported.as_deref().map(marfa_core::http::origin_of) {
+            Some(Ok(exported)) if exported == origin => return Ok(()),
+            Some(Ok(_)) => format!("not {origin}"),
+            Some(Err(_)) => "and MARFA_API_URL is not a server address".to_string(),
+            None => "and MARFA_API_URL is unset or empty".to_string(),
         };
-        if marfa_core::http::origin_of(&exported).ok().as_deref() == Some(origin) {
-            return Ok(());
-        }
         Err(CliError::Usage(format!(
-            "MARFA_API_KEY is for the server MARFA_API_URL names, not {origin}: pass --key for that server or set MARFA_API_URL to it"
+            "MARFA_API_KEY is for the server MARFA_API_URL names, {why}: set MARFA_API_URL to {origin} or pass --key"
         )))
     }
 

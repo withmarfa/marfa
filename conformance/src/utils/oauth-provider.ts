@@ -9,7 +9,12 @@ export type Asked = {
   form: URLSearchParams;
 };
 
-export type Answer = { status: number; body: unknown; delayMs?: number };
+export type Answer = {
+  status: number;
+  body: unknown;
+  delayMs?: number;
+  until?: Promise<unknown>;
+};
 
 export type Provider = {
   origin: string;
@@ -58,13 +63,17 @@ export async function runProvider(): Promise<Provider> {
       };
       made.asked.push(asked);
       const answer = made.answer(asked);
-      setTimeout(() => {
+      const send = () => {
         if (response.destroyed) return;
         response.writeHead(answer.status, {
           "content-type": "application/json",
         });
         response.end(JSON.stringify(answer.body));
-      }, answer.delayMs ?? 0);
+      };
+      setTimeout(
+        () => void Promise.resolve(answer.until).then(send),
+        answer.delayMs ?? 0,
+      );
     });
   });
   await new Promise<void>((done) =>
