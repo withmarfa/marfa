@@ -342,10 +342,11 @@ pub(super) fn link_holder(
     tx: &Transaction<'_>,
     type_id: &str,
     link: &str,
-) -> Result<Option<String>> {
-    let mut statement = tx.prepare_cached("SELECT id FROM items WHERE type = ?1 AND link = ?2")?;
+) -> Result<Option<(String, String)>> {
+    let mut statement =
+        tx.prepare_cached("SELECT id, source FROM items WHERE type = ?1 AND link = ?2")?;
     Ok(statement
-        .query_row([type_id, link], |row| row.get(0))
+        .query_row([type_id, link], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?)
 }
 

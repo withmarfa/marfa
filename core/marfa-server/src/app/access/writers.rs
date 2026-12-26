@@ -1,6 +1,6 @@
 use rusqlite::Transaction;
 
-use super::{Caller, Level, standing_key};
+use super::{Caller, Level, live_key};
 use crate::app::refusal::Result;
 use crate::app::{keys, oauth, sources};
 
@@ -41,12 +41,6 @@ fn readable(credential: Result<Option<Caller>>, id: &str) -> Result<Option<Calle
         }
         other => other,
     }
-}
-
-fn live_key(tx: &Transaction<'_>, id: &str, at: &str) -> Result<Option<Caller>> {
-    keys::live_by_id(tx, id, at)?
-        .map(|key| Ok(Caller::Key(Box::new(standing_key(tx, key)?))))
-        .transpose()
 }
 
 pub fn types_without_writer(

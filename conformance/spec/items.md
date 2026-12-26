@@ -3142,6 +3142,14 @@ While the grant behind a signed-in app stands, the server MUST go on running the
 
 **Tests:** `compliance/bulk-job-token.test.ts › goes on running after the access token that queued it expires, while the grant stands`.
 
+### `items/job-token-scopes`
+
+While the server runs a job that an app's access token queued, the server MUST judge what the job writes, the digests it proves (`blobs/proof-item`) and what its `errors` name by the scopes of that access token, within the app's grant.
+
+**Reason:** an access token can hold fewer scopes than its app's grant, and its job reaches no more than its own requests could. A refresh that asks for fewer scopes takes none from a token already issued, so it takes none from that token's jobs.
+
+**Tests:** `compliance/app-standing-scopes.test.ts › proves through a job only a file the token that queued it could read`, `› names in a job's errors no blocking edge the token that queued it could not read`, `› refuses what is left of a job once its app's grant is narrowed`, `› goes on running a job a write token queued after a later token of the grant is read only`, `› finishes a job a refresh of its chain to fewer scopes met half done`, `› completes a job a live token queues after a refresh of its chain to fewer scopes`, `› completes a live token's purges, queued before and after a refresh of its chain without items.purge`.
+
 ### `items/job-source-hidden`
 
 If the credential's source filter comes to hide a matched item while its job runs, then the server MUST report that item in the job's `errors` as `item_not_found`, naming no type.
@@ -3642,9 +3650,11 @@ A type that names a `link_field` (`types/link-field`) makes that field each item
 
 ### `items/link-taken`
 
-If a write would give an item a non-empty value in its type's `link_field` that another item of the type holds, in any state, then the server MUST refuse it `409 link_taken` with `details.existing_id`, `details.field` and `details.value`.
+If a write would give an item a non-empty value in its type's `link_field` that another item of the type holds, in any state, then the server MUST refuse it `409 link_taken` with `details.field`, `details.value` and, only where the credential may read the item that holds the link, `details.existing_id` naming it.
 
-**Tests:** `compliance/links.test.ts › refuses a second item a link another holds, on a create and a natural-key upsert`, `› holds a trashed item's link against every other item`.
+**Reason:** a link is one item's within its type, so the refusal says that the value is taken. A connector's key can write a type and read only its own items of it (`plugins/reach-target-other-source`), and learns nothing else of the item that holds the link.
+
+**Tests:** `compliance/links.test.ts › refuses a second item a link another holds, on a create and a natural-key upsert`, `› holds a trashed item's link against every other item`, `compliance/connector-reach.test.ts › refuses it a link an item it cannot read holds, on every door that writes one, without naming that item`.
 
 ### `items/link-every-write`
 

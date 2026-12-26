@@ -26,9 +26,18 @@ pub struct Granted {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Via {
-    Token { chain_id: String, scopes: ScopeSet },
-    Chain { chain_id: String, scopes: ScopeSet },
-    Grant,
+    Token {
+        chain_id: String,
+        scopes: ScopeSet,
+    },
+    Chain {
+        chain_id: String,
+        scopes: ScopeSet,
+    },
+    Grant {
+        chain_id: Option<String>,
+        scopes: ScopeSet,
+    },
 }
 
 impl Via {
@@ -37,7 +46,7 @@ impl Via {
             Via::Token { chain_id, scopes } | Via::Chain { chain_id, scopes } => {
                 Some((chain_id, scopes))
             }
-            Via::Grant => None,
+            Via::Grant { .. } => None,
         }
     }
 }
@@ -129,30 +138,44 @@ fn caller_of(tx: &Connection, token: AccessToken, now: Stamp) -> Result<Option<(
     Ok(Some((caller, consent)))
 }
 
+// With everything the grant holds, so for asking what the app could be given, never for its work.
 pub fn grant_caller(tx: &Transaction<'_>, grant_id: &str) -> Result<Option<Caller>> {
+    caller_by_grant(tx, grant_id, None, |consent| Ok(consent.scopes.clone()))
+}
+
+fn caller_by_grant(
+    tx: &Transaction<'_>,
+    grant_id: &str,
+    chain_id: Option<&str>,
+    within: impl FnOnce(&Consent) -> Result<ScopeSet>,
+) -> Result<Option<Caller>> {
     let Some(consent) = store::consent_by_grant(tx, grant_id)?.filter(Consent::stands) else {
         return Ok(None);
     };
     let Some(client) = store::client(tx, &consent.client_id)? else {
         return Ok(None);
     };
+    let scopes = within(&consent)?;
     let caller = app_caller(
         tx,
         Shape {
             consent: &consent,
             client: &client,
             id: consent.grant_id.clone(),
-            scopes: &consent.scopes,
+            scopes: &scopes,
             created_at: consent.created_at,
             authenticated_at: None,
-            via: Via::Grant,
+            via: Via::Grant {
+                chain_id: chain_id.map(str::to_string),
+                scopes: scopes.clone(),
+            },
         },
         config::standing(tx, None)?,
     )?;
     Ok(Some(caller))
 }
 
-/// What work a chain holds reads with: `held`, within the grant, and within the chain's newest
+/// What work a chain holds acts with: `held`, within the grant, and within the chain's newest
 /// access token while that token is live.
 fn bounded(
     tx: &Connection,
@@ -197,27 +220,10 @@ pub fn held_caller(
     held: &ScopeSet,
     at: &str,
 ) -> Result<Option<Caller>> {
-    let Some(consent) = store::consent_by_grant(tx, grant_id)?.filter(Consent::stands) else {
-        return Ok(None);
-    };
-    let Some(client) = store::client(tx, &consent.client_id)? else {
-        return Ok(None);
-    };
-    let scopes = bounded(tx, &consent, chain_id, held, Stamp::read(at)?)?;
-    let caller = app_caller(
-        tx,
-        Shape {
-            consent: &consent,
-            client: &client,
-            id: consent.grant_id.clone(),
-            scopes: &scopes,
-            created_at: consent.created_at,
-            authenticated_at: None,
-            via: Via::Grant,
-        },
-        config::standing(tx, None)?,
-    )?;
-    Ok(Some(caller))
+    let now = Stamp::read(at)?;
+    caller_by_grant(tx, grant_id, chain_id, |consent| {
+        bounded(tx, consent, chain_id, held, now)
+    })
 }
 
 /// None once the chain can present no unexpired token and refresh no further, or its grant is gone.

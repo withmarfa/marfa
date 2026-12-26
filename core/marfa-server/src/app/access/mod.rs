@@ -31,7 +31,7 @@ use super::refusal::{Code, Refusal, Result};
 use super::sources;
 pub use connectors::Mapped;
 pub use items::printable;
-pub use jobs::{Setting, standing_holder};
+pub use jobs::Setting;
 pub use levers::{Holding, Levers, OwnLevers, Standing, report_unread};
 pub use maps::{Axis, Level, Map};
 pub use overview::Described;
@@ -42,7 +42,9 @@ pub use vendors::{
     app_key_reach, as_stored, bind_app_key, bind_sign_in, key_reach, named_by, reach_of, reaching,
     sign_in_reach, unknown_maker_reach,
 };
-pub use webhooks::{Listener, Maker, Owner, attention_listeners, standing_subscriber};
+pub use webhooks::{
+    Listener, Maker, Owner, attention_listeners, standing_owner, standing_subscriber,
+};
 pub use writers::types_without_writer;
 
 macro_rules! permissions {
@@ -312,7 +314,10 @@ fn current_app(
 ) -> Result<Option<Caller>> {
     match &grant.via {
         oauth::Via::Chain { chain_id, scopes } => oauth::chain_caller(tx, chain_id, scopes, at),
-        oauth::Via::Token { .. } | oauth::Via::Grant => live_app(tx, &key.id, at),
+        oauth::Via::Grant { chain_id, scopes } => {
+            oauth::held_caller(tx, &grant.grant_id, chain_id.as_deref(), scopes, at)
+        }
+        oauth::Via::Token { .. } => live_app(tx, &key.id, at),
     }
 }
 
@@ -769,6 +774,12 @@ fn standing_key(tx: &Transaction<'_>, mut key: Key) -> Result<Key> {
     Ok(key)
 }
 
+fn live_key(tx: &Transaction<'_>, id: &str, at: &str) -> Result<Option<Caller>> {
+    keys::live_by_id(tx, id, at)?
+        .map(|key| Ok(Caller::Key(Box::new(standing_key(tx, key)?))))
+        .transpose()
+}
+
 pub fn unauthorized() -> Refusal {
     Refusal::new(Code::Unauthorized, "A valid credential is required.")
 }
@@ -833,7 +844,10 @@ mod tests {
                 owner_id: "owner".into(),
                 grant_id: "grant".into(),
                 authenticated_at: Some(Stamp::from_ms(NOW).unwrap()),
-                via: oauth::Via::Grant,
+                via: oauth::Via::Grant {
+                    chain_id: None,
+                    scopes: oauth::scope::ScopeSet::default(),
+                },
             }),
         };
         let step_up = |ms: i64| app.require_step_up(Permission::BackupsManage, &at(ms));
@@ -859,7 +873,10 @@ mod tests {
                 owner_id: "owner".into(),
                 grant_id: "grant".into(),
                 authenticated_at: Some(Stamp::from_ms(NOW).unwrap()),
-                via: oauth::Via::Grant,
+                via: oauth::Via::Grant {
+                    chain_id: None,
+                    scopes: oauth::scope::ScopeSet::default(),
+                },
             }),
         };
         let writer = signed_in(&[Permission::SchemaWrite]);
@@ -1120,7 +1137,10 @@ mod tests {
                 owner_id: "owner".into(),
                 grant_id: "grant".into(),
                 authenticated_at: None,
-                via: oauth::Via::Grant,
+                via: oauth::Via::Grant {
+                    chain_id: None,
+                    scopes: oauth::scope::ScopeSet::default(),
+                },
             }),
         };
         for credential in [Caller::Key(Box::new(wide)), app] {
@@ -1426,7 +1446,10 @@ mod tests {
                 owner_id: "owner".into(),
                 grant_id: "grant".into(),
                 authenticated_at: None,
-                via: oauth::Via::Grant,
+                via: oauth::Via::Grant {
+                    chain_id: None,
+                    scopes: oauth::scope::ScopeSet::default(),
+                },
             }),
         }
     }

@@ -26,7 +26,7 @@ use super::unit::Unit;
 use crate::db::Write;
 
 pub use store::{CANCELED, COMPLETED, FAILED};
-pub use worker::start;
+pub use worker::{fail_for_grant, start};
 
 const KEPT_DAYS: i64 = 7;
 const GC_BATCH: i64 = 500;
@@ -223,7 +223,7 @@ fn gathered(tx: &rusqlite::Transaction<'_>, job: &store::Job) -> Result<Map<Stri
         .map(|(_, body)| {
             body.as_deref()
                 .and_then(|text| serde_json::from_str(text).ok())
-                .ok_or_else(|| Refusal::internal("a job's error did not read"))
+                .ok_or_else(|| Refusal::unread("a job's error did not read"))
         })
         .collect::<Result<Vec<Value>>>()?;
     if !errors.is_empty() {
@@ -357,10 +357,10 @@ pub async fn queue(
 }
 
 pub(crate) fn enqueue(unit: &Unit<'_, '_>, queued: &Queued, items: &[Selected]) -> Result<String> {
-    let holder = unit.caller.job_holder()?;
-    let id = Uuid::now_v7().to_string();
     let tx = unit.tx();
-    store::insert(tx, &id, queued, &holder, items, &unit.at)?;
+    let owner = unit.caller.job_owner()?;
+    let id = Uuid::now_v7().to_string();
+    store::insert(tx, &id, queued, &owner, items, &unit.at)?;
     unit.audit(
         "items.bulk_action",
         &id,

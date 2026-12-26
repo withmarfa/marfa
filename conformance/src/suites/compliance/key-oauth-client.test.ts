@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { ApiKeyResponse } from "../../client/types.js";
@@ -93,5 +94,93 @@ describe("oauth_client_id on a key answer", () => {
         ).not.toHaveProperty("oauth_client_id");
       }
     }
+  });
+});
+
+describe("a key an app made whose source names something else", () => {
+  let app: MarfaClient;
+
+  beforeAll(async () => {
+    const approved = await approvedApp(server!, [
+      "core.note:write",
+      "keys.mint",
+    ]);
+    app = new MarfaClient({ baseUrl: server!.apiUrl, apiKey: approved.token });
+  }, FRESH_SERVER_TIMEOUT_MS);
+
+  async function keyFrom(
+    maker: MarfaClient,
+    source: string,
+  ): Promise<ApiKeyResponse> {
+    const minted = await maker.createKey({
+      label: source,
+      source,
+      type_permissions: { "core.note": "write" },
+    });
+    expect(minted.status, JSON.stringify(minted.error)).toBe(201);
+    return minted.data;
+  }
+
+  async function sentBy(as: MarfaClient): Promise<string> {
+    const sent = await as.uploadBlob(
+      new TextEncoder().encode(randomUUID()),
+      "text/plain",
+    );
+    expect(sent.status, JSON.stringify(sent.error)).toBe(201);
+    return sent.data.hash;
+  }
+
+  async function readsOnceNamed(
+    as: MarfaClient,
+    hash: string,
+  ): Promise<number> {
+    const named = await as.createItem({
+      type: "core.note",
+      properties: { body: `![it](${hash})` },
+    });
+    expect(named.status, JSON.stringify(named.error)).toBe(201);
+    return (await as.downloadBlob(hash)).status;
+  }
+
+  it("holds the uploads it sent and none of what its source names", async () => {
+    const owners = await keyFrom(operator, `owners-${randomUUID()}`);
+    const reused = `reused-${randomUUID()}`;
+    const earlier = await keyFrom(app, reused);
+    // The witness: a key an app made reads the bytes it sent.
+    const own = await sentBy(asKey(earlier));
+    expect(await readsOnceNamed(asKey(earlier), own)).toBe(200);
+    const uploads = [
+      [owners.id, await sentBy(asKey(owners))],
+      ["local", await sentBy(operator)],
+      [reused, await sentBy(asKey(earlier))],
+    ] as const;
+    expect((await operator.revokeKey(earlier.id)).status).toBe(200);
+    for (const [source, hash] of uploads) {
+      const named = await keyFrom(app, source);
+      expect(await readsOnceNamed(asKey(named), hash), source).toBe(404);
+      expect((await operator.revokeKey(named.id)).status).toBe(200);
+    }
+  });
+
+  it("keeps its Idempotency-Key records apart from those of the key its source names", async () => {
+    const owners = await keyFrom(operator, `owners-${randomUUID()}`);
+    const named = await keyFrom(app, owners.id);
+    const key = randomUUID();
+    const written: string[] = [];
+    for (const from of [named, owners, named]) {
+      const answer = await asKey(from).rawRequest<{ item: { id: string } }>(
+        "/items",
+        {
+          method: "POST",
+          headers: { "Idempotency-Key": key },
+          body: { type: "core.note", properties: { body: from.id } },
+        },
+      );
+      expect(answer.status, JSON.stringify(answer.error)).toBe(201);
+      written.push(answer.data.item.id);
+    }
+    expect(written[1]).not.toBe(written[0]);
+    // The witness: the same key sent again is answered from its own record.
+    expect(written[2]).toBe(written[0]);
   });
 });

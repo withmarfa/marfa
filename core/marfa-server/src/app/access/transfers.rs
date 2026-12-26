@@ -1,7 +1,7 @@
 use marfa_rules::schema::OWN_TABLE_TYPE;
 use rusqlite::Transaction;
 
-use super::{Caller, Permission, standing_holder, unauthorized};
+use super::{Caller, Permission, live_key, unauthorized};
 use crate::app::oauth::scope::{ScopeSet, common};
 use crate::app::refusal::Result;
 use crate::app::{items, oauth};
@@ -121,7 +121,7 @@ pub fn standing_transfer_holder(
     at: &str,
 ) -> Result<Option<Caller>> {
     match holder {
-        Holder::Key(id) => standing_holder(tx, &super::Maker::Key(id.clone()), at),
+        Holder::Key(id) => live_key(tx, id, at),
         Holder::Chain { id, scopes } => oauth::chain_caller(tx, id, scopes, at),
     }
 }

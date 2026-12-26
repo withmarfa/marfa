@@ -34,21 +34,20 @@ fn subscription_of(row: &Row<'_>) -> rusqlite::Result<Subscription> {
     let grant_id: Option<String> = row.get(7)?;
     let chain_id: Option<String> = row.get(12)?;
     let held_scopes: Option<String> = row.get(13)?;
-    let owner = match (key_id, grant_id, chain_id, held_scopes) {
-        (Some(id), None, None, None) => Owner::Key(id),
-        (None, Some(grant_id), chain_id, Some(scopes)) => Owner::App {
-            grant_id,
-            chain_id,
-            scopes: ScopeSet::parse(&scopes),
-        },
-        _ => {
-            return Err(rusqlite::Error::InvalidColumnType(
+    let maker = match (key_id, grant_id) {
+        (Some(id), None) => Some(Maker::Key(id)),
+        (None, Some(id)) => Some(Maker::Grant(id)),
+        _ => None,
+    };
+    let owner = maker
+        .and_then(|maker| Owner::stored(maker, chain_id, held_scopes.as_deref()))
+        .ok_or_else(|| {
+            rusqlite::Error::InvalidColumnType(
                 13,
                 "held_scopes".into(),
                 rusqlite::types::Type::Null,
-            ));
-        }
-    };
+            )
+        })?;
     Ok(Subscription {
         id: row.get(0)?,
         url: row.get(1)?,
@@ -79,18 +78,9 @@ fn events_text(events: &[String]) -> Result<String> {
         .map_err(|_| Refusal::internal("a subscription's events did not print"))
 }
 
-fn held_columns(owner: &Owner) -> (Option<&str>, Option<String>) {
-    match owner {
-        Owner::Key(_) => (None, None),
-        Owner::App {
-            chain_id, scopes, ..
-        } => (chain_id.as_deref(), Some(scopes.to_text())),
-    }
-}
-
 pub fn insert(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
     let (key_id, grant_id) = maker_columns(&subscription.owner.maker());
-    let (chain_id, held_scopes) = held_columns(&subscription.owner);
+    let (chain_id, held_scopes) = subscription.owner.held();
     tx.execute(
         "INSERT INTO webhooks (id, url, events, type_filter, secret, active, key_id, grant_id, \
          starts_after, created_at, updated_at, chain_id, held_scopes, secret_tail) \
@@ -116,7 +106,7 @@ pub fn insert(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
 }
 
 pub fn update(tx: &Transaction<'_>, subscription: &Subscription) -> Result<()> {
-    let (chain_id, held_scopes) = held_columns(&subscription.owner);
+    let (chain_id, held_scopes) = subscription.owner.held();
     tx.execute(
         "UPDATE webhooks SET \
          version = version + (url IS NOT ?2 OR events IS NOT ?3 OR type_filter IS NOT ?4 \

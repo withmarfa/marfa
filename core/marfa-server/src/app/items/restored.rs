@@ -119,7 +119,7 @@ pub fn held(
         .and_then(|(field, properties)| link_in(field, properties));
     match text("type").zip(link) {
         Some((type_id, link)) => {
-            Ok(rows::link_holder(tx, type_id, link)?.map(Restored::LinkHeldBy))
+            Ok(rows::link_holder(tx, type_id, link)?.map(|(id, _)| Restored::LinkHeldBy(id)))
         }
         None => Ok(None),
     }

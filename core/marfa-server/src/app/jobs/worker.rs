@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::store::{self, Job, Note};
 use super::{Action, COMPLETED, FAILED, LISTED, gathered};
 use crate::app::App;
-use crate::app::access::{Caller, standing_holder};
+use crate::app::access::{Caller, standing_owner};
 use crate::app::catalog::{self, Snapshot};
 use crate::app::faults::{
     FAIL_JOB_ROW, HOLD_JOB_BETWEEN_CHUNKS, HOLD_JOB_CLAIMED, HOLD_JOB_FINISHING, HOLD_JOB_IN_CHUNK,
@@ -247,7 +247,7 @@ fn standing(unit: &Unit<'_, '_>, id: &str) -> Result<Option<(Job, Caller)>> {
     let Some(job) = store::by_id(tx, id)?.filter(|job| job.status == store::RUNNING) else {
         return Ok(None);
     };
-    let reason = match standing_holder(tx, &job.holder, &unit.at)? {
+    let reason = match standing_owner(tx, &store::owner(tx, &job)?, &unit.at)? {
         None => NO_LONGER_AUTHENTICATES,
         Some(caller) if job.queued.action.purges() && !caller.purges() => NO_LONGER_PURGES,
         Some(caller) => return Ok(Some((job, caller))),
@@ -259,6 +259,26 @@ fn standing(unit: &Unit<'_, '_>, id: &str) -> Result<Option<(Job, Caller)>> {
 fn fail(tx: &Transaction<'_>, job: &Job, reason: &str, at: &str) -> Result<()> {
     let result = Value::Object(gathered(tx, job)?);
     store::end(tx, &job.id, FAILED, at, Some(reason), Some(&result))
+}
+
+// In the write that ends the grant: approving the app again gives it the same grant ID.
+pub fn fail_for_grant(tx: &Transaction<'_>, grant_id: &str, at: &str) -> Result<()> {
+    for id in store::open_of_grant(tx, grant_id)? {
+        let result = store::by_id(tx, &id)
+            .and_then(|job| job.map(|job| gathered(tx, &job)).transpose())
+            .or_else(|refused| {
+                // The grant ends whatever its jobs hold.
+                if !refused.unread {
+                    return Err(refused);
+                }
+                tracing::warn!(job = %id, error = %refused, "A job whose grant ended did not read");
+                Ok(None)
+            })?
+            .map(Value::Object);
+        let reason = Some(NO_LONGER_AUTHENTICATES);
+        store::end(tx, &id, FAILED, at, reason, result.as_ref())?;
+    }
+    Ok(())
 }
 
 fn error_entry(id: &str, refusal: &Refusal) -> Value {

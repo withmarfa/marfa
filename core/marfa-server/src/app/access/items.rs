@@ -76,12 +76,12 @@ impl Caller {
         Some(writer)
     }
 
-    /// Tokens of one app and person are one credential.
+    /// Tokens of one app and person are one credential. No two kinds share a handle: the server makes
+    /// a key's ID, a UUID, and an app's source starts with `oauth:`.
     pub fn credential_handle(&self) -> String {
         match self {
             Caller::Local(_) => "local".to_string(),
             Caller::Server => "server".to_string(),
-            Caller::Key(key) if key.oauth_client_id.is_some() => key.source.clone(),
             Caller::Key(key) => key.id.clone(),
             Caller::App { key, .. } => key.source.clone(),
             Caller::Owner(session) => format!("owner:{}", session.id),

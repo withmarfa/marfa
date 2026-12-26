@@ -13244,7 +13244,7 @@ export interface operations {
             /**
              * @description - `item_exists`: `create_only` found an item holding the `source_id` or `id`.
              *     - `id_reused`: `id` names an item of another type, or one you can't read.
-             *     - `link_taken`: another item holds this link (`details.existing_id`).
+             *     - `link_taken`: another item holds this link (`details.existing_id` if you can read it).
              *     - `type_mismatch`: `source_id` matches an item of another type.
              *     - `version_conflict`, `ancestor_unavailable`: a stale `version`, `fingerprint` or `read_edges`.
              */
@@ -18461,7 +18461,7 @@ export interface operations {
                     "application/json": components["schemas"]["BulkActionResult"];
                 };
             };
-            /** @description Returns the queued job. Poll `GET /items/bulk-actions/jobs/{id}` until `status` is `completed`, `failed` or `canceled`. The job acts for your credential as it stands. If your key is revoked or expires, your app's access is revoked, or a purge loses `items.purge`, the job ends `failed` and keeps its `result`. */
+            /** @description Returns the queued job. Poll `GET /items/bulk-actions/jobs/{id}` until `status` is `completed`, `failed` or `canceled`. A key's job acts for the key as it stands, an app's within the scopes of the token that queued it. If the key is revoked or expires, the app's access is revoked, or a purge loses `items.purge`, the job ends `failed` and keeps its `result`. */
             202: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];

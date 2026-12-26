@@ -2,7 +2,7 @@ use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde_json::Value;
 
 use super::Queued;
-use crate::app::access::Maker;
+use crate::app::access::{Maker, Owner};
 use crate::app::blobs::references;
 use crate::app::clock::{Unread, readable};
 use crate::app::items::Selected;
@@ -108,16 +108,18 @@ pub fn insert(
     tx: &Transaction<'_>,
     id: &str,
     queued: &Queued,
-    holder: &Maker,
+    owner: &Owner,
     items: &[Selected],
     at: &str,
 ) -> Result<()> {
     let input = serde_json::to_string(queued)
         .map_err(|_| Refusal::internal("a job's input did not print"))?;
-    let (key_id, grant_id) = holder_columns(holder);
+    let maker = owner.maker();
+    let (key_id, grant_id) = holder_columns(&maker);
+    let (_, held_scopes) = owner.held();
     tx.execute(
-        "INSERT INTO bulk_jobs (id, action, input, key_id, grant_id, status, matched, created_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, 'queued', ?6, ?7)",
+        "INSERT INTO bulk_jobs (id, action, input, key_id, grant_id, status, matched, created_at, \
+         held_scopes) VALUES (?1, ?2, ?3, ?4, ?5, 'queued', ?6, ?7, ?8)",
         params![
             id,
             queued.action.name(),
@@ -125,7 +127,8 @@ pub fn insert(
             key_id,
             grant_id,
             items.len() as i64,
-            at
+            at,
+            held_scopes
         ],
     )?;
     if let Some(patch) = queued.action.patch() {
@@ -150,6 +153,24 @@ pub fn insert(
 pub fn by_id(tx: &Transaction<'_>, id: &str) -> Result<Option<Job>> {
     let mut statement = tx.prepare_cached(&format!("{JOB} WHERE id = ?1"))?;
     Ok(statement.query_row([id], job_of).optional()?)
+}
+
+// Read apart from the job, so a job whose scopes do not read is still ended and answered.
+pub fn owner(tx: &Transaction<'_>, job: &Job) -> Result<Owner> {
+    let held_scopes: Option<String> = tx
+        .prepare_cached("SELECT held_scopes FROM bulk_jobs WHERE id = ?1")?
+        .query_row([&job.id], |row| row.get(0))?;
+    Owner::stored(job.holder.clone(), None, held_scopes.as_deref())
+        .ok_or_else(|| Refusal::unread("a job's scopes did not read"))
+}
+
+pub fn open_of_grant(tx: &Transaction<'_>, grant_id: &str) -> Result<Vec<String>> {
+    Ok(tx
+        .prepare(
+            "SELECT id FROM bulk_jobs WHERE status IN ('queued', 'in_progress') AND grant_id = ?1",
+        )?
+        .query_map([grant_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// A job left running is taken before any queued one, so a restart finishes it first.
