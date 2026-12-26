@@ -2,14 +2,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  closeSync,
   copyFileSync,
   existsSync,
   mkdirSync,
-  readdirSync,
-  closeSync,
   openSync,
   readFileSync,
   readSync,
+  readdirSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -37,7 +38,7 @@ import {
 import { QUIET_SCHEDULE } from "../../utils/moved-clock.js";
 import {
   proofPath,
-  proofsOfUnknownKeys,
+  proofsTooNewToCheck,
   recordedProof,
   releaseClaims,
   standInProof,
@@ -835,7 +836,11 @@ it(
       [403, "", /could not be fetched.*answered 403/],
       [429, "", /could not be fetched.*answered 429/],
       [500, "", /could not be fetched.*answered 500/],
-      [200, " ".repeat((4 << 20) + 1), /larger than a proof is/],
+      [
+        200,
+        " ".repeat((128 << 10) + 1),
+        /could not be fetched.*larger than a proof is/,
+      ],
     ];
     for (const [status, body, reason] of answers) {
       await offer(install, GOOD, { proof: { status, body } });
@@ -866,7 +871,7 @@ it(
 );
 
 it(
-  "verifies a published release's proof with Sigstore, refusing a checksum file it does not cover, and a proof that names a key it does not know as one it may be too old to check",
+  "verifies a published release's proof with Sigstore, refusing a checksum file it does not cover, and a proof newer than it reads or naming a key it does not know as one it may be too old to check",
   async () => {
     // A server of its own, with no stand-in for Sigstore.
     const install = await installed("updates-swap-sigstore", "sigstore");
@@ -912,11 +917,18 @@ it(
     expect(paths).not.toContain(archivePath);
     expectUnchanged(install, "a proof that does not hold");
 
-    for (const [key, outdated] of proofsOfUnknownKeys(proof)) {
+    const programs = `'${realpathSync(install.programs)}'`;
+    for (const [key, why, outdated] of proofsTooNewToCheck(proof)) {
       const said = await serve(sums, outdated);
-      expect(said).toContain(`names ${key} this version does not know`);
+      expect(said, key).toContain(why);
       expect(said, key).toMatch(/could not be checked, so nothing was changed/);
-      expect(said, key).toMatch(/may be too old .* install script/);
+      expect(said, key).toMatch(/may be too old to check it/);
+      expect(said, key).toContain(
+        `| MARFA_VERSION=${published} MARFA_INSTALL_DIR=${programs} MARFA_REQUIRE_PROOF=1 sh\``,
+      );
+      expect(said, key).toContain(
+        `\`${programs}/marfa server upgrade --dir '${install.installDir}'\``,
+      );
       expect(said, key).not.toMatch(/does not hold/);
       expect(paths, key).toContain(proofPath(published));
       expect(paths, key).not.toContain(archivePath);

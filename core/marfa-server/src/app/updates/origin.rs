@@ -1,14 +1,16 @@
+use std::path::Path;
 use std::time::Duration;
 
-use marfa_proof::{MARFA_RELEASES, ProvenFile, Refused};
+use marfa_proof::{MARFA_RELEASES, MAX_PROOF_BYTES, ProvenFile, Refused};
 use url::Url;
 
 use super::feed::{Failed, Feed, RELEASE_HOSTS};
 use super::release;
 use crate::app::faults::ReleaseProof;
 
-const MAX_PROOF_BYTES: u64 = 4 << 20;
 const PROOF_TIME: Duration = Duration::from_secs(60);
+const INSTALL_SCRIPT: &str =
+    "https://raw.githubusercontent.com/withmarfa/marfa/main/scripts/install.sh";
 
 #[derive(Debug)]
 pub struct Vouched {
@@ -33,11 +35,16 @@ impl Vouched {
     }
 }
 
-fn refused(version: &str, refusal: &Refused) -> String {
+fn quoted(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
+}
+
+fn refused(version: &str, refusal: &Refused, programs: &Path, dir: &Path) -> String {
     let why = refusal.why();
     if refusal.outdated() {
+        let (programs, dir) = (quoted(programs), quoted(dir));
         format!(
-            "The proof of release {version}'s origin could not be checked, so nothing was changed: {why}. This server may be too old to check it, and a newer Marfa may be able to. To install the release by hand, run the install script on this server's host with `MARFA_VERSION={version}` and `MARFA_REQUIRE_PROOF=1`, which checks the proof with the GitHub CLI or cosign, then run `marfa server upgrade`."
+            "The proof of release {version}'s origin could not be checked, so nothing was changed: {why}. This server may be too old to check it, and a newer Marfa may be able to. To install the release by hand, run `curl -fsSL {INSTALL_SCRIPT} | MARFA_VERSION={version} MARFA_INSTALL_DIR={programs} MARFA_REQUIRE_PROOF=1 sh` on this server's host, which checks the proof with the GitHub CLI or cosign, then run `{programs}/marfa server upgrade --dir {dir}`."
         )
     } else {
         format!(
@@ -52,7 +59,13 @@ fn unproven(version: &str) -> String {
     )
 }
 
-pub fn vouch(feed: &Feed, version: &str, sha256: &str) -> Result<Vouched, String> {
+pub fn vouch(
+    feed: &Feed,
+    version: &str,
+    sha256: &str,
+    programs: &Path,
+    dir: &Path,
+) -> Result<Vouched, String> {
     let unfetched = |why: String| {
         format!(
             "The proof of release {version}'s origin could not be fetched, so nothing was changed: {why}."
@@ -61,13 +74,14 @@ pub fn vouch(feed: &Feed, version: &str, sha256: &str) -> Result<Vouched, String
     let name = release::proof_name(version);
     let address = release::download_url(&feed.downloads(), version, &name);
     let address = Url::parse(&address).map_err(|_| unfetched(Failed::Unaddressable.words()))?;
-    let answer = feed.document(&address, MAX_PROOF_BYTES, PROOF_TIME, &RELEASE_HOSTS);
+    let most = MAX_PROOF_BYTES as u64;
+    let answer = feed.document(&address, most, PROOF_TIME, &RELEASE_HOSTS);
     let body = answer.map_err(|failed| match failed {
         Failed::Status(404) => unproven(version),
         Failed::TooLarge => unfetched("the file is larger than a proof is".to_string()),
         failed => unfetched(failed.words()),
     })?;
-    judge_proof(&body, feed.release_proof(), version, sha256)
+    judge_proof(&body, feed.release_proof(), version, sha256, programs, dir)
 }
 
 fn judge_proof(
@@ -75,6 +89,8 @@ fn judge_proof(
     proof: ReleaseProof,
     version: &str,
     sha256: &str,
+    programs: &Path,
+    dir: &Path,
 ) -> Result<Vouched, String> {
     let checksums = release::checksums_name(version);
     let files = match proof {
@@ -84,7 +100,7 @@ fn judge_proof(
         #[cfg(feature = "test-hooks")]
         ReleaseProof::StandIn => stand_in(body, version, &checksums, sha256),
     }
-    .map_err(|refusal| refused(version, &refusal))?;
+    .map_err(|refusal| refused(version, &refusal, programs, dir))?;
     Ok(Vouched {
         version: version.to_string(),
         files,
