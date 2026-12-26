@@ -2886,11 +2886,13 @@ name = "marfa-proof"
 version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
+ "cms",
  "hex",
  "serde",
  "serde_json",
  "sha2",
  "sigstore-verify",
+ "x509-cert 0.2.5",
 ]
 
 [[package]]

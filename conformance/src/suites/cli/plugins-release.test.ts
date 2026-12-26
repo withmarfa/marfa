@@ -13,6 +13,10 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import {
+  proofsOfUnknownKeys,
+  recordedProof,
+} from "../../utils/release-proof.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { Cli, requireBinary } from "./harness.js";
 
@@ -36,15 +40,11 @@ const BUNDLE = `${NAME}.plugin.json`;
 const PROOF = "attestation.sigstore.json";
 const released = (name: string): Buffer =>
   readFileSync(join(import.meta.dirname, "fixtures/plugins-v0.0.42", name));
-const recorded = (name: string): Buffer =>
-  readFileSync(
-    join(import.meta.dirname, "../../../../core/marfa-proof/fixtures", name),
-  );
 const INDEX = released("plugins.json");
 const NOTICES = released(BUNDLE);
-const PLUGINS_PROOF = recorded("plugins-0.0.42-attestation.sigstore.json");
-const MARFA_PROOF = recorded("marfa-0.0.121-checksums.txt.sigstore.json");
-const MARFA_SUMS = recorded("marfa-0.0.121-checksums.txt");
+const PLUGINS_PROOF = recordedProof("plugins-0.0.42-attestation.sigstore.json");
+const MARFA_PROOF = recordedProof("marfa-0.0.121-checksums.txt.sigstore.json");
+const MARFA_SUMS = recordedProof("marfa-0.0.121-checksums.txt");
 const ALTERED = "may have been altered";
 const AS_FILE = `marfa plugins install ./${BUNDLE}`;
 
@@ -288,6 +288,35 @@ describe("plugins from a release", () => {
       );
       expect(refused.envelope.error.message).toContain(ALTERED);
       expect(refused.envelope.error.message).not.toContain(AS_FILE);
+      expect(paths(served)).not.toContain(
+        `/releases/download/${TAG}/${BUNDLE}`,
+      );
+      await notInstalled();
+      await installsOnceGenuine(served);
+    } finally {
+      served.close();
+    }
+  });
+
+  it("refuses a proof that names a key it does not know as one it may be too old to check, saying to update marfa and installing nothing", async () => {
+    const served = await mirror();
+    try {
+      for (const [key, outdated] of proofsOfUnknownKeys(PLUGINS_PROOF)) {
+        served.files = at(TAG, { ...genuine(), [PROOF]: outdated });
+        const refused = await from(served).refused([
+          "plugins",
+          "install",
+          NAME,
+        ]);
+        expect(refused.code, key).toBe(1);
+        expect(refused.envelope.error.code, key).toBe("plugins_unproven");
+        const said = refused.envelope.error.message;
+        expect(said).toContain(`names ${key} this version does not know`);
+        expect(said).toContain("cannot tell whether the proof");
+        expect(said).toContain("Update this `marfa`, then try again");
+        expect(said).not.toContain(ALTERED);
+        expect(said).not.toContain(AS_FILE);
+      }
       expect(paths(served)).not.toContain(
         `/releases/download/${TAG}/${BUNDLE}`,
       );

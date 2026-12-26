@@ -240,7 +240,7 @@ When the server judges a release's proof of origin, the server MUST accept it on
 
 **Reason:** a file in a release is not proof by itself. The server fetches no trust root, so a new one arrives in a newer release, and an owner whose server is too old to know Sigstore's current keys installs the release with the install script.
 
-**Tests:** `compliance/updates-swap.test.ts › verifies a published release's proof with Sigstore, and refuses a checksum file it does not cover`.
+**Tests:** `compliance/updates-swap.test.ts › verifies a published release's proof with Sigstore, refusing a checksum file it does not cover, and a proof that names a key it does not know as one it may be too old to check`.
 
 ### `updates/swap-proof-signer`
 
@@ -263,6 +263,14 @@ When the server judges a release's proof of origin, the server MUST accept it on
 If the release's proof of origin is missing, cannot be fetched, does not read as one bundle, is larger than 4 MiB or does not pass, then the server MUST NOT unpack or run anything of the release.
 
 **Tests:** `compliance/updates-swap.test.ts › refuses an update whose release has no proof of origin, before it downloads the archive`, `› refuses an update whose proof is not of Marfa's release workflow on the release's tag`, `› refuses a replaced archive though the replacement checksum file matches it`, `› leaves the programs as they were when the proof of origin cannot be fetched`.
+
+### `updates/swap-proof-outdated`
+
+If a release's proof of origin does not verify and names a transparency log, a certificate authority, a certificate transparency log or a timestamp authority that the Sigstore trust root the server was built with does not hold, then the server MUST say in the last update's reason that it could not check the proof, that it may be too old to, and that the release can be installed with the install script on its host.
+
+**Reason:** every server released before a change of Sigstore's keys meets this at once, and starting the update again cannot get past it. A forged proof can name an unknown key too, so the reason never says that the release is genuine.
+
+**Tests:** `compliance/updates-swap.test.ts › verifies a published release's proof with Sigstore, refusing a checksum file it does not cover, and a proof that names a key it does not know as one it may be too old to check`.
 
 ### `updates/swap-proof-host`
 

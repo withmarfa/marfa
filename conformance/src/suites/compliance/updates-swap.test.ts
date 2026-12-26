@@ -37,6 +37,8 @@ import {
 import { QUIET_SCHEDULE } from "../../utils/moved-clock.js";
 import {
   proofPath,
+  proofsOfUnknownKeys,
+  recordedProof,
   releaseClaims,
   standInProof,
 } from "../../utils/release-proof.js";
@@ -864,32 +866,25 @@ it(
 );
 
 it(
-  "verifies a published release's proof with Sigstore, and refuses a checksum file it does not cover",
+  "verifies a published release's proof with Sigstore, refusing a checksum file it does not cover, and a proof that names a key it does not know as one it may be too old to check",
   async () => {
     // A server of its own, with no stand-in for Sigstore.
     const install = await installed("updates-swap-sigstore", "sigstore");
-    const recorded = (name: string): string =>
-      readFileSync(
-        join(
-          import.meta.dirname,
-          "../../../../core/marfa-proof/fixtures",
-          name,
-        ),
-        "utf8",
-      );
     const published = "0.0.121";
-    const sums = recorded(`marfa-${published}-checksums.txt`);
-    const proof = recorded(`marfa-${published}-checksums.txt.sigstore.json`);
+    const sums = recordedProof(`marfa-${published}-checksums.txt`).toString();
+    const proof = recordedProof(
+      `marfa-${published}-checksums.txt.sigstore.json`,
+    );
     const downloads = `/withmarfa/marfa/releases/download/v${published}`;
     const sumsPath = `${downloads}/marfa-${published}-checksums.txt`;
     const archivePath = `${downloads}/marfa-${published}-${platformName()}.tar.gz`;
-    const serve = async (checksums: string) => {
+    const serve = async (checksums: string, served = proof) => {
       await offer(install, GOOD, {
         announce: published,
         checksums,
         files: {
           [sumsPath]: checksums,
-          [proofPath(published)]: proof,
+          [proofPath(published)]: served.toString(),
           [archivePath]: "not the archive",
         },
       });
@@ -916,6 +911,17 @@ it(
     expect(paths).toContain(proofPath(published));
     expect(paths).not.toContain(archivePath);
     expectUnchanged(install, "a proof that does not hold");
+
+    for (const [key, outdated] of proofsOfUnknownKeys(proof)) {
+      const said = await serve(sums, outdated);
+      expect(said).toContain(`names ${key} this version does not know`);
+      expect(said, key).toMatch(/could not be checked, so nothing was changed/);
+      expect(said, key).toMatch(/may be too old .* install script/);
+      expect(said, key).not.toMatch(/does not hold/);
+      expect(paths, key).toContain(proofPath(published));
+      expect(paths, key).not.toContain(archivePath);
+      expectUnchanged(install, key);
+    }
     expect(install.runs()).toEqual([]);
   },
   FRESH_SERVER_TIMEOUT_MS,

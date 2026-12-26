@@ -2084,6 +2084,14 @@ If the release's `attestation.sigstore.json`, checked against the Sigstore trust
 
 **Tests:** `cli/plugins-release.test.ts › refuses a bundle changed by one byte, exiting 1 with plugins_unproven and installing nothing`, `› refuses a plugins.json changed by one byte before it reads the bundle, installing nothing`, `› refuses a proof made for another tag or by another repository's release workflow`, `› refuses a proof that holds for another repository's release, naming the bundle's file as the way to install it`, `› refuses a proof another repository made for a release on the plugins repository's address as one that may have been altered, naming no other way to install it`, `› reads every file from the tag latest led to, though a newer release is published while it installs`.
 
+### `cli/plugins-install-proof-outdated`
+
+If the CLI refuses a release's `attestation.sigstore.json` that names a transparency log, a certificate authority, a certificate transparency log or a timestamp authority the Sigstore trust root it carries does not hold, then the CLI MUST say that it could not check the proof and to update `marfa`, in place of saying that the release may have been altered.
+
+**Reason:** every `marfa` released before a change of Sigstore's keys meets this at once, and a newer one gets past it. A forged proof can name an unknown key too, so the refusal never says that the release is genuine.
+
+**Tests:** `cli/plugins-release.test.ts › refuses a proof that names a key it does not know as one it may be too old to check, saying to update marfa and installing nothing`.
+
 ### `cli/plugins-install-proof-absent`
 
 If the release answers `404` for `attestation.sigstore.json`, then the CLI MUST exit 1 with `plugins_unproven`, naming the file, and send nothing to the server.

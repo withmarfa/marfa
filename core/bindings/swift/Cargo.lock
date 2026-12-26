@@ -1140,9 +1140,11 @@ dependencies = [
 name = "marfa-proof"
 version = "0.0.0"
 dependencies = [
+ "cms",
  "serde",
  "serde_json",
  "sigstore-verify",
+ "x509-cert",
 ]
 
 [[package]]

@@ -34,10 +34,16 @@ impl Vouched {
 }
 
 fn refused(version: &str, refusal: &Refused) -> String {
-    format!(
-        "GitHub's proof of release {version}'s origin does not hold, so nothing was changed: {}.",
-        refusal.why()
-    )
+    let why = refusal.why();
+    if refusal.outdated() {
+        format!(
+            "The proof of release {version}'s origin could not be checked, so nothing was changed: {why}. This server may be too old to check it, and a newer Marfa may be able to. To install the release by hand, run the install script on this server's host with `MARFA_VERSION={version}` and `MARFA_REQUIRE_PROOF=1`, which checks the proof with the GitHub CLI or cosign, then run `marfa server upgrade`."
+        )
+    } else {
+        format!(
+            "GitHub's proof of release {version}'s origin does not hold, so nothing was changed: {why}."
+        )
+    }
 }
 
 fn unproven(version: &str) -> String {

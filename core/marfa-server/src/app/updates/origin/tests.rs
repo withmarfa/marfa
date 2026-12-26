@@ -71,6 +71,17 @@ fn the_proof_of_a_subject_that_is_not_the_checksum_file_is_refused() {
 }
 
 #[test]
+fn a_proof_naming_a_log_this_server_does_not_know_says_how_to_install_the_release_by_hand() {
+    let unlisted = PROOF.replace("wNI9atQGlz", "AAAAAAAAAA");
+    let why = judged(unlisted.as_bytes(), VERSION, &digest(CHECKSUMS.as_bytes())).unwrap_err();
+    assert_eq!(
+        why,
+        "The proof of release 0.0.121's origin could not be checked, so nothing was changed: it names a transparency log this version does not know. This server may be too old to check it, and a newer Marfa may be able to. To install the release by hand, run the install script on this server's host with `MARFA_VERSION=0.0.121` and `MARFA_REQUIRE_PROOF=1`, which checks the proof with the GitHub CLI or cosign, then run `marfa server upgrade`."
+    );
+    real().unwrap();
+}
+
+#[test]
 fn a_stand_ins_proof_is_not_one_without_its_fault() {
     let run = MARFA_RELEASES.run(VERSION);
     let sums = digest(CHECKSUMS.as_bytes());

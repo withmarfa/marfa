@@ -11,6 +11,8 @@ const CHECKSUMS: &str = include_str!("../fixtures/marfa-0.0.121-checksums.txt");
 const VERSION: &str = "0.0.121";
 const SUMS: &str = "marfa-0.0.121-checksums.txt";
 
+const TIMESTAMP: &str = include_str!("../fixtures/sigstore-timestamp.base64");
+
 const PLUGINS_PROOF: &str = include_str!("../fixtures/plugins-0.0.42-attestation.sigstore.json");
 const PLUGINS_VERSION: &str = "0.0.42";
 // As `gh release view v0.0.42 -R withmarfa/plugins` lists them.
@@ -75,6 +77,26 @@ fn changed(change: impl FnOnce(&mut Value)) -> Vec<u8> {
 
 fn refused(answer: &[u8]) -> Refused {
     checked(answer, VERSION, SUMS, &digest(CHECKSUMS.as_bytes())).unwrap_err()
+}
+
+// GitHub's proof of release 0.0.121 judged against the root built in, as `change` leaves it.
+fn against(change: impl FnOnce(&mut Value), proof: &[u8]) -> Result<Vec<ProvenFile>, Refused> {
+    let mut root: Value = serde_json::from_str(SIGSTORE_PRODUCTION_TRUSTED_ROOT).unwrap();
+    change(&mut root);
+    check_against(
+        &root.to_string(),
+        proof,
+        &MARFA_RELEASES,
+        VERSION,
+        SUMS,
+        &digest(CHECKSUMS.as_bytes()),
+    )
+}
+
+fn without(member: &'static str, index: usize) -> impl Fn(&mut Value) {
+    move |root| {
+        root[member].as_array_mut().unwrap().remove(index);
+    }
 }
 
 fn rewritten(member: &mut Value, change: impl FnOnce(&mut Vec<u8>)) {
@@ -370,10 +392,161 @@ fn a_proof_that_was_changed_after_it_was_signed_is_refused() {
     ] {
         let why = refused(&answer);
         assert!(!why.why().is_empty(), "{what}: {why}");
+        assert!(!why.outdated(), "{what}: {why}");
     }
     // The witness: the same rewrite that changes nothing passes.
     let untouched = changed(|bundle| rewritten(&mut bundle["dsseEnvelope"]["payload"], |_| {}));
     checked(&untouched, VERSION, SUMS, &digest(CHECKSUMS.as_bytes())).unwrap();
+}
+
+fn with_log(id: &[u8]) -> impl Fn(&mut Value) {
+    let id = STANDARD.encode(id);
+    move |bundle| {
+        bundle["verificationMaterial"]["tlogEntries"][0]["logId"]["keyId"] = json!(id);
+    }
+}
+
+// A token of Sigstore's timestamp authority over another signature, from `sigstore-verify` 0.17's `cosign-v3-blob.sigstore.json`.
+fn with_timestamp(bundle: &mut Value) {
+    bundle["verificationMaterial"]["timestampVerificationData"] =
+        json!({ "rfc3161Timestamps": [{ "signedTimestamp": TIMESTAMP.trim() }] });
+}
+
+// The older bundle format, which carries the certificates above the signing one.
+fn with_chain(above: &[&Value]) -> impl Fn(&mut Value) {
+    let above: Vec<Value> = above.iter().map(|&held| held.clone()).collect();
+    move |bundle| {
+        bundle["mediaType"] = json!("application/vnd.dev.sigstore.bundle+json;version=0.2");
+        let material = bundle["verificationMaterial"].as_object_mut().unwrap();
+        let mut chain = vec![material.remove("certificate").unwrap()];
+        chain.extend(above.clone());
+        material.insert(
+            "x509CertificateChain".to_string(),
+            json!({ "certificates": chain }),
+        );
+    }
+}
+
+#[test]
+fn a_proof_that_names_a_key_the_root_does_not_hold_is_refused_as_outdated() {
+    let real = PROOF.as_bytes();
+    let unlisted = changed(with_log(&[7; 32]));
+    let stamped = changed(with_timestamp);
+    let (rekor, fulcio, ctfe) = (
+        without("tlogs", 0),
+        without("certificateAuthorities", 1),
+        without("ctlogs", 1),
+    );
+    let tsa = without("timestampAuthorities", 0);
+    for (named, answer) in [
+        ("a transparency log", against(|_| {}, &unlisted)),
+        ("a transparency log", against(rekor, real)),
+        ("a certificate authority", against(fulcio, real)),
+        ("a certificate transparency log", against(ctfe, real)),
+        ("a timestamp authority", against(tsa, &stamped)),
+    ] {
+        let why = answer.unwrap_err();
+        assert!(why.outdated(), "{named}: {why}");
+        assert_eq!(
+            why.to_string(),
+            format!(
+                "This version cannot tell whether the proof of release 0.0.121's origin holds: it names {named} this version does not know. A newer version may be able to check it."
+            )
+        );
+    }
+    against(|_| {}, real).unwrap();
+    // The root holds the authority that signed this token, which is over another signature.
+    let why = against(|_| {}, &stamped).unwrap_err();
+    assert!(!why.outdated(), "{why}");
+}
+
+#[test]
+fn a_key_the_root_holds_is_not_unknown_outside_its_window() {
+    let past = json!({ "start": "2021-01-12T11:53:27Z", "end": "2021-06-01T00:00:00Z" });
+    let key = |member: &'static str, index: usize| {
+        let past = past.clone();
+        move |root: &mut Value| root[member][index]["publicKey"]["validFor"] = past
+    };
+    let authority = |root: &mut Value| root["certificateAuthorities"][1]["validFor"] = past.clone();
+    let real = PROOF.as_bytes();
+    for (what, answer) in [
+        ("log", against(key("tlogs", 0), real)),
+        ("certificate authority", against(authority, real)),
+        ("certificate log", against(key("ctlogs", 1), real)),
+    ] {
+        let why = answer.unwrap_err();
+        assert!(!why.outdated(), "{what}: {why}");
+        assert!(why.to_string().contains("does not hold"), "{what}: {why}");
+    }
+}
+
+#[test]
+fn an_intermediate_the_proof_carries_leads_to_the_authority_it_names() {
+    let shipped: Value = serde_json::from_str(SIGSTORE_PRODUCTION_TRUSTED_ROOT).unwrap();
+    let held = &shipped["certificateAuthorities"][1]["certChain"]["certificates"];
+    let (intermediate, top) = (&held[0], &held[1]);
+    let only_top = |root: &mut Value| {
+        root["certificateAuthorities"][1]["certChain"]["certificates"] = json!([top]);
+    };
+    let carried = changed(with_chain(&[intermediate]));
+    against(only_top, &carried).unwrap();
+
+    let forged = changed(|bundle| {
+        with_chain(&[intermediate])(bundle);
+        rewritten(&mut bundle["dsseEnvelope"]["signatures"][0]["sig"], |sig| {
+            let last = sig.len() - 1;
+            sig[last] ^= 1;
+        });
+    });
+    let why = against(only_top, &forged).unwrap_err();
+    assert!(!why.outdated(), "{why}");
+
+    // Each chain ends at an authority the root does not hold; the last ends at one that names itself.
+    for above in [&[][..], &[intermediate], &[intermediate, top]] {
+        let proof = changed(with_chain(above));
+        let why = against(without("certificateAuthorities", 1), &proof).unwrap_err();
+        assert!(why.outdated(), "{}: {why}", above.len());
+    }
+}
+
+#[test]
+fn a_proof_of_a_kind_this_build_cannot_read_is_refused_as_outdated() {
+    let other = changed(|bundle| {
+        bundle["dsseEnvelope"]["payloadType"] = json!("application/vnd.example+json");
+    });
+    let why = refused(&other);
+    assert!(why.outdated(), "{why}");
+    assert_eq!(why.why(), "it is of a kind this version cannot read");
+}
+
+#[test]
+fn a_proof_that_does_not_parse_is_not_outdated_whatever_it_names() {
+    let unlisted = with_log(&[7; 32]);
+    let certificate = changed(|bundle| {
+        unlisted(bundle);
+        let held = &mut bundle["verificationMaterial"]["certificate"]["rawBytes"];
+        rewritten(held, |der| der.truncate(der.len() / 2));
+    });
+    let statement = changed(|bundle| {
+        unlisted(bundle);
+        rewritten(&mut bundle["dsseEnvelope"]["payload"], |payload| {
+            payload.truncate(payload.len() / 2);
+        });
+    });
+    for (what, proof) in [("certificate", certificate), ("statement", statement)] {
+        let why = refused(&proof);
+        assert!(!why.outdated(), "{what}: {why}");
+    }
+    assert!(refused(&changed(unlisted)).outdated());
+}
+
+#[test]
+fn every_authority_of_the_root_built_in_has_the_key_identifier_a_certificate_names_it_by() {
+    let root = TrustedRoot::from_json(SIGSTORE_PRODUCTION_TRUSTED_ROOT).unwrap();
+    let held = root.certificate_authorities.iter();
+    let held: Vec<_> = held.flat_map(|ca| &ca.cert_chain.certificates).collect();
+    assert_eq!(held.len(), 3);
+    assert_eq!(unknown::authority_keys(&root).len(), held.len());
 }
 
 #[test]
