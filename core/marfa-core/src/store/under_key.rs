@@ -5,7 +5,7 @@ use super::rows::WAITING;
 use super::verdicts::{payload_of, read_of, record_read};
 use crate::error::CoreError;
 use crate::folder::placement::is_duplicate;
-use crate::model::{Draft, QueuedWrite};
+use crate::model::{Draft, QueuedWrite, Verdict};
 use crate::wire::WireEdge;
 use marfa_rules::catalog::End;
 use marfa_rules::conflict::same;
@@ -269,7 +269,7 @@ fn was_shown(
         || alike.iter().any(|id| id.is_null()) && !made_behind(conn, create, edge)?)
 }
 
-// Whether a create of an edge queued after `write` made `edge`, or was refused because `edge` joins the same items.
+// Whether a create queued after `write` made `edge`, or may have met it and still stands: refused as its duplicate or unanswered, and neither deleted nor moved since.
 pub(super) fn made_behind(
     conn: &Connection,
     write: &str,
@@ -278,18 +278,26 @@ pub(super) fn made_behind(
     let later = read_writes(
         conn,
         "WHERE kind = 'create_edge' AND seq > (SELECT seq FROM queue WHERE id = ?1)
-           AND (edge_id = ?2 OR (item_id = ?3 AND to_id = ?4 AND verdict = 'refused'))",
+           AND (edge_id = ?2 OR (item_id = ?3 AND to_id = ?4 AND sent = 1 AND verdict IS NOT 'accepted'
+             AND NOT EXISTS (SELECT 1 FROM queue AS taken
+                              WHERE taken.seq > queue.seq AND taken.item_id = ?3 AND taken.to_id = ?4
+                                AND (taken.kind = 'delete_edge'
+                                       AND taken.payload ->> '$.edge_type' = queue.payload ->> '$.edge_type'
+                                  OR taken.kind = 'update_edge'
+                                       AND coalesce(taken.payload ->> '$.from_id', taken.payload ->> '$.to_id')
+                                           IS NOT NULL))))",
         [write, &edge.id, &edge.from_id, &edge.to_id],
     )?;
     Ok(later.iter().any(|later| {
         later.edge_id.as_deref() == Some(&edge.id)
             || later.body["edge_type"] == *edge.edge_type
-                && later.answer.as_deref().is_some_and(is_duplicate)
+                && (later.verdict != Some(Verdict::Refused)
+                    || later.answer.as_deref().is_some_and(is_duplicate))
     }))
 }
 
-// The answered creates of edges that `made_behind` can still be asked of: a write queued ahead waits, over an edge to the same item the server had not answered for.
-pub(super) fn edge_creates_judged_by(conn: &Connection) -> Result<Vec<String>, CoreError> {
+// The answered writes of edges that `made_behind` can still be asked of: a write queued ahead can still be sent, over an edge to the same item the server had not answered for.
+pub(super) fn edge_writes_judged_by(conn: &Connection) -> Result<Vec<String>, CoreError> {
     let mut statement = conn.prepare_cached(&format!(
         "WITH shown AS MATERIALIZED (
            SELECT removal.to_id, removal.seq
@@ -299,14 +307,15 @@ pub(super) fn edge_creates_judged_by(conn: &Connection) -> Result<Vec<String>, C
               AND create_item.id = named.value AND create_item.kind = 'create_item'
            UNION
            SELECT edge.value ->> '$.to_id', create_item.seq
-             FROM (SELECT seq, read FROM queue WHERE kind = 'create_item' AND {WAITING}) AS create_item,
+             FROM (SELECT seq, read FROM queue WHERE kind = 'create_item'
+                     AND ({WAITING} OR (verdict = 'refused' AND sent = 0))) AS create_item,
                   json_each(create_item.read, '$.held') AS held,
                   json_each(held.value, '$.edges') AS types, json_each(types.value) AS edge
             WHERE edge.value ->> '$.id' IS NULL
          )
          SELECT id FROM queue
-          WHERE kind = 'create_edge' AND verdict = 'accepted' AND EXISTS (
-            SELECT 1 FROM shown WHERE shown.to_id = queue.to_id AND shown.seq < queue.seq)"
+          WHERE (kind = 'create_edge' AND verdict = 'accepted' OR kind IN ('update_edge', 'delete_edge'))
+            AND EXISTS (SELECT 1 FROM shown WHERE shown.to_id = queue.to_id AND shown.seq < queue.seq)"
     ))?;
     let creates = statement
         .query_map([], |row| row.get(0))?

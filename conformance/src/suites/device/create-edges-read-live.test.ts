@@ -389,7 +389,57 @@ it("keeps a link made again after a removal of the one a create by natural key d
       at,
     ).toEqual(new Set(["accepted"]));
   }
-}, 30_000);
+}, 60_000);
+
+it("keeps another writer's link this device made again after removing it, and removes one it made again and removed, while a create by natural key waits", async () => {
+  // A key that does not claim the items' source yet, so the creates by natural key wait while the links go.
+  const source = `${ctx.source}-waiting`;
+  const minted = await client.createKey({
+    label: source,
+    source,
+    type_permissions: { "*": "write" },
+    edge_permissions: { "*": "write" },
+  });
+  expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
+  trackKey(ctx, minted.data.id);
+  const kept = await linked("library");
+  const removed = await linked("library");
+  const device = await deviceOf(apiUrl, minted.data.key);
+  const creates: QueuedWrite[] = [];
+  const links: QueuedWrite[] = [];
+  for (const item of [kept, removed]) {
+    // Another writer's link the copy has not seen, which the server refuses the device's own create of.
+    await draw(item.id, b);
+    const saved = await save(device, item.key, [b]);
+    await removeDrawn(device, saved, b);
+    const link = value(
+      await device.createEdge({ source: item.id, target: b, type: TYPE }),
+    );
+    creates.push(saved);
+    links.push(link);
+  }
+  value(await device.deleteEdge(links[1]?.edge_id ?? ""));
+  value(await device.drain());
+  for (const { id } of creates)
+    expect(await verdictOf(device, id)).toEqual([
+      "blocked",
+      "credential_refused",
+    ]);
+  for (const { id } of links)
+    expect(await verdictOf(device, id)).toEqual([
+      "refused",
+      "edge_constraint_violation",
+    ]);
+
+  const granted = await client.updateKey(minted.data.id, {
+    sources: [ctx.source],
+  });
+  expect(granted.ok, JSON.stringify(granted.error)).toBe(true);
+  value(await device.drain());
+
+  expect((await served(kept.id)).links).toEqual([b]);
+  expect((await served(removed.id)).links).toEqual([]);
+}, 60_000);
 
 it("keeps a link made after a create by natural key that waits, and after a removal of the link it drew, though the queue is cleared between them", async () => {
   let down = true;

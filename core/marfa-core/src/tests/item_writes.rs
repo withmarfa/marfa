@@ -590,28 +590,43 @@ fn a_save_drops_the_link_an_unanswered_save_drew_and_keeps_one_made_behind_both(
 }
 
 #[test]
-fn a_removal_of_a_link_a_save_drew_goes_to_the_servers_link_unless_a_later_link_made_it_or_met_it()
-{
+fn a_removal_of_a_link_a_save_drew_goes_to_the_servers_link_unless_a_later_link_stands() {
     const TO: &str = "01a00000-0000-7000-8000-00000000000a";
-    let refused = |constraint: &str| {
-        serde_json::json!({ "error": {
-            "code": "edge_constraint_violation", "details": { "constraint": constraint },
-        } })
-        .to_string()
-    };
-    for (case, linked_after, answer, overtaken) in [
-        ("made it", true, None, true),
-        ("met it", true, Some(refused("duplicate")), true),
-        (
-            "was refused for another edge",
-            true,
-            Some(refused("cardinality")),
-            false,
-        ),
-        ("came before", false, Some(refused("duplicate")), false),
+    const ELSEWHERE: &str = "01a00000-0000-7000-8000-00000000000b";
+    // An item holds one edge of this type, so the person can move one.
+    const EDGE_TYPE: &str = "comments-on";
+    #[derive(Debug, PartialEq)]
+    enum Later {
+        Made,
+        Met,
+        Unanswered,
+        Parked,
+        Unsent,
+        Refused,
+        Before,
+    }
+    #[derive(Debug)]
+    enum Then {
+        Stays,
+        Removed,
+        OtherRemoved,
+        Moved,
+    }
+    for (later, then, overtaken) in [
+        (Later::Made, Then::Stays, true),
+        (Later::Met, Then::Stays, true),
+        (Later::Unanswered, Then::Stays, true),
+        (Later::Parked, Then::Stays, true),
+        (Later::Met, Then::Removed, false),
+        (Later::Met, Then::OtherRemoved, false),
+        (Later::Met, Then::Moved, false),
+        (Later::Unsent, Then::Stays, false),
+        (Later::Refused, Then::Stays, false),
+        (Later::Before, Then::Stays, false),
     ] {
+        let case = format!("{later:?}, {then:?}");
         let core = held_copy();
-        for id in ["saved", TO] {
+        for id in ["saved", TO, ELSEWHERE] {
             let row = store::testing::note(id, id, "", "2026-01-01T00:00:00Z");
             let catalog = marfa_rules::catalog::Catalog::empty();
             store::put_server_item(&core.conn().unwrap(), &row, None, &catalog).unwrap();
@@ -620,16 +635,16 @@ fn a_removal_of_a_link_a_save_drew_goes_to_the_servers_link_unless_a_later_link_
             core.create_edge(&EdgeDraft {
                 from_id: "saved".into(),
                 to_id: TO.into(),
-                edge_type: "references".into(),
+                edge_type: EDGE_TYPE.into(),
                 ..EdgeDraft::default()
             })
             .unwrap()
         };
-        let before = (!linked_after).then(link);
+        let before = (later == Later::Before).then(link);
         core.create_item(&Draft {
             r#type: "core.note".into(),
             source_id: Some("key".into()),
-            edges: std::collections::BTreeMap::from([("references".into(), vec![TO.into()])]),
+            edges: std::collections::BTreeMap::from([(EDGE_TYPE.into(), vec![TO.into()])]),
             ..Draft::default()
         })
         .unwrap();
@@ -640,40 +655,82 @@ fn a_removal_of_a_link_a_save_drew_goes_to_the_servers_link_unless_a_later_link_
             .unwrap();
         let removal = core.delete_edge(&drawn.id).unwrap();
         let linked = before.unwrap_or_else(link);
-        let conn = core.conn().unwrap();
-        let mut served = linked.edge_id.clone().unwrap();
-        if let Some(answer) = &answer {
-            served = "another writer's".into();
+        let linked_edge = linked.edge_id.clone().unwrap();
+        if !matches!(later, Later::Made | Later::Unsent) {
+            let conn = core.conn().unwrap();
             store::mark_sent(&conn, &linked.id).unwrap();
-            store::record_verdict(
-                &conn,
-                &linked.id,
-                &store::Answered {
-                    verdict: Verdict::Refused,
-                    reason: Some("edge_constraint_violation"),
-                    answer: Some(answer),
-                    conflicted_copy_id: None,
-                },
-            )
-            .unwrap();
+            let refused = |constraint: &str| {
+                serde_json::json!({ "error": {
+                    "code": "edge_constraint_violation", "details": { "constraint": constraint },
+                } })
+                .to_string()
+            };
+            let answer = match later {
+                Later::Met | Later::Before => Some((Verdict::Refused, Some(refused("duplicate")))),
+                Later::Refused => Some((Verdict::Refused, Some(refused("cardinality")))),
+                Later::Parked => Some((Verdict::Blocked, None)),
+                _ => None,
+            };
+            if let Some((verdict, answer)) = answer {
+                store::record_verdict(
+                    &conn,
+                    &linked.id,
+                    &store::Answered {
+                        verdict,
+                        reason: Some(if verdict == Verdict::Blocked {
+                            "credential_refused"
+                        } else {
+                            "edge_constraint_violation"
+                        }),
+                        answer: answer.as_deref(),
+                        conflicted_copy_id: None,
+                    },
+                )
+                .unwrap();
+            }
         }
+        match then {
+            Then::Stays => {}
+            Then::Removed => {
+                core.delete_edge(&linked_edge).unwrap();
+            }
+            Then::OtherRemoved => {
+                let theirs = store::testing::wire_edge("theirs", "saved", TO, EDGE_TYPE);
+                store::take_server_edge(&core.conn().unwrap(), &theirs).unwrap();
+                core.delete_edge("theirs").unwrap();
+            }
+            Then::Moved => {
+                core.update_edge(
+                    &linked_edge,
+                    &EdgeEdit {
+                        to_id: Some(ELSEWHERE.into()),
+                        base_version: Some(0),
+                        ..EdgeEdit::default()
+                    },
+                )
+                .unwrap();
+            }
+        }
+        let served = if later == Later::Made {
+            linked_edge.as_str()
+        } else {
+            "the save's"
+        };
+        let conn = core.conn().unwrap();
         // The save lands on the item the later link leads from.
         store::adopt_answered_id(&conn, &drawn.from_id, "saved").unwrap();
-        let edge = store::testing::wire_edge(&served, "saved", TO, "references");
+        let edge = store::testing::wire_edge(served, "saved", TO, EDGE_TYPE);
         store::take_server_edge(&conn, &edge).unwrap();
 
         let removal = store::queued_write(&conn, &removal.id).unwrap().unwrap();
         assert_eq!(
-            (
-                removal.verdict,
-                removal.edge_id.as_deref() == Some(served.as_str())
-            ),
+            (removal.verdict, removal.edge_id.as_deref() == Some(served)),
             if overtaken {
                 (Some(Verdict::Accepted), false)
             } else {
                 (None, true)
             },
-            "the later link {case}"
+            "{case}"
         );
         assert_eq!(
             store::edges_from(&conn, "saved")
@@ -681,11 +738,82 @@ fn a_removal_of_a_link_a_save_drew_goes_to_the_servers_link_unless_a_later_link_
                 .iter()
                 .any(|edge| edge.id == served),
             overtaken,
-            "the later link {case}"
+            "{case}"
         );
         assert!(
             store::restored::removal_receipts(&conn).unwrap().is_empty(),
-            "the later link {case}"
+            "{case}"
         );
     }
+}
+
+#[test]
+fn a_clearing_keeps_a_link_and_its_removal_while_a_save_refused_unsent_can_be_judged_by_them() {
+    const TO: &str = "01a00000-0000-7000-8000-00000000000a";
+    const OTHER: &str = "01a00000-0000-7000-8000-00000000000b";
+    let core = held_copy();
+    for id in ["saved", TO, OTHER] {
+        let mut row = store::testing::note(id, id, "", "2026-01-01T00:00:00Z");
+        row.source_id = Some(id.into());
+        let catalog = marfa_rules::catalog::Catalog::empty();
+        store::put_server_item(&core.conn().unwrap(), &row, None, &catalog).unwrap();
+    }
+    let link = || {
+        core.create_edge(&EdgeDraft {
+            from_id: "saved".into(),
+            to_id: TO.into(),
+            edge_type: "references".into(),
+            ..EdgeDraft::default()
+        })
+        .unwrap()
+    };
+    let first = link();
+    let save = core
+        .create_item(&Draft {
+            r#type: "core.note".into(),
+            properties: properties(serde_json::json!({ "title": "saved" })),
+            source: Some("test".into()),
+            source_id: Some("saved".into()),
+            edges: std::collections::BTreeMap::from([("references".into(), vec![OTHER.into()])]),
+            ..Draft::default()
+        })
+        .unwrap();
+    let removal = core.delete_edge(first.edge_id.as_deref().unwrap()).unwrap();
+    let later = link();
+    let removed_again = core.delete_edge(later.edge_id.as_deref().unwrap()).unwrap();
+    let conn = core.conn().unwrap();
+    let answered = |id: &str, verdict| {
+        store::record_verdict(
+            &conn,
+            id,
+            &store::Answered {
+                verdict,
+                reason: None,
+                answer: None,
+                conflicted_copy_id: None,
+            },
+        )
+        .unwrap();
+    };
+    let kept = [&save.id, &removal.id, &later.id, &removed_again.id].map(String::clone);
+    for id in [&first.id].into_iter().chain(&kept[1..]) {
+        store::mark_sent(&conn, id).unwrap();
+        answered(id, Verdict::Accepted);
+    }
+    // Refused without being sent, so a release can still send it.
+    answered(&save.id, Verdict::Refused);
+    let ids = || -> Vec<String> {
+        store::queued_writes(&conn)
+            .unwrap()
+            .into_iter()
+            .map(|write| write.id)
+            .collect()
+    };
+
+    store::forget_answered(&conn).unwrap();
+    assert_eq!(ids(), kept);
+
+    answered(&save.id, Verdict::Accepted);
+    store::forget_answered(&conn).unwrap();
+    assert!(ids().is_empty(), "the witness: {:?}", ids());
 }
