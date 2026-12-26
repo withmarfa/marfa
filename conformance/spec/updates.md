@@ -28,7 +28,7 @@ If a check for a release fails because the host does not answer, answers with a 
 
 ### `updates/check-limit-named`
 
-If GitHub refuses a check for a release for its rate limit, by answering `429`, or `403` with a `retry-after` header or with `x-ratelimit-remaining` as `0`, and the stored result of the last check reads or there is none, then the server MUST say in `message` of `check_error` that GitHub's limit on requests from the server's network address refused the check, and the time in `next_check_at`.
+If GitHub refuses a check for a release for its rate limit, by answering `429`, or `403` with a `retry-after` header, with `x-ratelimit-remaining` as `0` or with a JSON body of at most 64 KB whose `message` holds `rate limit` in any case, and the stored result of the last check reads or there is none, then the server MUST say in `message` of `check_error` that GitHub's limit on requests from the server's network address refused the check, followed by the time `next_check_at` holds where that is not `null`.
 
 **Reason:** GitHub limits what one network address asks without signing in, and machines that share the server's address can use up that limit. The status alone tells the owner neither that nor when it ends.
 
@@ -36,7 +36,7 @@ If GitHub refuses a check for a release for its rate limit, by answering `429`, 
 
 ### `updates/check-limit-waits`
 
-If GitHub refuses a check for a release for its rate limit (`updates/check-limit-named`) with a time to ask again that is later than its answer, and the stored result of the last check reads or there is none, then the server MUST hold the job's `next_run_at` within the minute after that time, the later one where `retry-after` and `x-ratelimit-reset` both give one, or at one `interval_seconds` after the run where that comes first.
+If GitHub refuses a check for a release for its rate limit by answering `429`, or `403` with either header that `updates/check-limit-named` names, with a time to ask again that is later than its answer, and the stored result of the last check reads or there is none, then the server MUST hold the job's `next_run_at` within the minute after that time, the later one where `retry-after` and `x-ratelimit-reset` both give one, or at one `interval_seconds` after the run where that comes first.
 
 **Reason:** a check inside the limit is refused again, and one that waits a whole interval after it leaves the owner without word of a release. The time holds in place of one the schedule had, so a check asked for by hand leaves none inside the limit.
 
@@ -60,7 +60,7 @@ If GitHub refuses a check for a release for its rate limit, and the stored resul
 
 ### `updates/check-limit-no-time`
 
-If GitHub refuses a check for a release for its rate limit and gives no time that reads, and the stored result of the last check reads or there is none, then the server MUST hold the job's `next_run_at` no later than 15 minutes after the run's finish.
+If GitHub refuses a check for a release for its rate limit and gives no time that reads, or names the limit only in the `message` of its body, and the stored result of the last check reads or there is none, then the server MUST hold the job's `next_run_at` no later than 15 minutes after the run's finish.
 
 **Tests:** `compliance/updates-check-retry.test.ts › says that GitHub's rate limit refused the check and when it checks again, once the limit ends and no later than one interval`.
 
@@ -87,6 +87,14 @@ While the stored setting `update_check_enabled` is `true`, when a caller authori
 **Reason:** the owner asked, and GitHub may answer, such as when the server has moved to another network.
 
 **Tests:** `compliance/updates-check-retry.test.ts › says that GitHub's rate limit refused the check and when it checks again, once the limit ends and no later than one interval`.
+
+### `updates/check-stopped`
+
+If the server is stopped while a check for a release waits for GitHub's answer, then the server MUST leave the `release-check` job's `next_run_at` as it was.
+
+**Reason:** GitHub has not answered, so no check was made. A check that was due is made at the next start, and one asked for by hand leaves the schedule alone.
+
+**Tests:** `compliance/updates-check-retry.test.ts › leaves the schedule as it was where the server is stopped in a check, so that a due one is made at the next start`.
 
 ### `updates/check-run-succeeds`
 

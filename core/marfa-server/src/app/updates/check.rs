@@ -18,6 +18,9 @@ pub const JOB: &str = "release-check";
 const ANSWER_BYTES: u64 = 1 << 20;
 const TIME: Duration = Duration::from_secs(15);
 
+const LIMITED: &str =
+    "GitHub's limit on requests from the server's network address refused the check";
+
 const RETRY_MS: i64 = 15 * 60_000;
 const LIMIT_LEAST_MS: i64 = 60_000;
 const LIMIT_MARGIN_MS: i64 = 5_000;
@@ -82,6 +85,14 @@ impl Kept {
     }
 }
 
+// A limit's message takes the next check from the schedule as it is read, so that it cannot disagree with `next_check_at`.
+pub fn message(reason: &str, next_check_at: Option<&str>) -> String {
+    match next_check_at {
+        Some(next) if reason == LIMITED => format!("{reason}. The server checks again at {next}."),
+        _ => reason.to_string(),
+    }
+}
+
 pub fn kept_in(tx: &rusqlite::Transaction<'_>) -> Result<Kept> {
     housekeeping::last_result(tx, JOB)?.map_or_else(
         || Ok(Kept::default()),
@@ -114,9 +125,7 @@ enum Missed {
 impl Missed {
     fn words(&self) -> String {
         match self {
-            Missed::Unfetched(Failed::Limited(_)) => {
-                "GitHub's limit on requests from this network address refused the check".to_string()
-            }
+            Missed::Unfetched(Failed::Limited(_)) => LIMITED.to_string(),
             Missed::Unfetched(failed) => failed.words(),
             Missed::Unread(why) => why.clone(),
         }
@@ -172,7 +181,10 @@ pub async fn job(app: Arc<App>, run: Run) -> Result<Report> {
     let found = tokio::select! {
         found = answered => found
             .unwrap_or_else(|_| Err(Missed::Unread("the check did not finish".to_string()))),
-        () = run.stopped() => return before.map(unchanged),
+        () = run.stopped() => {
+            run.leave_unfinished();
+            return before.map(unchanged);
+        }
     };
     let now = app.clock.instant();
     let (after, next_at) = match found {
@@ -183,21 +195,12 @@ pub async fn job(app: Arc<App>, run: Run) -> Result<Report> {
         Err(missed) => {
             let next_at = now.plus_ms(missed.wait_ms(now.ms(), run.interval_ms))?;
             let why = missed.words();
-            let message = match missed {
-                Missed::Unfetched(Failed::Limited(_)) => {
-                    format!("{why}. The server checks again at {next_at}.")
-                }
-                _ => why.clone(),
-            };
-            // The stored message can end with a time, so only how it starts says whether the reason is new.
-            let told =
-                matches!(&before, Ok(Kept { error: Some(error), .. }) if error.starts_with(&why));
-            if !told {
-                tracing::warn!("The check for a new release failed: {message}");
+            if !matches!(&before, Ok(Kept { error: Some(error), .. }) if *error == why) {
+                tracing::warn!("The check for a new release failed: {why}");
             }
             let after = Kept {
                 failed_at: Some(now.text()),
-                error: Some(message),
+                error: Some(why),
                 ..before?
             };
             (after, next_at)
@@ -263,7 +266,8 @@ mod tests {
                 .log()
                 .matches("The check for a new release failed")
                 .count();
-            (warned, kept(&app).await.unwrap().error.unwrap())
+            let (kept, next) = kept_and_next(&app).await.unwrap();
+            (warned, (kept.error.unwrap(), next.unwrap()))
         };
 
         assert_eq!(failing("500 X\r\n").await.0, 1);
@@ -271,7 +275,8 @@ mod tests {
         let (warned, sooner) = failing("429 X\r\nRetry-After: 600\r\n").await;
         assert_eq!(warned, 2, "the witness: another reason is logged");
         let (warned, later) = failing("429 X\r\nRetry-After: 1200\r\n").await;
-        assert_ne!(sooner, later, "the message names another time");
+        assert_ne!(sooner.1, later.1, "the witness: the next check moved");
+        assert_eq!(sooner.0, later.0, "the stored reason holds no time");
         assert_eq!(warned, 2);
         assert_eq!(failing("500 X\r\n").await.0, 3);
     }

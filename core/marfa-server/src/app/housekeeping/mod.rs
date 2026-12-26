@@ -191,6 +191,7 @@ pub struct Run {
     pub interval_ms: i64,
     given_up: Arc<AtomicBool>,
     stopping: watch::Receiver<bool>,
+    unfinished: Arc<AtomicBool>,
     kept_unread: Arc<AtomicI64>,
 }
 
@@ -208,6 +209,11 @@ impl Run {
 
     pub async fn stopped(&self) {
         let _ = self.stopping.clone().wait_for(|stopping| *stopping).await;
+    }
+
+    // Ends the run with no record of it, so the next start clears its claim and finds `next_run_at` as it was.
+    pub fn leave_unfinished(&self) {
+        self.unfinished.store(true, Ordering::Release);
     }
 }
 

@@ -211,6 +211,7 @@ async fn run_unclaimed(app: &Arc<App>, job: &'static Job, hold: Option<Unclaimed
         interval_ms: interval_ms(app, job),
         given_up: Arc::new(AtomicBool::new(false)),
         stopping: app.housekeeping.stopping.subscribe(),
+        unfinished: Arc::new(AtomicBool::new(false)),
         kept_unread: Arc::new(AtomicI64::new(0)),
     };
     let given_up = run.given_up.clone();
@@ -460,6 +461,7 @@ pub async fn supervise(
         return Ok(held);
     }
     let given_up = Arc::new(AtomicBool::new(false));
+    let unfinished = Arc::new(AtomicBool::new(false));
     let kept_unread = Arc::new(AtomicI64::new(0));
     let deadline = app.faults.deadline(job.name).unwrap_or(job.deadline);
     let run = Run {
@@ -467,15 +469,20 @@ pub async fn supervise(
         interval_ms: interval_ms(&app, job),
         given_up: given_up.clone(),
         stopping: app.housekeeping.stopping.subscribe(),
+        unfinished: unfinished.clone(),
         kept_unread: kept_unread.clone(),
     };
     let mut body = tokio::spawn(perform(app.clone(), job, run));
     let mut cut = app.housekeeping.cut.subscribe();
     let ending = tokio::select! {
         biased;
-        joined = &mut body => Ending::Finished(joined.unwrap_or_else(|_| {
-            Err(Arc::new(Fault::internal("a housekeeping run's task ended early")).into())
-        })),
+        joined = &mut body => if unfinished.load(Ordering::Acquire) {
+            Ending::Cut
+        } else {
+            Ending::Finished(joined.unwrap_or_else(|_| {
+                Err(Arc::new(Fault::internal("a housekeeping run's task ended early")).into())
+            }))
+        },
         () = tokio::time::sleep(deadline) => Ending::Late(deadline),
         _ = cut.wait_for(|cut| *cut) => Ending::Cut,
     };
@@ -509,7 +516,7 @@ pub async fn supervise(
             return Err(Refusal::new(
                 Code::WriteContention,
                 format!(
-                    "{} was stopped with the server, and runs again at its next start",
+                    "{} was stopped with the server before it finished",
                     job.name
                 ),
             ));

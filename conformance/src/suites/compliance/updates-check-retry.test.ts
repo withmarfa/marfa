@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
 import type { HousekeepingRun, UpdateStatus } from "../../client/types.js";
+import { controlRequest } from "../../utils/control-request.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -8,6 +9,7 @@ import {
   stopFreshServers,
 } from "../../utils/fresh-server.js";
 import {
+  DAY_MS,
   HOUR_MS,
   jobs,
   MINUTE_MS,
@@ -142,6 +144,11 @@ it("says that GitHub's rate limit refused the check and when it checks again, on
       after(MINUTE_MS),
     ],
     [
+      "a 403 that only its message calls a rate limit, whatever reset it gives",
+      () => limit(FORTY, { "x-ratelimit-remaining": "12" }),
+      [MINUTE_MS, 15 * MINUTE_MS],
+    ],
+    [
       "a reset that does not read",
       () => limit(0, { "x-ratelimit-reset": "soon" }),
       [MINUTE_MS, 15 * MINUTE_MS],
@@ -171,12 +178,18 @@ it("says that GitHub's rate limit refused the check and when it checks again, on
     const { check_error: failed, next_check_at: next } = checked.read;
     expect(failed?.message, what).toMatch(/GitHub's limit on requests/);
     expect(failed?.message, what).toContain(next);
-    expect(failed?.message, what).not.toMatch(/ratelimit|retry-after|403|429/);
+    // Without the time, whose digits can spell a status.
+    expect(failed?.message.replace(next ?? "", ""), what).not.toMatch(
+      /ratelimit|retry-after|403|429/,
+    );
     expect((await jobs(server))["release-check"]?.next_run_at, what).toBe(next);
   }
 
   // The witness: a 403 that is not for the limit is worded as the status it is.
-  feed.answer = without(limit(FORTY), "x-ratelimit-remaining");
+  feed.answer = {
+    ...limit(FORTY, { "x-ratelimit-remaining": "12" }),
+    body: JSON.stringify({ message: "Resource not accessible by integration" }),
+  };
   const refused = await check(operator);
   expect(refused.read.check_error?.message).toBe("the host answered 403");
   expectNext(refused, INTERVAL_MS, INTERVAL_MS, "a plain 403");
@@ -239,7 +252,7 @@ it("checks again within 15 minutes of a check that could not reach GitHub, and o
 
 it(
   "answers next_check_at as the time the release-check job is next due, after a restart too, and as null while the check is off",
-  async () => {
+  async ({ signal }) => {
     const operator = operatorOf(server);
     await server.setFault(feed.fault);
     const now = Date.now();
@@ -269,6 +282,93 @@ it(
     expect((await back.getUpdate()).data.next_check_at).toBe(
       read.next_check_at,
     );
+
+    // Set back a day, the clock leaves the check more than an interval ahead, so the scheduler brings it nearer.
+    const jump = async (ms: number): Promise<void> => {
+      const moved = await controlRequest(
+        server.controlSocket,
+        "/_control/test/clock",
+        { method: "POST", body: { jump_ms: ms } },
+      );
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    };
+    await jump(-DAY_MS);
+    try {
+      const nearer = await pollUntil(
+        "the scheduler to bring the check nearer",
+        async () => {
+          const { data } = await back.getUpdate();
+          return data.next_check_at === read.next_check_at ? undefined : data;
+        },
+        signal,
+      );
+      expect(nearer.check_error?.message).toContain(nearer.next_check_at);
+      expect(nearer.check_error?.message).not.toContain(read.next_check_at);
+    } finally {
+      await jump(DAY_MS);
+    }
+  },
+  FRESH_SERVER_TIMEOUT_MS,
+);
+
+it(
+  "leaves the schedule as it was where the server is stopped in a check, so that a due one is made at the next start",
+  async ({ signal }) => {
+    // A server of its own, which the fixture stops and whose clock it moves.
+    const fresh = await bootFreshServer(
+      "updates-check-stopped",
+      QUIET_SCHEDULE,
+    );
+    try {
+      let operator = operatorOf(fresh);
+      const clock = movedClock(fresh);
+      const running = (await operator.getUpdate()).data.release;
+      const newest = feed.release(releaseAfter(running));
+      const row = async () => (await jobs(fresh))["release-check"]!;
+      const askedSince = (before: number) =>
+        pollUntil(
+          "the check to reach the feed",
+          () => Promise.resolve(feed.asked > before ? true : undefined),
+          signal,
+        );
+
+      await fresh.setFault(feed.fault);
+      feed.answer = newest;
+      await check(operator);
+      const scheduled = await row();
+
+      // Asked for by hand, ahead of schedule.
+      feed.answer = "silence";
+      let before = feed.asked;
+      const asking = operator.runHousekeeping("release-check");
+      await askedSince(before);
+      await fresh.restart();
+      await asking;
+      operator = operatorOf(fresh);
+      const kept = await row();
+      expect(kept.next_run_at).toBe(scheduled.next_run_at);
+      expect(kept.last_finished_at).toBe(scheduled.last_finished_at);
+      expect(kept.running_since).toBeNull();
+
+      // Made by the scheduler, once due.
+      await fresh.setFault(feed.fault);
+      before = feed.asked;
+      await clock.advance(Date.parse(kept.next_run_at!) - clock.now());
+      await askedSince(before);
+      // Off through the restart, since the fault that names the feed is gone at a start and can only be set once the server is up.
+      const off = await operator.patchConfig({ update_check_enabled: false });
+      expect(off.status, JSON.stringify(off.error)).toBe(200);
+      await fresh.restart();
+      operator = operatorOf(fresh);
+      await fresh.setFault(feed.fault);
+      feed.answer = newest;
+      before = feed.asked;
+      const on = await operator.patchConfig({ update_check_enabled: null });
+      expect(on.status, JSON.stringify(on.error)).toBe(200);
+      await askedSince(before);
+    } finally {
+      await fresh.stop();
+    }
   },
   FRESH_SERVER_TIMEOUT_MS,
 );

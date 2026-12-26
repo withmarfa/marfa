@@ -384,9 +384,9 @@ pub async fn status(app: &App) -> Result<Value> {
         "release": named(app)?.to_string(),
         "check_enabled": enabled,
         "checked_at": kept.checked_at,
-        "check_error": kept.error.as_ref().map(|message| json!({
+        "check_error": kept.error.as_deref().map(|reason| json!({
             "at": kept.failed_at,
-            "message": message,
+            "message": check::message(reason, next_check_at.as_deref()),
         })),
         "next_check_at": next_check_at,
         "latest": kept.latest().map(|latest| json!({
