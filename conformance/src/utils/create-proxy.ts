@@ -8,7 +8,7 @@ export interface SentCreate {
   code: string | null;
 }
 
-/** What becomes of one create or edit: `lose` drops the answer once the server has taken it, and `drop` the request itself. */
+/** What becomes of one request: `lose` drops the answer once the server has taken it, and `drop` the request itself. */
 export type Fate = "pass" | "lose" | "drop";
 
 export interface CreateProxy {
@@ -18,11 +18,12 @@ export interface CreateProxy {
   stop: () => Promise<void>;
 }
 
-/** A way to `target` that asks `fateOf` about each create of one item, and `fateOfEdit` about each edit of one, before it passes it on. */
+/** A way to `target` that asks `fateOf` about each create of one item, `fateOfEdit` about each edit of one, and `fateOfRead` about each read of one, before it passes it on. */
 export async function createProxy(
   target: string,
   fateOf: (body: Record<string, unknown>) => Fate | Promise<Fate>,
   fateOfEdit: () => Fate = () => "pass",
+  fateOfRead: () => Fate = () => "pass",
 ): Promise<CreateProxy> {
   const sent: SentCreate[] = [];
   const listener: Server = createServer((request, response) => {
@@ -36,7 +37,9 @@ export async function createProxy(
         ? await fateOf(JSON.parse(body.toString()) as Record<string, unknown>)
         : request.method === "PATCH"
           ? fateOfEdit()
-          : "pass";
+          : request.method === "GET" && /^\/items\/[^/?]+(\?|$)/.test(path)
+            ? fateOfRead()
+            : "pass";
       if (fate === "drop") {
         request.socket.destroy();
         return;

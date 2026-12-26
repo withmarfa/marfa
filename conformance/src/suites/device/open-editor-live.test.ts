@@ -6,6 +6,7 @@ import type { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
 import { CliDevice, newStore } from "../../device/cli-adapter.js";
 import type { Outcome, QueuedWrite } from "../../device/protocol.js";
+import { type CreateProxy, createProxy } from "../../utils/create-proxy.js";
 import {
   cleanup,
   createTestContext,
@@ -22,6 +23,7 @@ let apiUrl: string;
 let apiKey: string;
 let type: string;
 const stores: string[] = [];
+const proxies: CreateProxy[] = [];
 
 beforeAll(async () => {
   ({ client, ctx, apiUrl, apiKey } = await createTestContext(
@@ -45,6 +47,7 @@ afterEach(() => {
     rmSync(dirname(store), { recursive: true, force: true });
 });
 afterAll(async () => {
+  for (const proxy of proxies) await proxy.stop();
   if (ctx) await cleanup(ctx);
 });
 
@@ -70,7 +73,7 @@ interface Open {
   version: number;
 }
 
-async function opened(): Promise<Open> {
+async function opened(url = apiUrl): Promise<Open> {
   const made = await client.createItem({
     type,
     tier: "library",
@@ -85,7 +88,7 @@ async function opened(): Promise<Open> {
   const device = new CliDevice({
     binary: requireBinary(),
     store,
-    url: apiUrl,
+    url,
     key: apiKey,
   });
   value(await device.hydrate([type], "library"));
@@ -157,6 +160,89 @@ it("sends a save from an editor that showed this device's own text over another 
     await drained(open.device);
     expect((await served(open.id)).properties[field]).toBe("theirs and mine");
     expect(await copies(open.device), field).toHaveLength(1);
+  }
+}, 60_000);
+
+it("lands what is typed on text just read, where the event of a write came before its answer or before the device read its item back", async () => {
+  let missing: "answer" | "read" | undefined;
+  const proxy = await createProxy(
+    apiUrl,
+    () => "pass",
+    () => (missing === "answer" ? "lose" : "pass"),
+    () => (missing === "read" ? "drop" : "pass"),
+  );
+  proxies.push(proxy);
+  for (const [conflicted, late] of [
+    [true, "answer"],
+    [true, "read"],
+    [false, "read"],
+  ] as const) {
+    const at = `conflicted ${String(conflicted)}, late ${late}`;
+    const open = await opened(proxy.url);
+    const { device, id } = open;
+    const sent = async (meanwhile?: () => Promise<void>) => {
+      missing = late;
+      expect(value(await device.drain()).unavailable, at).not.toBeNull();
+      await meanwhile?.();
+      missing = undefined;
+      value(await device.catchUp());
+    };
+    const other = () => theirs(id, { body: "theirs" });
+    if (conflicted) await other();
+    await save(open, { body: "mine" });
+    await sent(conflicted ? undefined : other);
+    if (late === "answer") {
+      const shown = value(await device.get(id));
+      expect(shown.properties.body).toBe("mine");
+      expect(shown.version).toBe((await served(id)).version - 1);
+    }
+    await drained(device);
+
+    let body = "theirs";
+    for (let nth = 1; nth <= 3; nth += 1) {
+      const { version, properties } = value(await device.get(id));
+      expect(properties.body, at).toBe(body);
+      body = `${body} and mine`;
+      await save({ ...open, version }, { body });
+      await sent();
+      await drained(device);
+      expect((await served(id)).properties.body, at).toBe(body);
+    }
+    expect(await copies(device), at).toHaveLength(conflicted ? 1 : 0);
+  }
+}, 60_000);
+
+it("keeps a save in a new conflicted copy once the one that kept its text is in the bin or purged", async () => {
+  for (const purged of [false, true]) {
+    const at = `purged ${String(purged)}`;
+    const open = await openedOver({ body: "mine" }, { body: "theirs" });
+    await drained(open.device);
+    const [first] = value(await open.device.queue());
+    const gone = first?.conflicted_copy_id ?? "";
+    trackItem(ctx, gone);
+    const { version } = await served(gone);
+    const binned = await client.deleteItem(gone, { version });
+    expect(binned.ok, JSON.stringify(binned.error)).toBe(true);
+    if (purged) {
+      const purge = await client.purgeItem(gone, { version });
+      expect(purge.ok, JSON.stringify(purge.error)).toBe(true);
+    }
+    value(await open.device.catchUp());
+
+    for (const body of ["mine and more", "mine and yet more"]) {
+      await save(open, { body });
+      await drained(open.device);
+    }
+
+    expect((await served(open.id)).properties.body, at).toBe("theirs");
+    const writes = value(await open.device.queue());
+    expect(
+      writes.map((write) => write.verdict),
+      at,
+    ).toEqual(["conflicted", "conflicted", "accepted"]);
+    const kept = writes[1]?.conflicted_copy_id ?? "";
+    trackItem(ctx, kept);
+    expect((await served(kept)).properties.body, at).toBe("mine and yet more");
   }
 }, 60_000);
 

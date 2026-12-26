@@ -233,11 +233,11 @@ describe("a server restored behind work this device sent it", () => {
   );
 
   it(
-    "holds what is typed over a restored edit's text until the person decides on that edit, and keeps another writer's text",
+    "holds what is typed over a restored edit's text until the person decides on that edit where another writer changed the text since, and sends it otherwise",
     async () => {
       const w = await world("restored-typed-over");
       const ids: string[] = [];
-      for (const label of ["released", "withdrawn"]) {
+      for (const label of ["released", "withdrawn", "alone"]) {
         const made = await w.client().createItem({
           type: "core.note",
           tier: "library",
@@ -255,17 +255,18 @@ describe("a server restored behind work this device sent it", () => {
         );
       };
       for (const id of ids) await save(id, { body: "mine" });
-      expect((await sent(w.device)).answered).toBe(2);
+      expect((await sent(w.device)).answered).toBe(3);
 
       await w.restore(image);
       expect(expired(await w.device.catchUp())).toBe("copy_expired");
       value(await w.device.hydrate(["core.note"], "library"));
       const kept = await queue(w.device);
-      expect(kept.map((row) => row.reason)).toEqual([
-        "server_restored",
-        "server_restored",
-      ]);
-      for (const id of ids) {
+      expect(kept.map((row) => row.reason)).toEqual(
+        ids.map(() => "server_restored"),
+      );
+      const alone = ids[2] ?? "";
+      const changed = ids.slice(0, 2);
+      for (const id of changed) {
         const theirs = await w
           .client()
           .updateItem(id, { version: 1, properties: { body: "theirs" } });
@@ -287,33 +288,96 @@ describe("a server restored behind work this device sent it", () => {
         );
         expect(writes.map((row) => [row.verdict, row.reason])).toEqual([
           ["blocked", "server_restored"],
-          ["blocked", "awaiting_dependency"],
+          id === alone
+            ? ["accepted", null]
+            : ["blocked", "awaiting_dependency"],
           ["accepted", null],
           ["accepted", null],
         ]);
         const read = await w.client().getItem(id);
-        expect(read.data.item.properties).toEqual(stands);
+        expect(read.data.item.properties).toEqual(
+          id === alone ? { title: "my title", body: "mine and more" } : stands,
+        );
       }
 
-      const [released, withdrawn] = ids.map(
+      const [released, withdrawn] = changed.map(
         (id) => kept.find((row) => row.item_id === id)?.id ?? "",
       );
       value(await w.device.release({ id: released ?? "" }));
       value(await w.device.withdraw(withdrawn ?? ""));
       value(await w.device.drain());
 
-      for (const id of ids) {
+      for (const id of changed) {
         const read = await w.client().getItem(id);
         expect(read.data.item.properties).toEqual(stands);
       }
       const copies = (await queue(w.device))
         .map((row) => row.conflicted_copy_id)
         .filter((id) => typeof id === "string");
-      expect(copies).toHaveLength(ids.length);
+      expect(copies).toHaveLength(changed.length);
       for (const id of copies) {
         const copy = await w.client().getItem(id);
         expect(copy.data.item.properties.body).toBe("mine and more");
       }
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "lands what is typed on the text a restored server holds at a version that showed this device's own text before",
+    async () => {
+      const w = await world("restored-version-again");
+      const made = await w.client().createItem({
+        type: "core.note",
+        tier: "library",
+        properties: { title: "a note", body: "before the backup" },
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      const { id } = made.data.item;
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      const theirs = async (body: string) => {
+        const written = await w
+          .client()
+          .updateItem(id, { version: 1, properties: { body } });
+        expect(written.ok, JSON.stringify(written.error)).toBe(true);
+      };
+      const save = async (body: string) => {
+        const { version } = value(await w.device.get(id));
+        const edit = { version, properties: { body }, asRead: true };
+        value(await w.device.update(id, edit));
+        value(await w.device.drain());
+        return version;
+      };
+      value(
+        await w.device.update(id, {
+          version: 1,
+          properties: { body: "mine" },
+          asRead: true,
+        }),
+      );
+      await theirs("theirs");
+      value(await w.device.catchUp());
+      expect(value(await w.device.get(id))).toMatchObject({
+        version: 2,
+        properties: { body: "mine" },
+      });
+      value(await w.device.drain());
+      expect((await queue(w.device)).map((row) => row.verdict)).toEqual([
+        "conflicted",
+      ]);
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+      for (const row of await queue(w.device))
+        if (row.verdict === "blocked") value(await w.device.withdraw(row.id));
+      await theirs("theirs since");
+      value(await w.device.catchUp());
+
+      expect(await save("theirs since and mine")).toBe(2);
+      const read = await w.client().getItem(id);
+      expect(read.data.item.properties.body).toBe("theirs since and mine");
     },
     TIMEOUT,
   );
