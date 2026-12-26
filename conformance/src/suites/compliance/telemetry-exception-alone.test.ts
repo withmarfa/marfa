@@ -254,6 +254,48 @@ describe("the PostHog settings", () => {
   );
 
   it(
+    "refuse a posthog_host of another origin without the token it is sent, and take one of the same origin or with the token",
+    async () => {
+      const booted = await bootFreshServer("posthog-host-moved");
+      server = booted;
+      const set = await configure(booted, {
+        posthog_host: "https://posthog.example.test",
+        posthog_project_token: TOKEN,
+      });
+      expect(set.status, JSON.stringify(set.body)).toBe(200);
+      for (const host of [
+        "https://posthog.example.test:8443",
+        "https://other.example.test",
+        "http://127.0.0.1:9",
+      ]) {
+        const refused = await configure(booted, { posthog_host: host });
+        expect(refused.status, host).toBe(400);
+        const said = JSON.stringify(refused.body);
+        expect(said, host).toContain("validation_error");
+        expect(said, host).toContain("/posthog_host");
+        expect(said, host).toContain("posthog_project_token");
+        expect(said, host).not.toContain(TOKEN);
+        expect(said, host).not.toContain(host);
+      }
+      // The witness: each of these is taken, so the refusals are for the origin alone.
+      for (const changes of [
+        { posthog_host: "https://posthog.example.test:443/ingest" },
+        {
+          posthog_host: "https://other.example.test",
+          posthog_project_token: `${TOKEN}-other`,
+        },
+      ]) {
+        const taken = await configure(booted, changes);
+        expect(taken.status, JSON.stringify(taken.body)).toBe(200);
+      }
+      expect(await secretsSet(booted)).toEqual(
+        expect.arrayContaining(["posthog_host", "posthog_project_token"]),
+      );
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
     "refuse one PostHog setting without the other, and take and remove both in one write",
     async () => {
       const booted = await bootFreshServer("posthog-pair");

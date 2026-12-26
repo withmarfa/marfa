@@ -9,6 +9,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { startFaultSinks, type FaultSinks } from "../../utils/fault-sinks.js";
 import { clientsFor, everythingClient } from "../../utils/own-blob-server.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // A server of its own for each case, with a receiver the fixture runs. A stop sends what the server holds, so each case reads what arrived once the server has stopped; a change drops what was queued before it, so each counts only what arrived after its change was answered.
 const receivers: { close(): Promise<void> }[] = [];
@@ -378,6 +379,219 @@ describe("the telemetry settings", () => {
       ]);
       expect(carried(sinks, "traces", unsent, "authorization")).toEqual([]);
       expect(carried(sinks, "logs", unsent, "authorization")).toEqual([]);
+    },
+    BUDGET,
+  );
+});
+
+const HEADERS = {
+  general: "otel_exporter_otlp_headers",
+  traces: "otel_exporter_otlp_traces_headers",
+  logs: "otel_exporter_otlp_logs_headers",
+  metrics: "otel_exporter_otlp_metrics_headers",
+} as const;
+
+async function call(
+  server: FreshServer,
+  method: "PATCH" | "PUT",
+  body: Record<string, unknown>,
+): Promise<{ status: number; text: string; set: string[] }> {
+  const answer = await fetch(`${server.apiUrl}/config`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${server.managementKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const text = await answer.text();
+  const { secrets_set } = JSON.parse(text) as { secrets_set?: string[] };
+  return { status: answer.status, text, set: secrets_set ?? [] };
+}
+
+describe("the OTLP headers", () => {
+  it(
+    "reach the address they were set for and never one a later write moves an endpoint to, and that write's answer and audit entry say they were removed",
+    async ({ signal }) => {
+      const first = await receiver();
+      const second = await receiver();
+      const at = (sinks: FaultSinks) =>
+        sinks.serverEnv().MARFA_OTEL_EXPORTER_OTLP_ENDPOINT!;
+      const server = await boot("telemetry-settings-moved");
+      const secret = `secret-${randomUUID()}`;
+      await configured(server, {
+        otel_exporter_otlp_endpoint: at(first),
+        [HEADERS.general]: `authorization=${secret}-general`,
+        [HEADERS.traces]: `x-key=${secret}-traces`,
+        [HEADERS.logs]: `x-key=${secret}-logs`,
+        [HEADERS.metrics]: `x-key=${secret}-metrics`,
+      });
+      const before = `before-${randomUUID()}`;
+      await write(server, before);
+      // The witness: the first receiver is sent the headers.
+      for (const kind of ["traces", "logs"] as const) {
+        await pollUntil(
+          `the ${kind} of ${before}`,
+          () => carried(first, kind, before, "x-key")[0],
+          signal,
+        );
+        expect(carried(first, kind, before, "authorization")).toEqual([
+          `${secret}-general`,
+        ]);
+        expect(carried(first, kind, before, "x-key")).toEqual([
+          `${secret}-${kind}`,
+        ]);
+      }
+
+      const moved = await call(server, "PATCH", {
+        otel_exporter_otlp_endpoint: at(second),
+      });
+      expect(moved.status, moved.text).toBe(200);
+      expect(moved.set).toContain("otel_exporter_otlp_endpoint");
+      for (const key of Object.values(HEADERS)) {
+        expect(moved.set).not.toContain(key);
+      }
+      const audit = await (
+        await everythingClient(server)
+      ).listAudit({ limit: 200 });
+      expect(audit.status, JSON.stringify(audit.error)).toBe(200);
+      const [entry] = (
+        audit.data.data as unknown as Record<string, any>[]
+      ).filter(({ action }) => action === "config.update");
+      expect(entry!.details.fields).toEqual(
+        ["otel_exporter_otlp_endpoint", ...Object.values(HEADERS)].sort(),
+      );
+
+      const after = `after-${randomUUID()}`;
+      await write(server, after);
+      await server.stop();
+      for (const kind of ["traces", "logs"] as const) {
+        expect(carried(second, kind, after, "content-type")).toEqual([
+          "application/json",
+        ]);
+      }
+      expect(second.metrics).not.toEqual([]);
+      expect(
+        JSON.stringify(second.exports.map((post) => post.headers)),
+      ).not.toContain(secret);
+    },
+    BUDGET,
+  );
+
+  it(
+    "are removed by a PATCH or a PUT that would send one to a scheme, host or port it was not sent to, whatever telemetry_enabled says, unless the write sets them, and kept through any other change",
+    async () => {
+      const server = await boot("telemetry-settings-origins");
+      const base = "https://one.example.test/otlp";
+      const start = {
+        otel_exporter_otlp_endpoint: base,
+        otel_exporter_otlp_traces_endpoint: null,
+        otel_exporter_otlp_logs_endpoint: null,
+        otel_exporter_otlp_metrics_endpoint: null,
+        [HEADERS.general]: "authorization=general",
+        [HEADERS.traces]: "x-key=traces",
+        [HEADERS.logs]: "x-key=logs",
+        [HEADERS.metrics]: "x-key=metrics",
+      };
+      const every = Object.values(HEADERS);
+      const cases: [string, Record<string, string>, string[]][] = [
+        ["restated", { otel_exporter_otlp_endpoint: base }, every],
+        [
+          "another path and query, the port spelled out",
+          {
+            otel_exporter_otlp_endpoint:
+              "https://ONE.example.test:443/other?t=1",
+          },
+          every,
+        ],
+        [
+          "a signal's own endpoint on the same origin",
+          {
+            otel_exporter_otlp_traces_endpoint:
+              "https://one.example.test/traces",
+          },
+          every,
+        ],
+        [
+          "another scheme",
+          { otel_exporter_otlp_endpoint: "http://one.example.test/otlp" },
+          [],
+        ],
+        [
+          "another host",
+          { otel_exporter_otlp_endpoint: "https://two.example.test/otlp" },
+          [],
+        ],
+        [
+          "another port",
+          { otel_exporter_otlp_endpoint: "https://one.example.test:4318/otlp" },
+          [],
+        ],
+        [
+          "a signal's own endpoint elsewhere",
+          { otel_exporter_otlp_logs_endpoint: "https://two.example.test/logs" },
+          [HEADERS.traces, HEADERS.metrics],
+        ],
+        [
+          "one of them set in the same write",
+          {
+            otel_exporter_otlp_endpoint: "https://two.example.test/otlp",
+            [HEADERS.general]: "authorization=for-two",
+          },
+          [HEADERS.general],
+        ],
+      ];
+      for (const method of ["PATCH", "PUT"] as const) {
+        for (const [label, changes, kept] of cases) {
+          await configured(server, start);
+          const answer = await call(server, method, changes);
+          expect(answer.status, `${method} ${label} ${answer.text}`).toBe(200);
+          expect(
+            answer.set.filter((key) => (every as string[]).includes(key)),
+            `${method} ${label}`,
+          ).toEqual(every.filter((key) => kept.includes(key)));
+        }
+      }
+
+      // A signal's own endpoint gone, its headers would follow the base; a general header one of its own replaced would go to its endpoint.
+      const apart = {
+        ...start,
+        otel_exporter_otlp_traces_endpoint: "https://two.example.test/traces",
+        [HEADERS.traces]: "authorization=traces",
+      };
+      for (const [changes, gone] of [
+        [{ otel_exporter_otlp_traces_endpoint: null }, HEADERS.traces],
+        [{ [HEADERS.traces]: null }, HEADERS.general],
+      ] as const) {
+        await configured(server, apart);
+        const answer = await call(server, "PATCH", changes);
+        expect(answer.status, answer.text).toBe(200);
+        const left = every.filter(
+          (key) => key !== gone && !Object.keys(changes).includes(key),
+        );
+        expect(answer.set, gone).not.toContain(gone);
+        expect(answer.set, gone).toEqual(expect.arrayContaining(left));
+      }
+
+      // Off, moved and on again sends nothing the move did not.
+      await configured(server, start);
+      await configured(server, { telemetry_enabled: false });
+      const quiet = await call(server, "PATCH", {
+        otel_exporter_otlp_endpoint: "https://two.example.test/otlp",
+      });
+      expect(quiet.set).not.toContain(HEADERS.general);
+      await configured(server, { telemetry_enabled: true });
+
+      // A removed endpoint keeps them, and the one set after it is an address they were not sent to.
+      await configured(server, start);
+      const unset = await call(server, "PATCH", {
+        otel_exporter_otlp_endpoint: null,
+      });
+      expect(unset.set).toEqual(expect.arrayContaining(every));
+      const again = await call(server, "PATCH", {
+        otel_exporter_otlp_endpoint: base,
+      });
+      for (const key of every) expect(again.set).not.toContain(key);
     },
     BUDGET,
   );

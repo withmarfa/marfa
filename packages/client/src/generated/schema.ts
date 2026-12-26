@@ -49570,7 +49570,7 @@ export interface operations {
                     heartbeat_url?: string;
                     /**
                      * Format: uri
-                     * @description The PostHog host Marfa sends a report of each of its own faults to, for PostHog's error tracking. It must be an `https` URL, or an `http` URL on this machine, with no user name or password, and it needs `posthog_project_token` set too. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it.
+                     * @description The PostHog host Marfa sends a report of each of its own faults to, for PostHog's error tracking. It must be an `https` URL, or an `http` URL on this machine, with no user name or password, and it needs `posthog_project_token` set too, in the same request when its scheme, host or port changes. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it.
                      * @example https://eu.i.posthog.com
                      */
                     posthog_host?: string;
@@ -49583,35 +49583,35 @@ export interface operations {
                     telemetry_enabled?: boolean;
                     /**
                      * Format: uri
-                     * @description The base URL of the OTLP receiver Marfa exports traces to, under `v1/traces`, log records to, under `v1/logs`, and metrics to, under `v1/metrics`, keeping its query. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it.
+                     * @description The base URL of the OTLP receiver Marfa exports traces to, under `v1/traces`, log records to, under `v1/logs`, and metrics to, under `v1/metrics`, keeping its query. Changing its scheme, host or port removes the stored headers that would follow it, unless the same request sets them. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it.
                      * @example https://collector.example:4318
                      */
                     otel_exporter_otlp_endpoint?: string;
                     /**
                      * Format: uri
-                     * @description The URL Marfa posts traces to, used as written, in place of the one under `otel_exporter_otlp_endpoint`, which must also be set. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it.
+                     * @description The URL Marfa posts traces to, used as written, in place of the one under `otel_exporter_otlp_endpoint`, which must also be set. Changing its scheme, host or port removes the stored headers that would follow it, unless the same request sets them. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it.
                      */
                     otel_exporter_otlp_traces_endpoint?: string;
                     /**
                      * Format: uri
-                     * @description The URL Marfa posts log records to, used as written, in place of the one under `otel_exporter_otlp_endpoint`, which must also be set. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it.
+                     * @description The URL Marfa posts log records to, used as written, in place of the one under `otel_exporter_otlp_endpoint`, which must also be set. Changing its scheme, host or port removes the stored headers that would follow it, unless the same request sets them. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it.
                      */
                     otel_exporter_otlp_logs_endpoint?: string;
                     /**
                      * Format: uri
-                     * @description The URL Marfa posts metrics to, used as written, in place of the one under `otel_exporter_otlp_endpoint`, which must also be set. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it.
+                     * @description The URL Marfa posts metrics to, used as written, in place of the one under `otel_exporter_otlp_endpoint`, which must also be set. Changing its scheme, host or port removes the stored headers that would follow it, unless the same request sets them. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it.
                      */
                     otel_exporter_otlp_metrics_endpoint?: string;
                     /**
-                     * @description The headers Marfa sends with every OTLP export, as comma-separated `key=value` pairs with percent-encoded values and no whitespace around them. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it.
+                     * @description The headers Marfa sends with every OTLP export, as comma-separated `key=value` pairs with percent-encoded values and no whitespace around them. A request that would send one to a scheme, host or port it wasn't sent to before removes this setting, unless the request sets it. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it.
                      * @example authorization=Bearer%20token
                      */
                     otel_exporter_otlp_headers?: string;
-                    /** @description The headers Marfa sends with trace exports, as comma-separated `key=value` pairs with percent-encoded values. One here replaces the one of the same name in `otel_exporter_otlp_headers`. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it. */
+                    /** @description The headers Marfa sends with trace exports, as comma-separated `key=value` pairs with percent-encoded values. One here replaces the one of the same name in `otel_exporter_otlp_headers`. A request that would send one to a scheme, host or port it wasn't sent to before removes this setting, unless the request sets it. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it. */
                     otel_exporter_otlp_traces_headers?: string;
-                    /** @description The headers Marfa sends with log exports, as comma-separated `key=value` pairs with percent-encoded values. One here replaces the one of the same name in `otel_exporter_otlp_headers`. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it. */
+                    /** @description The headers Marfa sends with log exports, as comma-separated `key=value` pairs with percent-encoded values. One here replaces the one of the same name in `otel_exporter_otlp_headers`. A request that would send one to a scheme, host or port it wasn't sent to before removes this setting, unless the request sets it. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it. */
                     otel_exporter_otlp_logs_headers?: string;
-                    /** @description The headers Marfa sends with metric exports, as comma-separated `key=value` pairs with percent-encoded values. One here replaces the one of the same name in `otel_exporter_otlp_headers`. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it. */
+                    /** @description The headers Marfa sends with metric exports, as comma-separated `key=value` pairs with percent-encoded values. One here replaces the one of the same name in `otel_exporter_otlp_headers`. A request that would send one to a scheme, host or port it wasn't sent to before removes this setting, unless the request sets it. Marfa never returns it. A `PUT` that leaves it out keeps it; `PATCH` with `null` removes it. */
                     otel_exporter_otlp_metrics_headers?: string;
                     /**
                      * @description The share of traces Marfa exports, from 0 to 1. A trace that holds an error is exported whatever this says. Absent: `0.05`.
@@ -50126,7 +50126,7 @@ export interface operations {
                     heartbeat_url?: string | null;
                     /**
                      * Format: uri
-                     * @description The PostHog host Marfa sends a report of each of its own faults to, for PostHog's error tracking. It must be an `https` URL, or an `http` URL on this machine, with no user name or password, and it needs `posthog_project_token` set too. Marfa never returns it. `null` or an empty string removes it.
+                     * @description The PostHog host Marfa sends a report of each of its own faults to, for PostHog's error tracking. It must be an `https` URL, or an `http` URL on this machine, with no user name or password, and it needs `posthog_project_token` set too, in the same request when its scheme, host or port changes. Marfa never returns it. `null` or an empty string removes it.
                      * @example https://eu.i.posthog.com
                      */
                     posthog_host?: string | null;
@@ -50139,35 +50139,35 @@ export interface operations {
                     telemetry_enabled?: boolean | null;
                     /**
                      * Format: uri
-                     * @description The base URL of the OTLP receiver Marfa exports traces to, under `v1/traces`, log records to, under `v1/logs`, and metrics to, under `v1/metrics`, keeping its query. Marfa never returns it. `null` or an empty string removes it.
+                     * @description The base URL of the OTLP receiver Marfa exports traces to, under `v1/traces`, log records to, under `v1/logs`, and metrics to, under `v1/metrics`, keeping its query. Changing its scheme, host or port removes the stored headers that would follow it, unless the same request sets them. Marfa never returns it. `null` or an empty string removes it.
                      * @example https://collector.example:4318
                      */
                     otel_exporter_otlp_endpoint?: string | null;
                     /**
                      * Format: uri
-                     * @description The URL Marfa posts traces to, used as written, in place of the one under `otel_exporter_otlp_endpoint`, which must also be set. Marfa never returns it. `null` or an empty string removes it.
+                     * @description The URL Marfa posts traces to, used as written, in place of the one under `otel_exporter_otlp_endpoint`, which must also be set. Changing its scheme, host or port removes the stored headers that would follow it, unless the same request sets them. Marfa never returns it. `null` or an empty string removes it.
                      */
                     otel_exporter_otlp_traces_endpoint?: string | null;
                     /**
                      * Format: uri
-                     * @description The URL Marfa posts log records to, used as written, in place of the one under `otel_exporter_otlp_endpoint`, which must also be set. Marfa never returns it. `null` or an empty string removes it.
+                     * @description The URL Marfa posts log records to, used as written, in place of the one under `otel_exporter_otlp_endpoint`, which must also be set. Changing its scheme, host or port removes the stored headers that would follow it, unless the same request sets them. Marfa never returns it. `null` or an empty string removes it.
                      */
                     otel_exporter_otlp_logs_endpoint?: string | null;
                     /**
                      * Format: uri
-                     * @description The URL Marfa posts metrics to, used as written, in place of the one under `otel_exporter_otlp_endpoint`, which must also be set. Marfa never returns it. `null` or an empty string removes it.
+                     * @description The URL Marfa posts metrics to, used as written, in place of the one under `otel_exporter_otlp_endpoint`, which must also be set. Changing its scheme, host or port removes the stored headers that would follow it, unless the same request sets them. Marfa never returns it. `null` or an empty string removes it.
                      */
                     otel_exporter_otlp_metrics_endpoint?: string | null;
                     /**
-                     * @description The headers Marfa sends with every OTLP export, as comma-separated `key=value` pairs with percent-encoded values and no whitespace around them. Marfa never returns it. `null` or an empty string removes it.
+                     * @description The headers Marfa sends with every OTLP export, as comma-separated `key=value` pairs with percent-encoded values and no whitespace around them. A request that would send one to a scheme, host or port it wasn't sent to before removes this setting, unless the request sets it. Marfa never returns it. `null` or an empty string removes it.
                      * @example authorization=Bearer%20token
                      */
                     otel_exporter_otlp_headers?: string | null;
-                    /** @description The headers Marfa sends with trace exports, as comma-separated `key=value` pairs with percent-encoded values. One here replaces the one of the same name in `otel_exporter_otlp_headers`. Marfa never returns it. `null` or an empty string removes it. */
+                    /** @description The headers Marfa sends with trace exports, as comma-separated `key=value` pairs with percent-encoded values. One here replaces the one of the same name in `otel_exporter_otlp_headers`. A request that would send one to a scheme, host or port it wasn't sent to before removes this setting, unless the request sets it. Marfa never returns it. `null` or an empty string removes it. */
                     otel_exporter_otlp_traces_headers?: string | null;
-                    /** @description The headers Marfa sends with log exports, as comma-separated `key=value` pairs with percent-encoded values. One here replaces the one of the same name in `otel_exporter_otlp_headers`. Marfa never returns it. `null` or an empty string removes it. */
+                    /** @description The headers Marfa sends with log exports, as comma-separated `key=value` pairs with percent-encoded values. One here replaces the one of the same name in `otel_exporter_otlp_headers`. A request that would send one to a scheme, host or port it wasn't sent to before removes this setting, unless the request sets it. Marfa never returns it. `null` or an empty string removes it. */
                     otel_exporter_otlp_logs_headers?: string | null;
-                    /** @description The headers Marfa sends with metric exports, as comma-separated `key=value` pairs with percent-encoded values. One here replaces the one of the same name in `otel_exporter_otlp_headers`. Marfa never returns it. `null` or an empty string removes it. */
+                    /** @description The headers Marfa sends with metric exports, as comma-separated `key=value` pairs with percent-encoded values. One here replaces the one of the same name in `otel_exporter_otlp_headers`. A request that would send one to a scheme, host or port it wasn't sent to before removes this setting, unless the request sets it. Marfa never returns it. `null` or an empty string removes it. */
                     otel_exporter_otlp_metrics_headers?: string | null;
                     /**
                      * @description The share of traces Marfa exports, from 0 to 1. A trace that holds an error is exported whatever this says. Absent: `0.05`. `null` removes it, so the server's default applies.
