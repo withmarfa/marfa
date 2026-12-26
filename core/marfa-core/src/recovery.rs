@@ -572,8 +572,11 @@ pub(crate) fn answered(
     match (recovery.phase, answer.is_success(), answer.status, code) {
         (Phase::Unproven, false, 404, _) => Ok(Answered::Blocked),
         (Phase::Unproven, _, _, "idempotency_key_in_flight") => Ok(Answered::Ordinary),
-        (Phase::Unproven, ..) => {
+        (Phase::Unproven, success, ..) => {
             store::restored::forget_recovery(&conn, &row.id)?;
+            if success {
+                rebase_states_behind(&conn, row, &answer.body)?;
+            }
             Ok(Answered::Ordinary)
         }
         (Phase::Exact | Phase::Merge | Phase::Create, true, ..) => {

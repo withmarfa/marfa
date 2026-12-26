@@ -18,6 +18,7 @@ use crate::wire::{EventPayload, WireEdge, WireItemWithMetadata};
 use crate::{Core, Result};
 use marfa_rules::catalog::Catalog;
 
+mod answers;
 mod order;
 
 use order::LostRow;
@@ -838,6 +839,8 @@ pub(crate) struct Lost {
     items: Vec<LostItem>,
     /// Items judged behind only because the history no longer holds the version the copy held.
     unproven: HashSet<String>,
+    /// Items put back as lost writes laid on what the server holds, so a release names that as their base.
+    laid: HashSet<String>,
     edges: Vec<LostEdge>,
     uploads: Vec<(String, String)>,
     taken_items: Vec<Item>,
@@ -892,6 +895,7 @@ impl Lost {
         Self {
             items: items.into_iter().map(LostItem::Create).collect(),
             unproven: HashSet::new(),
+            laid: HashSet::new(),
             edges: Vec::new(),
             uploads: Vec::new(),
             taken_items: Vec::new(),
@@ -1392,6 +1396,7 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
     let mut lost = Lost {
         items: Vec::new(),
         unproven: HashSet::new(),
+        laid: HashSet::new(),
         edges: Vec::new(),
         uploads: Vec::new(),
         taken_items: Vec::new(),
@@ -1406,8 +1411,16 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
         Ok(())
     };
     let mut named: HashSet<(Subject, String)> = HashSet::new();
-    for held in held_items {
+    for mut held in held_items {
         named.insert((Subject::Item, held.id.clone()));
+        // A row set aside before the event of this device's own restore shows the item still in the bin.
+        if !folder
+            && held.state == ItemState::Trashed
+            && let Some((state, at)) = store::restored::own_state_change(&*core.conn()?, &held.id)?
+            && later(&at, &held.updated_at)
+        {
+            held.state = state;
+        }
         if !store::untaken_creates_for_item(&*core.conn()?, &held.id)?.is_empty() {
             continue;
         }
@@ -1523,6 +1536,9 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
                 }
             }
         }
+    }
+    if !folder && (restored || store::restored::checking(&*core.conn()?)?) {
+        answers::judge(core, http, stop, &mut lost, restored)?;
     }
     let went_back = restored || !lost.items.is_empty() || !lost.edges.is_empty();
     // A removal is judged apart from the content: keeping content queues no state (`device/restored-state-kept`).
@@ -1680,6 +1696,11 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
                     &bytes_of(held),
                     &mut kept,
                 )?;
+                for id in kept[from..].iter().filter(|_| lost.laid.contains(&held.id)) {
+                    if store::restored::recovery(tx, id)?.is_some_and(|kept| kept.copy.is_some()) {
+                        store::restored::set_phase(tx, id, store::restored::Phase::Unproven)?;
+                    }
+                }
             }
             LostRow::Item(LostItem::Remove(_)) if steps[at].back == TrashBack::Nothing => {}
             LostRow::Item(LostItem::Remove(server)) => {
@@ -1730,13 +1751,16 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
         if !waiting && !refused_missing {
             continue;
         }
+        let edge_create = row.edge_id.as_ref().and_then(|edge| edge_created.get(edge));
         let creates: Vec<&String> = [&row.item_id, &row.to_id]
             .into_iter()
             .flatten()
             .filter_map(|named| created.get(named))
-            .chain(row.edge_id.as_ref().and_then(|edge| edge_created.get(edge)))
+            .chain(edge_create)
             .collect();
-        if creates.is_empty() {
+        // The server lacks the edge, so with none made again there is nothing to remove.
+        let removed = refused_missing && row.kind == WriteKind::DeleteEdge && edge_create.is_none();
+        if creates.is_empty() || removed {
             continue;
         }
         let mut depends_on = row.depends_on.clone();
@@ -1798,6 +1822,7 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             },
         )?;
     }
+    store::restored::compared(tx)?;
     store::restored::release_held_back(tx)?;
     store::forget_refused_older(tx)?;
     store::restored::forget_change_receipts(tx)

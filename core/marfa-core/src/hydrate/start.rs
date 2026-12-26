@@ -214,6 +214,8 @@ pub(super) struct LogSince {
     pub(super) proven: bool,
     /// Set where the log was read on to the head: what the transaction that replaces the cursor has yet to record of it.
     pub(super) shown: Option<Vec<CarriedRow>>,
+    /// Every event since could be read, so a write none of them shows is one the log lacks.
+    pub(super) whole: bool,
 }
 
 /// `device/hydrate-log-checked`, for the cursor the copy holds.
@@ -266,8 +268,8 @@ pub(super) fn start_compared(
     };
     let went = match place {
         Some(place) => match super::replay::logged_since(core, http, place, built.cursor, stop)? {
-            Ok(rows) => {
-                log.shown = Some(rows);
+            Ok((whole, rows)) => {
+                (log.whole, log.shown) = (whole, Some(rows));
                 None
             }
             Err(went) => Some(went),
@@ -347,7 +349,11 @@ pub(super) fn refill_compared(
     };
     let mut opening = Opening::compared(&cursor, fingerprint, anchor)?;
     let went = match asks {
-        true => super::replay::replayed(core, http, head, stop)?.err(),
+        true => {
+            let read = super::replay::replayed(core, http, head, stop)?;
+            log.whole = read == Ok(true);
+            read.err()
+        }
         false => log_held(http, &mut opening, &cursor, stop)?,
     };
     log.proven = went.is_none();

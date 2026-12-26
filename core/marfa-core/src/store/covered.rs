@@ -40,18 +40,16 @@ pub(super) fn covered_effect(
     })
 }
 
-pub(super) fn edit_fields(
-    conn: &Connection,
-    row: &QueuedWrite,
-) -> Result<HashSet<EditField>, CoreError> {
+/// What an edit names, whatever it read.
+pub(super) fn fields_named(kind: WriteKind, body: &Value) -> HashSet<EditField> {
     let mut fields = HashSet::new();
-    if let Some(body) = row.body.as_object() {
-        for (key, value) in body {
+    if let Some(named) = body.as_object() {
+        for (key, value) in named {
             if matches!(key.as_str(), "version" | "properties_mode" | "retype") {
                 continue;
             }
             if key == "clear_properties" {
-                fields.extend(cleared(&row.body).map(|key| (true, key.to_string())));
+                fields.extend(cleared(body).map(|key| (true, key.to_string())));
             } else if key == "properties"
                 && let Some(properties) = value.as_object()
             {
@@ -59,9 +57,9 @@ pub(super) fn edit_fields(
                     properties
                         .iter()
                         .filter(|(_, value)| {
-                            row.kind == WriteKind::UpdateEdge
+                            kind == WriteKind::UpdateEdge
                                 || !value.is_null()
-                                || replaces_properties(&row.body)
+                                || replaces_properties(body)
                         })
                         .map(|(key, _)| (true, key.clone())),
                 );
@@ -70,6 +68,14 @@ pub(super) fn edit_fields(
             }
         }
     }
+    fields
+}
+
+pub(super) fn edit_fields(
+    conn: &Connection,
+    row: &QueuedWrite,
+) -> Result<HashSet<EditField>, CoreError> {
+    let mut fields = fields_named(row.kind, &row.body);
     if replaces_properties(&row.body)
         && let Some(read) = read_of(conn, &row.id)?
     {
