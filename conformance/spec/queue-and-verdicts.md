@@ -1438,6 +1438,14 @@ When the server's envelope does not carry a part of a refusal that `queue-and-ve
 
 **Tests:** `device/verdicts.test.ts › refused: reads the server's code, message, fields and missing grant into the refusal`, `device/grant-recovery.test.ts › keeps a permanent fence terminal when its details are %j`.
 
+### `queue-and-verdicts/refusal-parked`
+
+When a device blocks a write `credential_refused` because the server answered another request `401`, a device MUST report no refusal of that write, whatever the server answered an earlier send of it.
+
+**Reason:** the server has said nothing of the write under the credential it now refuses. An app that read the earlier refusal would send the person to grant or claim something when a sign-in is all the write waits for.
+
+**Tests:** `device/classification.test.ts › reports no refusal of a write a refused credential parks, though the server refused it for its source before`.
+
 ### `queue-and-verdicts/refusal-drain-made`
 
 When a drain refuses a write without sending it, a device MUST report the refusal with its reason and with no code, message, fields, bin or grant.
