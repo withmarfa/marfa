@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import {
+  approvedApp,
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
   stopFreshServers,
@@ -73,6 +75,34 @@ describe("a credential's allowance across every operation", () => {
     // The witness: another key is answered, so the refusal is this key's.
     const answered = await other.listItems({ limit: 1 });
     expect(answered.status).toBe(200);
+  }, 120_000);
+
+  it("counts a key an app made apart from the key its source names", async () => {
+    const minter = new MarfaClient({
+      baseUrl: server.apiUrl,
+      controlSocket: server.controlSocket,
+    });
+    const label = `rate-cap-named-${randomUUID()}`;
+    const owners = await minter.createKey({ label, source: label });
+    expect(owners.status, JSON.stringify(owners.error)).toBe(201);
+    const app = await approvedApp(server, ["core.note:read", "keys.mint"]);
+    const made = await new MarfaClient({
+      baseUrl: server.apiUrl,
+      apiKey: app.token,
+    }).createKey({
+      label,
+      source: owners.data.id,
+      type_permissions: { "core.note": "read" },
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const [named, owner] = [made.data.key, owners.data.key].map(
+      (apiKey) => new MarfaClient({ baseUrl: server.apiUrl, apiKey }),
+    );
+    for (let sent = 0; sent < REQUESTS_LIMIT; sent++) {
+      expect((await named!.getCurrentKey()).status).toBe(200);
+    }
+    expect((await named!.getCurrentKey()).status).toBe(429);
+    expect((await owner!.getCurrentKey()).status).toBe(200);
   }, 120_000);
 
   it("falls back to 4000 when the instance names no number", async () => {

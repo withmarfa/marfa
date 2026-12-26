@@ -3732,7 +3732,7 @@ async fn binned_through_schema_47(trusted_at: &str) -> HashMap<String, String> {
 }
 
 #[tokio::test]
-async fn a_schema_47_database_upgrades_through_48_holding_each_open_job_to_its_grants_scopes() {
+async fn a_schema_47_database_upgrades_through_48_bounding_open_jobs_and_naming_keys_by_id() {
     let place = folder();
     db_open(&options(&place.file, &MIGRATIONS[..47]), Arc::default())
         .map_err(|f| f.message)
@@ -3756,6 +3756,41 @@ async fn a_schema_47_database_upgrades_through_48_holding_each_open_job_to_its_g
              INSERT INTO oauth_consents (client_id, owner_id, grant_id, scopes, created_at, \
              updated_at) VALUES ('client-{name}', 'owner', '{name}', '{scopes}', 'a', 'a');"
         ))
+        .unwrap();
+    }
+    // (key, its source, the app that made it, revoked)
+    for (id, source, client, revoked) in [
+        ("id-made", "made", Some("client"), None),
+        ("id-named", "id-owners", Some("client"), None),
+        ("id-local", "local", Some("client"), None),
+        ("id-reused", "reused", Some("client"), None),
+        ("id-earlier", "reused", Some("client"), Some("a")),
+        ("id-owners", "owners", None, None),
+    ] {
+        conn.execute(
+            "INSERT INTO api_keys (id, hash, label, source, oauth_client_id, permissions, \
+             type_permissions, edge_permissions, extension_permissions, metadata_permissions, \
+             profile_permissions, created_at, revoked_at) \
+             VALUES (?1, ?1, ?1, ?2, ?3, '[]', '{}', '{}', '{}', '{}', '{}', 'a', ?4)",
+            rusqlite::params![id, source, client, revoked],
+        )
+        .unwrap();
+    }
+    conn.execute_batch(
+        "INSERT INTO blobs (hash, mime_type, size_bytes, recorded_at) VALUES ('h', 'a/b', 1, 'a')",
+    )
+    .unwrap();
+    for handle in ["made", "id-owners", "local", "reused", "owners"] {
+        conn.execute(
+            "INSERT INTO blob_proofs (hash, holder) VALUES ('h', ?1)",
+            [handle],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO idempotency_records (credential, idempotency_key, fingerprint, contract, \
+             state, created_at) VALUES (?1, 'one', 'f', 1, 'complete', 'a')",
+            [handle],
+        )
         .unwrap();
     }
     // (job, holder column, holder, status)
@@ -3801,4 +3836,21 @@ async fn a_schema_47_database_upgrades_through_48_holding_each_open_job_to_its_g
     assert_eq!(held("grant gone"), scopes(""));
     assert_eq!(held("ended"), (None, None));
     assert_eq!(held("a key's"), (None, None));
+
+    for query in [
+        "SELECT holder FROM blob_proofs ORDER BY 1",
+        "SELECT credential FROM idempotency_records ORDER BY 1",
+    ] {
+        let handles: Vec<String> = conn
+            .prepare(query)
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            handles,
+            ["id-made", "id-owners", "local", "owners", "reused"]
+        );
+    }
 }

@@ -1382,6 +1382,14 @@ If a signed-in app mints a key naming any extension namespace, then the server M
 
 **Tests:** `compliance/key-reach.test.ts › a signed-in app gives a key within its reach a permission its grant holds, and no other`, `compliance/app-vendors.test.ts › tells an app minting past its sign-in what it lacks, to ask for less or sign in again, and that a sign-in gives no extension access`.
 
+### `keys-and-oauth/key-known-by-id`
+
+When a key sends a request, the server MUST count its requests, credit its uploads and keep its `Idempotency-Key` records for that key alone, whoever made it and whatever its `source` names.
+
+**Reason:** a source is text its maker chooses. The server makes each key's ID, so no key is taken for another key, for a key revoked before it or for the local command.
+
+**Tests:** `compliance/key-oauth-client.test.ts › holds the uploads it sent and none of what its source names`, `› keeps its Idempotency-Key records apart from those of the key its source names`, `compliance/credential-rate-limit.test.ts › counts a key an app made apart from the key its source names`.
+
 ## The rate limiter
 
 One limiter, held in the server's memory, counts every limit in this chapter. Every count starts afresh when the server starts. The limiter holds a bounded number of windows for each kind of limit. When one kind is full, it drops that kind's window that ends soonest, and the key that window counted starts afresh. It never drops the windows that count password sign-in attempts from every address, with a known device cookie or without one, the owner's device code lookup window or the instance-wide windows. The limits on a credential's requests are off for a run, so their rules are asserted against a server booted with the limiter on.

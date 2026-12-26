@@ -248,7 +248,7 @@ const PINS: &[Pin] = &[
     },
     Pin {
         version: 48,
-        file: "dfd657e4ce05be90402ad99f36572465f020edf62d50a2b9147dbac481fefa7f",
+        file: "2119149743dededfff180fa0b87d6f1b78ed24b0a6503b3bf5d5940260afc088",
         holds: "d204f3532ecee061c38e7b73abddcb5049dbdc767d88d3dfc121bb6a625848f3",
     },
 ];
