@@ -3,11 +3,12 @@ use std::io::{Read, Write};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::runtime::Handle;
-use ureq::http::{Response, header};
+use ureq::http::{HeaderMap, Response, header};
 use url::Url;
 
 use super::release::DOWNLOADS;
@@ -37,18 +38,22 @@ const _: () = {
 pub struct Hosts {
     first: &'static [&'static str],
     then: &'static [&'static str],
+    // Whether a 403 is also read for a limit its message names.
+    limit_in_message: bool,
 }
 
 /// GitHub's answers about releases.
 pub const CHECK_HOSTS: Hosts = Hosts {
     first: &["api.github.com"],
     then: &["api.github.com"],
+    limit_in_message: true,
 };
 
 /// A release's files, which GitHub redirects to its asset host.
 pub const RELEASE_HOSTS: Hosts = Hosts {
     first: &["github.com"],
     then: &["release-assets.githubusercontent.com"],
+    limit_in_message: false,
 };
 
 fn githubs(host: &str) -> bool {
@@ -61,6 +66,73 @@ const MOST_HOPS: usize = 4;
 const MOST_ADDRESSES: usize = 16;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const CHUNK: usize = 64 * 1024;
+const MAX_REFUSAL_BYTES: u64 = 64 * 1024;
+
+// What GitHub's headers say of a limit, in whole seconds:
+// https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
+#[derive(Debug, PartialEq, Eq)]
+pub struct Limit {
+    status: u16,
+    retry_after: Option<i64>,
+    resets_at: Option<i64>,
+    answered_at: Option<i64>,
+}
+
+impl Limit {
+    fn read(status: u16, headers: &HeaderMap) -> Option<Limit> {
+        let text = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+        let seconds = |name: &str| {
+            let count = text(name)?.trim().parse::<u64>().ok()?;
+            Some(i64::try_from(count).unwrap_or(i64::MAX))
+        };
+        let refused = match status {
+            429 => true,
+            403 => {
+                headers.contains_key("retry-after") || seconds("x-ratelimit-remaining") == Some(0)
+            }
+            _ => false,
+        };
+        refused.then(|| Limit {
+            status,
+            retry_after: seconds("retry-after"),
+            resets_at: seconds("x-ratelimit-reset"),
+            answered_at: text("date")
+                .and_then(|date| httpdate::parse_http_date(date.trim()).ok())
+                .and_then(|date| date.duration_since(UNIX_EPOCH).ok())
+                .and_then(|since| i64::try_from(since.as_secs()).ok()),
+        })
+    }
+
+    // GitHub's secondary limit can answer 403 with no header for it, only a message, by the same page as above.
+    fn said(response: &mut Response<ureq::Body>) -> Option<Limit> {
+        let mut body = Vec::new();
+        response
+            .body_mut()
+            .as_reader()
+            .take(MAX_REFUSAL_BYTES + 1)
+            .read_to_end(&mut body)
+            .ok()?;
+        if body.len() as u64 > MAX_REFUSAL_BYTES {
+            return None;
+        }
+        let body: Value = serde_json::from_slice(&body).ok()?;
+        let message = body["message"].as_str()?.to_ascii_lowercase();
+        message.contains("rate limit").then_some(Limit {
+            status: 403,
+            retry_after: None,
+            resets_at: None,
+            answered_at: None,
+        })
+    }
+
+    // The reset is on GitHub's clock, so it is measured from the answer's own date where that reads.
+    pub fn wait_ms(&self, now_ms: i64) -> Option<i64> {
+        let ms = |seconds: i64| seconds.saturating_mul(1_000);
+        let answered_ms = self.answered_at.map_or(now_ms, ms);
+        let to_reset = self.resets_at.map(|at| ms(at).saturating_sub(answered_ms));
+        self.retry_after.map(ms).max(to_reset)
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Failed {
@@ -69,6 +141,7 @@ pub enum Failed {
     TimedOut,
     NotPublic,
     Status(u16),
+    Limited(Limit),
     Redirected,
     TooLarge,
     Disk(String),
@@ -81,7 +154,9 @@ impl Failed {
             Failed::Unreachable => "the host could not be reached".to_string(),
             Failed::TimedOut => "the host took too long to answer".to_string(),
             Failed::NotPublic => "the host is at an address that is not public".to_string(),
-            Failed::Status(status) => format!("the host answered {status}"),
+            Failed::Status(status) | Failed::Limited(Limit { status, .. }) => {
+                format!("the host answered {status}")
+            }
             Failed::Redirected => {
                 "the host redirected too often, or to somewhere this server does not fetch from"
                     .to_string()
@@ -196,7 +271,7 @@ impl Feed {
                 .get(url.as_str())
                 .header(header::ACCEPT, accept)
                 .header(header::ACCEPT_ENCODING, "identity");
-            let response = request.call().map_err(|error| match error {
+            let mut response = request.call().map_err(|error| match error {
                 ureq::Error::Timeout(_) => Failed::TimedOut,
                 ureq::Error::BadUri(_)
                 | ureq::Error::Http(_)
@@ -213,7 +288,14 @@ impl Feed {
                         .and_then(|location| url.join(location).ok())
                         .ok_or(Failed::Redirected)?;
                 }
-                status => return Err(Failed::Status(status)),
+                status => {
+                    let limit = Limit::read(status, response.headers()).or_else(|| {
+                        (status == 403 && hosts.limit_in_message)
+                            .then(|| Limit::said(&mut response))
+                            .flatten()
+                    });
+                    return Err(limit.map_or(Failed::Status(status), Failed::Limited));
+                }
             }
         }
         Err(Failed::Redirected)
@@ -470,5 +552,60 @@ mod tests {
             asked.lock().unwrap().len() > 1,
             "the witness: a redirect on the same origin is followed"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_403_without_a_limits_headers_is_one_only_when_its_message_in_time_says_so() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let latest = format!("http://{}/latest", listener.local_addr().unwrap());
+        let answer = Arc::new(Mutex::new(String::new()));
+        let answering = answer.clone();
+        std::thread::spawn(move || {
+            // Held open, so that a body shorter than its length is late and not cut off.
+            let mut held = Vec::new();
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.read(&mut [0u8; 2048]);
+                let _ = stream.write_all(answering.lock().unwrap().as_bytes());
+                held.push(stream);
+            }
+        });
+        let faults = Arc::new(Faults::default());
+        faults.set("release-feed", Some(&latest)).unwrap();
+        let feed = Arc::new(Feed::new(faults));
+        let ask = async |body: &str, short_by: usize, hosts: &'static Hosts| {
+            *answer.lock().unwrap() = format!(
+                "HTTP/1.1 403 Forbidden\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len() + short_by
+            );
+            let (feed, latest) = (feed.clone(), url(&latest));
+            tokio::task::spawn_blocking(move || {
+                feed.document(&latest, 1024, Duration::from_secs(1), hosts)
+            })
+            .await
+            .unwrap()
+        };
+        let said = r#"{"message":"You have exceeded a secondary Rate Limit."}"#;
+        let limited = ask(said, 0, &CHECK_HOSTS).await;
+        assert!(matches!(limited, Err(Failed::Limited(_))), "{limited:?}");
+
+        let long = format!(
+            r#"{{"message":"rate limit","more":"{}"}}"#,
+            "x".repeat(65_536)
+        );
+        for (what, body, short_by, hosts) in [
+            ("late", said, 1, &CHECK_HOSTS),
+            ("too large", long.as_str(), 0, &CHECK_HOSTS),
+            ("not JSON", "rate limit", 0, &CHECK_HOSTS),
+            (
+                "another reason",
+                r#"{"message":"Forbidden"}"#,
+                0,
+                &CHECK_HOSTS,
+            ),
+            ("not the check's", said, 0, &RELEASE_HOSTS),
+        ] {
+            let refused = ask(body, short_by, hosts).await;
+            assert_eq!(refused, Err(Failed::Status(403)), "{what}");
+        }
     }
 }

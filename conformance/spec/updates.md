@@ -26,6 +26,76 @@ If a check for a release fails because the host does not answer, answers with a 
 
 **Tests:** `compliance/updates.test.ts › keeps the last release found when a check fails, says why, and ends the run as succeeded`, `› asks nobody for a release until a fault names an address, and reads no release before a check has found one`.
 
+### `updates/check-limit-named`
+
+If GitHub refuses a check for a release for its rate limit, by answering `429`, or `403` with a `retry-after` header, with `x-ratelimit-remaining` as `0` or with a JSON body of at most 64 KB whose `message` holds `rate limit` in any case, and the stored result of the last check reads or there is none, then the server MUST say in `message` of `check_error` that GitHub's limit on requests from the server's network address refused the check, followed by the time `next_check_at` holds where that is not `null`.
+
+**Reason:** GitHub limits what one network address asks without signing in, and machines that share the server's address can use up that limit. The status alone tells the owner neither that nor when it ends.
+
+**Tests:** `compliance/updates-check-retry.test.ts › says that GitHub's rate limit refused the check and when it checks again, once the limit ends and no later than one interval`.
+
+### `updates/check-limit-waits`
+
+If GitHub refuses a check for a release for its rate limit by answering `429`, or `403` with either header that `updates/check-limit-named` names, with a time to ask again that is later than its answer, and the stored result of the last check reads or there is none, then the server MUST hold the job's `next_run_at` within the minute after that time, the later one where `retry-after` and `x-ratelimit-reset` both give one, or at one `interval_seconds` after the run where that comes first.
+
+**Reason:** a check inside the limit is refused again, and one that waits a whole interval after it leaves the owner without word of a release. The time holds in place of one the schedule had, so a check asked for by hand leaves none inside the limit.
+
+**Tests:** `compliance/updates-check-retry.test.ts › says that GitHub's rate limit refused the check and when it checks again, once the limit ends and no later than one interval`, `› makes no scheduled check inside GitHub's rate limit, though one was due sooner, and makes one once the limit ends`.
+
+### `updates/check-limit-clock`
+
+When the server works out how long GitHub's rate limit lasts from `x-ratelimit-reset`, the server MUST count from the answer's `date` header where that reads, and from its own clock where it does not.
+
+**Reason:** the reset is on GitHub's clock. A server whose clock is wrong by hours would ask inside the limit or wait hours past it.
+
+**Tests:** `compliance/updates-check-retry.test.ts › says that GitHub's rate limit refused the check and when it checks again, once the limit ends and no later than one interval`.
+
+### `updates/check-limit-least`
+
+If GitHub refuses a check for a release for its rate limit, and the stored result of the last check reads or there is none, then the server MUST hold the job's `next_run_at` no sooner than a minute after the run started.
+
+**Reason:** a time that is past or seconds away would otherwise have the server ask over and over.
+
+**Tests:** `compliance/updates-check-retry.test.ts › says that GitHub's rate limit refused the check and when it checks again, once the limit ends and no later than one interval`.
+
+### `updates/check-limit-no-time`
+
+If GitHub refuses a check for a release for its rate limit and gives no time that reads, or names the limit only in the `message` of its body, and the stored result of the last check reads or there is none, then the server MUST hold the job's `next_run_at` no later than 15 minutes after the run's finish.
+
+**Tests:** `compliance/updates-check-retry.test.ts › says that GitHub's rate limit refused the check and when it checks again, once the limit ends and no later than one interval`.
+
+### `updates/check-unreached-retried`
+
+If a check for a release does not reach GitHub, because the host's name does not resolve, the connection fails, the answer takes too long, the host's address is not public, or the host answers with a `5xx`, and the stored result of the last check reads or there is none, then the server MUST hold the job's `next_run_at` no later than 15 minutes after the run's finish.
+
+**Reason:** a network that is down for a moment, or that sends every name to a sign-in page, is often back long before the next interval.
+
+**Tests:** `compliance/updates-check-retry.test.ts › checks again within 15 minutes of a check that could not reach GitHub, and one interval after any other`.
+
+### `updates/check-next-interval`
+
+When a check for a release finds one, or fails for a reason that neither `updates/check-limit-named` nor `updates/check-unreached-retried` names while the stored result of the last check reads or there is none, the server MUST hold the job's `next_run_at` no sooner than one `interval_seconds` after the run started.
+
+**Reason:** asking again sooner would get the same answer. A check that finds a release also ends the sooner time that a failed one left.
+
+**Tests:** `compliance/updates-check-retry.test.ts › checks again within 15 minutes of a check that could not reach GitHub, and one interval after any other`, `› says that GitHub's rate limit refused the check and when it checks again, once the limit ends and no later than one interval`, `› makes no scheduled check inside GitHub's rate limit, though one was due sooner, and makes one once the limit ends`.
+
+### `updates/check-asked-in-limit`
+
+While the stored setting `update_check_enabled` is `true`, when a caller authorized by `instance.maintain` asks to run `release-check` before the time that GitHub's rate limit gave, the server MUST ask GitHub for the newest release.
+
+**Reason:** the owner asked, and GitHub may answer, such as when the server has moved to another network.
+
+**Tests:** `compliance/updates-check-retry.test.ts › says that GitHub's rate limit refused the check and when it checks again, once the limit ends and no later than one interval`.
+
+### `updates/check-stopped`
+
+If the server is stopped while a check for a release waits for GitHub's answer, then the server MUST leave the `release-check` job's `next_run_at` as it was.
+
+**Reason:** GitHub has not answered, so no check was made. A check that was due is made at the next start, and one asked for by hand leaves the schedule alone.
+
+**Tests:** `compliance/updates-check-retry.test.ts › leaves the schedule as it was where the server is stopped in a check, so that a due one is made at the next start`.
+
 ### `updates/check-run-succeeds`
 
 If a check for a release fails because the host does not answer, answers with a failing status, or gives an answer that is not a published release, and the stored result of the last check reads or there is none, then the server MUST end the run of `release-check` as `succeeded`.
@@ -92,9 +162,21 @@ When the server asks GitHub for a release or downloads a release's files, the se
 
 ### `updates/read`
 
-When a caller holding `instance.read` sends `GET /update`, and the stored result of the last check reads or there is none, the server MUST answer `200` with the running release, whether the check is on, when a check last found the newest release, why the latest check failed, the newest release found, whether it is newer than the running one, how this server moves to it, the update under way and how the last update ended.
+When a caller holding `instance.read` sends `GET /update`, and the stored result of the last check reads or there is none, the server MUST answer `200` with the running release, whether the check is on, when a check last found the newest release, why the latest check failed, when it next checks, the newest release found, whether it is newer than the running one, how this server moves to it, the update under way and how the last update ended.
 
 **Tests:** `compliance/updates.test.ts › reads the running release, the newest published release a check found and whether it is newer, to a caller holding instance.read`, `› asks nobody for a release until a fault names an address, and reads no release before a check has found one`.
+
+### `updates/read-next-check`
+
+When a caller holding `instance.read` sends `GET /update` with the check on, and the stored result of the last check reads or there is none, the server MUST answer `next_check_at` as the `next_run_at` of the `release-check` job, or as `null` where it holds no time that reads for that job.
+
+**Tests:** `compliance/updates-check-retry.test.ts › answers next_check_at as the time the release-check job is next due, after a restart too, and as null while the check is off`, `› says that GitHub's rate limit refused the check and when it checks again, once the limit ends and no later than one interval`.
+
+### `updates/read-next-check-off`
+
+While the stored setting `update_check_enabled` is `false`, the server MUST answer `GET /update` with `next_check_at` as `null`.
+
+**Tests:** `compliance/updates-check-retry.test.ts › answers next_check_at as the time the release-check job is next due, after a restart too, and as null while the check is off`.
 
 ### `updates/read-unread`
 

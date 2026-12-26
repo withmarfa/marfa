@@ -228,6 +228,7 @@ pub async fn feed_expiry(app: Arc<App>, run: Run) -> Result<Report> {
                 return Ok(Report {
                     result: result(moved, held),
                     again: true,
+                    next_at: None,
                     failure: None,
                 });
             }

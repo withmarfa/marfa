@@ -9854,6 +9854,11 @@ export interface components {
             checked_at: string | null;
             /** @description Why the latest check failed, or `null` if it did not. A failed check keeps `latest` as it was. */
             check_error: components["schemas"]["UpdateCheckError"] | null;
+            /**
+             * @description When the next check for a release is due, in UTC, or `null` while the check is off or the time isn't known.
+             * @example 2026-11-16T21:00:00.000Z
+             */
+            next_check_at: string | null;
             /** @description The newest published release Marfa found, or `null` if it has found none or the check is off. */
             latest: components["schemas"]["UpdateLatest"] | null;
             /** @description `true` if `latest` is newer than `release`, the release this server runs. */
@@ -52539,6 +52544,7 @@ export interface operations {
                      *       "check_enabled": true,
                      *       "checked_at": "2026-11-16T15:00:00.000Z",
                      *       "check_error": null,
+                     *       "next_check_at": "2026-11-16T21:00:00.000Z",
                      *       "latest": {
                      *         "published_at": "2026-11-16T09:30:00.000Z",
                      *         "release": "0.0.75"
@@ -52682,6 +52688,7 @@ export interface operations {
                      *       "check_enabled": true,
                      *       "checked_at": "2026-11-16T15:00:00.000Z",
                      *       "check_error": null,
+                     *       "next_check_at": "2026-11-16T21:00:00.000Z",
                      *       "latest": {
                      *         "published_at": "2026-11-16T09:30:00.000Z",
                      *         "release": "0.0.75"

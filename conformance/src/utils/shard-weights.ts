@@ -99,6 +99,7 @@ export const SHARD_SECONDS: Readonly<Record<string, number>> = {
   "src/suites/compliance/transfers-credential.test.ts": 25,
   "src/suites/compliance/transfers-lifecycle.test.ts": 50,
   "src/suites/compliance/transfers-pressure.test.ts": 30,
+  "src/suites/compliance/updates-check-retry.test.ts": 30,
   "src/suites/compliance/updates-swap.test.ts": 25,
   "src/suites/compliance/updates.test.ts": 20,
   "src/suites/compliance/upload-timing.test.ts": 75,

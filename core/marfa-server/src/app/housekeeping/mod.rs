@@ -171,6 +171,7 @@ impl Job {
 pub struct Report {
     pub result: Value,
     pub again: bool,
+    pub next_at: Option<Stamp>,
     pub failure: Option<String>,
 }
 
@@ -179,6 +180,7 @@ impl Report {
         Report {
             result,
             again: false,
+            next_at: None,
             failure: None,
         }
     }
@@ -186,8 +188,10 @@ impl Report {
 
 pub struct Run {
     pub job: &'static str,
+    pub interval_ms: i64,
     given_up: Arc<AtomicBool>,
     stopping: watch::Receiver<bool>,
+    unfinished: Arc<AtomicBool>,
     kept_unread: Arc<AtomicI64>,
 }
 
@@ -205,6 +209,11 @@ impl Run {
 
     pub async fn stopped(&self) {
         let _ = self.stopping.clone().wait_for(|stopping| *stopping).await;
+    }
+
+    // Ends the run with no record of it, so the next start clears its claim and finds `next_run_at` as it was.
+    pub fn leave_unfinished(&self) {
+        self.unfinished.store(true, Ordering::Release);
     }
 }
 
@@ -305,7 +314,7 @@ impl Housekeeping {
     }
 
     /// A run that has not ended by a moment before `budget` is left where it stands, so that a request
-    /// waiting on it can answer inside the stop's wait. Its schedule is untouched, so it runs again at the next start.
+    /// waiting on it can answer inside the stop's wait. Its schedule is untouched, so one that was due runs again at the next start.
     pub async fn settle(&self, budget: Duration) {
         let mut running = self.running.subscribe();
         let patience = budget.saturating_sub(CUT_BEFORE_END);
@@ -518,6 +527,14 @@ pub fn last_result(tx: &rusqlite::Transaction<'_>, name: &str) -> Result<Option<
         .into_iter()
         .find(|row| row.name == name)
         .and_then(|row| row.last_result))
+}
+
+pub fn next_run_at(tx: &rusqlite::Transaction<'_>, name: &str) -> Result<Option<String>> {
+    Ok(schedule::rows(tx)?
+        .into_iter()
+        .find(|row| row.name == name)
+        .map(|row| row.next_run_at)
+        .filter(|at| schedule::readable(at)))
 }
 
 pub async fn failed(app: &App) -> Result<Vec<(String, Option<String>)>> {

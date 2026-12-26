@@ -231,16 +231,25 @@ pub fn clear_unfinished(tx: &Transaction<'_>) -> Result<usize> {
     )?)
 }
 
-/// A run ahead of schedule keeps it; otherwise the next run follows the finish, with no catching up.
-fn next_after(held: Option<i64>, started: i64, finished: i64, interval: i64, again: bool) -> i64 {
+/// A run ahead of schedule keeps it unless the run gives its own next time; otherwise the next run follows the finish, with no catching up.
+fn next_after(
+    given: Option<i64>,
+    held: Option<i64>,
+    started: i64,
+    finished: i64,
+    interval: i64,
+    again: bool,
+) -> i64 {
     if again {
         return finished;
     }
     let scheduled = finished.saturating_add(interval);
-    match held {
-        Some(held) if held > started => held.min(scheduled),
-        _ => scheduled,
-    }
+    // A clock set back during the run leaves a time the run gave behind its start, so that one is judged by the finish.
+    let ahead = match given {
+        Some(given) => Some(given).filter(|at| *at > finished),
+        None => held.filter(|at| *at > started),
+    };
+    ahead.map_or(scheduled, |at| at.min(scheduled))
 }
 
 pub fn bring_forward(tx: &Transaction<'_>, name: &str, at: &str) -> Result<()> {
@@ -287,6 +296,7 @@ pub struct Finish<'a> {
     pub finished_at: &'a str,
     pub interval_ms: i64,
     pub again: bool,
+    pub next_at: Option<Stamp>,
     pub outcome: &'a str,
     pub error: Option<&'a str>,
     pub result: Option<&'a str>,
@@ -303,6 +313,7 @@ pub fn finish(tx: &Transaction<'_>, run: &Finish<'_>) -> Result<()> {
         .optional()?;
     let finished = Stamp::read(run.finished_at)?.ms();
     let next = next_after(
+        run.next_at.map(Stamp::ms),
         held.as_ref().and_then(|(at, _)| parsed_ms(at)),
         Stamp::read(run.started_at)?.ms(),
         finished,
@@ -350,6 +361,7 @@ mod tests {
                 finished_at: &at(from + 1_000),
                 interval_ms: 60_000,
                 again: false,
+                next_at: None,
                 outcome,
                 error: None,
                 result: None,
@@ -397,6 +409,7 @@ mod tests {
                 finished_at: &at(NOW + 10),
                 interval_ms: 60_000,
                 again: false,
+                next_at: None,
                 outcome: "succeeded",
                 error: None,
                 result: None,
@@ -697,11 +710,11 @@ mod tests {
         let started = NOW;
         let finished = NOW + 10;
         assert_eq!(
-            next_after(Some(NOW + 500), started, finished, 60_000, false),
+            next_after(None, Some(NOW + 500), started, finished, 60_000, false),
             NOW + 500
         );
         assert_eq!(
-            next_after(Some(NOW + 90_000), started, finished, 60_000, false),
+            next_after(None, Some(NOW + 90_000), started, finished, 60_000, false),
             finished + 60_000
         );
     }
@@ -710,19 +723,75 @@ mod tests {
     fn a_run_on_schedule_sets_the_next_from_its_finish() {
         let finished = NOW + 200_000;
         assert_eq!(
-            next_after(Some(NOW), NOW, finished, 60_000, false),
+            next_after(None, Some(NOW), NOW, finished, 60_000, false),
             finished + 60_000
         );
         assert_eq!(
-            next_after(None, NOW, finished, 60_000, false),
+            next_after(None, None, NOW, finished, 60_000, false),
             finished + 60_000
+        );
+    }
+
+    #[test]
+    fn a_run_that_gives_its_next_time_replaces_the_one_held_unless_a_wake_came_during_it() {
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&db).unwrap();
+        let tx = db.transaction().unwrap();
+        let next_of = |held: i64, asked: Option<i64>, finished: i64, woken: bool| {
+            let enter = Step::Enter {
+                name: "job",
+                next_ms: held,
+                wakes_on_files: false,
+            };
+            tx.execute("DELETE FROM housekeeping_jobs", []).unwrap();
+            apply(&tx, &[enter], None).unwrap();
+            assert!(claim(&tx, "job", None, &at(NOW)).unwrap());
+            if woken {
+                bring_forward(&tx, "job", &at(NOW + 1)).unwrap();
+            }
+            let end = Finish {
+                name: "job",
+                started_at: &at(NOW),
+                finished_at: &at(finished),
+                interval_ms: 60_000,
+                again: false,
+                next_at: asked.map(|asked| Stamp::from_ms(asked).unwrap()),
+                outcome: "succeeded",
+                error: None,
+                result: None,
+                keep_result: false,
+            };
+            finish(&tx, &end).unwrap();
+            parsed_ms(&rows(&tx).unwrap()[0].next_run_at).unwrap() - NOW
+        };
+        let run = |held, asked, woken| next_of(held, Some(asked), NOW + 10, woken);
+        assert_eq!(run(NOW + 500, NOW + 40_000, false), 40_000);
+        assert_eq!(run(NOW + 40_000, NOW + 500, false), 500);
+        assert_eq!(run(NOW + 500, NOW + 40_000, true), 10);
+        for outside in [NOW - 1, NOW, NOW + 60_011] {
+            assert_eq!(run(NOW + 500, outside, false), 60_010, "{outside}");
+        }
+
+        // The clock set back a day during the run.
+        let back = NOW - 86_400_000;
+        let asked = next_of(NOW + 500, Some(back + 40_000), back, false);
+        assert_eq!(
+            asked,
+            back + 40_000 - NOW,
+            "the run's own time is still ahead"
+        );
+        let held = next_of(back + 40_000, None, back, false);
+        assert_eq!(
+            held,
+            back + 60_000 - NOW,
+            "a held time is judged by the start"
         );
     }
 
     #[test]
     fn a_run_with_work_left_is_due_at_its_finish() {
         assert_eq!(
-            next_after(Some(NOW + 9), NOW, NOW + 3, 60_000, true),
+            next_after(None, Some(NOW + 9), NOW, NOW + 3, 60_000, true),
             NOW + 3
         );
     }

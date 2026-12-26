@@ -1361,6 +1361,8 @@ const beyondTheTable: Record<string, () => string[]> = {
   "rows put": () => ["--values", "{}", ID, "lines"],
   "rows patch": () => ["--values", "{}", ID, "lines", ID],
   "rows delete": () => [ID, "lines", ID],
+  // `update check` sends the run operation `housekeeping run` is the entry for, then the read `update status` is.
+  "update check": () => [],
 };
 
 const PRIVATE_SOCKET_TABLE: Record<string, () => string[]> = {
@@ -1572,6 +1574,12 @@ describe("every command holds the server to the contract", () => {
       kind: "json",
       status: 200,
       body: { state: "failed", failure: { reason: "refused" } },
+    });
+    // The generic answer names no outcome, which `update check` reads as a failed check.
+    started.answer("POST", "/housekeeping/release-check/run", {
+      kind: "json",
+      status: 200,
+      body: { outcome: "succeeded" },
     });
     for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
       started.answer(method, /^\/.+/, { kind: "json", status: 200, body: {} });

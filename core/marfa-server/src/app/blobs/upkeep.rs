@@ -839,6 +839,7 @@ async fn copy_missing(app: &Arc<App>, run: &Run) -> Result<Report> {
     Ok(Report {
         result,
         again: copied > 0 && remaining > 0,
+        next_at: None,
         failure,
     })
 }
