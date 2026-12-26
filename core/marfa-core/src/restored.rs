@@ -51,24 +51,6 @@ impl Opening {
     /// A fill's own replay is not `anchored`: it compares what the copy set
     /// aside with the server instead, and asks from its cursor alone.
     pub(crate) fn read(conn: &Connection, cursor: &str, anchored: bool) -> Result<Self> {
-        Self::reading(conn, cursor, anchored, store::cursor_fingerprint(conn)?)
-    }
-
-    /// Compares the cursor a store upgrade owes a refill from, with the fingerprint kept beside it.
-    pub(crate) fn refilled(
-        conn: &Connection,
-        cursor: &str,
-        fingerprint: Option<String>,
-    ) -> Result<Self> {
-        Self::reading(conn, cursor, true, fingerprint)
-    }
-
-    fn reading(
-        conn: &Connection,
-        cursor: &str,
-        anchored: bool,
-        fingerprint: Option<String>,
-    ) -> Result<Self> {
         let anchor = match anchored {
             true => store::restored::anchor(conn)?,
             false => None,
@@ -76,7 +58,7 @@ impl Opening {
         Ok(Self {
             generation: crate::reach::generation(conn)?,
             whole: crate::restored_rows::aside::whole(conn)?,
-            ..Self::compared(cursor, fingerprint, anchor)?
+            ..Self::compared(cursor, store::cursor_fingerprint(conn)?, anchor)?
         })
     }
 
@@ -130,6 +112,11 @@ impl Opening {
 
     pub(crate) fn compares(&self) -> bool {
         self.anchor.is_some() || self.fingerprint.is_some()
+    }
+
+    /// Whether the log it opened is the one the copy read, as every log is from before its first event.
+    pub(crate) fn proven(&self) -> bool {
+        self.proven || self.cursor == 0
     }
 
     /// `device/fingerprint-missing-resumes-before-last`.

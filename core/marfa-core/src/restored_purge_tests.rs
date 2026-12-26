@@ -108,12 +108,9 @@ fn log(events: Vec<String>, live: &str) -> Answer {
     scripted::stream(frames, Then::End)
 }
 
-// What a refill reads to compare the copy's last event before it fills in place.
+// What a hydration reads of the log up to its head before it fills: nothing since the copy's last event.
 fn anchored(live: &str) -> Answer {
-    scripted::stream(
-        vec![scripted::copy_marker("stream_cursor", live), anchor_event()],
-        Then::End,
-    )
+    log(vec![], live)
 }
 
 fn page(rows: Vec<Value>) -> Answer {
@@ -377,8 +374,6 @@ fn a_refill_lets_go_of_an_item_the_log_since_the_copy_s_cursor_shows_purged() {
         "/events",
         vec![
             head("60"),
-            anchored("60"),
-            replay(vec![], "60"),
             log(
                 vec![
                     scripted::event(
@@ -390,6 +385,7 @@ fn a_refill_lets_go_of_an_item_the_log_since_the_copy_s_cursor_shows_purged() {
                 ],
                 "60",
             ),
+            replay(vec![], "60"),
         ],
     );
 
@@ -397,7 +393,10 @@ fn a_refill_lets_go_of_an_item_the_log_since_the_copy_s_cursor_shows_purged() {
 
     assert!(kept(&core).is_empty(), "{:?}", kept(&core));
     assert_eq!(core.get("purged").unwrap(), None);
-    assert_eq!(asked_from(&server).last(), Some(&Some("9".to_string())));
+    assert_eq!(
+        asked_from(&server)[1..],
+        [Some("9".to_string()), Some("60".to_string())]
+    );
     assert_eq!(held(&core), 0);
     assert_eq!(checking(&core), None);
 }
@@ -413,8 +412,8 @@ fn a_refill_lets_go_of_an_item_purged_at_a_time_before_its_edit() {
             anchored("60"),
             replay(vec![], "60"),
             log(
-                vec![purged_at("20", "purged", 2, "2025-12-31T23:59:59Z")],
-                "60",
+                vec![purged_at("80", "purged", 2, "2025-12-31T23:59:59Z")],
+                "90",
             ),
         ],
     );
@@ -435,7 +434,7 @@ fn a_refill_keeps_an_item_a_restored_server_lost() {
             head("60"),
             anchored("60"),
             replay(vec![], "60"),
-            log(vec![], "60"),
+            log(vec![], "90"),
         ],
     );
 
@@ -453,8 +452,8 @@ fn a_hydration_without_a_refill_lets_go_of_an_item_the_log_shows_purged() {
         "/events",
         vec![
             head("60"),
-            replay(vec![], "60"),
             log(vec![purged("20", "purged", 2)], "60"),
+            replay(vec![], "60"),
         ],
     );
 
@@ -472,7 +471,6 @@ fn a_hydration_without_a_refill_keeps_an_item_when_the_log_at_the_cursor_is_not_
         "/events",
         vec![
             head("60"),
-            replay(vec![], "60"),
             scripted::stream(
                 vec![
                     scripted::copy_marker("stream_cursor", "60"),
@@ -482,6 +480,7 @@ fn a_hydration_without_a_refill_keeps_an_item_when_the_log_at_the_cursor_is_not_
                 ],
                 Then::End,
             ),
+            replay(vec![], "60"),
         ],
     );
 
@@ -498,7 +497,6 @@ fn a_hydration_keeps_an_item_when_the_log_holds_no_event_at_the_cursor() {
         "/events",
         vec![
             head("60"),
-            replay(vec![], "60"),
             scripted::stream(
                 vec![
                     scripted::copy_marker("stream_cursor", "60"),
@@ -507,6 +505,7 @@ fn a_hydration_keeps_an_item_when_the_log_holds_no_event_at_the_cursor() {
                 ],
                 Then::End,
             ),
+            replay(vec![], "60"),
         ],
     );
 
@@ -526,7 +525,6 @@ fn a_hydration_keeps_an_item_when_the_log_holds_an_event_the_copy_would_have_tak
         "/events",
         vec![
             head("60"),
-            replay(vec![], "60"),
             log(
                 vec![
                     scripted::event(
@@ -538,6 +536,7 @@ fn a_hydration_keeps_an_item_when_the_log_holds_an_event_the_copy_would_have_tak
                 ],
                 "60",
             ),
+            replay(vec![], "60"),
         ],
     );
 
@@ -696,7 +695,7 @@ fn a_refill_keeps_an_item_whose_purge_is_of_an_earlier_version() {
             head("60"),
             anchored("60"),
             replay(vec![], "60"),
-            log(vec![purged("20", "purged", 1)], "60"),
+            log(vec![purged("80", "purged", 1)], "90"),
         ],
     );
 
@@ -717,13 +716,13 @@ fn a_refill_keeps_an_item_made_again_after_the_purge_the_log_holds() {
             replay(vec![], "60"),
             log(
                 vec![purged_as(
-                    "20",
+                    "80",
                     "purged",
                     7,
                     "2026-01-02T00:00:00Z",
                     "2025-12-01T00:00:00Z",
                 )],
-                "60",
+                "90",
             ),
         ],
     );
@@ -760,7 +759,7 @@ fn a_refill_judges_each_item_it_set_aside_alone() {
             head("60"),
             anchored("60"),
             replay(vec![], "60"),
-            log(vec![purged("20", "purged", 2)], "60"),
+            log(vec![purged("80", "purged", 2)], "90"),
         ],
     );
 
@@ -779,7 +778,7 @@ fn a_refill_keeps_an_item_whose_purge_has_aged_out_of_the_log() {
             head("60"),
             anchored("60"),
             replay(vec![], "60"),
-            aged_out("30"),
+            aged_out("90"),
         ],
     );
 
@@ -820,9 +819,9 @@ fn a_refill_keeps_what_it_read_of_a_log_cut_off_before_the_head() {
             replay(vec![], "60"),
             scripted::stream(
                 vec![
-                    scripted::copy_marker("stream_cursor", "60"),
+                    scripted::copy_marker("stream_cursor", "90"),
                     anchor_event(),
-                    purged("20", "purged", 2),
+                    purged("80", "purged", 2),
                 ],
                 Then::Break,
             ),
@@ -847,13 +846,13 @@ fn a_refill_reads_the_log_again_where_its_credential_ended_the_read() {
             replay(vec![], "60"),
             scripted::stream(
                 vec![
-                    scripted::copy_marker("stream_cursor", "60"),
+                    scripted::copy_marker("stream_cursor", "90"),
                     anchor_event(),
                     ended_for_its_credential(),
                 ],
                 Then::End,
             ),
-            log(vec![purged("20", "purged", 2)], "60"),
+            log(vec![purged("80", "purged", 2)], "90"),
         ],
     );
 
@@ -889,27 +888,27 @@ fn written(cursor: &str, id: &str, version: i64, title: &str) -> String {
 fn a_refill_keeps_an_item_purged_at_a_later_version_where_the_log_does_not_show_the_version_set_aside()
  {
     for (case, events) in [
-        ("no write", vec![purged("20", "purged", 3)]),
+        ("no write", vec![purged("80", "purged", 3)]),
         (
             "other content at the version set aside",
             vec![
-                written("15", "purged", 2, "theirs"),
-                written("16", "purged", 3, "theirs, again"),
-                purged("20", "purged", 3),
+                written("75", "purged", 2, "theirs"),
+                written("76", "purged", 3, "theirs, again"),
+                purged("80", "purged", 3),
             ],
         ),
         (
             "the content set aside in another life",
             vec![
-                written_as("15", "purged", 2, "purged", "2025-12-01T00:00:00Z"),
-                written("16", "purged", 3, "theirs"),
-                purged("20", "purged", 3),
+                written_as("75", "purged", 2, "purged", "2025-12-01T00:00:00Z"),
+                written("76", "purged", 3, "theirs"),
+                purged("80", "purged", 3),
             ],
         ),
         (
             "the version set aside after the purge",
             vec![
-                purged("20", "purged", 3),
+                purged("80", "purged", 3),
                 written("21", "purged", 2, "purged"),
             ],
         ),
@@ -922,7 +921,7 @@ fn a_refill_keeps_an_item_purged_at_a_later_version_where_the_log_does_not_show_
                 head("60"),
                 anchored("60"),
                 replay(vec![], "60"),
-                log(events, "60"),
+                log(events, "90"),
             ],
         );
 
@@ -946,11 +945,11 @@ fn a_refill_lets_go_of_an_item_purged_at_a_later_version_where_the_log_shows_the
             replay(vec![], "60"),
             log(
                 vec![
-                    written("15", "purged", 2, "purged"),
-                    written("16", "purged", 3, "theirs"),
-                    purged("20", "purged", 3),
+                    written("75", "purged", 2, "purged"),
+                    written("76", "purged", 3, "theirs"),
+                    purged("80", "purged", 3),
                 ],
-                "60",
+                "90",
             ),
         ],
     );
@@ -1032,14 +1031,14 @@ fn a_refill_lets_go_of_an_edge_whose_deletion_the_log_shows_of_the_row_set_aside
     for (case, events) in [
         (
             "the version and content set aside",
-            vec![link_event("20", "edge.deleted", 2, "mine", LINKED_AT)],
+            vec![link_event("80", "edge.deleted", 2, "mine", LINKED_AT)],
         ),
         (
             "a later version over the version set aside",
             vec![
-                link_event("15", "edge.updated", 2, "mine", LINKED_AT),
-                link_event("16", "edge.updated", 3, "theirs", LINKED_AT),
-                link_event("20", "edge.deleted", 3, "theirs", LINKED_AT),
+                link_event("75", "edge.updated", 2, "mine", LINKED_AT),
+                link_event("76", "edge.updated", 3, "theirs", LINKED_AT),
+                link_event("80", "edge.deleted", 3, "theirs", LINKED_AT),
             ],
         ),
     ] {
@@ -1051,7 +1050,7 @@ fn a_refill_lets_go_of_an_edge_whose_deletion_the_log_shows_of_the_row_set_aside
                 head("60"),
                 anchored("60"),
                 replay(vec![], "60"),
-                log(events, "60"),
+                log(events, "90"),
             ],
         );
 
@@ -1069,19 +1068,19 @@ fn a_refill_keeps_an_edge_whose_deletion_the_log_shows_without_proof_of_the_row_
         ("no deletion", vec![]),
         (
             "a later version alone",
-            vec![link_event("20", "edge.deleted", 3, "theirs", LINKED_AT)],
+            vec![link_event("80", "edge.deleted", 3, "theirs", LINKED_AT)],
         ),
         (
             "other content at the version set aside",
             vec![
-                link_event("15", "edge.updated", 2, "theirs", LINKED_AT),
-                link_event("20", "edge.deleted", 3, "theirs", LINKED_AT),
+                link_event("75", "edge.updated", 2, "theirs", LINKED_AT),
+                link_event("80", "edge.deleted", 3, "theirs", LINKED_AT),
             ],
         ),
         (
             "another life",
             vec![link_event(
-                "20",
+                "80",
                 "edge.deleted",
                 2,
                 "mine",
@@ -1097,7 +1096,7 @@ fn a_refill_keeps_an_edge_whose_deletion_the_log_shows_without_proof_of_the_row_
                 head("60"),
                 anchored("60"),
                 replay(vec![], "60"),
-                log(events, "60"),
+                log(events, "90"),
             ],
         );
 
@@ -1127,7 +1126,7 @@ fn refilled_with(core: &Core, server: &Scripted, events: Vec<String>) {
             head("60"),
             anchored("60"),
             replay(vec![], "60"),
-            log(events, "60"),
+            log(events, "90"),
         ],
     );
     hydrate(core).unwrap();
@@ -1141,14 +1140,14 @@ fn a_refill_keeps_an_item_whose_state_this_device_moved_wherever_the_log_shows_i
         ("no purge", vec![]),
         (
             "a purge at the version set aside",
-            vec![purged("20", "moved", 2)],
+            vec![purged("80", "moved", 2)],
         ),
         (
             "a purge at a later version over the version set aside",
             vec![
-                framed("16", "item.state_changed", "moved", 2, "moved"),
-                framed("17", "item.updated", "moved", 3, "theirs"),
-                purged("20", "moved", 3),
+                framed("76", "item.state_changed", "moved", 2, "moved"),
+                framed("77", "item.updated", "moved", 3, "theirs"),
+                purged("80", "moved", 3),
             ],
         ),
     ];
@@ -1159,7 +1158,7 @@ fn a_refill_keeps_an_item_whose_state_this_device_moved_wherever_the_log_shows_i
         let core = owing_a_refill(&server, &["edited", "moved"]);
         unseen_write(&core, "moved", 2, WriteKind::TransitionItem);
         let mut events = moved_purged;
-        events.push(purged("30", "edited", 2));
+        events.push(purged("90", "edited", 2));
 
         refilled_with(&core, &server, events);
 
@@ -1184,7 +1183,7 @@ fn a_refill_keeps_an_item_this_device_moved_to_the_bin_where_the_log_shows_it_pu
     // The witness: what a refill that reads no purge keeps.
     let unpurged = outcome(vec![]);
 
-    assert_eq!(outcome(vec![purged("20", "binned", 2)]), unpurged);
+    assert_eq!(outcome(vec![purged("80", "binned", 2)]), unpurged);
 }
 
 #[cfg(debug_assertions)]
@@ -1239,9 +1238,9 @@ fn a_refill_lets_go_of_an_item_purged_at_a_later_version_where_a_metadata_frame_
         &core,
         &server,
         vec![
-            framed("15", "metadata.changed", "purged", 2, "purged"),
-            framed("16", "item.updated", "purged", 3, "theirs"),
-            purged("20", "purged", 3),
+            framed("75", "metadata.changed", "purged", 2, "purged"),
+            framed("76", "item.updated", "purged", 3, "theirs"),
+            purged("80", "purged", 3),
         ],
     );
 
@@ -1259,11 +1258,125 @@ fn a_refill_keeps_an_item_purged_at_a_later_version_where_a_metadata_frame_shows
         &core,
         &server,
         vec![
-            framed("15", "metadata.changed", "purged", 2, "theirs"),
-            framed("16", "item.updated", "purged", 3, "theirs, again"),
-            purged("20", "purged", 3),
+            framed("75", "metadata.changed", "purged", 2, "theirs"),
+            framed("76", "item.updated", "purged", 3, "theirs, again"),
+            purged("80", "purged", 3),
         ],
     );
 
     assert_eq!(kept(&core), [kept_create("purged")]);
+}
+
+fn holding(server: &Scripted, id: &str) {
+    let mut held = row(id, 2);
+    held["edges"] = json!([]);
+    server.on(
+        &format!("/items/{id}"),
+        vec![scripted::certified(scripted::json(200, &held.to_string()))],
+    );
+}
+
+#[test]
+fn a_refill_compares_the_last_event_an_earlier_one_showed_a_write_by() {
+    for (case, at_the_shown_edit, expected) in [
+        ("the same log", written("20", "purged", 2, "purged"), vec![]),
+        (
+            "a server restored behind the edit",
+            written("20", "elsewhere", 1, "theirs"),
+            vec![kept_create("purged")],
+        ),
+    ] {
+        let server = Scripted::start();
+        let core = owing_a_refill(&server, &["purged"]);
+        server.on(
+            "/events",
+            vec![
+                head("60"),
+                log(vec![written("20", "purged", 2, "purged")], "60"),
+            ],
+        );
+        // Asked after the log and before the copy is replaced.
+        let key = scripted::json(200, r#"{"type_permissions":{"core.note":"read"}}"#);
+        server.on(
+            "/keys/current",
+            vec![
+                scripted::unnamed(503, "unavailable"),
+                scripted::certified(key),
+            ],
+        );
+        hydrate(&core).unwrap_err();
+
+        server.on(
+            "/events",
+            vec![
+                head("60"),
+                replay(vec![at_the_shown_edit], "60"),
+                replay(vec![], "60"),
+            ],
+        );
+        hydrate(&core).unwrap();
+
+        assert_eq!(kept(&core), expected, "{case}");
+    }
+}
+
+#[test]
+fn a_hydration_compares_what_it_set_aside_where_the_log_ages_out_before_it_is_read_to_its_head() {
+    for (case, held, expected) in [
+        ("held", true, vec![]),
+        ("lost", false, vec![kept_create("purged")]),
+    ] {
+        let server = Scripted::start();
+        let core = hydrating(&server, &["purged"]);
+        if held {
+            holding(&server, "purged");
+        }
+        server.on(
+            "/events",
+            vec![
+                head("60"),
+                scripted::stream(
+                    vec![
+                        scripted::copy_marker("stream_cursor", "60"),
+                        anchor_event(),
+                        written("20", "purged", 2, "purged"),
+                    ],
+                    Then::Break,
+                ),
+                aged_out("30"),
+                replay(vec![], "60"),
+            ],
+        );
+
+        hydrate(&core).unwrap();
+
+        assert_eq!(kept(&core), expected, "{case}");
+    }
+}
+
+#[test]
+fn a_hydration_fills_past_an_event_of_a_written_item_that_it_cannot_read() {
+    let server = Scripted::start();
+    let core = hydrating(&server, &["purged"]);
+    holding(&server, "purged");
+    let unreadable = json!({"event_type": "item.updated", "item": {"id": "purged"}});
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            log(
+                vec![scripted::event(
+                    "20",
+                    "item.updated",
+                    &unreadable.to_string(),
+                )],
+                "60",
+            ),
+            replay(vec![], "60"),
+        ],
+    );
+
+    hydrate(&core).unwrap();
+
+    assert!(kept(&core).is_empty(), "{:?}", kept(&core));
 }

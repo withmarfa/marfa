@@ -267,6 +267,7 @@ pub(crate) fn drop_item(conn: &Connection, item: &str) -> Result<()> {
 pub(crate) fn owe_again(conn: &Connection) -> Result<()> {
     crate::restored_rows::hold_named(conn, None)?;
     crate::row_writes::forget_all(conn)?;
+    crate::row_writes::forget_seen(conn)?;
     conn.execute_batch(
         "DELETE FROM table_rows;
          DELETE FROM rows_reread;
@@ -869,7 +870,7 @@ fn advance(
                 return Ok(false);
             }
             // A table an upgrade owes still holds its rows.
-            crate::restored_rows::hold_named(tx, Some((item, table)))?;
+            crate::restored_rows::hold_apart(tx, Some((item, table)))?;
             empty_rows(tx, item, table)?;
             match next {
                 WHOLE => become_whole(tx, item, table)?,

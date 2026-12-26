@@ -80,6 +80,13 @@ impl LogProgress {
 }
 
 impl LogPosition {
+    /// Whether the log can be read on from here. A cursor before any event has nothing to compare, but the log since it can still show receipts.
+    pub(crate) fn reads_on(&self) -> bool {
+        self.fingerprint.is_some()
+            || self.anchor.is_some()
+            || crate::reach::cursor(&self.cursor) == Some(0)
+    }
+
     /// The cursor a read of the log starts from, with the fingerprint and anchor it compares.
     pub(crate) fn reading(&self) -> (String, Option<String>, Option<(u64, String)>) {
         match &self.progress {
@@ -93,32 +100,32 @@ impl LogPosition {
     }
 }
 
-/// Keeps the cursor about to be dropped; a copy with none keeps the position an earlier expiry kept.
-pub(crate) fn keep_log_position(conn: &Connection) -> Result<(), CoreError> {
+/// Where the copy stands in the log: at the cursor it holds, or the one it owes a refill from.
+pub(crate) fn place_in_log(conn: &Connection) -> Result<Option<LogPosition>, CoreError> {
     let instance = meta_get(conn, META_INSTANCE_ID)?.filter(|instance| !instance.is_empty());
-    let anchor = super::restored::anchor(conn)?;
     let held = match meta_get(conn, META_EVENT_CURSOR)? {
         Some(cursor) => Some((cursor, cursor_fingerprint(conn)?)),
         None => super::refill(conn)?.map(|refill| (refill.cursor, refill.fingerprint)),
     };
     let (Some(instance), Some((cursor, fingerprint))) = (instance, held) else {
-        return Ok(());
+        return Ok(None);
     };
-    // A cursor before any event has nothing to compare, but the log since it can still show receipts.
-    if fingerprint.is_none() && anchor.is_none() && crate::reach::cursor(&cursor) != Some(0) {
-        return forget_log_position(conn);
+    Ok(Some(LogPosition {
+        instance,
+        cursor,
+        fingerprint,
+        anchor: super::restored::anchor(conn)?,
+        progress: None,
+    }))
+}
+
+/// Keeps the cursor about to be dropped; a copy with none keeps the position an earlier expiry kept.
+pub(crate) fn keep_log_position(conn: &Connection) -> Result<(), CoreError> {
+    match place_in_log(conn)? {
+        Some(place) if !place.reads_on() => forget_log_position(conn),
+        Some(place) => meta_set(conn, META_LOG_POSITION, &serde_json::to_string(&place)?),
+        None => Ok(()),
     }
-    meta_set(
-        conn,
-        META_LOG_POSITION,
-        &serde_json::to_string(&LogPosition {
-            instance,
-            cursor,
-            fingerprint,
-            anchor,
-            progress: None,
-        })?,
-    )
 }
 
 pub(crate) fn log_position(conn: &Connection) -> Result<Option<LogPosition>, CoreError> {

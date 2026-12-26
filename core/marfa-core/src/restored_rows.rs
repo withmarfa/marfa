@@ -843,10 +843,15 @@ pub(crate) fn hold_replaced(
     Ok(())
 }
 
+/// Sets rows aside with no comparison owed (`device/rows-answered-since-hydration`).
+pub(crate) fn hold_apart(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> {
+    let_go_shown(conn, only)?;
+    aside::hold(conn, only)
+}
+
 /// Keeps what the server may have lost of the rows a clear of the copy, or of the table `only` names, would take (`device/restored-checked-before-clear`, `device/shown-rows-set-aside`).
 pub(crate) fn hold_named(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> {
-    let_go_shown(conn, only)?;
-    aside::hold(conn, only)?;
+    hold_apart(conn, only)?;
     let mut named: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     let mut query = conn.prepare_cached(
         "SELECT DISTINCT item_id, name, CASE removal WHEN 0 THEN id END FROM row_receipts
