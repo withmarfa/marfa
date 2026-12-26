@@ -6706,6 +6706,62 @@ describe("an edit behind an edit of the same item", () => {
     ).toEqual(["elsewhere", "elsewhere"]);
   });
 
+  it("bases what is typed over text the server did not take on the version that text was typed on, where it hides another device's", async () => {
+    for (const { taken, withdrawn, asRead } of [
+      { taken: "blocked", withdrawn: false, asRead: false },
+      { taken: "blocked", withdrawn: true, asRead: true },
+      { taken: "refused", withdrawn: false, asRead: true },
+    ]) {
+      const at = `${taken}, withdrawn ${String(withdrawn)}`;
+      const run = await startHarness("typed-over-not-taken");
+      harness = run;
+      const { device, server } = run;
+      scriptHydration(server, { head: "10", items: rows() });
+      const { edges: _edges, ...theirs } = wireItem({
+        id: HELD.id,
+        version: HELD.version + 1,
+        properties: { title: "held", body: "theirs" },
+      });
+      server.copyAnswer(
+        "GET",
+        "/events",
+        copyReplay("11", [copyItemEvent("11", "item.updated", theirs)]),
+      );
+      expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
+      await edit(device, HELD.id, { body: "mine" }, HELD.version);
+      expect((await device.catchUp()).ok).toBe(true);
+      const door = scriptDoor(run, {
+        refuse: (_id, nth) => {
+          if (nth !== 1) return undefined;
+          return taken === "blocked"
+            ? answers.keyReused()
+            : refusal(400, "validation_error", "not an edit this takes");
+        },
+      });
+      elsewhere(door, HELD.id, { body: "theirs" });
+      const first = await drained(device);
+      expect(verdictsOf(first, "update_item", HELD.id), at).toEqual([taken]);
+      const [not] = first.verdicts;
+      if (withdrawn)
+        expect((await device.withdraw(not?.id ?? "")).ok, at).toBe(true);
+      // The witness: the editor names the version that holds their body.
+      const typed = await device.update(HELD.id, {
+        properties: { body: "mine and more" },
+        version: HELD.version + 1,
+        asRead,
+      });
+      expect(typed.ok, JSON.stringify(typed)).toBe(true);
+      const report = await drained(device);
+
+      expect(verdictsOf(report, "update_item", HELD.id), at).toEqual([
+        "conflicted",
+      ]);
+      expect(door.rows.get(HELD.id)?.properties.body, at).toBe("theirs");
+      expect(copies(door), at).toEqual(["mine and more"]);
+      await run.stop();
+    }
+  });
+
   it("leaves a change another device makes between two edits for the server to merge or conflict", async () => {
     harness = await hydratedHarness("edit-between-sends", { items: rows() });
     const { device } = harness;

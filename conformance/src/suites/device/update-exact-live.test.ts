@@ -343,8 +343,9 @@ it("refuses a queued exact edit made over this copy's own waiting text once anot
     fate = "pass";
     value(await a.catchUp());
     const shown = await held(a, id);
+    // The version of the conflict comes with its answer (`device/catch-up-own-conflict`).
     expect(shown, at).toMatchObject({
-      version: read + 2,
+      version: read + 1,
       properties: { body: "mine" },
     });
     value(

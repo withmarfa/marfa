@@ -9,22 +9,22 @@ use crate::model::{Draft, Edit};
 use crate::scripted::{self, Answer as Scripted, Seen, Then};
 use crate::tier_tests::make_library_copy;
 
-type Properties = Map<String, Value>;
+pub(super) type Properties = Map<String, Value>;
 
-const THEIRS: &str = "01a00000-0000-7000-8000-000000000000";
-const FIELDS: [&str; 2] = ["title", "body"];
+pub(super) const THEIRS: &str = "01a00000-0000-7000-8000-000000000000";
+pub(super) const FIELDS: [&str; 2] = ["title", "body"];
 
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 
 impl Rng {
-    fn below(&mut self, most: u64) -> u64 {
+    pub(super) fn below(&mut self, most: u64) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0 % most
     }
 
-    fn one_in(&mut self, odds: u64) -> bool {
+    pub(super) fn one_in(&mut self, odds: u64) -> bool {
         self.below(odds) == 0
     }
 }
@@ -39,14 +39,14 @@ fn print_of(properties: &Properties, key: Option<&str>) -> Option<String> {
     )
 }
 
-struct Row {
-    key: Option<String>,
-    versions: Vec<Properties>,
-    updated: u64,
+pub(super) struct Row {
+    pub(super) key: Option<String>,
+    pub(super) versions: Vec<Properties>,
+    pub(super) updated: u64,
 }
 
 impl Row {
-    fn now(&self) -> &Properties {
+    pub(super) fn now(&self) -> &Properties {
         self.versions.last().unwrap()
     }
 
@@ -55,8 +55,9 @@ impl Row {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Fault {
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub(super) enum Fault {
+    #[default]
     None,
     CopiesDropped,
     CopiesRefused,
@@ -64,20 +65,29 @@ enum Fault {
     ReadsDropped,
 }
 
-struct Server {
-    rows: HashMap<String, Row>,
-    events: Vec<Value>,
-    clock: u64,
-    kept: HashMap<String, (u16, Value)>,
-    fault: Fault,
-    lose: bool,
+#[derive(Default)]
+pub(super) struct Server {
+    pub(super) rows: HashMap<String, Row>,
+    pub(super) events: Vec<Value>,
+    pub(super) clock: u64,
+    pub(super) kept: HashMap<String, (u16, Value)>,
+    pub(super) fault: Fault,
+    pub(super) lose: bool,
     // What the copy showed where a person typed each value.
-    over: HashMap<String, Vec<Value>>,
-    landed: HashSet<String>,
-    wrong: Vec<String>,
+    pub(super) over: HashMap<String, Vec<Value>>,
+    pub(super) landed: HashSet<String>,
+    pub(super) wrong: Vec<String>,
+    // Whose request is being answered, as the first word of each value they type.
+    pub(super) asked_by: &'static str,
+    went_back: bool,
 }
 
 impl Server {
+    pub(super) fn served(&self, id: &str, version: i64) -> Option<&Properties> {
+        let at = usize::try_from(version - 1).ok()?;
+        self.rows.get(id)?.versions.get(at)
+    }
+
     fn shown(&self, id: &str) -> Value {
         let row = &self.rows[id];
         json!({
@@ -91,7 +101,7 @@ impl Server {
         })
     }
 
-    fn write(&mut self, id: &str, properties: Properties) {
+    pub(super) fn write(&mut self, id: &str, properties: Properties) {
         for value in properties.values().filter_map(Value::as_str) {
             self.landed.insert(value.into());
         }
@@ -105,6 +115,20 @@ impl Server {
             "metadata": { "tags": [] }, "listed": true,
         });
         self.events.push(payload);
+    }
+
+    // Puts the server back to where it stood `back` writes ago.
+    pub(super) fn restore(&mut self, back: usize) {
+        for event in self.events.split_off(self.events.len() - back).iter().rev() {
+            let id = event["item"]["id"].as_str().unwrap();
+            let row = self.rows.get_mut(id).unwrap();
+            row.versions.pop();
+            if row.versions.is_empty() {
+                self.rows.remove(id);
+            }
+        }
+        self.kept.clear();
+        self.went_back = true;
     }
 
     fn typed_over(&self, value: &Value, was: &Value) -> bool {
@@ -127,9 +151,7 @@ impl Server {
                 json!({ "error": { "code": code, "message": code }, "current": self.shown(id) });
             (409, error)
         };
-        let ancestor = usize::try_from(named - 1)
-            .ok()
-            .and_then(|at| self.rows[id].versions.get(at));
+        let ancestor = self.served(id, named);
         let proven = ancestor.filter(|ancestor| {
             body["fingerprint"].is_null()
                 || body["fingerprint"].as_str().map(str::to_string)
@@ -187,7 +209,14 @@ impl Server {
         };
         for field in FIELDS {
             let [was, now] = [&current, &next].map(|held| held.get(field).unwrap_or(&Value::Null));
-            if !same(was, now) && is_theirs(was) && !self.typed_over(now, was) {
+            // A conflicted copy starts from the item, which keeps what the copy took of it.
+            let copied = id != THEIRS
+                && same(
+                    was,
+                    self.rows[id].versions[0].get(field).unwrap_or(&Value::Null),
+                );
+            let anothers = writer(was).is_some_and(|writer| writer != self.asked_by) && !copied;
+            if !same(was, now) && anothers && !self.typed_over(now, was) {
                 self.wrong
                     .push(format!("{now} replaced {was}, which its person never saw"));
             }
@@ -203,7 +232,7 @@ impl Server {
         (200, answer)
     }
 
-    fn make(&mut self, id: &str, key: Option<String>, properties: Properties) {
+    pub(super) fn make(&mut self, id: &str, key: Option<String>, properties: Properties) {
         self.rows.insert(
             id.into(),
             Row {
@@ -233,6 +262,14 @@ impl Server {
             self.make(&id, None, sent);
             return (201, json!({ "item": self.shown(&id) }));
         }
+        if let Some(id) = id.filter(|_| body.get("source_id").is_none()) {
+            if self.rows.contains_key(&id) {
+                let error = json!({ "error": { "code": "item_exists", "message": "exists", "details": { "existing_id": id } } });
+                return (409, error);
+            }
+            self.make(&id, None, sent);
+            return (201, json!({ "item": self.shown(&id) }));
+        }
         let next = conflict::laid_over(self.rows[THEIRS].now(), &sent, false);
         let stands = same(
             &next.clone().into(),
@@ -247,7 +284,7 @@ impl Server {
         )
     }
 
-    fn answer(&mut self, seen: &Seen) -> Scripted {
+    pub(super) fn answer(&mut self, seen: &Seen) -> Scripted {
         let path: Vec<&str> = seen.path.trim_matches('/').split('/').collect();
         let body: Value = serde_json::from_slice(&seen.body).unwrap_or_default();
         let write =
@@ -263,7 +300,13 @@ impl Server {
             let replayed = self.kept.contains_key(&key);
             let (status, answer) = match self.kept.get(&key) {
                 Some(kept) => kept.clone(),
-                None if seen.method == "PATCH" => self.edit(path[1], &body),
+                None if seen.method == "PATCH" && self.rows.contains_key(path[1]) => {
+                    self.edit(path[1], &body)
+                }
+                None if seen.method == "PATCH" => {
+                    let gone = json!({ "error": { "code": "item_not_found", "message": "gone" } });
+                    (404, gone)
+                }
                 None => self.create(&body),
             };
             self.kept.insert(key, (status, answer.clone()));
@@ -325,7 +368,7 @@ impl Server {
                 let found = json!({ "data": [item], "tombstones": [] });
                 scripted::json(200, &found.to_string())
             }
-            ["items", id, "versions"] => {
+            ["items", id, "versions"] if self.rows.contains_key(*id) => {
                 let row = &self.rows[*id];
                 let data: Vec<Value> = (1..)
                     .zip(&row.versions)
@@ -358,7 +401,7 @@ impl Server {
             return scripted::stream(vec![cursor], Then::End);
         };
         let from: usize = from.parse().unwrap();
-        let head = head.max(from);
+        let head = if self.went_back { head } else { head.max(from) };
         let mut frames = vec![scripted::copy_marker("stream_cursor", &head.to_string())];
         for (at, payload) in self.events.iter().enumerate().skip(from + 1 - FIRST) {
             frames.push(scripted::event(
@@ -372,10 +415,9 @@ impl Server {
     }
 }
 
-fn is_theirs(value: &Value) -> bool {
-    value
-        .as_str()
-        .is_some_and(|value| value.starts_with("their"))
+// The first word of each value says who typed it.
+fn writer(value: &Value) -> Option<&str> {
+    value.as_str()?.split(' ').next()
 }
 
 // The item as an editor opened it.
@@ -401,7 +443,7 @@ struct Run {
     _answers: scripted::Scripted,
 }
 
-fn opened(store: &tempfile::TempDir, url: &str) -> Core {
+pub(super) fn opened(store: &tempfile::TempDir, url: &str) -> Core {
     let server = crate::Server {
         url: url.into(),
         key: "k".into(),
@@ -416,15 +458,8 @@ fn opened(store: &tempfile::TempDir, url: &str) -> Core {
 impl Run {
     fn new(seed: u64, wide: bool) -> Run {
         let mut rows = Server {
-            rows: HashMap::new(),
-            events: Vec::new(),
-            clock: 0,
-            kept: HashMap::new(),
-            fault: Fault::None,
-            lose: false,
-            over: HashMap::new(),
-            landed: HashSet::new(),
-            wrong: Vec::new(),
+            asked_by: "my",
+            ..Default::default()
         };
         let theirs = json!({ "title": "their title", "body": "their body" });
         rows.make(

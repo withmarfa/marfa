@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
 
 use super::address::Shape;
@@ -29,6 +30,8 @@ pub(super) struct AnsweredAt<'a> {
     /// The fingerprint of `version`, as the answer gave it.
     pub(super) print: Option<String>,
     pub(super) landed: Option<Landed>,
+    // `typed_on_the_server`
+    pub(super) fresh: HashSet<String>,
 }
 
 // A create landed by its natural key on an item it may not have made.
@@ -117,7 +120,9 @@ pub(super) fn move_edits_behind(
                     };
                 if onto {
                     version
-                } else if let Some(back) = back_to(conn, row, &id, base)? {
+                } else if !at.fresh.contains(&id)
+                    && let Some(back) = back_to(conn, row, &id, base)?
+                {
                     back
                 } else {
                     continue;
@@ -160,21 +165,23 @@ pub(super) fn move_edits_to_copy(
             held.map(|value| (field.clone(), value.clone()))
         })
         .collect();
-    follow_copy(conn, row, &answer.item.id, copy, copied)
+    follow_copy(conn, row, &answer.item, copy, copied)
 }
 
 pub(super) fn follow_copy(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,
-    item: &str,
+    item: &WireItem,
     copy: &str,
     mut copied: Properties,
 ) -> Result<()> {
     if copied.is_empty() {
         return Ok(());
     }
+    let in_folder = store::restored::in_folder(conn)?;
+    let mut ahead = vec![row.id.clone()];
     let mut moved = None;
-    for (id, _) in store::edits_behind(conn, row, item)? {
+    for (id, _) in store::edits_behind(conn, row, &item.id)? {
         let Some(changed) = continues(conn, &id, &copied)? else {
             continue;
         };
@@ -184,20 +191,25 @@ pub(super) fn follow_copy(
         if store::replaces_properties(&before.body) {
             store::set_unsent_payload(conn, &id, &store::as_merge(conn, &before)?.to_string())?;
         }
+        let apart = store::KeptApart {
+            fields: Some(changed.keys().cloned().collect()),
+            left: Some(item.version),
+            ahead: ahead.clone(),
+        };
+        store::note_own_text(conn, &before, Some(&apart))?;
         store::readdress_item_edit(conn, &id, copy)?;
         store::restored::forget_recovery(conn, &id)?;
         store::move_edit(conn, &id, 1, None)?;
         moved.get_or_insert(before);
+        if !in_folder {
+            crate::body::rule::derive_from_copy(conn, copy, &item.r#type, &id)?;
+        }
+        ahead.push(id);
         copied.extend(changed);
     }
     // Once for all the moved edits: each rewrites a whole row.
     if let Some(before) = moved {
-        store::put_back(conn, &before)?;
-        if store::item_held(conn, copy)? {
-            store::hold_beneath_item(conn, copy)?;
-            let catalog = crate::catalog::load(conn)?;
-            store::lay_waiting_writes_over(conn, copy, &|laid| catalog.indexing(laid))?;
-        }
+        store::lay_moved(conn, &before, copy)?;
     }
     Ok(())
 }
@@ -242,6 +254,7 @@ fn continues(
         .flat_map(|properties| properties.keys().map(String::as_str))
         .chain(store::cleared(&body));
     let mut changed = serde_json::Map::new();
+    let mut goes_on = false;
     for key in carried {
         let Some(value) = sent_value(&body, key) else {
             continue;
@@ -252,12 +265,15 @@ fn continues(
         if value == was {
             continue;
         }
-        if copied.get(key) != Some(was) {
-            return Ok(None);
+        match copied.get(key) {
+            Some(copied) if copied == was => goes_on = true,
+            // An editor's save goes whole to the copy that its text is on.
+            None if read["as_read"] == true => {}
+            _ => return Ok(None),
         }
         changed.insert(key.to_string(), value.clone());
     }
-    Ok((!changed.is_empty()).then_some(changed))
+    Ok(goes_on.then_some(changed))
 }
 
 fn move_deletes_behind(
@@ -346,12 +362,47 @@ pub(super) fn move_edits_back(conn: &rusqlite::Connection, row: &QueuedWrite) ->
         return Ok(());
     }
     let print = store::base_fingerprint(conn, &row.id)?;
+    let fresh = typed_on_the_server(conn, row, subject)?;
     for (id, base) in store::edits_behind(conn, row, subject)? {
-        if let Some(back) = back_to(conn, row, &id, base)? {
+        if !fresh.contains(&id)
+            && let Some(back) = back_to(conn, row, &id, base)?
+        {
             store::move_edit_printed(conn, &id, back, None, print.as_deref())?;
         }
     }
     Ok(())
+}
+
+// The edits behind `row`, once answered, that were typed on the server's item: the stream can bring that before the answer is taken. Call before any edit goes to the conflicted copy, which notes where it was shown.
+fn typed_on_the_server(
+    conn: &rusqlite::Connection,
+    row: &QueuedWrite,
+    subject: &str,
+) -> Result<HashSet<String>> {
+    let mut typed = HashSet::new();
+    let answered = store::queued_write(conn, &row.id)?.is_some_and(|row| !store::waits(&row));
+    if !answered
+        || row.kind != WriteKind::UpdateItem
+        || store::refused_when_moved(conn, &row.id)?
+        || store::restored::in_folder(conn)?
+    {
+        return Ok(typed);
+    }
+    let mut over: Vec<store::ShownOver> = Vec::new();
+    for (id, base) in store::edits_behind(conn, row, subject)? {
+        let Some((base, edit)) = base.zip(store::queued_write(conn, &id)?) else {
+            continue;
+        };
+        if Some(base) <= row.base_version
+            || over.iter().any(|own| own.at(base))
+            || !store::own_text_at(conn, subject, base)?.is_empty()
+        {
+            over.extend(store::shown_over(conn, &edit)?);
+        } else {
+            typed.insert(id);
+        }
+    }
+    Ok(typed)
 }
 
 /// An edit sharing a property with `row` took that value from `row`, not
@@ -757,6 +808,7 @@ pub(super) fn settle_success(
                                 made,
                                 print: Some(parsed.edge.fingerprint()),
                                 landed: None,
+                                fresh: HashSet::new(),
                             },
                         )?;
                         store::move_edge_deletes_behind(tx, row, &parsed.edge)?;
@@ -872,6 +924,7 @@ pub(super) fn land_item_answer(
         take_answered_edges(conn, &parsed.item)?;
         create_edges::owe(conn, row, &parsed.item)?;
     }
+    let fresh = typed_on_the_server(conn, row, &parsed.item.id)?;
     if verdict == Verdict::Conflicted && row.kind == WriteKind::UpdateItem {
         move_edits_to_copy(conn, row, parsed)?;
     }
@@ -887,6 +940,7 @@ pub(super) fn land_item_answer(
             made,
             print: parsed.item.fingerprint(),
             landed,
+            fresh,
         },
     )?;
     if matches!(verdict, Verdict::Accepted | Verdict::Merged) {

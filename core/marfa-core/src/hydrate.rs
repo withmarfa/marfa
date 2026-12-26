@@ -332,6 +332,7 @@ fn attempt(
             if moved {
                 store::restored::release_held_back(&tx)?;
                 store::restored::forget_receipts(&tx)?;
+                store::forget_own_text(&tx)?;
             } else if not_in_place == Some(HydrateRestart::HeadPastLog.as_str()) {
                 if !store::restored::restore_held(&tx)? {
                     store::restored::hold_copy(&tx)?;

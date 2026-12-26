@@ -54,7 +54,9 @@ pub(crate) fn update_in(
         && let Some(after) = store::item_by_id(tx, id)?
     {
         let old = body::rule::body_of(&catalog, &before).to_string();
-        if completeness != Completeness::Complete
+        if let Some(copy) = queued.item_id.as_deref().filter(|item| *item != id) {
+            body::rule::derive_from_copy(tx, copy, &before.r#type, &queued.id)?;
+        } else if completeness != Completeness::Complete
             || edit.base_version.is_some_and(|base| base < before.version)
         {
             body::rule::derive_on_answer(tx, id, &old, &queued.id)?;
@@ -620,20 +622,23 @@ pub(crate) fn queue_update(
     if let Some(r#type) = &edit.r#type {
         refuse_system_type(r#type)?;
     }
-    let Some(base) = edit.base_version else {
+    let Some(named) = edit.base_version else {
         return Err(CoreError::Invalid(format!(
             "an update to {id} carries no version; name the version the edit was based on"
         )));
     };
+    let base = named;
+    // A folder judges what its files were read at by a record of its own.
+    let in_folder = store::restored::in_folder(tx)?;
+    let as_read = based == Based::AsRead && !in_folder;
     let shown_over =
         base < 0 && base == -held.version && !store::restored::waiting_copies(tx, id)?.is_empty();
     // `queue-and-verdicts/waiting-copy-late-save-kept`
-    let late = based == Based::AsRead
+    let late = as_read
         && !edit.exact
         && !shown_over
         && held.version > 0
-        && (base < 0 || base == 0 && store::copy_kept(tx, id)?)
-        && !store::restored::in_folder(tx)?;
+        && (base < 0 || base == 0 && store::copy_kept(tx, id)?);
     let base = if shown_over || late {
         held.version
     } else {
@@ -701,7 +706,7 @@ pub(crate) fn queue_update(
     // An unchanged type or tier is not sent: the drain reads one in a sent
     // edit as a move, and lets the row go where its answer is outside the
     // slice.
-    let edit = &Edit {
+    let mut edit = Edit {
         r#type: edit.r#type.clone().filter(|r#type| *r#type != held.r#type),
         tier: edit.tier.filter(|tier| Some(*tier) != held.tier),
         properties: catalog.coerced_properties(
@@ -724,6 +729,16 @@ pub(crate) fn queue_update(
             .map(|(_, name)| name.clone())
             .collect(),
         ..edit.clone()
+    };
+    let over = if as_read && !edit.exact && !shown_over && named <= held.version {
+        crate::drain::typed_over(tx, &held, named, &mut edit)?
+    } else {
+        None
+    };
+    let edit = &edit;
+    let (base, late) = match &over {
+        Some(_) => (held.version, false),
+        None => (base, late),
     };
     if let Some(r#type) = edit.r#type.as_ref().filter(|r#type| !catalog.known(r#type)) {
         return Err(CoreError::UnknownType {
@@ -804,16 +819,27 @@ pub(crate) fn queue_update(
     // Recorded only where based on the held version: an edit based on an
     // earlier one was not made against the copy's row. A whole-properties
     // edit also changes every property it leaves out.
-    let read = (base == held.version && !late).then(|| {
-        let cleared = held.properties.keys().filter(|_| edit.replace_properties);
-        serde_json::json!({
-            "properties": projected
+    let read = match &over {
+        Some(over) => over.was.clone(),
+        None => (base == held.version && !late).then(|| {
+            let cleared = held.properties.keys().filter(|_| edit.replace_properties);
+            projected
                 .keys()
                 .chain(cleared)
                 .chain(&edit.clear_properties)
-                .map(|key| (key.clone(), held.properties.get(key).cloned().unwrap_or(Value::Null)))
-                .collect::<serde_json::Map<String, Value>>(),
-        })
+                .map(|key| {
+                    let was = held.properties.get(key).cloned();
+                    (key.clone(), was.unwrap_or(Value::Null))
+                })
+                .collect()
+        }),
+    };
+    let read = read.map(|properties| {
+        let mut read = serde_json::json!({ "properties": properties });
+        if as_read {
+            read["as_read"] = true.into();
+        }
+        read
     });
     let mut next = held.clone();
     if edit.replace_properties && read.is_some() {
@@ -874,7 +900,7 @@ pub(crate) fn queue_update(
         &written,
         &held.properties,
     )?;
-    if base == held.version && !store::unanswered_keyed_create(tx, &held)? {
+    if base == held.version && over.is_none() && !store::unanswered_keyed_create(tx, &held)? {
         catalog.validate_merged(
             &next.r#type,
             &next.properties,
@@ -917,10 +943,21 @@ pub(crate) fn queue_update(
         store::refuse_when_moved(tx, &queued.id)?;
     }
     // On 0 the edit waits for the create's answer, which judges it.
-    if late {
+    if let Some(over) = &over {
+        crate::drain::place_over(tx, &queued, named, over)?;
+    } else if late {
         crate::drain::keep_late(tx, &queued)?;
     } else if base > 0 && read.is_some() {
         crate::drain::place_queued(tx, &queued)?;
+    }
+    let queued = store::queued_write(tx, &queued.id)?
+        .ok_or_else(|| CoreError::Store(format!("the queued write {} is gone", queued.id)))?;
+    let on = queued.base_version;
+    if !in_folder
+        && queued.item_id.as_deref() == Some(id)
+        && (Some(named), on) != (on, Some(held.version))
+    {
+        store::record_read_at(tx, &queued.id, named, held.version)?;
     }
     Ok(queued)
 }
@@ -940,7 +977,7 @@ impl Core {
         self.noting_limit_refusal(self.write_update(id, edit, Based::OnHeld, Body::Read))
     }
 
-    /// The base may be a version earlier than the one held, which the server merges against, so another device's write since is kept. A base of 0 on an item this copy created is read as the version the server gave that create. An edit read at a base below 0 that the item no longer shows, or at 0 before an edit of the item became a conflicted copy, becomes a conflicted copy of its own.
+    /// The base may be a version earlier than the one held, which the server merges against, so another device's write since is kept. A base of 0 on an item this copy created is read as the version the server gave that create. Where the copy showed this copy's own text over another writer's at that version, the edit never replaces the other text: it goes to the conflicted copy that keeps the own text, whose id the returned write then names, or becomes a conflicted copy.
     pub fn update_item_as_read(&self, id: &str, edit: &Edit) -> Result<QueuedWrite> {
         self.lock.refuse_unless_writer()?;
         self.noting_limit_refusal(self.write_update(id, edit, Based::AsRead, Body::Read))

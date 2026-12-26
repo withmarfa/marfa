@@ -104,8 +104,14 @@ fn record_verdict_inner(
     id: &str,
     answered: &Answered<'_>,
 ) -> Result<(), CoreError> {
-    let already_accepted =
-        queued_write(conn, id)?.is_some_and(|row| row.verdict == Some(Verdict::Accepted));
+    let row = queued_write(conn, id)?;
+    let already_accepted = (row.as_ref()).is_some_and(|row| row.verdict == Some(Verdict::Accepted));
+    if !matches!(answered.verdict, Verdict::Blocked | Verdict::Dead)
+        && let Some(row) = &row
+    {
+        let apart = super::KeptApart::by(conn, answered)?;
+        super::own_text::note_own_text(conn, row, apart.as_ref())?;
+    }
     let ends = edge_write_ends(conn, id)?;
     let changed = conn.execute_cached(
         &format!(
@@ -571,6 +577,13 @@ pub fn release_tracking_instance_changes(
     if refused_by_dependency && waits_for_withdrawn(conn, id)? {
         return Ok(false);
     }
+    // Released, it waits to become a conflicted copy.
+    if verdict == Some(Verdict::Blocked)
+        && reason.as_deref() == Some(BlockedReason::AncestorUnavailable.as_str())
+        && let Some(write) = queued_write(conn, id)?
+    {
+        super::own_text::note_own_text(conn, &write, None)?;
+    }
     let batch = crate::row_writes::batch_of(conn, id)?;
     for write in &batch {
         refuse_released_while_removing(conn, write)?;
@@ -822,6 +835,7 @@ pub fn withdraw_landed(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreE
 
 fn remove(conn: &Connection, row: &QueuedWrite, put: bool) -> Result<(), CoreError> {
     let ends = edge_write_ends(conn, &row.id)?;
+    super::own_text::note_own_text(conn, row, None)?;
     conn.execute_cached("DELETE FROM queue WHERE id = ?1", [&row.id])?;
     meta_delete(conn, &effect_key(&row.id))?;
     forget_write_state(conn, &row.id)?;
