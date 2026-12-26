@@ -368,6 +368,47 @@ describe("what a restore lost, put back", () => {
     },
     TIMEOUT,
   );
+
+  it(
+    "withdraws a released trash that waits for the move out of the folder",
+    async () => {
+      const on = await restored({
+        held: [["P", "C"]],
+        does: ["move P>C to Q>C", "bin P"],
+        leaves: ["P trashed", "Q>C parent-of"],
+      });
+      const [, bin] = await kept(on);
+      const id = bin?.id ?? "";
+      value(await on.w.device.release({ id }));
+      await drained(on);
+      expect(value(await on.w.device.withdraw(id))).toEqual([id]);
+      value(await on.w.device.release({ reason: "server_restored" }));
+      await drained(on);
+      expect(await stands(on)).toEqual(["Q>C parent-of"]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "puts back a removal whose trash another client made meanwhile",
+    async () => {
+      const on = await restored({
+        held: [["A", "C", "references"]],
+        does: ["bin C", "unlink A>C"],
+        leaves: ["C trashed"],
+      });
+      const { id, version } = (
+        await on.w.client().getItem(on.ids.get("C") ?? "")
+      ).data.item;
+      expect((await on.w.client().deleteItem(id, { version })).ok).toBe(true);
+      await caughtUp(on);
+      value(await on.w.device.release({ reason: "server_restored" }));
+      await drained(on);
+      await drained(on);
+      expect(await stands(on)).toEqual(["C trashed"]);
+    },
+    TIMEOUT,
+  );
 });
 
 // A drain that reads nothing back, as where the connection ends once the writes are answered.
@@ -439,6 +480,29 @@ describe("what a person takes back before the device finds the restore", () => {
   );
 
   it(
+    "takes up the last of the links the server refused in one place",
+    async () => {
+      const on = await shelf("restored-refused-links", [["P", "C"]]);
+      const image = await on.w.original.image();
+      await queued(on, "unlink P>C");
+      value(await on.w.device.drain());
+      await on.w.restore(image);
+      for (const link of ["link Q>C", "link R>C"]) {
+        await queued(on, link);
+        const { verdicts } = value(await on.w.device.drain());
+        expect(verdicts.map((write) => write.reason)).toEqual([
+          "edge_constraint_violation",
+        ]);
+      }
+      await caughtUp(on);
+      value(await on.w.device.release({ reason: "server_restored" }));
+      value(await on.w.device.drain());
+      expect(await stands(on)).toEqual(["R>C parent-of"]);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "keeps nothing of a refused link the person then removed",
     async () => {
       const on = await shelf("restored-refused-removed", [["P", "C"]]);
@@ -456,6 +520,24 @@ describe("what a person takes back before the device finds the restore", () => {
       value(await on.w.device.release({ reason: "server_restored" }));
       value(await on.w.device.drain());
       expect(await stands(on)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "sends an edit made before the device found the restore, once the item is out of the bin again",
+    async () => {
+      const on = await shelf("restored-unsent-edit", []);
+      await act(on, "bin P");
+      const image = await on.w.original.image();
+      await act(on, "unbin P");
+      await on.w.restore(image);
+      await queued(on, "edit P");
+      await caughtUp(on);
+      value(await on.w.device.release({ reason: "server_restored" }));
+      await drained(on);
+      await drained(on);
+      expect(await stands(on)).toEqual(["P is P again"]);
     },
     TIMEOUT,
   );
@@ -501,29 +583,101 @@ describe("what a person does while a kept write waits for them", () => {
       "bin Q",
       ["C trashed", "Q trashed", "Q>C parent-of"],
     ],
+    [
+      "a trash of a folder whose new link to a note waits",
+      "unlink P>C",
+      "link Q>C, bin Q",
+      ["C trashed", "Q trashed", "Q>C parent-of"],
+    ],
+    [
+      "a link that would close a cycle with the one the restore brought back",
+      "unlink P>C",
+      "link C>P",
+      ["C>P parent-of"],
+    ],
+    [
+      "taking a folder out of the bin before its lost trash is put back",
+      "bin P",
+      "unbin P",
+      ["P>C parent-of"],
+    ],
+    [
+      "a link to a folder the restore put back in the bin",
+      "unbin P",
+      "link P>D",
+      ["P>C parent-of", "P>D parent-of"],
+    ],
   ] as Array<[string, string, string, string[]]>)(
     "holds %s until the kept write is sent",
     async (_, lost, later, leaves) => {
       const on = await shelf("restored-later", [["P", "C"]]);
+      if (lost.startsWith("unbin")) await act(on, lost.slice(2));
+      const before = await stands(on);
       const image = await on.w.original.image();
       await act(on, lost);
       await on.w.restore(image);
       await caughtUp(on);
       expect(await kept(on)).toHaveLength(1);
 
-      await queued(on, later);
+      for (const line of later.split(", ")) await queued(on, line);
       await drained(on);
       const held = (await queue(on.w.device)).at(-1);
       expect([held?.verdict, held?.reason]).toEqual([
         "blocked",
         "awaiting_dependency",
       ]);
-      expect(await stands(on)).toEqual(["P>C parent-of"]);
+      expect(await stands(on)).toEqual(before);
 
       value(await on.w.device.release({ reason: "server_restored" }));
       await drained(on);
       await drained(on);
       expect(await stands(on)).toEqual(leaves);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "holds a trash of a folder that would take a note the person has binned since",
+    async () => {
+      const on = await restored({
+        held: [["P", "C"]],
+        does: ["move P>C to Q>C"],
+        leaves: ["Q>C parent-of"],
+      });
+      await queued(on, "bin P");
+      await queued(on, "bin C");
+      await drained(on);
+      const writes = await queue(on.w.device);
+      expect(writes.map((write) => [write.kind, write.reason])).toEqual([
+        ["update_edge", "server_restored"],
+        ["delete_item", "awaiting_dependency"],
+        ["delete_item", null],
+      ]);
+      expect(await stands(on)).toEqual(["C trashed", "P>C parent-of"]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "settles what waited for a kept trash the person withdraws",
+    async () => {
+      const on = await restored({
+        held: [["P", "C"]],
+        does: ["bin P"],
+        leaves: ["C trashed", "P trashed", "P>C parent-of"],
+      });
+      await queued(on, "unbin P");
+      await queued(on, "edit P");
+      await drained(on);
+      const [bin] = await kept(on);
+      value(await on.w.device.withdraw(bin?.id ?? ""));
+      await on.w.device.drain();
+      const writes = await queue(on.w.device);
+      expect(writes.map((write) => [write.kind, write.reason])).toEqual([
+        ["restore_item", "invalid_transition"],
+        ["update_item", null],
+      ]);
+      expect(await stands(on)).toEqual(["P is P again", "P>C parent-of"]);
     },
     TIMEOUT,
   );

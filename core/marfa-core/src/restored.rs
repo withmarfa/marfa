@@ -1787,6 +1787,13 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
         {
             store::restored::keep_recovery(tx, id, subject, None)?;
         }
+        // One of the person's writes ahead can wait for this one (`device/restored-kept-meets-later`), so following it would hold both for good.
+        if let Some(ahead) = store::queued_write(tx, id)?.and_then(|row| row.follows)
+            && kept_ids.contains(id)
+            && !store::restored::kept_otherwise(tx, &ahead)?
+        {
+            store::restored::follow_nothing(tx, id)?;
+        }
         store::record_verdict(
             tx,
             id,
