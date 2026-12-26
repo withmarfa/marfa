@@ -79,7 +79,7 @@ pub(crate) fn decide(
         return decide_found(core, http, stop, row, &copy, &recovery, original);
     }
     let Some((server, read)) = read_whole(http, stop, &copy.id)? else {
-        return send(core, row, Phase::Create, create_body(&copy)?);
+        return send(core, row, Phase::Create, create_body(core, &copy)?);
     };
     if server.fingerprint().is_some() && server.fingerprint() == copy.fingerprint() {
         held(core, row, &server, &read, None)?;
@@ -145,7 +145,7 @@ fn unproven(
             .map(str::to_string)
     });
     let Some((server, read)) = read_whole(http, stop, &copy.id)? else {
-        return send(core, row, Phase::Create, create_body(&copy)?);
+        return send(core, row, Phase::Create, create_body(core, &copy)?);
     };
     if server.fingerprint().is_some() && server.fingerprint() == copy.fingerprint() {
         held(core, row, &server, &read, None)?;
@@ -257,7 +257,7 @@ fn decide_found(
 ) -> Result<Option<Decided>> {
     let Some((server, read)) = read_whole(http, stop, found)? else {
         store::restored::set_occupied(&*core.conn()?, &row.id, None)?;
-        return send(core, row, Phase::Create, create_body(copy)?);
+        return send(core, row, Phase::Create, create_body(core, copy)?);
     };
     if server.fingerprint().is_some() && server.fingerprint() == copy.fingerprint() {
         held(core, row, &server, &read, Some(&copy.id))?;
@@ -407,7 +407,7 @@ fn copy_body(copy: &Item, original: &str, copy_id: &str) -> Result<String> {
 }
 
 // `device/restored-original-absent`.
-fn create_body(copy: &Item) -> Result<String> {
+fn create_body(core: &Core, copy: &Item) -> Result<String> {
     let draft = Draft {
         r#type: copy.r#type.clone(),
         id: Some(copy.id.clone()),
@@ -415,7 +415,7 @@ fn create_body(copy: &Item) -> Result<String> {
         tags: Vec::new(),
         tier: copy.tier,
         state: (copy.state == ItemState::Archived).then_some(ItemState::Archived),
-        source: Some(copy.source.clone()),
+        source: store::restored::source_named(&*core.conn()?, copy)?,
         source_id: copy.source_id.clone(),
         occurred_at: Some(copy.occurred_at.clone()),
         capture_latitude: copy.capture_latitude,
@@ -578,6 +578,7 @@ pub(crate) fn answered(
         }
         (Phase::Exact | Phase::Merge | Phase::Create, true, ..) => {
             store::restored::forget_recovery(&conn, &row.id)?;
+            rebase_states_behind(&conn, row, &answer.body)?;
             Ok(Answered::Ordinary)
         }
         (Phase::Copy, true, ..) => {
@@ -877,6 +878,31 @@ fn take_out_met(core: &Core, row: &QueuedWrite, read: crate::drain::ReadBack) ->
     }
     crate::row_writes::flush(&tx)?;
     tx.commit()?;
+    Ok(())
+}
+
+// `device/restored-state-own-edit`: only the edit came between, so the state is still the person's to change.
+fn rebase_states_behind(conn: &Connection, edit: &QueuedWrite, answer: &str) -> Result<()> {
+    let Some(item) = serde_json::from_str::<serde_json::Value>(answer)
+        .ok()
+        .and_then(|body| serde_json::from_value::<WireItem>(body.get("item")?.clone()).ok())
+    else {
+        return Ok(());
+    };
+    for row in store::waiting_writes_for_item(conn, &item.id)? {
+        if row.seq > edit.seq
+            && row.base_version == Some(item.version - 1)
+            && matches!(
+                row.kind,
+                WriteKind::TransitionItem | WriteKind::TrashNamedItem
+            )
+            && store::restored::recovery(conn, &row.id)?.is_some()
+        {
+            let body = rebased_body(&row, item.version, None);
+            store::set_unsent_payload(conn, &row.id, &body.to_string())?;
+            store::set_base(conn, &row.id, item.version, item.fingerprint().as_deref())?;
+        }
+    }
     Ok(())
 }
 

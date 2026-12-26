@@ -252,7 +252,7 @@ fn shown_by_unread_refusals(conn: &Connection) -> Result<HashSet<String>> {
     Ok(shown)
 }
 
-fn held_edge_types(conn: &Connection) -> Result<HashMap<String, EdgeType>> {
+pub(crate) fn held_edge_types(conn: &Connection) -> Result<HashMap<String, EdgeType>> {
     match catalog::edge_types(conn) {
         Ok(held) => Ok(held
             .into_iter()

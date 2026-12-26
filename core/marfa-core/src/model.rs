@@ -1471,6 +1471,13 @@ impl QueuedWrite {
         )
     }
 
+    pub(crate) fn trashes(&self) -> bool {
+        self.kind.deletes_item()
+            || (self.kind == WriteKind::TransitionItem
+                && self.body.get("state").and_then(Value::as_str)
+                    == Some(ItemState::Trashed.as_str()))
+    }
+
     pub fn blocked_reason(&self) -> Option<BlockedReason> {
         match self.verdict {
             Some(Verdict::Blocked) => self

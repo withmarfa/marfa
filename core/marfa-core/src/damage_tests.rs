@@ -1362,6 +1362,20 @@ fn every_carried_write_whose_record_does_not_read_is_held_whatever_its_verdict()
 }
 
 #[test]
+fn a_kept_write_carried_from_a_damaged_store_still_waits_for_the_one_it_goes_after() {
+    let (_dir, path, queued) = store_with(2);
+    let [behind, ahead] = [&queued[0].id, &queued[1].id];
+    let conn = Connection::open(&path).unwrap();
+    store::restored::go_after(&conn, behind, &[ahead]).unwrap();
+    drop(conn);
+    damage_table(&path, "items");
+    assert!(set_aside(&path).whole);
+    let conn = Connection::open(&path).unwrap();
+    let waits = |id: &str| store::restored::behind_kept(&conn, id).unwrap();
+    assert_eq!([waits(behind), waits(ahead)], [true, false]);
+}
+
+#[test]
 fn a_write_held_record_unread_keeps_its_reason_when_the_copy_moves_to_another_instance() {
     let (_dir, path, edge) = store_with_a_lost_bodys_edge();
     damage_table(&path, "body_edges");

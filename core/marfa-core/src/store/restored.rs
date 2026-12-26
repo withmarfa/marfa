@@ -1208,6 +1208,118 @@ fn receipts_where(
         .collect()
 }
 
+/// When the server answered the last write of this device that changed the row's ends, state or type, or else its last write; 0 where it keeps none.
+pub(crate) fn placed_at(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+    removal: bool,
+) -> Result<i64, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT coalesce(
+                  max(answered_at) FILTER (
+                    WHERE kind NOT IN ('update_item', 'update_edge')
+                       OR coalesce(body ->> 'from_id', body ->> 'to_id', body ->> 'type')
+                          IS NOT NULL),
+                  max(answered_at), 0)
+           FROM answer_receipts WHERE subject = ?1 AND id = ?2 AND removal = ?3",
+        params![subject_name(subject), id, removal],
+        |row| row.get(0),
+    )?)
+}
+
+/// `device/restored-removal-met` and `device/restored-removal-undone`: lets go of the answers a later write of the person takes back, where the server refuses that write because what it asks for already holds.
+pub(super) fn forget_undone(
+    conn: &Connection,
+    row: &QueuedWrite,
+    reason: Option<&str>,
+) -> Result<(), CoreError> {
+    let undone = match (row.kind, reason) {
+        (_, Some("item_not_found")) if row.trashes() => "true",
+        (WriteKind::RestoreItem, Some("invalid_transition")) => "removal = 1",
+        _ => return Ok(()),
+    };
+    if !in_folder(conn)? {
+        conn.execute_cached(
+            &format!("DELETE FROM answer_receipts WHERE subject = 'item' AND id = ?1 AND {undone}"),
+            [&row.item_id],
+        )?;
+    }
+    Ok(())
+}
+
+/// The source a create of the item names again: none where this device's own create named none, since the copy then holds a source only the server gives.
+pub(crate) fn source_named(conn: &Connection, item: &Item) -> Result<Option<String>, CoreError> {
+    let unnamed: bool = conn.query_row_cached(
+        "SELECT EXISTS (SELECT 1 FROM answer_receipts
+                         WHERE subject = 'item' AND id = ?1 AND kind = 'create_item'
+                           AND body ->> 'source' IS NULL)",
+        [&item.id],
+        |row| row.get(0),
+    )?;
+    Ok((!unnamed).then(|| item.source.clone()))
+}
+
+/// When the server answered the first write of this device that took the link from the ends the server holds it at.
+pub(crate) fn first_left(conn: &Connection, edge: &Edge) -> Result<i64, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT coalesce(min(answered_at), 0) FROM answer_receipts
+          WHERE subject = 'edge' AND id = ?1
+            AND (removal = 1 OR (version > ?2
+                                 AND coalesce(body ->> 'from_id', body ->> 'to_id') IS NOT NULL))",
+        params![edge.id, edge.version],
+        |row| row.get(0),
+    )?)
+}
+
+/// The kept writes each kept write waits for (`device/restored-kept-waits`).
+pub(crate) const KEPT_AFTER: &str = "kept_after/";
+
+pub(crate) fn go_after(conn: &Connection, id: &str, after: &[&String]) -> Result<(), CoreError> {
+    super::meta_set(
+        conn,
+        &format!("{KEPT_AFTER}{id}"),
+        &serde_json::to_string(after)?,
+    )
+}
+
+/// Whether a kept write this one goes after still waits, for its answer or for the person.
+pub(crate) fn behind_kept(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        &format!(
+            "SELECT EXISTS (
+               SELECT 1 FROM meta, json_each(meta.value) AS ahead JOIN queue ON queue.id = ahead.value
+                WHERE meta.key = ?1 AND {WAITING})"
+        ),
+        [format!("{KEPT_AFTER}{id}")],
+        |row| row.get(0),
+    )?)
+}
+
+/// The item and all it leads to: down the links of the types in `down`, and up those of the types in `up`.
+pub(crate) fn led_to(
+    conn: &Connection,
+    id: &str,
+    down: &[&str],
+    up: &[&str],
+) -> Result<Vec<String>, CoreError> {
+    Ok(conn
+        .prepare_cached(
+            "WITH RECURSIVE led (id) AS (
+               SELECT ?1
+               UNION SELECT to_id FROM led JOIN edges ON from_id = led.id
+                WHERE edge_type IN (SELECT value FROM json_each(?2))
+               UNION SELECT from_id FROM led JOIN edges ON to_id = led.id
+                WHERE edge_type IN (SELECT value FROM json_each(?3)))
+             SELECT id FROM led",
+        )?
+        .query_map(
+            params![id, serde_json::to_string(down)?, serde_json::to_string(up)?],
+            |row| row.get(0),
+        )?
+        .collect::<Result<_, _>>()?)
+}
+
 /// What the server answered a write: its receipt, with the body the write sent.
 pub(crate) fn answer_of(
     conn: &Connection,
