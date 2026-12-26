@@ -1,7 +1,10 @@
 //! What the copy showed under a create's natural key when it was queued, kept as what the create read. `queue-and-verdicts/keyed-create-keeps-edges` and `queue-and-verdicts/keyed-create-edit-shown` judge by it.
 
+use super::queue::read_writes;
+use super::rows::WAITING;
 use super::verdicts::{payload_of, read_of, record_read};
 use crate::error::CoreError;
+use crate::folder::placement::is_duplicate;
 use crate::model::{Draft, QueuedWrite};
 use crate::wire::WireEdge;
 use marfa_rules::catalog::End;
@@ -263,16 +266,52 @@ fn was_shown(
         .map(|shown| &shown["id"])
         .collect();
     Ok(alike.iter().any(|id| **id == *edge.id)
-        || alike.iter().any(|id| id.is_null()) && !queued_behind(conn, create, &edge.id)?)
+        || alike.iter().any(|id| id.is_null()) && !made_behind(conn, create, edge)?)
 }
 
-fn queued_behind(conn: &Connection, create: &str, edge: &str) -> Result<bool, CoreError> {
-    Ok(conn
-        .prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM queue WHERE edge_id = ?2 AND kind = 'create_edge'
-                AND seq > (SELECT seq FROM queue WHERE id = ?1))",
-        )?
-        .query_row([create, edge], |row| row.get(0))?)
+// Whether a create of an edge queued after `write` made `edge`, or was refused because `edge` joins the same items.
+pub(super) fn made_behind(
+    conn: &Connection,
+    write: &str,
+    edge: &WireEdge,
+) -> Result<bool, CoreError> {
+    let later = read_writes(
+        conn,
+        "WHERE kind = 'create_edge' AND seq > (SELECT seq FROM queue WHERE id = ?1)
+           AND (edge_id = ?2 OR (item_id = ?3 AND to_id = ?4 AND verdict = 'refused'))",
+        [write, &edge.id, &edge.from_id, &edge.to_id],
+    )?;
+    Ok(later.iter().any(|later| {
+        later.edge_id.as_deref() == Some(&edge.id)
+            || later.body["edge_type"] == *edge.edge_type
+                && later.answer.as_deref().is_some_and(is_duplicate)
+    }))
+}
+
+// The answered creates of edges that `made_behind` can still be asked of: a write queued ahead waits, over an edge to the same item the server had not answered for.
+pub(super) fn edge_creates_judged_by(conn: &Connection) -> Result<Vec<String>, CoreError> {
+    let mut statement = conn.prepare_cached(&format!(
+        "WITH shown AS MATERIALIZED (
+           SELECT removal.to_id, removal.seq
+             FROM queue AS removal, json_each(removal.depends_on) AS named, queue AS create_item
+            WHERE removal.kind = 'delete_edge' AND removal.sent = 0
+              AND removal.verdict IS NOT 'accepted'
+              AND create_item.id = named.value AND create_item.kind = 'create_item'
+           UNION
+           SELECT edge.value ->> '$.to_id', create_item.seq
+             FROM (SELECT seq, read FROM queue WHERE kind = 'create_item' AND {WAITING}) AS create_item,
+                  json_each(create_item.read, '$.held') AS held,
+                  json_each(held.value, '$.edges') AS types, json_each(types.value) AS edge
+            WHERE edge.value ->> '$.id' IS NULL
+         )
+         SELECT id FROM queue
+          WHERE kind = 'create_edge' AND verdict = 'accepted' AND EXISTS (
+            SELECT 1 FROM shown WHERE shown.to_id = queue.to_id AND shown.seq < queue.seq)"
+    ))?;
+    let creates = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(creates)
 }
 
 fn one_from_each(conn: &Connection, edge_type: &str) -> Result<bool, CoreError> {

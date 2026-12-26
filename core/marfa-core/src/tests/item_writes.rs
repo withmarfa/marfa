@@ -588,3 +588,104 @@ fn a_save_drops_the_link_an_unanswered_save_drew_and_keeps_one_made_behind_both(
         serde_json::json!({ "references": [SECOND, FIRST] })
     );
 }
+
+#[test]
+fn a_removal_of_a_link_a_save_drew_goes_to_the_servers_link_unless_a_later_link_made_it_or_met_it()
+{
+    const TO: &str = "01a00000-0000-7000-8000-00000000000a";
+    let refused = |constraint: &str| {
+        serde_json::json!({ "error": {
+            "code": "edge_constraint_violation", "details": { "constraint": constraint },
+        } })
+        .to_string()
+    };
+    for (case, linked_after, answer, overtaken) in [
+        ("made it", true, None, true),
+        ("met it", true, Some(refused("duplicate")), true),
+        (
+            "was refused for another edge",
+            true,
+            Some(refused("cardinality")),
+            false,
+        ),
+        ("came before", false, Some(refused("duplicate")), false),
+    ] {
+        let core = held_copy();
+        for id in ["saved", TO] {
+            let row = store::testing::note(id, id, "", "2026-01-01T00:00:00Z");
+            let catalog = marfa_rules::catalog::Catalog::empty();
+            store::put_server_item(&core.conn().unwrap(), &row, None, &catalog).unwrap();
+        }
+        let link = || {
+            core.create_edge(&EdgeDraft {
+                from_id: "saved".into(),
+                to_id: TO.into(),
+                edge_type: "references".into(),
+                ..EdgeDraft::default()
+            })
+            .unwrap()
+        };
+        let before = (!linked_after).then(link);
+        core.create_item(&Draft {
+            r#type: "core.note".into(),
+            source_id: Some("key".into()),
+            edges: std::collections::BTreeMap::from([("references".into(), vec![TO.into()])]),
+            ..Draft::default()
+        })
+        .unwrap();
+        let drawn = store::edges_to(&core.conn().unwrap(), TO)
+            .unwrap()
+            .into_iter()
+            .find(|edge| edge.version == 0 && edge.from_id != "saved")
+            .unwrap();
+        let removal = core.delete_edge(&drawn.id).unwrap();
+        let linked = before.unwrap_or_else(link);
+        let conn = core.conn().unwrap();
+        let mut served = linked.edge_id.clone().unwrap();
+        if let Some(answer) = &answer {
+            served = "another writer's".into();
+            store::mark_sent(&conn, &linked.id).unwrap();
+            store::record_verdict(
+                &conn,
+                &linked.id,
+                &store::Answered {
+                    verdict: Verdict::Refused,
+                    reason: Some("edge_constraint_violation"),
+                    answer: Some(answer),
+                    conflicted_copy_id: None,
+                },
+            )
+            .unwrap();
+        }
+        // The save lands on the item the later link leads from.
+        store::adopt_answered_id(&conn, &drawn.from_id, "saved").unwrap();
+        let edge = store::testing::wire_edge(&served, "saved", TO, "references");
+        store::take_server_edge(&conn, &edge).unwrap();
+
+        let removal = store::queued_write(&conn, &removal.id).unwrap().unwrap();
+        assert_eq!(
+            (
+                removal.verdict,
+                removal.edge_id.as_deref() == Some(served.as_str())
+            ),
+            if overtaken {
+                (Some(Verdict::Accepted), false)
+            } else {
+                (None, true)
+            },
+            "the later link {case}"
+        );
+        assert_eq!(
+            store::edges_from(&conn, "saved")
+                .unwrap()
+                .iter()
+                .any(|edge| edge.id == served),
+            overtaken,
+            "the later link {case}"
+        );
+        assert!(
+            store::restored::removal_receipts(&conn).unwrap().is_empty(),
+            "the later link {case}"
+        );
+    }
+}

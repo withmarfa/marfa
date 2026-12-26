@@ -334,6 +334,96 @@ it("keeps a link this device made after a create by natural key, though the copy
   expect((await served(item.id)).links).toEqual([a, b, c].sort());
 }, 60_000);
 
+/** Notes with no link between them, for `linkOthers`. A copy holds those made before it is filled. */
+const unlinked = () => Promise.all(Array.from({ length: 9 }, () => note()));
+
+/** Links between other notes: 50 waiting creates of links make a page, which goes ahead of every other write (`queue-and-verdicts/create-pages`). */
+async function linkOthers(
+  device: CliDevice,
+  others: string[],
+  count: number,
+): Promise<void> {
+  const pairs = others.flatMap((source) =>
+    others
+      .filter((target) => target !== source)
+      .map((target) => ({ source, target, type: TYPE })),
+  );
+  for (const link of pairs.slice(0, count))
+    value(await device.createEdge(link));
+}
+
+/** Removes the link to `target` that the copy shows for a create still waiting. */
+async function removeDrawn(
+  device: CliDevice,
+  saved: QueuedWrite,
+  target: string,
+): Promise<QueuedWrite> {
+  const drawn = value(await device.edgesFrom(saved.item_id ?? "")).find(
+    (edge) => edge.to_id === target,
+  );
+  expect(drawn?.version, "the copy shows the link the create draws").toBe(0);
+  return value(await device.deleteEdge(drawn?.id ?? ""));
+}
+
+it("keeps a link made again after a removal of the one a create by natural key drew, in a page or not, and removes one nobody made again", async () => {
+  for (const count of [48, 49]) {
+    const at = `${String(count)} other links`;
+    const again = await linked("library");
+    const gone = await linked("library");
+    const others = await unlinked();
+    const device = await deviceOf();
+    for (const item of [again, gone])
+      await removeDrawn(device, await save(device, item.key, [b]), b);
+    value(await device.createEdge({ source: again.id, target: b, type: TYPE }));
+    await linkOthers(device, others, count);
+    value(await device.drain());
+
+    expect((await served(again.id)).links, at).toEqual([b]);
+    expect((await served(gone.id)).links, at).toEqual([]);
+    expect(
+      value(await device.edgesFrom(again.id)).map((edge) => edge.to_id),
+      at,
+    ).toEqual([b]);
+    expect(
+      new Set(value(await device.queue()).map((write) => write.verdict)),
+      at,
+    ).toEqual(new Set(["accepted"]));
+  }
+}, 30_000);
+
+it("keeps a link made after a create by natural key that waits, and after a removal of the link it drew, though the queue is cleared between them", async () => {
+  let down = true;
+  const proxy = await proxied(apiUrl, () => (down ? "drop" : "pass"));
+  const removed = await linked("library");
+  const left = await linked("library");
+  const others = await unlinked();
+  const device = await deviceOf(proxy.url);
+  const waiting = [await save(device, removed.key, [b])];
+  waiting.push(await removeDrawn(device, waiting[0]!, b));
+  waiting.push(await save(device, left.key, [b]));
+  waiting.push(await save(device, left.key, [c]));
+  for (const { id } of [removed, left])
+    waiting.push(
+      value(await device.createEdge({ source: id, target: b, type: TYPE })),
+    );
+  await linkOthers(device, others, 48);
+  value(await device.drain());
+  // The witness: the links reached the server ahead of the creates.
+  for (const { id } of [removed, left])
+    expect((await served(id)).links).toEqual([b]);
+  value(await device.forget());
+  expect(value(await device.queue()).map(({ id }) => id)).toEqual(
+    waiting.map(({ id }) => id),
+  );
+
+  down = false;
+  value(await device.drain());
+  expect((await served(removed.id)).links).toEqual([b]);
+  expect((await served(left.id)).links).toEqual([b, c].sort());
+  value(await device.forget());
+  expect(value(await device.queue())).toEqual([]);
+}, 60_000);
+
 it("removes a link this device made and another client made first, when a create by natural key behind it leaves it out", async () => {
   const item = await linked("library");
   const device = await deviceOf();

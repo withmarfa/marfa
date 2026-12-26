@@ -2654,7 +2654,7 @@ While a create that names `edges` waits for its answer, or a device owes the rea
 
 ### `device/create-edge-edit-base`
 
-When the answer to a create that named `edges`, or the read `device/create-edges-read-rest` describes, brings the server's edge in place of one the device showed, a device MUST send each delete of that edge, and each edit of it queued on version 0, on version 1 with the fingerprint of an edge of that type between those items with no properties.
+When the answer to a create that named `edges`, or the read `device/create-edges-read-rest` describes, brings the server's edge in place of one the device showed, a device MUST send each delete of that edge, and each edit of it queued on version 0, other than those `queue-and-verdicts/removal-overtaken` settles, on version 1 with the fingerprint of an edge of that type between those items with no properties.
 
 **Reason:** a create makes its edges with no properties, and that is how the copy showed them. A create that lands on an item by its natural key can name an edge the item holds already, and the server then refuses the write `409 version_conflict` where that edge holds another writer's properties, which the copy never showed. An edge has no history and no place in the bin, so a delete taken there would lose them for good.
 
