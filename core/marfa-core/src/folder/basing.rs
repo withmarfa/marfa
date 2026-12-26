@@ -143,7 +143,7 @@ impl Ground {
         let beneath = server_item(conn, &item.id)?.unwrap_or_else(|| item.clone());
         let mut waiting = Vec::new();
         for row in crate::store::waiting_writes_for_item(conn, &item.id)? {
-            if matches!(row.kind, WriteKind::UpdateItem | WriteKind::CreateItem) {
+            if row.writes_item() {
                 waiting.push(Waiting::of(conn, &row)?);
             }
         }

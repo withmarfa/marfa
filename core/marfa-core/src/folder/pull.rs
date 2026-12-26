@@ -1448,12 +1448,8 @@ impl Folder {
                 Look::Unsure(_) => return Ok(PlacementWrite::Done),
             }
         }
-        let waiting: HashSet<String> =
-            crate::store::waiting_writes_for_item(&*self.core.conn()?, &item.id)?
-                .into_iter()
-                .filter(|write| write.verdict != Some(Verdict::Dead))
-                .map(|write| write.id)
-                .collect();
+        let mut waiting = crate::store::waiting_writes_for_item(&*self.core.conn()?, &item.id)?;
+        waiting.retain(|write| write.writes_item() && write.verdict != Some(Verdict::Dead));
         // A move goes as a rename first, so an editor holding the file
         // follows it, and only then are new bytes written over it.
         let moved = match bound {
@@ -1596,7 +1592,7 @@ impl Folder {
             for line in writes
                 .queued
                 .iter_mut()
-                .filter(|queued| waiting.contains(&queued.id))
+                .filter(|queued| waiting.iter().any(|write| write.id == queued.id))
                 .filter_map(|queued| queued.line.as_mut())
             {
                 *line = (*line).max(item.version);
@@ -1631,18 +1627,15 @@ impl Folder {
             },
             bound.as_ref().map_or(&[][..], |bound| &bound.lines),
         );
-        if !waiting.is_empty() && !bases.lift_waiting(line) {
-            let last = crate::store::waiting_writes_for_item(&*self.core.conn()?, &item.id)?
-                .into_iter()
-                .rfind(|write| waiting.contains(&write.id));
-            if let Some(last) = last {
-                let on = bases.base_of(last.base_version);
-                let written = Generation {
-                    read_back: true,
-                    ..Generation::sent(&last.id, item.version, line, true)
-                };
-                bases.add_sent(written, on);
-            }
+        if let Some(last) = waiting.last()
+            && !bases.lift_waiting(line)
+        {
+            let on = bases.base_of(last.base_version);
+            let written = Generation {
+                read_back: true,
+                ..Generation::sent(&last.id, item.version, line, true)
+            };
+            bases.add_sent(written, on);
         }
         let print = bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
         let since = match bound {

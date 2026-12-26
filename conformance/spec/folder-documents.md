@@ -1320,9 +1320,9 @@ When a pull writes a newer version line over a waiting edit that is then refused
 
 ### `folder-documents/version-external-write`
 
-When a write queued outside the file lands after a pull rewrote the file over it, a device MUST base the next edit from that file's rewritten line on the version and fingerprint the server answered for that write.
+When a create or an edit of an item queued outside the item's file lands after a pull rewrote the file over it, a device MUST base the next edit from that file's rewritten line on the version and fingerprint the server answered for that write.
 
-**Reason:** the pull rendered the write while it waited, so every buffer of the line it wrote holds the write, and the write's answer is the generation that buffer shows where the server took the write as sent. The copy may have moved past that answer through a pull the buffer never took, and a merge from the answer keeps that pull's change.
+**Reason:** the pull rendered the write while it waited, so every buffer of the line it wrote holds the write, and the write's answer is the generation that buffer shows where the server took the write as sent. A write to one of the item's edges is no such base, since its answer gives a version of the edge. The copy may have moved past that answer through a pull the buffer never took, and a merge from the answer keeps that pull's change.
 
 **Tests:** `device/folders-placement.test.ts › keeps the line a pull wrote over an edit queued outside the file spent, once that edit lands`.
 
