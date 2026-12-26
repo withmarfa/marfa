@@ -87,11 +87,11 @@ fn without_keychain(
     let Some((url, token)) = handed else {
         return Err(if named.profile.is_some() {
             credentials::refusal(
-                "a profile's credential is its own, so a token cannot be handed to it: leave the profile out and pass the server with --url, the token with --key or MARFA_API_KEY and the client id it was issued to with --client-id",
+                "a profile's credential is its own, so a token cannot be handed to it: leave the profile out, pass --url and --key or set MARFA_API_URL and MARFA_API_KEY, and pass the client id it was issued to with --client-id",
             )
         } else {
             credentials::refusal(
-                "to revoke a token, pass it with --key or MARFA_API_KEY and the client id it was issued to with --client-id, as `marfa login --print-token` printed them",
+                "to revoke a token, pass it with --key or set MARFA_API_URL and MARFA_API_KEY, and pass the client id it was issued to with --client-id, as `marfa login --print-token` printed them",
             )
         });
     };
