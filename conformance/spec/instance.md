@@ -2500,9 +2500,9 @@ If a client takes nothing of a response for 30 seconds while the server has more
 
 ### `instance/slow-response-whole`
 
-While the server is not stopping and a client goes no longer than 30 seconds without taking more of a response, the server MUST go on sending it, however long the whole response takes.
+While the server is not stopping and a client's system goes no longer than 30 seconds without taking more of a response, the server MUST go on sending it, however long the whole response takes.
 
-**Reason:** a large file over a slow link takes as long as it takes. Only a client that has stopped is given up.
+**Reason:** a large file over a slow link takes as long as it takes. A system with a small buffer can make room in large steps, so a program that reads very little can leave its system taking nothing for that long.
 
 **Tests:** `compliance/unread-response.test.ts › arrives whole when the client takes a little at a time for longer than the limit, with a pause inside it`.
 
