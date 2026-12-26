@@ -72,6 +72,31 @@ export function asStoreBeforeFieldBases(store: string): void {
   try {
     db.exec(
       [
+        "ALTER TABLE row_receipts DROP COLUMN whole",
+        "ALTER TABLE row_receipts DROP COLUMN passed",
+        `CREATE TABLE row_receipts_past (
+           item_id TEXT NOT NULL,
+           name TEXT NOT NULL,
+           id TEXT NOT NULL,
+           batch TEXT NOT NULL,
+           removal INTEGER NOT NULL,
+           answered_at INTEGER NOT NULL,
+           fingerprint TEXT,
+           ord INTEGER NOT NULL,
+           undoes TEXT,
+           PRIMARY KEY (item_id, name, id, ord)
+         ) WITHOUT ROWID`,
+        "CREATE INDEX row_receipts_past_answered ON row_receipts_past (answered_at)",
+        `CREATE TABLE held_outcomes (
+           item_id TEXT NOT NULL,
+           name TEXT NOT NULL,
+           id TEXT NOT NULL,
+           op TEXT NOT NULL CHECK (op IN ('put', 'patch', 'delete')),
+           patch TEXT,
+           fingerprint TEXT,
+           at TEXT NOT NULL,
+           PRIMARY KEY (item_id, name, id)
+         ) WITHOUT ROWID`,
         "DROP INDEX IF EXISTS answer_receipts_copies",
         `UPDATE folder_files SET bases = json_set(bases, '$.held', json((
            SELECT json_group_array(json(json_remove(value, '$.apart')))

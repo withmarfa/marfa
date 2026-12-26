@@ -97,11 +97,8 @@ fn answers(
 ) -> Result<Vec<Answered>> {
     Ok(conn
         .prepare_cached(
-            "SELECT batch, removal, fingerprint, undoes, ord, answered_at FROM row_receipts
+            "SELECT batch, removal, fingerprint, undoes FROM row_receipts
               WHERE item_id = ?1 AND name = ?2 AND id = ?3 AND write_id <> ?4
-             UNION ALL
-             SELECT batch, removal, fingerprint, undoes, ord, answered_at FROM row_receipts_past
-              WHERE item_id = ?1 AND name = ?2 AND id = ?3
               ORDER BY ord, answered_at",
         )?
         .query_map(params![item, table, id, except], |row| {
@@ -136,15 +133,11 @@ pub(super) fn found_unchanged(
             continue;
         };
         if stands(conn, undo, item, table, id)? {
-            for from in ["row_receipts", "row_receipts_past"] {
-                conn.execute_cached(
-                    &format!(
-                        "UPDATE {from} SET undoes = batch
-                          WHERE item_id = ?1 AND name = ?2 AND id = ?3 AND batch = ?4"
-                    ),
-                    params![item, table, id, undone],
-                )?;
-            }
+            conn.execute_cached(
+                "UPDATE row_receipts SET undoes = batch
+                  WHERE item_id = ?1 AND name = ?2 AND id = ?3 AND batch = ?4",
+                params![item, table, id, undone],
+            )?;
         }
     }
     Ok(())

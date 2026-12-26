@@ -2261,8 +2261,10 @@ describe("table rows a server restored behind lost", () => {
       await w.restore(image);
       const read = `GET /items/${item}/tables/steps/rows`;
       const reads = (): number => w.sent.filter((line) => line === read).length;
+      // The table's batches would say that the server lost the write.
+      const batches = `GET /items/${item}/tables/steps/batches`;
       w.answerInstead((method, path) =>
-        `${method} ${path}` === read
+        [read, batches].includes(`${method} ${path}`)
           ? {
               status: 400,
               body: {
@@ -2590,7 +2592,7 @@ describe("table rows a server restored behind lost", () => {
           {
             op: "patch",
             id: row,
-            values: { count: 10, note: "x" },
+            values: { count: 10 },
             ...named(held[row]),
           },
         ],

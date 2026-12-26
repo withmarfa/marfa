@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 32;
+pub const SCHEMA_VERSION: i64 = 33;
 
 pub(crate) const OLDEST_UPGRADED: i64 = 11;
 
@@ -39,7 +39,25 @@ pub(super) const UPGRADES: &[&str] = &[
     ASIDE_ROWS,
     FILE_VOLUMES,
     MERGED_BASES,
+    ROWS_JUDGED,
 ];
+
+// A table that waited for a comparison with no restore found kept what it was to compare in `held_outcomes` alone.
+const ROWS_JUDGED: &str = "
+ALTER TABLE row_receipts ADD COLUMN whole TEXT;
+ALTER TABLE row_receipts ADD COLUMN passed INTEGER NOT NULL DEFAULT 0 CHECK (passed IN (0, 1));
+UPDATE row_receipts SET seen = 0, passed = 1
+  WHERE EXISTS (SELECT 1 FROM held_outcomes o JOIN held_tables h
+                    ON h.item_id = o.item_id AND h.name = o.name AND h.restored = 0
+                 WHERE o.item_id = row_receipts.item_id AND o.name = row_receipts.name
+                   AND o.id = row_receipts.id);
+INSERT OR IGNORE INTO row_receipts
+    (write_id, item_id, name, id, batch, at, removal, answered_at, seen, fingerprint, ord, undoes)
+  SELECT batch || ':' || ord, item_id, name, id, batch, '', removal, answered_at, 1, fingerprint, ord, undoes
+    FROM row_receipts_past;
+DROP TABLE row_receipts_past;
+DROP TABLE held_outcomes;
+";
 
 // Null would say that each file was last read on the folder's own volume.
 const FILE_VOLUMES: &str = r#"
