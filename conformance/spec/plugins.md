@@ -1204,7 +1204,7 @@ A plugin's connector whose section declares `sign_in` is signed in to its provid
 
 ### `plugins/sign-in-start`
 
-When a caller holding `connectors.manage` sends `POST /plugins/{name}/connector/sign-in` for a plugin whose connector declares `sign_in`, and the settings `client_id_setting` and `client_secret_setting` name hold values the server can read, the server MUST answer `201` with `id`, `url`, and `expires_at` ten minutes after the start.
+When a caller holding `connectors.manage` sends `POST /plugins/{name}/connector/sign-in` for a plugin whose connector declares `sign_in` with a `client_id_setting` that names no secret setting, and the settings `client_id_setting` and `client_secret_setting` name hold values the server can read, the server MUST answer `201` with `id`, `url`, and `expires_at` ten minutes after the start.
 
 **Tests:** `compliance/connector-sign-in.test.ts › starts a sign-in answering the provider's address with every parameter, a state and an S256 challenge, ten minutes to finish`.
 
@@ -1328,7 +1328,7 @@ When a browser sends `GET /connect/oauth/callback` with the `state` of a pending
 
 ### `plugins/sign-in-token-stored`
 
-When the provider answers the token request `200` with a JSON object whose `refresh_token` is text, and the installed plugin's `sign_in` names the `token_setting` it named when the server sent that request, the server MUST store that text as the value of the setting `token_setting` names.
+When the provider answers the token request `200` with a JSON object whose `refresh_token` is text, and the plugin has stayed installed since the start and its `sign_in` names the `token_setting` it named when the server sent that request, the server MUST store that text as the value of the setting `token_setting` names.
 
 **Tests:** `compliance/connector-sign-in.test.ts › finishes at the callback: the provider gets the code, the verifier, the client ID and secret, the refresh token is sealed into the token setting, and the browser goes back to return_to with signed_in`.
 
@@ -1494,7 +1494,7 @@ When a browser sends `GET /connect/oauth/callback` with the `state` of a pending
 
 ### `plugins/sign-in-outcome-changed-waiting`
 
-If the plugin's connector declares no `sign_in`, or one whose `token_setting` names another setting than when the server sent the token request, or the plugin was installed again since the start, when the provider answers the token request with a `refresh_token`, then the server MUST record `changed_since_start` as the outcome.
+If the provider answers the token request with a `refresh_token` that is text, and the plugin's connector then declares no `sign_in`, or one whose `token_setting` names another setting than when the server sent that request, then the server MUST record `changed_since_start` as the outcome.
 
 **Reason:** a refresh token stored in a setting the installed version does not name as its sign-in's grant would reach the connector as an ordinary secret setting (`plugins/settings-update-drops-grant`). A newer version that names other client settings keeps a stored refresh token, so it keeps this one.
 
@@ -1502,7 +1502,7 @@ If the plugin's connector declares no `sign_in`, or one whose `token_setting` na
 
 ### `plugins/sign-in-outcome-changed`
 
-When a browser sends `GET /connect/oauth/callback` with the `state` and a `code` of a pending sign-in whose plugin's connector no longer declares `sign_in`, whose client ID or client secret setting no longer holds a value the server can read, or whose plugin was installed again since the start, the server MUST record `changed_since_start` as the outcome.
+When a browser sends `GET /connect/oauth/callback` with the `state` and a `code` of a pending sign-in whose plugin's connector no longer declares `sign_in` or whose client ID or client secret setting no longer holds a value the server can read, the server MUST record `changed_since_start` as the outcome.
 
 **Tests:** `compliance/connector-sign-in.test.ts › records changed_since_start when the client secret was cleared between the start and the callback`.
 

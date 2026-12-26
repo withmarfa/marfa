@@ -4247,7 +4247,7 @@ When a write to `/config` leaves `object_store_bucket` and `object_store_endpoin
 
 ### `instance/otlp-headers-removed`
 
-When a write to `/config` would have the server, whatever `telemetry_enabled` says, send a header stored in `otel_exporter_otlp_headers`, `otel_exporter_otlp_traces_headers`, `otel_exporter_otlp_logs_headers` or `otel_exporter_otlp_metrics_headers` to a scheme, host and port it did not send that header to before, and the write does not set the setting that holds it, the server MUST remove the value stored for that setting in the same write.
+When a write to `/config` would have the server, whatever `telemetry_enabled` says, send a header stored in `otel_exporter_otlp_headers`, `otel_exporter_otlp_traces_headers`, `otel_exporter_otlp_logs_headers` or `otel_exporter_otlp_metrics_headers` to a scheme, host and port to which the settings stored just before the write did not send that header, and the write does not set the setting that holds it, the server MUST remove the value stored for that setting in the same write.
 
 **Reason:** a header is given for one receiver, and often holds its credential, so the owner gives it again for the receiver the settings now name. `instance/telemetry-headers` says which headers go with which export.
 
@@ -4255,7 +4255,7 @@ When a write to `/config` would have the server, whatever `telemetry_enabled` sa
 
 ### `instance/otlp-headers-kept`
 
-When a write to `/config` sends no stored header to a scheme, host and port that header was not sent to before, and names none of the four OTLP header settings, the server MUST keep the value stored for each of them.
+When a write to `/config` sends no stored header to a scheme, host and port to which the settings stored just before the write did not send it, and names none of the four OTLP header settings, the server MUST keep the value stored for each of them.
 
 **Reason:** a receiver's path can change, and an endpoint can be removed, without the headers going anywhere new.
 
