@@ -611,6 +611,8 @@ fn a_removal_of_a_link_a_save_drew_goes_to_the_servers_link_unless_a_later_link_
         Removed,
         OtherRemoved,
         Moved,
+        MovedBack,
+        OtherTypeMoved,
     }
     for (later, then, overtaken) in [
         (Later::Made, Then::Stays, true),
@@ -620,6 +622,8 @@ fn a_removal_of_a_link_a_save_drew_goes_to_the_servers_link_unless_a_later_link_
         (Later::Met, Then::Removed, false),
         (Later::Met, Then::OtherRemoved, false),
         (Later::Met, Then::Moved, false),
+        (Later::Met, Then::MovedBack, true),
+        (Later::Met, Then::OtherTypeMoved, true),
         (Later::Unsent, Then::Stays, false),
         (Later::Refused, Then::Stays, false),
         (Later::Before, Then::Stays, false),
@@ -689,6 +693,17 @@ fn a_removal_of_a_link_a_save_drew_goes_to_the_servers_link_unless_a_later_link_
                 .unwrap();
             }
         }
+        let moved = |edge: &str, to: &str, version| {
+            core.update_edge(
+                edge,
+                &EdgeEdit {
+                    to_id: Some(to.into()),
+                    base_version: Some(version),
+                    ..EdgeEdit::default()
+                },
+            )
+            .unwrap();
+        };
         match then {
             Then::Stays => {}
             Then::Removed => {
@@ -699,16 +714,15 @@ fn a_removal_of_a_link_a_save_drew_goes_to_the_servers_link_unless_a_later_link_
                 store::take_server_edge(&core.conn().unwrap(), &theirs).unwrap();
                 core.delete_edge("theirs").unwrap();
             }
-            Then::Moved => {
-                core.update_edge(
-                    &linked_edge,
-                    &EdgeEdit {
-                        to_id: Some(ELSEWHERE.into()),
-                        base_version: Some(0),
-                        ..EdgeEdit::default()
-                    },
-                )
-                .unwrap();
+            Then::Moved => moved(&linked_edge, ELSEWHERE, 0),
+            Then::MovedBack => {
+                moved(&linked_edge, ELSEWHERE, 0);
+                moved(&linked_edge, TO, 0);
+            }
+            Then::OtherTypeMoved => {
+                let other = store::testing::wire_edge("other", "saved", TO, "in-thread");
+                store::take_server_edge(&core.conn().unwrap(), &other).unwrap();
+                moved("other", ELSEWHERE, 1);
             }
         }
         let served = if later == Later::Made {
@@ -816,4 +830,61 @@ fn a_clearing_keeps_a_link_and_its_removal_while_a_save_refused_unsent_can_be_ju
     answered(&save.id, Verdict::Accepted);
     store::forget_answered(&conn).unwrap();
     assert!(ids().is_empty(), "the witness: {:?}", ids());
+}
+
+#[test]
+fn a_clearing_takes_a_link_made_behind_a_save_the_server_refused_for_good() {
+    const TO: &str = "01a00000-0000-7000-8000-00000000000a";
+    let core = held_copy();
+    for id in ["other", TO] {
+        let row = store::testing::note(id, id, "", "2026-01-01T00:00:00Z");
+        let catalog = marfa_rules::catalog::Catalog::empty();
+        store::put_server_item(&core.conn().unwrap(), &row, None, &catalog).unwrap();
+    }
+    let save = core
+        .create_item(&Draft {
+            r#type: "core.note".into(),
+            edges: std::collections::BTreeMap::from([("references".into(), vec![TO.into()])]),
+            ..Draft::default()
+        })
+        .unwrap();
+    let drawn = store::edges_to(&core.conn().unwrap(), TO)
+        .unwrap()
+        .remove(0);
+    let removal = core.delete_edge(&drawn.id).unwrap();
+    let later = core
+        .create_edge(&EdgeDraft {
+            from_id: "other".into(),
+            to_id: TO.into(),
+            edge_type: "references".into(),
+            ..EdgeDraft::default()
+        })
+        .unwrap();
+    let conn = core.conn().unwrap();
+    let answered = |id: &str, verdict| {
+        store::record_verdict(
+            &conn,
+            id,
+            &store::Answered {
+                verdict,
+                reason: None,
+                answer: None,
+                conflicted_copy_id: None,
+            },
+        )
+        .unwrap();
+    };
+    let held = || store::queued_write(&conn, &later.id).unwrap().is_some();
+    for id in [&later.id, &save.id] {
+        store::mark_sent(&conn, id).unwrap();
+    }
+    answered(&later.id, Verdict::Accepted);
+    store::forget_answered(&conn).unwrap();
+    assert!(held(), "the save can still make the link the removal is of");
+
+    answered(&save.id, Verdict::Refused);
+    // Its create refused, the removal can never be sent.
+    answered(&removal.id, Verdict::Refused);
+    store::forget_answered(&conn).unwrap();
+    assert!(!held());
 }

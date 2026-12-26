@@ -283,9 +283,14 @@ pub(super) fn made_behind(
                               WHERE taken.seq > queue.seq AND taken.item_id = ?3 AND taken.to_id = ?4
                                 AND (taken.kind = 'delete_edge'
                                        AND taken.payload ->> '$.edge_type' = queue.payload ->> '$.edge_type'
-                                  OR taken.kind = 'update_edge'
+                                  OR taken.kind = 'update_edge' AND taken.edge_id IN (?2, queue.edge_id)
                                        AND coalesce(taken.payload ->> '$.from_id', taken.payload ->> '$.to_id')
-                                           IS NOT NULL))))",
+                                           IS NOT NULL
+                                       AND NOT EXISTS (SELECT 1 FROM queue AS back
+                                                        WHERE back.seq > taken.seq AND back.edge_id = taken.edge_id
+                                                          AND back.kind = 'update_edge'
+                                                          AND coalesce(back.payload ->> '$.from_id', back.item_id) = ?3
+                                                          AND coalesce(back.payload ->> '$.to_id', back.to_id) = ?4)))))",
         [write, &edge.id, &edge.from_id, &edge.to_id],
     )?;
     Ok(later.iter().any(|later| {
@@ -305,6 +310,7 @@ pub(super) fn edge_writes_judged_by(conn: &Connection) -> Result<Vec<String>, Co
             WHERE removal.kind = 'delete_edge' AND removal.sent = 0
               AND removal.verdict IS NOT 'accepted'
               AND create_item.id = named.value AND create_item.kind = 'create_item'
+              AND NOT (removal.verdict IS 'refused' AND create_item.verdict IS 'refused' AND create_item.sent = 1)
            UNION
            SELECT edge.value ->> '$.to_id', create_item.seq
              FROM (SELECT seq, read FROM queue WHERE kind = 'create_item'
@@ -317,10 +323,10 @@ pub(super) fn edge_writes_judged_by(conn: &Connection) -> Result<Vec<String>, Co
           WHERE (kind = 'create_edge' AND verdict = 'accepted' OR kind IN ('update_edge', 'delete_edge'))
             AND EXISTS (SELECT 1 FROM shown WHERE shown.to_id = queue.to_id AND shown.seq < queue.seq)"
     ))?;
-    let creates = statement
+    let writes = statement
         .query_map([], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
-    Ok(creates)
+    Ok(writes)
 }
 
 fn one_from_each(conn: &Connection, edge_type: &str) -> Result<bool, CoreError> {
