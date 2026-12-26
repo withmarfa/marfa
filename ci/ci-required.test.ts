@@ -387,6 +387,19 @@ describe("what a change runs", () => {
       ["quick-checks", "core-checks", "core", "core-macos", "swift-package"],
     ],
     [
+      "the program release-proofs.yml runs, which no release holds",
+      ["core/marfa-proof/examples/check.rs"],
+      ["quick-checks", "core-checks-linux"],
+    ],
+    [
+      "the script and the workflow that check the newest releases' proofs, which the ci/ tests read",
+      [
+        ".github/workflows/release-proofs.yml",
+        "scripts/check-release-proofs.sh",
+      ],
+      ["quick-checks", "workspace"],
+    ],
+    [
       "the dependency policy, which only `cargo deny check` reads",
       ["core/deny.toml"],
       [
@@ -2312,7 +2325,7 @@ describe("what a job reads reaches it", () => {
       expect(hashes(globs, path), path).toBe(false);
     }
     for (const path of read.filter(
-      (file) => !/(^|\/)tests\//.test(file) && !file.endsWith(".md"),
+      (file) => !/(^|\/)(tests|examples)\//.test(file) && !file.endsWith(".md"),
     )) {
       expect(
         SERVER_SHARDS.every((job) => affected(path).has(job)),
@@ -2536,7 +2549,7 @@ describe("the build without test hooks and its fixture", () => {
     const built = tracked().filter(
       (path) =>
         hashes(key, path) &&
-        !/(^|\/)tests\//.test(path) &&
+        !/(^|\/)(tests|examples)\//.test(path) &&
         !path.endsWith(".md"),
     );
     expect(built).toContain("openapi.json");

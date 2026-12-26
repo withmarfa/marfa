@@ -415,6 +415,8 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
   [/^core\/marfa-acl\//, RUST],
   [/^core\/marfa-allocator\//, RUST],
   [/^core\/marfa-tls\//, RUST],
+  // Only `release-proofs.yml` runs it; no other program is built from it.
+  [/^core\/marfa-proof\/examples\//, ["core-checks-linux"]],
   // The server, the command line and the Swift crate are built from it.
   [/^core\/marfa-proof\//, [...RUST, "swift-package"]],
   [

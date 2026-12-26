@@ -24,6 +24,10 @@ The call returns every file the statement names, with its SHA-256, so an app can
 
 The call fetches nothing. It verifies against the Sigstore public-good trust root the core was built with, so a newer root, such as one that follows a rotation of Sigstore's keys, arrives only with a newer core. The server checks a release it installs with the same code (`updates/swap-proof-signed`, `updates/swap-proof-signer`).
 
+The call refuses a bundle larger than 128 KiB (131,072 bytes), far more than a proof holds, before it reads it.
+
+When the core can't verify a bundle because the bundle names a transparency log, a certificate authority, a certificate transparency log or a timestamp authority that this root doesn't hold, or because it is of a kind the core can't read, such as a newer bundle or log entry format, the call throws `ProofError.Outdated(reason:)` instead (in Rust, `Refused::outdated` answers `true`). Install nothing, and tell the person to update the app, because a newer core may know the key. Don't present the release as genuine: a forged bundle can name an unknown key too. A key the root holds but that wasn't valid when the bundle was signed is `Refused`.
+
 ## Trash several items at once
 
 An app that deletes a selection previews, then trashes, on `Core` (the Swift binding carries both as `preview_trash(ids)` and `trash_items(preview)`, and the Node module as `previewTrash(ids)` and `trashItems(preview)`, each answering a promise):

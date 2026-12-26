@@ -48,6 +48,10 @@ const WITH_DISPATCH = `\${{ (github.event_name == 'schedule' || inputs.nightly) 
 // A maintainer's scheduler starts these three with `nightly=true`; the schedule is the fallback.
 const NIGHTLY_BY_DISPATCH = new Set(["benchmarks.yml", "ci.yml", "core.yml"]);
 
+const DETAIL: Record<string, string> = {
+  "release-proofs.yml": "${{ needs.check.outputs.failures }}",
+};
+
 function fires(
   condition: string,
   event: string,
@@ -110,6 +114,7 @@ describe("the job that reports a failed scheduled run", () => {
       "cloudflared-upkeep.yml",
       "core.yml",
       "pdfium-upkeep.yml",
+      "release-proofs.yml",
     ]);
     expect(
       workflows.find(({ file }) => file === "codeql.yml")?.workflow.on,
@@ -192,7 +197,10 @@ describe("the job that reports a failed scheduled run", () => {
       const steps = report?.steps ?? [];
       const call = steps.at(-1);
       expect(call?.run).toBe("scripts/report-nightly-failure.sh");
-      expect(call?.env).toEqual({ GH_TOKEN: "${{ github.token }}" });
+      expect(call?.env).toEqual({
+        GH_TOKEN: "${{ github.token }}",
+        ...(file in DETAIL && { REPORT_DETAIL: DETAIL[file] }),
+      });
       const checkout = steps.find((step) =>
         step.uses?.startsWith("actions/checkout"),
       );
@@ -405,6 +413,61 @@ describe("scripts/report-nightly-failure.sh", () => {
     expect(comments[0]).toContain(
       "https://github.com/withmarfa/marfa/actions/runs/424242",
     );
+  });
+
+  describe("with what the run found", () => {
+    const FOUND =
+      "- withmarfa/marfa v9.9.9: the proof was refused\n- withmarfa/plugins v9.9.8: could not be downloaded";
+    const SHOWN = [
+      "What the run found:",
+      "",
+      "    - withmarfa/marfa v9.9.9: the proof was refused",
+      "    - withmarfa/plugins v9.9.8: could not be downloaded",
+    ].join("\n");
+    const open = {
+      FAKE_ISSUES: JSON.stringify([
+        { number: 77, title: "Nightly failed: CI" },
+      ]),
+    };
+
+    it("says it in a new issue and in a comment, after the jobs that failed", () => {
+      const env = { REPORT_DETAIL: FOUND };
+      expect(run("detail-issue", {}, env).body).toContain(
+        `- Rust contract on macOS (cli): failed\n\n${SHOWN}\n\n## Acceptance criteria`,
+      );
+      expect(run("detail-comment", open, env).calls.join("\n")).toContain(
+        // `run` drops the blank lines of the calls it records.
+        `- Rust contract on macOS (cli): failed\n${SHOWN.replace("\n\n", "\n")}`,
+      );
+    });
+
+    it("says nothing of it when the workflow passes none", () => {
+      for (const env of [{}, { REPORT_DETAIL: "" }]) {
+        const { body } = run("no-detail", {}, env as Record<string, string>);
+        expect(body).toContain(": failed\n\n## Acceptance criteria");
+        expect(body).not.toContain("What the run found");
+      }
+    });
+
+    it("keeps text from a download as plain text of a bounded length", () => {
+      const hostile =
+        "$(touch pwned) `id`\r\n```\n## A heading @someone \u{202e}";
+      const { body, status } = run(
+        "detail-hostile",
+        {},
+        { REPORT_DETAIL: hostile + "x".repeat(10_000) },
+      );
+      expect(status).toBe(0);
+      const shown = body
+        .split("What the run found:\n\n")[1]
+        ?.split("\n\n## Acceptance criteria")[0];
+      expect(shown?.split("\n").slice(0, 2)).toEqual([
+        "    $(touch pwned) `id`",
+        "    ```",
+      ]);
+      expect(shown).toMatch(/^ {4}## A heading @someone x+$/m);
+      expect(shown?.length).toBeLessThan(4_100);
+    });
   });
 
   it("asks only for an open issue with that exact title, and opens one when the search finds only others", () => {

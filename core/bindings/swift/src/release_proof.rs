@@ -19,6 +19,10 @@ pub enum ProofError {
     Refused {
         reason: String,
     },
+    /// This version cannot check the proof, and a newer one may be able to: it says nothing of whether the release is genuine. `reason` says what this version does not know.
+    Outdated {
+        reason: String,
+    },
     Fault {
         message: String,
     },
@@ -27,9 +31,9 @@ pub enum ProofError {
 impl std::fmt::Display for ProofError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ProofError::Refused { reason: message } | ProofError::Fault { message } => {
-                f.write_str(message)
-            }
+            ProofError::Refused { reason: message }
+            | ProofError::Outdated { reason: message }
+            | ProofError::Fault { message } => f.write_str(message),
         }
     }
 }
@@ -47,8 +51,13 @@ guarded! {
             ReleaseSource::Plugins => &marfa_proof::PLUGINS_RELEASES,
         };
         let files = marfa_proof::check(&bundle, signer, &version, &file, &sha256)
-            .map_err(|refused| ProofError::Refused {
-                reason: refused.to_string(),
+            .map_err(|refused| {
+                let reason = refused.to_string();
+                if refused.outdated() {
+                    ProofError::Outdated { reason }
+                } else {
+                    ProofError::Refused { reason }
+                }
             })?;
         Ok(files
             .into_iter()
@@ -132,5 +141,17 @@ mod tests {
         assert_eq!(error.to_string(), *reason);
         let error = proof(ReleaseSource::Plugins, MARFA, "0.0.121", sums, MARFA_SUMS).unwrap_err();
         assert!(matches!(error, ProofError::Refused { .. }), "{error:?}");
+    }
+
+    #[test]
+    fn a_proof_naming_a_log_this_version_does_not_know_is_outdated_with_a_reason() {
+        let unlisted = String::from_utf8(MARFA.to_vec()).unwrap();
+        let unlisted = unlisted.replace("wNI9atQGlz", "AAAAAAAAAA").into_bytes();
+        let sums = "marfa-0.0.121-checksums.txt";
+        let error =
+            proof(ReleaseSource::Marfa, &unlisted, "0.0.121", sums, MARFA_SUMS).unwrap_err();
+        let reason = "This version cannot tell whether the proof of release 0.0.121's origin holds: it names a transparency log this version does not know. A newer version may be able to check it.".to_string();
+        assert_eq!(error.to_string(), reason);
+        assert_eq!(error, ProofError::Outdated { reason });
     }
 }

@@ -1498,6 +1498,9 @@ impl Tagged {
                 marfa_proof::PLUGINS_RELEASES.repository,
                 self.file_route(name)
             ),
+            _ if refused.outdated() => format!(
+                "{file}: {refused} Update this `marfa`, then try again. Nothing was installed."
+            ),
             _ => format!("{file}: {refused} The release may have been altered."),
         };
         self.release.unproven(reason)

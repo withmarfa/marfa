@@ -14,6 +14,9 @@ workspace = true
 stand-in = []
 
 [dependencies]
+# These two are the releases `sigstore-verify` reads certificates and timestamps with; move them with it.
+cms = { version = "0.2", default-features = false }
+x509-cert = { version = "0.2", features = ["sct"] }
 serde.workspace = true
 serde_json.workspace = true
 # No default features: no TUF client and nothing that reaches a network.

@@ -13,6 +13,10 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import {
+  proofsTooNewToCheck,
+  recordedProof,
+} from "../../utils/release-proof.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { Cli, requireBinary } from "./harness.js";
 
@@ -36,15 +40,11 @@ const BUNDLE = `${NAME}.plugin.json`;
 const PROOF = "attestation.sigstore.json";
 const released = (name: string): Buffer =>
   readFileSync(join(import.meta.dirname, "fixtures/plugins-v0.0.42", name));
-const recorded = (name: string): Buffer =>
-  readFileSync(
-    join(import.meta.dirname, "../../../../core/marfa-proof/fixtures", name),
-  );
 const INDEX = released("plugins.json");
 const NOTICES = released(BUNDLE);
-const PLUGINS_PROOF = recorded("plugins-0.0.42-attestation.sigstore.json");
-const MARFA_PROOF = recorded("marfa-0.0.121-checksums.txt.sigstore.json");
-const MARFA_SUMS = recorded("marfa-0.0.121-checksums.txt");
+const PLUGINS_PROOF = recordedProof("plugins-0.0.42-attestation.sigstore.json");
+const MARFA_PROOF = recordedProof("marfa-0.0.121-checksums.txt.sigstore.json");
+const MARFA_SUMS = recordedProof("marfa-0.0.121-checksums.txt");
 const ALTERED = "may have been altered";
 const AS_FILE = `marfa plugins install ./${BUNDLE}`;
 
@@ -293,6 +293,65 @@ describe("plugins from a release", () => {
       );
       await notInstalled();
       await installsOnceGenuine(served);
+    } finally {
+      served.close();
+    }
+  });
+
+  it("refuses a proof newer than it reads or naming a key it does not know as one it may be too old to check, saying to update marfa and installing nothing", async () => {
+    const served = await mirror();
+    try {
+      for (const [key, why, outdated] of proofsTooNewToCheck(PLUGINS_PROOF)) {
+        served.files = at(TAG, { ...genuine(), [PROOF]: outdated });
+        const refused = await from(served).refused([
+          "plugins",
+          "install",
+          NAME,
+        ]);
+        expect(refused.code, key).toBe(1);
+        expect(refused.envelope.error.code, key).toBe("plugins_unproven");
+        const said = refused.envelope.error.message;
+        expect(said, key).toContain(why);
+        expect(said).toContain("cannot tell whether the proof");
+        expect(said).toContain("Update this `marfa`, then try again");
+        expect(said).not.toContain(ALTERED);
+        expect(said).not.toContain(AS_FILE);
+      }
+      expect(paths(served)).not.toContain(
+        `/releases/download/${TAG}/${BUNDLE}`,
+      );
+      await notInstalled();
+      await installsOnceGenuine(served);
+    } finally {
+      served.close();
+    }
+  });
+
+  it("refuses a proof file larger than 128 KiB, installing nothing", async () => {
+    const served = await mirror();
+    // Padded with the whitespace JSON allows after a value.
+    const padded = (size: number): Buffer =>
+      Buffer.concat([
+        PLUGINS_PROOF,
+        Buffer.alloc(size - PLUGINS_PROOF.length, " "),
+      ]);
+    try {
+      served.files = at(TAG, { ...genuine(), [PROOF]: padded(131_073) });
+      const refused = await from(served).refused(["plugins", "install", NAME]);
+      expect(refused.code).toBe(1);
+      expect(refused.envelope.error.code).toBe("plugins_unproven");
+      expect(refused.envelope.error.message).toContain(
+        "the file is larger than a proof is",
+      );
+      expect(paths(served)).not.toContain(
+        `/releases/download/${TAG}/${BUNDLE}`,
+      );
+      await notInstalled();
+
+      // The witness: the same proof one byte smaller installs.
+      served.files = at(TAG, { ...genuine(), [PROOF]: padded(131_072) });
+      await from(served).json<Plugin>(["plugins", "install", NAME]);
+      expect((await cli.run(["plugins", "remove", NAME])).code).toBe(0);
     } finally {
       served.close();
     }

@@ -1,6 +1,8 @@
 //! The server's use of the proof GitHub recorded for release 0.0.121.
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use marfa_proof::MARFA_RELEASES;
@@ -15,6 +17,8 @@ const PROOF: &str =
 const CHECKSUMS: &str =
     include_str!("../../../../../marfa-proof/fixtures/marfa-0.0.121-checksums.txt");
 const VERSION: &str = "0.0.121";
+const PROGRAMS: &str = "/opt/marfa/bin";
+const DIR: &str = "/srv/marfa";
 
 fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
@@ -29,7 +33,28 @@ fn listed(name: &str) -> String {
 }
 
 fn judged(proof: &[u8], version: &str, sha256: &str) -> Result<Vouched, String> {
-    judge_proof(proof, ReleaseProof::Sigstore, version, sha256)
+    judged_in(proof, version, sha256, Path::new(PROGRAMS), Path::new(DIR))
+}
+
+fn judged_in(
+    proof: &[u8],
+    version: &str,
+    sha256: &str,
+    programs: &Path,
+    dir: &Path,
+) -> Result<Vouched, String> {
+    judge_proof(
+        proof,
+        ReleaseProof::Sigstore,
+        version,
+        sha256,
+        programs,
+        dir,
+    )
+}
+
+fn unknown_log() -> String {
+    PROOF.replace("wNI9atQGlz", "AAAAAAAAAA")
 }
 
 fn real() -> Result<Vouched, String> {
@@ -71,6 +96,61 @@ fn the_proof_of_a_subject_that_is_not_the_checksum_file_is_refused() {
 }
 
 #[test]
+fn a_proof_naming_a_log_this_server_does_not_know_says_how_to_install_the_release_by_hand() {
+    let unlisted = unknown_log();
+    let why = judged(unlisted.as_bytes(), VERSION, &digest(CHECKSUMS.as_bytes())).unwrap_err();
+    assert_eq!(
+        why,
+        "The proof of release 0.0.121's origin could not be checked, so nothing was changed: it names a transparency log this version does not know. This server may be too old to check it, and a newer Marfa may be able to. To install the release by hand, run `curl -fsSL https://raw.githubusercontent.com/withmarfa/marfa/main/scripts/install.sh | MARFA_VERSION=0.0.121 MARFA_INSTALL_DIR='/opt/marfa/bin' MARFA_REQUIRE_PROOF=1 sh` on this server's host, which checks the proof with the GitHub CLI or cosign, then run `'/opt/marfa/bin'/marfa server upgrade --dir '/srv/marfa'`."
+    );
+    real().unwrap();
+}
+
+#[test]
+fn each_command_of_that_advice_runs_as_one_with_folders_holding_a_space_and_a_quote() {
+    let scratch = tempfile::tempdir().unwrap();
+    let programs = scratch.path().join("someone's programs");
+    let dir = scratch.path().join("server files");
+    let bin = scratch.path().join("bin");
+    let script = |folder: &Path, name: &str, body: &str| {
+        std::fs::create_dir_all(folder).unwrap();
+        let path = folder.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    // Stands in for the download, giving a script that prints what it was run with.
+    script(
+        &bin,
+        "curl",
+        r#"echo 'printf "%s\n" "$MARFA_VERSION" "$MARFA_INSTALL_DIR" "$MARFA_REQUIRE_PROOF"'"#,
+    );
+    script(&programs, "marfa", r#"printf '%s\n' "$@""#);
+    let sums = digest(CHECKSUMS.as_bytes());
+    let why = judged_in(unknown_log().as_bytes(), VERSION, &sums, &programs, &dir).unwrap_err();
+    let ran: Vec<String> = why
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .map(|command| {
+            let ran = Command::new("/bin/sh")
+                .args(["-c", command])
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .output()
+                .unwrap();
+            assert!(ran.status.success(), "{command}: {ran:?}");
+            String::from_utf8(ran.stdout).unwrap()
+        })
+        .collect();
+    assert_eq!(
+        ran,
+        [
+            format!("{VERSION}\n{}\n1\n", programs.display()),
+            format!("server\nupgrade\n--dir\n{}\n", dir.display()),
+        ]
+    );
+}
+
+#[test]
 fn a_stand_ins_proof_is_not_one_without_its_fault() {
     let run = MARFA_RELEASES.run(VERSION);
     let sums = digest(CHECKSUMS.as_bytes());
@@ -93,7 +173,9 @@ fn a_stand_ins_proof_is_not_one_without_its_fault() {
     let why = judged(stated.as_bytes(), VERSION, &sums).unwrap_err();
     assert!(why.contains("does not hold"), "{why}");
     assert_eq!(Faults::default().release_proof(), ReleaseProof::Sigstore);
-    judge_proof(stated.as_bytes(), ReleaseProof::StandIn, VERSION, &sums).unwrap();
+    let (programs, dir) = (Path::new(PROGRAMS), Path::new(DIR));
+    let stand_in = ReleaseProof::StandIn;
+    judge_proof(stated.as_bytes(), stand_in, VERSION, &sums, programs, dir).unwrap();
 }
 
 type Asked = Arc<Mutex<Vec<String>>>;
@@ -146,9 +228,11 @@ fn proof_file() -> String {
 
 async fn asked_about(faults: Arc<Faults>, sha256: String) -> Result<Vouched, String> {
     let feed = Feed::new(faults);
-    tokio::task::spawn_blocking(move || vouch(&feed, VERSION, &sha256))
-        .await
-        .unwrap()
+    tokio::task::spawn_blocking(move || {
+        vouch(&feed, VERSION, &sha256, Path::new(PROGRAMS), Path::new(DIR))
+    })
+    .await
+    .unwrap()
 }
 
 async fn asked_of(faults: Arc<Faults>) -> Result<Vouched, String> {
@@ -170,6 +254,14 @@ async fn the_proof_is_read_from_the_releases_own_file_and_nothing_else_is_asked(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_proof_as_large_as_a_proof_may_be_is_read_whole() {
+    let mut largest = PROOF.as_bytes().to_vec();
+    largest.resize(MAX_PROOF_BYTES, b' ');
+    let (faults, _) = answering("200 OK", largest);
+    asked_of(faults).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_releases_proof_of_a_different_digest_is_refused() {
     let (faults, _) = answering("200 OK", PROOF.as_bytes().to_vec());
     let why = asked_about(faults.clone(), digest(b"other checksums"))
@@ -181,13 +273,17 @@ async fn the_releases_proof_of_a_different_digest_is_refused() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_proof_file_that_is_not_given_whole_is_a_refusal_that_says_why() {
-    let oversized = vec![b' '; (MAX_PROOF_BYTES + 1) as usize];
+    let oversized = vec![b' '; MAX_PROOF_BYTES + 1];
     for (status, body, words) in [
         ("404 Not Found", Vec::new(), "has no proof"),
         ("403 Forbidden", Vec::new(), "answered 403"),
         ("429 Too Many Requests", Vec::new(), "answered 429"),
         ("500 Internal Server Error", Vec::new(), "answered 500"),
-        ("200 OK", oversized, "larger than a proof"),
+        (
+            "200 OK",
+            oversized,
+            "could not be fetched, so nothing was changed: the file is larger than a proof is",
+        ),
     ] {
         let (faults, _) = answering(status, body);
         let why = asked_of(faults).await.unwrap_err();

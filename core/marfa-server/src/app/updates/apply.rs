@@ -433,7 +433,7 @@ fn prepare(
         })?;
     let sums_digest = hex::encode(Sha256::digest(&sums));
     // Ahead of the archive: an unproven release is refused before it is downloaded.
-    let vouched = origin::vouch(feed, &job.version, &sums_digest)?;
+    let vouched = origin::vouch(feed, &job.version, &sums_digest, &job.programs, &job.dir)?;
     let downloaded = feed
         .file(&archive_at, &archive, job.archive.bytes, DOWNLOAD_TIME)
         .map_err(|failed| {

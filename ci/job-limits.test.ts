@@ -83,6 +83,9 @@ const LIMITS: Record<string, number> = {
   "cache-upkeep.yml:report-failure": 5,
   "pdfium-upkeep.yml:prepare": 10,
   "pdfium-upkeep.yml:report-failure": 5,
+  // No run is measured yet: room for a cold build of the verifier, then for downloads tried again.
+  "release-proofs.yml:check": 20,
+  "release-proofs.yml:report-failure": 5,
   "pr-description.yml:description": 5,
   "release.yml:require-green-ci": 5,
   "release.yml:require-green-core": 5,
