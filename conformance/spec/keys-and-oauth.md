@@ -3694,15 +3694,17 @@ When a client asks `POST /oauth/device-authorization` for a scope the client is 
 
 ### `keys-and-oauth/device-pending`
 
-When a client polls `POST /oauth/token` with a device code nobody has decided, as the code's first poll or at least the interval after its previous one, the server MUST answer `400 authorization_pending`.
+When a client polls `POST /oauth/token` with a device code nobody has decided, as the code's first poll or at least the interval after its last poll that was not answered `slow_down`, the server MUST answer `400 authorization_pending`.
 
-**Tests:** `compliance/device-grant.test.ts › answers authorization_pending to a poll of a code nobody has decided`, `compliance/signed-in-apps.test.ts › is issued a code for a published scope it is not registered for, and its registration is as it was`.
+**Tests:** `compliance/device-grant.test.ts › answers authorization_pending to a poll of a code nobody has decided`, `› answers a poll an interval after the last one not told to slow down, whatever was polled between`, `compliance/signed-in-apps.test.ts › is issued a code for a published scope it is not registered for, and its registration is as it was`.
 
 ### `keys-and-oauth/device-slow-down`
 
-If a client polls with a device code sooner than the interval after its previous poll, then the server MUST answer `400 slow_down`.
+If a client polls with a device code sooner than the interval after its last poll that was not answered `slow_down`, and the server's clock has not been set back past that poll, then the server MUST answer `400 slow_down`.
 
-**Tests:** `compliance/device-grant.test.ts › answers slow_down to a poll sooner than the interval after the previous one`.
+**Reason:** a poll that came too soon learns nothing and leaves nothing, so it does not make the client's next one wait longer.
+
+**Tests:** `compliance/device-grant.test.ts › answers slow_down to a poll sooner than the interval after the previous one`, `› answers a poll an interval after the last one not told to slow down, whatever was polled between`.
 
 ### `keys-and-oauth/device-denied`
 
@@ -3752,7 +3754,7 @@ When the server stores a device code while it holds 1000 other device codes that
 
 ### `keys-and-oauth/device-approved`
 
-When a client polls with a device code a person approved, as the code's first poll since or at least the interval after its previous one, while the grant the approval made stands, the server MUST answer `200` with an access token for the scopes the person approved.
+When a client polls with a device code a person approved, as the code's first poll since or at least the interval after its last poll that was not answered `slow_down`, while the grant the approval made stands, the server MUST answer `200` with an access token for the scopes the person approved.
 
 **Tests:** `compliance/device-grant.test.ts › answers the first poll after the approval, an interval after the last, with an access token for the approved scopes`.
 

@@ -561,7 +561,11 @@ mod tests {
         let passes = *app.db.commits().borrow() - before;
         assert!((3..=8).contains(&passes), "{passes} passes");
         assert_eq!(app.db.read(store::position).await.unwrap(), Some(0));
-        run_sql(&app, "DROP TRIGGER commit_fails").await;
+        run_sql(
+            &app,
+            "DROP TRIGGER commit_fails; INSERT INTO commit_parent VALUES (2)",
+        )
+        .await;
         reaches(&app, 1).await;
         app.webhooks.stop();
     }
@@ -627,7 +631,11 @@ mod tests {
         let refused = app.faults.list()[0].fired;
         assert!((3..=16).contains(&refused), "{refused} reads");
         app.faults.clear(None);
-        run_sql(&app, "DROP TRIGGER commit_fails").await;
+        run_sql(
+            &app,
+            "DROP TRIGGER commit_fails; INSERT INTO commit_parent VALUES (2)",
+        )
+        .await;
         reaches(&app, 1).await;
         app.webhooks.stop();
     }
@@ -656,12 +664,20 @@ mod tests {
         run_sql(&app, FAIL_THE_FIRST_MOVE).await;
         run_sql(&app, LOG_AN_EVENT).await;
         let before = quiet(&app).await;
-        let mut commits = app.db.commits();
+        let (ran, mut writes) = tokio::sync::mpsc::unbounded_channel();
+        app.db
+            .watch_writes(Box::new(move |_| {
+                let _ = ran.send(());
+            }))
+            .await;
         let mut sender = Sender::new(app.clone());
         sender.failures = 20;
         tokio::spawn(sender.run());
-        commits.wait_for(|count| *count > before).await.unwrap();
-        assert_eq!(quiet(&app).await, before + 1, "the pass has failed");
+        // The watch's own first look, the pass that finds it has to sync, and the pass that fails.
+        for _ in 0..3 {
+            writes.recv().await.unwrap();
+        }
+        assert_eq!(quiet(&app).await, before, "the pass has failed");
         assert_eq!(stored(&app, "d1").await.status, store::Status::Pending);
         run_sql(
             &app,

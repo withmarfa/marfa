@@ -49,6 +49,7 @@ pub mod observe;
 mod occurrences;
 mod overview;
 pub mod pages;
+mod patience;
 mod plugins;
 mod profile;
 mod query;
@@ -85,6 +86,7 @@ use answer::{panicked, refusal_answer};
 pub use connections::{Caps, Entrance, Gate};
 pub use listening::serve;
 use observe::{Observed, Unmatched, observe as observe_request, remember_route};
+pub use patience::Patience;
 
 use doors::{Asks, Doors, delete, get, patch, post, put};
 

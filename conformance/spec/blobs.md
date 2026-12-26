@@ -8,11 +8,11 @@ A blob is read through `GET /blobs/{hash}`, `HEAD /blobs/{hash}`, `GET /blobs/{h
 
 ### `blobs/read-idle-lifetime`
 
-If a client downloading a blob stops reading for the configured blob read idle interval, then the server MUST end the download's connection before the whole body is sent.
+If a client downloading a blob takes none of it for 30 seconds while the server has more of it to send, then the server MUST end the download's connection before the whole body is sent.
 
 **Reason:** a caller that abandons a download cannot hold the server's resources open or bring the server down.
 
-**Tests:** `compliance/blob-read-lifetime.test.ts › ends a download that stops reading before the body finishes`.
+**Tests:** `compliance/blob-read-lifetime.test.ts › ends a download whose client takes no more of it`, `compliance/unread-response.test.ts › is given up and its connection ended once the client has taken nothing for 30 seconds`.
 
 ### `blobs/read-disconnect`
 

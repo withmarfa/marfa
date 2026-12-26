@@ -19,23 +19,25 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream, unix};
 use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::JoinSet;
+use tokio::time::Instant;
 use tower::ServiceExt;
 
 use super::connections::{self, Entrance};
+use super::patience::{Patience, Patient, unacknowledged};
 
 /// Long enough for a server out of file descriptors not to spin.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(250);
-
-/// From the moment the server waits for a request head; a connection waiting for its next
-/// request is held to the same time.
-pub const PUBLIC_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
-pub const CONTROL_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Peer(pub Option<IpAddr>);
 
 pub trait Source: Listener<Addr: Debug> {
     fn peer(address: &Self::Addr) -> Peer;
+
+    // How much of what was written the other end has yet to take, where a stream can say.
+    fn untaken(_: &Self::Io) -> Option<usize> {
+        None
+    }
 }
 
 /// How many turned-away connections are being answered at once. Past it a connection is closed
@@ -79,17 +81,17 @@ impl Hangup {
 }
 
 /// A stop closes every connection with no request in flight, a partial head included, and
-/// waits only for the requests that are.
+/// waits only for the requests that are and whose client takes what it is sent.
 pub async fn serve<L: Source>(
     mut listener: L,
     router: Router,
     stop: impl Future<Output = ()> + Send + 'static,
-    header_read_timeout: Duration,
+    patience: Patience,
     entrance: Option<Entrance>,
 ) -> io::Result<()> {
     let turned_away: Arc<[u8]> = connections::turned_away().into();
     let refusals = Arc::new(Semaphore::new(MOST_REFUSALS_AT_ONCE));
-    let (stopping, _) = watch::channel(false);
+    let (stopping, _) = watch::channel(None);
     let mut connections = JoinSet::new();
     let mut stop = pin!(stop);
     loop {
@@ -124,9 +126,10 @@ pub async fn serve<L: Source>(
                 router.clone().oneshot(request.map(Body::new))
             }
         });
+        let stream = Patient::<L>::new(stream, patience.unread, stopping.subscribe());
         let connection = http1::Builder::new()
             .timer(TokioTimer::new())
-            .header_read_timeout(header_read_timeout)
+            .header_read_timeout(patience.head)
             .keep_alive(true)
             .serve_connection(TokioIo::new(stream), service)
             .with_upgrades();
@@ -145,7 +148,7 @@ pub async fn serve<L: Source>(
                         break;
                     }
                     () = hangup.close.notified() => break,
-                    _ = stopped.wait_for(|stopping| *stopping), if !told => {
+                    _ = stopped.wait_for(Option::is_some), if !told => {
                         // Hyper holds a connection with a partly read first head until the header timeout.
                         if !asked.load(Ordering::Acquire) {
                             break;
@@ -158,7 +161,7 @@ pub async fn serve<L: Source>(
         });
     }
     drop(listener);
-    stopping.send_replace(true);
+    stopping.send_replace(Some(Instant::now()));
     while connections.join_next().await.is_some() {}
     Ok(())
 }
@@ -218,6 +221,10 @@ impl Source for Tcp {
     fn peer(address: &SocketAddr) -> Peer {
         Peer(Some(address.ip()))
     }
+
+    fn untaken(stream: &TcpStream) -> Option<usize> {
+        unacknowledged(stream)
+    }
 }
 
 pub struct Socket {
@@ -248,6 +255,10 @@ impl Source for Socket {
     fn peer(_: &unix::SocketAddr) -> Peer {
         Peer(None)
     }
+
+    fn untaken(stream: &UnixStream) -> Option<usize> {
+        unacknowledged(stream)
+    }
 }
 
 #[cfg(test)]
@@ -258,6 +269,7 @@ mod tests {
     use axum::Extension;
     use tempfile::TempDir;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
+    use tokio::net::TcpSocket;
     use tokio::sync::{Notify, mpsc, oneshot};
     use tokio::time::timeout;
 
@@ -380,7 +392,7 @@ mod tests {
             Memory(incoming),
             router(&dir, "10.0.0.0/8").await,
             std::future::pending(),
-            PUBLIC_HEADER_READ_TIMEOUT,
+            Patience::PUBLIC,
             None,
         ));
         for (peer, answer) in [
@@ -409,7 +421,7 @@ mod tests {
             Tcp::new(listener, "test"),
             router(&dir, "127.0.0.1/32").await,
             std::future::pending(),
-            PUBLIC_HEADER_READ_TIMEOUT,
+            Patience::PUBLIC,
             None,
         ));
         let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
@@ -430,7 +442,7 @@ mod tests {
             async move {
                 let _ = stopping.await;
             },
-            PUBLIC_HEADER_READ_TIMEOUT,
+            Patience::PUBLIC,
             None,
         ));
 
@@ -495,7 +507,7 @@ mod tests {
             Memory(incoming),
             router(&dir, "10.0.0.0/8").await,
             std::future::pending(),
-            PUBLIC_HEADER_READ_TIMEOUT,
+            Patience::PUBLIC,
             Some(entrance),
         ));
         let open = |peer: &str| {
@@ -536,7 +548,7 @@ mod tests {
             Memory(incoming),
             router(&dir, "10.0.0.0/8").await,
             std::future::pending(),
-            PUBLIC_HEADER_READ_TIMEOUT,
+            Patience::PUBLIC,
             Some(entrance),
         ));
         let open = |peer: &str| {
@@ -595,7 +607,10 @@ mod tests {
             Tcp::new(listener, "test"),
             router(&dir, "10.0.0.0/8").await,
             std::future::pending(),
-            Duration::from_millis(200),
+            Patience {
+                head: Duration::from_millis(200),
+                ..Patience::PUBLIC
+            },
             None,
         ));
         let mut stalled = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
@@ -624,7 +639,7 @@ mod tests {
             async move {
                 let _ = stopping.await;
             },
-            PUBLIC_HEADER_READ_TIMEOUT,
+            Patience::PUBLIC,
             None,
         ));
         let mut stalled = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
@@ -667,7 +682,7 @@ mod tests {
             async move {
                 let _ = stopping.await;
             },
-            PUBLIC_HEADER_READ_TIMEOUT,
+            Patience::PUBLIC,
             None,
         ));
         let mut open = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
@@ -825,7 +840,7 @@ mod tests {
             async move {
                 let _ = stop.await;
             },
-            PUBLIC_HEADER_READ_TIMEOUT,
+            Patience::PUBLIC,
             None,
         ));
         (port, server, dropped)
@@ -859,6 +874,167 @@ mod tests {
         server.abort();
     }
 
+    const TAKEN_AT_ONCE: usize = 4096;
+    const BIG: usize = 1 << 20;
+
+    fn big(length: usize) -> Router {
+        Router::new().route(
+            "/big",
+            axum::routing::get(move || async move { vec![b'x'; length] }),
+        )
+    }
+
+    async fn asked_of_memory(
+        connect: &mpsc::UnboundedSender<(DuplexStream, Peer)>,
+        path: &str,
+    ) -> DuplexStream {
+        let (mut near, far) = duplex(TAKEN_AT_ONCE);
+        connect.send((far, Peer(None))).unwrap();
+        near.write_all(
+            format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").as_bytes(),
+        )
+        .await
+        .unwrap();
+        near
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_ends_once_its_reader_takes_nothing_for_the_limit_and_not_before() {
+        let (connect, incoming) = mpsc::unbounded_channel();
+        let server = tokio::spawn(serve(
+            Memory(incoming),
+            big(BIG),
+            std::future::pending(),
+            Patience::PUBLIC,
+            None,
+        ));
+        let limit = Patience::PUBLIC.unread;
+        let just_inside = limit - Duration::from_millis(1);
+        let mut near = asked_of_memory(&connect, "/big").await;
+        let mut piece = [0; TAKEN_AT_ONCE];
+        for _ in 0..20 {
+            tokio::time::sleep(just_inside).await;
+            assert!(near.read(&mut piece).await.unwrap() > 0);
+        }
+        tokio::time::sleep(limit + Duration::from_millis(1)).await;
+        let mut rest = Vec::new();
+        near.read_to_end(&mut rest).await.unwrap();
+        assert!(rest.len() <= TAKEN_AT_ONCE, "{} more bytes", rest.len());
+        server.abort();
+    }
+
+    // A real socket, clock and limit: a system can take no write for longer than the limit from a
+    // reader that keeps taking, and only the socket's own count shows it. Forty seconds is past
+    // where a connection judged by its writes alone ends.
+    #[tokio::test]
+    async fn a_reader_behind_a_small_buffer_that_keeps_taking_is_not_given_up() {
+        const WHOLE: usize = 16 << 20;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(serve(
+            Tcp::new(listener, "test"),
+            big(WHOLE),
+            std::future::pending(),
+            Patience::PUBLIC,
+            None,
+        ));
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(4096).unwrap();
+        let mut near = socket.connect(address).await.unwrap();
+        near.write_all(b"GET /big HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+
+        let (mut answer, mut piece) = (Vec::new(), vec![0; 4 * 1024]);
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_secs(40) {
+            near.read_exact(&mut piece).await.unwrap();
+            answer.extend_from_slice(&piece);
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        near.read_to_end(&mut answer).await.unwrap();
+        assert!(answer.len() > WHOLE, "cut off at {} bytes", answer.len());
+        server.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_response_slow_to_be_made_is_waited_for() {
+        let late = || async {
+            Body::from_stream(futures_util::stream::once(async {
+                tokio::time::sleep(Patience::PUBLIC.unread * 10).await;
+                Ok::<_, io::Error>("late")
+            }))
+        };
+        let (connect, incoming) = mpsc::unbounded_channel();
+        let server = tokio::spawn(serve(
+            Memory(incoming),
+            Router::new().route("/late", axum::routing::get(late)),
+            std::future::pending(),
+            Patience::PUBLIC,
+            None,
+        ));
+        let mut near = asked_of_memory(&connect, "/late").await;
+        let mut answer = String::new();
+        near.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.ends_with("4\r\nlate\r\n0\r\n\r\n"), "{answer}");
+        server.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_ends_a_response_nobody_takes_and_finishes_one_being_taken() {
+        let (connect, incoming) = mpsc::unbounded_channel();
+        let (stop, stopping) = oneshot::channel::<()>();
+        let server = tokio::spawn(serve(
+            Memory(incoming),
+            big(8 * TAKEN_AT_ONCE),
+            async move {
+                let _ = stopping.await;
+            },
+            Patience::PUBLIC,
+            None,
+        ));
+        let _unread = asked_of_memory(&connect, "/big").await;
+        let mut taken = asked_of_memory(&connect, "/big").await;
+        tokio::time::sleep(Duration::from_secs(10)).await;
+
+        let stopped_at = tokio::time::Instant::now();
+        stop.send(()).unwrap();
+        let mut answer = Vec::new();
+        let mut piece = [0; TAKEN_AT_ONCE];
+        while let count @ 1.. = taken.read(&mut piece).await.unwrap() {
+            answer.extend_from_slice(&piece[..count]);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        assert!(answer.ends_with(&[b'x'; 8 * TAKEN_AT_ONCE]));
+        server.await.unwrap().unwrap();
+        assert!(stopped_at.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn a_socket_tells_what_its_peer_has_taken_before_it_can_be_written_again() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let mut near = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (far, _) = listener.accept().await.unwrap();
+        far.writable().await.unwrap();
+        while far.try_write(&[0; 64 * 1024]).is_ok() {}
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        while far.try_write(&[0; 64 * 1024]).is_ok() {}
+        let before = Tcp::untaken(&far).unwrap();
+        assert!(before > 0);
+
+        let mut piece = vec![0; 64 * 1024];
+        timeout(Duration::from_secs(5), async {
+            while Tcp::untaken(&far).unwrap() >= before {
+                near.read_exact(&mut piece).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the socket still held all of it");
+    }
+
     #[tokio::test]
     async fn one_connection_serves_two_requests() {
         let dir = TempDir::new().unwrap();
@@ -867,7 +1043,7 @@ mod tests {
             Memory(incoming),
             router(&dir, "10.0.0.0/8").await,
             std::future::pending(),
-            PUBLIC_HEADER_READ_TIMEOUT,
+            Patience::PUBLIC,
             None,
         ));
         let (mut near, far) = duplex(4096);

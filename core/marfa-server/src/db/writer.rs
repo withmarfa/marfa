@@ -157,11 +157,13 @@ struct Count {
 }
 
 /// A failed commit may have landed, so readers must check the log.
-fn settle(committed: rusqlite::Result<()>, count: &Count) -> Result<()> {
-    if let Some(own) = &count.own {
-        own.store(true, Ordering::SeqCst);
+fn settle(committed: rusqlite::Result<()>, count: Option<&Count>) -> Result<()> {
+    if let Some(count) = count {
+        if let Some(own) = &count.own {
+            own.store(true, Ordering::SeqCst);
+        }
+        count.all.send_modify(|all| *all += 1);
     }
-    count.all.send_modify(|all| *all += 1);
     committed.map_err(commit_refused)
 }
 
@@ -170,7 +172,7 @@ fn finish<T>(
     value: T,
     write: Write,
     faults: &Faults,
-    count: &Count,
+    count: Option<&Count>,
 ) -> Result<T> {
     let action = write.action;
     if action.is_some() {
@@ -206,8 +208,12 @@ fn run_transaction<T>(
     conn.busy_timeout(deadline.saturating_duration_since(Instant::now()))?;
     unsynced.set(conn, write)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let before = tx.total_changes();
     match catch_unwind(AssertUnwindSafe(|| job(&tx))) {
-        Ok(Ok(value)) => finish(tx, value, write, faults, count),
+        Ok(Ok(value)) => {
+            let changed = tx.total_changes() != before;
+            finish(tx, value, write, faults, changed.then_some(count))
+        }
         Ok(Err(refusal)) => Err(refusal),
         Err(_) => Err(Refusal::panicked("a write job panicked")),
     }

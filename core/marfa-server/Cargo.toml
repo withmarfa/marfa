@@ -98,7 +98,7 @@ p256 = "0.14"
 proptest = "1"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 tempfile = "3"
-tokio = { version = "1", features = ["io-util"] }
+tokio = { version = "1", features = ["io-util", "test-util"] }
 
 # The reader starts the program it runs in, so this test serves the reader first.
 [[test]]

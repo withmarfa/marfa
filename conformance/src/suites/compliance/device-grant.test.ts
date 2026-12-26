@@ -241,6 +241,17 @@ describe("a device code", () => {
     expect(hurried.body.access_token).toBeUndefined();
   });
 
+  it("answers a poll an interval after the last one not told to slow down, whatever was polled between", async () => {
+    const flow = await startDeviceFlow(server!, ["core.note:read"]);
+    const next = async (): Promise<string | undefined> =>
+      (await flow.poll()).body.error;
+    expect(await next()).toBe("authorization_pending");
+    await server!.advanceClock(flow.interval * 1000 - 2_000);
+    expect(await next()).toBe("slow_down");
+    await server!.advanceClock(2_000);
+    expect(await next()).toBe("authorization_pending");
+  });
+
   it("answers access_denied to a poll of a code the person denied", async () => {
     const flow = await startDeviceFlow(server!, ["core.note:read"]);
     await flow.deny();

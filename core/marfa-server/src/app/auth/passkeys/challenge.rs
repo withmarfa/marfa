@@ -149,6 +149,27 @@ impl Sealer {
         })
     }
 
+    fn open_at(&self, cookie: Option<&str>, purpose: Purpose, now: Stamp) -> Option<Opened> {
+        self.open(cookie?, purpose)
+            .filter(|opened| opened.expires_at > now)
+    }
+
+    pub fn stands(
+        &self,
+        tx: &Transaction<'_>,
+        cookie: Option<&str>,
+        purpose: Purpose,
+        now: Stamp,
+    ) -> Result<bool> {
+        let Some(opened) = self.open_at(cookie, purpose, now) else {
+            return Ok(false);
+        };
+        let answered = tx
+            .prepare_cached("SELECT 1 FROM passkey_challenges_answered WHERE digest = ?1")?
+            .exists([opened.digest])?;
+        Ok(!answered)
+    }
+
     pub fn take(
         &self,
         tx: &Transaction<'_>,
@@ -156,12 +177,9 @@ impl Sealer {
         purpose: Purpose,
         now: Stamp,
     ) -> Result<Option<Taken>> {
-        let Some(opened) = cookie.and_then(|cookie| self.open(cookie, purpose)) else {
+        let Some(opened) = self.open_at(cookie, purpose, now) else {
             return Ok(None);
         };
-        if opened.expires_at <= now {
-            return Ok(None);
-        }
         // A row outlives its cookie by one more life, so a clock stepped back cannot revive it.
         if let Some(before) = now.earlier_by(LIFE_MS) {
             tx.execute(
