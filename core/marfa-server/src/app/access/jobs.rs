@@ -1,8 +1,4 @@
-use rusqlite::Transaction;
-
-use super::{Axis, Caller, Level, Maker, Permission, standing_key, unauthorized};
-use crate::app::keys;
-use crate::app::oauth;
+use super::{Axis, Caller, Level, Maker, Permission, unauthorized};
 use crate::app::refusal::{Code, Refusal, Result};
 
 const FOLDER_TYPE: &str = "system.folder";
@@ -87,15 +83,4 @@ impl Caller {
     pub fn reads_attention(&self) -> bool {
         self.holds(Permission::InstanceRead)
     }
-}
-
-/// App jobs outlive their access tokens while the grant stands.
-pub fn standing_holder(tx: &Transaction<'_>, holder: &Maker, at: &str) -> Result<Option<Caller>> {
-    Ok(match holder {
-        Maker::Key(id) => match keys::live_by_id(tx, id, at)? {
-            Some(key) => Some(Caller::Key(Box::new(standing_key(tx, key)?))),
-            None => None,
-        },
-        Maker::Grant(grant_id) => oauth::grant_caller(tx, grant_id)?,
-    })
 }

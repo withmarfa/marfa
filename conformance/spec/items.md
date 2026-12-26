@@ -3142,6 +3142,22 @@ While the grant behind a signed-in app stands, the server MUST go on running the
 
 **Tests:** `compliance/bulk-job-token.test.ts › goes on running after the access token that queued it expires, while the grant stands`.
 
+### `items/job-token-scopes`
+
+While the server runs a job that an app's access token queued, the server MUST judge what the job writes, the digests it proves (`blobs/proof-item`) and what its `errors` name by the scopes of that access token, within the app's grant and the newest live access token of its refresh chain.
+
+**Reason:** an access token can hold fewer scopes than its app's grant, and a job does no more for a token than the token's own requests could.
+
+**Tests:** `compliance/app-standing-scopes.test.ts › proves through a job only a file the token that queued it could read`, `› names in a job's errors no blocking edge the token that queued it could not read`, `› goes on running a job a write token queued after a token of another refresh chain of the grant is read only`.
+
+### `items/job-narrowed-at-refresh`
+
+When a refresh issues an access token with fewer scopes than a running or waiting job that the token's chain holds, the server MUST judge every later item of the job by no more than that access token's scopes, also after a later access token of the chain holds more.
+
+**Reason:** the server narrows the job's stored scopes in the same write as the refresh, as it narrows a subscription's (`events/webhook-narrowed-at-refresh`).
+
+**Tests:** `compliance/app-standing-scopes.test.ts › refuses what is left of a job once a refresh narrows its chain, also after a wider token of the chain`.
+
 ### `items/job-source-hidden`
 
 If the credential's source filter comes to hide a matched item while its job runs, then the server MUST report that item in the job's `errors` as `item_not_found`, naming no type.

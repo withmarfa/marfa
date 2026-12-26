@@ -1,7 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import { createNote, createTask } from "../../generators/items.js";
-import { HOLD } from "../../utils/bulk-jobs.js";
+import {
+  HOLD,
+  idsWith,
+  jobOf,
+  queue,
+  rowsAndChunk,
+  seed,
+} from "../../utils/bulk-jobs.js";
 import { controlRequest } from "../../utils/control-request.js";
 import {
   approvedApp,
@@ -149,7 +156,7 @@ async function expectNoTask(
 }
 
 describe("an app token and the grant behind it", () => {
-  it("goes on running a job a write token queued after a later token of the grant is read only", async ({
+  it("goes on running a job a write token queued after a token of another refresh chain of the grant is read only", async ({
     signal,
   }) => {
     const tag = "standing-later-read";
@@ -157,40 +164,34 @@ describe("an app token and the grant behind it", () => {
       createNote({ properties: { body: tag }, tags: [tag] }),
     );
     expect(made.ok, JSON.stringify(made.error)).toBe(true);
-    const app = await approvedApp(server, [
-      "core.note:write",
-      "offline_access",
-    ]);
-    const writer = clientFor(app.token);
-    expect(app.refreshToken).toBeDefined();
+    const scope = "core.note:write offline_access";
+    const app = await registerApp(server, scope);
+    const first = await connect(server, origin, cookie, app, scope);
+    const second = await connect(server, origin, cookie, app, scope);
+    const writer = clientFor(first.access_token!);
 
     // Held at claim so the later token exists before the job writes. One item
     // would otherwise finish under the token that queued it.
     await server.setFault(HOLD.claimed);
     try {
-      const queued = await writer.bulkAction({
+      const id = await queue(writer, {
         action: "update_tags",
         add: [`${tag}-done`],
         filter: { tags: [tag] },
       });
-      expect(queued.status, JSON.stringify(queued.error)).toBe(202);
       await server.waitForHold(HOLD.claimed, signal);
       const narrowed = await refresh(
         app.clientId,
-        app.refreshToken!,
+        second.refresh_token!,
         "core.note:read",
       );
-      expect(narrowed.scope.split(" ")).toContain("core.note:read");
-      expect(narrowed.scope.split(" ")).not.toContain("core.note:write");
+      expect(narrowed.scope.split(" ")).toEqual(["core.note:read"]);
       const reader = clientFor(narrowed.accessToken);
       const direct = await reader.addTags(made.data.item.id, [`${tag}-direct`]);
       expect(direct.status).toBe(403);
 
       await server.clearFault();
-      const ended = await reader.pollBulkActionToTerminal(
-        (queued.data as { id: string }).id,
-        signal,
-      );
+      const ended = await reader.pollBulkActionToTerminal(id, signal);
       expect(ended.status).toBe("completed");
       expect(ended.succeeded).toBe(1);
       const after = await working.getItem(made.data.item.id);
@@ -198,6 +199,168 @@ describe("an app token and the grant behind it", () => {
     } finally {
       await server.clearFault();
     }
+  }, 180_000);
+
+  it("refuses what is left of a job once a refresh narrows its chain, also after a wider token of the chain", async ({
+    signal,
+  }) => {
+    const { rows } = await rowsAndChunk(working, signal);
+    const tag = "standing-job-narrowed";
+    await seed(working, tag, rows);
+    const app = await approvedApp(server, [
+      "core.note:write",
+      "offline_access",
+    ]);
+    await server.setFault(HOLD.betweenChunks);
+    try {
+      const id = await queue(clientFor(app.token), {
+        action: "update_tags",
+        add: [`${tag}-done`],
+        filter: { tags: [tag] },
+      });
+      await server.waitForHold(HOLD.betweenChunks, signal);
+      const narrowed = await refresh(
+        app.clientId,
+        app.refreshToken!,
+        "core.note:read",
+      );
+      expect(narrowed.scope.split(" ")).toEqual(["core.note:read"]);
+      const wider = await refresh(app.clientId, narrowed.refreshToken);
+      expect(wider.scope.split(" ")).toContain("core.note:write");
+      const holder = clientFor(wider.accessToken);
+      const held = await jobOf(holder, id);
+      // The witness: the job wrote before the narrowing, and has more to write.
+      expect(held.succeeded).toBeGreaterThan(0);
+      expect(held.succeeded).toBe(held.processed);
+      expect(held.processed).toBeLessThan(rows);
+
+      await server.clearFault();
+      const ended = await holder.pollBulkActionToTerminal(id, signal);
+      expect(ended).toMatchObject({
+        status: "completed",
+        matched: rows,
+        succeeded: held.succeeded,
+        errored: rows - held.succeeded,
+      });
+      const refused = ended.result?.errors ?? [];
+      expect(refused.length).toBeGreaterThan(0);
+      expect(new Set(refused.map((error) => error.code))).toEqual(
+        new Set(["type_not_permitted"]),
+      );
+      expect(await idsWith(working, `${tag}-done`)).toHaveLength(
+        held.succeeded,
+      );
+    } finally {
+      await server.clearFault();
+    }
+  }, 180_000);
+
+  it("proves through a job only a file the token that queued it could read", async ({
+    signal,
+  }) => {
+    const bytes = new TextEncoder().encode("standing: a file's own bytes");
+    const sent = await working.uploadBlob(bytes, "text/plain");
+    expect(sent.status, JSON.stringify(sent.error)).toBe(201);
+    const { hash } = sent.data;
+    const file = await working.createItem({
+      type: "core.file",
+      properties: {
+        title: "standing.txt",
+        blob_ref: hash,
+        mime_type: "text/plain",
+        size_bytes: bytes.byteLength,
+      },
+    });
+    expect(file.status, JSON.stringify(file.error)).toBe(201);
+    const app = await approvedApp(server, [
+      "core.note:write",
+      "core.file:read",
+      "offline_access",
+    ]);
+    const narrowed = await refresh(
+      app.clientId,
+      app.refreshToken!,
+      "core.note:write",
+    );
+    const narrow = clientFor(narrowed.accessToken);
+    expect((await narrow.downloadBlob(hash)).status).toBe(404);
+
+    const namedByJob = async (as: MarfaClient, tag: string): Promise<void> => {
+      const made = await working.createItem(
+        createNote({ properties: { body: tag }, tags: [tag] }),
+      );
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      const id = await queue(as, {
+        action: "update_properties",
+        patch: { body: `![it](${hash})` },
+        filter: { tags: [tag] },
+      });
+      const ended = await as.pollBulkActionToTerminal(id, signal);
+      expect(ended).toMatchObject({ status: "completed", succeeded: 1 });
+    };
+    await namedByJob(narrow, "standing-proof-narrow");
+    expect((await narrow.downloadBlob(hash)).status).toBe(404);
+
+    // The witness: the same job, queued by a token that reads the file.
+    const wider = await refresh(app.clientId, narrowed.refreshToken);
+    await namedByJob(clientFor(wider.accessToken), "standing-proof-wide");
+    expect((await narrow.downloadBlob(hash)).status).toBe(200);
+  }, 180_000);
+
+  it("names in a job's errors no blocking edge the token that queued it could not read", async ({
+    signal,
+  }) => {
+    const edgeType = "mock.standing-holds";
+    const registered = await working.registerEdgeType({
+      id: edgeType,
+      label: "Holds",
+      cardinality: "many-to-many",
+      cascade_on_delete: "block",
+    });
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    const tag = "standing-blocked";
+    const note = await working.createItem(
+      createNote({ properties: { body: tag }, tags: [tag] }),
+    );
+    const task = await working.createItem(
+      createTask({ properties: { title: tag } }),
+    );
+    const edge = await working.createEdge({
+      from_id: task.data.item.id,
+      to_id: note.data.item.id,
+      edge_type: edgeType,
+    });
+    expect(edge.status, JSON.stringify(edge.error)).toBe(201);
+    const reads = ["core.note:write", `edge.${edgeType}:read`];
+    const app = await approvedApp(server, [
+      ...reads,
+      "core.task:read",
+      "offline_access",
+    ]);
+    const narrowed = await refresh(
+      app.clientId,
+      app.refreshToken!,
+      reads.join(" "),
+    );
+    const refusedJob = async (accessToken: string) => {
+      const as = clientFor(accessToken);
+      const id = await queue(as, {
+        action: "transition",
+        state: "trashed",
+        filter: { tags: [tag] },
+      });
+      const ended = await as.pollBulkActionToTerminal(id, signal);
+      expect(ended).toMatchObject({ status: "completed", errored: 1 });
+      expect(ended.result?.errors?.[0]?.code).toBe("edge_constraint_violation");
+      return JSON.stringify(ended);
+    };
+    const hidden = await refusedJob(narrowed.accessToken);
+    expect(hidden).not.toContain(edge.data.edge.id);
+    expect(hidden).not.toContain(task.data.item.id);
+
+    // The witness: the same job, queued by a token that reads the task.
+    const wider = await refresh(app.clientId, narrowed.refreshToken);
+    expect(await refusedJob(wider.accessToken)).toContain(edge.data.edge.id);
   }, 180_000);
 
   it("does not write through a bulk job queued by a token that can only read", async ({

@@ -3730,3 +3730,75 @@ async fn binned_through_schema_47(trusted_at: &str) -> HashMap<String, String> {
     .collect::<rusqlite::Result<_>>()
     .unwrap()
 }
+
+#[tokio::test]
+async fn a_schema_47_database_upgrades_through_48_holding_each_open_job_to_its_grants_scopes() {
+    let place = folder();
+    db_open(&options(&place.file, &MIGRATIONS[..47]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+    let conn = Connection::open(&place.file).unwrap();
+    conn.execute_batch(
+        "INSERT INTO owner (id, name, username, password, created_at, updated_at) \
+         VALUES ('owner', 'Owner', 'owner', 'x', 'a', 'a')",
+    )
+    .unwrap();
+    for (name, scopes) in [
+        ("sound", r#"["core.note:write","core.file:read"]"#),
+        ("garbled", "core.note:write"),
+    ] {
+        conn.execute_batch(&format!(
+            "INSERT INTO oauth_clients (client_id, application_type, redirect_uris, grant_types, \
+             response_types, scopes, contacts, created_at) \
+             VALUES ('client-{name}', 'native', '[]', '[]', '[]', '', '[]', 'a'); \
+             INSERT INTO oauth_consents (client_id, owner_id, grant_id, scopes, created_at, \
+             updated_at) VALUES ('client-{name}', 'owner', '{name}', '{scopes}', 'a', 'a');"
+        ))
+        .unwrap();
+    }
+    // (job, holder column, holder, status)
+    for (job, column, holder, status) in [
+        ("running", "grant_id", "sound", "in_progress"),
+        ("waiting", "grant_id", "sound", "queued"),
+        ("garbled", "grant_id", "garbled", "queued"),
+        ("grant gone", "grant_id", "gone", "queued"),
+        ("ended", "grant_id", "sound", "completed"),
+        ("a key's", "key_id", "key", "in_progress"),
+    ] {
+        conn.execute(
+            &format!(
+                "INSERT INTO bulk_jobs (id, action, input, {column}, status, matched, created_at) \
+                 VALUES (?1, 'purge', '{{}}', ?2, ?3, 1, 'a')"
+            ),
+            [job, holder, status],
+        )
+        .unwrap();
+    }
+    drop(conn);
+
+    db_open(&options(&place.file, &MIGRATIONS[..48]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+
+    assert_eq!(version_of(&place.file), 48);
+    let conn = Connection::open(&place.file).unwrap();
+    let held = |job: &str| -> (Option<String>, Option<String>) {
+        conn.query_row(
+            "SELECT chain_id, held_scopes FROM bulk_jobs WHERE id = ?1",
+            [job],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+    };
+    let scopes = |text: &str| (None, Some(text.to_string()));
+    assert_eq!(held("running"), scopes("core.note:write core.file:read"));
+    assert_eq!(held("waiting"), scopes("core.note:write core.file:read"));
+    assert_eq!(held("garbled"), scopes(""));
+    assert_eq!(held("grant gone"), scopes(""));
+    assert_eq!(held("ended"), (None, None));
+    assert_eq!(held("a key's"), (None, None));
+}

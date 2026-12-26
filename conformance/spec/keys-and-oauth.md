@@ -1862,6 +1862,14 @@ When a person approves more access for a client whose grant holds a bulk job, th
 
 **Tests:** `compliance/app-widening.test.ts › keeps running a job the grant holds`, `› fails a job the grant holds once the grant ends, which the widening above did not do`.
 
+### `keys-and-oauth/grant-end-fails-jobs`
+
+When an app's grant ends, the server MUST end `failed`, before it answers, every job of the grant that has not ended, with the `error` and `result` that `items/job-credential-lost` and `items/job-failed-result` give.
+
+**Reason:** an app approved again takes up the same grant, and a job the earlier approval allowed does not go on under the new one.
+
+**Tests:** `compliance/app-widening.test.ts › fails a running job at once when its grant ends, keeps what it wrote, and resumes none of it when the app is approved again`.
+
 ### `keys-and-oauth/consent-prompt`
 
 When an authorization request names `prompt=consent`, the server MUST show the consent screen whatever the standing consent covers.

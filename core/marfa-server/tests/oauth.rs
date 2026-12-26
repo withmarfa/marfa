@@ -4812,3 +4812,313 @@ async fn an_audit_search_by_a_key_or_an_owner_session_finds_what_it_did() {
         }
     }
 }
+
+const NOTES_AND_FILES: &str = "core.note:write core.file:read offline_access";
+
+impl Instance {
+    async fn upload(&self, key: &str, bytes: &str) -> String {
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri("/blobs")
+            .header(header::CONTENT_TYPE, "text/plain")
+            .header(header::AUTHORIZATION, format!("Bearer {key}"))
+            .body(Body::from(bytes.to_string()))
+            .unwrap();
+        let sent = self.send(request).await;
+        assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.text);
+        text_at(&sent.json(), "hash").to_string()
+    }
+
+    async fn downloads(&self, token: &str, hash: &str) -> StatusCode {
+        self.send(from_token(Method::GET, &format!("/blobs/{hash}"), token))
+            .await
+            .status
+    }
+
+    async fn noted(&self, token: &str, body: &str, tag: &str) -> String {
+        let note = json!({ "type": "core.note", "properties": { "body": body }, "tags": [tag] });
+        let written = self.write_item(token, &note).await;
+        assert_eq!(written.status, StatusCode::CREATED, "{}", written.text);
+        text_at(&written.json()["item"], "id").to_string()
+    }
+
+    async fn many_noted(&self, token: &str, count: usize, tag: &str) {
+        let items: Vec<Value> = (0..count)
+            .map(|at| {
+                json!({ "type": "core.note", "properties": { "body": at.to_string() }, "tags": [tag] })
+            })
+            .collect();
+        let request = bearing(
+            Method::POST,
+            "/items/bulk",
+            token,
+            &json!({ "items": items }),
+        );
+        let written = self.send(request).await;
+        assert_eq!(written.status, StatusCode::OK, "{}", written.text);
+    }
+
+    async fn queue_job(&self, token: &str, action: &Value) -> String {
+        let request = bearing(Method::POST, "/items/bulk-actions", token, action);
+        let queued = self.send(request).await;
+        assert_eq!(queued.status, StatusCode::ACCEPTED, "{}", queued.text);
+        text_at(&queued.json(), "id").to_string()
+    }
+
+    async fn job(&self, id: &str) -> Value {
+        let path = format!("/items/bulk-actions/jobs/{id}");
+        let read = self.local(from_local(Method::GET, &path, None)).await;
+        assert_eq!(read.status, StatusCode::OK, "{}", read.text);
+        read.json()
+    }
+
+    async fn job_ended(&self, id: &str) -> Value {
+        for _ in 0..1000 {
+            let job = self.job(id).await;
+            if job["finished_at"].is_string() {
+                return job;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the job never ended");
+    }
+
+    async fn restarted(self) -> Instance {
+        let Instance {
+            cookie, _dir, app, ..
+        } = self;
+        app.close().await;
+        drop(app);
+        let app = boot(&_dir).await;
+        let public = public(app.clone());
+        let instance = Instance {
+            cookie,
+            _dir,
+            app,
+            public,
+        };
+        instance.without_limits();
+        instance
+    }
+}
+
+fn sweeping() -> Value {
+    json!({ "action": "update_tags", "add": ["done"], "filter": { "tags": ["swept"] } })
+}
+
+fn token_of(reply: &Reply) -> (String, String) {
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    let issued = reply.json();
+    (
+        text_at(&issued, "access_token").to_string(),
+        text_at(&issued, "refresh_token").to_string(),
+    )
+}
+
+#[tokio::test]
+async fn a_job_proves_a_file_only_as_the_token_that_queued_it_could() {
+    let instance = Instance::signed_in().await;
+    instance.without_limits();
+    let bytes = "bytes only a file item lends";
+    let owners = json!({
+        "label": "owners", "source": "owners", "type_permissions": { "core.file": "write" },
+    });
+    let owners = instance
+        .local(from_local(Method::POST, "/keys", Some(&owners)))
+        .await
+        .json();
+    let owners = text_at(&owners, "key");
+    let hash = instance.upload(owners, bytes).await;
+    let file = json!({
+        "type": "core.file",
+        "properties": {
+            "title": "a.txt", "blob_ref": hash, "mime_type": "text/plain", "size_bytes": bytes.len(),
+        },
+    });
+    let filed = instance.write_item(owners, &file).await;
+    assert_eq!(filed.status, StatusCode::CREATED, "{}", filed.text);
+
+    let client = instance.register(NOTES_AND_FILES).await;
+    let issued = instance.tokens(&client, NOTES_AND_FILES).await;
+    let wide = text_at(&issued, "access_token").to_string();
+    assert_eq!(instance.downloads(&wide, &hash).await, StatusCode::OK);
+    let (narrow, refresh) = token_of(
+        &instance
+            .refresh_to(&client, text_at(&issued, "refresh_token"), OFFLINE_NOTES)
+            .await,
+    );
+    assert_eq!(
+        instance.downloads(&narrow, &hash).await,
+        StatusCode::NOT_FOUND
+    );
+    let names_it = |tag: &str| {
+        json!({
+            "action": "update_properties",
+            "filter": { "tags": [tag] },
+            "patch": { "body": format!("![it]({hash})") },
+        })
+    };
+    instance.noted(&narrow, "to change", "by-narrow").await;
+    instance.noted(&narrow, "to change", "by-wide").await;
+    let job = instance.queue_job(&narrow, &names_it("by-narrow")).await;
+
+    // The job starts from what the database holds, after every token has expired and gone.
+    let instance = instance.restarted().await;
+    instance.app.clock.advance(2 * 3_600_000).unwrap();
+    cleaned(&instance.app).await;
+    marfa_server::app::jobs::start(&instance.app);
+    let ended = instance.job_ended(&job).await;
+    assert_eq!(ended["succeeded"], 1, "{ended}");
+    let (narrow, refresh) = token_of(&instance.refresh_to(&client, &refresh, OFFLINE_NOTES).await);
+    assert_eq!(
+        instance.downloads(&narrow, &hash).await,
+        StatusCode::NOT_FOUND,
+        "a job proved a file its token could not read"
+    );
+
+    // The witness: the same job, queued by a token that reads the file.
+    let (wide, _) = token_of(&instance.refresh(&client, &refresh).await);
+    let job = instance.queue_job(&wide, &names_it("by-wide")).await;
+    let ended = instance.job_ended(&job).await;
+    assert_eq!(ended["succeeded"], 1, "{ended}");
+    assert_eq!(instance.downloads(&narrow, &hash).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_refresh_that_lands_during_a_chunk_narrows_the_chunks_after_it() {
+    let instance = Instance::signed_in().await;
+    instance.without_limits();
+    let client = instance.register(OFFLINE_NOTES).await;
+    let issued = instance.tokens(&client, OFFLINE_NOTES).await;
+    let token = text_at(&issued, "access_token").to_string();
+    instance.many_noted(&token, 150, "swept").await;
+    let held = "hold:bulk-job:in-chunk";
+    instance.app.faults.set(held, None).unwrap();
+    marfa_server::app::jobs::start(&instance.app);
+    let job = instance.queue_job(&token, &sweeping()).await;
+    instance.when_held().await;
+
+    // The chunk holds the writer, so the refresh waits for it and lands before the next.
+    let refresh = instance.refresh_to(&client, text_at(&issued, "refresh_token"), NOTES);
+    let release = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        instance.app.faults.clear(None);
+    };
+    let (narrowed, ()) = tokio::join!(refresh, release);
+    assert_eq!(narrowed.status, StatusCode::OK, "{}", narrowed.text);
+
+    let ended = instance.job_ended(&job).await;
+    assert_eq!(ended["status"], "completed", "{ended}");
+    assert_eq!(ended["succeeded"], 100, "{ended}");
+    assert_eq!(ended["errored"], 50, "{ended}");
+}
+
+#[tokio::test]
+async fn an_app_that_revokes_its_refresh_token_fails_its_running_and_waiting_jobs() {
+    let instance = Instance::signed_in().await;
+    instance.without_limits();
+    let client = instance.register(OFFLINE_NOTES).await;
+    let issued = instance.tokens(&client, OFFLINE_NOTES).await;
+    let token = text_at(&issued, "access_token").to_string();
+    instance.many_noted(&token, 150, "swept").await;
+    let held = "hold:bulk-job:between-chunks";
+    instance.app.faults.set(held, None).unwrap();
+    marfa_server::app::jobs::start(&instance.app);
+    let running = instance.queue_job(&token, &sweeping()).await;
+    instance.when_held().await;
+    let waiting = instance.queue_job(&token, &sweeping()).await;
+    assert_eq!(instance.job(&running).await["status"], "in_progress");
+    assert_eq!(instance.job(&waiting).await["status"], "queued");
+
+    instance
+        .revoke(&client, text_at(&issued, "refresh_token"))
+        .await;
+    for (job, written) in [(&running, 100), (&waiting, 0)] {
+        let failed = instance.job(job).await;
+        assert_eq!(failed["status"], "failed", "{failed}");
+        let error = text_at(&failed, "error");
+        assert!(error.contains("no longer authenticates"), "{failed}");
+        assert_eq!(failed["result"]["succeeded"], written, "{failed}");
+        let ids = failed["result"]["ids"].as_array().map_or(0, Vec::len);
+        assert_eq!(ids, written, "{failed}");
+    }
+    instance.app.faults.clear(None);
+}
+
+#[tokio::test]
+async fn a_job_whose_scopes_do_not_read_fails_alone_and_holds_up_no_ending_grant() {
+    let instance = Instance::signed_in().await;
+    instance.without_limits();
+    let client = instance.register(OFFLINE_NOTES).await;
+    let issued = instance.tokens(&client, OFFLINE_NOTES).await;
+    let token = text_at(&issued, "access_token").to_string();
+    instance.noted(&token, "a note", "swept").await;
+    let unread = instance.queue_job(&token, &sweeping()).await;
+    instance
+        .stage("UPDATE bulk_jobs SET held_scopes = NULL")
+        .await;
+    let sound = instance.queue_job(&token, &sweeping()).await;
+    marfa_server::app::jobs::start(&instance.app);
+    let failed = instance.job_ended(&unread).await;
+    assert_eq!(failed["status"], "failed", "{failed}");
+    assert_eq!(failed["result"]["succeeded"], 0, "{failed}");
+    let ended = instance.job_ended(&sound).await;
+    assert_eq!(ended["succeeded"], 1, "{ended}");
+
+    instance
+        .app
+        .faults
+        .set("hold:bulk-job:claimed", None)
+        .unwrap();
+    instance.queue_job(&token, &sweeping()).await;
+    instance.when_held().await;
+    instance
+        .stage(
+            "UPDATE bulk_jobs SET input = '{\"action\":\"unknown\"}' WHERE status = 'in_progress'",
+        )
+        .await;
+    let ended = instance.end_grant(&instance.grant_of(&client).await).await;
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.text);
+    let open = "SELECT count(*) FROM bulk_jobs WHERE status IN ('queued', 'in_progress')";
+    assert_eq!(instance.count(open).await, 0);
+    instance.app.faults.clear(None);
+}
+
+#[tokio::test]
+async fn a_caller_found_for_a_grant_is_found_again_as_the_grant_and_its_chain_stand() {
+    let instance = Instance::signed_in().await;
+    let client = instance.register(OFFLINE_NOTES).await;
+    let issued = instance.tokens(&client, OFFLINE_NOTES).await;
+    let grant = instance.grant_of(&client).await;
+    let grant_id = text_at(&grant, "id").to_string();
+    let chain = instance
+        .text_of("SELECT chain_id FROM oauth_access_tokens")
+        .await;
+    let at = instance.app.clock.stamp();
+    let found = instance
+        .app
+        .db
+        .read(move |tx| {
+            let held = ScopeSet::parse("core.note:write");
+            marfa_server::app::oauth::held_caller(tx, &grant_id, Some(&chain), &held, &at)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let again = || {
+        let (at, found) = (instance.app.clock.stamp(), found.clone());
+        instance.app.db.read(move |tx| found.current(tx, &at))
+    };
+    assert!(again().await.unwrap().may_write_type("core.note"));
+
+    let narrowed = instance
+        .refresh_to(&client, text_at(&issued, "refresh_token"), NOTES)
+        .await;
+    assert_eq!(narrowed.status, StatusCode::OK, "{}", narrowed.text);
+    let now = again().await.unwrap();
+    assert!(!now.may_write_type("core.note") && now.may_read_type("core.note"));
+
+    let ended = instance.end_grant(&grant).await;
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.text);
+    assert_eq!(again().await.unwrap_err().code, Code::Unauthorized);
+}

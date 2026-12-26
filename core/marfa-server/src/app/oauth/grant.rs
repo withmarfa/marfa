@@ -13,7 +13,7 @@ use crate::app::items;
 use crate::app::items::write::{Change, Put, Update, apply_server_own};
 use crate::app::refusal::{Refusal, Result};
 use crate::app::unit::Unit;
-use crate::app::webhooks;
+use crate::app::{jobs, webhooks};
 
 const TYPE: &str = "system.connection";
 pub(super) const CONSENT_SOURCE: &str = "marfa/oauth/consent";
@@ -208,6 +208,7 @@ pub(super) fn end(
     store::end_grant_credentials(tx, client_id, owner_id, now)?;
     store::withdraw_consent(tx, client_id, owner_id, now)?;
     webhooks::forget_grant(tx, &consent.grant_id)?;
+    jobs::fail_for_grant(tx, &consent.grant_id, &unit.at)?;
     if let Some(version) = version_of(unit, &consent.grant_id)? {
         update_item(
             unit,

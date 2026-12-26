@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import {
   HOLD,
+  idsWith,
   jobOf,
   queue,
   rowsAndChunk,
@@ -268,6 +269,36 @@ describe("approving an app again with more access", () => {
     const failed = await operator.pollBulkActionToTerminal(held.id, signal);
     expect(failed.status).toBe("failed");
     expect(failed.error).toMatch(/no longer authenticates/);
+  });
+
+  it("fails a running job at once when its grant ends, keeps what it wrote, and resumes none of it when the app is approved again", async ({
+    signal,
+  }) => {
+    const held = await heldJob(signal);
+    const grant = await grantOf(held.app);
+    const wrote = (await jobOf(operator, held.id)).succeeded;
+    const ended = await operator.rawRequest(`/grants/${grant.id}`, {
+      method: "DELETE",
+    });
+    expect(ended.status).toBe(200);
+    // Read while the worker is still held between chunks.
+    const failed = await jobOf(operator, held.id);
+    expect(failed.status).toBe("failed");
+    expect(failed.error).toMatch(/no longer authenticates/);
+    expect(failed.result).toMatchObject({ succeeded: wrote, errored: 0 });
+
+    await connect(server, origin, cookie, held.app, NOTES_WRITE);
+    expect((await grantOf(held.app)).id).toBe(grant.id);
+    await server.clearFault();
+    // The worker takes a later job only once it has passed this one.
+    const later = await queue(working, {
+      action: "update_tags",
+      add: ["later"],
+      filter: { tags: [fresh("matches-no-item")] },
+    });
+    await working.pollBulkActionToTerminal(later, signal);
+    expect(await jobOf(operator, held.id)).toEqual(failed);
+    expect(await idsWith(working, held.done)).toHaveLength(wrote);
   });
 
   it("keeps an app's subscription, its maker and its pending delivery", async ({
@@ -618,6 +649,7 @@ async function heldJob(signal: AbortSignal): Promise<{
   app: App;
   id: string;
   rows: number;
+  done: string;
 }> {
   learned ??= await rowsAndChunk(working, signal);
   const tag = fresh("widen-job");
@@ -638,5 +670,5 @@ async function heldJob(signal: AbortSignal): Promise<{
   expect(job.status).toBe("in_progress");
   expect(job.processed).toBeGreaterThan(0);
   expect(job.processed).toBeLessThan(job.matched);
-  return { app, id, rows: learned.rows };
+  return { app, id, rows: learned.rows, done: `${tag}-done` };
 }
