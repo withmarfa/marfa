@@ -12,7 +12,7 @@ use crate::tier_tests::make_library_copy;
 pub(super) type Properties = Map<String, Value>;
 
 pub(super) const THEIRS: &str = "01a00000-0000-7000-8000-000000000000";
-const FIELDS: [&str; 2] = ["title", "body"];
+pub(super) const FIELDS: [&str; 2] = ["title", "body"];
 
 pub(super) struct Rng(pub(super) u64);
 
@@ -83,6 +83,11 @@ pub(super) struct Server {
 }
 
 impl Server {
+    pub(super) fn served(&self, id: &str, version: i64) -> Option<&Properties> {
+        let at = usize::try_from(version - 1).ok()?;
+        self.rows.get(id)?.versions.get(at)
+    }
+
     fn shown(&self, id: &str) -> Value {
         let row = &self.rows[id];
         json!({
@@ -146,9 +151,7 @@ impl Server {
                 json!({ "error": { "code": code, "message": code }, "current": self.shown(id) });
             (409, error)
         };
-        let ancestor = usize::try_from(named - 1)
-            .ok()
-            .and_then(|at| self.rows[id].versions.get(at));
+        let ancestor = self.served(id, named);
         let proven = ancestor.filter(|ancestor| {
             body["fingerprint"].is_null()
                 || body["fingerprint"].as_str().map(str::to_string)

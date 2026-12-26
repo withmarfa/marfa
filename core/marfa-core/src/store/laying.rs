@@ -695,7 +695,9 @@ pub fn readdress_item_edit(conn: &Connection, id: &str, to: &str) -> Result<(), 
         "UPDATE queue SET item_id = ?2 WHERE id = ?1 AND sent = 0",
         params![id, to],
     )?;
-    Ok(())
+    // No editor read `to` at a version the edit names.
+    let held = super::stamps::held_version(conn, to)?.unwrap_or(1);
+    super::write_state::record_read_at(conn, id, 0, held)
 }
 
 pub(crate) fn follow_to_copy(conn: &Connection, id: &str, copy: &str) -> Result<(), CoreError> {

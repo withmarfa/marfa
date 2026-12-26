@@ -1640,6 +1640,11 @@ pub(crate) fn keep_taken(tx: &Connection, catalog: &Catalog, lost: Option<Lost>)
 
 /// Queued in the transaction that completes the fill and before the queue is laid over the copy.
 pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Result<()> {
+    // Before the writes kept here are queued.
+    let loses = |lost: &Lost| !lost.items.is_empty() || !lost.edges.is_empty();
+    if store::restored::restore_held(tx)? || lost.as_ref().is_some_and(loses) {
+        store::forget_own_text(tx)?;
+    }
     let Some(lost) = lost else {
         store::restored::release_held_states(tx)?;
         store::forget_refused_older(tx)?;

@@ -1862,6 +1862,7 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<(), CoreError> {
     crate::restored_rows::hold_copy(conn)?;
     super::meta_delete(conn, META_CHECKING)?;
     forget_events_taken(conn)?;
+    super::forget_own_text(conn)?;
     super::meta_set(conn, META_RESTORE_FOUND, "true")
 }
 
@@ -3690,6 +3691,12 @@ pub(crate) fn edit_kept(conn: &Connection, item: &str) -> Result<bool, CoreError
 }
 
 pub(crate) fn set_phase(conn: &Connection, write_id: &str, phase: Phase) -> Result<(), CoreError> {
+    if phase == Phase::Copy
+        && !waits_as_copy(conn, write_id)?
+        && let Some(write) = super::queue::queued_write(conn, write_id)?
+    {
+        super::own_text::note_own_text(conn, &write, None)?;
+    }
     conn.prepare_cached("UPDATE recoveries SET phase = ?2 WHERE write_id = ?1")?
         .execute(params![write_id, phase.as_str()])?;
     Ok(())

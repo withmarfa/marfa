@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::*;
 
 fn based_on(conn: &rusqlite::Connection, id: &str) -> (Option<i64>, Option<i64>) {
@@ -47,6 +49,7 @@ fn at(version: i64) -> AnsweredAt<'static> {
         made: None,
         print: None,
         landed: None,
+        fresh: HashSet::new(),
     }
 }
 
@@ -74,6 +77,7 @@ fn an_item_edit_moves_only_onto_a_later_answer_that_holds_what_it_read() {
         made: None,
         print: None,
         landed: None,
+        fresh: HashSet::new(),
     };
     move_edits_behind(&conn, &first, Verdict::Accepted, false, "mine", &answer).unwrap();
     assert_eq!(based_on(&conn, &read.id), (Some(5), Some(5)));
@@ -147,6 +151,7 @@ fn an_edit_holds_where_the_answer_keeps_every_property_it_changed_as_read() {
             made: None,
             print: None,
             landed: None,
+            fresh: HashSet::new(),
         };
         assert_eq!(
             holds(&conn, &edit.id, &at).unwrap(),
@@ -535,6 +540,7 @@ fn an_exact_edit_moves_only_onto_the_version_its_own_edit_ahead_made_from_its_ba
             made: None,
             print: None,
             landed: None,
+            fresh: HashSet::new(),
         };
         move_edits_behind(&conn, &ahead, verdict, acknowledged, "mine", &at).unwrap();
         let case = format!("{verdict:?} at {version}, acknowledged {acknowledged}");
@@ -571,6 +577,7 @@ fn an_exact_edit_behind_its_own_create_moves_onto_the_version_the_create_made() 
         made: Some(1),
         print: None,
         landed: None,
+        fresh: HashSet::new(),
     };
     move_edits_behind(&conn, &create, Verdict::Accepted, false, "mine", &at).unwrap();
     assert_eq!(based_on(&conn, &exact.id), (Some(1), Some(1)));

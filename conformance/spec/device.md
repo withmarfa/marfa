@@ -1264,6 +1264,14 @@ When an event carries the version and the `updated_at` of the item the copy hold
 
 **Tests:** `device/catch-up.test.ts › applies a transition, a delete and a restore, none of which move the version`, `› applies a tag write that leaves the version where it was`.
 
+### `device/catch-up-own-conflict`
+
+Where a store follows no folder, while an edit of an item that a device sent is unanswered, when an `item.updated` event gives the item at a later version and otherwise as the copy holds it beneath the edit, a device MUST NOT show the item at that version until the edit is answered.
+
+**Reason:** the server answers an edit in conflict by raising the item's version and leaving its content alone, and the event can come before the answer. Taken then, that version would show the edit's text, and show the item without it once the answer came, and a save that names it could not be told to go on from either.
+
+**Tests:** `device/open-editor-live.test.ts › lands what is typed on text just read, where the event of a write came before its answer or before the device read its item back`.
+
 ### `device/server-item-order`
 
 When a device takes an item from any read of the server, a device MUST NOT replace an item it holds that is later by version and then by `updated_at`.

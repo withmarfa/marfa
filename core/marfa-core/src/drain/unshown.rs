@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::settle::{follow_copy, sent_value};
 use crate::Result;
-use crate::model::{BlockedReason, Edit, Item, ItemState, QueuedWrite, Verdict, WriteKind};
+use crate::model::{BlockedReason, Edit, Item, ItemState, QueuedWrite, WriteKind};
 use crate::store;
 use crate::wire::WireItem;
 
@@ -297,7 +297,7 @@ pub(crate) fn typed_over(
     }
     let mut over_it = Vec::new();
     for write in waiting {
-        if shown_at(conn, &write, named)? {
+        if store::shown_over(conn, &write)?.is_some_and(|over| over.at(named)) {
             over_it.push(write);
         }
     }
@@ -377,86 +377,62 @@ pub(crate) fn typed_over(
         && edit.tier.is_none()
         && edit.occurred_at.is_none()
         && edit.source_id.is_none();
-    Ok(Some(match copy.filter(|_| properties_alone) {
-        Some((copy, on)) => Over {
-            was: Some(was),
-            shown_on: on,
-            copy: Some(copy),
-            waited: false,
-        },
-        None => Over {
-            was: known.then_some(was),
-            shown_on,
-            copy: None,
-            waited: named <= 0,
-        },
+    let (shown_on, copy) = match copy.filter(|_| properties_alone) {
+        Some((copy, on)) => (on, Some(copy)),
+        None => (shown_on, None),
+    };
+    Ok(Some(Over {
+        was: known.then_some(was),
+        shown_on,
+        waited: copy.is_none() && named <= 0,
+        copy,
     }))
 }
 
 // `queue-and-verdicts/restored-edit-holds`
 pub(super) fn waits_with_kept(conn: &Connection, edit: &QueuedWrite) -> Result<bool> {
-    let Some(item) = edit
-        .item_id
-        .as_deref()
-        .filter(|_| edit.kind == WriteKind::UpdateItem)
-    else {
+    let (WriteKind::UpdateItem, Some(item)) = (edit.kind, edit.item_id.as_deref()) else {
         return Ok(false);
     };
     if !store::restored::edit_kept(conn, item)? {
         return Ok(false);
     }
-    let changed = |write: &QueuedWrite| -> Result<Vec<String>> {
-        Ok(match changes(conn, &write.id)? {
-            Some(changes) => changes.into_iter().map(|change| change.key).collect(),
-            None => write.body["properties"]
-                .as_object()
-                .into_iter()
-                .flat_map(|sent| sent.keys().cloned())
-                .chain(store::cleared(&write.body).map(str::to_string))
-                .collect(),
-        })
-    };
+    let beneath = store::beneath_item(conn, item)?;
+    // Each property a kept edit still changes, at the value it was made on.
+    let mut kept = Properties::new();
     let mut held: Vec<String> = Vec::new();
-    for ahead in store::waiting_writes_for_item(conn, item)? {
-        if ahead.id == edit.id {
-            break;
-        }
-        if ahead.kind != WriteKind::UpdateItem {
+    for row in store::waiting_writes_for_item(conn, item)? {
+        if row.kind != WriteKind::UpdateItem {
             continue;
         }
-        let changed = changed(&ahead)?;
-        if ahead.blocked_reason() == Some(BlockedReason::ServerRestored)
-            || changed.iter().any(|key| held.contains(key))
-        {
-            held.extend(changed);
+        if row.blocked_reason() == Some(BlockedReason::ServerRestored) {
+            let read: Value = store::read_of(conn, &row.id)?
+                .map(|read| serde_json::from_str(&read))
+                .transpose()?
+                .unwrap_or_default();
+            let read = read["properties"].as_object().cloned().unwrap_or_default();
+            let (sets, clears) = store::open_changes(conn, &row, &read)?;
+            for key in sets.keys().chain(&clears) {
+                kept.insert(key.clone(), read.get(key).cloned().unwrap_or_default());
+            }
+            continue;
+        }
+        // An edit with no recorded read names the version it was read at, so the server judges it.
+        let changes = changes(conn, &row.id)?.unwrap_or_default();
+        let waits = changes.iter().any(|Change { key, was, .. }| {
+            let now = beneath.as_ref().and_then(|held| held.properties.get(key));
+            let now = now.unwrap_or(&Value::Null);
+            let kept = kept.get(key);
+            held.contains(key) || kept.is_some_and(|on| !same(now, on) && !same(now, was))
+        });
+        if row.id == edit.id {
+            return Ok(waits);
+        }
+        if waits {
+            held.extend(changes.into_iter().map(|change| change.key));
         }
     }
-    Ok(changed(edit)?.iter().any(|key| held.contains(key)))
-}
-
-// Whether the copy showed the item at `named` with the waiting write over it.
-fn shown_at(conn: &Connection, write: &QueuedWrite, named: i64) -> Result<bool> {
-    let (WriteKind::UpdateItem, Some(base)) = (write.kind, write.base_version) else {
-        return Ok(false);
-    };
-    if store::refused_when_moved(conn, &write.id)? {
-        return Ok(false);
-    }
-    let as_copy = store::restored::waits_as_copy(conn, &write.id)?;
-    Ok(if named > 0 {
-        !as_copy && (base < named || base == named && said_read(conn, &write.id)?)
-    } else {
-        as_copy && (named == 0 || base <= -named)
-    })
-}
-
-// Whether the edit names the version its editor opened the item at.
-pub(super) fn said_read(conn: &Connection, id: &str) -> Result<bool> {
-    let Some(read) = store::read_of(conn, id)? else {
-        return Ok(true);
-    };
-    let read: Value = serde_json::from_str(&read)?;
-    Ok(read["as_read"] == true)
+    Ok(false)
 }
 
 fn waiting_text(
@@ -469,82 +445,70 @@ fn waiting_text(
         version: held.version,
         print: None,
     });
-    let elsewhere = write.item_id.clone().filter(|item| *item != held.id);
     Ok(Shown {
         was,
-        copy: elsewhere.map(|copy| (copy, typed_on.clone())),
         typed_on,
+        copy: None,
         gone: false,
     })
 }
 
 fn noted_text(conn: &Connection, held: &Item, named: i64, text: &store::OwnText) -> Result<Shown> {
-    let typed_on = Base {
-        version: text.base,
-        print: text.print.clone(),
-    };
-    // Which of the two the editor was shown is not known, so the server keeps both and moves on from that version.
-    let shown_without = named == held.version || text.also_shown_without_at(named);
     let write = store::queued_write(conn, &text.write)?;
     let mut was = write
         .as_ref()
         .and_then(|write| sent_value(&write.body, &text.field).cloned());
-    if let Some(write) =
-        write.filter(|write| matches!(write.verdict, None | Some(Verdict::Blocked | Verdict::Dead)))
-    {
-        let mut shown = waiting_text(conn, held, &write, was)?;
-        if shown.copy.is_some() {
-            shown.typed_on = typed_on;
-            shown.gone = shown_without;
-            shown.copy = shown.copy.filter(|_| !shown_without);
+    let copy = if let Some(write) = write.filter(store::waits) {
+        if write.item_id.as_deref() == Some(&held.id) {
+            return waiting_text(conn, held, &write, was);
         }
-        return Ok(shown);
-    }
-    let Some((receipt, body)) = store::restored::answer_of(conn, &text.write)? else {
-        return Ok(Shown {
-            was,
-            typed_on,
-            copy: None,
-            gone: true,
-        });
-    };
-    if let Some(body) = body {
-        let body: Value = serde_json::from_str(&body)?;
-        was = sent_value(&body, &text.field).cloned();
-    }
-    let copy = match store::restored::copy_answered(conn, &text.write)? {
-        Some(copy) => Some((
-            copy,
-            Base {
-                version: 1,
-                print: None,
-            },
-        )),
-        None if receipt.id == held.id => None,
-        None => receipt.version.map(|version| {
-            let print = receipt.fingerprint.clone();
-            (receipt.id.clone(), Base { version, print })
-        }),
-    };
-    // Where the item holds that text again, the save goes on from the item.
-    let beneath = store::beneath_item(conn, &held.id)?;
-    let now = beneath.as_ref().unwrap_or(held).properties.get(&text.field);
-    let stands = was
-        .as_ref()
-        .is_some_and(|was| same(was, now.unwrap_or(&Value::Null)));
-    let copy = match copy.filter(|_| !shown_without && !stands) {
-        Some((copy, _))
-            if store::held_state(conn, &copy)? == Some(ItemState::Trashed.as_str().into()) =>
-        {
-            None
+        write.item_id.clone().zip(Base::of(conn, &write)?)
+    } else if let Some((receipt, body)) = store::restored::answer_of(conn, &text.write)? {
+        if let Some(body) = body {
+            let body: Value = serde_json::from_str(&body)?;
+            was = sent_value(&body, &text.field).cloned();
         }
-        copy => copy,
+        // Where the item holds that text again, the save goes on from the item.
+        let beneath = store::beneath_item(conn, &held.id)?;
+        let now = beneath.as_ref().unwrap_or(held).properties.get(&text.field);
+        let stands = was
+            .as_ref()
+            .is_some_and(|was| same(was, now.unwrap_or(&Value::Null)));
+        match store::restored::copy_answered(conn, &text.write)? {
+            _ if stands => None,
+            Some(copy) => Some((
+                copy,
+                Base {
+                    version: 1,
+                    print: None,
+                },
+            )),
+            None if receipt.id == held.id => None,
+            None => receipt.version.map(|version| {
+                let print = receipt.fingerprint.clone();
+                (receipt.id.clone(), Base { version, print })
+            }),
+        }
+    } else {
+        None
+    };
+    let keeps_it = match &copy {
+        // Which of the two the editor was shown at the version held is not known, so the server keeps both and moves on from that version.
+        Some(_) if text.gone || named == held.version => false,
+        Some((copy, _)) => {
+            !store::purged(conn, copy)?
+                && store::held_state(conn, copy)?.as_deref() != Some(ItemState::Trashed.as_str())
+        }
+        None => false,
     };
     Ok(Shown {
         was,
-        typed_on,
-        gone: copy.is_none(),
-        copy,
+        typed_on: Base {
+            version: text.base,
+            print: text.print.clone(),
+        },
+        copy: copy.filter(|_| keeps_it),
+        gone: !keeps_it,
     })
 }
 
@@ -579,7 +543,8 @@ pub(crate) fn place_over(
         .flat_map(|sent| sent.keys().cloned())
         .chain(store::cleared(&edit.body).map(str::to_string))
         .collect();
-    store::go_on_from(conn, item, named, &fields, &edit.id)
+    let followed = over.copy.is_some();
+    store::go_on_from(conn, item, named, &fields, &edit.id, followed)
 }
 
 // An edit made on text the item no longer shows names the item with the edit on it, which the server cannot match unless it holds just that.
@@ -632,19 +597,7 @@ pub(crate) fn place_edits_behind(
         return Ok(());
     }
     if let Some((copy, copy_id)) = kept {
-        follow_copy(
-            conn,
-            row,
-            item,
-            copy_id,
-            kept_on(conn, row, copy, item)?,
-            // An item is shown at minus its version while an edit waits to be copied.
-            store::ShownAt {
-                from: -item.version,
-                to: 0,
-                then_without: false,
-            },
-        )?;
+        follow_copy(conn, row, item, copy_id, kept_on(conn, row, copy, item)?)?;
     }
     let mut stands = item.properties.clone();
     for (id, version) in store::edits_behind(conn, row, &item.id)? {

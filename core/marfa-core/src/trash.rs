@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{QueuedWrite, Verdict};
+use crate::model::QueuedWrite;
 use crate::streams::CAUGHT_UP_WAIT;
 use crate::{Core, CoreError, NEVER_STOPPED, Result, catch_up, store};
 
@@ -59,10 +59,6 @@ fn refused(message: String) -> CoreError {
     }
 }
 
-fn waits(write: &QueuedWrite) -> bool {
-    matches!(write.verdict, None | Some(Verdict::Blocked | Verdict::Dead))
-}
-
 impl Core {
     /// Requires a server; duplicate IDs count once toward the 20-item limit.
     pub fn preview_trash(&self, ids: &[String]) -> Result<TrashPreview> {
@@ -96,7 +92,7 @@ impl Core {
             let mut waiting: Vec<(QueuedWrite, String)> = Vec::new();
             if truncated {
                 for write in store::queued_writes(&conn)? {
-                    if let Some(item) = write.item_id.clone().filter(|_| waits(&write)) {
+                    if let Some(item) = write.item_id.clone().filter(|_| store::waits(&write)) {
                         waiting.push((write, item));
                     }
                 }

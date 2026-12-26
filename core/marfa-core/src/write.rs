@@ -629,7 +629,8 @@ pub(crate) fn queue_update(
     };
     let base = named;
     // A folder judges what its files were read at by a record of its own.
-    let as_read = based == Based::AsRead && !store::restored::in_folder(tx)?;
+    let in_folder = store::restored::in_folder(tx)?;
+    let as_read = based == Based::AsRead && !in_folder;
     let shown_over =
         base < 0 && base == -held.version && !store::restored::waiting_copies(tx, id)?.is_empty();
     // `queue-and-verdicts/waiting-copy-late-save-kept`
@@ -948,11 +949,17 @@ pub(crate) fn queue_update(
         crate::drain::keep_late(tx, &queued)?;
     } else if base > 0 && read.is_some() {
         crate::drain::place_queued(tx, &queued)?;
-    } else {
-        return Ok(queued);
     }
-    store::queued_write(tx, &queued.id)?
-        .ok_or_else(|| CoreError::Store(format!("the queued write {} is gone", queued.id)))
+    let queued = store::queued_write(tx, &queued.id)?
+        .ok_or_else(|| CoreError::Store(format!("the queued write {} is gone", queued.id)))?;
+    let on = queued.base_version;
+    if !in_folder
+        && queued.item_id.as_deref() == Some(id)
+        && (Some(named), on) != (on, Some(held.version))
+    {
+        store::record_read_at(tx, &queued.id, named, held.version)?;
+    }
+    Ok(queued)
 }
 
 impl Core {

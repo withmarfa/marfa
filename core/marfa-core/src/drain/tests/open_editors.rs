@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
-use super::neither_lost::{Fault, Properties, Rng, Server, THEIRS, opened};
+use super::neither_lost::{FIELDS, Fault, Properties, Rng, Server, THEIRS, opened};
 use super::*;
 use crate::model::Edit;
 use crate::scripted;
@@ -117,6 +117,16 @@ impl Pair {
     fn sync(&self) {
         self.device.core.drain().unwrap();
         self.device.core.catch_up().unwrap();
+    }
+
+    // The stream brings what the drain's writes did, and `meanwhile`, before the item is read back.
+    fn sync_before_the_read(&self, meanwhile: impl Fn()) {
+        self.server.lock().unwrap().fault = Fault::ReadsDropped;
+        self.device.core.drain().unwrap();
+        self.server.lock().unwrap().fault = Fault::None;
+        meanwhile();
+        self.device.core.catch_up().unwrap();
+        self.sync();
     }
 
     fn item(&self) -> Value {
@@ -233,7 +243,239 @@ fn an_editor_opened_before_a_lost_answer_was_read_keeps_the_text_it_was_not_show
 }
 
 #[test]
-fn text_typed_over_an_edit_kept_after_a_restore_waits_with_it() {
+fn what_is_typed_on_text_just_read_lands_on_the_item() {
+    for conflicted in [true, false] {
+        let pair = Pair::new();
+        let first = pair.device.open();
+        if conflicted {
+            pair.theirs(json!({ "body": "their other body" }));
+        }
+        pair.save(&first, json!({ "body": "my body" }));
+        pair.sync_before_the_read(|| {
+            if !conflicted {
+                pair.theirs(json!({ "body": "their other body" }));
+            }
+        });
+        for _ in 0..3 {
+            let editor = pair.device.open();
+            let body = format!("{} and mine", editor.shows["body"].as_str().unwrap());
+            assert!(body.starts_with("their other body"), "{body}");
+            pair.save(&editor, json!({ "body": body }));
+            pair.sync_before_the_read(|| {});
+            assert_eq!(pair.item()["body"], body, "conflicted {conflicted}");
+        }
+        assert_eq!(pair.copies().len(), usize::from(conflicted));
+    }
+}
+
+#[test]
+fn a_conflict_heard_before_its_answer_shows_no_own_text_at_the_version_it_made() {
+    let pair = Pair::new();
+    let first = pair.device.open();
+    pair.theirs(json!({ "body": "their other body" }));
+    pair.save(&first, json!({ "body": "my body" }));
+    pair.server.lock().unwrap().lose = true;
+    pair.device.core.drain().unwrap();
+    pair.device.core.catch_up().unwrap();
+    pair.server.lock().unwrap().lose = false;
+    let before = pair.device.open();
+    assert_eq!(
+        (before.version, &before.shows["body"]),
+        (2, &json!("my body"))
+    );
+    pair.sync();
+    let after = pair.device.open();
+    assert_eq!(
+        (after.version, &after.shows["body"]),
+        (3, &json!("their other body"))
+    );
+    pair.save(&after, json!({ "body": "their other body and mine" }));
+    pair.save(&before, json!({ "body": "my body and more" }));
+    pair.sync();
+    assert_eq!(pair.item()["body"], "their other body and mine");
+    let copies = pair.copies();
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(copies[0]["body"], "my body and more");
+}
+
+#[test]
+fn a_save_at_a_version_shown_with_and_without_own_text_keeps_a_copy_of_its_own() {
+    let pair = Pair::new();
+    let first = pair.device.open();
+    pair.theirs(json!({ "body": "their other body" }));
+    pair.save(&first, json!({ "body": "my body" }));
+    pair.server.lock().unwrap().lose = true;
+    pair.device.core.drain().unwrap();
+    pair.theirs(json!({ "title": "their late title" }));
+    pair.device.core.catch_up().unwrap();
+    pair.server.lock().unwrap().lose = false;
+    let with = pair.device.open();
+    pair.save(&with, json!({ "body": "my body and more" }));
+    pair.sync();
+    let without = pair.device.open();
+    assert_eq!(with.version, without.version);
+    assert_eq!(with.shows["body"], "my body");
+    assert_eq!(without.shows["body"], "their other body");
+    pair.theirs(json!({ "title": "their other title" }));
+    pair.sync();
+    pair.save(&without, json!({ "body": "their other body and mine" }));
+    pair.sync();
+    assert_eq!(pair.item()["body"], "their other body");
+    let copies = pair.copies();
+    assert_eq!(copies.len(), 2, "{copies:?}");
+    for body in ["my body and more", "their other body and mine"] {
+        assert!(copies.iter().any(|copy| copy["body"] == body), "{copies:?}");
+    }
+}
+
+#[test]
+fn a_whole_form_saved_to_the_copy_leaves_what_another_writer_changed_there() {
+    let pair = Pair::new();
+    let editor = pair.device.open();
+    pair.theirs(json!({ "body": "their other body" }));
+    pair.save(&editor, json!({ "body": "my body" }));
+    pair.sync();
+    pair.save(&editor, json!({ "body": "my second body" }));
+    pair.sync();
+    {
+        let mut server = pair.server.lock().unwrap();
+        let copy = server.rows.keys().find(|id| *id != THEIRS).unwrap().clone();
+        let mut next = server.rows[&copy].now().clone();
+        next.insert("title".into(), "their title of the copy".into());
+        server.write(&copy, next);
+    }
+    pair.sync();
+    pair.save(
+        &editor,
+        json!({ "title": "their title", "body": "my third body" }),
+    );
+    pair.sync();
+    assert_eq!(
+        pair.copies(),
+        [json!({ "title": "their title of the copy", "body": "my third body" })]
+    );
+}
+
+#[test]
+fn a_title_the_copy_never_showed_otherwise_lands_after_the_body_beside_it_conflicted() {
+    let pair = Pair::new();
+    let first = pair.device.open();
+    pair.save(&first, json!({ "title": "my title", "body": "my body" }));
+    pair.sync();
+    let second = pair.device.open();
+    pair.save(
+        &first,
+        json!({ "title": "my title", "body": "my late body" }),
+    );
+    pair.sync();
+    pair.save(&second, json!({ "title": "my new title" }));
+    pair.sync();
+    assert_eq!(
+        pair.item(),
+        json!({ "title": "my new title", "body": "my body" })
+    );
+    assert_eq!(pair.copies().len(), 1);
+}
+
+#[test]
+fn an_editor_opened_before_another_s_late_save_was_shown_keeps_a_copy_of_its_own() {
+    let pair = Pair::new();
+    let first = pair.device.open();
+    pair.theirs(json!({ "body": "their second body" }));
+    pair.device.core.catch_up().unwrap();
+    let second = pair.device.open();
+    pair.theirs(json!({ "body": "their other body" }));
+    pair.device.core.catch_up().unwrap();
+    pair.save(&first, json!({ "body": "my body" }));
+    pair.sync();
+    pair.save(&second, json!({ "body": "my second body" }));
+    pair.sync();
+    let copies = pair.copies();
+    assert_eq!(copies.len(), 2, "{copies:?}");
+    for body in ["my body", "my second body"] {
+        assert!(copies.iter().any(|copy| copy["body"] == body), "{copies:?}");
+    }
+}
+
+#[test]
+fn a_whole_edit_behind_the_hidden_text_leaves_that_text_to_the_copy_that_keeps_it() {
+    let pair = Pair::new();
+    pair.save(&pair.device.open(), json!({ "title": "my title" }));
+    pair.theirs(json!({ "title": "their other title" }));
+    pair.device.core.catch_up().unwrap();
+    let editor = pair.device.open();
+    let whole = Edit {
+        properties: properties(json!({ "title": "my title", "body": "my body" })),
+        base_version: Some(editor.version),
+        replace_properties: true,
+        ..Default::default()
+    };
+    pair.device.core.update_item(THEIRS, &whole).unwrap();
+    pair.sync();
+    pair.save(&editor, json!({ "title": "my title and more" }));
+    pair.sync();
+    assert_eq!(
+        pair.item(),
+        json!({ "title": "their other title", "body": "my body" })
+    );
+    let titled = |copy: &Value| copy["title"] == "my title and more";
+    assert!(pair.copies().iter().any(titled), "{:?}", pair.copies());
+}
+
+#[test]
+fn a_whole_edit_made_before_an_answer_is_read_sends_no_hidden_title_away() {
+    let pair = Pair::new();
+    let now = |sets: Value, whole: bool| {
+        let edit = Edit {
+            properties: properties(sets),
+            base_version: Some(pair.device.open().version),
+            replace_properties: whole,
+            ..Default::default()
+        };
+        pair.device.core.update_item(THEIRS, &edit).unwrap();
+    };
+    now(json!({ "title": "my title" }), false);
+    now(json!({ "title": "my second title" }), false);
+    pair.theirs(json!({ "title": "their other title" }));
+    pair.sync_before_the_read(|| {
+        pair.device.core.catch_up().unwrap();
+        assert_eq!(pair.device.open().shows["title"], "my second title");
+        now(json!({ "body": "my body" }), false);
+        let whole = json!({ "title": "my second title", "body": "my second body" });
+        now(whole, true);
+        pair.theirs(json!({ "body": "their other body" }));
+    });
+    assert_eq!(pair.item()["title"], "their other title");
+}
+
+#[test]
+fn a_version_a_restored_server_uses_again_names_what_it_holds_now() {
+    let pair = Pair::new();
+    pair.over_a_hidden_body();
+    pair.sync();
+    let back = pair.server.lock().unwrap().events.len() - 1;
+    pair.server.lock().unwrap().restore(back);
+    pair.device.core.catch_up().unwrap_err();
+    pair.device.fill();
+    for row in pair.device.queue() {
+        if row.verdict == Some(Verdict::Blocked) {
+            pair.device.core.withdraw(&row.id).unwrap();
+        }
+    }
+    pair.theirs(json!({ "body": "their new body" }));
+    pair.sync();
+    let editor = pair.device.open();
+    assert_eq!(
+        (editor.version, &editor.shows["body"]),
+        (2, &json!("their new body"))
+    );
+    pair.save(&editor, json!({ "body": "their new body and mine" }));
+    pair.sync();
+    assert_eq!(pair.item()["body"], "their new body and mine");
+}
+
+#[test]
+fn text_typed_over_an_edit_kept_after_a_restore_waits_with_it_where_another_wrote_since() {
     for theirs in [true, false] {
         for released in [true, false] {
             let at = format!("theirs {theirs} released {released}");
@@ -252,19 +494,22 @@ fn text_typed_over_an_edit_kept_after_a_restore_waits_with_it() {
             pair.save(&editor, json!({ "body": "my body and more" }));
             pair.save(&editor, json!({ "body": "my body and yet more" }));
             pair.sync();
-            let mut queue = pair.device.queue();
-            queue.retain(|row| row.verdict == Some(Verdict::Blocked));
-            let reasons: Vec<_> = queue.iter().flat_map(|row| &row.reason).collect();
-            assert_eq!(
-                reasons,
-                [
-                    "server_restored",
-                    "awaiting_dependency",
-                    "awaiting_dependency"
-                ],
-                "{at}"
-            );
-            let kept = &queue[0].id;
+            let queue = pair.device.queue();
+            let blocked = queue
+                .iter()
+                .filter(|row| row.verdict == Some(Verdict::Blocked));
+            let reasons: Vec<_> = blocked.flat_map(|row| row.reason.as_deref()).collect();
+            if theirs {
+                let waits = "awaiting_dependency";
+                assert_eq!(reasons, ["server_restored", waits, waits], "{at}");
+            } else {
+                assert_eq!(reasons, ["server_restored"], "{at}");
+                assert_eq!(pair.item()["body"], "my body and yet more", "{at}");
+            }
+            let kept = queue
+                .iter()
+                .find(|row| row.verdict == Some(Verdict::Blocked));
+            let kept = &kept.unwrap().id;
             if released {
                 assert!(pair.device.core.release(kept).unwrap(), "{at}");
             } else {
@@ -276,7 +521,6 @@ fn text_typed_over_an_edit_kept_after_a_restore_waits_with_it() {
                 pair.holds_theirs_and_one_copy("my body and yet more");
             } else {
                 assert_eq!(pair.item()["body"], "my body and yet more", "{at}");
-                assert_eq!(pair.copies(), Vec::<Value>::new(), "{at}");
             }
         }
     }
@@ -288,6 +532,8 @@ struct Window {
     device: usize,
     id: String,
     editor: Editor,
+    // It shows the server's item, and has saved nothing yet.
+    fresh: bool,
 }
 
 // Two devices, whose editors stay open and go on naming the version they opened an item at.
@@ -298,12 +544,18 @@ struct Two {
     rng: Rng,
     windows: Vec<Window>,
     typed: u32,
+    // Whether the stream sometimes brings a write's event before the device reads its item back.
+    events_first: bool,
     withdrawn: HashSet<String>,
+    // Each field a device showed with other text than the server's version of that number holds, or an editor saved naming it.
+    own_shown: HashSet<(usize, String, i64, &'static str)>,
+    // Each save made on text its person had just read, and what it read.
+    fresh: Vec<(usize, String, Properties)>,
     told: Vec<String>,
 }
 
 impl Two {
-    fn new(seed: u64) -> Two {
+    fn new(seed: u64, events_first: bool) -> Two {
         let mut rows = Server::default();
         rows.make(
             THEIRS,
@@ -322,9 +574,34 @@ impl Two {
             rng: Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1),
             windows: Vec::new(),
             typed: 0,
+            events_first,
             withdrawn: HashSet::new(),
+            own_shown: HashSet::new(),
+            fresh: Vec::new(),
             told: Vec::new(),
         }
+    }
+
+    fn look(&mut self) {
+        let server = self.server.lock().unwrap();
+        for (at, device) in self.devices.iter().enumerate() {
+            for item in device.core.held_items().unwrap().rows {
+                let Some(served) = server.served(&item.id, item.version) else {
+                    continue;
+                };
+                for field in FIELDS {
+                    if item.properties.get(field) != served.get(field) {
+                        let shown = (at, item.id.clone(), item.version, field);
+                        self.own_shown.insert(shown);
+                    }
+                }
+            }
+        }
+    }
+
+    fn waits(&self, device: usize, id: &str) -> bool {
+        let conn = self.devices[device].core.conn().unwrap();
+        store::item_waits(&conn, id).unwrap()
     }
 
     fn open(&mut self, device: usize) {
@@ -344,9 +621,17 @@ impl Two {
             item.version,
             item.properties
         ));
+        let fresh = !self.waits(device, &item.id)
+            && self
+                .server
+                .lock()
+                .unwrap()
+                .served(&item.id, item.version)
+                .is_some_and(|served| *served == item.properties);
         self.windows.push(Window {
             device,
             id: item.id,
+            fresh,
             editor: Editor {
                 version: item.version,
                 shows: item.properties,
@@ -367,14 +652,16 @@ impl Two {
             device,
             ref id,
             ref editor,
+            fresh,
         } = self.windows[at];
-        let (id, mut shows, version) = (id.clone(), editor.shows.clone(), editor.version);
+        let (id, read, version) = (id.clone(), editor.shows.clone(), editor.version);
+        let mut shows = read.clone();
         let mut sent = if self.rng.one_in(4) {
             shows.clone()
         } else {
             Properties::new()
         };
-        let fields: &[&str] =
+        let fields: &[&'static str] =
             [&["body"][..], &["body"], &["title"], &["title", "body"]][self.rng.below(4) as usize];
         let mut typed = Vec::new();
         for field in fields {
@@ -392,11 +679,23 @@ impl Two {
             base_version: Some(version),
             ..Default::default()
         };
-        self.server.lock().unwrap().over.extend(typed.clone());
         if self.devices[device].core.get(&id).unwrap().is_none() {
             self.windows.remove(at);
             return;
         }
+        self.server.lock().unwrap().over.extend(typed.clone());
+        // Made on text its person has just read, and nobody has changed since.
+        let lands = fresh
+            && !self.waits(device, &id)
+            && edit.properties.keys().all(|sent| {
+                let shown = |(at, held, named, field): &(usize, String, i64, &str)| {
+                    (*at, held, *named, *field) == (device, &id, version, sent.as_str())
+                };
+                !self.own_shown.iter().any(shown)
+            })
+            && fields.iter().all(|field| {
+                self.server.lock().unwrap().rows[&id].now().get(*field) == read.get(*field)
+            });
         let saved = self.devices[device].core.update_item_as_read(&id, &edit);
         self.told.push(format!(
             "{} saves {:?} of {} as read at {version}: {:?}",
@@ -408,7 +707,18 @@ impl Two {
                 row.base_version
             ))
         ));
+        self.windows[at].fresh = false;
+        if let Ok(saved) = &saved
+            && lands
+        {
+            assert_eq!(saved.item_id.as_ref(), Some(&id), "{}", self.told());
+            self.fresh.push((device, saved.id.clone(), read));
+        }
         if saved.is_ok() {
+            let sent = |field: &&'static str| edit.properties.contains_key(*field);
+            let named = |field: &'static str| (device, id.clone(), version, field);
+            let shown = FIELDS.into_iter().filter(sent).map(named);
+            self.own_shown.extend(shown);
             self.windows[at].editor.shows = shows;
         } else {
             for (value, _) in &typed {
@@ -420,6 +730,15 @@ impl Two {
 
     fn turn(&mut self) {
         let device = self.rng.below(2) as usize;
+        if self.events_first && self.rng.one_in(7) {
+            let was = self.faults(Fault::ReadsDropped, false);
+            self.drain(device);
+            self.faults(Fault::None, false);
+            self.devices[device].core.catch_up().ok();
+            self.told.push(format!("{} hears first", WRITERS[device]));
+            self.faults(was.0, was.1);
+            return;
+        }
         match self.rng.below(16) {
             0..=2 => self.open(device),
             3..=7 => self.save(),
@@ -571,13 +890,32 @@ impl Two {
                 .collect()
         };
         assert!(gone.is_empty(), "{gone:?} went\n{}", self.told());
+        for (device, id, read) in &self.fresh {
+            let conn = self.devices[*device].core.conn().unwrap();
+            let saved = store::queued_write(&conn, id).unwrap();
+            drop(conn);
+            let answer: Value = saved
+                .filter(|saved| saved.verdict == Some(Verdict::Conflicted))
+                .map(|saved| serde_json::from_str(&saved.answer.unwrap()).unwrap())
+                .unwrap_or_default();
+            for field in answer["conflict_resolution"]["fields"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                let field = field.as_str().unwrap();
+                let now = &answer["item"]["properties"][field];
+                assert_ne!(now, &read[field], "{id} went aside\n{}", self.told());
+            }
+        }
     }
 }
 
-fn two_devices_keep_each_other_s_words(seed: u64) {
-    let mut two = Two::new(seed);
+fn two_devices_keep_each_other_s_words(seed: u64, events_first: bool) {
+    let mut two = Two::new(seed, events_first);
     for _ in 0..40 {
         two.turn();
+        two.look();
         two.check();
     }
     two.faults(Fault::None, false);
@@ -605,11 +943,16 @@ fn two_devices_keep_each_other_s_words(seed: u64) {
 #[test]
 fn an_editor_that_stays_open_never_replaces_text_its_person_was_not_shown() {
     let seeds = [
-        43, 84, 181, 213, 254, 297, 343, 361, 364, 395, 512, 528, 2758,
+        43, 84, 181, 213, 254, 297, 343, 361, 364, 395, 512, 528, 739, 2758,
+    ];
+    let events_first = [
+        21111, 21155, 50150, 50209, 50231, 50331, 50662, 102_165, 202_164, 400_738,
     ];
     std::thread::scope(|scope| {
-        for seed in seeds {
-            scope.spawn(move || two_devices_keep_each_other_s_words(seed));
+        for (seeds, events_first) in [(&seeds[..], false), (&events_first, true)] {
+            for seed in seeds {
+                scope.spawn(move || two_devices_keep_each_other_s_words(*seed, events_first));
+            }
         }
     });
 }
