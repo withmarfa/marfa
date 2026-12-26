@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -29,7 +30,7 @@ pub(crate) enum Cell {
     Date(Serial),
     Json(Value),
     Error(String),
-    UnsavedFormula(String),
+    UnsavedFormula(Arc<str>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +63,15 @@ pub struct Sheet {
     pub(crate) name: Option<String>,
     pub(crate) headers: Vec<String>,
     pub(crate) records: Vec<Record>,
+}
+
+const SHOWN: usize = 200;
+
+pub(crate) fn shown(text: &str) -> String {
+    match text.char_indices().nth(SHOWN) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
 }
 
 pub(crate) fn is_blank(cell: &Cell) -> bool {

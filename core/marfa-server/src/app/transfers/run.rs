@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -17,7 +18,7 @@ use crate::app::access::{Caller, standing_transfer_holder};
 use crate::app::blobs::Hash;
 use crate::app::clock::Stamp;
 use crate::app::faults::{
-    FAIL_TRANSFER_END, FAIL_TRANSFER_FEED, FAIL_TRANSFER_PROGRESS, Faults,
+    FAIL_TRANSFER_END, FAIL_TRANSFER_FEED, FAIL_TRANSFER_PROGRESS, FAIL_TRANSFER_READ_TIME, Faults,
     HOLD_TRANSFER_BETWEEN_WRITES, HOLD_TRANSFER_CLAIMED, HOLD_TRANSFER_PROGRESS, Point,
 };
 use crate::app::oauth::scope::ScopeSet;
@@ -27,6 +28,7 @@ use crate::db::Write;
 const BUSY_PAUSE: Duration = Duration::from_millis(50);
 const RETRY: Duration = Duration::from_millis(250);
 const MOST_RATE_WAITS: u32 = 5;
+const READ_MINUTES: u64 = 5;
 const LONGEST_RATE_WAIT_SECS: u64 = 60;
 pub(super) const READ_FAILED: &str = "transfer_failed";
 const NO_LONGER_AUTHENTICATES: &str = "The credential that started this transfer no longer authenticates, so nothing further was sent.";
@@ -417,24 +419,27 @@ async fn read_and_preview(
     let sheet_options = ReadOptions {
         encoding: ask.encoding.clone(),
         sheet: ask.sheet.clone(),
-        limits: Limits::default(),
+        ..ReadOptions::default()
     };
+    let stop = sheet_options.stop.clone();
     let place = ask.target.clone();
     let title = match &place {
         Place::NewTable { title } => Some(title.clone()),
         _ => None,
     };
-    let built = tokio::task::spawn_blocking(move || {
+    let reading = tokio::task::spawn_blocking(move || {
         let sheet = read::read(&bytes, format, &sheet_options)?;
         let import = Import::new(sheet, target, options)?;
         let plan = plan_of(&import, title.as_deref());
         let records = import.len();
         Ok::<_, marfa_transfer::Refusal>((Machine::new(import, false), plan, records))
-    })
-    .await
-    .map_err(|_| Failure::new(READ_FAILED, "The file could not be read."))?
-    .map_err(|refusal| Failure::new(refusal.code(), refusal.to_string()))?;
-    let (mut machine, plan, records) = built;
+    });
+    let built = match watched(app, id, reading, &stop).await? {
+        Ok(built) => built,
+        Err(cut) => return end_reading(app, id, None, cut).await,
+    };
+    let (mut machine, plan, records) =
+        built.map_err(|refusal| Failure::new(refusal.code(), refusal.to_string()))?;
     let mut step = machine.start();
     let report = loop {
         match step {
@@ -498,6 +503,48 @@ async fn read_and_preview(
         Err(refusal) => {
             app.transfers.take_held(id);
             Err(Failure::new(READ_FAILED, refusal.message.to_string()))
+        }
+    }
+}
+
+// The runner takes no other transfer until the reading thread has ended, so two files are never held at once.
+async fn watched<T>(
+    app: &App,
+    id: &str,
+    mut reading: tokio::task::JoinHandle<T>,
+    stop: &AtomicBool,
+) -> std::result::Result<std::result::Result<T, Cut>, Failure> {
+    let passed = app.faults.fail(FAIL_TRANSFER_READ_TIME, None);
+    let deadline = async {
+        if !passed {
+            tokio::time::sleep(Duration::from_secs(READ_MINUTES * 60)).await;
+        }
+    };
+    tokio::pin!(deadline);
+    let mut changes = app.transfers.changes();
+    loop {
+        changes.borrow_and_update();
+        if let Some(cut) = cut(app, id).await {
+            stop.store(true, Ordering::Relaxed);
+            let _ = reading.await;
+            return Ok(Err(cut));
+        }
+        tokio::select! {
+            biased;
+            () = &mut deadline => {
+                stop.store(true, Ordering::Relaxed);
+                let _ = reading.await;
+                return Err(Failure::new(
+                    "read_too_long",
+                    format!("The file took longer than {READ_MINUTES} minutes to read, so nothing was imported. Split it into smaller files."),
+                ));
+            }
+            read = &mut reading => {
+                return read
+                    .map(Ok)
+                    .map_err(|_| Failure::new(READ_FAILED, "The file could not be read."));
+            }
+            _ = changes.changed() => {}
         }
     }
 }

@@ -1,3 +1,6 @@
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
 use serde_json::json;
 
 use super::workbook::{X, workbook, workbook_sharing, zeros};
@@ -248,7 +251,7 @@ fn workbook_formulas_errors_and_blank_rows() {
     let sheet = open(&bytes, Format::Xlsx).unwrap();
     let first = &sheet.records[0].cells;
     assert_eq!(first[1], Cell::Float(2.0));
-    assert!(matches!(&first[2], Cell::UnsavedFormula(f) if f == "B2/0"));
+    assert!(matches!(&first[2], Cell::UnsavedFormula(f) if &**f == "B2/0"));
     assert!(matches!(&first[3], Cell::Error(e) if e.contains("#DIV/0!")));
     assert_eq!(sheet.records[1].position, Position::Row(4));
     assert_eq!(sheet.records[1].cells[3], Cell::Bool(true));
@@ -437,4 +440,180 @@ fn a_file_with_more_columns_than_a_sheet_holds_is_refused_in_every_format() {
     )
     .unwrap();
     assert_eq!(wide.headers.len(), MAX_HEADERS);
+}
+
+fn raw(xml: &str) -> X {
+    X::Raw(xml.into())
+}
+
+fn sheet_of(rows: Vec<Vec<X>>) -> Vec<u8> {
+    workbook(&[("Sums", rows)], false)
+}
+
+fn unsaved(cell: &Cell) -> &str {
+    match cell {
+        Cell::UnsavedFormula(formula) => formula,
+        other => panic!("not an unsaved formula: {other:?}"),
+    }
+}
+
+#[test]
+fn an_array_formula_with_saved_results_reads_as_its_results() {
+    // As Excel writes them: a result in every cell of the range, an empty text among them.
+    let sheet = open(
+        &sheet_of(vec![
+            vec![X::T("name"), X::T("double"), X::T("note")],
+            vec![
+                X::T("a"),
+                raw(r#"<c r="@"><f t="array" ref="B2:B4">D2:D4*2</f><v>2</v></c>"#),
+                raw(r#"<c r="@" t="str"><f t="array" ref="C2:C4">IF(D2:D4&gt;1,"big","")</f><v></v></c>"#),
+            ],
+            vec![
+                X::T("b"),
+                X::N(4.0),
+                raw(r#"<c r="@" t="str"><v></v></c>"#),
+            ],
+            vec![X::T("c"), X::N(6.0), raw(r#"<c r="@" t="str"><v>big</v></c>"#)],
+        ]),
+        Format::Xlsx,
+    )
+    .unwrap();
+    let column = |at: usize| -> Vec<Cell> {
+        sheet
+            .records
+            .iter()
+            .map(|record| record.cells[at].clone())
+            .collect()
+    };
+    assert_eq!(column(1), [2.0, 4.0, 6.0].map(Cell::Float));
+    assert_eq!(column(2), [Cell::Empty, Cell::Empty, text("big")]);
+}
+
+#[test]
+fn every_cell_of_an_array_formula_with_no_saved_result_is_an_unsaved_formula() {
+    let first = r#"<c r="@"><f t="array" ref="B2:C3">D2:E3*2</f><v/></c>"#;
+    // The cells after the first are left out, as openpyxl writes them, or written empty.
+    for rest in ["", r#"<c r="@"/>"#, r#"<c r="@" s="1"><v></v></c>"#] {
+        let bytes = sheet_of(vec![
+            vec![X::T("name"), X::T("one"), X::T("two")],
+            vec![X::T("a"), raw(first), raw(rest)],
+            vec![X::T("b"), raw(rest), raw(rest)],
+            vec![X::T("c"), raw(rest), raw(rest)],
+        ]);
+        let sheet = open(&bytes, Format::Xlsx).unwrap();
+        for record in &sheet.records[..2] {
+            for cell in &record.cells[1..] {
+                assert_eq!(unsaved(cell), "D2:E3*2", "{rest}");
+            }
+        }
+        assert_eq!(sheet.records[2].cells[1..], [Cell::Empty, Cell::Empty]);
+    }
+}
+
+#[test]
+fn a_cell_with_no_result_inside_an_array_formula_that_has_one_is_an_unsaved_formula() {
+    let bytes = sheet_of(vec![
+        vec![X::T("name"), X::T("double")],
+        vec![
+            X::T("a"),
+            raw(r#"<c r="@"><f t="array" ref="B2:B3">D2:D3*2</f><v>2</v></c>"#),
+        ],
+        vec![X::Blank, raw(r#"<c r="@"/>"#)],
+    ]);
+    let sheet = open(&bytes, Format::Xlsx).unwrap();
+    assert_eq!(sheet.records[0].cells[1], Cell::Float(2.0));
+    unsaved(&sheet.records[1].cells[1]);
+}
+
+#[test]
+fn a_shared_formula_reads_as_its_results_or_as_each_cells_own_formula() {
+    let rows = |result: &str| {
+        sheet_of(vec![
+            vec![X::T("name"), X::T("double")],
+            vec![
+                X::T("a"),
+                raw(&format!(
+                    r#"<c r="@"><f t="shared" ref="B2:B4" si="0">D2*2</f>{result}</c>"#
+                )),
+            ],
+            vec![
+                X::T("b"),
+                raw(&format!(r#"<c r="@"><f t="shared" si="0"/>{result}</c>"#)),
+            ],
+            vec![X::T("c"), raw(r#"<c r="@"><f t="shared" si="7"/></c>"#)],
+        ])
+    };
+    let saved = open(&rows("<v>8</v>"), Format::Xlsx).unwrap();
+    assert_eq!(saved.records[0].cells[1], Cell::Float(8.0));
+    assert_eq!(saved.records[1].cells[1], Cell::Float(8.0));
+    let lost = open(&rows(""), Format::Xlsx).unwrap();
+    assert_eq!(unsaved(&lost.records[0].cells[1]), "D2*2");
+    assert_eq!(unsaved(&lost.records[1].cells[1]), "D3*2");
+    unsaved(&lost.records[2].cells[1]);
+}
+
+#[test]
+fn only_the_start_of_a_long_formula_is_kept_and_no_character_is_split() {
+    let long = "é".repeat(5000);
+    let bytes = sheet_of(vec![
+        vec![X::T("sum")],
+        vec![raw(&format!(r#"<c r="@"><f>{long}</f></c>"#))],
+    ]);
+    let sheet = open(&bytes, Format::Xlsx).unwrap();
+    assert_eq!(
+        unsaved(&sheet.records[0].cells[0]),
+        format!("{}…", "é".repeat(200))
+    );
+}
+
+#[test]
+fn array_formulas_that_cover_too_many_cells_between_them_are_refused() {
+    let covering = |formulas: usize| {
+        let first = r#"<c r="@"><f t="array" ref="A2:A11">D2:D11</f></c>"#.repeat(formulas);
+        let mut rows = vec![vec![X::T("sum")], vec![raw(&first)]];
+        rows.extend((0..9).map(|_| vec![X::Blank, X::T("b")]));
+        sheet_of(rows)
+    };
+    assert!(read(&covering(10), Format::Xlsx, &tight(100, 1 << 20)).is_ok());
+    assert_eq!(
+        read(&covering(11), Format::Xlsx, &tight(100, 1 << 20)).unwrap_err(),
+        Refusal::TooManyArrayCells { limit: 100 }
+    );
+}
+
+#[test]
+fn many_array_formulas_over_many_blank_cells_read_in_time_that_grows_with_the_file() {
+    let arrays = r#"<c r="@"><f t="array" ref="A2:A1048576">x</f><v>1</v></c>"#.repeat(40_000);
+    let blanks = r#"<c r="B3"/>"#.repeat(200_000);
+    let bytes = sheet_of(vec![
+        vec![X::T("sum")],
+        vec![raw(&arrays)],
+        vec![raw(&blanks)],
+    ]);
+    let started = std::time::Instant::now();
+    assert!(open(&bytes, Format::Xlsx).is_ok());
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}
+
+#[test]
+fn a_read_told_to_stop_ends_before_the_end_of_the_file_in_every_format() {
+    let book = sheet_of(vec![vec![X::T("a")], vec![X::T("b")]]);
+    for (format, bytes) in [
+        (Format::Csv, &b"a\nb\n"[..]),
+        (Format::Tsv, b"a\nb\n"),
+        (Format::Json, br#"[{"a":"b"}]"#),
+        (Format::JsonLines, br#"{"a":"b"}"#),
+        (Format::Xlsx, &book),
+    ] {
+        assert!(open(bytes, format).is_ok(), "{format:?}");
+        let stopped = ReadOptions {
+            stop: Arc::new(AtomicBool::new(true)),
+            ..ReadOptions::default()
+        };
+        assert_eq!(
+            read(bytes, format, &stopped).unwrap_err(),
+            Refusal::Stopped,
+            "{format:?}"
+        );
+    }
 }

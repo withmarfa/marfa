@@ -4,6 +4,8 @@ mod xlsx;
 
 use std::borrow::Cow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::error::Refusal;
 use crate::sheet::Sheet;
@@ -74,15 +76,24 @@ pub(crate) struct Budget {
     cells: usize,
     bytes: u64,
     limits: Limits,
+    stop: Arc<AtomicBool>,
 }
 
 impl Budget {
-    pub(crate) fn new(limits: &Limits) -> Budget {
+    pub(crate) fn new(options: &ReadOptions) -> Budget {
         Budget {
-            cells: limits.max_cells,
-            bytes: limits.max_inflated_bytes,
-            limits: *limits,
+            cells: options.limits.max_cells,
+            bytes: options.limits.max_inflated_bytes,
+            limits: options.limits,
+            stop: options.stop.clone(),
         }
+    }
+
+    pub(crate) fn running(&self) -> Result<(), Refusal> {
+        if self.stop.load(Ordering::Relaxed) {
+            return Err(Refusal::Stopped);
+        }
+        Ok(())
     }
 
     pub(crate) fn cells(&mut self, count: usize) -> Result<(), Refusal> {
@@ -120,15 +131,17 @@ pub struct ReadOptions {
     pub encoding: Option<String>,
     pub sheet: Option<String>,
     pub limits: Limits,
+    // Set from another thread to end the read with `Refusal::Stopped`.
+    pub stop: Arc<AtomicBool>,
 }
 
 pub fn read(bytes: &[u8], format: Format, options: &ReadOptions) -> Result<Sheet, Refusal> {
     options.limits.check_size(bytes.len() as u64)?;
     catch_unwind(AssertUnwindSafe(|| match format {
-        Format::Csv => delimited::read(&text(bytes, options)?, b',', &options.limits),
-        Format::Tsv => delimited::read(&text(bytes, options)?, b'\t', &options.limits),
-        Format::Json => json::read_array(&text(bytes, options)?, &options.limits),
-        Format::JsonLines => json::read_lines(&text(bytes, options)?, &options.limits),
+        Format::Csv => delimited::read(&text(bytes, options)?, b',', options),
+        Format::Tsv => delimited::read(&text(bytes, options)?, b'\t', options),
+        Format::Json => json::read_array(&text(bytes, options)?, options),
+        Format::JsonLines => json::read_lines(&text(bytes, options)?, options),
         Format::Xlsx => xlsx::read(bytes, options),
     }))
     .unwrap_or(Err(Refusal::ReaderFault))

@@ -7,7 +7,11 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
-import { workbook, XLSX_MIME } from "../../utils/office-documents.js";
+import {
+  type SheetCell,
+  workbook,
+  XLSX_MIME,
+} from "../../utils/office-documents.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import {
   bookType,
@@ -452,6 +456,136 @@ describe("the file a transfer reads", () => {
     const previewed = await settled(client, named.id, ["previewed"], signal);
     expect(previewed.preview?.counts).toMatchObject({ new: 1 });
     await client.cancelTransfer(named.id);
+  });
+
+  it("refuses each record that an array formula with no saved result covers, and reads the results of one that saved them", async ({
+    signal,
+  }) => {
+    const read = async (years: { first?: number; second?: number }) => {
+      const first: SheetCell = {
+        formula: "D2:D3*1",
+        array: "C2:C3",
+        ...(years.first && { result: years.first }),
+      };
+      const file = workbook({
+        Books: [
+          ["ID", "Title", "Year"],
+          [1, "Dune", first],
+          [2, "Emma", ...(years.second ? [years.second] : [])],
+          [3, "Ulysses", 1922],
+        ],
+      });
+      const made = await start(client, {
+        ...items(name("array")),
+        blob: await upload(client, file, XLSX_MIME),
+        format: "xlsx",
+      });
+      const previewed = await settled(client, made.id, ["previewed"], signal);
+      await client.cancelTransfer(made.id);
+      return previewed.preview!;
+    };
+
+    const saved = await read({ first: 1965, second: 1815 });
+    expect(saved.counts).toMatchObject({ new: 3, refused: 0 });
+
+    const unsaved = await read({});
+    expect(unsaved.counts).toMatchObject({ new: 1, refused: 2 });
+    const refused = unsaved.records.filter(
+      (record) => record.outcome === "refused",
+    );
+    expect(refused.map((record) => record.position)).toEqual([
+      "row 2",
+      "row 3",
+    ]);
+    for (const record of refused) {
+      const reasons = record.reasons?.join(" ");
+      expect(reasons).toContain("Year");
+      expect(reasons).toContain("never saved its result");
+    }
+  });
+
+  it("names a formula with no saved result by its first 200 characters", async ({
+    signal,
+  }) => {
+    const formula = `1${"+1".repeat(2000)}`;
+    const file = workbook({
+      Books: [
+        ["ID", "Title", "Year"],
+        [1, "Dune", { formula }],
+      ],
+    });
+    const made = await start(client, {
+      ...items(name("long-formula")),
+      blob: await upload(client, file, XLSX_MIME),
+      format: "xlsx",
+    });
+    const previewed = await settled(client, made.id, ["previewed"], signal);
+    await client.cancelTransfer(made.id);
+    const reasons = previewed.preview!.records[0]!.reasons!.join(" ");
+    expect(reasons).toContain(formula.slice(0, 200));
+    expect(reasons).not.toContain(formula.slice(0, 201));
+  });
+
+  it("fails a workbook whose array formulas cover more than 5000000 cells between them with too_many_cells and saves nothing", async ({
+    signal,
+  }) => {
+    const as = name("arrays");
+    // Each row starts an array formula over every row below it, so the cells covered grow with the square of the rows.
+    const sheet = (rows: number): Buffer => {
+      const last = `Z${String(rows + 1)}`;
+      return workbook({
+        Books: [
+          ["ID", "Title", "Year"],
+          ...Array.from({ length: rows }, (_, at): SheetCell[] => [
+            at + 1,
+            "Dune",
+            { formula: "1", array: `C${String(at + 2)}:${last}` },
+          ]),
+        ],
+      });
+    };
+    const few = await start(client, {
+      ...items(name("arrays-few")),
+      blob: await upload(client, sheet(10), XLSX_MIME),
+      format: "xlsx",
+    });
+    await settled(client, few.id, ["previewed"], signal);
+    await client.cancelTransfer(few.id);
+
+    const many = await start(client, {
+      ...items(as),
+      blob: await upload(client, sheet(1000), XLSX_MIME),
+      format: "xlsx",
+      confirm: true,
+    });
+    const failed = await settled(client, many.id, ["failed"], signal);
+    expect(failed.error?.code).toBe("too_many_cells");
+    expect(await itemsOf(client, book, sourceOf(book, as))).toEqual([]);
+  });
+
+  it("fails a file that is not read within the time a read may take with read_too_long, saves nothing and reads the next", async ({
+    signal,
+  }) => {
+    const as = name("slow");
+    await server.setFault("fail:transfer:read-time=1");
+    const slow = await start(client, {
+      ...items(as),
+      content: BOOKS,
+      format: "csv",
+      confirm: true,
+    });
+    const failed = await settled(client, slow.id, ["failed"], signal);
+    await server.clearFault("fail:transfer:read-time");
+    expect(failed.error?.code).toBe("read_too_long");
+    expect(await itemsOf(client, book, sourceOf(book, as))).toEqual([]);
+
+    const next = await start(client, {
+      ...items(name("next")),
+      content: BOOKS,
+      format: "csv",
+    });
+    await settled(client, next.id, ["previewed"], signal);
+    await client.cancelTransfer(next.id);
   });
 
   it("fails a file of more than 100000 records with too_many_records and saves nothing", async ({

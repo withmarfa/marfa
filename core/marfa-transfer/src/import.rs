@@ -13,7 +13,7 @@ use crate::link::{
     self, HeldEdge, Link, LinkAction, LinkBy, LinkChange, LinkCounts, MAX_TITLE_CHARS, Named,
     Resolved,
 };
-use crate::sheet::{Cell, Position, Sheet, is_blank};
+use crate::sheet::{Cell, Position, Sheet, is_blank, shown};
 use crate::target::{
     ColumnHint, ID, OCCURRED_AT, Options, Proposal, Role, Slot, Target, find_header, id_columns,
     propose, route, slots_of,
@@ -21,7 +21,7 @@ use crate::target::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Reason {
-    pub(crate) header: Option<String>,
+    pub(crate) header: Option<Arc<str>>,
     pub(crate) column: Option<String>,
     pub(crate) message: Arc<str>,
 }
@@ -170,6 +170,8 @@ pub struct Import {
     pub(crate) target: Target,
     pub(crate) slots: Vec<Slot>,
     pub(crate) headers: Vec<String>,
+    // What a reason names a column by. A header is as long as the file makes it, and each refused record names one.
+    shown_headers: Vec<Arc<str>>,
     pub(crate) routes: Vec<Option<usize>>,
     pub(crate) key: Option<Key>,
     pub(crate) name: String,
@@ -416,6 +418,11 @@ impl Import {
         let mut import = Import {
             target,
             slots,
+            shown_headers: sheet
+                .headers
+                .iter()
+                .map(|header| shown(header).into())
+                .collect(),
             headers: sheet.headers.clone(),
             routes,
             key,
@@ -513,9 +520,9 @@ impl Import {
             reasons: Reasons::default(),
         };
         let mut reasons = Vec::new();
-        let mut refuse = |header: &str, column: Option<&str>, message: String| {
+        let mut refuse = |header: &Arc<str>, column: Option<&str>, message: String| {
             reasons.push(Reason {
-                header: Some(header.to_string()),
+                header: Some(header.clone()),
                 column: column.map(str::to_string),
                 message: message.into(),
             });
@@ -529,7 +536,8 @@ impl Import {
                 continue;
             };
             let slot = &self.slots[at];
-            let header = &self.headers[index];
+            let header = &self.shown_headers[index];
+            let formatted_by = Some(self.headers[index].as_str());
             if is_blank(cell) {
                 if self.clear {
                     match slot.role {
@@ -563,11 +571,11 @@ impl Import {
                     Ok(list) => tags = Some(list),
                     Err(why) => refuse(header, Some(&slot.name), why),
                 },
-                Role::OccurredAt => match convert.occurred_at(cell, Some(header)) {
+                Role::OccurredAt => match convert.occurred_at(cell, formatted_by) {
                     Ok(time) => occurred_at = Some(time),
                     Err(why) => refuse(header, Some(&slot.name), why),
                 },
-                Role::Value => match convert.value_in(cell, &slot.definition, Some(header)) {
+                Role::Value => match convert.value_in(cell, &slot.definition, formatted_by) {
                     Ok(value) => {
                         values.insert(slot.name.clone(), value);
                     }
@@ -598,7 +606,7 @@ impl Import {
             }
         }
         if let Some(key) = self.key {
-            let header = self.headers[key.header()].clone();
+            let header = self.shown_headers[key.header()].clone();
             let column = match key {
                 Key::Id { .. } => ID.to_string(),
                 Key::Column { slot, .. } => self.slots[slot].name.clone(),
@@ -664,7 +672,7 @@ impl Import {
                 Ok(named) => named,
                 Err(message) => {
                     reasons.push(Reason {
-                        header: Some(self.headers[self.link_headers[at]].clone()),
+                        header: Some(self.shown_headers[self.link_headers[at]].clone()),
                         column: Some(self.links[at].edge_type.clone()),
                         message: message.into(),
                     });
@@ -737,11 +745,11 @@ impl Import {
         }
     }
 
-    fn header_of(&self, slot: usize) -> Option<String> {
+    fn header_of(&self, slot: usize) -> Option<Arc<str>> {
         self.routes
             .iter()
             .position(|route| *route == Some(slot))
-            .map(|index| self.headers[index].clone())
+            .map(|index| self.shown_headers[index].clone())
     }
 
     fn judge_whole(&self, values: &Map<String, Value>, complete: bool, reasons: &mut Vec<Reason>) {
@@ -906,7 +914,7 @@ impl Import {
             match planned {
                 Ok(planned) => changes.extend(planned),
                 Err(message) => reasons.push(Reason {
-                    header: Some(self.headers[self.link_headers[at]].clone()),
+                    header: Some(self.shown_headers[self.link_headers[at]].clone()),
                     column: Some(link.edge_type.clone()),
                     message: message.into(),
                 }),
@@ -942,7 +950,7 @@ impl Import {
             }
             for (target, records) in chosen.into_iter().filter(|(_, held)| held.len() > 1) {
                 let reasons: Reasons = Arc::new([Reason {
-                    header: Some(self.headers[self.link_headers[at]].clone()),
+                    header: Some(self.shown_headers[self.link_headers[at]].clone()),
                     column: Some(link.edge_type.clone()),
                     message: format!(
                         "names {target}, as {} do, and an item takes one edge of type {} from others.",
@@ -973,7 +981,7 @@ impl Import {
                 if let Some(why) = self.unwritable(held) {
                     return Class::Refused(
                         vec![Reason {
-                            header: self.key.map(|key| self.headers[key.header()].clone()),
+                            header: self.key.map(|key| self.shown_headers[key.header()].clone()),
                             column: None,
                             message: why.into(),
                         }]
@@ -1007,11 +1015,11 @@ impl Import {
         }
     }
 
-    fn id_header(&self) -> Option<String> {
+    fn id_header(&self) -> Option<Arc<str>> {
         self.routes
             .iter()
             .position(|route| route.is_some_and(|at| self.slots[at].role == Role::Id))
-            .map(|index| self.headers[index].clone())
+            .map(|index| self.shown_headers[index].clone())
     }
 
     fn other_id(&self, record: &Prepared, id: &str) -> Option<Class> {
@@ -1038,7 +1046,7 @@ impl Import {
             _ => None,
         };
         if let (Some(what), Some(key)) = (what, self.key) {
-            let header = &self.headers[key.header()];
+            let header = &self.shown_headers[key.header()];
             let by_values = match &self.target {
                 Target::Items { .. } => {
                     format!("set the import's `match_key` to \"{header}\" and give it a `name`")

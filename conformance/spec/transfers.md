@@ -198,6 +198,22 @@ If a file has more than 16384 columns, then the server MUST end the transfer as 
 
 **Tests:** `compliance/transfers-limits.test.ts › fails a file of more than 16384 columns with too_many_columns and saves nothing`.
 
+### `transfers/workbook-arrays-limit`
+
+If the array formulas of a sheet that have no saved result cover more than 5000000 cells of the rows it holds, counting a cell once for each formula that covers it, then the server MUST end the transfer as `failed` with the error code `too_many_cells` and save no record.
+
+**Reason:** the work a sheet asks for stays in proportion to what it holds.
+
+**Tests:** `compliance/transfers-edges.test.ts › fails a workbook whose array formulas cover more than 5000000 cells between them with too_many_cells and saves nothing`.
+
+### `transfers/read-time-limit`
+
+If the server has not read a file within five minutes, then the server MUST end the transfer as `failed` with the error code `read_too_long` and save no record.
+
+**Reason:** one transfer runs at a time, so a read without end would hold back every other.
+
+**Tests:** `compliance/transfers-edges.test.ts › fails a file that is not read within the time a read may take with read_too_long, saves nothing and reads the next`.
+
 ### `transfers/workbook-values`
 
 When an Excel cell holds a date, or a formula with a result the file saved, the server MUST read the date as an ISO date and the formula as its saved result.
@@ -279,6 +295,20 @@ If an Excel cell holds an error, or a formula the file saved no result for, then
 If an Excel cell holds an error, or a formula the file saved no result for, then the server MUST name the column and the reason in the record's reasons.
 
 **Tests:** `cli/transfer-files.test.ts › reads an Excel date and a formula's saved result, and refuses an error cell with its reason while it saves the other record`.
+
+### `transfers/workbook-array-refused`
+
+If an Excel file saved no result for an array formula, then the server MUST list as refused each record with a cell that the formula covers and the file holds no value for.
+
+**Reason:** the file names the formula in the first of its cells alone, so the others look empty when they are not.
+
+**Tests:** `compliance/transfers-edges.test.ts › refuses each record that an array formula with no saved result covers, and reads the results of one that saved them`.
+
+### `transfers/workbook-formula-shown`
+
+When the server names a formula the file saved no result for in a record's reasons, the server MUST show at most the formula's first 200 characters.
+
+**Tests:** `compliance/transfers-edges.test.ts › names a formula with no saved result by its first 200 characters`.
 
 ### `transfers/date-two-ways`
 

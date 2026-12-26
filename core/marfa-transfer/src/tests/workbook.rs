@@ -14,6 +14,8 @@ pub enum X {
     F(&'static str, Option<f64>),
     S(usize),
     Unaddressed(&'static str),
+    // The cell's own XML, with `@` for its address.
+    Raw(String),
 }
 
 fn address(row: usize, mut column: usize) -> String {
@@ -47,6 +49,7 @@ fn sheet_xml(rows: &[Vec<X>]) -> String {
                 X::F(f, None) => format!(r#"<c r="{at}"><f>{f}</f></c>"#),
                 X::S(index) => format!(r#"<c r="{at}" t="s"><v>{index}</v></c>"#),
                 X::Unaddressed(text) => format!(r#"<c t="inlineStr"><is><t>{text}</t></is></c>"#),
+                X::Raw(xml) => xml.replace('@', &at),
             };
         }
         out += "</row>";
@@ -63,12 +66,8 @@ pub fn workbook_sharing(
     date1904: bool,
     shared: &[String],
 ) -> Vec<u8> {
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-    let mut part = |name: &str, body: String| {
-        zip.start_file(name, options).expect("a part starts");
-        zip.write_all(body.as_bytes()).expect("a part writes");
-    };
+    let mut parts = Vec::new();
+    let mut part = |name: &str, body: String| parts.push((name.to_string(), body));
     let overrides: String = (1..=sheets.len())
         .map(|n| format!(r#"<Override PartName="/xl/worksheets/sheet{n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#))
         .collect();
@@ -128,6 +127,17 @@ pub fn workbook_sharing(
             &format!("xl/worksheets/sheet{}.xml", n + 1),
             sheet_xml(rows),
         );
+    }
+    package(&parts)
+}
+
+pub fn package(parts: &[(String, String)]) -> Vec<u8> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for (name, body) in parts {
+        zip.start_file(name.as_str(), options)
+            .expect("a part starts");
+        zip.write_all(body.as_bytes()).expect("a part writes");
     }
     zip.finish().expect("the zip finishes").into_inner()
 }

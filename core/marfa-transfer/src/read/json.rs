@@ -6,7 +6,7 @@ use serde::de::{self, Deserializer as _, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 
 use crate::error::Refusal;
-use crate::read::{Budget, Limits, MAX_HEADERS};
+use crate::read::{Budget, MAX_HEADERS, ReadOptions};
 use crate::sheet::{Cell, Position, Record, Sheet, check_headers};
 
 // A JSON value that refuses an object naming a key twice, which a plain parse would settle by keeping the last.
@@ -99,7 +99,8 @@ fn cell(value: Value) -> Cell {
 }
 
 struct Rows<'a> {
-    limits: &'a Limits,
+    options: &'a ReadOptions,
+    budget: Budget,
     headers: Vec<String>,
     columns: HashMap<String, usize>,
     rows: Vec<(Position, Vec<(usize, Cell)>)>,
@@ -109,9 +110,10 @@ struct Rows<'a> {
 }
 
 impl<'a> Rows<'a> {
-    fn new(limits: &'a Limits) -> Rows<'a> {
+    fn new(options: &'a ReadOptions) -> Rows<'a> {
         Rows {
-            limits,
+            options,
+            budget: Budget::new(options),
             headers: Vec::new(),
             columns: HashMap::new(),
             rows: Vec::new(),
@@ -124,7 +126,7 @@ impl<'a> Rows<'a> {
     // Past a limit a record is only counted, so the refusal waits for the whole file to read as it always did and the memory held stays within the limit.
     fn push(&mut self, position: Position, object: Map<String, Value>) {
         self.count += 1;
-        if self.count > self.limits.max_records || self.too_wide {
+        if self.count > self.options.limits.max_records || self.too_wide {
             self.rows = Vec::new();
             return;
         }
@@ -155,13 +157,13 @@ impl<'a> Rows<'a> {
         });
     }
 
-    fn finish(self) -> Result<Sheet, Refusal> {
+    fn finish(mut self) -> Result<Sheet, Refusal> {
         if let Some(refusal) = self.not_an_object {
             return Err(refusal);
         }
-        if self.count > self.limits.max_records {
+        if self.count > self.options.limits.max_records {
             return Err(Refusal::TooManyRecords {
-                limit: self.limits.max_records,
+                limit: self.options.limits.max_records,
             });
         }
         if self.too_wide {
@@ -169,9 +171,9 @@ impl<'a> Rows<'a> {
         }
         let width = self.headers.len();
         let cells = self.count.checked_mul(width).ok_or(Refusal::TooManyCells {
-            limit: self.limits.max_cells,
+            limit: self.options.limits.max_cells,
         })?;
-        Budget::new(self.limits).cells(cells)?;
+        self.budget.cells(cells)?;
         check_headers(&self.headers)?;
         let records = self
             .rows
@@ -206,6 +208,7 @@ impl<'de> Visitor<'de> for Entries<'_, '_> {
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
         let mut index = 0_u64;
         while let Some(Strict(entry)) = seq.next_element()? {
+            self.0.budget.running().map_err(de::Error::custom)?;
             index += 1;
             let position = Position::Record(index);
             match entry {
@@ -220,7 +223,7 @@ impl<'de> Visitor<'de> for Entries<'_, '_> {
     }
 }
 
-pub(super) fn read_array(text: &str, limits: &Limits) -> Result<Sheet, Refusal> {
+pub(super) fn read_array(text: &str, options: &ReadOptions) -> Result<Sheet, Refusal> {
     let malformed =
         |error: String| Refusal::Malformed(format!("The file is not valid JSON: {error}."));
     if !text.trim_start().starts_with('[') {
@@ -229,24 +232,26 @@ pub(super) fn read_array(text: &str, limits: &Limits) -> Result<Sheet, Refusal> 
             "This file holds one value that is not a list. Wrap the objects in [ ].".into(),
         ));
     }
-    let mut rows = Rows::new(limits);
+    let mut rows = Rows::new(options);
     let mut reader = serde_json::Deserializer::from_str(text);
-    reader
+    let read = reader
         .deserialize_seq(Entries(&mut rows))
-        .and_then(|()| reader.end())
-        .map_err(|error| malformed(error.to_string()))?;
+        .and_then(|()| reader.end());
+    rows.budget.running()?;
+    read.map_err(|error| malformed(error.to_string()))?;
     if rows.count == 0 && rows.not_an_object.is_none() {
         return Err(Refusal::NotRecords("The list is empty.".into()));
     }
     rows.finish()
 }
 
-pub(super) fn read_lines(text: &str, limits: &Limits) -> Result<Sheet, Refusal> {
-    let mut rows = Rows::new(limits);
+pub(super) fn read_lines(text: &str, options: &ReadOptions) -> Result<Sheet, Refusal> {
+    let mut rows = Rows::new(options);
     for (index, line) in text.lines().enumerate() {
         if line.trim().is_empty() {
             continue;
         }
+        rows.budget.running()?;
         let position = Position::Line(index as u64 + 1);
         let Strict(value) = parse(line).map_err(|error| Refusal::at(position, error))?;
         match value {
@@ -257,7 +262,7 @@ pub(super) fn read_lines(text: &str, limits: &Limits) -> Result<Sheet, Refusal> 
                 )));
             }
         }
-        if rows.count > limits.max_records {
+        if rows.count > options.limits.max_records {
             break;
         }
     }

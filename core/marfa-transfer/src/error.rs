@@ -57,6 +57,10 @@ pub enum Refusal {
     )]
     TooManyCells { limit: usize },
     #[error(
+        "The sheet's array formulas cover more than {limit} cells between them, and an import takes at most that many. Open the workbook, copy the sheet's values without their formulas, and try again."
+    )]
+    TooManyArrayCells { limit: usize },
+    #[error(
         "The file's text comes to more than {limit} bytes once every cell holds its own copy, and an import takes at most that much. Split it into smaller files."
     )]
     TooMuchText { limit: u64 },
@@ -74,6 +78,8 @@ pub enum Refusal {
         "The file could not be read safely, so nothing was imported. Save it again from the program that made it, or as CSV."
     )]
     ReaderFault,
+    #[error("The read was stopped before the end of the file.")]
+    Stopped,
     #[error("\"{0}\" is not a time zone name. Use an IANA name such as Europe/London.")]
     UnknownTimeZone(String),
     #[error("The date format \"{format}\" {why}")]
@@ -106,13 +112,14 @@ impl Refusal {
             Refusal::NotRecords(_) => "not_records",
             Refusal::WorkbookTooBig { .. } => "workbook_too_big",
             Refusal::WorkbookTooManyParts { .. } => "workbook_too_many_parts",
-            Refusal::TooManyCells { .. } => "too_many_cells",
+            Refusal::TooManyCells { .. } | Refusal::TooManyArrayCells { .. } => "too_many_cells",
             Refusal::TooMuchText { .. } => "too_much_text",
             Refusal::Encrypted => "encrypted_workbook",
             Refusal::SheetNeeded { .. } => "sheet_needed",
             Refusal::NoSuchSheet { .. } => "no_such_sheet",
             Refusal::NoSheets => "no_sheets",
             Refusal::ReaderFault => "unreadable_file",
+            Refusal::Stopped => "read_stopped",
             Refusal::UnknownTimeZone(_) => "unknown_time_zone",
             Refusal::DateFormat { .. } => "invalid_date_format",
             Refusal::Choice(_) => "invalid_choice",
