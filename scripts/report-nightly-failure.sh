@@ -2,7 +2,8 @@
 # Reports a failed nightly run. The `report-failure` job of each scheduled
 # workflow runs this, after a job of the workflow failed or was cancelled. A job
 # that reaches its `timeout-minutes` ends as cancelled, so a cancelled job is
-# reported as "cancelled or timed out".
+# reported as "cancelled or timed out". A workflow that can say what it found
+# passes it in REPORT_DETAIL, which can hold text from a download.
 set -euo pipefail
 
 : "${GH_TOKEN:?GH_TOKEN is not set}"
@@ -22,6 +23,13 @@ failed=$(
 )
 if [[ -z "${failed}" ]]; then
   failed="- None ended as failed or cancelled. The run itself may have been stopped."
+fi
+
+detail=${REPORT_DETAIL:-}
+if [[ -n "${detail}" ]]; then
+  # Indented under a paragraph, plain text is a code block, which nothing in it can end.
+  failed+=$'\n\nWhat the run found:\n\n'
+  failed+=$(printf '%s' "${detail:0:4000}" | LC_ALL=C tr -cd '\n\040-\176' | sed 's/^/    /')
 fi
 
 # The search matches words, not the whole title, so only an exact title counts.

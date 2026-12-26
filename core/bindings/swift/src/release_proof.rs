@@ -148,14 +148,8 @@ mod tests {
         let unlisted = String::from_utf8(MARFA.to_vec()).unwrap();
         let unlisted = unlisted.replace("wNI9atQGlz", "AAAAAAAAAA").into_bytes();
         let sums = "marfa-0.0.121-checksums.txt";
-        let error = proof(
-            ReleaseSource::Marfa,
-            &unlisted,
-            "0.0.121",
-            sums,
-            MARFA_SUMS,
-        )
-        .unwrap_err();
+        let error =
+            proof(ReleaseSource::Marfa, &unlisted, "0.0.121", sums, MARFA_SUMS).unwrap_err();
         let reason = "This version cannot tell whether the proof of release 0.0.121's origin holds: it names a transparency log this version does not know. A newer version may be able to check it.".to_string();
         assert_eq!(error.to_string(), reason);
         assert_eq!(error, ProofError::Outdated { reason });
