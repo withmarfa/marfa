@@ -38,8 +38,11 @@ impl Server {
                     // reset the caller sees instead of the answer.
                     let received = read_request(&mut stream);
                     // A write that mints is sent after the root names the
-                    // contract, so the root is answered as a server answers it.
-                    let (status, extra, body) = if root_open && received.path() == "/" {
+                    // contract, and one to the configuration after it is read,
+                    // so both reads are answered as a server answers them.
+                    let opening = received.path() == "/"
+                        || (received.method() == "GET" && received.path() == "/config");
+                    let (status, extra, body) = if root_open && opening {
                         ("200 OK", "", r#"{"name":"marfa"}"#)
                     } else {
                         (status, extra, body)

@@ -225,40 +225,103 @@ fn with_confirmation(mut body: Value, confirmed: bool) -> Value {
 }
 
 pub fn run(command: ConfigCommand, remote: &Remote, out: &Printer) -> Result<(), CliError> {
-    let request = match &command {
-        ConfigCommand::Get => get_request(),
-        ConfigCommand::Replace(args) => replace_request(args.read()?),
-        ConfigCommand::Update(args) => update_request(args.read()?),
+    match &command {
+        ConfigCommand::Get => out.value(&remote.json(&get_request())?),
+        ConfigCommand::Replace(args) => {
+            let (answer, removed) = write(remote, replace_request, args.read()?)?;
+            updated(out, &answer, &removed)
+        }
+        ConfigCommand::Update(args) => {
+            let (answer, removed) = write(remote, update_request, args.read()?)?;
+            updated(out, &answer, &removed)
+        }
         ConfigCommand::Set(args) => {
             let listing = remote.json(&settings_request())?;
             let body = one_setting(&args.name, args.value.as_deref(), &listing)?;
-            update_request(with_confirmation(body, args.confirm_address_change))
+            let body = with_confirmation(body, args.confirm_address_change);
+            let answer = remote.json(&update_request(body.clone()))?;
+            let removed = removed_secrets(&listed_as_set(&listing), &answer, &body);
+            out.report(&answer, |_| {
+                with_lines(format!("set {}", args.name), &removed)
+            })?;
+            if args.name == "backup_path" {
+                macos_access::tell(out.json, || macos_access::backup_folder(remote));
+            }
+            Ok(())
         }
         ConfigCommand::Unset {
             name,
             confirm_address_change,
         } => {
             let body = Value::Object(Map::from_iter([(name.clone(), Value::Null)]));
-            update_request(with_confirmation(body, *confirm_address_change))
+            let body = with_confirmation(body, *confirm_address_change);
+            let (answer, removed) = write(remote, update_request, body)?;
+            out.report(&answer, |_| with_lines(format!("unset {name}"), &removed))
         }
-        ConfigCommand::Settings => settings_request(),
-        ConfigCommand::CheckAddress(body) => check_address_request(body.read()?),
-    };
-    let answer = remote.json(&request)?;
-    match &command {
-        ConfigCommand::Replace(_) | ConfigCommand::Update(_) => out.report(&answer, |answer| {
-            with_writerless("updated the instance configuration".to_string(), answer)
-        }),
-        ConfigCommand::Set(args) => {
-            out.report(&answer, |_| format!("set {}", args.name))?;
-            if args.name == "backup_path" {
-                macos_access::tell(out.json, || macos_access::backup_folder(remote));
-            }
-            Ok(())
+        ConfigCommand::Settings => out.value(&remote.json(&settings_request())?),
+        ConfigCommand::CheckAddress(body) => {
+            out.value(&remote.json(&check_address_request(body.read()?))?)
         }
-        ConfigCommand::Unset { name, .. } => out.report(&answer, |_| format!("unset {name}")),
-        _ => out.value(&answer),
     }
+}
+
+fn write(
+    remote: &Remote,
+    request: fn(Value) -> Request,
+    body: Value,
+) -> Result<(Value, Vec<String>), CliError> {
+    let before = remote.json(&get_request())?;
+    let answer = remote.json(&request(body.clone()))?;
+    let removed = removed_secrets(&secrets_set(&before), &answer, &body);
+    Ok((answer, removed))
+}
+
+fn secrets_set(config: &Value) -> Vec<&str> {
+    config
+        .get("secrets_set")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+fn listed_as_set(listing: &Value) -> Vec<&str> {
+    listing
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|setting| setting.get("set").and_then(Value::as_bool) == Some(true))
+        .filter_map(|setting| setting.get("key").and_then(Value::as_str))
+        .collect()
+}
+
+// A secret the body names is one the caller asked to set or remove.
+fn removed_secrets(before: &[&str], answer: &Value, body: &Value) -> Vec<String> {
+    let after = secrets_set(answer);
+    before
+        .iter()
+        .filter(|name| !after.contains(name) && body.get(**name).is_none())
+        .map(|name| {
+            format!("this write removed {name}; set it again with `marfa config set {name}`")
+        })
+        .collect()
+}
+
+fn updated(out: &Printer, answer: &Value, removed: &[String]) -> Result<(), CliError> {
+    out.report(answer, |answer| {
+        let done = with_lines("updated the instance configuration".to_string(), removed);
+        with_writerless(done, answer)
+    })
+}
+
+fn with_lines(mut done: String, lines: &[String]) -> String {
+    for line in lines {
+        done.push('\n');
+        done.push_str(line);
+    }
+    done
 }
 
 fn with_writerless(done: String, answer: &Value) -> String {
