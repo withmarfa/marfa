@@ -6,17 +6,21 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use marfa_server::app::App;
-use marfa_server::http::{control, public};
+use marfa_server::http::listening::Tcp;
+use marfa_server::http::{Patience, control, public, serve};
 use marfa_server::settings::{Environment, Settings};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tower::ServiceExt;
 
 #[allow(dead_code)]
 mod hosted_key;
 
-const IDLE_MS: u64 = 200;
+const UNREAD: Duration = Duration::from_millis(200);
+const LAST_CHUNK: &[u8] = b"\r\n0\r\n\r\n";
 
 struct Instance {
     _dir: TempDir,
@@ -32,14 +36,12 @@ impl Instance {
         let database = dir.path().join("marfa.db");
         let blobs = dir.path().join("blobs");
         let socket = dir.path().join("s.sock");
-        let idle = format!("blob_read_idle_ms={IDLE_MS}");
         let pairs = [
             ("MARFA_DATABASE_PATH", database.to_str().unwrap()),
             ("MARFA_BLOB_PATH", blobs.to_str().unwrap()),
             ("MARFA_CONTROL_SOCKET", socket.to_str().unwrap()),
             ("MARFA_TEST_HOOKS", "true"),
             ("MARFA_RATE_LIMIT_ENABLED", "false"),
-            ("MARFA_TEST_TUNING", idle.as_str()),
         ];
         let settings = Settings::read(Environment::from_pairs(&pairs)).unwrap();
         let app = App::start(settings).await.unwrap();
@@ -187,6 +189,32 @@ impl Instance {
         response.into_body()
     }
 
+    async fn export_after_a_pause(&self, key: &str, format: &str) -> Vec<u8> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(serve(
+            Tcp::new(listener, "test"),
+            self.public.clone(),
+            std::future::pending(),
+            Patience {
+                unread: UNREAD,
+                ..Patience::PUBLIC
+            },
+            None,
+        ));
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        let ask = format!(
+            "GET /export?format={format} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {key}\r\n\r\n"
+        );
+        stream.write_all(ask.as_bytes()).await.unwrap();
+        let mut taken = vec![0; 1024];
+        stream.read_exact(&mut taken).await.unwrap();
+        assert!(taken.starts_with(b"HTTP/1.1 200 "));
+        tokio::time::sleep(UNREAD * 5).await;
+        let _ = stream.read_to_end(&mut taken).await;
+        taken
+    }
+
     async fn when_held(&self) {
         let began = Instant::now();
         while began.elapsed() < Duration::from_secs(10) {
@@ -215,9 +243,8 @@ struct Taken {
     failed: bool,
 }
 
-async fn take(mut body: Body, pause: Duration) -> Taken {
+async fn take(mut body: Body) -> Taken {
     let mut bytes = Vec::new();
-    let mut first = true;
     loop {
         match body.frame().await {
             None => {
@@ -238,10 +265,6 @@ async fn take(mut body: Body, pause: Duration) -> Taken {
                 }
             }
         }
-        if first {
-            first = false;
-            tokio::time::sleep(pause).await;
-        }
     }
 }
 
@@ -250,43 +273,36 @@ fn tar_ends(bytes: &[u8]) -> bool {
 }
 
 #[tokio::test]
-async fn an_archive_whose_client_pauses_past_the_idle_limit_ends_with_an_error() {
+async fn an_archive_whose_client_stops_reading_ends_unfinished() {
     let instance = Instance::start().await;
     instance.notes(10, "a note").await;
     instance.file(noise(8 * 1024 * 1024)).await;
     let (_, key) = instance.mint(json!([])).await;
 
-    let whole = take(instance.export(&key, "archive").await, Duration::ZERO).await;
+    let whole = take(instance.export(&key, "archive").await).await;
     assert!(!whole.failed);
     assert!(tar_ends(&whole.bytes));
 
-    let paused = take(
-        instance.export(&key, "archive").await,
-        Duration::from_millis(IDLE_MS * 5),
-    )
-    .await;
-    assert!(paused.bytes.len() < whole.bytes.len());
-    assert!(paused.failed, "a cut archive ended cleanly");
+    let paused = instance.export_after_a_pause(&key, "archive").await;
+    assert!(paused.len() < whole.bytes.len());
+    assert!(!paused.ends_with(LAST_CHUNK), "a cut archive ended cleanly");
 }
 
 #[tokio::test]
-async fn ndjson_whose_client_pauses_past_the_idle_limit_ends_with_an_error() {
+async fn ndjson_whose_client_stops_reading_ends_unfinished() {
     let instance = Instance::start().await;
-    instance.notes(600, "a note").await;
+    // More than the sockets hold between them.
+    instance.notes(600, &"a note ".repeat(4_000)).await;
     let (_, key) = instance.mint(json!([])).await;
 
-    let whole = take(instance.export(&key, "ndjson").await, Duration::ZERO).await;
+    let whole = take(instance.export(&key, "ndjson").await).await;
     assert!(!whole.failed);
     let lines = String::from_utf8(whole.bytes.clone()).unwrap();
     assert_eq!(lines.lines().count(), 600);
 
-    let paused = take(
-        instance.export(&key, "ndjson").await,
-        Duration::from_millis(IDLE_MS * 5),
-    )
-    .await;
-    assert!(paused.bytes.len() < whole.bytes.len());
-    assert!(paused.failed, "a cut export ended cleanly");
+    let paused = instance.export_after_a_pause(&key, "ndjson").await;
+    assert!(paused.len() < whole.bytes.len());
+    assert!(!paused.ends_with(LAST_CHUNK), "a cut export ended cleanly");
 }
 
 async fn narrowed_during_selection(narrowed: Value) -> Taken {
@@ -322,7 +338,7 @@ async fn narrowed_during_selection(narrowed: Value) -> Taken {
         .await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     instance.app.faults.clear(Some("hold:export-page"));
-    take(opened.await.unwrap(), Duration::ZERO).await
+    take(opened.await.unwrap()).await
 }
 
 async fn agreement_narrowed(type_permissions: Value) -> Taken {
@@ -381,7 +397,7 @@ async fn agreement_narrowed(type_permissions: Value) -> Taken {
         .await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     instance.app.faults.clear(Some("hold:export-page"));
-    take(opened.await.unwrap(), Duration::ZERO).await
+    take(opened.await.unwrap()).await
 }
 
 #[tokio::test]

@@ -7,8 +7,8 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
 use axum::serve::Listener;
 use marfa_server::app::App;
-use marfa_server::http::listening::{PUBLIC_HEADER_READ_TIMEOUT, Peer, Source};
-use marfa_server::http::{control, public, serve};
+use marfa_server::http::listening::{Peer, Source};
+use marfa_server::http::{Patience, control, public, serve};
 use marfa_server::settings::{Environment, Settings};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -102,7 +102,7 @@ impl Instance {
             async move {
                 let _ = stopping.await;
             },
-            PUBLIC_HEADER_READ_TIMEOUT,
+            Patience::PUBLIC,
             None,
         ));
         Instance {

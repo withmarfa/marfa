@@ -11,8 +11,8 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use marfa_rules::conflict::copy_id;
 use marfa_server::app::App;
 use marfa_server::db::rank::tokens_of;
-use marfa_server::http::listening::{PUBLIC_HEADER_READ_TIMEOUT, Tcp};
-use marfa_server::http::{control, public, serve};
+use marfa_server::http::listening::Tcp;
+use marfa_server::http::{Patience, control, public, serve};
 use marfa_server::settings::{Environment, Settings};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
@@ -813,7 +813,7 @@ async fn a_refusal_that_leaves_the_body_unread_still_reaches_the_client() {
         Tcp::new(listener, "public"),
         router,
         std::future::pending(),
-        PUBLIC_HEADER_READ_TIMEOUT,
+        Patience::PUBLIC,
         None,
     ));
 

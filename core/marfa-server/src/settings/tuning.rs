@@ -5,6 +5,8 @@ use std::time::Duration;
 #[cfg(feature = "test-hooks")]
 const INTERVAL: &str = "interval.";
 
+pub const RESPONSE_IDLE: Duration = Duration::from_secs(30);
+
 #[derive(Clone, Debug)]
 pub struct Tuning {
     pub housekeeping_poll: Duration,
@@ -13,7 +15,9 @@ pub struct Tuning {
     pub write_wait: Duration,
     pub upload_idle: Duration,
     pub body_deadline: Duration,
+    /// How long a store may send nothing of a blob or a backup the server reads from it.
     pub blob_read_idle: Duration,
+    pub response_idle: Duration,
     pub inbound_idle: Duration,
     pub connector_hold: Duration,
     pub enrichment_batch: u64,
@@ -36,6 +40,7 @@ impl Default for Tuning {
             // A 16 MiB body takes about 134 seconds at 1 Mbit/s.
             body_deadline: Duration::from_secs(180),
             blob_read_idle: Duration::from_secs(30),
+            response_idle: RESPONSE_IDLE,
             inbound_idle: Duration::from_secs(30),
             connector_hold: Duration::from_secs(180),
             enrichment_batch: 8,
@@ -87,6 +92,7 @@ impl Tuning {
                 "upload_idle_ms" => tuning.upload_idle = millis,
                 "body_deadline_ms" => tuning.body_deadline = millis,
                 "blob_read_idle_ms" => tuning.blob_read_idle = millis,
+                "response_idle_ms" => tuning.response_idle = millis,
                 "inbound_idle_ms" => tuning.inbound_idle = millis,
                 "connector_hold_ms" => tuning.connector_hold = millis,
                 "enrichment_batch" => tuning.enrichment_batch = number,
