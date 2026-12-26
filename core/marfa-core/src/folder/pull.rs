@@ -506,14 +506,16 @@ impl Folder {
             report.root_gone = Some(gone);
             return Ok(true);
         }
-        if planning.is_none() {
-            // While the files still show the text a conflicted copy took.
-            report.linked |= self.link_copies(&mut report.flagged)?;
-        }
         let context = crate::reach::Context::capture(&*self.core.conn()?)?;
         self.seed_unseeded()?;
         self.settle_displaced()?;
         self.settle_landings()?;
+        // A run can have ended at an answer it did not record. After the landings: one can bring back a record from before the answer.
+        self.settle_answers()?;
+        if planning.is_none() {
+            // While the files still show the text a conflicted copy took.
+            report.linked |= self.link_copies(&mut report.flagged)?;
+        }
         let mut pick = match &selection {
             Some(selection) => Some(selection.begin(self)?),
             None => None,

@@ -299,6 +299,21 @@ fn an_answer_recorded_before_the_folder_read_it_stays_until_the_file_records_it(
 }
 
 #[test]
+fn a_pull_writes_over_no_edit_whose_refusal_a_stopped_run_did_not_record() {
+    for (verdict, keeps) in [(Verdict::Refused, true), (Verdict::Accepted, false)] {
+        let (dir, folder, _server, _passes) = watched_notes(&["a.md"]);
+        edited(dir.path(), &folder, "a.md", "mine");
+        assert_eq!(answered(&folder, verdict, None).len(), 1);
+        super::test_support::changed_elsewhere(&folder, &item_of(&folder, "a.md"), "theirs\n");
+
+        folder.pull().unwrap();
+        let text = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
+        assert_eq!(text.contains("mine"), keeps, "{verdict:?}: {text}");
+        assert_eq!(refused_in_status(&folder, "a.md"), keeps, "{verdict:?}");
+    }
+}
+
+#[test]
 fn a_drain_cut_short_by_a_rate_limit_records_its_answers_before_they_leave_the_queue() {
     let (dir, folder, server, _passes) = watched_notes(&["a.md", "b.md"]);
     tagged(dir.path(), &folder, "a.md", "kept");
