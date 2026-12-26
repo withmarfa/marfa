@@ -1370,6 +1370,49 @@ fn a_refill_compares_the_last_event_an_earlier_one_showed_a_write_by() {
 }
 
 #[test]
+fn a_refill_owed_under_another_reach_compares_the_last_event_an_earlier_one_showed_a_write_by() {
+    let server = Scripted::start();
+    let core = owing_a_refill(&server, &["purged"]);
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            log(vec![written("20", "purged", 2, "purged")], "60"),
+        ],
+    );
+    // Asked after the log and before the copy is replaced.
+    let key = scripted::json(200, r#"{"type_permissions":{"core.note":"read"}}"#);
+    server.on(
+        "/keys/current",
+        vec![
+            scripted::unnamed(503, "unavailable"),
+            scripted::certified(key),
+        ],
+    );
+    hydrate(&core).unwrap_err();
+    {
+        let conn = core.conn().unwrap();
+        let mut owed = store::refill(&conn).unwrap().unwrap();
+        owed.reach = "b".repeat(64);
+        let owed = serde_json::to_string(&owed).unwrap();
+        store::meta_set(&conn, store::META_REFILL, &owed).unwrap();
+    }
+
+    // A server restored to between the copy's cursor and the edit.
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            replay(vec![written("20", "elsewhere", 1, "theirs")], "60"),
+            replay(vec![], "60"),
+        ],
+    );
+    hydrate(&core).unwrap();
+
+    assert_eq!(kept(&core), [kept_create("purged")]);
+}
+
+#[test]
 fn a_hydration_compares_what_it_set_aside_where_the_log_ages_out_before_it_is_read_to_its_head() {
     for (case, held, expected) in [
         ("held", true, vec![]),

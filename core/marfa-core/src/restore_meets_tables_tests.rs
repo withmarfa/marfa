@@ -1140,6 +1140,78 @@ fn an_undo_is_taken_where_the_row_stands_as_its_batch_left_it() {
 }
 
 #[test]
+fn a_row_write_the_log_showed_is_not_compared_under_another_reach_after_a_read_that_ended() {
+    let theirs = |cursor: &str, value: &str, at: &str| {
+        let row = json!({"id": R, "values": {"a": value}, "version": 3});
+        changed(cursor, &batch("99"), at, row)
+    };
+    let mut edited = ledger("item.updated");
+    edited["event_fingerprint"] = printed("20").into();
+    for (how, shows, expected) in [
+        ("a refill", true, vec![]),
+        ("an expiry", true, vec![]),
+        // The witness: another client changed the row, so only the log shows the write.
+        ("an expiry", false, vec![put("mine")]),
+    ] {
+        let copy = holding(Some("before"));
+        caught_up(&copy, vec![theirs("11", "before", BEFORE)], "11");
+        sent(&copy, "12", &put("mine"), TEN);
+        let conn = copy.core.conn().unwrap();
+        // Under the reach the copy was built under, only a write to an item or edge has the log read on.
+        conn.execute(
+            "INSERT INTO answer_receipts (write_id, subject, id, version, updated_at, removal,
+                                          answered_at, seen, kind, body, base)
+             VALUES ('w', 'item', 'n1', 1, ?1, 0, ?2, 0, 'update_item', '{}', 'unproven')",
+            rusqlite::params![edited["item"]["updated_at"].as_str(), store::now_millis()],
+        )
+        .unwrap();
+        match how {
+            "a refill" => crate::reach::owe_refill(&conn).unwrap(),
+            _ => crate::reach::expire(&conn).unwrap(),
+        }
+        drop(conn);
+        lists(&copy, Some("theirs"));
+        let mut logged = vec![
+            theirs("13", "theirs", LATER),
+            scripted::event("20", "item.updated", &edited.to_string()),
+        ];
+        if shows {
+            logged.insert(0, own("12", &put("mine"), TEN));
+        }
+        copy.server
+            .on("/events", vec![head("60"), replay(logged, "60")]);
+        // Asked after the log and before the copy is replaced.
+        copy.server.on(
+            "/keys/current",
+            vec![
+                scripted::unnamed(503, "unavailable"),
+                answer(json!({"type_permissions": {"core.note": "read", LEDGER: "read"}})),
+            ],
+        );
+        hydrate(&copy.core).unwrap_err();
+        let conn = copy.core.conn().unwrap();
+        let read_to = store::log_position(&conn).unwrap().unwrap().reading().0;
+        assert_eq!(read_to, "20");
+        let elsewhere = "b".repeat(64);
+        match store::refill(&conn).unwrap() {
+            Some(mut owed) => {
+                owed.reach = elsewhere;
+                let owed = serde_json::to_string(&owed).unwrap();
+                store::meta_set(&conn, store::META_REFILL, &owed).unwrap();
+            }
+            None => store::meta_set(&conn, "reach_built_under", &elsewhere).unwrap(),
+        }
+        drop(conn);
+        copy.server
+            .on("/events", vec![head("60"), replay(vec![], "60")]);
+        hydrate(&copy.core).unwrap();
+        filled(&copy);
+
+        assert_eq!(kept(&copy.core), expected, "{how}, shown: {shows}");
+    }
+}
+
+#[test]
 fn a_changed_reach_lets_go_only_of_rows_no_restore_found_set_aside_to_compare() {
     let copy = holding(Some("mine"));
     let conn = copy.core.conn().unwrap();

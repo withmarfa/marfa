@@ -104,20 +104,16 @@ impl LogPosition {
     }
 }
 
-/// Where the copy stands in the log: at the cursor it holds, or the one it owes a refill from.
+/// Where the copy stands in the log: at the cursor it holds.
 pub(crate) fn place_in_log(conn: &Connection) -> Result<Option<LogPosition>, CoreError> {
     let instance = meta_get(conn, META_INSTANCE_ID)?.filter(|instance| !instance.is_empty());
-    let held = match meta_get(conn, META_EVENT_CURSOR)? {
-        Some(cursor) => Some((cursor, cursor_fingerprint(conn)?)),
-        None => super::refill(conn)?.map(|refill| (refill.cursor, refill.fingerprint)),
-    };
-    let (Some(instance), Some((cursor, fingerprint))) = (instance, held) else {
+    let (Some(instance), Some(cursor)) = (instance, meta_get(conn, META_EVENT_CURSOR)?) else {
         return Ok(None);
     };
     Ok(Some(LogPosition {
         instance,
         cursor,
-        fingerprint,
+        fingerprint: cursor_fingerprint(conn)?,
         anchor: super::restored::anchor(conn)?,
         progress: None,
     }))

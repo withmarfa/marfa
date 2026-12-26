@@ -1218,7 +1218,8 @@ pub(crate) fn forget_all(conn: &Connection) -> Result<()> {
 }
 
 /// Sent, with no answer recorded; the `queue_rows_seen_*` triggers test the same.
-const UNANSWERED: &str = "q.sent = 1 AND (q.verdict IS NULL OR q.verdict IN ('blocked', 'dead'))";
+pub(crate) const UNANSWERED: &str =
+    "q.sent = 1 AND (q.verdict IS NULL OR q.verdict IN ('blocked', 'dead'))";
 
 /// Each up to `MAX_ROW_BYTES`; past it a row's oldest state goes, unjudged.
 pub(crate) const ROW_STATES_KEPT: i64 = 8;

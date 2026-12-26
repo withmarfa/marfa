@@ -17,19 +17,14 @@ const PASSED_PER_RECORD: u32 = 1_000;
 /// What a read of the log to the head found: why the copy starts afresh, or whether it could read every event.
 type Read = std::result::Result<bool, HydrateRestart>;
 
-/// `device/restored-checked-before-clear`, for a copy that dropped its cursor: records what each event shows, of table rows only where `rows`, in one transaction with the event as the kept position's progress, and starts each read from that progress. Such a copy cannot catch up, so the next read of its log compares that event first.
-pub(super) fn replayed(
-    core: &Core,
-    http: &Http,
-    head: &str,
-    rows: bool,
-    stop: &AtomicBool,
-) -> Result<Read> {
-    let (position, asked, folder) = {
+/// `device/restored-checked-before-clear`, for a copy that dropped its cursor: records what each event shows in one transaction with the event as the kept position's progress, and starts each read from that progress. Such a copy cannot catch up, so the next read of its log compares that event first.
+pub(super) fn replayed(core: &Core, http: &Http, head: &str, stop: &AtomicBool) -> Result<Read> {
+    let (position, asked, asked_rows, folder) = {
         let conn = core.conn()?;
         (
             store::log_position(&conn)?.ok_or_else(crate::reach::invalid)?,
             store::restored::asked_of_the_log(&conn)?,
+            crate::restored_rows::asked_of_the_log(&conn)?,
             store::restored::in_folder(&conn)?,
         )
     };
@@ -42,7 +37,8 @@ pub(super) fn replayed(
         stop,
         &mut |kind, payload, progress| {
             passed += 1;
-            let rows = payload.rows.as_ref().filter(|_| rows);
+            let rows = payload.rows.as_ref();
+            let rows = rows.filter(|event| crate::restored_rows::names_any(&asked_rows, event));
             // In a folder each event also settles what an earlier fill found of its item.
             let row = (folder || store::restored::names_any(&asked, payload))
                 .then(|| CarriedRow::of(kind, payload))

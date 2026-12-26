@@ -152,7 +152,7 @@ pub(super) fn position_checked(
         proven: false,
         replayed: false,
     };
-    let (position, replays, another_reach) = {
+    let (position, replays) = {
         let conn = core.conn()?;
         // A refill compares its own cursor, and a restore already found keeps the copy aside.
         if store::refilling(&conn)? || store::restored::restore_held(&conn)? {
@@ -162,9 +162,10 @@ pub(super) fn position_checked(
         else {
             return Ok(unproven);
         };
-        let another_reach = checks_another_reach(&conn, instance, fence)?;
-        let replays = another_reach && store::restored::any_unseen(&conn)? || asks_the_log(&conn)?;
-        (position, replays, another_reach)
+        let replays = checks_another_reach(&conn, instance, fence)?
+            && store::restored::any_unseen(&conn)?
+            || asks_the_log(&conn)?;
+        (position, replays)
     };
     // Progress exists only where a replay committed seen marks with it, so proving the log from it proves those marks too.
     let replayed_before = position.progress.is_some();
@@ -174,7 +175,7 @@ pub(super) fn position_checked(
     }
     let mut opening = Opening::compared(&cursor, fingerprint, anchor)?;
     let read = if replays {
-        super::replay::replayed(core, http, head, another_reach, stop)?
+        super::replay::replayed(core, http, head, stop)?
     } else {
         log_held(http, &mut opening, &cursor, stop)?.map_or(Ok(true), Err)
     };
@@ -346,7 +347,7 @@ pub(super) fn refill_compared(
     };
     let mut opening = Opening::compared(&cursor, fingerprint, anchor)?;
     let went = match asks {
-        true => super::replay::replayed(core, http, head, false, stop)?.err(),
+        true => super::replay::replayed(core, http, head, stop)?.err(),
         false => log_held(http, &mut opening, &cursor, stop)?,
     };
     log.proven = went.is_none();
