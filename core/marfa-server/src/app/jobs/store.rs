@@ -6,7 +6,6 @@ use crate::app::access::{Maker, Owner};
 use crate::app::blobs::references;
 use crate::app::clock::{Unread, readable};
 use crate::app::items::Selected;
-use crate::app::oauth::scope::{ScopeSet, common};
 use crate::app::refusal::{Refusal, Result};
 
 pub const QUEUED: &str = "queued";
@@ -117,10 +116,10 @@ pub fn insert(
         .map_err(|_| Refusal::internal("a job's input did not print"))?;
     let maker = owner.maker();
     let (key_id, grant_id) = holder_columns(&maker);
-    let (chain_id, held_scopes) = owner.held();
+    let (_, held_scopes) = owner.held();
     tx.execute(
         "INSERT INTO bulk_jobs (id, action, input, key_id, grant_id, status, matched, created_at, \
-         chain_id, held_scopes) VALUES (?1, ?2, ?3, ?4, ?5, 'queued', ?6, ?7, ?8, ?9)",
+         held_scopes) VALUES (?1, ?2, ?3, ?4, ?5, 'queued', ?6, ?7, ?8)",
         params![
             id,
             queued.action.name(),
@@ -129,7 +128,6 @@ pub fn insert(
             grant_id,
             items.len() as i64,
             at,
-            chain_id,
             held_scopes
         ],
     )?;
@@ -159,28 +157,11 @@ pub fn by_id(tx: &Transaction<'_>, id: &str) -> Result<Option<Job>> {
 
 // Read apart from the job, so a job whose scopes do not read is still ended and answered.
 pub fn owner(tx: &Transaction<'_>, job: &Job) -> Result<Owner> {
-    let (chain_id, held_scopes): (Option<String>, Option<String>) = tx
-        .prepare_cached("SELECT chain_id, held_scopes FROM bulk_jobs WHERE id = ?1")?
-        .query_row([&job.id], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    Owner::stored(job.holder.clone(), chain_id, held_scopes.as_deref())
+    let held_scopes: Option<String> = tx
+        .prepare_cached("SELECT held_scopes FROM bulk_jobs WHERE id = ?1")?
+        .query_row([&job.id], |row| row.get(0))?;
+    Owner::stored(job.holder.clone(), None, held_scopes.as_deref())
         .ok_or_else(|| Refusal::unread("a job's scopes did not read"))
-}
-
-pub fn narrow_chain(tx: &Transaction<'_>, chain_id: &str, scopes: &ScopeSet) -> Result<()> {
-    let held: Vec<(String, String)> = tx
-        .prepare(
-            "SELECT id, held_scopes FROM bulk_jobs WHERE status IN ('queued', 'in_progress') \
-             AND chain_id = ?1 AND held_scopes IS NOT NULL",
-        )?
-        .query_map([chain_id], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    for (id, text) in held {
-        tx.execute(
-            "UPDATE bulk_jobs SET held_scopes = ?2 WHERE id = ?1",
-            params![id, common(&ScopeSet::parse(&text), scopes).to_text()],
-        )?;
-    }
-    Ok(())
 }
 
 pub fn open_of_grant(tx: &Transaction<'_>, grant_id: &str) -> Result<Vec<String>> {

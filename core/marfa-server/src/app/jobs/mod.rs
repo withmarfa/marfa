@@ -25,7 +25,7 @@ use super::types::Listed;
 use super::unit::Unit;
 use crate::db::Write;
 
-pub use store::{CANCELED, COMPLETED, FAILED, narrow_chain};
+pub use store::{CANCELED, COMPLETED, FAILED};
 pub use worker::{fail_for_grant, start};
 
 const KEPT_DAYS: i64 = 7;
@@ -358,7 +358,7 @@ pub async fn queue(
 
 pub(crate) fn enqueue(unit: &Unit<'_, '_>, queued: &Queued, items: &[Selected]) -> Result<String> {
     let tx = unit.tx();
-    let owner = unit.caller.owner_of_work(tx, &unit.at)?;
+    let owner = unit.caller.job_owner()?;
     let id = Uuid::now_v7().to_string();
     store::insert(tx, &id, queued, &owner, items, &unit.at)?;
     unit.audit(

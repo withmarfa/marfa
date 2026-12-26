@@ -16,8 +16,8 @@ pub enum Maker {
     Grant(String),
 }
 
-/// What a subscription or a job acts as: its key, or its app's grant with the chain that holds it,
-/// if known, and the scopes it may still act with.
+/// What a subscription or a job acts as: its key, or its app's grant with the scopes it may still
+/// act with and, for a subscription, the chain that holds it, if known.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Owner {
     Key(String),
@@ -72,14 +72,10 @@ impl Caller {
         }
     }
 
+    /// An app's token saves a subscription to its own refresh chain, at its scopes within the grant
+    /// and the chain's newest token.
     pub fn webhook_owner(&self, tx: &Transaction<'_>, at: &str) -> Result<Owner> {
         self.require(Permission::WebhooksManage)?;
-        self.owner_of_work(tx, at)
-    }
-
-    /// An app's token saves work to its own refresh chain, at its scopes within the grant and the
-    /// chain's newest token.
-    pub fn owner_of_work(&self, tx: &Transaction<'_>, at: &str) -> Result<Owner> {
         match self {
             Caller::Key(key) => Ok(Owner::Key(key.id.clone())),
             Caller::App { grant, .. } => {

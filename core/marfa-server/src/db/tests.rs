@@ -3732,7 +3732,7 @@ async fn binned_through_schema_47(trusted_at: &str) -> HashMap<String, String> {
 }
 
 #[tokio::test]
-async fn a_schema_47_database_upgrades_through_48_bounding_open_jobs_and_naming_keys_by_id() {
+async fn a_schema_47_database_upgrades_through_48_holding_each_open_job_to_its_grants_scopes() {
     let place = folder();
     db_open(&options(&place.file, &MIGRATIONS[..47]), Arc::default())
         .map_err(|f| f.message)
@@ -3756,41 +3756,6 @@ async fn a_schema_47_database_upgrades_through_48_bounding_open_jobs_and_naming_
              INSERT INTO oauth_consents (client_id, owner_id, grant_id, scopes, created_at, \
              updated_at) VALUES ('client-{name}', 'owner', '{name}', '{scopes}', 'a', 'a');"
         ))
-        .unwrap();
-    }
-    // (key, its source, the app that made it, revoked)
-    for (id, source, client, revoked) in [
-        ("id-made", "made", Some("client"), None),
-        ("id-named", "id-owners", Some("client"), None),
-        ("id-local", "local", Some("client"), None),
-        ("id-reused", "reused", Some("client"), None),
-        ("id-earlier", "reused", Some("client"), Some("a")),
-        ("id-owners", "owners", None, None),
-    ] {
-        conn.execute(
-            "INSERT INTO api_keys (id, hash, label, source, oauth_client_id, permissions, \
-             type_permissions, edge_permissions, extension_permissions, metadata_permissions, \
-             profile_permissions, created_at, revoked_at) \
-             VALUES (?1, ?1, ?1, ?2, ?3, '[]', '{}', '{}', '{}', '{}', '{}', 'a', ?4)",
-            rusqlite::params![id, source, client, revoked],
-        )
-        .unwrap();
-    }
-    conn.execute_batch(
-        "INSERT INTO blobs (hash, mime_type, size_bytes, recorded_at) VALUES ('h', 'a/b', 1, 'a')",
-    )
-    .unwrap();
-    for handle in ["made", "id-owners", "local", "reused", "owners"] {
-        conn.execute(
-            "INSERT INTO blob_proofs (hash, holder) VALUES ('h', ?1)",
-            [handle],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO idempotency_records (credential, idempotency_key, fingerprint, contract, \
-             state, created_at) VALUES (?1, 'one', 'f', 1, 'complete', 'a')",
-            [handle],
-        )
         .unwrap();
     }
     // (job, holder column, holder, status)
@@ -3821,36 +3786,144 @@ async fn a_schema_47_database_upgrades_through_48_bounding_open_jobs_and_naming_
 
     assert_eq!(version_of(&place.file), 48);
     let conn = Connection::open(&place.file).unwrap();
-    let held = |job: &str| -> (Option<String>, Option<String>) {
+    let held = |job: &str| -> Option<String> {
         conn.query_row(
-            "SELECT chain_id, held_scopes FROM bulk_jobs WHERE id = ?1",
+            "SELECT held_scopes FROM bulk_jobs WHERE id = ?1",
             [job],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.get(0),
         )
         .unwrap()
     };
-    let scopes = |text: &str| (None, Some(text.to_string()));
-    assert_eq!(held("running"), scopes("core.note:write core.file:read"));
-    assert_eq!(held("waiting"), scopes("core.note:write core.file:read"));
-    assert_eq!(held("garbled"), scopes(""));
-    assert_eq!(held("grant gone"), scopes(""));
-    assert_eq!(held("ended"), (None, None));
-    assert_eq!(held("a key's"), (None, None));
+    let grants = Some("core.note:write core.file:read".to_string());
+    assert_eq!(held("running"), grants);
+    assert_eq!(held("waiting"), grants);
+    assert_eq!(held("garbled"), Some(String::new()));
+    assert_eq!(held("grant gone"), Some(String::new()));
+    assert_eq!(held("ended"), None);
+    assert_eq!(held("a key's"), None);
+}
 
-    for query in [
-        "SELECT holder FROM blob_proofs ORDER BY 1",
-        "SELECT credential FROM idempotency_records ORDER BY 1",
+#[tokio::test]
+async fn a_schema_47_database_upgrades_through_48_moving_what_each_app_made_key_kept_to_its_id() {
+    const BEFORE: &str = "2026-12-01T09:00:00.000Z";
+    const MADE: &str = "2026-12-01T09:00:00.001Z";
+    const AFTER: &str = "2026-12-02T08:00:00.000Z";
+    const PLAIN: &str = "01a2b194-0fc0-7259-9d7e-000000000001";
+    const CASED: &str = "01a2b194-0fc0-7259-9d7e-000000000002";
+    const RENEWED: &str = "01a2b194-0fc0-7259-9d7e-000000000003";
+    const REVOKED: &str = "01a2b194-0fc0-7259-9d7e-000000000004";
+    const OWNERS: &str = "01a2b194-0fc0-7259-9d7e-000000000005";
+    const GONE: &str = "01a2b194-0fc0-7259-9d7e-000000000006";
+    let place = folder();
+    db_open(&options(&place.file, &MIGRATIONS[..47]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+    let conn = Connection::open(&place.file).unwrap();
+    // (key, its source, the app that made it, made, revoked)
+    for (id, source, client, made, revoked) in [
+        (PLAIN, "phone", Some("client"), MADE, None),
+        (CASED, "Phone", Some("client"), MADE, None),
+        (REVOKED, "renewed", Some("client"), BEFORE, Some(MADE)),
+        (RENEWED, "renewed", Some("client"), MADE, None),
+        (OWNERS, "owners", None, BEFORE, None),
+        ("names the owner's", OWNERS, Some("client"), BEFORE, None),
+        ("names one gone", GONE, Some("client"), BEFORE, None),
+        ("names an app's", PLAIN, Some("client"), BEFORE, None),
+        ("names local", "local", Some("client"), BEFORE, None),
+        ("names a session", "owner:1", Some("client"), BEFORE, None),
     ] {
-        let handles: Vec<String> = conn
+        conn.execute(
+            "INSERT INTO api_keys (id, hash, label, source, oauth_client_id, permissions, \
+             type_permissions, edge_permissions, extension_permissions, metadata_permissions, \
+             profile_permissions, created_at, revoked_at) \
+             VALUES (?1, ?1, ?1, ?2, ?3, '[]', '{}', '{}', '{}', '{}', '{}', ?4, ?5)",
+            rusqlite::params![id, source, client, made, revoked],
+        )
+        .unwrap();
+    }
+    // (what, whose, when, whose after the upgrade)
+    let kept = [
+        ("its first", "phone", MADE, Some(PLAIN)),
+        (
+            "from a key whose row is gone",
+            "phone",
+            BEFORE,
+            Some("phone"),
+        ),
+        ("in another case", "Phone", AFTER, Some(CASED)),
+        ("from a revoked key", "renewed", BEFORE, Some("renewed")),
+        (
+            "after the source was freed",
+            "renewed",
+            AFTER,
+            Some(RENEWED),
+        ),
+        ("an owner's", OWNERS, AFTER, Some(OWNERS)),
+        ("a gone key's", GONE, AFTER, Some(GONE)),
+        ("local", "local", AFTER, Some("local")),
+        ("a session's", "owner:1", AFTER, Some("owner:1")),
+        ("both", "phone", AFTER, Some(PLAIN)),
+        ("both", PLAIN, AFTER, None),
+    ];
+    for (what, whose, at, _) in kept {
+        conn.execute(
+            "INSERT OR IGNORE INTO blobs (hash, mime_type, size_bytes, recorded_at) \
+             VALUES (?1, 'a/b', 1, ?2)",
+            [what, at],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO blob_proofs (hash, holder) VALUES (?1, ?2)",
+            [what, whose],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO idempotency_records (credential, idempotency_key, fingerprint, contract, \
+             state, created_at) VALUES (?2, ?1, ?2, 1, 'complete', ?3)",
+            [what, whose, at],
+        )
+        .unwrap();
+    }
+    drop(conn);
+
+    db_open(&options(&place.file, &MIGRATIONS[..48]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+
+    let conn = Connection::open(&place.file).unwrap();
+    let rows = |query: &str| -> Vec<(String, String)> {
+        let mut rows: Vec<(String, String)> = conn
             .prepare(query)
             .unwrap()
-            .query_map([], |row| row.get(0))
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
-        assert_eq!(
-            handles,
-            ["id-made", "id-owners", "local", "owners", "reused"]
-        );
-    }
+        rows.sort();
+        rows
+    };
+    let expected = |named: fn(&str, &str) -> String| {
+        let mut rows: Vec<(String, String)> = kept
+            .iter()
+            .filter_map(|(what, whose, _, after)| {
+                Some((named(what, whose), after.as_ref()?.to_string()))
+            })
+            .collect();
+        rows.sort();
+        rows
+    };
+    assert_eq!(
+        rows("SELECT hash, holder FROM blob_proofs"),
+        expected(|what, _| what.to_string())
+    );
+    assert_eq!(
+        rows(
+            "SELECT idempotency_key || ' by ' || fingerprint, credential FROM idempotency_records"
+        ),
+        expected(|what, whose| format!("{what} by {whose}"))
+    );
 }

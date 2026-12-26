@@ -30884,7 +30884,7 @@
             }
           },
           "202": {
-            "description": "Returns the queued job. Poll `GET /items/bulk-actions/jobs/{id}` until `status` is `completed`, `failed` or `canceled`. The job acts for your credential as it stands, and for an app no further than the token that queued it. If your key is revoked or expires, your app's access is revoked, or a purge loses `items.purge`, the job ends `failed` and keeps its `result`.",
+            "description": "Returns the queued job. Poll `GET /items/bulk-actions/jobs/{id}` until `status` is `completed`, `failed` or `canceled`. A key's job acts for the key as it stands, an app's within the scopes of the token that queued it. If the key is revoked or expires, the app's access is revoked, or a purge loses `items.purge`, the job ends `failed` and keeps its `result`.",
             "content": {
               "application/json": {
                 "schema": {

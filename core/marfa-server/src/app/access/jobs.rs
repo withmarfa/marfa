@@ -1,4 +1,4 @@
-use super::{Axis, Caller, Level, Maker, Permission, unauthorized};
+use super::{Axis, Caller, Level, Maker, Owner, Permission, unauthorized};
 use crate::app::refusal::{Code, Refusal, Result};
 
 const FOLDER_TYPE: &str = "system.folder";
@@ -12,11 +12,27 @@ pub enum Setting<'a> {
 }
 
 impl Caller {
-    /// A job acts for one key, or for one app and person whichever token they hold.
+    /// A job belongs to one key, or to one app and person whichever token they hold.
     pub fn job_holder(&self) -> Result<Maker> {
         match self {
             Caller::Key(key) => Ok(Maker::Key(key.id.clone())),
             Caller::App { grant, .. } => Ok(Maker::Grant(grant.grant_id.clone())),
+            Caller::Local(_) | Caller::Owner(_) | Caller::Server => Err(unauthorized()),
+        }
+    }
+
+    // With no chain: a refresh leaves the tokens already issued their scopes, and so their jobs.
+    pub fn job_owner(&self) -> Result<Owner> {
+        match self {
+            Caller::Key(key) => Ok(Owner::Key(key.id.clone())),
+            Caller::App { grant, .. } => {
+                let (_, scopes) = grant.via.chain().ok_or_else(unauthorized)?;
+                Ok(Owner::App {
+                    grant_id: grant.grant_id.clone(),
+                    chain_id: None,
+                    scopes: scopes.clone(),
+                })
+            }
             Caller::Local(_) | Caller::Owner(_) | Caller::Server => Err(unauthorized()),
         }
     }

@@ -4985,35 +4985,6 @@ async fn a_job_proves_a_file_only_as_the_token_that_queued_it_could() {
 }
 
 #[tokio::test]
-async fn a_refresh_that_lands_during_a_chunk_narrows_the_chunks_after_it() {
-    let instance = Instance::signed_in().await;
-    instance.without_limits();
-    let client = instance.register(OFFLINE_NOTES).await;
-    let issued = instance.tokens(&client, OFFLINE_NOTES).await;
-    let token = text_at(&issued, "access_token").to_string();
-    instance.many_noted(&token, 150, "swept").await;
-    let held = "hold:bulk-job:in-chunk";
-    instance.app.faults.set(held, None).unwrap();
-    marfa_server::app::jobs::start(&instance.app);
-    let job = instance.queue_job(&token, &sweeping()).await;
-    instance.when_held().await;
-
-    // The chunk holds the writer, so the refresh waits for it and lands before the next.
-    let refresh = instance.refresh_to(&client, text_at(&issued, "refresh_token"), NOTES);
-    let release = async {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        instance.app.faults.clear(None);
-    };
-    let (narrowed, ()) = tokio::join!(refresh, release);
-    assert_eq!(narrowed.status, StatusCode::OK, "{}", narrowed.text);
-
-    let ended = instance.job_ended(&job).await;
-    assert_eq!(ended["status"], "completed", "{ended}");
-    assert_eq!(ended["succeeded"], 100, "{ended}");
-    assert_eq!(ended["errored"], 50, "{ended}");
-}
-
-#[tokio::test]
 async fn an_app_that_revokes_its_refresh_token_fails_its_running_and_waiting_jobs() {
     let instance = Instance::signed_in().await;
     instance.without_limits();

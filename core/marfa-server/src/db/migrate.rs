@@ -437,7 +437,7 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 48,
         sql: include_str!("migrations/0048_job_scopes_and_key_handles.sql"),
         done: Some(
-            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('bulk_jobs') WHERE name = 'chain_id')",
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('bulk_jobs') WHERE name = 'held_scopes')",
         ),
         fill: None,
         vacuum: false,

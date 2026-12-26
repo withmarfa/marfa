@@ -5,6 +5,7 @@ import {
   HOLD,
   idsWith,
   jobOf,
+  mark,
   queue,
   rowsAndChunk,
   seed,
@@ -155,8 +156,44 @@ async function expectNoTask(
   ).toBe(false);
 }
 
+// Through the browser: an owner may check only ten device codes in fifteen minutes.
+async function appHolding(
+  scopes: readonly string[],
+): Promise<{ clientId: string; token: string; refreshToken: string }> {
+  const scope = [...scopes, "offline_access"].join(" ");
+  const { clientId } = await registerApp(server, scope);
+  const issued = await connect(server, origin, cookie, { clientId }, scope);
+  return {
+    clientId,
+    token: issued.access_token!,
+    refreshToken: issued.refresh_token!,
+  };
+}
+
+async function halfDoneJob(
+  tag: string,
+  signal: AbortSignal,
+): Promise<{
+  app: Awaited<ReturnType<typeof appHolding>>;
+  id: string;
+  rows: number;
+  done: number;
+}> {
+  const { rows } = await rowsAndChunk(working, signal);
+  await seed(working, tag, rows);
+  const app = await appHolding(["core.note:write"]);
+  await server.setFault(HOLD.betweenChunks);
+  const id = await mark(clientFor(app.token), tag, `${tag}-done`);
+  await server.waitForHold(HOLD.betweenChunks, signal);
+  const held = await jobOf(clientFor(app.token), id);
+  expect(held.succeeded).toBeGreaterThan(0);
+  expect(held.succeeded).toBe(held.processed);
+  expect(held.processed).toBeLessThan(rows);
+  return { app, id, rows, done: held.processed };
+}
+
 describe("an app token and the grant behind it", () => {
-  it("goes on running a job a write token queued after a token of another refresh chain of the grant is read only", async ({
+  it("goes on running a job a write token queued after a later token of the grant is read only", async ({
     signal,
   }) => {
     const tag = "standing-later-read";
@@ -164,34 +201,40 @@ describe("an app token and the grant behind it", () => {
       createNote({ properties: { body: tag }, tags: [tag] }),
     );
     expect(made.ok, JSON.stringify(made.error)).toBe(true);
-    const scope = "core.note:write offline_access";
-    const app = await registerApp(server, scope);
-    const first = await connect(server, origin, cookie, app, scope);
-    const second = await connect(server, origin, cookie, app, scope);
-    const writer = clientFor(first.access_token!);
+    const app = await approvedApp(server, [
+      "core.note:write",
+      "offline_access",
+    ]);
+    const writer = clientFor(app.token);
+    expect(app.refreshToken).toBeDefined();
 
     // Held at claim so the later token exists before the job writes. One item
     // would otherwise finish under the token that queued it.
     await server.setFault(HOLD.claimed);
     try {
-      const id = await queue(writer, {
+      const queued = await writer.bulkAction({
         action: "update_tags",
         add: [`${tag}-done`],
         filter: { tags: [tag] },
       });
+      expect(queued.status, JSON.stringify(queued.error)).toBe(202);
       await server.waitForHold(HOLD.claimed, signal);
       const narrowed = await refresh(
         app.clientId,
-        second.refresh_token!,
+        app.refreshToken!,
         "core.note:read",
       );
-      expect(narrowed.scope.split(" ")).toEqual(["core.note:read"]);
+      expect(narrowed.scope.split(" ")).toContain("core.note:read");
+      expect(narrowed.scope.split(" ")).not.toContain("core.note:write");
       const reader = clientFor(narrowed.accessToken);
       const direct = await reader.addTags(made.data.item.id, [`${tag}-direct`]);
       expect(direct.status).toBe(403);
 
       await server.clearFault();
-      const ended = await reader.pollBulkActionToTerminal(id, signal);
+      const ended = await reader.pollBulkActionToTerminal(
+        (queued.data as { id: string }).id,
+        signal,
+      );
       expect(ended.status).toBe("completed");
       expect(ended.succeeded).toBe(1);
       const after = await working.getItem(made.data.item.id);
@@ -201,57 +244,141 @@ describe("an app token and the grant behind it", () => {
     }
   }, 180_000);
 
-  it("refuses what is left of a job once a refresh narrows its chain, also after a wider token of the chain", async ({
+  it("completes a job a live token queues after a refresh of its chain to fewer scopes", async ({
     signal,
   }) => {
-    const { rows } = await rowsAndChunk(working, signal);
-    const tag = "standing-job-narrowed";
-    await seed(working, tag, rows);
-    const app = await approvedApp(server, [
-      "core.note:write",
-      "offline_access",
-    ]);
-    await server.setFault(HOLD.betweenChunks);
+    const tag = "standing-queued-after";
+    const made = await working.createItem(
+      createNote({ properties: { body: tag }, tags: [tag] }),
+    );
+    expect(made.ok, JSON.stringify(made.error)).toBe(true);
+    const app = await appHolding(["core.note:write"]);
+    const narrowed = await refresh(
+      app.clientId,
+      app.refreshToken,
+      "core.note:read",
+    );
+    const id = await mark(clientFor(app.token), tag, `${tag}-done`);
+    const ended = await clientFor(
+      narrowed.accessToken,
+    ).pollBulkActionToTerminal(id, signal);
+    expect(ended).toMatchObject({
+      status: "completed",
+      matched: 1,
+      succeeded: 1,
+      errored: 0,
+    });
+  }, 180_000);
+
+  it("finishes a job a refresh of its chain to fewer scopes met half done", async ({
+    signal,
+  }) => {
+    const { app, id, rows } = await halfDoneJob("standing-half-done", signal);
     try {
-      const id = await queue(clientFor(app.token), {
-        action: "update_tags",
-        add: [`${tag}-done`],
-        filter: { tags: [tag] },
-      });
-      await server.waitForHold(HOLD.betweenChunks, signal);
       const narrowed = await refresh(
         app.clientId,
-        app.refreshToken!,
+        app.refreshToken,
         "core.note:read",
       );
-      expect(narrowed.scope.split(" ")).toEqual(["core.note:read"]);
-      const wider = await refresh(app.clientId, narrowed.refreshToken);
-      expect(wider.scope.split(" ")).toContain("core.note:write");
-      const holder = clientFor(wider.accessToken);
-      const held = await jobOf(holder, id);
-      // The witness: the job wrote before the narrowing, and has more to write.
-      expect(held.succeeded).toBeGreaterThan(0);
-      expect(held.succeeded).toBe(held.processed);
-      expect(held.processed).toBeLessThan(rows);
-
       await server.clearFault();
-      const ended = await holder.pollBulkActionToTerminal(id, signal);
+      const ended = await clientFor(
+        narrowed.accessToken,
+      ).pollBulkActionToTerminal(id, signal);
       expect(ended).toMatchObject({
         status: "completed",
-        matched: rows,
-        succeeded: held.succeeded,
-        errored: rows - held.succeeded,
+        succeeded: rows,
+        errored: 0,
+      });
+    } finally {
+      await server.clearFault();
+    }
+  }, 180_000);
+
+  it("refuses what is left of a job once its app's grant is narrowed", async ({
+    signal,
+  }) => {
+    const tag = "standing-grant-job";
+    const { app, id, rows, done } = await halfDoneJob(tag, signal);
+    try {
+      const grant = await grantOf(app.clientId);
+      const narrowed = await controlRequest(
+        server.controlSocket,
+        `/grants/${grant.id}`,
+        {
+          method: "PATCH",
+          body: { expected_scopes: grant.scopes, scopes: ["core.note:read"] },
+        },
+      );
+      expect(narrowed.status, JSON.stringify(narrowed.body)).toBe(200);
+      await server.clearFault();
+      // The narrowing ended every token of the app.
+      const local = new MarfaClient({
+        baseUrl: server.apiUrl,
+        controlSocket: server.controlSocket,
+      });
+      const ended = await local.pollBulkActionToTerminal(id, signal);
+      expect(ended).toMatchObject({
+        status: "completed",
+        succeeded: done,
+        errored: rows - done,
       });
       const refused = ended.result?.errors ?? [];
-      expect(refused.length).toBeGreaterThan(0);
       expect(new Set(refused.map((error) => error.code))).toEqual(
         new Set(["type_not_permitted"]),
       );
-      expect(await idsWith(working, `${tag}-done`)).toHaveLength(
-        held.succeeded,
-      );
+      expect(await idsWith(working, `${tag}-done`)).toHaveLength(done);
     } finally {
       await server.clearFault();
+    }
+  }, 180_000);
+
+  it("completes a live token's purges, queued before and after a refresh of its chain without items.purge", async ({
+    signal,
+  }) => {
+    const binned = async (tag: string): Promise<string> => {
+      const made = await working.createItem(
+        createNote({ properties: { body: tag }, tags: [tag] }),
+      );
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      expect((await working.deleteItem(made.data.item.id)).ok).toBe(true);
+      return made.data.item.id;
+    };
+    const items = [
+      await binned("standing-purge-before"),
+      await binned("standing-purge-after"),
+    ];
+    const app = await appHolding(["core.note:write", "items.purge"]);
+    const purge = (tag: string): Promise<string> =>
+      queue(clientFor(app.token), {
+        action: "purge",
+        confirm: "PURGE",
+        filter: { tags: [tag], state: "trashed" },
+      });
+    // Held at claim so the refresh lands before the first job purges.
+    await server.setFault(HOLD.claimed);
+    try {
+      const jobs = [await purge("standing-purge-before")];
+      await server.waitForHold(HOLD.claimed, signal);
+      const narrowed = await refresh(
+        app.clientId,
+        app.refreshToken,
+        "core.note:write",
+      );
+      jobs.push(await purge("standing-purge-after"));
+      await server.clearFault();
+      const holder = clientFor(narrowed.accessToken);
+      for (const id of jobs) {
+        const ended = await holder.pollBulkActionToTerminal(id, signal);
+        expect(ended, JSON.stringify(ended)).toMatchObject({
+          status: "completed",
+          succeeded: 1,
+        });
+      }
+    } finally {
+      await server.clearFault();
+    }
+    for (const id of items) {
+      expect((await working.getItem(id)).status).toBe(404);
     }
   }, 180_000);
 
@@ -272,14 +399,10 @@ describe("an app token and the grant behind it", () => {
       },
     });
     expect(file.status, JSON.stringify(file.error)).toBe(201);
-    const app = await approvedApp(server, [
-      "core.note:write",
-      "core.file:read",
-      "offline_access",
-    ]);
+    const app = await appHolding(["core.note:write", "core.file:read"]);
     const narrowed = await refresh(
       app.clientId,
-      app.refreshToken!,
+      app.refreshToken,
       "core.note:write",
     );
     const narrow = clientFor(narrowed.accessToken);
@@ -332,14 +455,10 @@ describe("an app token and the grant behind it", () => {
     });
     expect(edge.status, JSON.stringify(edge.error)).toBe(201);
     const reads = ["core.note:write", `edge.${edgeType}:read`];
-    const app = await approvedApp(server, [
-      ...reads,
-      "core.task:read",
-      "offline_access",
-    ]);
+    const app = await appHolding([...reads, "core.task:read"]);
     const narrowed = await refresh(
       app.clientId,
-      app.refreshToken!,
+      app.refreshToken,
       reads.join(" "),
     );
     const refusedJob = async (accessToken: string) => {

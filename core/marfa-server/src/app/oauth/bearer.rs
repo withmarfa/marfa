@@ -138,7 +138,7 @@ fn caller_of(tx: &Connection, token: AccessToken, now: Stamp) -> Result<Option<(
     Ok(Some((caller, consent)))
 }
 
-/// With everything the grant holds, so for asking what the app could be given, never for its work.
+// With everything the grant holds, so for asking what the app could be given, never for its work.
 pub fn grant_caller(tx: &Transaction<'_>, grant_id: &str) -> Result<Option<Caller>> {
     caller_by_grant(tx, grant_id, None, |consent| Ok(consent.scopes.clone()))
 }
@@ -175,7 +175,7 @@ fn caller_by_grant(
     Ok(Some(caller))
 }
 
-/// What work a chain holds reads with: `held`, within the grant, and within the chain's newest
+/// What work a chain holds acts with: `held`, within the grant, and within the chain's newest
 /// access token while that token is live.
 fn bounded(
     tx: &Connection,
