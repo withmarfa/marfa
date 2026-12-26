@@ -135,7 +135,7 @@ When a run finishes, the server MUST answer the job's `running_since` as `null`.
 
 ### `housekeeping/next-run-after-run`
 
-When a run finishes, the server MUST hold the job's `next_run_at` later than the run's start and no later than one `interval_seconds` after its finish.
+When a run finishes, the server MUST hold the job's `next_run_at` later than the earlier of the run's start and finish and no later than one `interval_seconds` after its finish.
 
 **Reason:** a run ahead of schedule leaves the schedule where it was, and a run on schedule sets the next one. A run of `release-check` that asked GitHub sets the next one either way (`updates/check-limit-waits`, `updates/check-unreached-retried`, `updates/check-next-interval`).
 
