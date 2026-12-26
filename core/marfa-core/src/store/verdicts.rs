@@ -171,6 +171,11 @@ fn record_verdict_inner(
     {
         super::restored::keep_receipt(conn, &row, answered.answer)?;
     }
+    if answered.verdict == Verdict::Refused
+        && let Some(row) = queued_write(conn, id)?
+    {
+        super::restored::forget_undone(conn, &row, answered.reason)?;
+    }
     if !matches!(answered.verdict, Verdict::Blocked | Verdict::Dead) {
         let_go_of_ends(conn, &ends)?;
     }

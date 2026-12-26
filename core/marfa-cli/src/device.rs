@@ -311,8 +311,8 @@ pub enum DeviceCommand {
     },
     /// Send a blocked, dead or unsent refused write again.
     ///
-    /// A write blocked `awaiting_dependency` is released only by the answer
-    /// to the write it waits behind, never by this command. A released write
+    /// A write blocked `awaiting_dependency` goes once the write it waits
+    /// behind is answered or withdrawn, never by this command. A released write
     /// goes under the idempotency key it holds: a row write goes again with
     /// every write sent in its batch, as they went, under the batch's key, and
     /// an undo under its own. One blocked `key_spent`, `conflict_unresolved`

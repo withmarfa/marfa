@@ -15,7 +15,7 @@ use super::stamps::{
 };
 use super::verdicts::{Answered, payload_of, read_of, record_read, record_verdict};
 use crate::error::CoreError;
-use crate::model::{Item, ItemState, QueuedWrite, Subject, Tier, Verdict, WriteKind};
+use crate::model::{Edge, Item, ItemState, QueuedWrite, Subject, Tier, Verdict, WriteKind};
 use crate::wire::{WireEdge, WireItem};
 use marfa_rules::catalog::Indexing;
 use marfa_rules::conflict::same;
@@ -484,20 +484,7 @@ pub fn lay_waiting_edge_writes_over(conn: &Connection, edge_id: &str) -> Result<
                 edge.edge_type = draft.edge_type;
                 edge.properties.extend(draft.properties);
             }
-            WriteKind::UpdateEdge => {
-                let payload = &row.body;
-                if let Some(Value::Object(properties)) = payload.get("properties") {
-                    for (key, value) in properties {
-                        edge.properties.insert(key.clone(), value.clone());
-                    }
-                }
-                if let Some(source) = payload.get("from_id").and_then(Value::as_str) {
-                    edge.from_id = source.to_string();
-                }
-                if let Some(target) = payload.get("to_id").and_then(Value::as_str) {
-                    edge.to_id = target.to_string();
-                }
-            }
+            WriteKind::UpdateEdge => lay_edge_edit(&mut edge, &row.body),
             WriteKind::DeleteEdge => {
                 delete_edge(conn, edge_id)?;
                 return Ok(());
@@ -506,6 +493,17 @@ pub fn lay_waiting_edge_writes_over(conn: &Connection, edge_id: &str) -> Result<
         }
     }
     upsert_edge(conn, &edge.as_wire())
+}
+
+pub(crate) fn lay_edge_edit(edge: &mut Edge, body: &Value) {
+    if let Some(Value::Object(properties)) = body.get("properties") {
+        edge.properties.extend(properties.clone());
+    }
+    for (end, key) in [(&mut edge.from_id, "from_id"), (&mut edge.to_id, "to_id")] {
+        if let Some(moved) = body.get(key).and_then(Value::as_str) {
+            *end = moved.to_string();
+        }
+    }
 }
 
 /// Drops every property the edit carries unchanged from what it read: sent on
