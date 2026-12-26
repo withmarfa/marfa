@@ -656,12 +656,20 @@ mod tests {
         run_sql(&app, FAIL_THE_FIRST_MOVE).await;
         run_sql(&app, LOG_AN_EVENT).await;
         let before = quiet(&app).await;
-        let mut commits = app.db.commits();
+        let (ran, mut writes) = tokio::sync::mpsc::unbounded_channel();
+        app.db
+            .watch_writes(Box::new(move |_| {
+                let _ = ran.send(());
+            }))
+            .await;
         let mut sender = Sender::new(app.clone());
         sender.failures = 20;
         tokio::spawn(sender.run());
-        commits.wait_for(|count| *count > before).await.unwrap();
-        assert_eq!(quiet(&app).await, before + 1, "the pass has failed");
+        // The watch's own first look, the pass that finds it has to sync, and the pass that fails.
+        for _ in 0..3 {
+            writes.recv().await.unwrap();
+        }
+        assert_eq!(quiet(&app).await, before, "the pass has failed");
         assert_eq!(stored(&app, "d1").await.status, store::Status::Pending);
         run_sql(
             &app,
