@@ -18,9 +18,9 @@ use super::sources;
 use super::unit::Unit;
 use super::{App, cloud, instance, stored, types};
 use crate::settings::registry::{
-    ADDRESSES, ALLOW_PRIVATE_ADDRESSES, BACKUP_PATH, ENTRIES, Entry, OBJECT_STORE_BUCKET,
-    OBJECT_STORE_ENDPOINT, OBJECT_STORE_PATH_STYLE, OBJECT_STORE_PREFIX, OBJECT_STORE_REGION,
-    OBJECT_STORE_SECRET_ACCESS_KEY, SIGN_IN_ADDRESS,
+    ADDRESSES, ALLOW_PRIVATE_ADDRESSES, BACKUP_PATH, ENTRIES, Entry, OBJECT_STORE_ACCESS_KEY_ID,
+    OBJECT_STORE_BUCKET, OBJECT_STORE_ENDPOINT, OBJECT_STORE_PATH_STYLE, OBJECT_STORE_PREFIX,
+    OBJECT_STORE_REGION, OBJECT_STORE_SECRET_ACCESS_KEY, SIGN_IN_ADDRESS,
 };
 use crate::settings::sealed::Sealer;
 use crate::settings::together::{self, Breach, Together};
@@ -32,13 +32,14 @@ const CONFIRMATION: &str = "confirm_sign_in_address_change";
 const SKIP_CHECK: &str = "skip_sign_in_address_check";
 /// Names the secrets that are set; a body may send it back, and it sets nothing.
 const SECRETS_SET: &str = "secrets_set";
-const DESTINATION: [&Entry; 6] = [
+const DESTINATION: [&Entry; 7] = [
     BACKUP_PATH.entry,
     OBJECT_STORE_BUCKET.entry,
     OBJECT_STORE_ENDPOINT.entry,
     OBJECT_STORE_REGION.entry,
     OBJECT_STORE_PATH_STYLE.entry,
     OBJECT_STORE_PREFIX.entry,
+    OBJECT_STORE_ACCESS_KEY_ID.entry,
 ];
 const SIGNED_FOR: [&Entry; 2] = [OBJECT_STORE_ENDPOINT.entry, OBJECT_STORE_BUCKET.entry];
 

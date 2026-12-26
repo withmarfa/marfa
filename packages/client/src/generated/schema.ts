@@ -7701,7 +7701,7 @@ export interface components {
              */
             object_store_prefix?: string;
             /**
-             * @description The access key ID for the object store.
+             * @description The access key ID for the object store. Changing it needs a sign-in from the last fifteen minutes.
              * @example 01a1d0c4-3b2e-7f10-9a4c-6e2d8b1f0a37
              */
             object_store_access_key_id?: string;
@@ -49552,7 +49552,7 @@ export interface operations {
                      */
                     object_store_prefix?: string;
                     /**
-                     * @description The access key ID for the object store.
+                     * @description The access key ID for the object store. Changing it needs a sign-in from the last fifteen minutes.
                      * @example 01a1d0c4-3b2e-7f10-9a4c-6e2d8b1f0a37
                      */
                     object_store_access_key_id?: string;
@@ -50108,7 +50108,7 @@ export interface operations {
                      */
                     object_store_prefix?: string | null;
                     /**
-                     * @description The access key ID for the object store. `null` removes it, so the server's default applies.
+                     * @description The access key ID for the object store. Changing it needs a sign-in from the last fifteen minutes. `null` removes it, so the server's default applies.
                      * @example 01a1d0c4-3b2e-7f10-9a4c-6e2d8b1f0a37
                      */
                     object_store_access_key_id?: string | null;

@@ -190,7 +190,7 @@ If a `marfa_change_settings` call names `sign_in_address`, then the server MUST 
 
 ### `mcp/settings-step-up-recent`
 
-When an app's access token whose browser session began within the recent sign-in window of `keys-and-oauth/step-up-recent` calls `marfa_change_settings` to change `allow_private_addresses`, `backup_path` or an `object_store_` setting that says where files go, the server MUST make the change as `PATCH /config` makes it.
+When an app's access token whose browser session began within the recent sign-in window of `keys-and-oauth/step-up-recent` calls `marfa_change_settings` to change `allow_private_addresses`, `backup_path` or an `object_store_` setting other than `object_store_secret_access_key`, the server MUST make the change as `PATCH /config` makes it.
 
 **Reason:** the tool is another door to `PATCH /config`, so the same credential may do through it what it may do there.
 
@@ -198,7 +198,7 @@ When an app's access token whose browser session began within the recent sign-in
 
 ### `mcp/settings-step-up-refused`
 
-If an app's access token whose browser session began more than 900 seconds before the call calls `marfa_change_settings` to change `allow_private_addresses`, `backup_path` or an `object_store_` setting that says where files go, then the server MUST answer the tool error code `insufficient_user_authentication` with `details.max_age` set to `900`, and write nothing but the app's own consent mark of `mcp/settings-step-up-renewal`.
+If an app's access token whose browser session began more than 900 seconds before the call calls `marfa_change_settings` to change `allow_private_addresses`, `backup_path` or an `object_store_` setting other than `object_store_secret_access_key`, then the server MUST answer the tool error code `insufficient_user_authentication` with `details.max_age` set to `900`, and write nothing but the app's own consent mark of `mcp/settings-step-up-renewal`.
 
 **Reason:** the tool answers inside a successful MCP response, so the refusal is a tool error rather than the `401` challenge of `keys-and-oauth/step-up-challenge`, and the agent asks the person to sign in to this app's connection again (re-authenticate it, not only reconnect, which reuses the stored sign-in).
 
@@ -206,7 +206,7 @@ If an app's access token whose browser session began more than 900 seconds befor
 
 ### `mcp/settings-step-up-key`
 
-If an API key calls `marfa_change_settings` to change `allow_private_addresses`, `backup_path` or an `object_store_` setting that says where files go, then the server MUST answer the tool error code `app_sign_in_required` and change no setting.
+If an API key calls `marfa_change_settings` to change `allow_private_addresses`, `backup_path` or an `object_store_` setting other than `object_store_secret_access_key`, then the server MUST answer the tool error code `app_sign_in_required` and change no setting.
 
 **Reason:** a key has no sign-in to renew (`keys-and-oauth/step-up-key-refused`).
 
