@@ -3,6 +3,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use sigstore_verify::trust_root::SIGSTORE_STAGING_TRUSTED_ROOT;
 
 use super::*;
 
@@ -12,6 +13,12 @@ const VERSION: &str = "0.0.121";
 const SUMS: &str = "marfa-0.0.121-checksums.txt";
 
 const TIMESTAMP: &str = include_str!("../fixtures/sigstore-timestamp.base64");
+
+// `a.dsse.staging-rekor-v2.txt.sigstore.json` of `sigstore/sigstore-python` at 71b63df (Apache-2.0), as
+// `sigstore-verify` 0.17 carries it: a Rekor v2 proof from Sigstore's staging instance, and the digest of `a.txt`.
+const STAGING_PROOF: &str =
+    include_str!("../fixtures/sigstore-python-staging-rekor-v2.sigstore.json");
+const STAGING_SHA256: &str = "a0cfc71271d6e278e57cd332ff957c3f7043fdda354c4cbb190a30d56efa01bf";
 
 const PLUGINS_PROOF: &str = include_str!("../fixtures/plugins-0.0.42-attestation.sigstore.json");
 const PLUGINS_VERSION: &str = "0.0.42";
@@ -438,11 +445,21 @@ fn a_proof_that_names_a_key_the_root_does_not_hold_is_refused_as_outdated() {
         without("ctlogs", 1),
     );
     let tsa = without("timestampAuthorities", 0);
+    // The only certificate log is one of another key algorithm than the certificate's timestamp uses.
+    let other_algorithm = |root: &mut Value| {
+        let log = root["tlogs"][1].clone();
+        assert_eq!(log["publicKey"]["keyDetails"], "PKIX_ED25519");
+        root["ctlogs"] = json!([log]);
+    };
     for (named, answer) in [
         ("a transparency log", against(|_| {}, &unlisted)),
         ("a transparency log", against(rekor, real)),
         ("a certificate authority", against(fulcio, real)),
         ("a certificate transparency log", against(ctfe, real)),
+        (
+            "a certificate transparency log",
+            against(other_algorithm, real),
+        ),
         ("a timestamp authority", against(tsa, &stamped)),
     ] {
         let why = answer.unwrap_err();
@@ -517,6 +534,71 @@ fn a_proof_of_a_kind_this_build_cannot_read_is_refused_as_outdated() {
     let why = refused(&other);
     assert!(why.outdated(), "{why}");
     assert_eq!(why.why(), "it is of a kind this version cannot read");
+}
+
+#[test]
+fn a_proof_of_a_newer_bundle_or_log_entry_format_is_refused_as_outdated() {
+    let set =
+        |at: &'static str, value: Value| changed(|bundle| *bundle.pointer_mut(at).unwrap() = value);
+    let media = "/mediaType";
+    let kind = "/verificationMaterial/tlogEntries/0/kindVersion";
+    let newer = "application/vnd.dev.sigstore.bundle.v0.4+json";
+    for (what, proof) in [
+        ("media type", set(media, json!(newer))),
+        (
+            "entry kind",
+            set(kind, json!({"kind": "dsse", "version": "0.0.2"})),
+        ),
+    ] {
+        let why = refused(&proof);
+        assert!(why.outdated(), "{what}: {why}");
+        assert_eq!(
+            why.why(),
+            "it is of a kind this version cannot read",
+            "{what}"
+        );
+    }
+    for (what, proof) in [
+        ("another media type", set(media, json!("application/json"))),
+        ("a media type that is no string", set(media, json!(4))),
+        (
+            "a kind that is no string",
+            set(kind, json!({"kind": 2, "version": "0.0.2"})),
+        ),
+        ("no version", set(kind, json!({"kind": "dsse"}))),
+    ] {
+        let why = refused(&proof);
+        assert!(!why.outdated(), "{what}: {why}");
+        assert!(
+            why.why().starts_with("it is not a Sigstore bundle"),
+            "{what}: {why}"
+        );
+    }
+}
+
+#[test]
+fn a_real_proof_from_a_log_the_root_does_not_hold_is_refused_as_outdated() {
+    let judged = |root| {
+        check_against(
+            root,
+            STAGING_PROOF.as_bytes(),
+            &MARFA_RELEASES,
+            VERSION,
+            "a.txt",
+            STAGING_SHA256,
+        )
+        .unwrap_err()
+    };
+    let why = judged(SIGSTORE_PRODUCTION_TRUSTED_ROOT);
+    assert!(why.outdated(), "{why}");
+    assert_eq!(
+        why.why(),
+        "it names a transparency log this version does not know"
+    );
+    // The witness: under staging's own root the proof holds, and is refused for who made it.
+    let why = judged(SIGSTORE_STAGING_TRUSTED_ROOT);
+    assert!(!why.outdated(), "{why}");
+    assert!(why.other_repository().is_some(), "{why}");
 }
 
 #[test]
@@ -603,12 +685,33 @@ fn a_file_that_is_not_one_proof_is_refused() {
         &listed,
     ] {
         let why = refused(file.as_bytes());
+        assert!(!why.outdated(), "{file:.40}: {why}");
         assert!(
             why.why().starts_with("it is not a Sigstore bundle"),
             "{file:.40}: {why}"
         );
     }
     real().unwrap();
+}
+
+#[test]
+fn a_proof_file_larger_than_a_proof_is_refused_before_it_is_read() {
+    // Padded with the whitespace JSON allows after a value.
+    let padded = |size: usize| {
+        let mut proof = PROOF.as_bytes().to_vec();
+        proof.resize(size, b' ');
+        proof
+    };
+    let sums = digest(CHECKSUMS.as_bytes());
+    for size in [MAX_PROOF_BYTES - 1, MAX_PROOF_BYTES] {
+        checked(&padded(size), VERSION, SUMS, &sums).unwrap();
+    }
+    // A file that is not a proof at all shows that nothing of it was read.
+    for proof in [padded(MAX_PROOF_BYTES + 1), vec![b'<'; MAX_PROOF_BYTES + 1]] {
+        let why = refused(&proof);
+        assert_eq!(why.why(), "the file is larger than a proof is");
+        assert!(!why.outdated(), "{why}");
+    }
 }
 
 #[test]

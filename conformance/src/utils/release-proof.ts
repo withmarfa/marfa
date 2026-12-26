@@ -57,20 +57,27 @@ function renamed(base64: string, id: string): string {
   return Buffer.from(other, "hex").toString("base64");
 }
 
-/** `proof` changed to name, in turn, a key of each kind that no trust root holds. */
-export function proofsOfUnknownKeys(proof: Buffer): [string, Buffer][] {
+/** `proof` changed, in turn, to name a key of each kind that no trust root holds, and to be of a newer format, each with why it cannot be checked. */
+export function proofsTooNewToCheck(proof: Buffer): [string, string, Buffer][] {
   interface Material {
-    tlogEntries: { logId: { keyId: string } }[];
+    tlogEntries: {
+      logId: { keyId: string };
+      kindVersion: { kind: string; version: string };
+    }[];
     certificate: { rawBytes: string };
     timestampVerificationData: unknown;
   }
-  const naming = (change: (material: Material) => void): Buffer => {
-    const bundle = JSON.parse(proof.toString()) as {
-      verificationMaterial: Material;
-    };
-    change(bundle.verificationMaterial);
+  interface Bundle {
+    mediaType: string;
+    verificationMaterial: Material;
+  }
+  const changed = (change: (bundle: Bundle) => void): Buffer => {
+    const bundle = JSON.parse(proof.toString()) as Bundle;
+    change(bundle);
     return Buffer.from(JSON.stringify(bundle));
   };
+  const naming = (change: (material: Material) => void): Buffer =>
+    changed(({ verificationMaterial }) => change(verificationMaterial));
   const certified = (id: string) =>
     naming(({ certificate }) => {
       certificate.rawBytes = renamed(certificate.rawBytes, id);
@@ -81,22 +88,44 @@ export function proofsOfUnknownKeys(proof: Buffer): [string, Buffer][] {
     "dd3d306ac6c7113263191e1c99673702a24a5eb8de3cadff878a72802f29ee8e";
   const timestamps = "3a13542f0c9061eebcc1432fcb8a8e8b2a238b0c";
   const token = recordedProof("sigstore-timestamp.base64").toString().trim();
+  const unknown = (key: string, served: Buffer): [string, string, Buffer] => [
+    key,
+    `it names ${key} this version does not know`,
+    served,
+  ];
+  const newer = (what: string, served: Buffer): [string, string, Buffer] => [
+    what,
+    "it is of a kind this version cannot read",
+    served,
+  ];
   return [
-    [
+    unknown(
       "a transparency log",
       naming(({ tlogEntries: [entry] }) => {
         entry!.logId.keyId = Buffer.alloc(32, 0x11).toString("base64");
       }),
-    ],
-    ["a certificate authority", certified(authority)],
-    ["a certificate transparency log", certified(certificateLog)],
-    [
+    ),
+    unknown("a certificate authority", certified(authority)),
+    unknown("a certificate transparency log", certified(certificateLog)),
+    unknown(
       "a timestamp authority",
       naming((material) => {
         material.timestampVerificationData = {
           rfc3161Timestamps: [{ signedTimestamp: renamed(token, timestamps) }],
         };
       }),
-    ],
+    ),
+    newer(
+      "a newer bundle format",
+      changed((bundle) => {
+        bundle.mediaType = "application/vnd.dev.sigstore.bundle.v0.4+json";
+      }),
+    ),
+    newer(
+      "a newer log entry format",
+      naming(({ tlogEntries: [entry] }) => {
+        entry!.kindVersion = { kind: "dsse", version: "0.0.2" };
+      }),
+    ),
   ];
 }

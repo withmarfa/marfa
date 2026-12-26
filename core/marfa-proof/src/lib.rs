@@ -13,9 +13,13 @@ use sigstore_verify::{Error, SubjectAltName, VerificationPolicy, Verifier};
 
 mod unknown;
 
+/// The most bytes a proof of origin may be: the recorded ones are 11 and 16 KB, and one naming several hundred files still fits.
+pub const MAX_PROOF_BYTES: usize = 128 * 1024;
+
 const MOST_REASON: usize = 400;
 const STATEMENT_TYPE: &str = "https://in-toto.io/Statement/v1";
 const PREDICATE_TYPE: &str = "https://slsa.dev/provenance/v1";
+const UNREADABLE_KIND: &str = "it is of a kind this version cannot read";
 
 /// The one workflow, of one repository, whose run may have made a release's files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,6 +189,7 @@ impl Statement {
 }
 
 /// Checks `bundle`, a release's proof of origin, as made by `signer`'s run for `version`, and that its statement names `file` with the bytes whose SHA-256 is `sha256`.
+/// Refuses a `bundle` of more than [`MAX_PROOF_BYTES`] before reading it.
 /// Fetches nothing: the bundle is verified against the Sigstore trust root built in. Answers every file the statement names, so a caller can check more of the release's files.
 pub fn check(
     bundle: &[u8],
@@ -205,6 +210,9 @@ fn check_against(
     file: &str,
     sha256: &str,
 ) -> Result<Vec<ProvenFile>, Refused> {
+    if bundle.len() > MAX_PROOF_BYTES {
+        return Err(Refused::new(version, "the file is larger than a proof is"));
+    }
     let (claims, statement) = serde_json::from_slice(bundle)
         .map_err(|_| {
             "the release's proof file is not one proof"
@@ -233,14 +241,15 @@ impl From<String> for Unproven {
     }
 }
 
-// A key the root does not hold shows as one of three failures; any other stands whatever the bundle names.
+// A key the root does not hold shows as one of four failures; any other stands whatever the bundle names.
 fn unproven(error: &Error, bundle: &Bundle, root: &TrustedRoot) -> Unproven {
     let why = match error {
-        Error::UnsupportedBundle(_) => Some("it is of a kind this version cannot read".to_string()),
-        Error::Certificate(_) | Error::TransparencyLog(_) | Error::Timestamp(_) => {
-            unknown::named(bundle, root)
-                .map(|named| format!("it names {named} this version does not know"))
-        }
+        Error::UnsupportedBundle(_) => Some(UNREADABLE_KIND.to_string()),
+        Error::Certificate(_)
+        | Error::TransparencyLog(_)
+        | Error::Timestamp(_)
+        | Error::InvalidTrustRoot(_) => unknown::named(bundle, root)
+            .map(|named| format!("it names {named} this version does not know")),
         _ => None,
     };
     Unproven {
@@ -255,8 +264,16 @@ fn sigstore(
     signer: &Signer,
     sha256: &str,
 ) -> Result<(Claims, Statement), Unproven> {
-    let bundle: Bundle = serde_json::from_value(bundle)
-        .map_err(|error| format!("it is not a Sigstore bundle ({error})"))?;
+    let bundle = Bundle::deserialize(&bundle).map_err(|error| {
+        if unknown::kind(&bundle) {
+            Unproven {
+                why: UNREADABLE_KIND.to_string(),
+                outdated: true,
+            }
+        } else {
+            format!("it is not a Sigstore bundle ({error})").into()
+        }
+    })?;
     let logged = &bundle.verification_material.tlog_entries;
     // Only one entry is checked for a proof, so every entry must carry one.
     if logged.is_empty() || logged.iter().any(|entry| entry.inclusion_proof.is_none()) {

@@ -2084,13 +2084,21 @@ If the release's `attestation.sigstore.json`, checked against the Sigstore trust
 
 **Tests:** `cli/plugins-release.test.ts › refuses a bundle changed by one byte, exiting 1 with plugins_unproven and installing nothing`, `› refuses a plugins.json changed by one byte before it reads the bundle, installing nothing`, `› refuses a proof made for another tag or by another repository's release workflow`, `› refuses a proof that holds for another repository's release, naming the bundle's file as the way to install it`, `› refuses a proof another repository made for a release on the plugins repository's address as one that may have been altered, naming no other way to install it`, `› reads every file from the tag latest led to, though a newer release is published while it installs`.
 
+### `cli/plugins-install-proof-size`
+
+If the release's `attestation.sigstore.json` is larger than 128 KiB, which is 131,072 bytes, then the CLI MUST send nothing to the server.
+
+**Reason:** a release's proof is far smaller, so a larger file is refused before it is read.
+
+**Tests:** `cli/plugins-release.test.ts › refuses a proof file larger than 128 KiB, installing nothing`.
+
 ### `cli/plugins-install-proof-outdated`
 
-If the CLI refuses a release's `attestation.sigstore.json` that names a transparency log, a certificate authority, a certificate transparency log or a timestamp authority the Sigstore trust root it carries does not hold, then the CLI MUST say that it could not check the proof and to update `marfa`, in place of saying that the release may have been altered.
+If the CLI cannot verify a release's `attestation.sigstore.json` because it names a Sigstore bundle media type or a log entry kind and version that the CLI does not read, or a transparency log, a certificate authority, a certificate transparency log or a timestamp authority that the Sigstore trust root the CLI carries does not hold, then the CLI MUST say that it could not check the proof and to update `marfa`, in place of saying that the release may have been altered.
 
 **Reason:** every `marfa` released before a change of Sigstore's keys meets this at once, and a newer one gets past it. A forged proof can name an unknown key too, so the refusal never says that the release is genuine.
 
-**Tests:** `cli/plugins-release.test.ts › refuses a proof that names a key it does not know as one it may be too old to check, saying to update marfa and installing nothing`.
+**Tests:** `cli/plugins-release.test.ts › refuses a proof newer than it reads or naming a key it does not know as one it may be too old to check, saying to update marfa and installing nothing`.
 
 ### `cli/plugins-install-proof-absent`
 

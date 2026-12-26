@@ -1,16 +1,35 @@
 use std::iter::successors;
+use std::str::FromStr;
 
 use cms::content_info::ContentInfo;
 use cms::signed_data::{SignedData, SignerIdentifier};
+use serde::Deserialize;
+use serde_json::Value;
 use sigstore_verify::trust_root::TrustedRoot;
 use sigstore_verify::types::bundle::VerificationMaterialContent;
-use sigstore_verify::types::{Bundle, DerCertificate};
+use sigstore_verify::types::{Bundle, DerCertificate, KindVersion, MediaType};
 use x509_cert::Certificate;
 use x509_cert::der::asn1::OctetString;
 use x509_cert::der::{Any, Decode};
 use x509_cert::ext::pkix::{
     AuthorityKeyIdentifier, SignedCertificateTimestampList, SubjectKeyIdentifier,
 };
+
+// The library's error says which format it does not know only in its text, so the members are read on their own.
+pub fn kind(bundle: &Value) -> bool {
+    let media_type = bundle["mediaType"].as_str().is_some_and(|named| {
+        named.starts_with("application/vnd.dev.sigstore.bundle")
+            && MediaType::from_str(named).is_err()
+    });
+    let entries = bundle["verificationMaterial"]["tlogEntries"].as_array();
+    let entry_kind = entries.into_iter().flatten().any(|entry| {
+        let named = &entry["kindVersion"];
+        named["kind"].is_string()
+            && named["version"].is_string()
+            && KindVersion::deserialize(named).is_err()
+    });
+    media_type || entry_kind
+}
 
 // What `bundle` names that `root` does not hold. A key the root holds is known whatever its validity window.
 pub fn named(bundle: &Bundle, root: &TrustedRoot) -> Option<&'static str> {

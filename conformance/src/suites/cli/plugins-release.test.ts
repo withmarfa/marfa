@@ -14,7 +14,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import {
-  proofsOfUnknownKeys,
+  proofsTooNewToCheck,
   recordedProof,
 } from "../../utils/release-proof.js";
 import { tempFolder } from "../../utils/temp-folder.js";
@@ -298,10 +298,10 @@ describe("plugins from a release", () => {
     }
   });
 
-  it("refuses a proof that names a key it does not know as one it may be too old to check, saying to update marfa and installing nothing", async () => {
+  it("refuses a proof newer than it reads or naming a key it does not know as one it may be too old to check, saying to update marfa and installing nothing", async () => {
     const served = await mirror();
     try {
-      for (const [key, outdated] of proofsOfUnknownKeys(PLUGINS_PROOF)) {
+      for (const [key, why, outdated] of proofsTooNewToCheck(PLUGINS_PROOF)) {
         served.files = at(TAG, { ...genuine(), [PROOF]: outdated });
         const refused = await from(served).refused([
           "plugins",
@@ -311,7 +311,7 @@ describe("plugins from a release", () => {
         expect(refused.code, key).toBe(1);
         expect(refused.envelope.error.code, key).toBe("plugins_unproven");
         const said = refused.envelope.error.message;
-        expect(said).toContain(`names ${key} this version does not know`);
+        expect(said, key).toContain(why);
         expect(said).toContain("cannot tell whether the proof");
         expect(said).toContain("Update this `marfa`, then try again");
         expect(said).not.toContain(ALTERED);
@@ -322,6 +322,36 @@ describe("plugins from a release", () => {
       );
       await notInstalled();
       await installsOnceGenuine(served);
+    } finally {
+      served.close();
+    }
+  });
+
+  it("refuses a proof file larger than 128 KiB, installing nothing", async () => {
+    const served = await mirror();
+    // Padded with the whitespace JSON allows after a value.
+    const padded = (size: number): Buffer =>
+      Buffer.concat([
+        PLUGINS_PROOF,
+        Buffer.alloc(size - PLUGINS_PROOF.length, " "),
+      ]);
+    try {
+      served.files = at(TAG, { ...genuine(), [PROOF]: padded(131_073) });
+      const refused = await from(served).refused(["plugins", "install", NAME]);
+      expect(refused.code).toBe(1);
+      expect(refused.envelope.error.code).toBe("plugins_unproven");
+      expect(refused.envelope.error.message).toContain(
+        "the file is larger than a proof is",
+      );
+      expect(paths(served)).not.toContain(
+        `/releases/download/${TAG}/${BUNDLE}`,
+      );
+      await notInstalled();
+
+      // The witness: the same proof one byte smaller installs.
+      served.files = at(TAG, { ...genuine(), [PROOF]: padded(131_072) });
+      await from(served).json<Plugin>(["plugins", "install", NAME]);
+      expect((await cli.run(["plugins", "remove", NAME])).code).toBe(0);
     } finally {
       served.close();
     }
