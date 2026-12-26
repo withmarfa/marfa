@@ -67,7 +67,7 @@ pub(crate) fn would_send(core: &Core) -> Result<bool> {
             Some(_) => false,
         });
     Ok(sendable
-        || !store::owed_read_backs(&conn)?.is_empty()
+        || send::any_owed(&conn)?
         || crate::body::rule::waiting(&conn)?
         || crate::body::rule::has_answer_work(&conn)?)
 }

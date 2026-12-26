@@ -144,11 +144,17 @@ impl<'a> Pass<'a> {
     }
 }
 
+// A catch-up can bring the row an answer's read is owed, and leave the answer to be applied.
+pub(super) fn any_owed(conn: &rusqlite::Connection) -> Result<bool> {
+    Ok(!store::owed_read_backs(conn)?.is_empty()
+        || store::any_receipt_pending(conn)?
+        || create_edges::any_owed(conn)?)
+}
+
 pub(super) fn send_queue(pass: &mut Pass<'_>) -> Result<()> {
     let core = pass.core;
     let waiting = store::waiting_writes(&*core.conn()?)?;
-    let owed = !store::owed_read_backs(&*core.conn()?)?.is_empty()
-        || create_edges::any_owed(&*core.conn()?)?;
+    let owed = any_owed(&*core.conn()?)?;
     let names_wait = crate::body::rule::waiting(&*core.conn()?)?;
     let body_answers = crate::body::rule::has_answer_work(&*core.conn()?)?;
     if waiting.is_empty() && !owed && !names_wait && !body_answers {

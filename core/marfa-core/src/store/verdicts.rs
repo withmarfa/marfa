@@ -7,7 +7,7 @@ use super::covered::{
 };
 use super::laying::{put_back, record_refusal, replaces_properties};
 use super::marks::removal_accepted;
-use super::meta::{meta_delete, meta_get, meta_keys, meta_set, meta_under};
+use super::meta::{meta_delete, meta_get, meta_keys, meta_set, meta_under, prefix_end};
 use super::queue::{QUEUE_SEQ_GIVEN, queued_write, queued_writes, read_writes, rows_reached_by};
 use super::reach::{edge_write_ends, let_go_of_ends};
 use super::removing::refuse_removing;
@@ -192,6 +192,16 @@ pub fn pending_landings(conn: &Connection) -> Result<HashMap<String, String>, Co
         .into_iter()
         .filter_map(|(id, shape)| Some((id, shape.strip_prefix("land:")?.to_string())))
         .collect())
+}
+
+/// Whether an answer taken still waits to be applied to the copy.
+pub fn any_receipt_pending(conn: &Connection) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (SELECT 1 FROM meta WHERE key >= ?1 AND key < ?2
+            AND substr(key, length(?1) + 1) IN (SELECT id FROM queue))",
+        params![RECEIPT_PENDING, prefix_end(RECEIPT_PENDING)],
+        |row| row.get(0),
+    )?)
 }
 
 pub struct Streak {

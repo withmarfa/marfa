@@ -1800,6 +1800,12 @@ When a device reads the root to confirm its instance, a device MUST take the des
 
 **Tests:** `device/pages.test.ts › follows the limit the root names at each drain, raised or lowered`, `cli/request-size.test.ts › lets a held file go once the server takes it, with no edit`.
 
+### `queue-and-verdicts/drain-nothing-left`
+
+When a drain finds no write to send, no read owed after an answer, no answer to apply to the copy and no link in a body to settle, a device MUST send no request, but as `queue-and-verdicts/request-limit-refused-read` says.
+
+**Tests:** `device/queue.test.ts › moves the copy onto the item a create landed on at the next drain, though a catch-up brought that item and nothing else waits, and asks nothing after`.
+
 ### `queue-and-verdicts/request-limit-refused-read`
 
 When a drain finds nothing to send and a write was refused for its size since a device last read the root, a device MUST read the root.
@@ -3146,9 +3152,11 @@ When the read of the item a refused create's natural key names finds no item the
 
 ### `queue-and-verdicts/landed-read-retried`
 
-If the read of the item a create landed on meets an environmental failure, then a device MUST keep the create's verdict and refusal count as recorded and read the item again at the next drain without sending the create again.
+If the read of the item a create landed on meets an environmental failure, then a device MUST keep the create's verdict and refusal count as recorded and read the item again at the next drain, whatever a catch-up brings before it, without sending the create again.
 
-**Tests:** `device/queue.test.ts › reads the item a create landed on again after a failure that clears on its own`.
+**Reason:** a catch-up that brings the item does not move the copy onto it (`queue-and-verdicts/landed-not-on-catch-up`), so until that read the copy holds one item twice, though nothing else may wait to be sent.
+
+**Tests:** `device/queue.test.ts › reads the item a create landed on again after a failure that clears on its own`, `› moves the copy onto the item a create landed on at the next drain, though a catch-up brought that item and nothing else waits, and asks nothing after`.
 
 ### `queue-and-verdicts/landed-read-contract-expires`
 
