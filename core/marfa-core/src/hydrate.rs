@@ -326,8 +326,8 @@ fn attempt(
                 true => log.shown.as_ref(),
                 false => None,
             };
-            for event in shown.into_iter().flatten() {
-                event.record(&tx)?;
+            for row in shown.into_iter().flatten() {
+                store::restored::logged_seen(&tx, row)?;
             }
             if moved {
                 store::restored::release_held_back(&tx)?;
@@ -338,7 +338,7 @@ fn attempt(
                 }
             } else if of_instance && (checked_reach.is_some() || of_reach) {
                 // `device/restored-checked-before-clear`; under another reach, only once the log showed what it could.
-                if shown.is_some() {
+                if checked_reach.is_some() && checked.replayed {
                     crate::restored_rows::let_go_seen(&tx)?;
                 }
                 store::restored::hold_unseen(&tx, checked_reach)?;
@@ -362,10 +362,9 @@ fn attempt(
                 store::fill_aside::hold(&tx, other_reach.as_ref())?;
             }
             if shown.is_some() {
-                store::restored::forget_proven_anchor(&tx)?;
+                store::restored::forget_anchor_alone(&tx)?;
             } else {
                 store::restored::forget_anchor(&tx)?;
-                crate::row_writes::forget_seen(&tx)?;
             }
             store::forget_log_position(&tx)?;
             store::meta_delete(&tx, store::META_HYDRATE_FROM_START)?;

@@ -1188,6 +1188,10 @@ pub(crate) fn forget_table(conn: &Connection, item: &str, table: &str) -> Result
         params![item, table],
     )?;
     conn.execute_cached(
+        "DELETE FROM rows_seen WHERE item_id = ?1 AND name = ?2",
+        params![item, table],
+    )?;
+    conn.execute_cached(
         "DELETE FROM rows_seen_beneath WHERE item_id = ?1 AND name = ?2",
         params![item, table],
     )?;
@@ -1200,21 +1204,16 @@ pub(crate) fn forget_item(conn: &Connection, item: &str) -> Result<()> {
         "DELETE FROM rows_laid WHERE item_id = ?1 AND batch IS NOT NULL",
         [item],
     )?;
+    conn.execute_cached("DELETE FROM rows_seen WHERE item_id = ?1", [item])?;
     conn.execute_cached("DELETE FROM rows_seen_beneath WHERE item_id = ?1", [item])?;
     Ok(())
 }
 
 pub(crate) fn forget_all(conn: &Connection) -> Result<()> {
     conn.execute_batch(
-        "DELETE FROM rows_beneath; DELETE FROM rows_seen_beneath;
+        "DELETE FROM rows_beneath; DELETE FROM rows_seen; DELETE FROM rows_seen_beneath;
          DELETE FROM rows_laid WHERE batch IS NOT NULL;",
     )?;
-    Ok(())
-}
-
-/// The batches seen before their answers outlast a table's fill, and go only with the log that showed them.
-pub(crate) fn forget_seen(conn: &Connection) -> Result<()> {
-    conn.execute_cached("DELETE FROM rows_seen", [])?;
     Ok(())
 }
 

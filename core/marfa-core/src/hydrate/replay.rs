@@ -6,73 +6,97 @@ use crate::error::CoreError;
 use crate::http::Http;
 use crate::model::HydrateRestart;
 use crate::sse::Frame;
-use crate::store::restored::LogEvent;
+use crate::store::restored::CarriedRow;
 use crate::store::{self, LogPosition, LogProgress};
+use crate::wire::EventPayload;
 use crate::{Core, Result};
 
 /// How many events a replay reads between two records of how far it got, where none shows a write.
 const PASSED_PER_RECORD: u32 = 1_000;
 
-/// `device/restored-checked-before-clear`, for a copy that dropped its cursor: records what each event shows in one transaction with the event as the kept position's progress, and starts each read from that progress. Such a copy cannot catch up, so the next read of its log compares that event first.
+/// What a read of the log to the head found: why the copy starts afresh, or whether it could read every event.
+type Read = std::result::Result<bool, HydrateRestart>;
+
+/// `device/restored-checked-before-clear`, for a copy that dropped its cursor: records what each event shows, of table rows only where `rows`, in one transaction with the event as the kept position's progress, and starts each read from that progress. Such a copy cannot catch up, so the next read of its log compares that event first.
 pub(super) fn replayed(
     core: &Core,
     http: &Http,
     head: &str,
+    rows: bool,
     stop: &AtomicBool,
-) -> Result<Option<HydrateRestart>> {
-    let position = store::log_position(&*core.conn()?)?.ok_or_else(crate::reach::invalid)?;
+) -> Result<Read> {
+    let (position, asked, folder) = {
+        let conn = core.conn()?;
+        (
+            store::log_position(&conn)?.ok_or_else(crate::reach::invalid)?,
+            store::restored::asked_of_the_log(&conn)?,
+            store::restored::in_folder(&conn)?,
+        )
+    };
     let mut passed = 0;
-    read_on(core, http, position, head, stop, &mut |shown, progress| {
-        passed += 1;
-        if shown.is_none() && passed % PASSED_PER_RECORD != 0 {
-            return Ok(());
-        }
-        crate::busy::retrying(&core.conn, stop, || {
-            let mut conn = core.conn()?;
-            let tx = conn.transaction()?;
-            if let Some(event) = &shown {
-                event.record(&tx)?;
+    read_on(
+        core,
+        http,
+        position,
+        head,
+        stop,
+        &mut |kind, payload, progress| {
+            passed += 1;
+            let rows = payload.rows.as_ref().filter(|_| rows);
+            // In a folder each event also settles what an earlier fill found of its item.
+            let row = (folder || store::restored::names_any(&asked, payload))
+                .then(|| CarriedRow::of(kind, payload))
+                .flatten();
+            if rows.is_none() && row.is_none() && passed % PASSED_PER_RECORD != 0 {
+                return Ok(());
             }
-            store::log_progressed(&tx, progress.clone())?;
-            tx.commit()?;
-            Ok(())
-        })
-    })
+            crate::busy::retrying(&core.conn, stop, || {
+                let mut conn = core.conn()?;
+                let tx = conn.transaction()?;
+                if let Some(rows) = rows {
+                    crate::restored_rows::seen_by(&tx, rows)?;
+                }
+                if let Some(row) = &row {
+                    store::restored::logged_seen(&tx, row)?;
+                }
+                store::log_progressed(&tx, progress.clone())?;
+                tx.commit()?;
+                Ok(())
+            })
+        },
+    )
 }
 
-/// The same for a copy that holds its cursor, recording nothing: a catch-up can start from that cursor again, so only the transaction that replaces it may record what the log showed since.
-pub(super) fn shown_since(
+/// The rows of the events that name an item or an edge asked about, for a copy that holds its cursor. A catch-up can start from that cursor again, so only the transaction that replaces it may record them.
+pub(super) fn logged_since(
     core: &Core,
     http: &Http,
     position: LogPosition,
     head: &str,
     stop: &AtomicBool,
-) -> Result<std::result::Result<Vec<LogEvent>, HydrateRestart>> {
-    let mut events = Vec::new();
-    let went = read_on(core, http, position, head, stop, &mut |shown, _| {
-        events.extend(shown);
+) -> Result<std::result::Result<Vec<CarriedRow>, HydrateRestart>> {
+    let asked = store::restored::asked_of_the_log(&*core.conn()?)?;
+    let mut rows = Vec::new();
+    let read = read_on(core, http, position, head, stop, &mut |kind, payload, _| {
+        if store::restored::names_any(&asked, payload) {
+            rows.extend(CarriedRow::of(kind, payload));
+        }
         Ok(())
     })?;
-    Ok(went.map_or(Ok(events), Err))
+    Ok(read.map(|_| rows))
 }
 
-/// Tells `keep` how far it read at each event, with the event where it is of a row asked about.
+/// Tells `keep` each event after `position`, with how far it read.
 fn read_on(
     core: &Core,
     http: &Http,
     mut position: LogPosition,
     head: &str,
     stop: &AtomicBool,
-    keep: &mut dyn FnMut(Option<LogEvent>, &LogProgress) -> Result<()>,
-) -> Result<Option<HydrateRestart>> {
-    // In a folder each event also settles what an earlier fill found of its item.
-    let asked = {
-        let conn = core.conn()?;
-        match store::restored::in_folder(&conn)? {
-            true => None,
-            false => Some(store::restored::asked_of_the_log(&conn)?),
-        }
-    };
+    keep: &mut dyn FnMut(&str, &EventPayload, &LogProgress) -> Result<()>,
+) -> Result<Read> {
+    let folder = store::restored::in_folder(&*core.conn()?)?;
+    let mut unread = position.progress.as_ref().is_some_and(|read| read.unread);
     let pace = core.watch.follow_pace();
     let head = crate::reach::cursor(head).ok_or_else(crate::reach::invalid)?;
     let mut idle = 0;
@@ -87,7 +111,7 @@ fn read_on(
             catch_up::open(http, &from, sent.as_deref(), pace.whole_stream)
         }))? {
             Ok(frames) => frames,
-            Err(went) => return Ok(Some(went)),
+            Err(went) => return Ok(Err(went)),
         };
         let opened_under = http.authorization();
         let (mut connected, mut opened, mut took) = (false, false, false);
@@ -104,9 +128,10 @@ fn read_on(
                 continue;
             };
             let payload = match crate::reach::event_payload(name.as_deref(), id.as_deref(), &data) {
-                // An event this release cannot read shows nothing, and a copy that met one still has to fill.
-                Err(error) if id.is_some() && opened && opening.settled() => {
+                // A copy that met an event this release cannot read still has to fill.
+                Err(error) if !folder && id.is_some() && opened && opening.settled() => {
                     crate::telemetry::degraded!(&error);
+                    unread = true;
                     continue;
                 }
                 payload => payload?,
@@ -115,7 +140,7 @@ fn read_on(
             let settled = opening.settled();
             let again = match judged(checked, &mut opening, &kind, id.as_deref(), &payload, &held)?
             {
-                Err(went) => return Ok(Some(went)),
+                Err(went) => return Ok(Err(went)),
                 Ok(again) => again,
             };
             match (kind.as_str(), id) {
@@ -138,26 +163,27 @@ fn read_on(
                         .as_deref()
                         .and_then(crate::reach::cursor)
                         .ok_or_else(crate::reach::invalid)?;
-                    return Ok((live < head).then_some(HydrateRestart::HeadPastLog));
+                    return Ok(match live < head {
+                        true => Err(HydrateRestart::HeadPastLog),
+                        false => Ok(!unread),
+                    });
                 }
                 // A log without the event it was read from, or with one the copy never took up to its cursor, proves nothing of what follows.
                 (_, Some(_))
-                    if opened
-                        && asked.is_some()
-                        && if again { settled } else { !opening.proven() } =>
+                    if opened && !folder && if again { settled } else { !opening.proven() } =>
                 {
-                    return Ok(Some(HydrateRestart::HeadAgedOut));
+                    return Ok(Err(HydrateRestart::HeadAgedOut));
                 }
                 (_, Some(_)) if opened && again => {}
                 (_, Some(id)) if opened => {
                     if crate::reach::cursor(&id).ok_or_else(crate::reach::invalid)? > head {
-                        return Ok(None);
+                        return Ok(Ok(!unread));
                     }
-                    let progress = LogProgress::at(id, &kind, &payload);
-                    let event = LogEvent::of(&kind, payload);
-                    let event = event
-                        .filter(|event| asked.as_ref().is_none_or(|asked| event.named_in(asked)));
-                    keep(event, &progress)?;
+                    let progress = LogProgress {
+                        unread,
+                        ..LogProgress::at(id, &kind, &payload)
+                    };
+                    keep(&kind, &payload, &progress)?;
                     (position.progress, took) = (Some(progress), true);
                 }
                 _ => return Err(crate::reach::invalid()),

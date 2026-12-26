@@ -1380,3 +1380,51 @@ fn a_hydration_fills_past_an_event_of_a_written_item_that_it_cannot_read() {
 
     assert!(kept(&core).is_empty(), "{:?}", kept(&core));
 }
+
+#[test]
+fn a_hydration_under_another_reach_judges_no_absence_where_an_earlier_read_met_an_event_it_could_not_read()
+ {
+    let unreadable = scripted::event(
+        "20",
+        "item.updated",
+        r#"{"event_type":"item.updated","item":{}}"#,
+    );
+    for (case, at_20, expected) in [
+        ("unreadable", unreadable, vec![]),
+        // The witness.
+        (
+            "readable",
+            written("20", "other", 1, "other"),
+            vec![kept_create("unseen")],
+        ),
+    ] {
+        let server = Scripted::start();
+        let core = hydrating(&server, &["unseen", "seen"]);
+        holding(&server, "seen");
+        store::meta_set(&core.conn().unwrap(), crate::reach::FENCE, &"b".repeat(64)).unwrap();
+        server.on("/items", vec![page(vec![row("other", 1), row("seen", 2)])]);
+        let shown = written("30", "seen", 2, "seen");
+        server.on(
+            "/events",
+            vec![head("60"), log(vec![at_20, shown.clone()], "60")],
+        );
+        // Asked after the log and before the copy is replaced.
+        let key = scripted::json(200, r#"{"type_permissions":{"core.note":"read"}}"#);
+        server.on(
+            "/keys/current",
+            vec![
+                scripted::unnamed(503, "unavailable"),
+                scripted::certified(key),
+            ],
+        );
+        hydrate(&core).unwrap_err();
+
+        server.on(
+            "/events",
+            vec![head("60"), replay(vec![shown], "60"), replay(vec![], "60")],
+        );
+        hydrate(&core).unwrap();
+
+        assert_eq!(kept(&core), expected, "{case}");
+    }
+}

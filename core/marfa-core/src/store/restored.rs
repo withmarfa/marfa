@@ -7,7 +7,7 @@ use super::stamps::{Stamp, beneath_edge, beneath_item, stamp};
 use super::time::now_millis;
 use crate::error::CoreError;
 use crate::model::{BlockedReason, Edge, Item, ItemState, QueuedWrite, Subject, WriteKind};
-use crate::wire::{EventPayload, RowsEvent};
+use crate::wire::EventPayload;
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// `device/receipt-shown-kept`.
@@ -751,21 +751,20 @@ pub(crate) fn receipts_seen_in(
     if let Some(rows) = &payload.rows {
         return crate::restored_rows::seen_by(conn, rows);
     }
-    match CarriedRow::of(payload) {
-        Some(row) => row_seen(conn, kind, &row, life, false),
+    match CarriedRow::of(kind, payload) {
+        Some(row) => row_seen(conn, &row, life, false),
         None => Ok(()),
     }
 }
 
 fn row_seen(
     conn: &Connection,
-    kind: &str,
     row: &CarriedRow,
     life: Option<&str>,
     whole_log: bool,
 ) -> Result<(), CoreError> {
     read_ahead_reached(conn, row.subject, &row.id, row.version)?;
-    let gone = removes_row(kind);
+    let gone = removes_row(&row.kind);
     if gone || row.fingerprint.is_some() {
         take_event(
             conn,
@@ -783,7 +782,7 @@ fn row_seen(
     if row.subject == Subject::Item {
         judge_after(conn, &row.id, gone)?;
     }
-    for receipt in shown_to(conn, kind, row, life, whole_log)? {
+    for receipt in shown_to(conn, row, life, whole_log)? {
         if receipt.removal {
             conn.prepare_cached(
                 "UPDATE answer_receipts SET seen = 1, updated_at = ?2
@@ -797,7 +796,9 @@ fn row_seen(
     Ok(())
 }
 
+/// The row of an item or edge event, without its content: a log can hold any number of events of one row.
 pub(crate) struct CarriedRow {
+    kind: String,
     subject: Subject,
     id: String,
     version: i64,
@@ -808,9 +809,11 @@ pub(crate) struct CarriedRow {
 }
 
 impl CarriedRow {
-    fn of(payload: &EventPayload) -> Option<Self> {
+    pub(crate) fn of(kind: &str, payload: &EventPayload) -> Option<Self> {
+        let kind = kind.to_string();
         match (&payload.item, &payload.edge) {
             (Some(item), _) => Some(CarriedRow {
+                kind,
                 subject: Subject::Item,
                 id: item.id.clone(),
                 version: item.version,
@@ -820,6 +823,7 @@ impl CarriedRow {
                 source_id: item.source_id.clone(),
             }),
             (None, Some(edge)) => Some(CarriedRow {
+                kind,
                 subject: Subject::Edge,
                 id: edge.id.clone(),
                 version: edge.version,
@@ -833,68 +837,40 @@ impl CarriedRow {
     }
 }
 
-// Holds no content: a log can hold any number of events of one row, each with the whole of it.
-pub(crate) enum LogEvent {
-    Row { kind: String, row: CarriedRow },
-    Rows(RowsEvent),
+/// Records what an event of the log shows, read on from the copy's cursor to the head.
+pub(crate) fn logged_seen(conn: &Connection, row: &CarriedRow) -> Result<(), CoreError> {
+    let life = life_of(conn, &row.kind, row.subject, &row.id)?;
+    // Such a log holds each move this device made at its own time, so a later one at the same version is another client's.
+    row_seen(conn, row, life.as_deref(), !in_folder(conn)?)
 }
 
-impl LogEvent {
-    pub(crate) fn of(kind: &str, mut payload: EventPayload) -> Option<Self> {
-        if let Some(mut rows) = payload.rows.take() {
-            for row in &mut rows.rows {
-                row.values = None;
-            }
-            return Some(Self::Rows(rows));
-        }
-        CarriedRow::of(&payload).map(|row| Self::Row {
-            kind: kind.to_string(),
-            row,
-        })
-    }
-
-    pub(crate) fn named_in(&self, asked: &HashSet<String>) -> bool {
-        match self {
-            Self::Rows(rows) => asked.contains(&rows.item.id),
-            Self::Row { row, .. } => {
-                asked.contains(&row.id)
-                    || row
-                        .source_id
-                        .as_ref()
-                        .is_some_and(|key| asked.contains(key))
-            }
-        }
-    }
-
-    pub(crate) fn record(&self, conn: &Connection) -> Result<(), CoreError> {
-        match self {
-            Self::Rows(rows) => crate::restored_rows::seen_by(conn, rows),
-            Self::Row { kind, row } => {
-                let life = life_of(conn, kind, row.subject, &row.id)?;
-                // Read on from the cursor to the head, the log holds each move this device made at its own time, so a later one at the same version is another client's.
-                row_seen(conn, kind, row, life.as_deref(), !in_folder(conn)?)
-            }
-        }
-    }
-}
-
-/// The rows of each answer no event has shown and of each write that waits for its answer, by ID or by the `source_id` of a create. Where there are any, also the items with table rows set aside, which another client's later change lets go.
+/// The items and edges of each answer no event has shown and of each write that waits for its answer, by ID or by the `source_id` of a create.
 pub(crate) fn asked_of_the_log(conn: &Connection) -> Result<HashSet<String>, CoreError> {
     let asked = conn
         .prepare_cached(&format!(
-            "WITH asked (id) AS (
-               SELECT id FROM answer_receipts WHERE seen = 0
-               UNION SELECT item_id FROM row_receipts WHERE seen = 0
-               UNION SELECT item_id FROM queue WHERE sent = 1 AND {WAITING}
-               UNION SELECT edge_id FROM queue WHERE sent = 1 AND {WAITING}
-               UNION {KEYED_CREATES} AND {WAITING})
-             SELECT id FROM asked WHERE id IS NOT NULL
-             UNION SELECT item_id FROM aside_tables WHERE EXISTS (SELECT 1 FROM asked)
-             UNION SELECT item_id FROM held_tables WHERE EXISTS (SELECT 1 FROM asked)"
+            "SELECT id FROM answer_receipts WHERE seen = 0
+             UNION SELECT coalesce(edge_id, item_id) FROM queue
+              WHERE sent = 1 AND {WAITING} AND kind NOT IN ('write_rows', 'undo_rows')
+             UNION {KEYED_CREATES} AND {WAITING}"
         ))?
         .query_map([], |row| row.get(0))?
+        .filter_map(Result::transpose)
         .collect::<Result<_, _>>()?;
     Ok(asked)
+}
+
+pub(crate) fn names_any(asked: &HashSet<String>, payload: &EventPayload) -> bool {
+    match (&payload.item, &payload.edge) {
+        (Some(item), _) => {
+            asked.contains(&item.id)
+                || item
+                    .source_id
+                    .as_ref()
+                    .is_some_and(|key| asked.contains(key))
+        }
+        (None, Some(edge)) => asked.contains(&edge.id),
+        (None, None) => false,
+    }
 }
 
 /// The unseen receipts of an item or an edge that an event shows the server holds, recording nothing.
@@ -904,15 +880,14 @@ pub(crate) fn shown_by(
     payload: &EventPayload,
     life: Option<&str>,
 ) -> Result<Vec<Receipt>, CoreError> {
-    match CarriedRow::of(payload) {
-        Some(row) => shown_to(conn, kind, &row, life, false),
+    match CarriedRow::of(kind, payload) {
+        Some(row) => shown_to(conn, &row, life, false),
         None => Ok(Vec::new()),
     }
 }
 
 fn shown_to(
     conn: &Connection,
-    kind: &str,
     row: &CarriedRow,
     life: Option<&str>,
     whole_log: bool,
@@ -921,8 +896,8 @@ fn shown_to(
         version: row.version,
         updated_at: row.updated_at.clone(),
     };
-    let gone = removes_row(kind);
-    let removed = gone || kind == "item.trashed";
+    let gone = removes_row(&row.kind);
+    let removed = gone || row.kind == "item.trashed";
     let shows = |receipt: &Receipt| {
         // `device/fingerprint-missing-compared`: a receipt kept with no fingerprint is shown by number and time.
         let at_or_after = receipt
@@ -1689,14 +1664,14 @@ pub(crate) fn anchor(conn: &Connection) -> Result<Option<(u64, String)>, CoreErr
     Ok(held.and_then(|(id, print)| Some((u64::try_from(id).ok()?, print))))
 }
 
-/// Keeps the events taken before their answers, so only for a copy whose place in the log was just proven.
-pub(crate) fn forget_proven_anchor(conn: &Connection) -> Result<(), CoreError> {
+/// Keeps the events taken before their answers, so only where the copy's place in the log is proven, or kept to be proven.
+pub(crate) fn forget_anchor_alone(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_cached("DELETE FROM event_anchor", [])?;
     Ok(())
 }
 
 pub(crate) fn forget_anchor(conn: &Connection) -> Result<(), CoreError> {
-    forget_proven_anchor(conn)?;
+    forget_anchor_alone(conn)?;
     forget_events_taken(conn)
 }
 

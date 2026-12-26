@@ -804,8 +804,8 @@ const refilled = async (w: World): Promise<void> => {
   value(await w.device.hydrate(["core.note"], "library"));
 };
 
-/** Sends a create under the natural key of an item another client made. */
-async function landed(w: World, send: () => Promise<unknown>): Promise<string> {
+/** Sends a create under the natural key of an item another client made, and loses the answer. */
+async function landed(w: World): Promise<string> {
   const theirs = await w.client().createItem({
     type: "core.note",
     tier: "library",
@@ -823,12 +823,39 @@ async function landed(w: World, send: () => Promise<unknown>): Promise<string> {
     }),
   );
   expect(queued.item_id).not.toBe(id);
-  await send();
+  await answerLost(w, async () => {});
   expect(await title(w.client(), id)).toBe("mine");
   return id;
 }
 
-/** Each has this device write to an item or link, a hydration fill the copy past the write's event, and another client remove what was written. */
+/** Loses the answer to what `does` queues, has a catch-up take its event, and expires the copy: another client moves a note to another folder, which changes the reach. */
+async function takenThenExpired(
+  w: World,
+  does: () => Promise<unknown>,
+): Promise<void> {
+  const [one, other, filed] = [
+    await note(w.client(), "one folder"),
+    await note(w.client(), "another folder"),
+    await note(w.client(), "filed"),
+  ];
+  const parent = await w.client().createEdge({
+    from_id: one.id,
+    to_id: filed.id,
+    edge_type: "parent-of",
+  });
+  expect(parent.ok, JSON.stringify(parent.error)).toBe(true);
+  await answerLost(w, does);
+  value(await w.device.catchUp());
+  const moved = await w.client().updateEdge(parent.data.edge.id, {
+    properties: {},
+    version: 1,
+    from_id: other.id,
+  });
+  expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+  expect(expired(await w.device.catchUp())).toBe("copy_expired");
+}
+
+/** Each has this device write to an item or link, a hydration fill the copy past the write's event, and another client change or remove what was written. */
 const PASSED: Record<string, (w: World, id: string) => Promise<void>> = {
   "an edit of an item another client then changed and moved to the bin": async (
     w,
@@ -856,76 +883,47 @@ const PASSED: Record<string, (w: World, id: string) => Promise<void>> = {
       expect((await w.client().deleteItem(id)).ok).toBe(true);
       await sent(w.device);
     },
-  "a create that landed on another client's item, which that client then changed and purged":
-    async (w) => {
-      const id = await landed(w, () => sent(w.device));
-      await retitledThere(w, id, [2]);
-      await purgedThere(w, id);
-      await refilled(w);
-    },
   "a create answered after the hydration, that landed on another client's item, which that client then changed and moved to the bin":
     async (w) => {
-      const id = await landed(w, () => answerLost(w, async () => {}));
+      const id = await landed(w);
       await refilled(w);
       await retitledThere(w, id, [2]);
       expect((await w.client().deleteItem(id)).ok).toBe(true);
       await sent(w.device);
     },
-  "an item outside the copy's slice, which another client then changed and purged":
-    async (w) => {
-      const { item_id } = value(
-        await w.device.create({
-          type: "core.note",
-          tier: "feed",
-          properties: { title: "mine" },
-        }),
-      );
-      const id = item_id ?? "";
-      await sent(w.device);
-      await retitledThere(w, id, [1]);
-      await purgedThere(w, id);
+  "an edit of a link whose event came before the copy expired and whose answer came after the hydration, which another client then changed":
+    async (w, id) => {
+      const link = await w.client().createEdge({
+        from_id: id,
+        to_id: (await note(w.client(), "to")).id,
+        edge_type: "references",
+      });
+      expect(link.ok, JSON.stringify(link.error)).toBe(true);
+      const edge = link.data.edge.id;
+      value(await w.device.catchUp());
+      const weighed = { properties: { weight: 1 }, version: 1 };
+      await takenThenExpired(w, () => w.device.updateEdge(edge, weighed));
       await refilled(w);
+      const theirs = await w
+        .client()
+        .updateEdge(edge, { properties: { weight: 2 }, version: 2 });
+      expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+      await sent(w.device);
     },
-  "an edit of a link another client then changed and deleted": async (
-    w,
-    id,
-  ) => {
-    const to = await note(w.client(), "to");
-    const link = await w.client().createEdge({
-      from_id: id,
-      to_id: to.id,
-      edge_type: "references",
-    });
-    expect(link.ok, JSON.stringify(link.error)).toBe(true);
-    value(await w.device.catchUp());
-    const edge = link.data.edge.id;
-    value(
-      await w.device.updateEdge(edge, {
-        properties: { weight: 1 },
-        version: 1,
-      }),
-    );
-    await sent(w.device);
-    const theirs = await w
-      .client()
-      .updateEdge(edge, { properties: { weight: 2 }, version: 2 });
-    expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
-    expect((await w.client().deleteEdge(edge)).ok).toBe(true);
-    await refilled(w);
-  },
+  "an edit whose event came before the copy expired and whose answer came after the hydration, of an item another client then changed and moved to the bin":
+    async (w, id) => {
+      await takenThenExpired(w, () => edit(w, id, "mine"));
+      await refilled(w);
+      await retitledThere(w, id, [2]);
+      expect((await w.client().deleteItem(id)).ok).toBe(true);
+      await sent(w.device);
+    },
 };
 
-const ROWS = [
-  "a row another client changed before the hydration",
-  "a row another client changed between the hydration and the fill of its table",
-  "a row answered after the hydration, which another client changed before the hydration",
-  "a row answered after the hydration, whose event a catch-up took and which another client changed before the hydration",
-  "five hundred rows, one of which another client changed before the hydration",
-  "a row this device and then another client changed between the hydration and the fill of its table",
-] as const;
+const PASSES = Object.keys(PASSED);
 
 describe("a write whose event a hydration passes before a catch-up takes it", () => {
-  it.each(Object.keys(PASSED))(
+  it.each(PASSES)(
     "queues nothing of %s, with no restore",
     async (how) => {
       const w = await world("passed");
@@ -941,70 +939,14 @@ describe("a write whose event a hydration passes before a catch-up takes it", ()
     TIMEOUT,
   );
 
-  async function held(w: World, row: string, label: string) {
-    const { type, items } = await steps(w.client(), label, [[put(row, 1)]]);
-    value(await w.device.hydrate([type], "library"));
-    value(await w.device.holdTable(type, "steps"));
-    value(await w.device.catchUp());
-    const again = async (between = async () => {}): Promise<void> => {
-      value(await w.device.hydrate([type], "library"));
-      await between();
-      value(await w.device.fillTables());
-    };
-    return { type, item: items[0] ?? "", again };
-  }
-
-  it.each(ROWS)(
-    "queues nothing of %s, with no restore",
-    async (how) => {
-      const w = await world("passed-row");
-      const row = uuidv7();
-      const { item, again } = await held(w, row, "passed-row");
-
-      if (how.startsWith("a row this device")) {
-        await again(async () => {
-          await patched(w, item, row, 100);
-          await sent(w.device);
-          await theirs(w, item, row, 50);
-        });
-      } else if (how.startsWith("five hundred")) {
-        const more = Array.from({ length: 499 }, () => put(uuidv7(), 2));
-        const wide = [put(row, 100), ...more].map((op) => ({
-          ...op,
-          values: { ...(op.values as object), note: "words ".repeat(40) },
-        }));
-        value(await w.device.writeRows(item, "steps", wide));
-        await sent(w.device);
-      } else if (how.includes("answered after")) {
-        await answerLost(w, () => patched(w, item, row, 100));
-        if (how.includes("a catch-up took")) value(await w.device.catchUp());
-      } else {
-        await patched(w, item, row, 100);
-        await sent(w.device);
-      }
-      if (how.includes("before the hydration")) await theirs(w, item, row, 50);
-      await again(async () => {
-        if (how.startsWith("a row another client changed between"))
-          await theirs(w, item, row, 50);
-      });
-      await sent(w.device);
-
-      expect(expired(await w.device.catchUp())).toBe("caught up");
-      await again();
-      expect(await blocked(w)).toEqual([]);
-    },
-    TIMEOUT,
-  );
-
   it(
-    "keeps the row and the edit where the hydration ended at any of its requests, a restore then lost both and another client changed them",
+    "keeps the edit where the hydration ended at any of its requests, a restore then lost it and another client changed the item",
     async () => {
       const w = await world("passed-ended");
-      const row = uuidv7();
-      const { type, item } = await held(w, row, "passed-ended");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
       const image = await w.image();
-      await patched(w, item, row, 100);
-      await edit(w, item, "mine");
+      await edit(w, id, "mine");
       await sent(w.device);
       const ended = (requests: number) => {
         const store = newStore("passed-ended");
@@ -1020,38 +962,67 @@ describe("a write whose event a hydration passes before a catch-up takes it", ()
       const copies = [];
       for (let requests = 0; ; requests += 1) {
         const copy = ended(requests);
-        if ((await copy.hydrate([type], "library")).ok) break;
+        if ((await copy.hydrate(["core.note"], "library")).ok) break;
         copies.push(copy);
       }
       w.answerInstead(() => undefined);
       expect(copies.length).toBeGreaterThan(5);
 
       await w.restore(image);
-      await theirs(w, item, row, 50);
-      await retitledThere(w, item, [1]);
+      await retitledThere(w, id, [1]);
 
       for (const [requests, copy] of copies.entries()) {
         if (!(await copy.catchUp()).ok)
-          value(await copy.hydrate([type], "library"));
-        value(await copy.fillTables());
+          value(await copy.hydrate(["core.note"], "library"));
         expect(
           (await queue(copy)).map((write) => [write.kind, write.reason]),
           `ended after ${String(requests)} requests`,
-        ).toEqual([
-          ["update_item", "server_restored"],
-          ["write_rows", "server_restored"],
-        ]);
+        ).toEqual([["update_item", "server_restored"]]);
       }
+    },
+    TIMEOUT,
+  );
+});
+
+describe("a row written between a hydration and the fill of its table", () => {
+  async function held(w: World, row: string, label: string) {
+    const { type, items } = await steps(w.client(), label, [[put(row, 1)]]);
+    value(await w.device.hydrate([type], "library"));
+    value(await w.device.holdTable(type, "steps"));
+    value(await w.device.catchUp());
+    const again = async (between = async () => {}): Promise<void> => {
+      value(await w.device.hydrate([type], "library"));
+      await between();
+      value(await w.device.fillTables());
+    };
+    return { item: items[0] ?? "", again };
+  }
+
+  it(
+    "queues nothing where another client changed it before the fill, with no restore",
+    async () => {
+      const w = await world("between-fill");
+      const row = uuidv7();
+      const { item, again } = await held(w, row, "between-fill");
+
+      await again(async () => {
+        await patched(w, item, row, 100);
+        await sent(w.device);
+        await theirs(w, item, row, 50);
+      });
+
+      expect(expired(await w.device.catchUp())).toBe("caught up");
+      expect(await blocked(w)).toEqual([]);
     },
     TIMEOUT,
   );
 
   it(
-    "keeps a row changed between a hydration and the fill of its table, where a restore then lost it",
+    "keeps it once where a restore lost it before the fill",
     async () => {
-      const w = await world("passed-refilled");
+      const w = await world("between-restored");
       const row = uuidv7();
-      const { item, again } = await held(w, row, "passed-refilled");
+      const { item, again } = await held(w, row, "between-restored");
       const image = await w.image();
       await again(async () => {
         await patched(w, item, row, 100);
@@ -1064,29 +1035,6 @@ describe("a write whose event a hydration passes before a catch-up takes it", ()
       await again();
 
       expect(await blocked(w)).toEqual([["write_rows", "server_restored"]]);
-    },
-    TIMEOUT,
-  );
-
-  it(
-    "keeps the row and the edit where a restore lost both and another client then changed them",
-    async () => {
-      const w = await world("passed-restored");
-      const row = uuidv7();
-      const { item, again } = await held(w, row, "passed-restored");
-      const image = await w.image();
-      await patched(w, item, row, 100);
-      await edit(w, item, "mine");
-      await sent(w.device);
-
-      await w.restore(image);
-      await theirs(w, item, row, 50);
-      await again();
-
-      expect(await blocked(w)).toEqual([
-        ["update_item", "server_restored"],
-        ["write_rows", "server_restored"],
-      ]);
     },
     TIMEOUT,
   );

@@ -87,6 +87,8 @@ export interface World {
   dropHeader(name: string | undefined): void;
   /** Sends on the first `events` events of each event stream, then keeps it open and sends no more, as a link too slow for the rest does; `undefined` sends every stream whole again. */
   cutStreams(events: number | undefined): void;
+  /** Empties the item of each event of the kind named, which no release can then read; `undefined` sends every event whole again. */
+  spoilEvents(name: string | undefined): void;
   /** Changes the JSON body of an answer the server gave, keeping its status; `undefined` leaves it as it was. */
   rewriteAnswers(rewrite: Rewrite): void;
 }
@@ -104,10 +106,11 @@ interface Answered {
   headers?: Record<string, string>;
 }
 
-/** Passes a stream's frames on until `events` of them carried an event of the log. */
-async function* cutAfter(
+/** Passes a stream's frames on until `events` of them carried an event of the log, the item of each event of the kind `spoiled` emptied. */
+async function* framesOf(
   stream: AsyncIterable<Uint8Array>,
   events: number,
+  spoiled: string | undefined,
 ): AsyncGenerator<string> {
   const decoder = new TextDecoder();
   let held = "";
@@ -121,7 +124,9 @@ async function* cutAfter(
         if (left === 0) return;
         left -= 1;
       }
-      yield `${frame}\n\n`;
+      const spoils = frame.split("\n").includes(`event: ${String(spoiled)}`);
+      const data = JSON.stringify({ event_type: spoiled, item: {} });
+      yield `${spoils ? frame.replace(/^data:.*$/m, `data: ${data}`) : frame}\n\n`;
     }
   }
 }
@@ -148,6 +153,7 @@ export async function world(
   let rewrite: Rewrite = () => undefined;
   let dropped: string | undefined;
   let cut: number | undefined;
+  let spoiled: string | undefined;
   let contract: string | null = null;
   const sent: string[] = [];
   const rowWrites: World["rowWrites"] = [];
@@ -234,10 +240,10 @@ export async function world(
         response.end();
         return;
       }
-      if (cut !== undefined && path === "/events") {
-        for await (const frame of cutAfter(answer.body as never, cut)) {
-          response.write(frame);
-        }
+      if (path === "/events" && (cut ?? spoiled) !== undefined) {
+        const frames = framesOf(answer.body as never, cut ?? Infinity, spoiled);
+        for await (const frame of frames) response.write(frame);
+        if (cut === undefined) response.end();
         return;
       }
       const stream = Readable.fromWeb(answer.body as never);
@@ -322,6 +328,9 @@ export async function world(
     },
     cutStreams(events) {
       cut = events;
+    },
+    spoilEvents(name) {
+      spoiled = name;
     },
     dropHeader(name) {
       dropped = name?.toLowerCase();

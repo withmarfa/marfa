@@ -57,6 +57,9 @@ pub(crate) struct LogProgress {
     pub(crate) cursor: String,
     pub(crate) fingerprint: Option<String>,
     pub(crate) print: String,
+    /// The log holds an event before it that this release could not read.
+    #[serde(default)]
+    pub(crate) unread: bool,
 }
 
 impl LogProgress {
@@ -66,6 +69,7 @@ impl LogProgress {
             cursor,
             fingerprint: fingerprint.filter(|print| valid_event_fingerprint(print)),
             print: super::restored::event_print(kind, payload),
+            unread: false,
         }
     }
 

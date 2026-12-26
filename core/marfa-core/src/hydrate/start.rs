@@ -6,7 +6,7 @@ use crate::http::Http;
 use crate::model::{HydrateRestart, SliceTier};
 use crate::restored::Opening;
 use crate::slice::SliceQuery;
-use crate::store::{self, restored::LogEvent};
+use crate::store::{self, restored::CarriedRow};
 use crate::{Core, Result};
 use marfa_rules::wire::WireCatalog;
 
@@ -132,7 +132,7 @@ pub(super) fn checks_another_reach(
 /// What reading the log from the position an expiry kept found.
 pub(super) struct Checked {
     pub(super) went: Option<HydrateRestart>,
-    /// The log still holds the position, and under another reach showed the receipts each event since it names.
+    /// The log still holds the position, and where it was read on, every event since could be read.
     pub(super) proven: bool,
     /// A replay, in this attempt or an earlier one whose progress this attempt proved, marked receipts seen.
     pub(super) replayed: bool,
@@ -152,7 +152,7 @@ pub(super) fn position_checked(
         proven: false,
         replayed: false,
     };
-    let (position, replays) = {
+    let (position, replays, another_reach) = {
         let conn = core.conn()?;
         // A refill compares its own cursor, and a restore already found keeps the copy aside.
         if store::refilling(&conn)? || store::restored::restore_held(&conn)? {
@@ -162,13 +162,9 @@ pub(super) fn position_checked(
         else {
             return Ok(unproven);
         };
-        let replays = match store::restored::in_folder(&conn)? {
-            true => {
-                checks_another_reach(&conn, instance, fence)? && store::restored::any_unseen(&conn)?
-            }
-            false => asks_the_log(&conn)?,
-        };
-        (position, replays)
+        let another_reach = checks_another_reach(&conn, instance, fence)?;
+        let replays = another_reach && store::restored::any_unseen(&conn)? || asks_the_log(&conn)?;
+        (position, replays, another_reach)
     };
     // Progress exists only where a replay committed seen marks with it, so proving the log from it proves those marks too.
     let replayed_before = position.progress.is_some();
@@ -177,20 +173,20 @@ pub(super) fn position_checked(
         return Ok(unproven);
     }
     let mut opening = Opening::compared(&cursor, fingerprint, anchor)?;
-    let went = if replays {
-        super::replay::replayed(core, http, head, stop)?
+    let read = if replays {
+        super::replay::replayed(core, http, head, another_reach, stop)?
     } else {
-        log_held(http, &mut opening, &cursor, stop)?
+        log_held(http, &mut opening, &cursor, stop)?.map_or(Ok(true), Err)
     };
-    Ok(match went {
-        None => Checked {
+    Ok(match read {
+        Ok(whole) => Checked {
             went: None,
-            proven: true,
+            proven: whole,
             replayed: replays || replayed_before,
         },
-        Some(HydrateRestart::HeadAgedOut) => unproven,
-        went => Checked {
-            went,
+        Err(HydrateRestart::HeadAgedOut) => unproven,
+        Err(went) => Checked {
+            went: Some(went),
             proven: false,
             replayed: false,
         },
@@ -216,7 +212,7 @@ pub(super) struct LogSince {
     /// The log still holds the copy's cursor.
     pub(super) proven: bool,
     /// Set where the log was read on to the head: what the transaction that replaces the cursor has yet to record of it.
-    pub(super) shown: Option<Vec<LogEvent>>,
+    pub(super) shown: Option<Vec<CarriedRow>>,
 }
 
 /// `device/hydrate-log-checked`, for the cursor the copy holds.
@@ -268,9 +264,9 @@ pub(super) fn start_compared(
         return Ok(planned);
     };
     let went = match place {
-        Some(place) => match super::replay::shown_since(core, http, place, built.cursor, stop)? {
-            Ok(events) => {
-                log.shown = Some(events);
+        Some(place) => match super::replay::logged_since(core, http, place, built.cursor, stop)? {
+            Ok(rows) => {
+                log.shown = Some(rows);
                 None
             }
             Err(went) => Some(went),
@@ -350,7 +346,7 @@ pub(super) fn refill_compared(
     };
     let mut opening = Opening::compared(&cursor, fingerprint, anchor)?;
     let went = match asks {
-        true => super::replay::replayed(core, http, head, stop)?,
+        true => super::replay::replayed(core, http, head, false, stop)?.err(),
         false => log_held(http, &mut opening, &cursor, stop)?,
     };
     log.proven = went.is_none();

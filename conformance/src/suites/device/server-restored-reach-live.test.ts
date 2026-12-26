@@ -439,9 +439,12 @@ describe("a server not restored, where the reach changed", () => {
     TIMEOUT,
   );
 
-  it(
-    "keeps nothing of an item this device edited that another client moved to a type the key does not read",
-    async () => {
+  it.each([
+    "the device reads the edit's event",
+    "the device cannot read the edit's event",
+  ])(
+    "keeps nothing of an item this device edited that another client moved to a type the key does not read, where %s",
+    async (reads) => {
       const w = await world("reach-moved-retyped");
       const edited = await note(w.client(), "before the edit");
       const device = w.deviceWith(
@@ -467,6 +470,7 @@ describe("a server not restored, where the reach changed", () => {
       expect(retyped.ok, JSON.stringify(retyped.error)).toBe(true);
       await expiredByReach(device);
 
+      if (reads.includes("cannot")) w.spoilEvents("item.updated");
       value(await device.hydrate(["core.note"], "library"));
       expect(
         await queue(device),

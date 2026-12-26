@@ -283,6 +283,7 @@ fn a_check_after_a_replay_compares_purges_from_the_position_the_expiry_kept() {
             cursor: "60".into(),
             fingerprint: Some("fedcba9876543210fedcba9876543210".into()),
             print: "later".into(),
+            unread: false,
         },
     )
     .unwrap();

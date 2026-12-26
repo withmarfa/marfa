@@ -267,7 +267,6 @@ pub(crate) fn drop_item(conn: &Connection, item: &str) -> Result<()> {
 pub(crate) fn owe_again(conn: &Connection) -> Result<()> {
     crate::restored_rows::hold_named(conn, None)?;
     crate::row_writes::forget_all(conn)?;
-    crate::row_writes::forget_seen(conn)?;
     conn.execute_batch(
         "DELETE FROM table_rows;
          DELETE FROM rows_reread;
