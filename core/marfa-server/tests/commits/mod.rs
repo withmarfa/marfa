@@ -2,7 +2,7 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
-/// Its mark changes when another connection commits, and only then.
+// Its mark changes when another connection commits, and only then.
 pub struct Commits(Connection);
 
 impl Commits {

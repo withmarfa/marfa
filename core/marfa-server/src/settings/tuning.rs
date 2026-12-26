@@ -15,7 +15,7 @@ pub struct Tuning {
     pub write_wait: Duration,
     pub upload_idle: Duration,
     pub body_deadline: Duration,
-    /// How long a store may send nothing of a blob or a backup the server reads from it.
+    // How long a store may send nothing of a blob or a backup the server reads from it.
     pub blob_read_idle: Duration,
     pub response_idle: Duration,
     pub inbound_idle: Duration,

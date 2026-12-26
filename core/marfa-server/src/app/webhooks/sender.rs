@@ -561,7 +561,11 @@ mod tests {
         let passes = *app.db.commits().borrow() - before;
         assert!((3..=8).contains(&passes), "{passes} passes");
         assert_eq!(app.db.read(store::position).await.unwrap(), Some(0));
-        run_sql(&app, "DROP TRIGGER commit_fails").await;
+        run_sql(
+            &app,
+            "DROP TRIGGER commit_fails; INSERT INTO commit_parent VALUES (2)",
+        )
+        .await;
         reaches(&app, 1).await;
         app.webhooks.stop();
     }
@@ -627,7 +631,11 @@ mod tests {
         let refused = app.faults.list()[0].fired;
         assert!((3..=16).contains(&refused), "{refused} reads");
         app.faults.clear(None);
-        run_sql(&app, "DROP TRIGGER commit_fails").await;
+        run_sql(
+            &app,
+            "DROP TRIGGER commit_fails; INSERT INTO commit_parent VALUES (2)",
+        )
+        .await;
         reaches(&app, 1).await;
         app.webhooks.stop();
     }
