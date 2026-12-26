@@ -306,6 +306,22 @@ If a bundle's `connector.sign_in` names in `client_id_setting`, `client_secret_s
 
 **Tests:** `compliance/plugin-connectors.test.ts › refuses 400 validation_error a connector section with an unknown key, no kinds, a kind type outside the bundle, a choice with no choices, a secret with a default or a sign-in naming an undeclared setting, naming each path and installing nothing`.
 
+### `plugins/connector-sign-in-client-id`
+
+If a bundle's `connector.sign_in` names in `client_id_setting` a setting whose `secret` is `true`, then the server MUST answer `400 validation_error` with `details.errors` naming `/connector/sign_in/client_id_setting`.
+
+**Reason:** the address a sign-in starts at shows the client ID (`plugins/sign-in-url`), and the value of a secret setting is shown nowhere.
+
+**Tests:** `compliance/plugin-connectors.test.ts › refuses 400 validation_error a sign-in whose client ID is a secret setting, or two of whose settings are one, naming the field and installing nothing`.
+
+### `plugins/connector-sign-in-distinct`
+
+If a bundle's `connector.sign_in` names one setting in both `client_secret_setting` and `token_setting`, then the server MUST answer `400 validation_error` with `details.errors` naming `/connector/sign_in/token_setting`.
+
+**Reason:** the refresh token a sign-in stores would replace the client secret that the next request to the provider needs.
+
+**Tests:** `compliance/plugin-connectors.test.ts › refuses 400 validation_error a sign-in whose client ID is a secret setting, or two of whose settings are one, naming the field and installing nothing`.
+
 ### `plugins/connector-code-url`
 
 If a bundle's `connector.code` gives a `url` that is not an absolute address with the scheme `https` and a host, that holds a user name or a password, or that is longer than 2048 characters, then the server MUST answer `400 validation_error` with `details.errors` naming `/connector/code/url`.
@@ -1213,6 +1229,14 @@ Where the server was built without test hooks, the server MUST answer the `url` 
 If a caller sends `POST /plugins/{name}/connector/sign-in` or `GET /plugins/{name}/connector/sign-in` for a plugin whose connector declares no `sign_in`, then the server MUST answer `409 connector_sign_in_not_declared` with `details.plugin`.
 
 **Tests:** `compliance/connector-sign-in.test.ts › refuses 409 a start while the client ID or secret is unset, naming each, and for a connector that declares no sign-in`.
+
+### `plugins/sign-in-client-id-secret`
+
+If a caller holding `connectors.manage` sends `POST /plugins/{name}/connector/sign-in` for a plugin whose connector's `client_id_setting` names a setting whose `secret` is `true`, then the server MUST answer `409 connector_sign_in_not_declared` with `details.plugin`.
+
+**Reason:** an install refuses such a plugin (`plugins/connector-sign-in-client-id`), but a restore keeps one (`archive/restore-plugin-history`). The server runs it and every other plugin, and a sign-in for it waits for a newer version that names another setting.
+
+**Tests:** `compliance/connector-sign-in.test.ts › answers 409 connector_sign_in_not_declared to a start for a plugin a restore brought whose client ID is a secret setting, showing nothing of it, and starts the sign-in of the plugin beside it`.
 
 ### `plugins/sign-in-settings-missing`
 

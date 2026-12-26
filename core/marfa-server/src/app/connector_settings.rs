@@ -320,6 +320,13 @@ pub(crate) fn for_sign_in(tx: &Transaction<'_>, plugin: &str) -> Result<ForSignI
 }
 
 impl ForSignIn {
+    pub(crate) fn seals(&self, name: &str) -> bool {
+        self.held
+            .declared
+            .iter()
+            .any(|setting| setting.name == name && setting.secret)
+    }
+
     pub(crate) fn text(&self, name: &str, sealer: &Sealer) -> Result<Option<String>> {
         let Some(setting) = self.held.declared.iter().find(|held| held.name == name) else {
             return Ok(None);

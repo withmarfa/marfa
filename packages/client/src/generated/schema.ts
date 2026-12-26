@@ -10626,11 +10626,11 @@ export interface components {
             provider: "google";
             /** @description The scopes the sign-in asks the service for. */
             scopes: string[];
-            /** @description The name of the setting that holds the OAuth client ID. */
+            /** @description The name of the setting that holds the OAuth client ID. It can't be a secret setting, because the address a sign-in starts at shows the client ID. */
             client_id_setting: string;
             /** @description The name of the secret setting that holds the OAuth client secret. */
             client_secret_setting: string;
-            /** @description The name of the secret setting that holds the token the sign-in gets. */
+            /** @description The name of the secret setting that holds the token the sign-in gets. It can't be the setting `client_secret_setting` names. */
             token_setting: string;
         };
         /** @description Where a connector runs. */
@@ -27853,7 +27853,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `connector_sign_in_not_declared`: the plugin's connector declares no `sign_in`.
+             * @description - `connector_sign_in_not_declared`: the plugin's connector declares no `sign_in`, or keeps its client ID in a secret setting.
              *     - `connector_sign_in_settings_missing`: the client ID or client secret setting holds no value Marfa can read; `details.settings` names each.
              *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written.
              */

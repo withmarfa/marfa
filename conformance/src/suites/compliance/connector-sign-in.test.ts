@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
-import { listEntries } from "../../utils/archive.js";
+import { editLineFile, listEntries, ndjson } from "../../utils/archive.js";
 import { ownerOf } from "../../utils/backups.js";
 import {
   bootFreshServer,
@@ -1070,6 +1070,62 @@ describe("what a sign-in shows and keeps", () => {
       expect(text.includes(held), held).toBe(false);
     }
   });
+});
+
+describe("a plugin installed before the rules for a sign-in's settings", () => {
+  it(
+    "answers 409 connector_sign_in_not_declared to a start for a plugin a restore brought whose client ID is a secret setting, showing nothing of it, and starts the sign-in of the plugin beside it",
+    async () => {
+      const broken = await ready("restored-broken");
+      const sound = await ready("restored-sound");
+      const exported = await owner.exportArchive({ state: "any" });
+      expect(exported.status, JSON.stringify(exported.error)).toBe(200);
+      const archive = editLineFile(exported.data, "instance", (text) =>
+        ndjson(
+          text
+            .split("\n")
+            .filter((line) => line !== "")
+            .map((line) => JSON.parse(line) as Record<string, any>)
+            .map((line) => {
+              const settings = line.plugin?.bundle?.connector?.settings as
+                Entry[] | undefined;
+              if (line.plugin?.name !== broken.name) return line;
+              settings!.find((entry) => entry.name === "client_id")!.secret =
+                true;
+              return line;
+            }),
+        ),
+      );
+      const target = await bootFreshServer("connector-sign-in-restored");
+      try {
+        const local = ownerOf(target);
+        const restored = await local.restoreArchive(archive);
+        expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+        const hidden = `hidden-${randomUUID()}`;
+        for (const { name } of [broken, sound]) {
+          const set = await local.setConnectorSettings(name, {
+            client_id: hidden,
+            client_secret: `GOCSPX-${randomUUID()}`,
+          });
+          expect(set.status, JSON.stringify(set.error)).toBe(200);
+        }
+        const refused = await local.startConnectorSignIn(broken.name);
+        expect(refused.status, JSON.stringify(refused.data)).toBe(409);
+        expect(refused.error?.error.code).toBe(
+          "connector_sign_in_not_declared",
+        );
+        expect(refused.error?.error.details).toEqual({ plugin: broken.name });
+        expect(JSON.stringify(refused.error)).not.toContain(hidden);
+        // The witness: the same value, in a setting that is no secret, is in the address.
+        const begun = await local.startConnectorSignIn(sound.name);
+        expect(begun.status, JSON.stringify(begun.error)).toBe(201);
+        expect(begun.data.url).toContain(hidden);
+      } finally {
+        await target.stop();
+      }
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
 });
 
 describe("the callback's limit", () => {
