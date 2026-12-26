@@ -590,16 +590,23 @@ impl Folder {
         walked: &'a [(WalkRoute, String)],
     ) -> impl Iterator<Item = Flagged> + 'a {
         let mut retained = self.retained_reasons();
-        walked.iter().map(move |(_, path)| Flagged {
-            path: path.clone(),
-            flag: "kept",
-            reason: retained.remove(path).unwrap_or_else(|| "Marfa moved this file out of its path and could not tell whether it holds a change; check it, and delete it when it is not needed".into()),
-            item: None,
-            over_limit: false,
+        walked.iter().filter_map(move |(_, path)| {
+            let reason = match retained.remove(path) {
+                Some(reason) => reason?,
+                None => "Marfa moved this file out of its path and could not tell whether it holds a change; check it, and delete it when it is not needed".into(),
+            };
+            Some(Flagged {
+                path: path.clone(),
+                flag: "kept",
+                reason,
+                item: None,
+                over_limit: false,
+            })
         })
     }
 
-    fn retained_reasons(&self) -> HashMap<String, String> {
+    // None for a text the person chose to keep, which only `folders kept` lists.
+    fn retained_reasons(&self) -> HashMap<String, Option<String>> {
         let Ok(rows) = self.core.conn().and_then(|conn| state::retained(&conn)) else {
             return HashMap::new();
         };
@@ -614,7 +621,7 @@ impl Folder {
                     } else {
                         retained::retained_reason(&from, retained)
                     };
-                    (path, reason)
+                    (path, (!retained.lasting).then_some(reason))
                 }
                 Err(row) => {
                     let path = joined(&row.aside, &row.kept);
@@ -623,7 +630,7 @@ impl Folder {
                     } else {
                         retained::UNREAD.into()
                     };
-                    (path, reason)
+                    (path, Some(reason))
                 }
             })
             .collect()

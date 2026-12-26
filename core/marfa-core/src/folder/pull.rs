@@ -476,6 +476,64 @@ impl Folder {
         }
     }
 
+    // Writes the item to the file it is bound at, and to no other. Answers what a later pull does instead, where it can't.
+    pub(super) fn write_alone(&self, item_id: &str) -> Result<Option<String>> {
+        let _log = self.core.long_log()?;
+        if crate::store::restored::stream_unchecked(&*self.core.conn()?)? {
+            return Err(CoreError::StreamIncomplete {
+                reason: CHECKS_PENDING.into(),
+                server: None,
+            });
+        }
+        self.refuse_while_unread()?;
+        let settings = self.settings()?;
+        let (item, bound) = {
+            let conn = self.core.conn()?;
+            let item = crate::store::item_by_id(&conn, item_id)?;
+            (item, state::bound_to_item(&conn, item_id)?)
+        };
+        let item = item.filter(|item| settings.holds_state(item.state));
+        let (Some(item), Some(bound)) = (item, bound) else {
+            return Ok(Some(
+                "its item is in the bin or no longer in the folder, so the next push takes the file away".into(),
+            ));
+        };
+        self.writers.fresh();
+        let (catalog, edge_types) = self.edge_catalog()?;
+        let mut report = PullReport::default();
+        let work = [(item, false)];
+        self.hold_edge_ends(&work, &edge_types, &catalog, false, &mut report.limited)?;
+        let names = Names::load(&*self.core.conn()?, &catalog, &BoundFiles)?;
+        let context = crate::reach::Context::capture(&*self.core.conn()?)?;
+        let entry = Placing {
+            item: &work[0].0,
+            want: bound.path.clone(),
+            bound: Some(bound),
+            rank: placement::unplaced_rank(true),
+            claim: placement::unplaced_rank(true),
+        };
+        let rendering = Rendering {
+            context: std::cell::RefCell::new(context),
+            catalog: &catalog,
+            edge_types: &edge_types,
+            names: &names,
+            lists: &settings.lists()?,
+            peers: &Peers::of(self, None),
+            members: &self.members(&settings)?,
+            pick: None,
+            in_place: InPlace::of(&self.core),
+        };
+        let withheld = self.withheld()?;
+        self.write_placed(&entry, &rendering, &withheld, None, &mut report)?;
+        drop(rendering);
+        self.forget_inventory();
+        self.flush_landed()
+            .map_err(|error| CoreError::Io(error.to_string()))?;
+        self.settle_retained()?;
+        let left = report.flagged.pop();
+        Ok(left.map(|left| format!("the next push writes the item's text ({})", left.reason)))
+    }
+
     pub(super) fn pull_into(
         &self,
         planning: Option<&mut PullPlan>,

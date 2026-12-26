@@ -317,6 +317,11 @@ impl Folder {
         self.scan_as(false, None, Files::Write, Reading::Walk, Journal::Hold)
     }
 
+    // Binds each file where it moved to. Writes no file, and lets no item of a missing one go.
+    pub(super) fn scan_for_moves(&self) -> Result<ScanReport> {
+        self.scan_as(false, None, Files::Keep, Reading::Walk, Journal::Hold)
+    }
+
     pub(super) fn scan_keeping_files(&self) -> Result<ScanReport> {
         self.scan_as(true, None, Files::Keep, Reading::Walk, Journal::Sweep)
     }

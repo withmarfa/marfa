@@ -81,6 +81,7 @@ fn retained_record(folder: &Folder, dir: (&Path, &str), aside: (&Path, &str), ke
                     - landing::RETAINED_FOR
                     - 24 * 60 * 60,
                 writers: Some(writers::Writers::Unknown),
+                lasting: false,
             },
             base: None,
         },
@@ -690,6 +691,7 @@ fn no_ledger_writes_a_record_outside_the_folder() {
         changed: None,
         since: 0,
         writers: None,
+        lasting: false,
     };
     let ledger = |dir: &str, aside: &str| Rows {
         conn: &conn,

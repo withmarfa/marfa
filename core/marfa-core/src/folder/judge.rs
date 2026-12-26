@@ -11,7 +11,7 @@ use super::{
     carries_frontmatter, document, executable, fields, identity, is_document,
     local_admission_refusal, shown, state,
 };
-use crate::model::{QueuedWrite, Verdict};
+use crate::model::{QueuedWrite, Verdict, WriteKind};
 use crate::wire::WireSnapshot;
 
 // folder-files/unproven-copy-moved
@@ -226,16 +226,20 @@ impl Folder {
         if file.unreadable.is_some() {
             return Ok(false);
         }
-        {
+        let refused_copy = {
             let conn = self.core.conn()?;
             let mine = self.own_unsettled(&conn, bound)?;
-            if crate::store::waiting_writes_for_item(&conn, &bound.item_id)?
+            let waiting = crate::store::waiting_writes_for_item(&conn, &bound.item_id)?;
+            if waiting
                 .iter()
                 .any(|write| write.verdict.is_none() && !mine.contains(&write.id))
             {
                 return Ok(false);
             }
-        }
+            waiting.iter().any(|write| {
+                write.kind == WriteKind::CreateItem && super::conflicts::stands_off(write).is_some()
+            })
+        };
         // The server's item, not one a blocked write of this file still shows over it.
         let beneath = crate::store::beneath_item(&*self.core.conn()?, &bound.item_id)?;
         let held = match beneath {
@@ -304,6 +308,10 @@ impl Folder {
                 None => Ok(false),
             };
         }
+        // folder-files/unproven-copy-refused: held until the person settles it.
+        if refused_copy {
+            return Ok(false);
+        }
         self.make_copy(
             bound,
             &file,
@@ -315,7 +323,7 @@ impl Folder {
     }
 
     /// folder-files/unproven-adds-only: queues the edge lines and links of a file just bound by judging that its item lacks, except a line the item's record shows a pull took out, and records them on the binding.
-    fn queue_judged_edges(
+    pub(super) fn queue_judged_edges(
         &self,
         file: &Scanned,
         item_id: &str,

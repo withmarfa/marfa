@@ -396,11 +396,11 @@ When a conflicted copy a device asked for under `folder-files/unproven-copy-boun
 
 ### `folder-files/unproven-copy-refused`
 
-If the server refuses the conflicted copy a device asks for under `folder-files/unproven-copy-bound`, then a device MUST keep the file bound to the ID it recorded for the copy, asking for no other copy and making no new item of the file.
+If the server refuses the conflicted copy a device asks for under `folder-files/unproven-copy-bound`, then a device MUST keep the file bound to the ID it recorded for the copy, asking for no other copy and making no new item of the file, until the person settles the file (`folder-sync/conflict-use-item`, `folder-sync/conflict-use-file`).
 
 **Reason:** the content stays a blocked write (`device/conflicted-copy-refused`), and a release asks for the copy again under the same ID with a fresh idempotency key (`device/conflicted-copy-released`).
 
-**Tests:** `device/folders-unproven.test.ts › keeps the file bound to its copy when the server refuses the copy, and asks for no other`.
+**Tests:** `device/folders-unproven.test.ts › keeps the file bound to its copy when the server refuses the copy, and asks for no other`, `device/folders-second-save-live.test.ts › settles a file whose conflicted copy the server refused: %s`.
 
 ### `folder-files/unproven-copy-withdrawn`
 

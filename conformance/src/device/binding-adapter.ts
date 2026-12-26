@@ -1031,6 +1031,11 @@ export interface BindingHeldSettled {
   notSettled: Array<{ path: string; reason: string }>;
 }
 
+export interface BindingConflictsSettled {
+  settled: Array<{ path: string; kept?: string; waits?: string }>;
+  notSettled: Array<{ path: string; reason: string }>;
+}
+
 export interface BindingKeptFile {
   path: string;
   from: string;
@@ -1105,6 +1110,15 @@ export class BindingFolder {
   }
   keepHeld(paths: string[], writeBack: boolean): Call<BindingHeldSettled> {
     return this.device.folderCall("keepHeld", this.dir, paths, writeBack);
+  }
+  conflicts(): Call<Array<{ path: string; item: string; reason: string }>> {
+    return this.device.folderCall("conflicts", this.dir);
+  }
+  settleConflicts(
+    paths: string[],
+    text: "item" | "file",
+  ): Call<BindingConflictsSettled> {
+    return this.device.folderCall("settleConflicts", this.dir, paths, text);
   }
   pause(): Call<boolean> {
     return this.device.folderCall("pause", this.dir);

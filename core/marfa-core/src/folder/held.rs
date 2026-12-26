@@ -59,7 +59,7 @@ pub struct Settled {
     pub not_settled: Vec<Unsure>,
 }
 
-fn names_held(name: &str, held: &str) -> bool {
+pub(super) fn names_held(name: &str, held: &str) -> bool {
     let name = name.trim_end_matches('/');
     name == "." || name == held || super::detached::beneath(held, name)
 }

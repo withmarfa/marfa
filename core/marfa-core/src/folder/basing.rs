@@ -716,6 +716,21 @@ pub(super) fn named_by(body: &Value) -> BTreeSet<String> {
         .collect()
 }
 
+// The fields an edit changes. What it changed them from is what it recorded, or else what `held_at` says the item held at its version.
+pub(super) fn asked(
+    conn: &Connection,
+    row: &QueuedWrite,
+    held_at: &BTreeMap<i64, Map<String, Value>>,
+) -> Result<Vec<String>> {
+    let edit = Waiting::of(conn, row)?;
+    let held = held_at.get(&edit.version).filter(|_| !edit.known);
+    let own = |field: &&String| {
+        held.is_none_or(|held| !same(present(held.get(*field)), present(edit.changes.get(*field))))
+    };
+    let fields = edit.changes.keys().chain(&edit.clears);
+    Ok(fields.filter(own).cloned().collect())
+}
+
 // What a refused edit changed, for the next save to carry again.
 pub(super) fn refused(
     conn: &Connection,
