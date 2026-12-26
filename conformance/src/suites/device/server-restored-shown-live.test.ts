@@ -985,27 +985,42 @@ describe("a write whose event a hydration passes before a catch-up takes it", ()
 });
 
 describe("a row written between a hydration and the fill of its table", () => {
-  async function held(w: World, row: string, label: string) {
-    const { type, items } = await steps(w.client(), label, [[put(row, 1)]]);
+  async function held(w: World, rows: string[], label: string) {
+    const operations = rows.map((row) => put(row, 1));
+    const { type, items } = await steps(w.client(), label, [operations]);
+    const item = items[0] ?? "";
     value(await w.device.hydrate([type], "library"));
     value(await w.device.holdTable(type, "steps"));
     value(await w.device.catchUp());
-    const again = async (between = async () => {}): Promise<void> => {
+    const page = `GET /items/${item}/tables/steps/rows`;
+    const pages = () => w.sent.filter((line) => line === page).length;
+    /** Hydrates, does `between` and fills the table; where `refuses`, the server refuses the cursor of the second page. */
+    const again = async (
+      refuses: boolean,
+      between = async () => {},
+    ): Promise<void> => {
       value(await w.device.hydrate([type], "library"));
       await between();
+      w.sent.length = 0;
+      w.rewriteAnswers((method, path, body) =>
+        refuses && pages() === 1 && `${method} ${path}` === page
+          ? { ...(body as object), next_cursor: "refused" }
+          : undefined,
+      );
       value(await w.device.fillTables());
+      expect(pages()).toBe(refuses ? 3 : 1);
     };
-    return { item: items[0] ?? "", again };
+    return { item, again };
   }
 
-  it(
-    "queues nothing where another client changed it before the fill, with no restore",
-    async () => {
+  it.each(["takes", "refuses"])(
+    "queues nothing where another client changed it before the fill and the server %s the cursor of a page, with no restore",
+    async (how) => {
       const w = await world("between-fill");
       const row = uuidv7();
-      const { item, again } = await held(w, row, "between-fill");
+      const { item, again } = await held(w, [row], "between-fill");
 
-      await again(async () => {
+      await again(how === "refuses", async () => {
         await patched(w, item, row, 100);
         await sent(w.device);
         await theirs(w, item, row, 50);
@@ -1017,24 +1032,38 @@ describe("a row written between a hydration and the fill of its table", () => {
     TIMEOUT,
   );
 
-  it(
-    "keeps it once where a restore lost it before the fill",
-    async () => {
+  it.each(["takes", "refuses"])(
+    "keeps a patch and a delete once where a restore lost them before the fill and the server %s the cursor of a page",
+    async (how) => {
       const w = await world("between-restored");
-      const row = uuidv7();
-      const { item, again } = await held(w, row, "between-restored");
+      const [row, deleted] = [uuidv7(), uuidv7()];
+      const { item, again } = await held(w, [row, deleted], "between-restored");
       const image = await w.image();
-      await again(async () => {
+      await again(how === "refuses", async () => {
         await patched(w, item, row, 100);
+        value(
+          await w.device.writeRows(item, "steps", [
+            { op: "delete", id: deleted },
+          ]),
+        );
         await sent(w.device);
         await w.restore(image);
         await theirs(w, item, row, 50);
       });
 
       expect(expired(await w.device.catchUp())).toBe("copy_expired");
-      await again();
+      await again(false);
 
-      expect(await blocked(w)).toEqual([["write_rows", "server_restored"]]);
+      expect(
+        (await queue(w.device)).flatMap(({ reason, body }) =>
+          (body as { operations: { op: string; id: string }[] }).operations.map(
+            ({ op, id }) => [reason, op, id],
+          ),
+        ),
+      ).toEqual([
+        ["server_restored", "patch", row],
+        ["server_restored", "delete", deleted],
+      ]);
     },
     TIMEOUT,
   );

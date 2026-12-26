@@ -1784,11 +1784,11 @@ When a device fills again a table whose rows the copy dropped, and finds no rest
 
 ### `device/rows-answered-since-hydration`
 
-When a device fills a table whole, a device MUST NOT queue under `device/restored-rows-kept` what a row write left that no event has shown and that the server answered after the last hydration.
+When a device fills whole a table whose rows it has not removed under `device/table-read-failed` since the last hydration, a device MUST NOT queue under `device/restored-rows-kept` what a row write left that no event has shown and that the server answered after that hydration.
 
-**Reason:** the copy's cursor is before the events of those writes, so the next catch-up takes them, or finds a write the server lost (`device/expire-rows-lost`), which the hydration that follows puts back. Until then a row that another client changed again, after this device's write and before the fill read it, looks like one a restore put back.
+**Reason:** a row that another client changed again, after this device's write and before the fill read it, looks like one a restore put back. The copy's cursor is before the events of those writes, so a catch-up that comes next takes them, or finds a write the server lost (`device/expire-rows-lost`), which the hydration that follows puts back. Where another hydration comes before a catch-up, the fill after it compares them.
 
-**Tests:** `device/server-restored-shown-live.test.ts › queues nothing where another client changed it before the fill, with no restore`, `› keeps it once where a restore lost it before the fill`.
+**Tests:** `device/server-restored-shown-live.test.ts › queues nothing where another client changed it before the fill and the server %s the cursor of a page, with no restore`, `› keeps a patch and a delete once where a restore lost them before the fill and the server %s the cursor of a page`.
 
 ### `device/restored-checked-before-clear`
 
