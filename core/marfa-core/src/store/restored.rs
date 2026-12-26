@@ -1675,7 +1675,7 @@ pub(crate) fn forget_anchor(conn: &Connection) -> Result<(), CoreError> {
     forget_events_taken(conn)
 }
 
-// `device/receipt-event-taken-first`: an event shows an answer only under the anchor that took it.
+// `device/receipt-event-taken-first`: an event shows an answer only while the log is proven to be the one it came from.
 fn forget_events_taken(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_cached("DELETE FROM events_taken", [])?;
     Ok(())

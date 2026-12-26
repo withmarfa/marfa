@@ -909,7 +909,7 @@ fn a_refill_keeps_an_item_purged_at_a_later_version_where_the_log_does_not_show_
             "the version set aside after the purge",
             vec![
                 purged("80", "purged", 3),
-                written("21", "purged", 2, "purged"),
+                written("81", "purged", 2, "purged"),
             ],
         ),
     ] {

@@ -138,7 +138,7 @@ pub(super) struct Checked {
     pub(super) replayed: bool,
 }
 
-/// `device/hydrate-log-checked`, and under another reach `device/restored-checked-before-clear`: reads on to `head`, the head this hydration read, only while a receipt is unseen.
+/// `device/hydrate-log-checked`, and under another reach `device/restored-checked-before-clear`: reads on to `head`, the head this hydration read, only while a receipt is unseen or a write it sent waits for its answer.
 pub(super) fn position_checked(
     core: &Core,
     http: &Http,
