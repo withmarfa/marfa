@@ -84,7 +84,7 @@ pub enum CliError {
     #[error("no server named: pass --url or --profile, or set MARFA_API_URL or MARFA_PROFILE")]
     NoServerNamed,
     #[error(
-        "a key from --key or MARFA_API_KEY needs its server named: pass --url or set MARFA_API_URL"
+        "a key from --key or MARFA_API_KEY needs its server named: set MARFA_API_URL, or pass --url beside --key"
     )]
     NoServerForKey,
     #[error("no credential for {origin}: {}", crate::credentials::advice_for(profile.as_deref()))]

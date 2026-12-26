@@ -210,7 +210,11 @@ fn the_server_and_key_come_from_the_profile_the_flags_or_the_environment_in_that
     assert_eq!(refused(&output).0, 1, "{}", shown(&output));
     let output = home.run(
         &args(&with(&["--url", &outside.url], GET)),
-        &[("MARFA_PROFILE", "demo"), ("MARFA_API_KEY", OUTSIDE_KEY)],
+        &[
+            ("MARFA_PROFILE", "demo"),
+            ("MARFA_API_URL", outside.url.as_str()),
+            ("MARFA_API_KEY", OUTSIDE_KEY),
+        ],
     );
     assert_eq!(refused(&output).0, 1, "{}", shown(&output));
     assert_eq!(
@@ -276,7 +280,11 @@ fn a_profile_whose_key_is_in_the_keychain_never_takes_a_key_from_elsewhere() {
     // Witness: the same command without the profile sends the outside key.
     let output = home.run(
         &args(&with(&["--url", &kept_at.url], GET)),
-        &[("MARFA_NO_KEYCHAIN", "1"), ("MARFA_API_KEY", OUTSIDE_KEY)],
+        &[
+            ("MARFA_NO_KEYCHAIN", "1"),
+            ("MARFA_API_URL", kept_at.url.as_str()),
+            ("MARFA_API_KEY", OUTSIDE_KEY),
+        ],
     );
     assert_eq!(refused(&output).0, 1, "{}", shown(&output));
     assert_eq!(kept_at.bearers(), vec![Some(OUTSIDE_KEY.to_string())]);
@@ -389,7 +397,11 @@ fn a_write_names_its_server_and_profile_first_and_a_read_does_not() {
 
     let output = home.run(
         &["--url", &profiled.url, "items", "trash", "i1"],
-        &[("MARFA_NO_KEYCHAIN", "1"), ("MARFA_API_KEY", OUTSIDE_KEY)],
+        &[
+            ("MARFA_NO_KEYCHAIN", "1"),
+            ("MARFA_API_URL", profiled.url.as_str()),
+            ("MARFA_API_KEY", OUTSIDE_KEY),
+        ],
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
