@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 
 use marfa_rules::number;
@@ -200,6 +200,22 @@ pub(crate) fn seen_by(conn: &Connection, event: &RowsEvent) -> Result<()> {
             .execute(params![item, table, row.id])?;
     }
     Ok(())
+}
+
+/// The rows each kept answer names, and the items of the row writes that wait for one: of any other event, [`seen_by`] has nothing to record.
+pub(crate) fn asked_of_the_log(conn: &Connection) -> Result<HashSet<String>> {
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT id FROM row_receipts
+             UNION SELECT q.item_id FROM queue q WHERE q.kind = 'write_rows' AND {}",
+            row_writes::UNANSWERED
+        ))?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn names_any(asked: &HashSet<String>, event: &RowsEvent) -> bool {
+    asked.contains(&event.item.id) || event.rows.iter().any(|row| asked.contains(&row.id))
 }
 
 struct Outcome {
@@ -843,10 +859,15 @@ pub(crate) fn hold_replaced(
     Ok(())
 }
 
+/// Sets rows aside with no comparison owed (`device/rows-answered-since-hydration`).
+pub(crate) fn hold_apart(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> {
+    let_go_shown(conn, only)?;
+    aside::hold(conn, only)
+}
+
 /// Keeps what the server may have lost of the rows a clear of the copy, or of the table `only` names, would take (`device/restored-checked-before-clear`, `device/shown-rows-set-aside`).
 pub(crate) fn hold_named(conn: &Connection, only: Option<(&str, &str)>) -> Result<()> {
-    let_go_shown(conn, only)?;
-    aside::hold(conn, only)?;
+    hold_apart(conn, only)?;
     let mut named: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     let mut query = conn.prepare_cached(
         "SELECT DISTINCT item_id, name, CASE removal WHEN 0 THEN id END FROM row_receipts

@@ -54,7 +54,7 @@ pub(crate) use rows::{
 use rows::{walk, with_overflow};
 pub(crate) use start::NOT_STALE;
 use start::{
-    Built, Start, catalog_differs, checks_another_reach, expire_if_built_elsewhere, not_in_place,
+    Built, LogSince, Start, checks_another_reach, expire_if_built_elsewhere, not_in_place,
     position_checked, readable_now, refill_compared, start_compared,
 };
 
@@ -208,6 +208,7 @@ fn attempt(
     let plain = &confirmed;
     let http = &under_reach;
     refuse_unheld(&catalog_rows, types, edge_types)?;
+    let generation = crate::reach::generation(&*core.conn()?)?;
     let checked = position_checked(core, http, &instance, &fence, &cursor, stop)?;
     if checked.went == Some(HydrateRestart::ReachChanged) {
         return Ok(Attempt::Again(HydrateRestart::ReachChanged));
@@ -222,14 +223,26 @@ fn attempt(
         query,
     };
     let restart = checked.went.or(restart).or(ended);
-    let mut proven = checked.proven;
+    let mut log = LogSince {
+        proven: checked.proven,
+        shown: (checked.replayed && !store::restored::in_folder(&*core.conn()?)?).then(Vec::new),
+    };
     let refused = match restart {
         Some(_) => None,
-        None => refill_compared(core, http, &mut proven, stop)?,
+        None => refill_compared(core, http, &cursor, &mut log, stop)?,
     };
     let start = match refused {
         Some(start) => start,
-        None => start_compared(core, http, restart, &built, &listings, &mut proven, stop)?,
+        None => start_compared(
+            core,
+            http,
+            restart,
+            &built,
+            &listings,
+            &catalog_rows,
+            &mut log,
+            stop,
+        )?,
     };
     if fill == Fill::InPlaceOnly
         && let Start::Fresh(Some(HydrateRestart::HeadPastLog)) = start
@@ -238,10 +251,6 @@ fn attempt(
     }
     let (reached, restarted) = match start {
         Start::Reread(reason) => return Ok(Attempt::Again(reason)),
-        // Rows already taken were indexed by the catalog the copy holds; a resumed walk would index the rest by another.
-        Start::Resume(_) if catalog_differs(core, &catalog_rows)? => {
-            (None, Some(HydrateRestart::CatalogChanged))
-        }
         Start::Resume(reached) => (Some(reached), None),
         Start::Fresh(reason) => (None, reason),
     };
@@ -312,6 +321,14 @@ fn attempt(
                 == Some(instance.as_str());
             let of_reach = crate::reach::built_under(&tx)?.as_deref() == Some(fence.as_str());
             let checked_reach = other_reach.as_ref().filter(|_| checked.proven);
+            // A copy expired since the log was read can owe that to a server put back meanwhile.
+            let shown = match crate::reach::generation(&tx)? == generation {
+                true => log.shown.as_ref(),
+                false => None,
+            };
+            for row in shown.into_iter().flatten() {
+                store::restored::logged_seen(&tx, row)?;
+            }
             if moved {
                 store::restored::release_held_back(&tx)?;
                 store::restored::forget_receipts(&tx)?;
@@ -334,7 +351,7 @@ fn attempt(
                     crate::restored_rows::release_unproven(&tx)?;
                 }
             }
-            if of_instance && !proven && store::restored::in_folder(&tx)? {
+            if of_instance && !log.proven && store::restored::in_folder(&tx)? {
                 // `folder-setup/restored-aged-history-silent`
                 store::restored::hold_answered(&tx)?;
             }
@@ -344,7 +361,11 @@ fn attempt(
             {
                 store::fill_aside::hold(&tx, other_reach.as_ref())?;
             }
-            store::restored::forget_anchor(&tx)?;
+            if shown.is_some() {
+                store::restored::forget_anchor_alone(&tx)?;
+            } else {
+                store::restored::forget_anchor(&tx)?;
+            }
             store::forget_log_position(&tx)?;
             store::meta_delete(&tx, store::META_HYDRATE_FROM_START)?;
             crate::reach::advance_generation(&tx)?;

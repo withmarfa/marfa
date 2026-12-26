@@ -665,28 +665,37 @@ fn a_write_follows_the_write_ahead_of_it_to_the_same_row() {
 #[test]
 fn waiting_writes_are_found_through_the_indexes() {
     let conn = conn();
-    let plan = |column: &str| -> String {
-        conn.prepare(&format!(
-            "EXPLAIN QUERY PLAN SELECT {QUEUE_COLUMNS} FROM queue
-                  WHERE {column} = ?1 AND (verdict IS NULL OR verdict = ?2) ORDER BY seq ASC"
-        ))
-        .unwrap()
-        .query_map(["x", "blocked"], |row| row.get::<_, String>(3))
-        .unwrap()
-        .map(|detail| detail.unwrap())
-        .collect::<Vec<_>>()
-        .join("; ")
+    let waiting = |column: &str| {
+        format!(
+            "SELECT {QUEUE_COLUMNS} FROM queue
+              WHERE {column} = ?1 AND (verdict IS NULL OR verdict = ?2) ORDER BY seq ASC"
+        )
     };
-    assert!(
-        plan("item_id").contains("queue_item"),
-        "{}",
-        plan("item_id")
-    );
-    assert!(
-        plan("edge_id").contains("queue_edge"),
-        "{}",
-        plan("edge_id")
-    );
+    for (sql, indexes) in [
+        (waiting("item_id"), &["queue_item"][..]),
+        (waiting("edge_id"), &["queue_edge"]),
+        (
+            restored::sent_write_waiting(Subject::Item),
+            &["queue_item", "queue_sent_seq"],
+        ),
+        (
+            restored::sent_write_waiting(Subject::Edge),
+            &["queue_edge", "queue_sent_seq"],
+        ),
+    ] {
+        let plan = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map(["x", "blocked"], |row| row.get::<_, String>(3))
+            .unwrap()
+            .map(|detail| detail.unwrap())
+            .collect::<Vec<_>>()
+            .join("; ");
+        for index in indexes {
+            let search = format!("SEARCH queue USING INDEX {index} ");
+            assert!(plan.contains(&search), "{plan}");
+        }
+    }
 }
 
 #[test]

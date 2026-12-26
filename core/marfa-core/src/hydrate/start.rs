@@ -4,8 +4,9 @@ use super::events::log_held;
 use super::reached::Reached;
 use crate::http::Http;
 use crate::model::{HydrateRestart, SliceTier};
+use crate::restored::Opening;
 use crate::slice::SliceQuery;
-use crate::store;
+use crate::store::{self, restored::CarriedRow};
 use crate::{Core, Result};
 use marfa_rules::wire::WireCatalog;
 
@@ -131,13 +132,13 @@ pub(super) fn checks_another_reach(
 /// What reading the log from the position an expiry kept found.
 pub(super) struct Checked {
     pub(super) went: Option<HydrateRestart>,
-    /// The log still holds the position, and under another reach showed the receipts each event since it names.
+    /// The log still holds the position, and where it was read on, every event since could be read.
     pub(super) proven: bool,
     /// A replay, in this attempt or an earlier one whose progress this attempt proved, marked receipts seen.
     pub(super) replayed: bool,
 }
 
-/// `device/hydrate-log-checked`, and under another reach `device/restored-checked-before-clear`: reads on to `head`, the head this hydration read, only while a receipt is unseen.
+/// `device/hydrate-log-checked`, and under another reach `device/restored-checked-before-clear`: reads on to `head`, the head this hydration read, only while a receipt is unseen or a write it sent waits for its answer.
 pub(super) fn position_checked(
     core: &Core,
     http: &Http,
@@ -161,31 +162,32 @@ pub(super) fn position_checked(
         else {
             return Ok(unproven);
         };
-        let replays =
-            checks_another_reach(&conn, instance, fence)? && store::restored::any_unseen(&conn)?;
+        let replays = checks_another_reach(&conn, instance, fence)?
+            && store::restored::any_unseen(&conn)?
+            || asks_the_log(&conn)?;
         (position, replays)
     };
     // Progress exists only where a replay committed seen marks with it, so proving the log from it proves those marks too.
     let replayed_before = position.progress.is_some();
     let (cursor, fingerprint, anchor) = position.reading();
-    let mut opening = crate::restored::Opening::compared(&cursor, fingerprint, anchor)?;
-    if !opening.compares() && crate::reach::cursor(&cursor) != Some(0) {
+    if !position.reads_on() {
         return Ok(unproven);
     }
-    let went = if replays {
+    let mut opening = Opening::compared(&cursor, fingerprint, anchor)?;
+    let read = if replays {
         super::replay::replayed(core, http, head, stop)?
     } else {
-        log_held(http, &mut opening, &cursor, stop)?
+        log_held(http, &mut opening, &cursor, stop)?.map_or(Ok(true), Err)
     };
-    Ok(match went {
-        None => Checked {
+    Ok(match read {
+        Ok(whole) => Checked {
             went: None,
-            proven: true,
+            proven: whole,
             replayed: replays || replayed_before,
         },
-        Some(HydrateRestart::HeadAgedOut) => unproven,
-        went => Checked {
-            went,
+        Err(HydrateRestart::HeadAgedOut) => unproven,
+        Err(went) => Checked {
+            went: Some(went),
             proven: false,
             replayed: false,
         },
@@ -202,14 +204,28 @@ pub(super) fn readable_now(
     crate::reach::Readable::asked(http, catalog, &types, &edge_types)
 }
 
-/// `device/hydrate-log-checked`, for the cursor the copy holds. Sets `proven` where the log still holds it.
+/// `device/hydrate-log-shows-writes`
+fn asks_the_log(conn: &rusqlite::Connection) -> Result<bool> {
+    Ok(!store::restored::in_folder(conn)? && !store::restored::asked_of_the_log(conn)?.is_empty())
+}
+
+pub(super) struct LogSince {
+    /// The log still holds the copy's cursor.
+    pub(super) proven: bool,
+    /// Set where the log was read on to the head: what the transaction that replaces the cursor has yet to record of it.
+    pub(super) shown: Option<Vec<CarriedRow>>,
+}
+
+/// `device/hydrate-log-checked`, for the cursor the copy holds.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn start_compared(
     core: &Core,
     http: &Http,
     restart: Option<HydrateRestart>,
     built: &Built<'_>,
     listings: &[String],
-    proven: &mut bool,
+    catalog: &WireCatalog,
+    log: &mut LogSince,
     stop: &AtomicBool,
 ) -> Result<Start> {
     let planned = match restart {
@@ -219,6 +235,13 @@ pub(super) fn start_compared(
         Some(_) => Start::Fresh(restart),
         None => resume_point(&*core.conn()?, built, listings)?,
     };
+    // Rows already taken were indexed by the catalog the copy holds; a resumed walk would index the rest by another.
+    let planned = match planned {
+        Start::Resume(_) if catalog_differs(core, catalog)? => {
+            Start::Fresh(Some(HydrateRestart::CatalogChanged))
+        }
+        planned => planned,
+    };
     let held = {
         let conn = core.conn()?;
         let same_instance =
@@ -227,17 +250,31 @@ pub(super) fn start_compared(
             .filter(|cursor| same_instance && crate::reach::cursor(cursor).is_some())
         {
             Some(cursor) => {
-                let opening = crate::restored::Opening::read(&conn, &cursor, true)?;
-                Some((opening, cursor))
+                let opening = Opening::read(&conn, &cursor, true)?;
+                // A fill that goes on replays the log from the same cursor itself.
+                let place = match !matches!(planned, Start::Resume(_)) && asks_the_log(&conn)? {
+                    true => store::place_in_log(&conn)?.filter(store::LogPosition::reads_on),
+                    false => None,
+                };
+                Some((opening, cursor, place))
             }
             None => None,
         }
     };
-    let Some((mut opening, cursor)) = held else {
+    let Some((mut opening, cursor, place)) = held else {
         return Ok(planned);
     };
-    let went = log_held(http, &mut opening, &cursor, stop)?;
-    *proven = went.is_none();
+    let went = match place {
+        Some(place) => match super::replay::logged_since(core, http, place, built.cursor, stop)? {
+            Ok(rows) => {
+                log.shown = Some(rows);
+                None
+            }
+            Err(went) => Some(went),
+        },
+        None => log_held(http, &mut opening, &cursor, stop)?,
+    };
+    log.proven = went.is_none();
     Ok(match (went, planned) {
         (None, planned) => planned,
         (Some(HydrateRestart::ReachChanged), _) => Start::Reread(HydrateRestart::ReachChanged),
@@ -281,14 +318,15 @@ fn resume_point(
     )
 }
 
-/// `device/schema-upgrade-refill-compares`: `None` where the refill may fill in place, as far as the last event the copy took says. Sets `proven` where the log still holds that event.
+/// `device/schema-upgrade-refill-compares`: `None` where the refill may fill in place, as far as the last event the copy took says.
 pub(super) fn refill_compared(
     core: &Core,
     http: &Http,
-    proven: &mut bool,
+    head: &str,
+    log: &mut LogSince,
     stop: &AtomicBool,
 ) -> Result<Option<Start>> {
-    let (mut opening, cursor) = {
+    let ((cursor, fingerprint, anchor), asks) = {
         let conn = core.conn()?;
         let Some(refill) = store::refill(&conn)? else {
             return Ok(None);
@@ -296,16 +334,24 @@ pub(super) fn refill_compared(
         if crate::reach::cursor(&refill.cursor).is_none() {
             return Ok(None);
         }
-        (
-            crate::restored::Opening::refilled(&conn, &refill.cursor, refill.fingerprint)?,
-            refill.cursor,
-        )
+        let (fingerprint, anchor) = (refill.fingerprint, store::restored::anchor(&conn)?);
+        // A refill owed because the log aged past the cursor compares nothing.
+        if !Opening::compared(&refill.cursor, fingerprint.clone(), anchor.clone())?.compares() {
+            return Ok(None);
+        }
+        // The position goes once the fill begins, which then replays the log from its own cursor.
+        match store::log_position(&conn)? {
+            Some(position) => (position.reading(), asks_the_log(&conn)?),
+            None => ((refill.cursor, fingerprint, anchor), false),
+        }
     };
-    if !opening.compares() {
-        return Ok(None);
-    }
-    let went = log_held(http, &mut opening, &cursor, stop)?;
-    *proven = went.is_none();
+    let mut opening = Opening::compared(&cursor, fingerprint, anchor)?;
+    let went = match asks {
+        true => super::replay::replayed(core, http, head, stop)?.err(),
+        false => log_held(http, &mut opening, &cursor, stop)?,
+    };
+    log.proven = went.is_none();
+    log.shown = (asks && log.proven).then(Vec::new);
     Ok(match went {
         Some(HydrateRestart::ReachChanged) => Some(Start::Reread(HydrateRestart::ReachChanged)),
         Some(HydrateRestart::HeadPastLog) => Some(Start::Fresh(Some(HydrateRestart::HeadPastLog))),
@@ -314,7 +360,7 @@ pub(super) fn refill_compared(
 }
 
 /// `device/hydrate-icon-only-catalog`: a catalog differing only in icons or creatability is adopted.
-pub(super) fn catalog_differs(core: &Core, catalog: &WireCatalog) -> Result<bool> {
+fn catalog_differs(core: &Core, catalog: &WireCatalog) -> Result<bool> {
     let mut conn = core.conn()?;
     let tx = conn.transaction()?;
     match store::replace_catalog(&tx, catalog)? {

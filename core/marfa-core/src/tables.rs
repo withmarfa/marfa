@@ -869,7 +869,7 @@ fn advance(
                 return Ok(false);
             }
             // A table an upgrade owes still holds its rows.
-            crate::restored_rows::hold_named(tx, Some((item, table)))?;
+            crate::restored_rows::hold_apart(tx, Some((item, table)))?;
             empty_rows(tx, item, table)?;
             match next {
                 WHOLE => become_whole(tx, item, table)?,
@@ -892,7 +892,11 @@ fn advance(
     }
     let page = match http.table_rows(item, table, &params, None) {
         Err(error) if cursor.is_some() && is_refused_cursor(&error) => {
-            return write(&|tx| owe_table(tx, item, table));
+            // Not set aside: what the pages brought is the server's, and a restored one's can hold a row this device deleted.
+            return write(&|tx| {
+                empty_rows(tx, item, table)?;
+                set_state(tx, item, table, OWED, None)
+            });
         }
         Err(error) if is_gone(&error) => return gone(),
         other => other?,
