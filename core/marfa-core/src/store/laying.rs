@@ -3,7 +3,7 @@ use super::covered::{
     EditField, covered_effect, is_tag_write, tag_field, tag_targets, uncovered_fields,
 };
 use super::forget::forget_row;
-use super::marks::{item_held, removal_unsent};
+use super::marks::{item_held, removal_read, removal_unsent};
 use super::queue::{
     current_edge_writes, current_item_writes, edge_write_waits, read_writes, row_writes_wait,
 };
@@ -13,6 +13,7 @@ use super::stamps::{
     beneath_edge, beneath_item, drop_beneath, hold_beneath_edge, owe_read_back, owed_of,
     put_server_edge, put_server_item,
 };
+use super::under_key::made_behind;
 use super::verdicts::{Answered, payload_of, read_of, record_read, record_verdict};
 use crate::error::CoreError;
 use crate::model::{Item, ItemState, QueuedWrite, Subject, Tier, Verdict, WriteKind};
@@ -58,11 +59,22 @@ pub fn readdress_edge_writes(
     to: &str,
     served: Option<&WireEdge>,
 ) -> Result<bool, CoreError> {
-    let waiting = read_writes(
+    let mut waiting = read_writes(
         conn,
         "WHERE edge_id = ?1 AND sent = 0 AND (verdict IS NULL OR verdict IN (?2, ?3))",
         [from, Verdict::Blocked.as_str(), Verdict::Dead.as_str()],
     )?;
+    let mut overtaken = 0;
+    if let Some(served) = served {
+        for (at, row) in waiting.iter().enumerate() {
+            if row.kind == WriteKind::DeleteEdge && made_behind(conn, &row.id, served)? {
+                overtaken = at + 1;
+            }
+        }
+    }
+    for row in waiting.drain(..overtaken) {
+        settle_overtaken(conn, &row, from)?;
+    }
     for row in &waiting {
         let mut base = row.base_version;
         let mut payload = payload_of(conn, &row.id)?;
@@ -99,6 +111,23 @@ pub fn readdress_edge_writes(
         )?;
     }
     Ok(!waiting.is_empty())
+}
+
+// `queue-and-verdicts/removal-overtaken`
+fn settle_overtaken(conn: &Connection, row: &QueuedWrite, shown: &str) -> Result<(), CoreError> {
+    record_verdict(
+        conn,
+        &row.id,
+        &Answered {
+            verdict: Verdict::Accepted,
+            reason: None,
+            answer: None,
+            conflicted_copy_id: None,
+        },
+    )?;
+    // The server never held the edge shown, so no event will show its removal.
+    removal_read(conn, Subject::Edge, shown)?;
+    super::restored::set_aside(conn, Subject::Edge, shown)
 }
 
 // Only a delete of an edge a create drew names a version.

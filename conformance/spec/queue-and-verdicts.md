@@ -1438,6 +1438,14 @@ When the server's envelope does not carry a part of a refusal that `queue-and-ve
 
 **Tests:** `device/verdicts.test.ts › refused: reads the server's code, message, fields and missing grant into the refusal`, `device/grant-recovery.test.ts › keeps a permanent fence terminal when its details are %j`.
 
+### `queue-and-verdicts/refusal-parked`
+
+When a device blocks a write `credential_refused` because the server answered another request `401`, a device MUST report no refusal of that write, whatever the server answered an earlier send of it.
+
+**Reason:** the server has said nothing of the write under the credential it now refuses. An app that read the earlier refusal would send the person to grant or claim something when a sign-in is all the write waits for.
+
+**Tests:** `device/classification.test.ts › reports no refusal of a write a refused credential parks, though the server refused it for its source before`.
+
 ### `queue-and-verdicts/refusal-drain-made`
 
 When a drain refuses a write without sending it, a device MUST report the refusal with its reason and with no code, message, fields, bin or grant.
@@ -1791,6 +1799,12 @@ When a device reads the root to confirm its instance, a device MUST take the des
 **Reason:** a drain with work reads the root once, so a limit raised or lowered on the server is followed by the next such drain, with nothing for a person to do.
 
 **Tests:** `device/pages.test.ts › follows the limit the root names at each drain, raised or lowered`, `cli/request-size.test.ts › lets a held file go once the server takes it, with no edit`.
+
+### `queue-and-verdicts/drain-nothing-left`
+
+When a drain finds no write to send, no read owed after an answer, no answer to apply to the copy and no link in a body to settle, a device MUST send no request, but as `queue-and-verdicts/request-limit-refused-read` says.
+
+**Tests:** `device/queue.test.ts › moves the copy onto the item a create landed on at the next drain, though a catch-up brought that item and nothing else waits, and asks nothing after`.
 
 ### `queue-and-verdicts/request-limit-refused-read`
 
@@ -2288,9 +2302,11 @@ If a withdraw refuses a write while a drain runs, then a device MUST keep that r
 
 ### `queue-and-verdicts/clear-answered`
 
-When a caller clears the answered writes, a device MUST take out of the queue each write that was answered `accepted`, `merged` or `conflicted`, or that the server refused carrying no content, and that no unanswered, `blocked`, `dead` or unsent `refused` write depends on, other than an upload that a write in the queue the server has not taken depends on or whose bytes such a write names in its body, and a write whose read after its answer has failed or, for a create refused onto an item its natural key names, has not yet found that item.
+When a caller clears the answered writes, a device MUST take out of the queue each write that was answered `accepted`, `merged` or `conflicted`, or that the server refused carrying no content, and that no unanswered, `blocked`, `dead` or unsent `refused` write depends on, other than an upload that a write in the queue the server has not taken depends on or whose bytes such a write names in its body, an edge create, edit or delete queued behind a create by natural key that waits or was refused unsent, or behind an unsent delete of an edge a create drew, where that earlier write was queued while the copy showed an edge to the same to item that the server had not answered for, and a write whose read after its answer has failed or, for a create refused onto an item its natural key names, has not yet found that item.
 
-**Tests:** `device/queue.test.ts › keeps a refused write's body through a clearing, until it is discarded by id`, `device/classification.test.ts › clears with the answered writes those only a withdrawn write was keeping, but for one carrying content`, `device/upload-again-live.test.ts › keeps the bytes of a file whose item the server refused, through a clearing and a budget of zero, until the item is discarded`.
+**Reason:** the queue alone tells an edge this device made since from the one the earlier write was made against, and whether this device took it away again (`queue-and-verdicts/keyed-create-keeps-edges`, `queue-and-verdicts/removal-overtaken`), so these writes stay until the earlier one is settled.
+
+**Tests:** `device/queue.test.ts › keeps a refused write's body through a clearing, until it is discarded by id`, `device/classification.test.ts › clears with the answered writes those only a withdrawn write was keeping, but for one carrying content`, `device/upload-again-live.test.ts › keeps the bytes of a file whose item the server refused, through a clearing and a budget of zero, until the item is discarded`, `device/create-edges-read-live.test.ts › keeps a link made after a create by natural key that waits, and after a removal of the link it drew, though the queue is cleared between them`.
 
 ### `queue-and-verdicts/clear-keeps-content`
 
@@ -2810,6 +2826,14 @@ When this device's edit of an edge is answered `accepted` or `merged` at version
 
 **Tests:** `device/behind-a-create-live.test.ts › keeps a link another writer gave properties where a removal of it, drawn with a keyed create, waits behind the create, and removes it once the removal is released`.
 
+### `queue-and-verdicts/removal-overtaken`
+
+When the server's edge comes in place of an edge the copy showed for a create (`device/create-edge-edit-base`), and an edge create this device queued after a delete of the edge shown made the server's edge, or was refused as its duplicate or sent and not answered while no write queued after that create deletes an edge of that type between those items or moves an edge between them to other ends, a device MUST give that delete, and each write to the edge shown that was queued before it, the verdict `accepted` without sending it.
+
+**Reason:** a delete is of the edge the person saw when it was queued. A link made again after it can reach the server before the create that drew the first, in a page or while that create is blocked, and the create's answer then names the later link. Where the answer to the later link never came back, the server may hold it. A later link the person took away again is not one they want, and an edge another writer made is still deleted, since the person was shown it as their own.
+
+**Tests:** `device/create-edges-read-live.test.ts › keeps a link made again after a removal of the one a create by natural key drew, in a page or not, and removes one nobody made again`, `› keeps another writer's link this device made again after removing it, and removes one it made again and removed, while a create by natural key waits`.
+
 ### `queue-and-verdicts/edit-on-answer-kept`
 
 When an earlier edit of an item or an edge is answered `accepted` or `merged` at the version a later unsent edit is already based on, and for an item that version holds what the later edit read, a device MUST leave the later edit on that version.
@@ -3138,9 +3162,11 @@ When the read of the item a refused create's natural key names finds no item the
 
 ### `queue-and-verdicts/landed-read-retried`
 
-If the read of the item a create landed on meets an environmental failure, then a device MUST keep the create's verdict and refusal count as recorded and read the item again at the next drain without sending the create again.
+If the read of the item a create landed on meets an environmental failure, then a device MUST keep the create's verdict and refusal count as recorded and read the item again at the next drain, whatever a catch-up brings before it, without sending the create again.
 
-**Tests:** `device/queue.test.ts › reads the item a create landed on again after a failure that clears on its own`.
+**Reason:** a catch-up that brings the item does not move the copy onto it (`queue-and-verdicts/landed-not-on-catch-up`), so until that read the copy holds one item twice, though nothing else may wait to be sent.
+
+**Tests:** `device/queue.test.ts › reads the item a create landed on again after a failure that clears on its own`, `› moves the copy onto the item a create landed on at the next drain, though a catch-up brought that item and nothing else waits, and asks nothing after`.
 
 ### `queue-and-verdicts/landed-read-contract-expires`
 
@@ -3308,9 +3334,9 @@ When a device first sends a create that carries a `source_id` and names `edges`,
 
 When a device first sends a create that carries a `source_id` and names `edges`, a device MUST list under `edges`, beside the to items the create names, the to item of each edge the lookup gives of an item out of the bin that the copy did not show the item with, under the same properties and, where the server had answered for the edge shown, the same `id`, when the create was queued, but one `queue-and-verdicts/keyed-create-edge-alone` leaves out.
 
-**Reason:** a listed edge stays with its `id` and properties (`items/update-inline-edges-keep`), so nobody loses an edge the person never saw, and the rest of the create and the edits behind it land with nobody asked. An edge the copy showed and the create leaves out is removed. An edge the copy held beneath one of this device's own waiting writes counts as shown, and one another writer has changed since does not. An edge under another `id` is another edge, so one this device made after the create stays, though the copy had shown an edge to the same item. An edge that the server has not answered for can stand there under an `id` another writer gave it, so any edge to the same item under the same properties counts as that one, but for one whose own create the device still holds, queued later. Where the create names no source and the device did not know its credential's when the create was queued, it keeps what the copy showed of each item under the `source_id`, and judges by the one of that source once it is known. A create lands on no item in the bin, and one the server makes in its place takes none of its edges. An edge to an item whose type the credential may not read cannot be listed (`edges/end-to-hidden`), so the server refuses that create `404 item_not_found` and the edge stays.
+**Reason:** a listed edge stays with its `id` and properties (`items/update-inline-edges-keep`), so nobody loses an edge the person never saw, and the rest of the create and the edits behind it land with nobody asked. An edge the copy showed and the create leaves out is removed. An edge the copy held beneath one of this device's own waiting writes counts as shown, and one another writer has changed since does not. An edge under another `id` is another edge, so one this device made after the create stays, though the copy had shown an edge to the same item. An edge that the server has not answered for can stand there under an `id` another writer gave it, so any edge to the same item under the same properties counts as that one, but for one that a create queued later made or may have met: refused as its duplicate, or sent and not answered, with no write queued after that create that deletes an edge of that type between those items or moves one to other ends. Where the create names no source and the device did not know its credential's when the create was queued, it keeps what the copy showed of each item under the `source_id`, and judges by the one of that source once it is known. A create lands on no item in the bin, and one the server makes in its place takes none of its edges. An edge to an item whose type the credential may not read cannot be listed (`edges/end-to-hidden`), so the server refuses that create `404 item_not_found` and the edge stays.
 
-**Tests:** `device/create-edges-read-live.test.ts › keeps each edge the copy did not show with a create by natural key, and lands the rest of the create and the edits behind it`, `› keeps an edge the copy did not show to an item in the bin`, `› keeps an edge another writer changed since the copy showed it with a create by natural key`, `› removes a link this device made and another client made first, when a create by natural key behind it leaves it out`, `› keeps a link this device made after a create by natural key, though the copy had shown another to the same item and the link's answer is let go before the create lands`, `› keeps the edges of both devices where two save one natural key offline with different edges`, `› removes an edge it kept with a create by natural key made again once the copy shows it`, `› replaces the edges the copy showed with a create queued before the device knew its key's source`, `device/create-edges-read-live.test.ts › saves an item twice with a key that cannot read the item an unseen edge leads to, and keeps the edge`.
+**Tests:** `device/create-edges-read-live.test.ts › keeps each edge the copy did not show with a create by natural key, and lands the rest of the create and the edits behind it`, `› keeps an edge the copy did not show to an item in the bin`, `› keeps an edge another writer changed since the copy showed it with a create by natural key`, `› removes a link this device made and another client made first, when a create by natural key behind it leaves it out`, `› keeps a link this device made after a create by natural key, though the copy had shown another to the same item and the link's answer is let go before the create lands`, `› keeps a link made after a create by natural key that waits, and after a removal of the link it drew, though the queue is cleared between them`, `› keeps the edges of both devices where two save one natural key offline with different edges`, `› removes an edge it kept with a create by natural key made again once the copy shows it`, `› replaces the edges the copy showed with a create queued before the device knew its key's source`, `device/create-edges-read-live.test.ts › saves an item twice with a key that cannot read the item an unseen edge leads to, and keeps the edge`.
 
 ### `queue-and-verdicts/keyed-create-edge-alone`
 
