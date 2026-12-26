@@ -389,8 +389,22 @@ fn take_event(
 }
 
 // A create under a natural key can land on an item of another ID, which only the key tells.
-const KEYED_CREATES: &str = "SELECT payload ->> 'source_id' FROM queue
-  WHERE last_sent_seq IS NOT NULL AND sent = 1 AND kind = 'create_item'";
+const KEYED_CREATES: &str = "SELECT payload ->> 'source_id' FROM queue INDEXED BY queue_sent_seq
+  WHERE last_sent_seq > 0 AND sent = 1 AND kind = 'create_item'";
+
+/// Finds a sent write to the row `?1` that waits for its answer, or a create under its `source_id`, `?2`.
+pub(super) fn sent_write_waiting(subject: Subject) -> String {
+    let column = match subject {
+        Subject::Item => "item_id",
+        Subject::Edge => "edge_id",
+    };
+    format!(
+        "SELECT 1 FROM queue WHERE {column} = ?1 AND sent = 1 AND {WAITING}
+         UNION ALL {KEYED_CREATES} AND {WAITING}
+           AND ?2 IS NOT NULL AND payload ->> 'source_id' = ?2
+         LIMIT 1"
+    )
+}
 
 fn sent_write_waits(
     conn: &Connection,
@@ -398,16 +412,8 @@ fn sent_write_waits(
     id: &str,
     source_id: Option<&str>,
 ) -> Result<bool, CoreError> {
-    let column = match subject {
-        Subject::Item => "item_id",
-        Subject::Edge => "edge_id",
-    };
     Ok(conn
-        .prepare_cached(&format!(
-            "SELECT 1 FROM queue WHERE {column} = ?1 AND sent = 1 AND {WAITING}
-             UNION ALL {KEYED_CREATES} AND {WAITING} AND payload ->> 'source_id' = ?2
-             LIMIT 1"
-        ))?
+        .prepare_cached(&sent_write_waiting(subject))?
         .query_row(params![id, source_id], |_| Ok(()))
         .optional()?
         .is_some())
