@@ -2386,20 +2386,23 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let Some(link) = link_in(field, properties) else {
             return Ok(None);
         };
-        if let Some(holder) = rows::link_holder(self.unit.tx(), type_id, link)?
+        if let Some((holder, source)) = rows::link_holder(self.unit.tx(), type_id, link)?
             && Some(holder.as_str()) != own
         {
-            return Err(Refusal::new(
+            let mut taken = Refusal::new(
                 Code::LinkTaken,
                 format!("Another item of type \"{type_id}\" already holds this link."),
-            )
-            .with_detail("existing_id", holder)
-            .with_detail("field", field)
-            .with_detail("value", link)
-            .with_error(
-                &pointer(["properties", field]),
-                "Another item of this type already holds this link.",
-            ));
+            );
+            if self.caller().may_read_item(type_id, &source) {
+                taken = taken.with_detail("existing_id", holder);
+            }
+            return Err(taken
+                .with_detail("field", field)
+                .with_detail("value", link)
+                .with_error(
+                    &pointer(["properties", field]),
+                    "Another item of this type already holds this link.",
+                ));
         }
         Ok(Some(link.to_string()))
     }

@@ -13244,7 +13244,7 @@ export interface operations {
             /**
              * @description - `item_exists`: `create_only` found an item holding the `source_id` or `id`.
              *     - `id_reused`: `id` names an item of another type, or one you can't read.
-             *     - `link_taken`: another item holds this link (`details.existing_id`).
+             *     - `link_taken`: another item holds this link (`details.existing_id` if you can read it).
              *     - `type_mismatch`: `source_id` matches an item of another type.
              *     - `version_conflict`, `ancestor_unavailable`: a stale `version`, `fingerprint` or `read_edges`.
              */

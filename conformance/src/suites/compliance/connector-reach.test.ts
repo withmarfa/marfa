@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { v7 as uuidv7 } from "uuid";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
 import type { ApiResponse } from "../../client/types.js";
@@ -391,6 +393,83 @@ describe("the owner's items on the target type", () => {
     expect(after.data.item.properties.title).toBe("a ticket");
     expect(after.data.item.properties.attachments).toBeUndefined();
     expect(after.data.metadata.tags).not.toContain("reached");
+  });
+
+  it("refuses it a link an item it cannot read holds, on every door that writes one, without naming that item", async () => {
+    const installedPlugin = await installed(owner);
+    const type = `user.linked${fresh()}`;
+    const made = await owner.registerType({
+      id: type,
+      fields: {
+        title: { type: "string" },
+        reporter: { type: "string" },
+        ref: { type: "string" },
+      },
+      link_field: "ref",
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const plugin = { ...installedPlugin, ticket: type };
+    const { client: own } = await connectorKey(server, plugin);
+    const saved = await owner.saveConnectorMapping(
+      plugin.name,
+      onTickets(plugin, 0),
+    );
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    const linkedBy = (ref: string) => ({
+      type,
+      properties: { title: "linked", ref },
+    });
+    const theirs = await owner.createItem(linkedBy("theirs"));
+    expect(theirs.status, JSON.stringify(theirs.error)).toBe(201);
+    expect((await own.getItem(theirs.data.item.id)).status).toBe(404);
+    const mine = await own.createItem(linkedBy("mine"));
+    expect(mine.status, JSON.stringify(mine.error)).toBe(201);
+    const { id, version } = mine.data.item;
+
+    const doors = async (ref: string): Promise<Record<string, unknown>> => {
+      const send = async (body: Record<string, unknown>, headers = {}) =>
+        (await own.rawRequest("/items", { method: "POST", headers, body }))
+          .error?.error;
+      const replayed = { "Idempotency-Key": randomUUID() };
+      const page = { items: [linkedBy(ref)] };
+      const update = { version, properties: { ref } };
+      const atomic = await own.bulkItems({ ...page, atomic: true });
+      const apart = await own.bulkItems({ ...page, atomic: false });
+      return {
+        create: await send(linkedBy(ref)),
+        "a create under an Idempotency-Key": await send(
+          linkedBy(ref),
+          replayed,
+        ),
+        "its replay": await send(linkedBy(ref), replayed),
+        update: (await own.updateItem(id, update)).error?.error,
+        "a conflicted copy": await send({
+          ...linkedBy(ref),
+          id: uuidv7(),
+          conflicted_copy_of: id,
+        }),
+        "an atomic page": atomic.error?.error.details,
+        "an entry of its own": apart.data.results[0]?.error,
+      };
+    };
+    for (const [door, refused] of Object.entries(await doors("theirs"))) {
+      expect(refused, door).toMatchObject({
+        code: "link_taken",
+        details: { field: "ref", value: "theirs" },
+      });
+      expect(JSON.stringify(refused), door).not.toContain(theirs.data.item.id);
+    }
+
+    // The witness: the item that holds the link is named to a key that reads it.
+    const second = await own.createItem(linkedBy("second"));
+    expect(second.status, JSON.stringify(second.error)).toBe(201);
+    for (const [door, refused] of Object.entries(await doors("second"))) {
+      expect(refused, door).toMatchObject({
+        code: "link_taken",
+        details: { field: "ref", value: "second" },
+      });
+      expect(JSON.stringify(refused), door).toContain(second.data.item.id);
+    }
   });
 });
 

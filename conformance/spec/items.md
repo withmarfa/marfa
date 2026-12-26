@@ -3658,9 +3658,11 @@ A type that names a `link_field` (`types/link-field`) makes that field each item
 
 ### `items/link-taken`
 
-If a write would give an item a non-empty value in its type's `link_field` that another item of the type holds, in any state, then the server MUST refuse it `409 link_taken` with `details.existing_id`, `details.field` and `details.value`.
+If a write would give an item a non-empty value in its type's `link_field` that another item of the type holds, in any state, then the server MUST refuse it `409 link_taken` with `details.field`, `details.value` and, only where the credential may read the item that holds the link, `details.existing_id` naming it.
 
-**Tests:** `compliance/links.test.ts › refuses a second item a link another holds, on a create and a natural-key upsert`, `› holds a trashed item's link against every other item`.
+**Reason:** a link is one item's within its type, so the refusal says that the value is taken. A connector's key can write a type and read only its own items of it (`plugins/reach-target-other-source`), and learns nothing else of the item that holds the link.
+
+**Tests:** `compliance/links.test.ts › refuses a second item a link another holds, on a create and a natural-key upsert`, `› holds a trashed item's link against every other item`, `compliance/connector-reach.test.ts › refuses it a link an item it cannot read holds, on every door that writes one, without naming that item`.
 
 ### `items/link-every-write`
 
