@@ -1,12 +1,16 @@
 use std::any::Any;
+use std::future;
+use std::io;
 use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use futures_util::{StreamExt, TryStreamExt, stream};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::app::answers::Sliced;
 use crate::app::refusal::{Code, Refusal};
 use crate::telemetry::Fault;
 
@@ -63,6 +67,19 @@ pub fn text_answer(status: StatusCode, body: impl Into<Body>) -> Response {
         HeaderValue::from_static("application/json"),
     );
     response
+}
+
+/// Once the head is sent, a slice that cannot be read ends the connection before the answer does.
+pub fn sliced_answer(answer: Sliced) -> Response {
+    let Some(rest) = answer.rest else {
+        return text_answer(StatusCode::OK, answer.first);
+    };
+    let first = stream::once(future::ready(Ok(answer.first)));
+    let slices = first.chain(rest).map_err(|refusal| {
+        tracing::warn!(code = refusal.code.wire(), "An answer ended short");
+        io::Error::other("the answer ended short")
+    });
+    text_answer(StatusCode::OK, Body::from_stream(slices))
 }
 
 fn envelope(refusal: &Refusal) -> Value {

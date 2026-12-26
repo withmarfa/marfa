@@ -1,5 +1,5 @@
 //! Each read runs in one transaction: it authorizes and hydrates from the same snapshot, so
-//! nothing it answers is newer than what it judged.
+//! nothing it answers is newer than what it judged. An answer in slices is one read for each.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -11,11 +11,12 @@ use serde_json::{Value, json};
 use super::plan::{self, Act, Asked, Gate};
 use super::{
     Door, Item, Keys, Writer, addresses, check_links, extension_documents_text, extension_text,
-    extensions_text, metadata_for, name_of, not_found, rows, summary_of, with_blocks,
+    extensions_text, metadata_for, metadata_of, name_of, not_found, rows, summary_of, with_blocks,
 };
 use crate::app::App;
 use crate::app::access::reach::Demand;
 use crate::app::access::{Caller, Level, Permission};
+use crate::app::answers::{Page, Slice, Sliced, sliced};
 use crate::app::blobs::Hash;
 use crate::app::catalog::{self, Catalog, Snapshot};
 use crate::app::clock::Stamp;
@@ -200,41 +201,24 @@ impl<'a, 'c> Reader<'a, 'c> {
     }
 
     fn history_page(&self, row: &Item, after: i64, limit: i64) -> Result<String> {
-        let mut page = Vec::new();
-        let mut at = after;
-        'filling: loop {
-            let batch = rows::snapshots_after(self.tx, row.seq, at, limit + 1)?;
-            let Some(last) = batch.last().map(|snapshot| snapshot.version) else {
-                break;
-            };
-            for snapshot in batch {
-                if self.caller.may_read_item(&snapshot.type_id, &row.source) {
-                    page.push(snapshot);
-                    if page.len() as i64 > limit {
-                        break 'filling;
-                    }
-                }
+        let mut page = Page::new(limit);
+        let mut last = after;
+        rows::snapshots_after(self.tx, row.seq, after, |snapshot| {
+            if !self.caller.may_read_item(&snapshot.type_id, &row.source) {
+                return Ok(true);
             }
-            at = last;
-        }
-        let more = page.len() as i64 > limit;
-        page.truncate(limit as usize);
-        let next = match page.last().filter(|_| more) {
-            Some(snapshot) => Value::from(
-                self.cursors
-                    .issue(VERSIONS, &Value::from(snapshot.version))?,
-            )
-            .to_string(),
-            None => "null".to_string(),
-        };
-        let data: Vec<String> = page
-            .iter()
-            .map(|snapshot| snapshot.answered())
-            .collect::<Result<_>>()?;
-        Ok(format!(
-            "{{\"data\":[{}],\"next_cursor\":{next}}}",
-            data.join(",")
-        ))
+            if page.is_full() {
+                return Ok(false);
+            }
+            page.push_text(snapshot.answered()?);
+            last = snapshot.version;
+            Ok(true)
+        })?;
+        let next = page
+            .more
+            .then(|| self.cursors.issue(VERSIONS, &Value::from(last)))
+            .transpose()?;
+        Ok(page.answered(next))
     }
 }
 
@@ -257,114 +241,161 @@ pub struct Detail {
     pub reading: bool,
 }
 
-fn neighbors_of(read: &Reader<'_, '_>, far_ends: &[String]) -> Result<String> {
-    let mut held = Vec::new();
-    let mut truncated = false;
-    let mut omitted = 0;
-    for id in far_ends {
-        let Some(row) = rows::by_id(read.tx, id)?
-            .filter(|row| row.state != "trashed" && !super::is_hidden(&row.type_id))
-        else {
-            continue;
-        };
-        if !read.caller.may_read_type(&row.type_id) {
-            omitted += 1;
-            continue;
-        }
-        if held.len() == MAX_NEIGHBORS {
-            truncated = true;
-            continue;
-        }
-        let listed = if read.certified {
-            format!(",\"listed\":{}", read.lists(&row)?)
-        } else {
-            String::new()
-        };
-        held.push(format!(
-            "{{\"item\":{},\"metadata\":{}{listed}}}",
-            row.answered(&read.read_only, &read.caller, &read.links)?,
-            metadata_for(read.tx, &row, &read.caller)?
-        ));
-    }
-    Ok(format!(
-        ",\"neighbors\":[{}],\"neighbors_omitted\":{omitted},\"neighbors_truncated\":{truncated}",
-        held.join(",")
-    ))
+#[derive(Default)]
+struct Neighbors {
+    far_ends: Vec<String>,
+    at: usize,
+    held: usize,
+    omitted: usize,
+    truncated: bool,
 }
 
-pub async fn detail(
-    app: &App,
-    caller: &Caller,
-    id: String,
+impl Neighbors {
+    fn fill(&mut self, read: &Reader<'_, '_>, slice: &mut Slice) -> Result<bool> {
+        if slice.is_first {
+            slice.text.push_str(",\"neighbors\":[");
+        }
+        while let Some(id) = self.far_ends.get(self.at) {
+            if slice.is_full() {
+                return Ok(false);
+            }
+            self.at += 1;
+            let Some(row) = rows::by_id(read.tx, id)?
+                .filter(|row| row.state != "trashed" && !super::is_hidden(&row.type_id))
+            else {
+                continue;
+            };
+            if !read.caller.may_read_type(&row.type_id) {
+                self.omitted += 1;
+                continue;
+            }
+            if self.held == MAX_NEIGHBORS {
+                self.truncated = true;
+                continue;
+            }
+            let listed = if read.certified {
+                format!(",\"listed\":{}", read.lists(&row)?)
+            } else {
+                String::new()
+            };
+            slice.record(
+                self.held,
+                &format!(
+                    "{{\"item\":{},\"metadata\":{}{listed}}}",
+                    row.answered(&read.read_only, &read.caller, &read.links)?,
+                    metadata_for(read.tx, &row, &read.caller)?
+                ),
+            );
+            self.held += 1;
+        }
+        slice.text.push_str(&format!(
+            "],\"neighbors_omitted\":{},\"neighbors_truncated\":{}",
+            self.omitted, self.truncated
+        ));
+        Ok(true)
+    }
+}
+
+/// What the answer to a read of one item holds before its neighbors, and after them.
+struct Around {
+    head: String,
+    tail: String,
+    far_ends: Vec<String>,
+}
+
+fn around(
+    read: &Reader<'_, '_>,
+    row: &Item,
     include: Detail,
-    door: Door,
-) -> Result<String> {
-    let outlook = include.reading.then(|| Outlook::of(app));
-    reading(app, caller, move |read| {
-        let states = match &door {
-            Door::Get(states) => states.as_ref(),
-            _ => None,
-        };
-        let row = read.row_in(&id, states, &door)?;
-        read.hydrating();
-        let versions = if include.versions {
-            format!(",\"versions\":{}", read.history_page(&row, 0, FIRST_PAGE)?)
-        } else {
-            String::new()
-        };
-        let outbound = edges::hydrate(
+    outlook: Option<&Outlook>,
+) -> Result<Around> {
+    let versions = if include.versions {
+        format!(",\"versions\":{}", read.history_page(row, 0, FIRST_PAGE)?)
+    } else {
+        String::new()
+    };
+    let outbound = edges::hydrate(
+        read.tx,
+        &read.caller,
+        &read.catalog,
+        &read.cursors,
+        &row.id,
+        Reach::Outbound,
+    )?;
+    let mut far_ends = outbound.far_ends;
+    let backrefs = if include.backrefs {
+        let inbound = edges::hydrate(
             read.tx,
             &read.caller,
             &read.catalog,
             &read.cursors,
             &row.id,
-            Reach::Outbound,
+            Reach::Inbound,
         )?;
-        let mut far_ends = outbound.far_ends;
-        let backrefs = if include.backrefs {
-            let inbound = edges::hydrate(
-                read.tx,
-                &read.caller,
-                &read.catalog,
-                &read.cursors,
-                &row.id,
-                Reach::Inbound,
-            )?;
-            for id in inbound.far_ends {
-                if !far_ends.contains(&id) {
-                    far_ends.push(id);
-                }
+        for id in inbound.far_ends {
+            if !far_ends.contains(&id) {
+                far_ends.push(id);
             }
-            format!(",\"backrefs\":{}", inbound.text)
-        } else {
-            String::new()
-        };
-        let neighbors = if include.neighbors {
-            neighbors_of(read, &far_ends)?
-        } else {
-            String::new()
-        };
-        let listed = if read.certified {
-            format!(",\"listed\":{}", read.lists(&row)?)
-        } else {
-            String::new()
-        };
-        let mut item = with_blocks(
-            row.answered(&read.read_only, &read.caller, &read.links)?,
-            &outbound.text,
-        );
-        if include.writer {
-            item = read.with_writer(item, &row)?;
         }
-        let became = match &outlook {
-            Some(outlook) => enrichment::reading_of(read.tx, &read.catalog, &row, outlook)?,
-            None => None,
-        };
-        let became = became.map_or_else(String::new, |became| format!(",\"reading\":{became}"));
-        Ok(format!(
-            "{{\"item\":{item},\"metadata\":{}{listed}{versions}{backrefs}{neighbors}{became}}}",
-            metadata_for(read.tx, &row, &read.caller)?
-        ))
+        format!(",\"backrefs\":{}", inbound.text)
+    } else {
+        String::new()
+    };
+    let listed = if read.certified {
+        format!(",\"listed\":{}", read.lists(row)?)
+    } else {
+        String::new()
+    };
+    let mut item = with_blocks(
+        row.answered(&read.read_only, &read.caller, &read.links)?,
+        &outbound.text,
+    );
+    if include.writer {
+        item = read.with_writer(item, row)?;
+    }
+    let became = match outlook {
+        Some(outlook) => enrichment::reading_of(read.tx, &read.catalog, row, outlook)?,
+        None => None,
+    };
+    let became = became.map_or_else(String::new, |became| format!(",\"reading\":{became}"));
+    Ok(Around {
+        head: format!(
+            "{{\"item\":{item},\"metadata\":{}{listed}{versions}{backrefs}",
+            metadata_for(read.tx, row, &read.caller)?
+        ),
+        tail: format!("{became}}}"),
+        far_ends,
+    })
+}
+
+pub async fn detail(
+    app: &Arc<App>,
+    caller: &Caller,
+    id: String,
+    include: Detail,
+    door: Door,
+) -> Result<Sliced> {
+    let outlook = include.reading.then(|| Outlook::of(app));
+    let mut neighbors = Neighbors::default();
+    let mut tail = String::new();
+    sliced(app, caller, move |read, slice| {
+        if slice.is_first {
+            let states = match &door {
+                Door::Get(states) => states.as_ref(),
+                _ => None,
+            };
+            let row = read.row_in(&id, states, &door)?;
+            read.hydrating();
+            let around = around(read, &row, include, outlook.as_ref())?;
+            slice.text = around.head;
+            tail = around.tail;
+            neighbors.far_ends = around.far_ends;
+        }
+        if include.neighbors && !neighbors.fill(read, slice)? {
+            return Ok(false);
+        }
+        slice.text.push_str(&tail);
+        Ok(true)
     })
     .await
 }
@@ -388,6 +419,22 @@ pub async fn history(
     .await
 }
 
+pub async fn snapshot_at(
+    app: &App,
+    caller: &Caller,
+    id: String,
+    version: i64,
+) -> Result<Option<String>> {
+    reading(app, caller, move |read| {
+        let row = read.row(&id)?;
+        rows::snapshot_at(read.tx, row.seq, version)?
+            .filter(|snapshot| read.caller.may_read_item(&snapshot.type_id, &row.source))
+            .map(|snapshot| snapshot.answered())
+            .transpose()
+    })
+    .await
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Many {
     pub metadata: bool,
@@ -398,133 +445,174 @@ pub struct Many {
     pub reading: bool,
 }
 
-pub async fn bulk_get(
-    app: &App,
-    caller: &Caller,
+fn answered(read: &Reader<'_, '_>, row: &Item, edges: bool) -> Result<String> {
+    if !edges {
+        return row.answered(&read.read_only, &read.caller, &read.links);
+    }
+    row.hydrated(
+        read.tx,
+        &read.read_only,
+        &read.caller,
+        &read.catalog,
+        &read.cursors,
+        &read.links,
+    )
+}
+
+struct Got {
     ids: Vec<String>,
+    at: usize,
+    seen: HashSet<String>,
     include: Many,
-) -> Result<String> {
-    let outlook = include.reading.then(|| Outlook::of(app));
-    reading(app, caller, move |read| {
-        read.caller.require_reach()?;
-        let mut seen = HashSet::new();
-        let mut visible = Vec::new();
-        for id in &ids {
-            if !seen.insert(id.as_str()) {
+    outlook: Option<Outlook>,
+    /// The `seq` and id of each item answered.
+    held: Vec<(i64, String)>,
+    listed: Vec<bool>,
+    /// How many of `held` have their metadata answered; `None` while items are left.
+    described: Option<usize>,
+}
+
+impl Got {
+    fn record(&self, read: &Reader<'_, '_>, row: &Item) -> Result<String> {
+        let mut text = answered(read, row, self.include.edges)?;
+        text.pop();
+        if self.include.extensions {
+            let held = extensions_text(read.tx, row.seq, |name| {
+                read.caller.may_read_extension(name)
+            })?;
+            text.push_str(&format!(",\"extensions\":{held}"));
+        }
+        if let Some(outlook) = &self.outlook
+            && let Some(became) = enrichment::reading_of(read.tx, &read.catalog, row, outlook)?
+        {
+            text.push_str(&format!(",\"reading\":{became}"));
+        }
+        text.push('}');
+        if self.include.writer {
+            text = read.with_writer(text, row)?;
+        }
+        Ok(text)
+    }
+
+    fn items(&mut self, read: &Reader<'_, '_>, slice: &mut Slice) -> Result<bool> {
+        while let Some(id) = self.ids.get(self.at) {
+            if slice.is_full() {
+                return Ok(false);
+            }
+            self.at += 1;
+            if !self.seen.insert(id.clone()) {
                 continue;
             }
             let Some(row) = rows::by_id(read.tx, id)? else {
                 continue;
             };
             if row.state == "trashed"
-                || (!include.hidden && super::is_hidden(&row.type_id))
+                || (!self.include.hidden && super::is_hidden(&row.type_id))
                 || !read.caller.may_read_item(&row.type_id, &row.source)
             {
                 continue;
             }
-            visible.push(row);
+            slice.record(self.held.len(), &self.record(read, &row)?);
+            if read.certified {
+                self.listed.push(read.lists(&row)?);
+            }
+            self.held.push((row.seq, row.id));
         }
-        read.hydrating();
-        let mut items = Vec::with_capacity(visible.len());
-        let mut metadata = Vec::new();
-        for row in &visible {
-            let mut text = if include.edges {
-                row.hydrated(
-                    read.tx,
-                    &read.read_only,
-                    &read.caller,
-                    &read.catalog,
-                    &read.cursors,
-                    &read.links,
-                )?
-            } else {
-                row.answered(&read.read_only, &read.caller, &read.links)?
-            };
-            text.pop();
-            if include.extensions {
-                let held =
-                    extensions_text(read.tx, row, |name| read.caller.may_read_extension(name))?;
-                text.push_str(&format!(",\"extensions\":{held}"));
-            }
-            if let Some(outlook) = &outlook
-                && let Some(became) = enrichment::reading_of(read.tx, &read.catalog, row, outlook)?
-            {
-                text.push_str(&format!(",\"reading\":{became}"));
-            }
-            text.push('}');
-            if include.writer {
-                text = read.with_writer(text, row)?;
-            }
-            items.push(text);
-            if include.metadata {
-                metadata.push(metadata_for(read.tx, row, &read.caller)?);
-            }
+        Ok(true)
+    }
+
+    fn fill(&mut self, read: &Reader<'_, '_>, slice: &mut Slice) -> Result<bool> {
+        if slice.is_first {
+            read.caller.require_reach()?;
+            read.hydrating();
+            slice.text.push_str("{\"data\":[");
         }
-        let also = if include.metadata {
-            format!(",\"metadata\":[{}]", metadata.join(","))
-        } else {
-            String::new()
-        };
-        let also = if read.certified {
-            let listed: Vec<String> = visible
-                .iter()
-                .map(|row| read.lists(row).map(|listed| listed.to_string()))
-                .collect::<Result<_>>()?;
-            format!("{also},\"listed\":[{}]", listed.join(","))
-        } else {
-            also
-        };
-        Ok(format!("{{\"data\":[{}]{also}}}", items.join(",")))
-    })
-    .await
+        if self.described.is_none() {
+            if !self.items(read, slice)? {
+                return Ok(false);
+            }
+            slice.text.push(']');
+            if self.include.metadata {
+                slice.text.push_str(",\"metadata\":[");
+            }
+            self.described = Some(0);
+        }
+        if self.include.metadata {
+            let mut at = self.described.unwrap_or_default();
+            while let Some((seq, id)) = self.held.get(at) {
+                if slice.is_full() {
+                    self.described = Some(at);
+                    return Ok(false);
+                }
+                // The item was answered in an earlier snapshot, and each has metadata at its place.
+                rows::type_and_source_by_id(read.tx, id)?
+                    .filter(|(type_id, source)| read.caller.may_read_item(type_id, source))
+                    .ok_or_else(not_found)?;
+                slice.record(at, &metadata_of(read.tx, *seq, id, &read.caller)?);
+                at += 1;
+            }
+            slice.text.push(']');
+        }
+        if read.certified {
+            slice
+                .text
+                .push_str(&format!(",\"listed\":{}", json!(self.listed)));
+        }
+        slice.text.push('}');
+        Ok(true)
+    }
 }
 
-pub(crate) fn listed_rows(
+pub async fn bulk_get(
+    app: &Arc<App>,
+    caller: &Caller,
+    ids: Vec<String>,
+    include: Many,
+) -> Result<Sliced> {
+    let mut got = Got {
+        outlook: include.reading.then(|| Outlook::of(app)),
+        ids,
+        include,
+        at: 0,
+        seen: HashSet::new(),
+        held: Vec::new(),
+        listed: Vec::new(),
+        described: None,
+    };
+    sliced(app, caller, move |read, slice| got.fill(read, slice)).await
+}
+
+pub(crate) fn listed_row(
     read: &Reader<'_, '_>,
-    seqs: &[i64],
+    seq: i64,
     include: &Many,
-) -> Result<Vec<(String, Option<String>)>> {
-    rows::by_seqs(read.tx, seqs)?
-        .iter()
-        .map(|row| {
-            let mut text = if include.edges {
-                row.hydrated(
-                    read.tx,
-                    &read.read_only,
-                    &read.caller,
-                    &read.catalog,
-                    &read.cursors,
-                    &read.links,
-                )?
-            } else {
-                row.answered(&read.read_only, &read.caller, &read.links)?
-            };
-            if include.extensions {
-                let held =
-                    extensions_text(read.tx, row, |name| read.caller.may_read_extension(name))?;
-                text.pop();
-                text.push_str(&format!(",\"extensions\":{held}}}"));
-            }
-            let metadata = include
-                .metadata
-                .then(|| metadata_for(read.tx, row, &read.caller))
-                .transpose()?;
-            Ok((text, metadata))
-        })
-        .collect()
+) -> Result<(String, Option<String>)> {
+    let row = rows::by_seq(read.tx, seq)?
+        .ok_or_else(|| Refusal::internal("a listed item did not read"))?;
+    let mut text = answered(read, &row, include.edges)?;
+    if include.extensions {
+        let held = extensions_text(read.tx, row.seq, |name| {
+            read.caller.may_read_extension(name)
+        })?;
+        text.pop();
+        text.push_str(&format!(",\"extensions\":{held}}}"));
+    }
+    let metadata = include
+        .metadata
+        .then(|| metadata_for(read.tx, &row, &read.caller))
+        .transpose()?;
+    Ok((text, metadata))
 }
 
-pub(crate) fn listed(read: &Reader<'_, '_>, seqs: &[i64], include: &Many) -> Result<Vec<String>> {
-    Ok(listed_rows(read, seqs, include)?
-        .into_iter()
-        .map(|(item, metadata)| match metadata {
-            Some(metadata) if read.certified => {
-                format!("{{\"item\":{item},\"metadata\":{metadata},\"listed\":true}}")
-            }
-            Some(metadata) => format!("{{\"item\":{item},\"metadata\":{metadata}}}"),
-            None => item,
-        })
-        .collect())
+pub(crate) fn listed(read: &Reader<'_, '_>, seq: i64, include: &Many) -> Result<String> {
+    let (item, metadata) = listed_row(read, seq, include)?;
+    Ok(match metadata {
+        Some(metadata) if read.certified => {
+            format!("{{\"item\":{item},\"metadata\":{metadata},\"listed\":true}}")
+        }
+        Some(metadata) => format!("{{\"item\":{item},\"metadata\":{metadata}}}"),
+        None => item,
+    })
 }
 
 fn listable(read: &Reader<'_, '_>) -> Result<query::Reach> {
@@ -541,18 +629,24 @@ fn title_text<'a>(
         .and_then(Value::as_str)
 }
 
-pub async fn titles(app: &App, caller: &Caller, names: Vec<String>) -> Result<String> {
-    reading(app, caller, move |read| {
+pub async fn titles(app: &Arc<App>, caller: &Caller, names: Vec<String>) -> Result<Sliced> {
+    let mut at = 0;
+    sliced(app, caller, move |read, slice| {
         let reach = listable(read)?;
         let rules = &read.catalog.rules;
         let mut lookup = (!reach.is_empty())
             .then(|| rows::Titles::new(read.tx, &reach, TITLES_PER_NAME + 1))
             .transpose()?;
-        let mut results = Vec::with_capacity(names.len());
-        for name in names {
+        if slice.is_first {
+            slice.text.push_str("{\"data\":[");
+        }
+        while let Some(name) = names.get(at) {
+            if slice.is_full() {
+                return Ok(false);
+            }
             let mut found = Vec::new();
             let mut more = false;
-            if let (Some(key), Some(lookup)) = (names::title_key(&name), lookup.as_mut()) {
+            if let (Some(key), Some(lookup)) = (names::title_key(name), lookup.as_mut()) {
                 let mut rows = lookup.of(&key)?;
                 more = rows.len() as i64 > TITLES_PER_NAME;
                 rows.truncate(TITLES_PER_NAME as usize);
@@ -566,48 +660,59 @@ pub async fn titles(app: &App, caller: &Caller, names: Vec<String>) -> Result<St
                     }));
                 }
             }
-            results.push(json!({ "name": name, "items": found, "more": more }));
+            let entry = json!({ "name": name, "items": found, "more": more });
+            slice.record(at, &entry.to_string());
+            at += 1;
         }
-        Ok(json!({ "data": results }).to_string())
+        slice.text.push_str("]}");
+        Ok(true)
     })
     .await
 }
 
-pub async fn holders(app: &App, caller: &Caller, hashes: Vec<Hash>) -> Result<String> {
-    reading(app, caller, move |read| {
+pub async fn holders(app: &Arc<App>, caller: &Caller, hashes: Vec<Hash>) -> Result<Sliced> {
+    let mut at = 0;
+    sliced(app, caller, move |read, slice| {
         let reach = listable(read)?;
         let rules = &read.catalog.rules;
         let mut lookup = (!reach.is_empty())
             .then(|| rows::Holders::new(read.tx, &reach, HOLDERS_PER_HASH + 1))
             .transpose()?;
-        let mut answered: HashMap<&str, Value> = HashMap::new();
-        let mut results = Vec::with_capacity(hashes.len());
-        for hash in &hashes {
-            if let Some(held) = answered.get(hash.as_str()) {
-                results.push(held.clone());
-                continue;
-            }
-            let Some(lookup) = lookup.as_mut() else {
-                results.push(json!({ "hash": hash.as_str(), "items": [], "more": false }));
-                continue;
-            };
-            let mut rows = lookup.of(hash.as_str())?;
-            let more = rows.len() as i64 > HOLDERS_PER_HASH;
-            rows.truncate(HOLDERS_PER_HASH as usize);
-            let mut found = Vec::with_capacity(rows.len());
-            for row in rows {
-                let properties = super::parsed(&lookup.properties(row.seq)?)?;
-                found.push(json!({
-                    "id": row.id,
-                    "type": row.type_id,
-                    "title": title_text(rules, &row.type_id, &properties),
-                }));
-            }
-            let held = json!({ "hash": hash.as_str(), "items": found, "more": more });
-            answered.insert(hash.as_str(), held.clone());
-            results.push(held);
+        let mut answered: HashMap<&str, String> = HashMap::new();
+        if slice.is_first {
+            slice.text.push_str("{\"data\":[");
         }
-        Ok(json!({ "data": results }).to_string())
+        while let Some(hash) = hashes.get(at) {
+            if slice.is_full() {
+                return Ok(false);
+            }
+            if let Some(held) = answered.get(hash.as_str()) {
+                slice.record(at, held);
+                at += 1;
+                continue;
+            }
+            let mut found = Vec::new();
+            let mut more = false;
+            if let Some(lookup) = lookup.as_mut() {
+                let mut rows = lookup.of(hash.as_str())?;
+                more = rows.len() as i64 > HOLDERS_PER_HASH;
+                rows.truncate(HOLDERS_PER_HASH as usize);
+                for row in rows {
+                    let properties = super::parsed(&lookup.properties(row.seq)?)?;
+                    found.push(json!({
+                        "id": row.id,
+                        "type": row.type_id,
+                        "title": title_text(rules, &row.type_id, &properties),
+                    }));
+                }
+            }
+            let entry = json!({ "hash": hash.as_str(), "items": found, "more": more }).to_string();
+            slice.record(at, &entry);
+            answered.insert(hash.as_str(), entry);
+            at += 1;
+        }
+        slice.text.push_str("]}");
+        Ok(true)
     })
     .await
 }
@@ -627,13 +732,53 @@ pub struct AddressQuery {
     pub hidden: bool,
 }
 
+fn addressed(
+    read: &Reader<'_, '_>,
+    address: &Address,
+    (held, more): (&[addresses::Found], bool),
+    whole: bool,
+) -> Result<String> {
+    let mut properties = read
+        .tx
+        .prepare_cached("SELECT json(properties) FROM items WHERE seq = ?1")?;
+    let mut items = Vec::with_capacity(held.len());
+    for item in held {
+        if whole {
+            let row = rows::by_id(read.tx, &item.id)?.ok_or_else(not_found)?;
+            let mut text = row.answered(&read.read_only, &read.caller, &read.links)?;
+            text.pop();
+            items.push(format!("{text},\"fields\":{}}}", json!(item.fields)));
+            continue;
+        }
+        let text: String = properties.query_row([item.seq], |row| row.get(0))?;
+        let parsed = super::parsed(&text)?;
+        items.push(
+            json!({
+                "id": item.id,
+                "type": item.type_id,
+                "title": title_text(&read.catalog.rules, &item.type_id, &parsed),
+                "state": item.state,
+                "fields": item.fields,
+            })
+            .to_string(),
+        );
+    }
+    Ok(format!(
+        "{{\"address\":{},\"normalized\":{},\"items\":[{}],\"more\":{more}}}",
+        json!(address.sent),
+        json!(address.normalized),
+        items.join(",")
+    ))
+}
+
 pub async fn find_by_address(
-    app: &App,
+    app: &Arc<App>,
     caller: &Caller,
     query: AddressQuery,
     whole: bool,
-) -> Result<String> {
-    reading(app, caller, move |read| {
+) -> Result<Sliced> {
+    let mut at = 0;
+    sliced(app, caller, move |read, slice| {
         let rules = &read.catalog.rules;
         let reach = query::Reach::of_own(read)?;
         for entry in query.types.iter().flatten() {
@@ -650,11 +795,12 @@ pub async fn find_by_address(
         let mut wanted: Vec<String> = query
             .addresses
             .iter()
+            .skip(at)
             .map(|address| address.normalized.clone())
             .collect();
         wanted.sort();
         wanted.dedup();
-        let mut found = if reach.is_empty() {
+        let found = if reach.is_empty() {
             HashMap::new()
         } else {
             let wanting = addresses::Wanted {
@@ -670,54 +816,21 @@ pub async fn find_by_address(
                 ADDRESSED_PER_ADDRESS,
             )?
         };
-        let mut properties = read
-            .tx
-            .prepare_cached("SELECT json(properties) FROM items WHERE seq = ?1")?;
-        let mut answered: HashMap<String, Value> = HashMap::new();
-        for normalized in &wanted {
-            let (held, more) = found.remove(normalized).unwrap_or_default();
-            let mut items = Vec::with_capacity(held.len());
-            for item in held {
-                if whole {
-                    let row = rows::by_id(read.tx, &item.id)?.ok_or_else(not_found)?;
-                    let text = row.answered(&read.read_only, &read.caller, &read.links)?;
-                    let mut answered: Value = serde_json::from_str(&text)
-                        .map_err(|_| Refusal::internal("an item's answer does not read"))?;
-                    if let Value::Object(answered) = &mut answered {
-                        answered.insert("fields".into(), json!(item.fields));
-                    }
-                    items.push(answered);
-                    continue;
-                }
-                let text: String = properties.query_row([item.seq], |row| row.get(0))?;
-                let parsed = super::parsed(&text)?;
-                items.push(json!({
-                    "id": item.id,
-                    "type": item.type_id,
-                    "title": title_text(rules, &item.type_id, &parsed),
-                    "state": item.state,
-                    "fields": item.fields,
-                }));
-            }
-            answered.insert(normalized.clone(), json!({ "items": items, "more": more }));
+        if slice.is_first {
+            slice.text.push_str("{\"data\":[");
         }
-        let data: Vec<Value> = query
-            .addresses
-            .iter()
-            .map(|address| {
-                let mut entry = json!({
-                    "address": address.sent,
-                    "normalized": address.normalized,
-                });
-                if let (Value::Object(entry), Some(Value::Object(held))) =
-                    (&mut entry, answered.get(&address.normalized))
-                {
-                    entry.extend(held.clone());
-                }
-                entry
-            })
-            .collect();
-        Ok(json!({ "data": data }).to_string())
+        while let Some(address) = query.addresses.get(at) {
+            if slice.is_full() {
+                return Ok(false);
+            }
+            let held = found
+                .get(&address.normalized)
+                .map_or((&[][..], false), |(held, more)| (held.as_slice(), *more));
+            slice.record(at, &addressed(read, address, held, whole)?);
+            at += 1;
+        }
+        slice.text.push_str("]}");
+        Ok(true)
     })
     .await
 }
@@ -890,12 +1003,17 @@ fn batch_size(limit: i64, passes_over: bool) -> i64 {
 
 impl<'a, 'c> Reader<'a, 'c> {
     /// A name exists only once worked out from the row, so a search walks the rows.
-    fn named_page(&self, listing: Listing, trashed: bool) -> Result<(Vec<Item>, Option<String>)> {
+    fn named_page<T>(
+        &self,
+        listing: Listing,
+        trashed: bool,
+        shown: impl Fn(&Item) -> Result<T>,
+    ) -> Result<(Vec<T>, Option<String>)> {
         let q = listing.q.trim().to_lowercase();
-        let listed = json!(["summaries", listing.type_id, q, trashed]);
+        let named = json!(["summaries", listing.type_id, q, trashed]);
         let scope = match &listing.ids {
-            Some(ids) => json!([listed, ids]).to_string(),
-            None => listed.to_string(),
+            Some(ids) => json!([named, ids]).to_string(),
+            None => named.to_string(),
         };
         let mut after = listing
             .cursor
@@ -912,48 +1030,51 @@ impl<'a, 'c> Reader<'a, 'c> {
             listing.limit,
             !q.is_empty() || self.caller.levers()?.filters_sources() || !every,
         );
-        let mut page = Vec::new();
-        'filling: loop {
-            let batch = rows::newest(
+        let mut page = Page::new(listing.limit);
+        let mut last = None;
+        loop {
+            let mut walked = 0;
+            let from = after.take();
+            rows::newest(
                 self.tx,
                 trashed,
                 listing.type_id.as_deref(),
                 listing.ids.as_ref(),
-                after.as_ref(),
+                from.as_ref(),
                 batch_size,
-            )?;
-            let last = batch.len() < batch_size as usize;
-            after = batch
-                .last()
-                .map(|row| (row.created_at.clone(), row.id.clone()));
-            for row in batch {
-                if selects(&self.caller, &row.type_id)
-                    && self
-                        .caller
-                        .levers()?
-                        .lists(&self.catalog.rules, &row.type_id, &row.source)
-                    && (q.is_empty()
-                        || name_of(self.tx, &self.catalog, &row, &self.caller)?
-                            .to_lowercase()
-                            .contains(&q))
-                {
-                    page.push(row);
-                    if page.len() as i64 > listing.limit {
-                        break 'filling;
+                |row| {
+                    walked += 1;
+                    after = Some((row.created_at.clone(), row.id.clone()));
+                    let listed = selects(&self.caller, &row.type_id)
+                        && self.caller.levers()?.lists(
+                            &self.catalog.rules,
+                            &row.type_id,
+                            &row.source,
+                        )
+                        && (q.is_empty()
+                            || name_of(self.tx, &self.catalog, &row, &self.caller)?
+                                .to_lowercase()
+                                .contains(&q));
+                    if !listed {
+                        return Ok(true);
                     }
-                }
-            }
-            if last {
+                    if page.is_full() {
+                        return Ok(false);
+                    }
+                    page.push(shown(&row)?, 0);
+                    last = after.clone();
+                    Ok(true)
+                },
+            )?;
+            if page.more || walked < batch_size {
                 break;
             }
         }
-        let more = page.len() as i64 > listing.limit;
-        page.truncate(listing.limit as usize);
-        let next = match page.last().filter(|_| more) {
-            Some(row) => Some(self.cursors.issue_at(&scope, &row.created_at, &row.id)?),
+        let next = match last.filter(|_| page.more) {
+            Some((at, id)) => Some(self.cursors.issue_at(&scope, &at, &id)?),
             None => None,
         };
-        Ok((page, next))
+        Ok((page.records, next))
     }
 }
 
@@ -1059,11 +1180,9 @@ pub fn counts_of_types(
 
 pub async fn summaries(app: &App, caller: &Caller, listing: Listing) -> Result<String> {
     reading(app, caller, move |read| {
-        let (page, next) = read.named_page(listing, false)?;
-        let data = page
-            .iter()
-            .map(|row| summary_of(read.tx, &read.catalog, row, &read.links, &read.caller))
-            .collect::<Result<Vec<Value>>>()?;
+        let (data, next) = read.named_page(listing, false, |row| {
+            summary_of(read.tx, &read.catalog, row, &read.links, &read.caller)
+        })?;
         Ok(json!({ "data": data, "next_cursor": next }).to_string())
     })
     .await
@@ -1082,19 +1201,14 @@ fn eligible_at(retained_from: Option<&str>, retention_days: u64) -> Result<Optio
 pub async fn bin(app: &App, caller: &Caller, listing: Listing) -> Result<String> {
     let retention_days = app.settings.live().get(TRASH_RETENTION_DAYS);
     reading(app, caller, move |read| {
-        let (page, next) = read.named_page(listing, true)?;
-        let data = page
-            .iter()
-            .map(|row| {
-                let mut summary =
-                    summary_of(read.tx, &read.catalog, row, &read.links, &read.caller)?;
-                summary["trashed_at"] = json!(row.trashed_at);
-                summary["trashed_by"] = json!(row.trashed_by);
-                summary["eligible_for_deletion_at"] =
-                    json!(eligible_at(row.retained_from.as_deref(), retention_days)?);
-                Ok(summary)
-            })
-            .collect::<Result<Vec<Value>>>()?;
+        let (data, next) = read.named_page(listing, true, |row| {
+            let mut summary = summary_of(read.tx, &read.catalog, row, &read.links, &read.caller)?;
+            summary["trashed_at"] = json!(row.trashed_at);
+            summary["trashed_by"] = json!(row.trashed_by);
+            summary["eligible_for_deletion_at"] =
+                json!(eligible_at(row.retained_from.as_deref(), retention_days)?);
+            Ok(summary)
+        })?;
         Ok(
             json!({ "data": data, "next_cursor": next, "retention_days": retention_days })
                 .to_string(),
@@ -1109,9 +1223,7 @@ pub async fn bin_selection(
     listing: Listing,
 ) -> Result<(Vec<(String, i64)>, Option<String>)> {
     reading(app, caller, move |read| {
-        let (page, next) = read.named_page(listing, true)?;
-        let selected = page.into_iter().map(|row| (row.id, row.version)).collect();
-        Ok((selected, next))
+        read.named_page(listing, true, |row| Ok((row.id.clone(), row.version)))
     })
     .await
 }
@@ -1185,8 +1297,7 @@ pub async fn purge_preview(app: &App, caller: &Caller, choosing: Choosing) -> Re
                 limit,
                 cursor,
             };
-            let (page, next) = read.named_page(listing, true)?;
-            Ok((page.into_iter().map(|row| row.id).collect(), next))
+            read.named_page(listing, true, |row| Ok(row.id.clone()))
         };
         let (ids, next_cursor, plan) = match choosing {
             Choosing::Ids(asked) => {
@@ -1282,84 +1393,76 @@ pub enum Selector {
     Ids(Vec<String>),
 }
 
-impl<'a, 'c> Reader<'a, 'c> {
-    fn found_by(&self, type_id: &str, selector: &Selector) -> Result<Vec<Item>> {
-        let mut found = Vec::new();
-        match selector {
-            Selector::Keys(Keys::Links(links)) => {
-                for link in links {
-                    found.extend(rows::by_link(self.tx, type_id, link)?);
-                }
-            }
-            Selector::Keys(Keys::Natural { source, source_ids }) => {
-                for source_id in source_ids {
-                    found.extend(rows::by_natural_key(self.tx, source, source_id)?);
-                }
-            }
-            Selector::Ids(ids) => {
-                for id in ids {
-                    found.extend(rows::by_id(self.tx, id)?);
-                }
-            }
+impl Selector {
+    fn value(&self, at: usize) -> Option<&str> {
+        let (Selector::Keys(Keys::Links(values))
+        | Selector::Keys(Keys::Natural {
+            source_ids: values, ..
+        })
+        | Selector::Ids(values)) = self;
+        values.get(at).map(String::as_str)
+    }
+
+    fn found(&self, tx: &Transaction<'_>, type_id: &str, value: &str) -> Result<Option<Item>> {
+        match self {
+            Selector::Keys(Keys::Links(_)) => rows::by_link(tx, type_id, value),
+            Selector::Keys(Keys::Natural { source, .. }) => rows::by_natural_key(tx, source, value),
+            Selector::Ids(_) => rows::by_id(tx, value),
         }
-        Ok(found)
     }
 }
 
 pub async fn lookup(
-    app: &App,
+    app: &Arc<App>,
     caller: &Caller,
     type_id: String,
     selector: Selector,
     edges: bool,
-) -> Result<String> {
-    reading(app, caller, move |read| {
-        read.caller.require_reach()?;
+) -> Result<Sliced> {
+    let mut at = 0;
+    let mut seen = HashSet::new();
+    sliced(app, caller, move |read, slice| {
         let keys = match &selector {
             Selector::Keys(keys) => Some(keys),
             Selector::Ids(_) => None,
         };
-        if read.caller.reads_mapped(&type_id) {
-            marfa_rules::query::refuse_unknown_type(&read.catalog.rules, Some(&type_id))
-                .map_err(crate::app::items::write::ruled)?;
-        } else {
-            judge_type(read, &type_id)?;
+        if slice.is_first {
+            read.caller.require_reach()?;
+            if read.caller.reads_mapped(&type_id) {
+                marfa_rules::query::refuse_unknown_type(&read.catalog.rules, Some(&type_id))
+                    .map_err(crate::app::items::write::ruled)?;
+            } else {
+                judge_type(read, &type_id)?;
+            }
+            check_links(&read.catalog, &type_id, keys)?;
+            read.hydrating();
+            slice.text.push_str("{\"data\":[");
         }
-        check_links(&read.catalog, &type_id, keys)?;
-        let readable = read.caller.may_read_type(&type_id);
-        let found = read.found_by(&type_id, &selector)?;
-        read.hydrating();
-        let mut data = Vec::with_capacity(found.len());
-        let mut seen = HashSet::new();
-        for row in found {
-            if super::is_hidden(&row.type_id)
-                || !read.caller.may_read_item(&row.type_id, &row.source)
-                || !seen.insert(row.id.clone())
-            {
+        while let Some(value) = selector.value(at) {
+            if slice.is_full() {
+                return Ok(false);
+            }
+            at += 1;
+            let found = selector.found(read.tx, &type_id, value)?;
+            let Some(row) = found.filter(|row| {
+                !super::is_hidden(&row.type_id)
+                    && read.caller.may_read_item(&row.type_id, &row.source)
+            }) else {
+                continue;
+            };
+            if !seen.insert(row.id.clone()) {
                 continue;
             }
-            data.push(if edges {
-                row.hydrated(
-                    read.tx,
-                    &read.read_only,
-                    &read.caller,
-                    &read.catalog,
-                    &read.cursors,
-                    &read.links,
-                )?
-            } else {
-                row.answered(&read.read_only, &read.caller, &read.links)?
-            });
+            slice.record(seen.len() - 1, &answered(read, &row, edges)?);
         }
-        let tombstones = match keys.filter(|_| readable) {
+        let tombstones = match keys.filter(|_| read.caller.may_read_type(&type_id)) {
             Some(keys) => rows::tombstones(read.tx, &type_id, keys)?,
             None => Vec::new(),
         };
-        Ok(format!(
-            "{{\"data\":[{}],\"tombstones\":{}}}",
-            data.join(","),
-            json!(tombstones)
-        ))
+        slice
+            .text
+            .push_str(&format!("],\"tombstones\":{}}}", json!(tombstones)));
+        Ok(true)
     })
     .await
 }

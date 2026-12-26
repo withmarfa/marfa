@@ -364,9 +364,17 @@ When `GET /items/{id}` carries a block of `item.edges`, the server MUST put at m
 
 ### `edges/hydrate-cursor`
 
-When an edge type holds more outbound edges than the 50 a block of `item.edges` carries, and the server carries the block, the server MUST give the block a `next_cursor` that `GET /items/{id}/edges` continues under that `edge_type`, so that the block and the listing deliver every edge once.
+When an edge type holds more outbound edges than a block of `item.edges` carries, and the server carries the block, the server MUST give the block a `next_cursor` that `GET /items/{id}/edges` continues under that `edge_type`, so that the block and the listing deliver every edge once.
 
 **Tests:** `correctness/edges/edges-response.test.ts › per-type hydration caps a block and carries a next_cursor when over the limit`.
+
+### `edges/hydrate-ends-by-size`
+
+When the edges in the blocks of `item.edges`, or in the blocks of `backrefs`, come to 4 MiB together, the server MUST put no further edge in a block of theirs that holds one.
+
+**Reason:** a block is a page, which ends by its size too (`search-and-filters/page-ends-by-size`), and the blocks of one item are held together.
+
+**Tests:** `compliance/page-bytes.test.ts › of edges ends before its limit on every edge listing, and so does a block an item read carries`.
 
 ### `edges/hydrate-whole`
 
@@ -388,7 +396,7 @@ When `GET /items/{id}` carries `backrefs`, the server MUST carry at most 50 edge
 
 ### `edges/hydrate-backrefs-cursor`
 
-When an edge type holds more inbound edges than the 50 a block of `backrefs` carries, the server MUST give the block a `next_cursor` that `GET /items/{id}/backrefs` continues under that `edge_type`.
+When an edge type holds more inbound edges than a block of `backrefs` carries, the server MUST give the block a `next_cursor` that `GET /items/{id}/backrefs` continues under that `edge_type`.
 
 **Tests:** `correctness/edges/edges-response.test.ts › continues a hydrated inbound block at the backrefs listing`.
 

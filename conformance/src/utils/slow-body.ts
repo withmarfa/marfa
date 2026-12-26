@@ -69,6 +69,7 @@ export function slowPost(
 export interface HeldRequest {
   asked: Promise<boolean>;
   send(): void;
+  breakOff(): void;
   answered: Promise<{
     status: number;
     headers: IncomingHttpHeaders;
@@ -121,7 +122,12 @@ export function heldRequest(
   });
   answered.catch(() => undefined);
   req.flushHeaders();
-  return { asked, send: () => req.end(body), answered };
+  return {
+    asked,
+    send: () => req.end(body),
+    breakOff: () => req.destroy(),
+    answered,
+  };
 }
 
 function urlOptions(apiUrl: string): { hostname: string; port: string } {

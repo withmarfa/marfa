@@ -942,7 +942,7 @@ pub(super) fn announce(unit: &Unit<'_, '_>, event_type: &'static str, item: &Ite
         unit,
         event_type,
         item,
-        &metadata_text(unit.tx(), item, |_| true)?,
+        &metadata_text(unit.tx(), (item.seq, &item.id), |_| true)?,
     )
 }
 
@@ -962,7 +962,7 @@ fn announce_held(
 }
 
 pub(super) fn purge(unit: &Unit<'_, '_>, item: &Item) -> Result<()> {
-    let metadata = metadata_text(unit.tx(), item, |_| true)?;
+    let metadata = metadata_text(unit.tx(), (item.seq, &item.id), |_| true)?;
     rows::purge(unit.tx(), item, &unit.at)?;
     announce_held(unit, "item.purged", item, &metadata)
 }
@@ -2834,7 +2834,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                     "{{\"item\":{},\"metadata\":{},\"restored_with\":{},\
                      \"restored_with_type\":{}}}",
                     item.logged()?,
-                    metadata_text(self.unit.tx(), &item, |_| true)?,
+                    metadata_text(self.unit.tx(), (item.seq, &item.id), |_| true)?,
                     Value::from(back.with),
                     Value::from(back.with_type)
                 ),

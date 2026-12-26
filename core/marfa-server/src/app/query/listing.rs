@@ -10,6 +10,7 @@ use super::reach::Reach;
 use super::sorted::{self, Reading};
 use crate::app::App;
 use crate::app::access::Caller;
+use crate::app::answers::Page;
 use crate::app::catalog::{self, Snapshot};
 use crate::app::items::{self, Many, Reader, reading, sort_keys};
 use crate::app::refusal::Result;
@@ -87,23 +88,23 @@ pub(super) fn found(tx: &Transaction<'_>, sql: &Sql, width: usize) -> Result<Vec
 
 pub(super) fn answered(
     read: &Reader<'_, '_>,
-    mut rows: Vec<Found>,
+    rows: &[Found],
     limit: i64,
     next: impl Fn(&Position) -> Result<String>,
-    shown: impl Fn(&[i64]) -> Result<Vec<String>>,
+    shown: impl Fn(i64) -> Result<String>,
 ) -> Result<String> {
-    let more = rows.len() as i64 > limit;
-    rows.truncate(limit as usize);
-    let next_cursor = match rows.last().filter(|_| more) {
-        Some(last) => Json::from(next(&last.position)?).to_string(),
-        None => "null".to_string(),
-    };
-    let seqs: Vec<i64> = rows.iter().map(|row| row.seq).collect();
     read.hydrating();
-    Ok(format!(
-        "{{\"data\":[{}],\"next_cursor\":{next_cursor}}}",
-        shown(&seqs)?.join(",")
-    ))
+    let mut page = Page::new(limit);
+    let mut last = None;
+    for row in rows {
+        if page.is_full() {
+            break;
+        }
+        page.push_text(shown(row.seq)?);
+        last = Some(&row.position);
+    }
+    let next_cursor = last.filter(|_| page.more).map(next).transpose()?;
+    Ok(page.answered(next_cursor))
 }
 
 pub async fn list(app: &App, caller: &Caller, listing: Listing) -> Result<String> {
@@ -174,10 +175,10 @@ pub async fn list(app: &App, caller: &Caller, listing: Listing) -> Result<String
         };
         let page = answered(
             read,
-            rows,
+            &rows,
             *limit,
             |last| secret.issue(&scope, &last.payload()),
-            |seqs| items::listed(read, seqs, include),
+            |seq| items::listed(read, seq, include),
         )?;
         Ok((page, add))
     })

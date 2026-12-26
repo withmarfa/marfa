@@ -681,7 +681,7 @@ mod tests {
         (id, Hash::parse(&hash).unwrap())
     }
 
-    async fn properties(app: &App, id: &str) -> Value {
+    async fn properties(app: &Arc<App>, id: &str) -> Value {
         let found = items::detail(
             app,
             &Caller::local(),
@@ -691,7 +691,7 @@ mod tests {
         )
         .await
         .unwrap();
-        serde_json::from_str::<Value>(&found).unwrap()["item"]["properties"].clone()
+        serde_json::from_str::<Value>(&found.first).unwrap()["item"]["properties"].clone()
     }
 
     async fn began(app: &Arc<App>, seq: i64, hash: &Hash) -> Offered {
@@ -850,7 +850,7 @@ mod tests {
         let found = items::detail(&app, &Caller::local(), id, include, Door::Read)
             .await
             .unwrap();
-        let found: Value = serde_json::from_str(&found).unwrap();
+        let found: Value = serde_json::from_str(&found.first).unwrap();
         assert_eq!(found["reading"], json!({ "state": "read" }));
     }
 

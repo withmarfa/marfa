@@ -898,6 +898,7 @@ fn newest_sql(trashed: bool, named: bool, continued: bool) -> String {
     )
 }
 
+/// Hands `each` the items, newest first, until it answers `false`.
 pub(super) fn newest(
     tx: &Transaction<'_>,
     trashed: bool,
@@ -905,14 +906,18 @@ pub(super) fn newest(
     ids: Option<&BTreeSet<String>>,
     after: Option<&Position>,
     limit: i64,
-) -> Result<Vec<Item>> {
+    mut each: impl FnMut(Item) -> Result<bool>,
+) -> Result<()> {
     let sql = newest_sql(trashed, ids.is_some(), after.is_some());
     let (at, id) = after.map_or((None, None), |(at, id)| (Some(at), Some(id)));
     let ids = ids.map(|ids| serde_json::json!(ids).to_string());
-    Ok(tx
-        .prepare_cached(&sql)?
-        .query_map(params![type_id, at, id, limit, ids], item_of)?
-        .collect::<rusqlite::Result<_>>()?)
+    let mut statement = tx.prepare_cached(&sql)?;
+    for item in statement.query_map(params![type_id, at, id, limit, ids], item_of)? {
+        if !each(item?)? {
+            break;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn snapshot_at(
@@ -929,17 +934,22 @@ pub(super) fn snapshot_at(
         .optional()?)
 }
 
+/// Hands `each` the snapshots after `after`, oldest first, until it answers `false`.
 pub(super) fn snapshots_after(
     tx: &Transaction<'_>,
     seq: i64,
     after: i64,
-    limit: i64,
-) -> Result<Vec<Snapshot>> {
+    mut each: impl FnMut(Snapshot) -> Result<bool>,
+) -> Result<()> {
     let mut statement = tx.prepare_cached(&format!(
-        "{SNAPSHOT} WHERE v.item_seq = ?1 AND v.version > ?2 ORDER BY v.version LIMIT ?3"
+        "{SNAPSHOT} WHERE v.item_seq = ?1 AND v.version > ?2 ORDER BY v.version"
     ))?;
-    let found = statement.query_map([seq, after, limit], snapshot_of)?;
-    Ok(found.collect::<rusqlite::Result<_>>()?)
+    for snapshot in statement.query_map([seq, after], snapshot_of)? {
+        if !each(snapshot?)? {
+            break;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn snapshots_below(
@@ -1678,8 +1688,12 @@ mod tests {
         }
         let asked = BTreeSet::from([id(7), id(4_000), id(9_999)]);
         for after in [None, Some(("4500".to_string(), id(4_500)))] {
-            let found = newest(&tx, true, None, Some(&asked), after.as_ref(), 200).unwrap();
-            let found: Vec<String> = found.into_iter().map(|row| row.id).collect();
+            let mut found: Vec<String> = Vec::new();
+            newest(&tx, true, None, Some(&asked), after.as_ref(), 200, |row| {
+                found.push(row.id);
+                Ok(true)
+            })
+            .unwrap();
             assert_eq!(found, [id(4_000), id(7)]);
             let statement = tx
                 .prepare_cached(&newest_sql(true, true, after.is_some()))

@@ -266,6 +266,17 @@ pub fn refused(parts: &Parts) -> Refusal {
     }
 }
 
+/// The credential `presents` found, as `Caller::credential_handle` names it.
+pub fn holder(parts: &Parts) -> Option<String> {
+    if let Some(Identified(Ok(Some(caller)))) = parts.extensions.get::<Identified>() {
+        return Some(caller.credential_handle());
+    }
+    match parts.extensions.get::<Named>() {
+        Some(Named(Some(session))) => Some(format!("owner:{}", session.id)),
+        _ => None,
+    }
+}
+
 /// Drops what was read of the caller, so the next read is of the state now.
 pub fn forget(parts: &mut Parts) {
     if parts.extensions.get::<Vouched>().is_some() {

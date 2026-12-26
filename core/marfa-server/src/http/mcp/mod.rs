@@ -15,8 +15,8 @@ use serde_json::{Map, Value, json};
 
 use super::answer::{Unhandled, refusal_answer};
 use super::auth::visit_of;
-use super::body::{Arrival, JsonBody};
-use super::caller::{forget, identify, refused};
+use super::body::{Arrival, JsonBody, room_for};
+use super::caller::{forget, holder, identify, refused};
 use super::query;
 use crate::app::App;
 use crate::app::access::{Caller, unauthorized};
@@ -300,10 +300,12 @@ async fn post(app: Arc<App>, group: Group, request: Request) -> Response {
     if let Err(refusal) = query::only(&parts.uri, &[]) {
         return refusal_answer(&refusal);
     }
-    let read = match JsonBody::of(&app, &parts, body)
-        .read_or_prefix(GLIMPSE_BYTES)
-        .await
-    {
+    let sent = JsonBody::of(&app, &parts, body);
+    let _held = match room_for(&app, &parts, holder(&parts), sent.keeps(GLIMPSE_BYTES)).await {
+        Ok(held) => held,
+        Err(refusal) => return refusal_answer(&refusal),
+    };
+    let read = match sent.read_or_prefix(GLIMPSE_BYTES).await {
         Ok(Arrival::Whole(read)) => read,
         Ok(Arrival::Past { limit, prefix }) => return past_the_limit(&prefix, limit),
         Err(stopped) => return axum::response::IntoResponse::into_response(stopped),

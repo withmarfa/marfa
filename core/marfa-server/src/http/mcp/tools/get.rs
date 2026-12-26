@@ -383,8 +383,12 @@ async fn field_part(
             "Reading part of a field takes one ID and field.",
         ));
     };
-    let read =
-        parsed(&items::detail(app, caller, id.clone(), Detail::default(), Door::Read).await?)?;
+    let read = parsed(
+        &items::detail(app, caller, id.clone(), Detail::default(), Door::Read)
+            .await?
+            .whole()
+            .await?,
+    )?;
     let value = read
         .get("item")
         .and_then(|item| item.get("properties"))
@@ -536,7 +540,12 @@ pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>)
         reading: true,
         ..Many::default()
     };
-    let got = parsed(&items::bulk_get(app, caller, unique.clone(), include).await?)?;
+    let got = parsed(
+        &items::bulk_get(app, caller, unique.clone(), include)
+            .await?
+            .whole()
+            .await?,
+    )?;
     let mut tags_of: Map<String, Value> = Map::new();
     for metadata in got
         .get("metadata")

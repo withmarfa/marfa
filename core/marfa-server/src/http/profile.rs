@@ -9,7 +9,7 @@ use http_body_util::BodyExt;
 
 use super::answer::{Answer, Stopped, json_answer};
 use super::blobs::{SANDBOX, header_of, stream};
-use super::body::JsonBody;
+use super::body::{JsonBody, room_for};
 use super::query;
 use crate::app::App;
 use crate::app::access::{Caller, Level};
@@ -87,6 +87,8 @@ async fn put(
     app.admit_avatar(caller)?;
     query::only(request.uri(), &[])?;
     let (parts, mut body) = request.into_parts();
+    let holder = Some(caller.credential_handle());
+    let _held = room_for(app, &parts, holder, MAX_BYTES).await?;
     let bytes = arrived(
         &mut body,
         declared_length(&parts.headers),

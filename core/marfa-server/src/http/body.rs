@@ -17,10 +17,11 @@ use marfa_rules::{integers, json_text};
 use serde_json::{Map, Value, json};
 
 use super::answer::{Stopped, refusal_answer};
-use super::caller::{forget, presents};
+use super::caller::{forget, holder, presents};
 use super::doors::{Asks, Credentials};
 use super::observe::RequestContext;
 use crate::app::App;
+use crate::app::bodies::Held;
 use crate::app::items::write::ruled;
 use crate::app::oauth::client::MAX_REGISTRATION_BYTES;
 use crate::app::oauth::resource::MCP_PATHS;
@@ -119,9 +120,15 @@ pub const CONTROL_BODY_DEADLINE: Duration = Duration::from_secs(30);
 #[error("the body did not arrive in time")]
 struct Late;
 
+/// How long a request may wait for room, and then its body for the rest of itself.
+#[derive(Clone, Copy)]
+struct Within(Duration);
+
 struct Due {
     body: Body,
-    until: Pin<Box<tokio::time::Sleep>>,
+    within: Duration,
+    // Started by the first wait for a frame, so a request that waited for room keeps all of it.
+    until: Option<Pin<Box<tokio::time::Sleep>>>,
     late: Arc<AtomicBool>,
 }
 
@@ -136,7 +143,11 @@ impl HttpBody for Due {
         if let Poll::Ready(frame) = Pin::new(&mut self.body).poll_frame(context) {
             return Poll::Ready(frame);
         }
-        if self.until.as_mut().poll(context).is_pending() {
+        let within = self.within;
+        let until = self
+            .until
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(within)));
+        if until.as_mut().poll(context).is_pending() {
             return Poll::Pending;
         }
         self.late.store(true, Ordering::Release);
@@ -165,12 +176,18 @@ pub async fn linger(body: &mut Body, idle: Duration) {
 fn due(body: Body, within: Duration, late: Arc<AtomicBool>) -> Body {
     Body::new(Due {
         body,
-        until: Box::pin(tokio::time::sleep(within)),
+        within,
+        until: None,
         late,
     })
 }
 
-pub async fn due_within(State(within): State<Duration>, request: Request, next: Next) -> Response {
+pub async fn due_within(
+    State(within): State<Duration>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    request.extensions_mut().insert(Within(within));
     if super::profile::reads_own_body(&request) {
         return next.run(request).await;
     }
@@ -281,6 +298,21 @@ fn declared_length(headers: &HeaderMap) -> Option<usize> {
         .and_then(|value| value.parse().ok())
 }
 
+/// Holds the bytes a body can take among those its credential has in memory, until dropped. A
+/// request of the server's own has its body in memory already, so it waits for nothing.
+pub async fn room_for(
+    app: &App,
+    parts: &Parts,
+    holder: Option<String>,
+    limit: usize,
+) -> Result<Option<Held>, Refusal> {
+    let (Some(Within(within)), Some(holder)) = (parts.extensions.get::<Within>(), holder) else {
+        return Ok(None);
+    };
+    let bytes = declared_length(&parts.headers).map_or(limit, |declared| declared.min(limit));
+    app.bodies.hold(&holder, bytes, *within).await.map(Some)
+}
+
 fn too_large(limit: usize) -> Refusal {
     Refusal::new(
         Code::RequestTooLarge,
@@ -346,6 +378,15 @@ impl JsonBody {
             headers: parts.headers.clone(),
             body,
             limit: cap_on(app, parts.uri.path(), &parts.extensions),
+        }
+    }
+
+    /// The most `read_or_prefix` holds: `prefix` of a body declared past the limit.
+    pub fn keeps(&self, prefix: usize) -> usize {
+        if declared_length(&self.headers) > Some(self.limit) {
+            prefix.min(self.limit)
+        } else {
+            self.limit
         }
     }
 
@@ -636,6 +677,10 @@ pub async fn checked(State(checking): State<Checking>, request: Request, next: N
     if over {
         return next.run(Request::from_parts(parts, body)).await;
     }
+    let _held = match room_for(app, &parts, holder(&parts), limit).await {
+        Ok(held) => held,
+        Err(refusal) => return refusal_answer(&refusal),
+    };
     let bytes = match buffered(body, limit).await {
         Ok(bytes) => bytes,
         Err(stopped) => return stopped.into_response(),
@@ -876,6 +921,54 @@ mod presented_tests {
             answer(&instance, held(&unknown)).await,
             Some(StatusCode::UNAUTHORIZED)
         );
+    }
+
+    #[tokio::test]
+    async fn every_door_that_holds_a_body_waits_for_its_credentials_room_and_an_upload_does_not() {
+        let instance = start().await;
+        let asked = json!({
+            "label": "writer",
+            "source": "writer",
+            "type_permissions": { "core.note": "write" },
+            "profile_permissions": { "avatar": "write" },
+        });
+        let minted = request(&Method::POST, "/keys", None, Body::from(asked.to_string()));
+        let minted = instance.control.clone().oneshot(minted).await.unwrap();
+        let minted = axum::body::to_bytes(minted.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let minted: Value = serde_json::from_slice(&minted).unwrap();
+        let (id, key) = (&minted["id"], minted["key"].as_str().unwrap());
+        let sent = |method: Method, path: &'static str| {
+            answer(
+                &instance,
+                request(&method, path, Some(key), Body::from("{}")),
+            )
+        };
+        let doors = [
+            (Method::POST, "/items"),
+            (Method::POST, "/items/bulk-get"),
+            (Method::POST, "/mcp"),
+            (Method::PUT, "/profile/avatar"),
+        ];
+        let all = crate::app::bodies::HELD_BYTES as usize;
+        let held = instance
+            .app
+            .bodies
+            .hold(id.as_str().unwrap(), all, PROMPT)
+            .await
+            .unwrap();
+        for (method, path) in doors.clone() {
+            assert_eq!(sent(method, path).await, None, "{path}");
+        }
+        assert_eq!(
+            sent(Method::POST, "/blobs").await,
+            Some(StatusCode::CREATED)
+        );
+        drop(held);
+        for (method, path) in doors {
+            assert!(sent(method, path).await.is_some(), "{path}");
+        }
     }
 
     #[tokio::test]

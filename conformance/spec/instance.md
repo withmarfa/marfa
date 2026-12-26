@@ -2488,7 +2488,7 @@ The public listener reads most request bodies whole before it answers. `POST /bl
 
 ### `instance/body-deadline`
 
-If the public listener reads a request body whole, other than one sent to `POST /blobs`, `POST /restore`, `PUT /profile/avatar` or an inbound endpoint, and the body has not arrived whole 180 seconds after the request's head, then the server MUST answer `408 request_timeout`.
+If the public listener reads a request body whole, other than one sent to `POST /blobs`, `POST /restore`, `PUT /profile/avatar` or an inbound endpoint, and the body has not arrived whole 180 seconds after the request's head, or after the end of its wait where `instance/request-bytes-wait` had it wait, then the server MUST answer `408 request_timeout`.
 
 **Reason:** a body at the 16 MiB default of `max_bulk_request_bytes` takes about 134 seconds over a 1 Mbit/s link, and 180 seconds allows for that while a client that stops sending cannot hold the memory its body takes. The deadline does not move with the settings: an owner who raises `max_bulk_request_bytes` or `max_request_bytes` above about 21 MiB gets bodies that cannot arrive in time over a 1 Mbit/s link, and the descriptions of both settings say so.
 
@@ -2509,6 +2509,48 @@ If a request to `POST /owner`, `POST /setup/exchange`, `POST /setup/claim`, `POS
 **Reason:** a body with no declared length cannot be refused at the head, so the server stops reading at the cap.
 
 **Tests:** `compliance/public-body.test.ts › answers 413 to a body that streams past 32768 bytes to it, and takes one just under it`.
+
+### `instance/request-bytes-wait`
+
+When a request's body would take the bodies of its credential's unanswered requests past 67108864 bytes together, and enough of the earlier ones are answered or end within 180 seconds, the server MUST answer the request as it answers one sent then.
+
+**Reason:** the server holds a body in memory until it answers, so the bodies of one credential's requests are bounded together. A client that sends a few large bodies at once sees one answered later and not a refusal. A body counts at its declared length, or at its operation's cap where it declares none, and an app's sign-ins count as one credential.
+
+**Tests:** `compliance/request-bytes.test.ts › wait past 64 MiB for the earlier ones to be answered, with all of their time still to arrive, while another credential is answered`.
+
+### `instance/request-bytes-refused`
+
+If a request has waited 180 seconds under `instance/request-bytes-wait` and its body would still take its credential's past 67108864 bytes, then the server MUST answer `429 rate_limited` with a `Retry-After` of 5, before it reads the body.
+
+**Tests:** `compliance/request-bytes.test.ts › are refused 429 rate_limited with Retry-After once they have waited as long as a body may take`.
+
+### `instance/request-bytes-own`
+
+While a request of one credential waits under `instance/request-bytes-wait`, the server MUST answer another credential's requests.
+
+**Tests:** `compliance/request-bytes.test.ts › wait past 64 MiB for the earlier ones to be answered, with all of their time still to arrive, while another credential is answered`.
+
+### `instance/request-bytes-returned`
+
+When a request ends, whether it was answered, was refused or broke off, the server MUST stop counting its body toward its credential's 67108864 bytes.
+
+**Tests:** `compliance/request-bytes.test.ts › give their bytes back when a request breaks off or is refused`.
+
+### `instance/request-bytes-alone`
+
+When a body within its operation's cap is larger than 67108864 bytes, and its credential has no other request with a body unanswered, the server MUST read it.
+
+**Reason:** an owner can raise `max_bulk_request_bytes` and `max_request_bytes` past what one credential may have at once.
+
+**Tests:** `compliance/request-bytes.test.ts › are taken one at a time when one alone is larger than 64 MiB and its operation allows it`.
+
+### `instance/request-bytes-streamed`
+
+While a request of a credential waits under `instance/request-bytes-wait`, the server MUST take that credential's `POST /blobs`.
+
+**Reason:** the server writes an upload to disk as it arrives, so it holds none of it in memory.
+
+**Tests:** `compliance/request-bytes.test.ts › leave a blob upload of the same credential to be taken at once`.
 
 ### `instance/body-deadline-closes`
 

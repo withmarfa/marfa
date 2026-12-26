@@ -2,6 +2,7 @@
 
 pub mod access;
 pub mod addresses;
+pub mod answers;
 pub mod archive;
 pub mod attention;
 pub mod audit;
@@ -9,6 +10,7 @@ pub mod auth;
 pub mod backups;
 pub mod base;
 pub mod blobs;
+pub mod bodies;
 pub mod catalog;
 pub mod clock;
 pub mod cloud;
@@ -135,6 +137,7 @@ pub struct App {
     pub viewers: events::Viewers,
     pub attention: attention::Order,
     pub inbound: inbound::InFlight,
+    pub bodies: bodies::Bodies,
     pub access_tokens: connector_access_token::AccessTokens,
     pub updates: updates::Updates,
     pub cloud: cloud::Cloud,
@@ -289,6 +292,7 @@ impl App {
             viewers: events::Viewers::default(),
             attention: attention::Order::default(),
             inbound: inbound::InFlight::default(),
+            bodies: bodies::Bodies::default(),
             access_tokens: connector_access_token::AccessTokens::default(),
             updates: updates::Updates::new(&start.database),
             stop: watch::channel(false).0,

@@ -39,10 +39,10 @@ pub use read::{
     Address, AddressQuery, Caption, Choosing, Detail, GoesWith, Going, Listing, Many, PurgePreview,
     Selector, bin, bin_selection, bin_total, bulk_get, captions, counts_of_types, detail,
     extension, extensions, find_by_address, history, holders, holds_type_under_vendor, lookup,
-    purge_preview, summaries, tag_counts, titles, trash_preview, types_under_vendor,
+    purge_preview, snapshot_at, summaries, tag_counts, titles, trash_preview, types_under_vendor,
 };
 pub(crate) use read::{
-    Reader, listed, listed_rows, readable_tags, reading, reading_background, reading_under,
+    Reader, listed, listed_row, readable_tags, reading, reading_background, reading_under,
     walked_of_types,
 };
 pub(crate) use rows::{any, fill_fingerprints};
@@ -632,11 +632,11 @@ fn title_key(rules: &Rules, type_id: &str, properties: &Map<String, Value>) -> O
 
 fn metadata_text(
     tx: &Transaction<'_>,
-    item: &Item,
+    (seq, id): (i64, &str),
     shown: impl Fn(&str) -> bool,
 ) -> Result<String> {
-    let tags = rows::tags(tx, item.seq)?;
-    let head = marfa_rules::number::to_vec(&json!({ "item_id": item.id, "tags": tags }))
+    let tags = rows::tags(tx, seq)?;
+    let head = marfa_rules::number::to_vec(&json!({ "item_id": id, "tags": tags }))
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .ok_or_else(|| Refusal::internal("metadata did not print"))?;
@@ -645,16 +645,12 @@ fn metadata_text(
         .ok_or_else(|| Refusal::internal("metadata did not print as an object"))?;
     Ok(format!(
         "{open},\"extensions\":{}}}",
-        extensions_text(tx, item, shown)?
+        extensions_text(tx, seq, shown)?
     ))
 }
 
-fn extensions_text(
-    tx: &Transaction<'_>,
-    item: &Item,
-    shown: impl Fn(&str) -> bool,
-) -> Result<String> {
-    let entries: Vec<String> = rows::extensions(tx, item.seq)?
+fn extensions_text(tx: &Transaction<'_>, seq: i64, shown: impl Fn(&str) -> bool) -> Result<String> {
+    let entries: Vec<String> = rows::extensions(tx, seq)?
         .into_iter()
         .filter(|(namespace, _)| shown(namespace))
         .map(|(namespace, data)| format!("{}:{data}", Value::from(namespace)))
@@ -706,7 +702,13 @@ pub fn revision_form(text: &str) -> bool {
 }
 
 fn metadata_for(tx: &Transaction<'_>, item: &Item, caller: &Caller) -> Result<String> {
-    metadata_text(tx, item, |namespace| caller.may_read_extension(namespace))
+    metadata_of(tx, item.seq, &item.id, caller)
+}
+
+fn metadata_of(tx: &Transaction<'_>, seq: i64, id: &str, caller: &Caller) -> Result<String> {
+    metadata_text(tx, (seq, id), |namespace| {
+        caller.may_read_extension(namespace)
+    })
 }
 
 pub(crate) fn row(tx: &Transaction<'_>, id: &str) -> Result<Option<Item>> {

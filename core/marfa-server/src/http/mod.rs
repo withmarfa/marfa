@@ -59,7 +59,7 @@ mod tables;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 #[cfg(test)]
-mod test_instance;
+pub(crate) mod test_instance;
 mod transfers;
 mod trash;
 mod types;
