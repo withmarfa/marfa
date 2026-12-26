@@ -692,7 +692,7 @@ If the server answers `401` to a request that a command other than `owner passwo
 
 ### `cli/command-refusal-same-exit`
 
-If the server answers a command's request with a `4xx` other than `401`, `408`, `425` or `429`, then the CLI MUST exit 1 with the code that status names, whether the command sends the request itself or through the device core.
+If the server answers a command's request with a `4xx` other than `401`, `408`, `425` or `429`, and `cli/update-check-running` does not name the refusal, then the CLI MUST exit 1 with the code that status names, whether the command sends the request itself or through the device core.
 
 **Reason:** exit 3 tells a script to retry, and a refusal such as a stale version is one no retry changes.
 

@@ -314,7 +314,7 @@ impl Housekeeping {
     }
 
     /// A run that has not ended by a moment before `budget` is left where it stands, so that a request
-    /// waiting on it can answer inside the stop's wait. Its schedule is untouched, so it runs again at the next start.
+    /// waiting on it can answer inside the stop's wait. Its schedule is untouched, so one that was due runs again at the next start.
     pub async fn settle(&self, budget: Duration) {
         let mut running = self.running.subscribe();
         let patience = budget.saturating_sub(CUT_BEFORE_END);
