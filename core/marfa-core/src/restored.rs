@@ -21,6 +21,7 @@ use marfa_rules::catalog::Catalog;
 mod order;
 
 use order::LostRow;
+pub(crate) use order::holds_back;
 
 pub(crate) struct Opening {
     cursor: u64,

@@ -1940,6 +1940,14 @@ While a write queued under `device/restored-kept` waits for its answer or for th
 
 **Tests:** `device/server-restored-order-live.test.ts › leaves %s as the person left it, released one by one from the last`, `› holds a trash until the move out of the folder is sent or withdrawn`.
 
+### `device/restored-kept-meets-later`
+
+While a create, a move or a removal of an edge queued under `device/restored-kept` waits for its answer or for the person, a device MUST hold, `blocked` with the reason `awaiting_dependency`, each other write that puts an edge in a place the server still holds that edge in, or that moves an item into the bin while that write is all that makes a trash of the item take other items there than the copy shows.
+
+**Reason:** the copy shows the edge as the kept write leaves it, so the person writes on what the server does not hold yet. It would refuse the new edge, take along a note the person had moved out of the folder, or leave out one they had moved in. The queue shows the write as waiting (`queue-and-verdicts/binding-shows-waiting`), and it goes once the kept write is answered or withdrawn, one drain later where it was queued first. Any other write goes at once: an edge in another place, a trash that takes the same items either way, or an edge in a place another client has freed since.
+
+**Tests:** `device/server-restored-order-live.test.ts › holds %s until the kept write is sent`, `› sends %s at once`, `› holds a link whose answer was lost, in the place of one the restore brought back`.
+
 ### `device/restored-link-made-again`
 
 When a device puts back under `device/restored-kept` an edge with both ends moved, or edges that each take the place another of them leaves, a device MUST put back that edge, or one of those edges, as its removal and a create under a new ID with the properties the copy held.

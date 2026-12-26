@@ -232,6 +232,83 @@ fn trash_follows(types: &HashMap<String, EdgeType>) -> [Vec<&str>; 2] {
     })
 }
 
+type ByEnd<'a> = HashMap<&'a str, Vec<&'a Edge>>;
+
+fn by_end<'a>(edges: impl Iterator<Item = &'a Edge>) -> ByEnd<'a> {
+    let mut found = ByEnd::new();
+    for edge in edges {
+        found.entry(&edge.from_id).or_default().push(edge);
+        found.entry(&edge.to_id).or_default().push(edge);
+    }
+    found
+}
+
+/// The item and all it leads to, `down` and `up` links of those types, by the links the copy holds other than `but` and by `more`.
+fn reach(
+    conn: &Connection,
+    start: &str,
+    [down, up]: [&[&str]; 2],
+    more: &ByEnd<'_>,
+    but: &[&str],
+) -> Result<HashSet<String>> {
+    let mut reached = HashSet::new();
+    let mut next = vec![start.to_string()];
+    while let Some(at) = next.pop() {
+        if reached.contains(&at) {
+            continue;
+        }
+        for id in store::restored::led_to(conn, &at, down, up, but)? {
+            for edge in more.get(id.as_str()).into_iter().flatten() {
+                let along = edge.edge_type.as_str();
+                next.extend(down.contains(&along).then(|| edge.to_id.clone()));
+                next.extend(up.contains(&along).then(|| edge.from_id.clone()));
+            }
+            reached.insert(id);
+        }
+    }
+    Ok(reached)
+}
+
+/// `device/restored-kept-meets-later`: whether a write that is not kept puts a link where the server still has one that a waiting kept write moves or removes, or would take other items into the bin there than the copy shows.
+pub(crate) fn holds_back(conn: &Connection, write: &QueuedWrite) -> Result<bool> {
+    let links = matches!(write.kind, WriteKind::CreateEdge | WriteKind::UpdateEdge);
+    let trashes = write.trashes() && write.kind != WriteKind::TrashNamedItem;
+    if !(links || trashes) || store::restored::recovery(conn, &write.id)?.is_some() {
+        return Ok(false);
+    }
+    let kept = store::restored::kept_links(conn)?;
+    if kept.is_empty() {
+        return Ok(false);
+    }
+    let types = crate::edge_rules::held_edge_types(conn)?;
+    let there = || kept.iter().filter_map(|(_, there)| there.as_ref());
+    if let (true, Some(item)) = (trashes, &write.item_id) {
+        let [children, parts] = trash_follows(&types);
+        let along = [&*children, &*parts];
+        let but: Vec<&str> = kept.iter().map(|(id, _)| id.as_str()).collect();
+        let shown = reach(conn, item, along, &ByEnd::new(), &[])?;
+        let takes = reach(conn, item, along, &by_end(there()), &but)?;
+        for id in shown.symmetric_difference(&takes) {
+            if shown.contains(id) || !store::restored::binned_there(conn, id)? {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
+    let edge = match write.edge_id.as_deref() {
+        Some(id) => store::edge_by_id(conn, id)?,
+        None => None,
+    };
+    let Some(edge) = edge else {
+        return Ok(false);
+    };
+    let place = taken(&types, &edge);
+    Ok(there()
+        .filter(|held| held.id != edge.id)
+        .flat_map(|held| places(held, |_| true))
+        .any(|held| place.contains(&held)))
+}
+
 /// The steps that must go before each, whatever the times the server gave.
 fn waits(
     tx: &Connection,
@@ -240,7 +317,6 @@ fn waits(
 ) -> Result<Vec<BTreeSet<usize>>> {
     let mut named: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut left: HashMap<Place<'_>, Vec<usize>> = HashMap::new();
-    let mut joined: HashMap<&str, Vec<&Edge>> = HashMap::new();
     for (at, step) in steps.iter().enumerate() {
         for name in &step.names {
             named.entry(name).or_default().push(at);
@@ -248,32 +324,11 @@ fn waits(
         for place in step.left.iter().flat_map(|edge| places(edge, |_| true)) {
             left.entry(place).or_default().push(at);
         }
-        if let Some(edge) = &step.joined {
-            joined.entry(&edge.from_id).or_default().push(edge);
-            joined.entry(&edge.to_id).or_default().push(edge);
-        }
     }
+    let joined = by_end(steps.iter().filter_map(|step| step.joined.as_ref()));
     let naming = |id: &str| named.get(id).into_iter().flatten().copied();
-    // An item and all that links lead to from it, those put back among them.
-    let reach = |start: &str, down: &[&str], up: &[&str]| -> Result<HashSet<String>> {
-        let mut reached = HashSet::new();
-        let mut next = vec![start.to_string()];
-        while let Some(at) = next.pop() {
-            if reached.contains(&at) {
-                continue;
-            }
-            for id in store::restored::led_to(tx, &at, down, up)? {
-                for edge in joined.get(id.as_str()).into_iter().flatten() {
-                    let along = edge.edge_type.as_str();
-                    next.extend(down.contains(&along).then(|| edge.to_id.clone()));
-                    next.extend(up.contains(&along).then(|| edge.from_id.clone()));
-                }
-                reached.insert(id);
-            }
-        }
-        Ok(reached)
-    };
     let [children, parts] = trash_follows(types);
+    let bin = [&*children, &*parts];
     let mut waits = vec![BTreeSet::new(); steps.len()];
     for (at, step) in steps.iter().enumerate() {
         if let LostRow::Item(LostItem::Update {
@@ -283,7 +338,7 @@ fn waits(
         }) = &step.row
         {
             if server.state == ItemState::Trashed && own_state_lost(tx, held, server)?.is_some() {
-                for behind in reach(&held.id, &children, &parts)?
+                for behind in reach(tx, &held.id, bin, &joined, &[])?
                     .iter()
                     .flat_map(|id| naming(id))
                 {
@@ -303,7 +358,7 @@ fn waits(
             let along = edge.edge_type.as_str();
             if types.get(along).is_some_and(|held| held.acyclic) {
                 // Put back too soon, it would close a ring through a link still to leave.
-                let below = reach(&edge.to_id, &[along], &[])?;
+                let below = reach(tx, &edge.to_id, [&[along], &[]], &joined, &[])?;
                 for id in below.iter().filter(|_| below.contains(&edge.from_id)) {
                     let leaving = left.get(&(along, id.as_str(), "")).into_iter().flatten();
                     waits[at].extend(leaving.filter(|at| {
@@ -314,7 +369,7 @@ fn waits(
             }
         }
         let goes = match step.back {
-            TrashBack::Whole => reach(&step.names[0], &children, &parts)?,
+            TrashBack::Whole => reach(tx, &step.names[0], bin, &joined, &[])?,
             TrashBack::Nothing => HashSet::new(),
             _ => step.names.iter().cloned().collect(),
         };

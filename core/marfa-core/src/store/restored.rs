@@ -1296,12 +1296,33 @@ pub(crate) fn behind_kept(conn: &Connection, id: &str) -> Result<bool, CoreError
     )?)
 }
 
-/// The item and all it leads to: down the links of the types in `down`, and up those of the types in `up`.
+/// The links that waiting kept writes make, move or remove, each with the link the server holds under that id.
+pub(crate) fn kept_links(conn: &Connection) -> Result<Vec<(String, Option<Edge>)>, CoreError> {
+    let ids = conn
+        .prepare_cached(&format!(
+            "SELECT edge_id FROM recoveries CROSS JOIN queue ON queue.id = write_id
+              WHERE (kind IN ('create_edge', 'delete_edge')
+                     OR (kind = 'update_edge'
+                         AND coalesce(payload ->> 'from_id', payload ->> 'to_id') IS NOT NULL))
+                AND {WAITING}"
+        ))?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    ids.into_iter()
+        .map(|id| {
+            let there = beneath_edge(conn, &id)?;
+            Ok((id, there))
+        })
+        .collect()
+}
+
+/// The item and all it leads to: down the links of the types in `down`, and up those of the types in `up`, other than the links in `but`.
 pub(crate) fn led_to(
     conn: &Connection,
     id: &str,
     down: &[&str],
     up: &[&str],
+    but: &[&str],
 ) -> Result<Vec<String>, CoreError> {
     Ok(conn
         .prepare_cached(
@@ -1309,12 +1330,19 @@ pub(crate) fn led_to(
                SELECT ?1
                UNION SELECT to_id FROM led JOIN edges ON from_id = led.id
                 WHERE edge_type IN (SELECT value FROM json_each(?2))
+                  AND edges.id NOT IN (SELECT value FROM json_each(?4))
                UNION SELECT from_id FROM led JOIN edges ON to_id = led.id
-                WHERE edge_type IN (SELECT value FROM json_each(?3)))
+                WHERE edge_type IN (SELECT value FROM json_each(?3))
+                  AND edges.id NOT IN (SELECT value FROM json_each(?4)))
              SELECT id FROM led",
         )?
         .query_map(
-            params![id, serde_json::to_string(down)?, serde_json::to_string(up)?],
+            params![
+                id,
+                serde_json::to_string(down)?,
+                serde_json::to_string(up)?,
+                serde_json::to_string(but)?
+            ],
             |row| row.get(0),
         )?
         .collect::<Result<_, _>>()?)
@@ -2013,7 +2041,7 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
     Ok(if kept { TrashBack::Named(taken) } else { whole })
 }
 
-fn binned_there(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+pub(crate) fn binned_there(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     let state: Option<String> = conn
         .prepare_cached("SELECT state FROM items WHERE id = ?1")?
         .query_row([id], |row| row.get(0))

@@ -480,3 +480,119 @@ describe("what a person takes back before the device finds the restore", () => {
     TIMEOUT,
   );
 });
+
+describe("what a person does while a kept write waits for them", () => {
+  it.each([
+    [
+      "a link made in the place of one the restore brought back",
+      "unlink P>C",
+      "link Q>C",
+      ["Q>C parent-of"],
+    ],
+    [
+      "a trash of the folder a note was moved out of",
+      "move P>C to Q>C",
+      "bin P",
+      ["P trashed", "Q>C parent-of"],
+    ],
+    [
+      "a trash of the folder a note was moved into",
+      "move P>C to Q>C",
+      "bin Q",
+      ["C trashed", "Q trashed", "Q>C parent-of"],
+    ],
+  ] as Array<[string, string, string, string[]]>)(
+    "holds %s until the kept write is sent",
+    async (_, lost, later, leaves) => {
+      const on = await shelf("restored-later", [["P", "C"]]);
+      const image = await on.w.original.image();
+      await act(on, lost);
+      await on.w.restore(image);
+      await caughtUp(on);
+      expect(await kept(on)).toHaveLength(1);
+
+      await queued(on, later);
+      await drained(on);
+      const held = (await queue(on.w.device)).at(-1);
+      expect([held?.verdict, held?.reason]).toEqual([
+        "blocked",
+        "awaiting_dependency",
+      ]);
+      expect(await stands(on)).toEqual(["P>C parent-of"]);
+
+      value(await on.w.device.release({ reason: "server_restored" }));
+      await drained(on);
+      await drained(on);
+      expect(await stands(on)).toEqual(leaves);
+    },
+    TIMEOUT,
+  );
+
+  it.each([
+    [
+      "a link beside the one taken away",
+      "unlink P>C",
+      "link P>D",
+      ["P>C parent-of", "P>D parent-of", "P>Q parent-of"],
+    ],
+    [
+      "a trash of a folder that holds the note either way",
+      "move P>C to Q>C",
+      "bin P",
+      ["C trashed", "P trashed", "P>C parent-of", "P>Q parent-of", "Q trashed"],
+    ],
+    [
+      "a link in a place another client has freed since",
+      "unlink P>C",
+      "link R>C",
+      ["P>Q parent-of", "R>C parent-of"],
+    ],
+  ] as Array<[string, string, string, string[]]>)(
+    "sends %s at once",
+    async (what, lost, later, leaves) => {
+      const on = await shelf("restored-later-free", [
+        ["P", "C"],
+        ["P", "Q"],
+      ]);
+      const edge = on.edges.get("P>C") ?? "";
+      const image = await on.w.original.image();
+      await act(on, lost);
+      await on.w.restore(image);
+      await caughtUp(on);
+      expect(await kept(on)).toHaveLength(1);
+      if (what.includes("another client")) {
+        expect((await on.w.client().deleteEdge(edge)).ok).toBe(true);
+        await caughtUp(on);
+      }
+
+      await queued(on, later);
+      await drained(on);
+      expect((await queue(on.w.device)).at(-1)?.verdict).toBe("accepted");
+      expect(await stands(on)).toEqual(leaves);
+      expect(await kept(on)).toHaveLength(1);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "holds a link whose answer was lost, in the place of one the restore brought back",
+    async () => {
+      const on = await shelf("restored-unanswered", [["P", "C"]]);
+      const image = await on.w.original.image();
+      await act(on, "unlink P>C");
+      await queued(on, "link Q>C");
+      on.w.loseAnswers((method) => method !== "GET");
+      await on.w.device.drain();
+      on.w.loseAnswers(() => false);
+      await on.w.restore(image);
+      await caughtUp(on);
+
+      await drained(on);
+      value(await on.w.device.release({ reason: "server_restored" }));
+      await drained(on);
+      await drained(on);
+      expect(await stands(on)).toEqual(["Q>C parent-of"]);
+    },
+    TIMEOUT,
+  );
+});
