@@ -20,10 +20,10 @@ const LOOK_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug)]
 pub struct Patience {
-    /// From the moment the server waits for a request head; a connection waiting for its next
-    /// request is held to the same time.
+    // From the moment the server waits for a request head; a connection waiting for its next
+    // request is held to the same time.
     pub head: Duration,
-    /// Counted from the last bytes of a response the client took, while there are more for it.
+    // Counted from the last bytes of a response the client took, while there are more for it.
     pub unread: Duration,
 }
 

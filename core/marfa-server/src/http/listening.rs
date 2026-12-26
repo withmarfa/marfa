@@ -34,7 +34,7 @@ pub struct Peer(pub Option<IpAddr>);
 pub trait Source: Listener<Addr: Debug> {
     fn peer(address: &Self::Addr) -> Peer;
 
-    /// How much of what was written the other end has yet to take, where a stream can say.
+    // How much of what was written the other end has yet to take, where a stream can say.
     fn untaken(_: &Self::Io) -> Option<usize> {
         None
     }
@@ -269,6 +269,7 @@ mod tests {
     use axum::Extension;
     use tempfile::TempDir;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
+    use tokio::net::TcpSocket;
     use tokio::sync::{Notify, mpsc, oneshot};
     use tokio::time::timeout;
 
@@ -919,6 +920,40 @@ mod tests {
         let mut rest = Vec::new();
         near.read_to_end(&mut rest).await.unwrap();
         assert!(rest.len() <= TAKEN_AT_ONCE, "{} more bytes", rest.len());
+        server.abort();
+    }
+
+    // A real socket, clock and limit: a system can take no write for longer than the limit from a
+    // reader that keeps taking, and only the socket's own count shows it. Forty seconds is past
+    // where a connection judged by its writes alone ends.
+    #[tokio::test]
+    async fn a_reader_behind_a_small_buffer_that_keeps_taking_is_not_given_up() {
+        const WHOLE: usize = 16 << 20;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(serve(
+            Tcp::new(listener, "test"),
+            big(WHOLE),
+            std::future::pending(),
+            Patience::PUBLIC,
+            None,
+        ));
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(4096).unwrap();
+        let mut near = socket.connect(address).await.unwrap();
+        near.write_all(b"GET /big HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+
+        let (mut answer, mut piece) = (Vec::new(), vec![0; 4 * 1024]);
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_secs(40) {
+            near.read_exact(&mut piece).await.unwrap();
+            answer.extend_from_slice(&piece);
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        near.read_to_end(&mut answer).await.unwrap();
+        assert!(answer.len() > WHOLE, "cut off at {} bytes", answer.len());
         server.abort();
     }
 

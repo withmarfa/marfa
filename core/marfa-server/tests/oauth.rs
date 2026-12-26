@@ -3202,6 +3202,25 @@ async fn a_poll_told_to_slow_down_does_not_move_when_the_next_is_answered() {
 }
 
 #[tokio::test]
+async fn a_clock_set_back_does_not_hold_a_polling_device_for_the_length_of_the_step() {
+    let instance = Instance::signed_in().await;
+    instance.app.clock.pause(true);
+    let client = instance.register_device(NOTES).await;
+    let device_code = instance.device_requested(&client, NOTES).await;
+    refused_as(
+        &instance.poll(&client, &device_code).await,
+        "authorization_pending",
+    );
+    instance.app.clock.jump(-60_000).unwrap();
+    refused_as(
+        &instance.poll(&client, &device_code).await,
+        "authorization_pending",
+    );
+    // The witness: the interval holds again, counted from the poll just answered.
+    refused_as(&instance.poll(&client, &device_code).await, "slow_down");
+}
+
+#[tokio::test]
 async fn an_expired_device_code_answers_its_poll_then_goes() {
     let instance = Instance::signed_in().await;
     let app = &instance.app;

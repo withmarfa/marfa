@@ -3684,7 +3684,7 @@ When a client polls `POST /oauth/token` with a device code nobody has decided, a
 
 ### `keys-and-oauth/device-slow-down`
 
-If a client polls with a device code sooner than the interval after its last poll that was not answered `slow_down`, then the server MUST answer `400 slow_down`.
+If a client polls with a device code sooner than the interval after its last poll that was not answered `slow_down`, and the server's clock has not been set back past that poll, then the server MUST answer `400 slow_down`.
 
 **Reason:** a poll that came too soon learns nothing and leaves nothing, so it does not make the client's next one wait longer.
 

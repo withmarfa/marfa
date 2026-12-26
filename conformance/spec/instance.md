@@ -2426,7 +2426,7 @@ If a request that was open at the signal is still open when the server's wait fo
 
 ### `instance/stop-ends-unread-response`
 
-If a client takes nothing of a response while the server is stopping, then the server MUST end that connection before its wait for requests ends.
+If a client takes nothing more of a response the server was already sending when it was stopped, then the server MUST end that connection before its wait for requests ends.
 
 **Reason:** a client that has stopped reading has nothing left to wait for, so the stop ends as one with no request open does, with status 0.
 
@@ -2500,7 +2500,7 @@ If a client takes nothing of a response for 30 seconds while the server has more
 
 ### `instance/slow-response-whole`
 
-While a client goes no longer than 30 seconds without taking more of a response, the server MUST go on sending it, however long the whole response takes.
+While the server is not stopping and a client goes no longer than 30 seconds without taking more of a response, the server MUST go on sending it, however long the whole response takes.
 
 **Reason:** a large file over a slow link takes as long as it takes. Only a client that has stopped is given up.
 

@@ -8,7 +8,7 @@ A blob is read through `GET /blobs/{hash}`, `HEAD /blobs/{hash}`, `GET /blobs/{h
 
 ### `blobs/read-idle-lifetime`
 
-If a client downloading a blob takes none of it for 30 seconds, then the server MUST end the download's connection before the whole body is sent.
+If a client downloading a blob takes none of it for 30 seconds while the server has more of it to send, then the server MUST end the download's connection before the whole body is sent.
 
 **Reason:** a caller that abandons a download cannot hold the server's resources open or bring the server down.
 
