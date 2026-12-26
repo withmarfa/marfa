@@ -2724,6 +2724,14 @@ If a person runs `update check` while the stored setting `update_check_enabled` 
 
 **Tests:** `cli/update-check.test.ts › says that the check is off and how to turn it on while update_check_enabled is false`.
 
+### `cli/update-check-running`
+
+If a person runs `update check` while a check for a release is already running, then the CLI MUST exit 3, saying that one is already running and that `marfa update status` shows what it finds.
+
+**Reason:** the running check answers the same question, so there is nothing to fix and a later try succeeds.
+
+**Tests:** `cli/update-check.test.ts › exits 3 while a check is already running, saying where to read what it finds`.
+
 ### `cli/update-check-needs-read`
 
 If the credential of `update check` holds `instance.maintain` and lacks `instance.read`, then the CLI MUST exit 1 with the server's refusal of `GET /update` once the check has run.

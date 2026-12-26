@@ -26,6 +26,10 @@ pub enum CliError {
         "the server's check for new releases is off: turn it on with `marfa config set update_check_enabled true`"
     )]
     ReleaseCheckOff { error: Box<CliError> },
+    #[error(
+        "a check for a new release is already running: `marfa update status` shows what it finds"
+    )]
+    ReleaseCheckRunning { error: Box<CliError> },
     #[error("the check for a new release failed: {0}")]
     ReleaseCheckFailed(String),
     #[error("{0}")]
@@ -325,7 +329,7 @@ impl Exit {
                 "the command line or the profile file was wrong, or named no store or server"
             }
             Exit::Environment => {
-                "the environment failed (unreachable, timed out, a 5xx, a 408, a 425, a 429, an answer naming no contract, full local storage, a working copy another program was writing to, a folder `folders forget` could not read or change, a docs site that cannot be read, a check for a new release that failed, a new build installed under `folders watch --exit-on-new-build`, a sign-in code that is no longer valid); try again"
+                "the environment failed (unreachable, timed out, a 5xx, a 408, a 425, a 429, an answer naming no contract, full local storage, a working copy another program was writing to, a folder `folders forget` could not read or change, a docs site that cannot be read, a check for a new release that failed or was already running, a new build installed under `folders watch --exit-on-new-build`, a sign-in code that is no longer valid); try again"
             }
             Exit::Local => {
                 "the working copy or the queue refused under the device rules, a folder's server answers as another Marfa instance, the keychain cannot be used (locked, missing, unreadable, or none on this system), or the core stopped on a fault of its own"
@@ -352,7 +356,8 @@ macro_rules! own_codes {
                     CliError::CatchUp { error, .. }
                 | CliError::BinPartlyEmptied { error, .. }
                 | CliError::SecretRefused { error }
-                | CliError::ReleaseCheckOff { error } => error.code(),
+                | CliError::ReleaseCheckOff { error }
+                | CliError::ReleaseCheckRunning { error } => error.code(),
                     CliError::Refused { status, .. } => refused_code(*status),
                     $($pattern => $code,)*
                 }
@@ -495,7 +500,8 @@ impl CliError {
             | CliError::DeviceCodeEnded
             | CliError::DocsUnreachable { .. }
             | CliError::PluginsUnreachable { .. }
-            | CliError::ReleaseCheckFailed(_) => Exit::Environment,
+            | CliError::ReleaseCheckFailed(_)
+            | CliError::ReleaseCheckRunning { .. } => Exit::Environment,
             CliError::Invalid(_)
             | CliError::PreviewEnded { .. }
             | CliError::FileNameMismatch(_)
@@ -540,7 +546,8 @@ impl CliError {
             CliError::CatchUp { error, .. }
             | CliError::BinPartlyEmptied { error, .. }
             | CliError::SecretRefused { error }
-            | CliError::ReleaseCheckOff { error } => error.server(),
+            | CliError::ReleaseCheckOff { error }
+            | CliError::ReleaseCheckRunning { error } => error.server(),
             CliError::Core(core) => core.answer(),
             CliError::Watch(_, answer) => answer.as_deref().cloned(),
             CliError::Refused {

@@ -31,7 +31,7 @@ Every command accepts these.
 | 0 | Done. |
 | 1 | The server refused the request (a wrong or spent setup code included), the CLI refused it before sending, the answer came from another contract, a docs page does not exist, the archive of an export or a restore lacks blobs it names, or an import left records unsaved (refused, changed after the preview, failed or not tried); a retry does not change it. |
 | 2 | The command line or the profile file was wrong, or named no store or server. |
-| 3 | The environment failed (unreachable, timed out, a 5xx, a 408, a 425, a 429, an answer naming no contract, full local storage, a working copy another program was writing to, a folder `folders forget` could not read or change, a docs site that cannot be read, a check for a new release that failed, a new build installed under `folders watch --exit-on-new-build`, a sign-in code that is no longer valid); try again. |
+| 3 | The environment failed (unreachable, timed out, a 5xx, a 408, a 425, a 429, an answer naming no contract, full local storage, a working copy another program was writing to, a folder `folders forget` could not read or change, a docs site that cannot be read, a check for a new release that failed or was already running, a new build installed under `folders watch --exit-on-new-build`, a sign-in code that is no longer valid); try again. |
 | 4 | The working copy or the queue refused under the device rules, a folder's server answers as another Marfa instance, the keychain cannot be used (locked, missing, unreadable, or none on this system), or the core stopped on a fault of its own. |
 | 5 | There is no credential, a profile's key command gave none, the credential was refused, or the sign-in ended; run `marfa login` to start one. |
 | 130 | You ended a long-lived command (`folders watch`, `events`, `device changes`, `cloud link`) with Ctrl-C, or ended one that was still stopping with a second Ctrl-C. |
@@ -3475,7 +3475,7 @@ marfa update status [OPTIONS]
 
 ### marfa update check
 
-Have the server ask GitHub for the newest release now, then print what `marfa update status` prints. When the check fails, the command exits 3 and gives the reason. Requires `instance.maintain` to check and `instance.read` to print what the check found: with `instance.maintain` alone, the check runs and the server then refuses to say what it found.
+Have the server ask GitHub for the newest release now, then print what `marfa update status` prints. When the check fails, or one is already running, the command exits 3 and gives the reason. Requires `instance.maintain` to check and `instance.read` to print what the check found: with `instance.maintain` alone, the check runs and the server then refuses to say what it found.
 
 ```text
 marfa update check [OPTIONS]

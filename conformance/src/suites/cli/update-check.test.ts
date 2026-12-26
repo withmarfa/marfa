@@ -110,6 +110,33 @@ it("exits 3 with the reason when the check fails, so a script does not read it a
   }
 });
 
+it("exits 3 while a check is already running, saying where to read what it finds", async ({
+  signal,
+}) => {
+  feed.answer = feed.release(newest);
+  const hold = "hold:housekeeping:release-check";
+  await server.setFault(hold);
+  const first = keyed.run(["update", "check"]);
+  try {
+    await server.waitForHold(hold, signal);
+    const second = await keyed.run(["update", "check"]);
+    expect(second.code, second.stderr).toBe(3);
+    expect(second.stderr).toMatch(/already running.*`marfa update status`/);
+    expect(second.stdout).toBe("");
+    const json = await keyed.refused(["update", "check"]);
+    expect(json.code).toBe(3);
+    expect(json.envelope.error.server).toMatchObject({
+      status: 409,
+      code: "housekeeping_job_running",
+    });
+  } finally {
+    await server.clearFault(hold);
+  }
+  // The witness: the check that was running finishes.
+  const finished = await first;
+  expect(finished.code, finished.stderr).toBe(0);
+});
+
 it("says that the check is off and how to turn it on while update_check_enabled is false", async () => {
   feed.answer = feed.release(newest);
   await keyed.run(["config", "set", "update_check_enabled", "false"]);

@@ -14,10 +14,11 @@ pub enum UpdateCommand {
     /// nothing: `marfa update check` checks now. Requires `instance.read`.
     Status,
     /// Have the server ask GitHub for the newest release now, then print what
-    /// `marfa update status` prints. When the check fails, the command exits 3
-    /// and gives the reason. Requires `instance.maintain` to check and
-    /// `instance.read` to print what the check found: with `instance.maintain`
-    /// alone, the check runs and the server then refuses to say what it found.
+    /// `marfa update status` prints. When the check fails, or one is already
+    /// running, the command exits 3 and gives the reason. Requires
+    /// `instance.maintain` to check and `instance.read` to print what the check
+    /// found: with `instance.maintain` alone, the check runs and the server then
+    /// refuses to say what it found.
     Check,
     /// Have the server update itself to the newest release it found, where it
     /// runs as the service `marfa server install` set up. Elsewhere it changes
@@ -71,13 +72,19 @@ pub fn run(command: UpdateCommand, remote: &Remote, out: &Printer) -> Result<(),
 }
 
 fn check(remote: &Remote, out: &Printer) -> Result<(), CliError> {
-    let run = remote.json(&check_request()).map_err(|error| match error {
-        CliError::Refused { ref code, .. } if code == "housekeeping_job_not_found" => {
-            CliError::ReleaseCheckOff {
+    let run = remote.json(&check_request()).map_err(|error| {
+        let CliError::Refused { code, .. } = &error else {
+            return error;
+        };
+        match code.as_str() {
+            "housekeeping_job_not_found" => CliError::ReleaseCheckOff {
                 error: Box::new(error),
-            }
+            },
+            "housekeeping_job_running" => CliError::ReleaseCheckRunning {
+                error: Box::new(error),
+            },
+            _ => error,
         }
-        error => error,
     })?;
     let failed = |reason: &Value| {
         let reason = reason.as_str().unwrap_or("the server did not say why");
