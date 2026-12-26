@@ -545,6 +545,55 @@ fn a_hydration_keeps_an_item_when_the_log_holds_an_event_the_copy_would_have_tak
     assert_eq!(kept(&core), [kept_create("purged")]);
 }
 
+#[test]
+fn a_hydration_keeps_an_item_when_the_log_read_after_its_fill_is_not_the_one_the_copy_took() {
+    let taken_since = scripted::event(
+        "11",
+        "item.updated",
+        &scripted::item_payload("item.updated", "other", "core.note", 2),
+    );
+    for (case, from_the_cursor, expected) in [
+        (
+            "another event at it",
+            vec![another_at_the_anchor()],
+            vec![kept_create("purged")],
+        ),
+        ("no event at it", vec![], vec![kept_create("purged")]),
+        (
+            "an event the copy would have taken",
+            vec![anchor_event(), taken_since],
+            vec![kept_create("purged")],
+        ),
+        // The witness.
+        ("the same log", vec![anchor_event()], vec![]),
+    ] {
+        let server = Scripted::start();
+        let core = edited(&server, &["purged"]);
+        store::meta_set(&core.conn().unwrap(), store::META_EVENT_CURSOR, "12").unwrap();
+        gone(&server, "purged");
+        server.on("/items", vec![page(vec![row("other", 1)])]);
+        let mut frames = vec![scripted::copy_marker("stream_cursor", "90")];
+        frames.extend(from_the_cursor);
+        frames.extend([
+            purged("80", "purged", 2),
+            scripted::copy_marker("stream_live", "90"),
+        ]);
+        server.on(
+            "/events",
+            vec![
+                head("60"),
+                anchored("60"),
+                replay(vec![], "60"),
+                scripted::stream(frames, Then::End),
+            ],
+        );
+
+        hydrate(&core).unwrap();
+
+        assert_eq!(kept(&core), expected, "{case}");
+    }
+}
+
 // The witness to the read above: a refill compares the same event before it fills in place, and finds the restore.
 #[test]
 fn a_refill_keeps_an_item_when_the_log_at_the_cursor_is_not_the_one_the_copy_took() {
