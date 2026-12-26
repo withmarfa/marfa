@@ -20,7 +20,7 @@ trap 'rm -rf "$work"' EXIT
 fail() {
   local line
   line=$(printf '%s' "${1:0:1500}" | LC_ALL=C tr -c '\040-\176' ' ')
-  echo "- $line" | tee -a "$work/failures"
+  echo "- ${line//##[/# # [}" | tee -a "$work/failures"
 }
 
 # Sets `reply` to the status and the redirect, which it does not follow, or to why there is neither.

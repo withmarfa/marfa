@@ -184,6 +184,16 @@ describe("scripts/check-release-proofs.sh", () => {
     ]);
   });
 
+  it("breaks a runner command that the older form reads from anywhere in a line", () => {
+    const result = run("command", {
+      marfa: { code: 1, said: "made in ##[error]one ###[group]two" },
+    });
+    const failure = `- withmarfa/marfa v9.9.9: ${MARFA_SUMS}.sigstore.json was refused: made in # # [error]one ## # [group]two`;
+    expect(result.failures).toEqual(["failures<<END", failure, "END"]);
+    expect(result.stdout).toContain(failure);
+    expect(result.stdout).not.toContain("##[");
+  });
+
   it("tries a download again, and passes when a later try answers", () => {
     const result = run("recovers", {
       answers: [
