@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+use marfa_rules::plugin_connector::SignIn;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -297,7 +298,7 @@ fn authorization_url(
     Ok(url.into())
 }
 
-fn declared(connector: &ForSignIn, plugin: &str) -> Result<marfa_rules::plugin_connector::SignIn> {
+fn declared(connector: &ForSignIn, plugin: &str) -> Result<SignIn> {
     connector
         .sign_in
         .clone()
@@ -527,7 +528,7 @@ struct Exchange {
     id: String,
     plugin: String,
     install: String,
-    token_setting: String,
+    sign_in: SignIn,
     token: Option<String>,
     local: bool,
     form: String,
@@ -665,7 +666,7 @@ fn claim(
         id: pending.id,
         plugin: pending.plugin,
         install: pending.install,
-        token_setting: sign_in.token_setting,
+        sign_in,
         token: provider.token,
         local: provider.local,
         form,
@@ -841,7 +842,7 @@ pub async fn callback(
         id,
         plugin,
         install,
-        token_setting,
+        sign_in,
         token,
         local,
         form,
@@ -865,10 +866,22 @@ pub async fn callback(
                 return Ok(None);
             }
             let connector = connector_settings::for_sign_in(tx, &plugin)?;
+            // An update of the plugin can land while the provider answers.
+            let unchanged = connector.install == install
+                && connector
+                    .sign_in
+                    .as_ref()
+                    .is_some_and(|now| now.keeps_token(&sign_in));
             let stored = match refresh {
-                Ok(_) if connector.install != install => Err(Failure::ChangedSinceStart),
+                Ok(_) if !unchanged => Err(Failure::ChangedSinceStart),
                 Ok(token) => {
-                    if connector.store_secret(tx, &token_setting, &token, &sealer, &unit.at)? {
+                    if connector.store_secret(
+                        tx,
+                        &sign_in.token_setting,
+                        &token,
+                        &sealer,
+                        &unit.at,
+                    )? {
                         Ok(())
                     } else {
                         Err(Failure::UnreadableAnswer)
@@ -892,6 +905,7 @@ pub async fn callback(
         .await?;
     Ok(match (stored, return_to) {
         (None, _) => Finished::NotFinished,
+        (Some(Err(failure @ Failure::ChangedSinceStart)), _) => Finished::Ended(failure),
         (Some(Err(failure)), _) => Finished::ProviderFailed(failure),
         (Some(Ok(())), Some(back)) => Finished::Back(with_signed_in(&back, &named)),
         (Some(Ok(())), None) => Finished::SignedIn,

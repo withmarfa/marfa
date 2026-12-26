@@ -1304,7 +1304,7 @@ When a browser sends `GET /connect/oauth/callback` with the `state` of a pending
 
 ### `plugins/sign-in-token-stored`
 
-When the provider answers the token request `200` with a JSON object whose `refresh_token` is text, the server MUST store that text as the value of the secret setting `token_setting` names.
+When the provider answers the token request `200` with a JSON object whose `refresh_token` is text, and the installed plugin's `sign_in` names the `token_setting` it named when the server sent that request, the server MUST store that text as the value of the setting `token_setting` names.
 
 **Tests:** `compliance/connector-sign-in.test.ts › finishes at the callback: the provider gets the code, the verifier, the client ID and secret, the refresh token is sealed into the token setting, and the browser goes back to return_to with signed_in`.
 
@@ -1356,7 +1356,7 @@ If the provider's token address does not answer the token request within 15 seco
 
 If the server answers `GET /connect/oauth/callback` other than as `plugins/sign-in-return` or `plugins/sign-in-finished-page` says, then the server MUST NOT change the value of any setting.
 
-**Tests:** `compliance/connector-sign-in.test.ts › finishes nothing for a wrong, replayed, expired or replaced state, showing each the page that says the sign-in did not finish, storing nothing and asking the provider nothing`, `› ends the sign-in on an error from the provider, showing the page that says it did not finish and storing nothing`, `› stores nothing when the provider answers without a refresh token, and shows a page saying the sign-in failed`, `› ends the sign-in as failed when the provider does not answer within the bound`.
+**Tests:** `compliance/connector-sign-in.test.ts › finishes nothing for a wrong, replayed, expired or replaced state, showing each the page that says the sign-in did not finish, storing nothing and asking the provider nothing`, `› ends the sign-in on an error from the provider, showing the page that says it did not finish and storing nothing`, `› stores nothing when the provider answers without a refresh token, and shows a page saying the sign-in failed`, `› ends the sign-in as failed when the provider does not answer within the bound`, `› records changed_since_start and stores nothing when a newer version that declares no sign-in, or names another token setting, lands while the provider answers, and stores the token when the newer version names the same one`.
 
 ### `plugins/sign-in-only-request`
 
@@ -1467,6 +1467,14 @@ When a browser sends `GET /connect/oauth/callback` with the `state` of a pending
 When a browser sends `GET /connect/oauth/callback` with the `state` of a pending sign-in and neither an `error` nor a `code`, the server MUST record `no_code` as the outcome.
 
 **Tests:** `compliance/connector-sign-in.test.ts › ends the sign-in on an error from the provider, showing the page that says it did not finish and storing nothing`.
+
+### `plugins/sign-in-outcome-changed-waiting`
+
+If the plugin's connector declares no `sign_in`, or one whose `token_setting` names another setting than when the server sent the token request, or the plugin was installed again since the start, when the provider answers the token request with a `refresh_token`, then the server MUST record `changed_since_start` as the outcome.
+
+**Reason:** a refresh token stored in a setting the installed version does not name as its sign-in's grant would reach the connector as an ordinary secret setting (`plugins/settings-update-drops-grant`). A newer version that names other client settings keeps a stored refresh token, so it keeps this one.
+
+**Tests:** `compliance/connector-sign-in.test.ts › records changed_since_start and stores nothing when a newer version that declares no sign-in, or names another token setting, lands while the provider answers, and stores the token when the newer version names the same one`.
 
 ### `plugins/sign-in-outcome-changed`
 

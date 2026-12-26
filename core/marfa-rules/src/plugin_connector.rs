@@ -1060,6 +1060,14 @@ pub struct SignIn {
     pub token_setting: String,
 }
 
+impl SignIn {
+    /// Whether a token got under `earlier` is one this sign-in uses: the same provider's, in the
+    /// same setting.
+    pub fn keeps_token(&self, earlier: &SignIn) -> bool {
+        self.provider == earlier.provider && self.token_setting == earlier.token_setting
+    }
+}
+
 /// `Some(None)` when the section declares no sign-in; `None` when it is not one the install check passed.
 pub fn sign_in(section: &Obj) -> Option<Option<SignIn>> {
     let Some(held) = section.get("sign_in") else {

@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use marfa_rules::plugin_connector::SignIn;
 use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -65,9 +66,22 @@ fn unavailable(reason: &str, seconds: i64) -> Refusal {
 struct Standing([u8; 32]);
 
 impl Standing {
-    fn of(install: &str, client_id: &str, client_secret: &str, refresh_token: &str) -> Standing {
+    fn of(
+        install: &str,
+        sign_in: &SignIn,
+        client_id: &str,
+        client_secret: &str,
+        refresh_token: &str,
+    ) -> Standing {
         let mut digest = Sha256::new();
-        for part in [install, client_id, client_secret, refresh_token] {
+        for part in [
+            install,
+            &sign_in.provider,
+            &sign_in.token_setting,
+            client_id,
+            client_secret,
+            refresh_token,
+        ] {
             digest.update((part.len() as u64).to_be_bytes());
             digest.update(part.as_bytes());
         }
@@ -144,7 +158,7 @@ struct Signed {
     plugin: String,
     registration: String,
     install: String,
-    token_setting: String,
+    sign_in: SignIn,
     client_id: String,
     client_secret: Secret,
     refresh_token: Secret,
@@ -156,6 +170,7 @@ impl Signed {
     fn standing(&self) -> Standing {
         Standing::of(
             &self.install,
+            &self.sign_in,
             &self.client_id,
             self.client_secret.expose(),
             self.refresh_token.expose(),
@@ -185,7 +200,7 @@ fn standing_now(
     ) else {
         return Ok(None);
     };
-    let standing = Standing::of(&connector.install, &id, &secret, &token);
+    let standing = Standing::of(&connector.install, &sign_in, &id, &secret, &token);
     Ok(Some((connector, standing)))
 }
 
@@ -229,7 +244,7 @@ async fn read(app: &App, caller: &Caller, registration: &str) -> Result<Signed> 
         Ok(Signed {
             registration: found.id,
             install: connector.install.clone(),
-            token_setting: sign_in.token_setting,
+            sign_in,
             plugin,
             client_id,
             client_secret: Secret::new(client_secret),
@@ -430,7 +445,7 @@ async fn refresh(
         plugin,
         registration,
         install,
-        token_setting,
+        sign_in,
         client_id,
         client_secret,
         refresh_token,
@@ -476,8 +491,20 @@ async fn refresh(
             if let Some((connector, now)) = current.filter(|(_, now)| *now == standing) {
                 let mut next = now;
                 if let Some(token) = &rotated {
-                    if connector.store_secret(tx, &token_setting, token, &sealer, &unit.at)? {
-                        next = Standing::of(&install, &client_id, client_secret.expose(), token);
+                    if connector.store_secret(
+                        tx,
+                        &sign_in.token_setting,
+                        token,
+                        &sealer,
+                        &unit.at,
+                    )? {
+                        next = Standing::of(
+                            &install,
+                            &sign_in,
+                            &client_id,
+                            client_secret.expose(),
+                            token,
+                        );
                     } else {
                         settled.unusable = true;
                     }

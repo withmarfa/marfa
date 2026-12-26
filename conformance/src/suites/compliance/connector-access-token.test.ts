@@ -1060,6 +1060,53 @@ describe("a refresh that outlasts what it answers", () => {
     }
   });
 
+  it("answers 503 changed_since_start to a refresh whose newer version declares no sign-in, or names another token setting that holds the same refresh token, while the provider answers, storing, auditing and holding nothing it carried", async () => {
+    for (const [prefix, signInSection] of [
+      ["undeclared", null],
+      ["moved", { ...SIGN_IN, token_setting: "spare" }],
+    ] as const) {
+      const connector = await signedIn(prefix);
+      const same = await owner.setConnectorSettings(connector.name, {
+        spare: connector.refresh,
+      });
+      expect(same.status, JSON.stringify(same.error)).toBe(200);
+      const from = provider.asked.length;
+      const rotated = `1//rotated-${randomUUID()}`;
+      let release = () => {};
+      const until = new Promise<void>((done) => (release = done));
+      refresh = () => {
+        const answer = refreshed();
+        (answer.body as Record<string, unknown>).refresh_token = rotated;
+        return { ...answer, until };
+      };
+      try {
+        const waiting = connector.client.getConnectorAccessToken(connector.id);
+        await expect.poll(() => refreshesFrom(from).length).toBe(1);
+        const updated = await ownerOf(server).installPlugin(
+          newerVersion(connector, signInSection),
+        );
+        expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+        release();
+        const answered = await waiting;
+        expect(answered.status, JSON.stringify(answered.error)).toBe(503);
+        expect(answered.error?.error.details?.reason).toBe(
+          "changed_since_start",
+        );
+      } finally {
+        release();
+        restore();
+      }
+      const own = await ownSettings(connector);
+      expect(own.of("refresh_token"), prefix).toMatchObject(UNSET);
+      expect(own.text, prefix).not.toContain(rotated);
+      expect(await tokenEntries(connector.name), prefix).toEqual([]);
+      if (signInSection !== null) {
+        // The witness: the sign-in still answers, from the token its new setting holds.
+        expect(await nextRefreshToken(connector)).toBe(connector.refresh);
+      }
+    }
+  });
+
   it("answers 401 to a refresh the provider refused after its key was replaced, and still marks the sign-in it refused", async () => {
     const connector = await signedIn("refused-reminted");
     const from = provider.asked.length;
