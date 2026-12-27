@@ -444,7 +444,9 @@ pub(super) fn apply(
             }
             // Strictly older, not "no newer": the stream's order decides a
             // tie, and the copy can hold a row read ahead of the stream.
-            if store::holds_later(tx, Subject::Item, &item.id, item.version, &item.updated_at)? {
+            if store::holds_later(tx, Subject::Item, &item.id, item.version, &item.updated_at)?
+                || kind == "item.updated" && store::awaits_own_conflict(tx, item)?
+            {
                 reach::set_listed(tx, &item.id, listed)?;
                 return Ok(false);
             }
