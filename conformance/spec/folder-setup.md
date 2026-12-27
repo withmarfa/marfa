@@ -1232,11 +1232,27 @@ If the history a device reads under `folder-setup/restored-descent-asked` does n
 
 ### `folder-setup/restored-descent-witnessed`
 
-Where a server's log aged past the last event a folder's copy took, and the server still holds a file's item with the same version, fingerprint and `updated_at` that the log had given the copy, written at or after the version another file was last known as, a device MUST take a history that does not hold that other version as thinned, and go on with the pull.
+Where a server's log aged past the last event a folder's copy took, and the server still holds a file's item with the same version, fingerprint and `updated_at` that the log had given the copy, and that `updated_at` is no earlier than the one the log had given the copy for another file's item, a device MUST treat a history of the other item that does not hold its file's last known version as thinned, and go on with the pull.
 
 **Reason:** a server put back from a backup loses everything after one point, so one that still holds an item as it was did not lose what it wrote before that, and a device away for longer than the server keeps every version meets thinned histories each time. The fingerprint proves that the item is the same, and the server's own times only order two of its own versions: no time decides whose text is kept. An item the device read after an answer, ahead of the log, can come from a server already put back, so it shows nothing. A purge that the device read, or an item that the hydration did not bring, keeps the file under `folder-setup/restored-descent-silent`, since an archive that the owner restores changes one item and leaves the others.
 
 **Tests:** `device/folders-rolled-back-live.test.ts › takes another client's edit of a note whose history was thinned while the log aged only where a note the server wrote %s than the text in the file stands as it was`.
+
+### `folder-setup/restored-descent-resumed`
+
+When the server's log no longer holds the last event a folder's copy took and still holds the next (`events/resume-fingerprint-retired`), a device MUST ask the server for the items of the folder's files, the latest `updated_at` first, until the server holds one with the version, fingerprint and `updated_at` that the log had given the copy, before it takes a later event.
+
+**Reason:** a server put back from a backup that then wrote as many events as it lost sends the same events as one that went on, and the copy's own rows show nothing of what it lost. An item that still stands as the log gave it shows that the server lost nothing it wrote before (`folder-setup/restored-descent-witnessed`), so one read is enough where the latest item is unchanged. The device has not read every event of an item that it asked for and did not find so, and asks for its history as `folder-setup/restored-descent-asked` gives.
+
+**Tests:** `device/folders-rolled-back-live.test.ts › %s at a note another client edits %s the folder takes the event after its last one, which the log no longer holds, on a server %s`.
+
+### `folder-setup/restored-descent-resumed-behind`
+
+If the server holds an item asked for under `folder-setup/restored-descent-resumed` at an earlier version than the copy, or at the same version with another fingerprint, then a device MUST stop the folder under `folder-setup/restored-stops`.
+
+**Reason:** nobody has to edit the note first. Once another client takes it past the version the file has, the folder has no gap left to ask about.
+
+**Tests:** `device/folders-rolled-back-live.test.ts › %s at a note another client edits %s the folder takes the event after its last one, which the log no longer holds, on a server %s`.
 
 ### `folder-setup/own-write-unread`
 

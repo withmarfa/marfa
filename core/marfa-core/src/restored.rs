@@ -939,7 +939,7 @@ fn server_item(core: &Core, http: &Http, stop: &AtomicBool, id: &str) -> Result<
     read_server_item(http, stop, id)
 }
 
-fn read_server_item(http: &Http, stop: &AtomicBool, id: &str) -> Result<Option<Item>> {
+pub(crate) fn read_server_item(http: &Http, stop: &AtomicBool, id: &str) -> Result<Option<Item>> {
     match read_item(http, stop, id)? {
         Some(row) => Ok(Some(Item::from_wire(row.item, row.metadata.tags)?)),
         None => Ok(None),

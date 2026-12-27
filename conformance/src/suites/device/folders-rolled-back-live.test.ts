@@ -16,8 +16,11 @@ import { CliFolder } from "../../device/cli-adapter.js";
 import type { Outcome } from "../../device/protocol.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { withFault } from "../../utils/device-faults.js";
+import { DAY_MS } from "../../utils/moved-clock.js";
 import { runJob } from "../../utils/own-blob-server.js";
+import { collectUntil, withStream } from "../../utils/stream.js";
 import { pollUntil } from "../../utils/wait.js";
+import { advanceClock } from "../../../scripts/marfa-server.js";
 import { requireBinary } from "./harness.js";
 import { TIMEOUT, ageLogPast, value, world } from "./server-restored.shared.js";
 import type { World } from "./server-restored.shared.js";
@@ -1431,6 +1434,100 @@ describe("a folder that still owes the read of an edit the server answered", () 
       const texts = Object.values(files(a.dir)).join("\n");
       expect(texts).toContain(TAKEN);
       expect(texts).toContain("theirs 3");
+    },
+  );
+
+  /** Ages the log to begin with the event after `cursor`, which `edits` writes. */
+  async function logAfter(
+    w: World,
+    state: string,
+    cursor: string,
+    signal: AbortSignal,
+    edits: () => Promise<void>,
+  ): Promise<void> {
+    const config = (await w.operator().getConfig()).data as Record<
+      string,
+      unknown
+    >;
+    const set = await w
+      .operator()
+      .updateConfig({ ...config, event_log_retention_days: 1 });
+    expect(set.status, JSON.stringify(set.error)).toBe(200);
+    await advanceClock(state, 2 * DAY_MS);
+    await edits();
+    const oldest = async (): Promise<string | undefined> => {
+      await runJob(w.operator(), "event-log-cleanup", signal);
+      return withStream(
+        w.upstream(),
+        w.original.workingKey,
+        { lastEventId: "1" },
+        async (stream) => {
+          const ends = ["catchup_too_old", "stream_live"];
+          const { events } = await collectUntil(
+            stream,
+            (seen) => seen.some((e) => ends.includes(e.event)),
+            "the oldest event the log holds",
+            signal,
+          );
+          const tooOld = events.find((e) => e.event === "catchup_too_old");
+          return (tooOld?.data as { min_retained_id?: string } | undefined)
+            ?.min_retained_id;
+        },
+      );
+    };
+    const next = String(Number(cursor) + 1);
+    await vi.waitFor(async () => expect(await oldest()).toBe(next), 30_000);
+  }
+
+  // The clock moves on and the log loses events, which a second run could not undo.
+  it.for([
+    ["stops", "before", "put back to before that text"],
+    ["stops", "after", "put back to before that text"],
+    ["goes on", "before", "not put back"],
+    ["goes on", "after", "not put back"],
+  ] as const)(
+    "%s at a note another client edits %s the folder takes the event after its last one, which the log no longer holds, on a server %s",
+    { retry: 0, timeout: TIMEOUT },
+    async ([outcome, edited, server], { signal }) => {
+      const label = `log-after-${server === "not put back" ? "kept" : "back"}-${edited}`;
+      const w = await world(label);
+      const { a } = await followed(w, label);
+      const id = idOf(a);
+      writeFileSync(join(a.dir, "Other.md"), note("Other", "other"));
+      value(await a.push());
+      const before = Number(await placeOf(a));
+      const other = idOf(a, "Other.md");
+      const image = await w.original.image();
+      const cursor = await takenIn(w, a);
+      let state = w.original.stateDir;
+      if (outcome === "stops") {
+        await w.restore(image);
+        state = image;
+        // As many events as the server lost, so its log goes on from the folder's last one.
+        for (let lost = Number(cursor) - before; lost > 0; lost -= 1) {
+          const made = await w.client().createItem({
+            type: "core.note",
+            properties: { title: `Made ${String(lost)}` },
+          });
+          expect(made.ok, JSON.stringify(made.error)).toBe(true);
+        }
+      }
+      await logAfter(w, state, cursor, signal, () =>
+        editedElsewhere(w, edited === "before" ? id : other, 3),
+      );
+      let said = await ran(a, "pull");
+      if (edited === "after") {
+        await editedElsewhere(w, id, 3);
+        said += await ran(a, "pull");
+      }
+      if (outcome === "stops") {
+        expect(said).toContain("server_restored");
+        expect(files(a.dir)["Note.md"]).toContain(TAKEN);
+      } else {
+        expect(said).toBe("");
+        expect(files(a.dir)["Note.md"]).toContain("theirs 2");
+        expect(histories(w, id)).toBe(edited === "before" ? 1 : 0);
+      }
     },
   );
 

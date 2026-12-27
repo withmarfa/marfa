@@ -85,6 +85,7 @@ pub(super) fn take(
     id: &str,
     kind: &str,
     payload: &EventPayload,
+    unshown: &[String],
     leave_skipped: bool,
     stop: &AtomicBool,
 ) -> Result<Taken> {
@@ -93,6 +94,7 @@ pub(super) fn take(
         if !(store::restored::removes_row(kind) && store::restored::restore_held(&conn)?) {
             store::restored::receipts_seen(&conn, kind, payload)?;
         }
+        crate::folder::descents_unshown(&conn, unshown)?;
         return Ok(Taken {
             change: None,
             rows: Vec::new(),
@@ -129,6 +131,7 @@ pub(super) fn take(
     crate::busy::retrying(&core.conn, stop, || {
         store::with_journals_in_memory(&mut *core.conn()?, |tx| {
             operation.check(tx)?;
+            crate::folder::descents_unshown(tx, unshown)?;
             let position = reach::cursor(id).ok_or_else(reach::invalid)?;
             if let Some(rows) = &payload.rows {
                 let moved = store::move_last_activity(tx, &rows.item.id, &rows.last_activity_at)?;
