@@ -285,6 +285,16 @@ pub(super) fn type_and_source_by_id(
         .optional()?)
 }
 
+pub(super) fn seq_type_and_source_by_id(
+    tx: &Transaction<'_>,
+    id: &str,
+) -> Result<Option<(i64, String, String)>> {
+    let mut statement = tx.prepare_cached("SELECT seq, type, source FROM items WHERE id = ?1")?;
+    Ok(statement
+        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .optional()?)
+}
+
 pub(super) fn live_type_and_source_by_id(
     tx: &Transaction<'_>,
     id: &str,
@@ -899,6 +909,7 @@ fn newest_sql(trashed: bool, named: bool, continued: bool) -> String {
     )
 }
 
+/// Hands `each` the items, newest first, until it answers `false`.
 pub(super) fn newest(
     tx: &Transaction<'_>,
     trashed: bool,
@@ -906,14 +917,18 @@ pub(super) fn newest(
     ids: Option<&BTreeSet<String>>,
     after: Option<&Position>,
     limit: i64,
-) -> Result<Vec<Item>> {
+    mut each: impl FnMut(Item) -> Result<bool>,
+) -> Result<()> {
     let sql = newest_sql(trashed, ids.is_some(), after.is_some());
     let (at, id) = after.map_or((None, None), |(at, id)| (Some(at), Some(id)));
     let ids = ids.map(|ids| serde_json::json!(ids).to_string());
-    Ok(tx
-        .prepare_cached(&sql)?
-        .query_map(params![type_id, at, id, limit, ids], item_of)?
-        .collect::<rusqlite::Result<_>>()?)
+    let mut statement = tx.prepare_cached(&sql)?;
+    for item in statement.query_map(params![type_id, at, id, limit, ids], item_of)? {
+        if !each(item?)? {
+            break;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn snapshot_at(
@@ -930,17 +945,22 @@ pub(super) fn snapshot_at(
         .optional()?)
 }
 
+/// Hands `each` the snapshots after `after`, oldest first, until it answers `false`.
 pub(super) fn snapshots_after(
     tx: &Transaction<'_>,
     seq: i64,
     after: i64,
-    limit: i64,
-) -> Result<Vec<Snapshot>> {
+    mut each: impl FnMut(Snapshot) -> Result<bool>,
+) -> Result<()> {
     let mut statement = tx.prepare_cached(&format!(
-        "{SNAPSHOT} WHERE v.item_seq = ?1 AND v.version > ?2 ORDER BY v.version LIMIT ?3"
+        "{SNAPSHOT} WHERE v.item_seq = ?1 AND v.version > ?2 ORDER BY v.version"
     ))?;
-    let found = statement.query_map([seq, after, limit], snapshot_of)?;
-    Ok(found.collect::<rusqlite::Result<_>>()?)
+    for snapshot in statement.query_map([seq, after], snapshot_of)? {
+        if !each(snapshot?)? {
+            break;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn snapshots_below(
@@ -1016,6 +1036,17 @@ pub(super) fn extensions(tx: &Transaction<'_>, seq: i64) -> Result<Vec<(String, 
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
+/// What an item's extensions take as JSON, with `each` bytes more for every one.
+pub(super) fn extensions_bytes(tx: &Transaction<'_>, seq: i64, each: usize) -> Result<usize> {
+    let bytes: i64 = tx
+        .prepare_cached(
+            "SELECT coalesce(sum(?2 + octet_length(json_quote(namespace)) - 2 \
+             + octet_length(json(data))), 0) FROM item_extensions WHERE item_seq = ?1",
+        )?
+        .query_row(params![seq, each as i64], |row| row.get(0))?;
+    Ok(usize::try_from(bytes).unwrap_or_default())
+}
+
 pub(super) fn extension(tx: &Transaction<'_>, seq: i64, namespace: &str) -> Result<Option<String>> {
     Ok(tx
         .query_row(
@@ -1049,16 +1080,23 @@ pub(super) fn remove_extension(tx: &Transaction<'_>, seq: i64, namespace: &str) 
     Ok(())
 }
 
-pub(super) fn active_tags(tx: &Transaction<'_>) -> Result<Vec<(String, String, String, i64)>> {
+/// Gives `take` each tag, type and source of the active items with their count, tag by tag.
+pub(super) fn active_tags(
+    tx: &Transaction<'_>,
+    mut take: impl FnMut(&str, &str, &str, i64) -> Result<()>,
+) -> Result<()> {
     let mut statement = tx.prepare_cached(
         "SELECT t.tag, i.type, i.source, COUNT(*) FROM item_tags t \
          JOIN items i ON i.seq = t.item_seq WHERE i.state = 'active' \
-         GROUP BY t.tag, i.type, i.source",
+         GROUP BY t.tag, i.type, i.source ORDER BY t.tag",
     )?;
-    let found = statement.query_map([], |row| {
-        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-    })?;
-    Ok(found.collect::<rusqlite::Result<_>>()?)
+    let mut found = statement.query([])?;
+    while let Some(row) = found.next()? {
+        let text =
+            |at| -> Result<&str> { Ok(row.get_ref(at)?.as_str().map_err(rusqlite::Error::from)?) };
+        take(text(0)?, text(1)?, text(2)?, row.get(3)?)?;
+    }
+    Ok(())
 }
 
 /// Parameter 1 changes per lookup. The reach and limit stay bound for the request.
@@ -1680,8 +1718,12 @@ mod tests {
         }
         let asked = BTreeSet::from([id(7), id(4_000), id(9_999)]);
         for after in [None, Some(("4500".to_string(), id(4_500)))] {
-            let found = newest(&tx, true, None, Some(&asked), after.as_ref(), 200).unwrap();
-            let found: Vec<String> = found.into_iter().map(|row| row.id).collect();
+            let mut found: Vec<String> = Vec::new();
+            newest(&tx, true, None, Some(&asked), after.as_ref(), 200, |row| {
+                found.push(row.id);
+                Ok(true)
+            })
+            .unwrap();
             assert_eq!(found, [id(4_000), id(7)]);
             let statement = tx
                 .prepare_cached(&newest_sql(true, true, after.is_some()))

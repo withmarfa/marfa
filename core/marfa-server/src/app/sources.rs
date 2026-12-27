@@ -1,13 +1,15 @@
 use std::collections::{BTreeSet, HashSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
+use marfa_rules::number;
 use marfa_rules::plugin_connector::RESERVED_SOURCE_PREFIXES;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value, json};
 
 use super::App;
 use super::access::Caller;
-use super::items::reading;
+use super::answers::{Firsts, Sliced, sliced};
+use super::items::{Reader, reading};
 use super::keys;
 use super::oauth::grants;
 use super::query;
@@ -223,19 +225,52 @@ fn held(tx: &Transaction<'_>, at: &str) -> Result<Vec<String>> {
     Ok(codes)
 }
 
-pub async fn list(app: &App, caller: &Caller) -> Result<Vec<Value>> {
-    let at = app.clock.stamp();
-    reading(app, caller, move |read| {
-        let mut codes = query::carried(read)?;
-        codes.extend(
-            held(read.tx, &at)?
-                .into_iter()
-                .filter(|code| read.caller.sees_source(code)),
-        );
-        codes
-            .iter()
-            .map(|code| describe(read.tx, code, &at))
-            .collect()
+/// The sources after `after` that the caller sees, as many as a page holds, each with its record.
+/// Those left out are counted only where `counted`.
+fn seen(read: &Reader<'_, '_>, after: &str, counted: bool) -> Result<Firsts<String>> {
+    let named: BTreeSet<String> = held(read.tx, &read.at)?
+        .into_iter()
+        .filter(|code| code.as_str() > after && read.caller.sees_source(code))
+        .collect();
+    let print = |code: &String| Ok(number::json(&describe(read.tx, code, &read.at)?));
+    let mut first = Firsts::new(usize::MAX);
+    query::carried(read, after, |code| {
+        Ok(named.contains(&code) || first.offer(code, print)? || counted)
+    })?;
+    for code in named {
+        first.offer(code, print)?;
+    }
+    Ok(first)
+}
+
+/// The first sources the caller sees, and how many more there are.
+pub async fn first(app: &App, caller: &Caller) -> Result<(Vec<Value>, usize)> {
+    reading(app, caller, |read| {
+        let first = seen(read, "", true)?;
+        let left_out = first.left_out;
+        let described = |(code, _): (String, _)| describe(read.tx, &code, &read.at);
+        let sources = first.in_order().into_iter().map(described);
+        Ok((sources.collect::<Result<_>>()?, left_out))
+    })
+    .await
+}
+
+pub async fn list(app: &Arc<App>, caller: &Caller) -> Result<Sliced> {
+    let mut after: Option<String> = None;
+    sliced(app, caller, move |read, slice| {
+        let first = seen(read, after.as_deref().unwrap_or_default(), false)?;
+        let more = first.left_out > 0;
+        if slice.is_first {
+            slice.text.push_str("{\"data\":[");
+        }
+        for (code, text) in first.in_order() {
+            slice.record(usize::from(after.is_some()), &text);
+            after = Some(code);
+        }
+        if !more {
+            slice.text.push_str("],\"next_cursor\":null}");
+        }
+        Ok(!more)
     })
     .await
 }

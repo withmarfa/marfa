@@ -185,10 +185,10 @@ fn page(read: &Reader<'_, '_>, secret: &super::Secret, view: &ViewPage) -> Resul
     let rows = found(read.tx, &sql, order.width())?;
     answered(
         read,
-        rows,
+        &rows,
         view.limit,
         |last| secret.issue(&scope, &last.payload()),
-        |seqs| items::listed(read, seqs, &Many::default()),
+        |seq| items::listed(read, seq, &Many::default()),
     )
 }
 

@@ -4,13 +4,14 @@ use axum::extract::{Path, State};
 use axum::http::{StatusCode, Uri};
 use serde_json::json;
 
-use super::answer::{Answer, json_answer};
+use super::answer::{Answer, json_answer, sliced_answer};
 use super::body::JsonBody;
 use super::items::invalid_field;
 use super::query;
 use crate::app::App;
 use crate::app::access::{Caller, Door, SchemaKind};
-use crate::app::edge_types;
+use crate::app::answers::listed;
+use crate::app::edge_types::{self, EdgeTypes};
 use crate::app::refusal::Result;
 
 fn counted(uri: &Uri) -> Result<bool> {
@@ -37,11 +38,10 @@ fn counted(uri: &Uri) -> Result<bool> {
 }
 
 pub async fn list(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
-    let data = edge_types::list(&app, &caller, counted(&uri)?).await?;
-    Ok(json_answer(
-        StatusCode::OK,
-        &json!({ "data": data, "next_cursor": null }),
-    ))
+    let edge_types = EdgeTypes {
+        counted: counted(&uri)?,
+    };
+    Ok(sliced_answer(listed(&app, &caller, edge_types).await?))
 }
 
 pub async fn register(

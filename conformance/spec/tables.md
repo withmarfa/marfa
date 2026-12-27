@@ -1714,6 +1714,14 @@ If the rows the `filter` selects fall in more than 1,000 groups, counting the gr
 
 **Tests:** `compliance/table-rows-groups.test.ts › refuses more than 1,000 groups across both groupings, naming group`.
 
+### `tables/groups-keys-bound`
+
+If the keys of the groups that the rows the `filter` selects fall in, counting the groups of both groupings, come to more than 4194304 bytes together as JSON, then the server MUST answer `400 validation_error` naming `group`.
+
+**Reason:** a column can hold a whole text, and an answer of whole texts shows nobody how the rows group. A view's groups have the same bound (`views/groups-keys-bound`).
+
+**Tests:** `compliance/table-rows-groups.test.ts › refuses groups whose keys come to more than 4 MiB together across both groupings, naming group, and answers what the filter narrows them to`.
+
 ### `tables/mcp-read-groups`
 
 When `marfa_read_rows` names `group`, the server MUST answer `groups` as `POST /items/{id}/tables/{table}/groups` answers them for the same `group`, `filter` and `time_zone`.

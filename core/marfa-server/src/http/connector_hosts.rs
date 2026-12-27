@@ -3,14 +3,15 @@ use std::sync::Arc;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 
-use super::answer::{Answer, json_answer};
+use super::answer::{Answer, json_answer, sliced_answer};
 use super::body::JsonBody;
 use super::named_instance;
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
+use crate::app::answers::listed;
 use crate::app::auth::Visit;
-use crate::app::connector_hosts;
+use crate::app::connector_hosts::{self, ConnectorHosts};
 use crate::app::refusal::Refusal;
 use crate::app::whole::{whole_of, whole_range};
 
@@ -29,10 +30,7 @@ pub async fn create(
 
 pub async fn list(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
     query::only(&uri, &[])?;
-    Ok(json_answer(
-        StatusCode::OK,
-        &connector_hosts::list(&app, &caller).await?,
-    ))
+    Ok(sliced_answer(listed(&app, &caller, ConnectorHosts).await?))
 }
 
 pub async fn read(

@@ -4,9 +4,10 @@ use serde_json::{Map, Value, json};
 
 use super::{Definition, text};
 use crate::app::access::{Caller, Permission};
+use crate::app::connectors::Connectors;
 use crate::app::refusal::Refusal;
-use crate::app::{App, attention, connectors, health, housekeeping, jobs, metrics, updates};
-use crate::http::mcp::results::{ANSWER_BUDGET_CHARS, Outcome, fit_list, json_length};
+use crate::app::{App, attention, health, housekeeping, jobs, metrics, updates};
+use crate::http::mcp::results::{ANSWER_BUDGET_CHARS, Outcome, fit_list, fit_listing, json_length};
 
 pub const NAME: &str = "marfa_health";
 
@@ -88,14 +89,9 @@ pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>)
     }
     // Each part stands on its own: a down instance is when health matters most.
     let mut unreadable: Vec<Value> = Vec::new();
-    let listed = match connectors::list(app, caller).await {
-        Ok(answer) => Some(
-            answer
-                .get("data")
-                .and_then(Value::as_array)
-                .map(|data| data.iter().map(connector_state).collect::<Vec<_>>())
-                .unwrap_or_default(),
-        ),
+    let shown = |connector| connector_state(&connector);
+    let listed = match fit_listing(app, caller, Connectors, ANSWER_BUDGET_CHARS, shown).await {
+        Ok(listed) => Some(listed),
         Err(refusal) => {
             unreadable.push(unread("connectors", &refusal));
             None
@@ -113,8 +109,9 @@ pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>)
         json_length(&json!({ "health": health, "unread": unreadable, "more": answer })) + 200,
     );
     answer.insert("health".into(), health);
-    if let Some(listed) = listed {
+    if let Some((listed, unlisted)) = listed {
         let (kept, left_out) = fit_list(listed, room);
+        let left_out = left_out + unlisted;
         answer.insert("connectors".into(), Value::Array(kept));
         if left_out > 0 {
             answer.insert("connectors_left_out".into(), true.into());

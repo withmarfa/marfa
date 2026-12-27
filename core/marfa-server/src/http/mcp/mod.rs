@@ -18,6 +18,7 @@ use super::auth::visit_of;
 use super::body::{Arrival, JsonBody};
 use super::caller::{forget, identify, refused};
 use super::query;
+use super::room::{BodyRoom, before_answer, until_sent};
 use crate::app::App;
 use crate::app::access::{Caller, unauthorized};
 use crate::app::auth::Visit;
@@ -25,6 +26,7 @@ use crate::app::oauth::clients::page_approved;
 use crate::app::oauth::scope::{Registries, ScopeSet};
 use crate::app::provenance;
 use crate::app::refusal::{Code, Refusal};
+use crate::app::room::carrying;
 use results::{Outcome, Stop, call_result};
 use rpc::{Call, Entry, Era, Glimpse, Reply};
 
@@ -294,19 +296,32 @@ async fn post(app: Arc<App>, group: Group, request: Request) -> Response {
     if !origin_allowed(&app, &parts.headers).await {
         return foreign_origin();
     }
-    if let Err(refused) = caller_of(&app, group, &mut parts).await {
-        return *refused;
-    }
+    let first = match caller_of(&app, group, &mut parts).await {
+        Ok(caller) => caller,
+        Err(refused) => return *refused,
+    };
     if let Err(refusal) = query::only(&parts.uri, &[]) {
         return refusal_answer(&refusal);
     }
-    let read = match JsonBody::of(&app, &parts, body)
-        .read_or_prefix(GLIMPSE_BYTES)
-        .await
-    {
+    let sent = JsonBody::of(&app, &parts, body);
+    let sender = first.credential_handle();
+    let most = sent.keeps(GLIMPSE_BYTES);
+    let mut room = match BodyRoom::of(&app, &mut parts, Some(sender.clone()), most).await {
+        Ok(room) => room,
+        Err(refusal) => return refusal_answer(&refusal),
+    };
+    let read = match sent.read_or_prefix(GLIMPSE_BYTES, &mut room).await {
         Ok(Arrival::Whole(read)) => read,
         Ok(Arrival::Past { limit, prefix }) => return past_the_limit(&prefix, limit),
         Err(stopped) => return axum::response::IntoResponse::into_response(stopped),
+    };
+    let body_held = match room.of_json(read.bytes()).await {
+        Ok(held) => held,
+        Err(refusal) => return refusal_answer(&refusal),
+    };
+    let held = match before_answer(&app, &mut parts, &sender).await {
+        Ok(held) => held,
+        Err(refusal) => return refusal_answer(&refusal),
     };
     forget(&mut parts);
     let caller = match caller_of(&app, group, &mut parts).await {
@@ -331,7 +346,11 @@ async fn post(app: Arc<App>, group: Group, request: Request) -> Response {
             *accepted.status_mut() = StatusCode::ACCEPTED;
             accepted
         }
-        Entry::Call(call) => answer(&app, &caller, group, call, &visit).await,
+        Entry::Call(call) => {
+            // Boxed: a tool's future is too large to nest once more on a small stack.
+            let answered = Box::pin(answer(&app, &caller, group, call, &visit));
+            until_sent(carrying(body_held, answered).await, held)
+        }
     }
 }
 

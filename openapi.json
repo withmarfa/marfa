@@ -3,7 +3,7 @@
   "info": {
     "title": "Marfa API",
     "version": "0",
-    "description": "Marfa stores typed records, called items, and the edges between them. This reference describes its HTTP API.\n\n## Authentication\n\nSend a credential in the `Authorization` header as `Bearer <token>`: an API key (`marfa_k1_…`) or the access token of an app someone signed in to (`marfa_at_…`). In this reference, *you* means the credential that sends the request.\n\n## Recent sign-in\n\nRestoring an archive or a backup, moving the sign-in address, changing `allow_private_addresses`, changing where files and backups go (`backup_path` and the `object_store_` settings other than `object_store_secret_access_key`), making a connector host or a fresh link for one, and installing a newer version of a plugin that changes its connector's `code` or `sign_in` also need the owner to have signed in within the last fifteen minutes. An app's access token whose owner signed in longer ago is answered `401 insufficient_user_authentication` with `WWW-Authenticate: Bearer error=\"insufficient_user_authentication\", max_age=\"900\"`, as RFC 9470 describes. Send the owner through `GET /oauth/authorize` with `max_age=900`: Marfa asks them to sign in again, and the tokens the code leads to carry the new sign-in. A refreshed token keeps the time of the sign-in it came from. An API key has no sign-in to renew, so it is refused these acts with `403 app_sign_in_required`, and the private local command makes them without one.\n\n## Local command\n\nAn operation marked `x-marfa-local-command` also answers the private local listener: a Unix socket that only the account running the instance can open. The connection is the proof, so the request carries no credential, and no security scheme here describes it. The `marfa` command line reaches it with `--socket`.\n\n## Permissions\n\nYour credential reads and writes only the types its permissions reach. If you ask by ID for an item you can't read, Marfa answers as if the item doesn't exist. An edge appears in a response only if you can read both its edge type and the item it starts from.\n\n## Pagination\n\nA list returns one page at a time, as `{ \"data\": [...], \"next_cursor\": \"...\" }`. To get the next page, send `next_cursor` back as `cursor`. The last page has `next_cursor: null`. A page can be short or empty and still have more after it, so stop only when `next_cursor` is `null`. A list that can't page answers `{ \"data\": [...] }` alone.\n\n## Answers\n\nAn operation that returns one object returns it bare, and wraps it only where the answer holds more than the object. A delete answers `200` with `{ \"ok\": true }` once the thing is gone, and `200` with the object where the object stays in a new state. No operation answers `204`.\n\n## Query parameters\n\nEvery operation refuses a query parameter it doesn't recognize with `400 validation_error`, so a misspelled filter can't silently return everything. A boolean parameter is `true` or `false`, and anything else, `1` and `yes` included, is a `400 validation_error`. The `edge[<type>]` and `backref[<type>]` filters on `GET /items` and `GET /items/stats` are recognized for any type. Marfa ignores any parameter that starts with `_`, so use that prefix for a parameter of your own, such as a cache buster. The OAuth operations `GET /oauth/authorize`, `POST /oauth/token`, `POST /oauth/revoke` and `POST /oauth/device-authorization` ignore a parameter they don't recognize, as RFC 6749 requires.\n\n## Errors\n\nAn error answers `{ \"error\": { \"code\": \"...\", \"message\": \"...\", \"details\": {} } }`. Use `code` in your logic: each operation lists the codes it can return, and the `X-Error-Code` header repeats it. `message` is for people and can change. A refusal for faulty values lists each in `details.errors`, an array of entries with a `path` and a `message`. A `path` is a JSON pointer (RFC 6901) to the fault in the JSON Marfa judged, such as `/properties/title` or `/tags/1` in the request body; a fault in a query parameter, a header or a path parameter is its bare name, such as `limit`. Where a refusal also has `details.field`, it names the field the refusal is about. A version conflict also carries the item or edge as it stands now, in `current`, so you can merge and try again.\n\nThe OAuth operations under `/oauth/` answer their own errors in the shape their RFCs define, `{ \"error\": \"...\", \"error_description\": \"...\" }`, with no `X-Error-Code`. A refusal every operation shares, such as `412` or `429`, keeps the shape above.\n\n## Idempotency\n\nA write that takes an `Idempotency-Key` header is safe to retry. Send the same request with the same key, and Marfa returns the first response, with `Idempotency-Replayed: true`, and doesn't write again. A key belongs to the credential that sends it. While the first request with a key is still running, a repeat returns `409 idempotency_key_in_flight` and writes nothing, so retry it. Reusing a key for a different request returns `422 idempotency_key_reused`. Repeating a request after Marfa moves to another contract version returns `422 idempotency_contract_changed`, with the first response's status in `details.original_status`, and doesn't write again.\n\n## Request bodies\n\nA body is JSON, sent with `Content-Type: application/json`. A request that doesn't send its body as JSON returns `400 validation_error` and changes nothing, even if it has no body at all. The exceptions are `POST /blobs`, which takes the bytes of a blob, and `POST /restore`, which takes an archive. `POST /oauth/token`, `POST /oauth/revoke` and `POST /oauth/device-authorization` take a form (`application/x-www-form-urlencoded`), as their RFCs define. `POST /oauth/register` takes JSON, and answers a request that isn't JSON with `400 invalid_client_metadata`.\n\n## Time\n\nEvery time is UTC, written as `2026-10-03T09:30:00.000Z`. A time field is named for what happened, such as `created_at`. A filter on a time field pairs `_after` and `_before`, and both leave out the time you give, except `updated_after`, which includes it so that nothing changed at the same moment is skipped. `GET /occurrences` takes a window, `from` and `to`, instead.\n\n## Event stream\n\n`GET /events` sends each change as a frame whose `id:` is its event ID, in the order Marfa made the changes. To resume, reconnect with the last ID you received as `Last-Event-ID`, under any `type` or `edges` filter: Marfa replays what you missed, then sends `stream_live`. Send that frame's `event_fingerprint` as `X-Marfa-Cursor-Fingerprint` too: if Marfa's data directory was restored from an earlier copy since, it answers `409 log_went_back` rather than replay from an ID it has given to another event. Marfa reads your credential again before each batch of frames and every 30 seconds: you receive only what it can read now, and a credential that's revoked or expired ends the stream, so reconnect with a current one. Ignore lines that start with `:`.\n\n## Web pages\n\nA web page can connect from a browser with no setup. `POST /oauth/register` and the discovery documents answer any origin, so the page registers itself, then opens the authorization endpoint in a window for the owner to approve. Once the owner approves it, the origin of each redirect URI it registered may call every operation from a browser. Send the access token in `Authorization`: no response allows a browser's credentials.\n\n## Every response\n\nEvery response carries `X-Marfa-Contract`, the version of this contract, which is also this document's version. Every response also carries `X-Request-ID`, which identifies the request if you report a problem. Send `X-Marfa-Contract` on every request but a read of `/` and of `/health`, naming the contract version your client was built for. A request that names another version, or a value that is not a whole number, returns `412 contract_mismatch` and changes nothing. A request that names none is served."
+    "description": "Marfa stores typed records, called items, and the edges between them. This reference describes its HTTP API.\n\n## Authentication\n\nSend a credential in the `Authorization` header as `Bearer <token>`: an API key (`marfa_k1_…`) or the access token of an app someone signed in to (`marfa_at_…`). In this reference, *you* means the credential that sends the request.\n\n## Recent sign-in\n\nRestoring an archive or a backup, moving the sign-in address, changing `allow_private_addresses`, changing where files and backups go (`backup_path` and the `object_store_` settings other than `object_store_secret_access_key`), making a connector host or a fresh link for one, and installing a newer version of a plugin that changes its connector's `code` or `sign_in` also need the owner to have signed in within the last fifteen minutes. An app's access token whose owner signed in longer ago is answered `401 insufficient_user_authentication` with `WWW-Authenticate: Bearer error=\"insufficient_user_authentication\", max_age=\"900\"`, as RFC 9470 describes. Send the owner through `GET /oauth/authorize` with `max_age=900`: Marfa asks them to sign in again, and the tokens the code leads to carry the new sign-in. A refreshed token keeps the time of the sign-in it came from. An API key has no sign-in to renew, so it is refused these acts with `403 app_sign_in_required`, and the private local command makes them without one.\n\n## Local command\n\nAn operation marked `x-marfa-local-command` also answers the private local listener: a Unix socket that only the account running the instance can open. The connection is the proof, so the request carries no credential, and no security scheme here describes it. The `marfa` command line reaches it with `--socket`.\n\n## Permissions\n\nYour credential reads and writes only the types its permissions reach. If you ask by ID for an item you can't read, Marfa answers as if the item doesn't exist. An edge appears in a response only if you can read both its edge type and the item it starts from.\n\n## Pagination\n\nA list returns one page at a time, as `{ \"data\": [...], \"next_cursor\": \"...\" }`. To get the next page, send `next_cursor` back as `cursor`. The last page has `next_cursor: null`. A page ends early once it holds 4 MiB, and can be short or empty for other reasons, and still have more after it, so stop only when `next_cursor` is `null`. A list that can't page answers `{ \"data\": [...] }` alone.\n\n## Answers\n\nAn operation that returns one object returns it bare, and wraps it only where the answer holds more than the object. A delete answers `200` with `{ \"ok\": true }` once the thing is gone, and `200` with the object where the object stays in a new state. No operation answers `204`. Marfa reads and sends an answer larger than 4 MiB in parts, so a later part can show a change made after an earlier one. If it can't finish one, it closes the connection before the end, so send the request again.\n\nRead an answer as it arrives. The answers to your reads that you have yet to read can come to 64 MiB together, and those to your writes to another 64 MiB, not counting answers of 64 KiB or less, exports, event streams and the bytes of a blob. A request past that waits until you read some, and returns `429 rate_limited` and does nothing if it waits longer than 20 seconds.\n\n## Query parameters\n\nEvery operation refuses a query parameter it doesn't recognize with `400 validation_error`, so a misspelled filter can't silently return everything. A boolean parameter is `true` or `false`, and anything else, `1` and `yes` included, is a `400 validation_error`. The `edge[<type>]` and `backref[<type>]` filters on `GET /items` and `GET /items/stats` are recognized for any type. Marfa ignores any parameter that starts with `_`, so use that prefix for a parameter of your own, such as a cache buster. The OAuth operations `GET /oauth/authorize`, `POST /oauth/token`, `POST /oauth/revoke` and `POST /oauth/device-authorization` ignore a parameter they don't recognize, as RFC 6749 requires.\n\n## Errors\n\nAn error answers `{ \"error\": { \"code\": \"...\", \"message\": \"...\", \"details\": {} } }`. Use `code` in your logic: each operation lists the codes it can return, and the `X-Error-Code` header repeats it. `message` is for people and can change. A refusal for faulty values lists each in `details.errors`, an array of entries with a `path` and a `message`. A `path` is a JSON pointer (RFC 6901) to the fault in the JSON Marfa judged, such as `/properties/title` or `/tags/1` in the request body; a fault in a query parameter, a header or a path parameter is its bare name, such as `limit`. Where a refusal also has `details.field`, it names the field the refusal is about. A version conflict also carries the item or edge as it stands now, in `current`, so you can merge and try again.\n\nThe OAuth operations under `/oauth/` answer their own errors in the shape their RFCs define, `{ \"error\": \"...\", \"error_description\": \"...\" }`, with no `X-Error-Code`. A refusal every operation shares, such as `412` or `429`, keeps the shape above.\n\n## Idempotency\n\nA write that takes an `Idempotency-Key` header is safe to retry. Send the same request with the same key, and Marfa returns the first response, with `Idempotency-Replayed: true`, and doesn't write again. A key belongs to the credential that sends it. While the first request with a key is still running, a repeat returns `409 idempotency_key_in_flight` and writes nothing, so retry it. Reusing a key for a different request returns `422 idempotency_key_reused`. Repeating a request after Marfa moves to another contract version returns `422 idempotency_contract_changed`, with the first response's status in `details.original_status`, and doesn't write again.\n\n## Request bodies\n\nA body is JSON, sent with `Content-Type: application/json`. A request that doesn't send its body as JSON returns `400 validation_error` and changes nothing, even if it has no body at all. The exceptions are `POST /blobs`, which takes the bytes of a blob, and `POST /restore`, which takes an archive. `POST /oauth/token`, `POST /oauth/revoke` and `POST /oauth/device-authorization` take a form (`application/x-www-form-urlencoded`), as their RFCs define. `POST /oauth/register` takes JSON, and answers a request that isn't JSON with `400 invalid_client_metadata`.\n\nThe bodies of the requests you have in progress can come to 64 MiB together, not counting uploads and bodies of 64 KiB or less. A request past that waits for the earlier ones, and returns `429 rate_limited` and does nothing if it waits longer than 20 seconds. A body that holds more than 4,194,304 JSON values returns `413 request_too_large`.\n\nThe properties of an item, or of an edge, can come to `max_bulk_request_bytes`, 16 MiB unless the instance sets another. A write that would take them further returns `413 request_too_large`, with the limit in `details.limit_bytes`. An item or edge that already holds more takes a write that adds nothing.\n\n## Time\n\nEvery time is UTC, written as `2026-10-03T09:30:00.000Z`. A time field is named for what happened, such as `created_at`. A filter on a time field pairs `_after` and `_before`, and both leave out the time you give, except `updated_after`, which includes it so that nothing changed at the same moment is skipped. `GET /occurrences` takes a window, `from` and `to`, instead.\n\n## Event stream\n\n`GET /events` sends each change as a frame whose `id:` is its event ID, in the order Marfa made the changes. To resume, reconnect with the last ID you received as `Last-Event-ID`, under any `type` or `edges` filter: Marfa replays what you missed, then sends `stream_live`. Send that frame's `event_fingerprint` as `X-Marfa-Cursor-Fingerprint` too: if Marfa's data directory was restored from an earlier copy since, it answers `409 log_went_back` rather than replay from an ID it has given to another event. Marfa reads your credential again before each batch of frames and every 30 seconds: you receive only what it can read now, and a credential that's revoked or expired ends the stream, so reconnect with a current one. The events of more than 64 KiB that your streams have yet to read can come to 64 MiB together, and the next one waits until you read some, so read each stream as it arrives. Ignore lines that start with `:`.\n\n## Web pages\n\nA web page can connect from a browser with no setup. `POST /oauth/register` and the discovery documents answer any origin, so the page registers itself, then opens the authorization endpoint in a window for the owner to approve. Once the owner approves it, the origin of each redirect URI it registered may call every operation from a browser. Send the access token in `Authorization`: no response allows a browser's credentials.\n\n## Every response\n\nEvery response carries `X-Marfa-Contract`, the version of this contract, which is also this document's version. Every response also carries `X-Request-ID`, which identifies the request if you report a problem. Send `X-Marfa-Contract` on every request but a read of `/` and of `/health`, naming the contract version your client was built for. A request that names another version, or a value that is not a whole number, returns `412 contract_mismatch` and changes nothing. A request that names none is served."
   },
   "components": {
     "securitySchemes": {
@@ -2979,7 +2979,7 @@
               "memory",
               "fixed"
             ],
-            "description": "With `over_limit`, the limit: `enrichment_max_blob_bytes`, `enrichment_max_inflated_bytes` or `enrichment_max_memory_bytes`, or `fixed`, which no setting raises."
+            "description": "With `over_limit`, the limit: `enrichment_max_blob_bytes`, `enrichment_max_inflated_bytes` or `enrichment_max_memory_bytes`, or `fixed`, which none of these raises."
           }
         },
         "required": [
@@ -3964,6 +3964,42 @@
                 "type": "string",
                 "enum": [
                   "bulk_atomic_rollback"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
+      },
+      "BulkAtomicRollbackOrRequestTooLargeRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "bulk_atomic_rollback",
+                  "request_too_large"
                 ],
                 "description": "A machine-readable code for the error. Use it in your logic."
               },
@@ -6579,21 +6615,21 @@
             "items": {
               "$ref": "#/components/schemas/TagCount"
             },
-            "description": "Every tag."
+            "description": "The tags on this page."
           },
           "next_cursor": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Always `null`: Marfa returns every tag in one page."
+            "description": "Pass as `cursor` for the next page; `null` on the last. A page can be short, or empty, with a cursor still to follow, so a walk stops on `null` and never on a short page."
           }
         },
         "required": [
           "data",
           "next_cursor"
         ],
-        "description": "A page holding every tag."
+        "description": "A page of tags with their counts, highest count first."
       },
       "TagCount": {
         "type": "object",
@@ -10015,7 +10051,7 @@
             "minimum": 1,
             "maximum": 33554432,
             "default": 16777216,
-            "description": "The largest body the bulk operations accept, in bytes, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line."
+            "description": "The largest body the bulk operations accept, in bytes, the most the properties of an item or an edge can come to, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line."
           },
           "disk_reserve_bytes": {
             "type": "integer",
@@ -20642,7 +20678,7 @@
         }
       },
       "Retry-After": {
-        "description": "Whole seconds to wait before retrying, sent with a rate limit's refusal and with a write turned away while a restore runs. For a rate limit it is rounded up from the time left until the latest end among the limits that are spent, and never fewer than 1, so a client that honors it needs no backoff of its own. While a restore runs it is always 5.",
+        "description": "Whole seconds to wait before retrying, sent with `429 rate_limited` and with a write turned away while a restore runs. For a rate limit it is rounded up from the time left until the latest end among the limits that are spent, and never fewer than 1, so a client that honors it needs no backoff of its own. For a request that waited too long behind the bodies or the unread answers of your other requests, it is always 5. While a restore runs it is always 5.",
         "schema": {
           "type": "integer"
         }
@@ -21459,7 +21495,7 @@
               "minLength": 64,
               "maxLength": 64
             },
-            "description": "The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
+            "description": "The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
           }
         ],
         "responses": {
@@ -21798,7 +21834,7 @@
               "minLength": 64,
               "maxLength": 64
             },
-            "description": "The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
+            "description": "The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
           }
         ],
         "responses": {
@@ -27797,7 +27833,7 @@
               "minLength": 64,
               "maxLength": 64
             },
-            "description": "The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
+            "description": "The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
           },
           {
             "name": "X-Marfa-Instance-Id",
@@ -28590,11 +28626,11 @@
             }
           },
           "413": {
-            "description": "`request_too_large`: the request body is larger than this instance accepts.",
+            "description": "- `request_too_large`: the request body is larger than this instance accepts.\n- `bulk_atomic_rollback`: with `atomic` true, an entry would take its item's properties past what one item can hold. `details.code` is `request_too_large`.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RequestTooLargeRefusal"
+                  "$ref": "#/components/schemas/BulkAtomicRollbackOrRequestTooLargeRefusal"
                 }
               }
             },
@@ -35099,15 +35135,27 @@
           "Metadata"
         ],
         "summary": "List tags",
-        "description": "Returns every tag in use on the active items you can read, with the number of items that carry it. Sorted by count, highest first, then by tag.",
+        "description": "Returns the tags in use on the active items you can read, each with the number of items that carry it. Sorted by count, highest first, then by tag. A page ends only by its size, so it holds every tag unless they come to more than 4 MiB.",
         "security": [
           {
             "bearerAuth": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The `next_cursor` from the previous page. Leave it out to get the first page."
+            },
+            "required": false,
+            "description": "The `next_cursor` from the previous page. Leave it out to get the first page.",
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Returns each tag and its count.",
+            "description": "Returns a page of tags, each with its count.",
             "content": {
               "application/json": {
                 "schema": {
@@ -35138,7 +35186,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take.",
+            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take, or `cursor` is malformed or came from another listing.",
             "content": {
               "application/json": {
                 "schema": {
@@ -35578,7 +35626,7 @@
           "Extensions"
         ],
         "summary": "Replace an extension namespace",
-        "description": "Replaces the data in one extension namespace on the item, and returns the namespaces you can read. Marfa announces `metadata.changed`.",
+        "description": "Replaces the data in one extension namespace on the item, and returns the namespaces you can read. An item's extensions can come to 16 MiB together. Marfa announces `metadata.changed`.",
         "security": [
           {
             "bearerAuth": []
@@ -35682,7 +35730,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the body is not a JSON object, its JSON is longer than 102,400 characters, or `read_revision` is named more than once or is not a revision Marfa returns.\n- `invalid_id`: the ID is not a valid item ID.\n- `invalid_properties`: the body holds a whole number a 64-bit float can't keep.",
+            "description": "- `validation_error`: the body is not a JSON object, its JSON is longer than 102,400 characters, the item's extensions would come to more than 16 MiB together, or `read_revision` is named more than once or is not a revision Marfa returns.\n- `invalid_id`: the ID is not a valid item ID.\n- `invalid_properties`: the body holds a whole number a 64-bit float can't keep.",
             "content": {
               "application/json": {
                 "schema": {
@@ -37208,7 +37256,7 @@
               "minLength": 64,
               "maxLength": 64
             },
-            "description": "The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
+            "description": "The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
           }
         ],
         "responses": {
@@ -37789,7 +37837,7 @@
               "minLength": 64,
               "maxLength": 64
             },
-            "description": "The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
+            "description": "The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
           }
         ],
         "responses": {
@@ -38526,7 +38574,7 @@
             }
           },
           "400": {
-            "description": "- `invalid_id`: the ID is not a valid item ID.\n- `validation_error`: the body names a field the operation doesn't take, `group` names a column the table doesn't declare or a `bucket` its type doesn't take, `time_zone` is not an IANA name, `filter` is malformed, the filter selects more than 100000 rows, or the groups number more than 1000. `details.field` names the field.",
+            "description": "- `invalid_id`: the ID is not a valid item ID.\n- `validation_error`: the body has an undeclared field, `group` names a column the table doesn't declare or a `bucket` its type doesn't take, `time_zone` isn't an IANA name, `filter` is malformed or selects more than 100000 rows, or the groups number more than 1000 or have keys of more than 4 MiB together. `details.field` names the field.",
             "content": {
               "application/json": {
                 "schema": {
@@ -39530,7 +39578,7 @@
               "minLength": 64,
               "maxLength": 64
             },
-            "description": "The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
+            "description": "The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
           }
         ],
         "responses": {
@@ -40313,7 +40361,7 @@
               "minLength": 64,
               "maxLength": 64
             },
-            "description": "The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
+            "description": "The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
           }
         ],
         "responses": {
@@ -41706,11 +41754,11 @@
             }
           },
           "413": {
-            "description": "`request_too_large`: the request body is larger than this instance accepts.",
+            "description": "- `request_too_large`: the request body is larger than this instance accepts.\n- `bulk_atomic_rollback`: with `atomic` true, an entry would take its edge's properties past what one edge can hold. `details.code` is `request_too_large`.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RequestTooLargeRefusal"
+                  "$ref": "#/components/schemas/BulkAtomicRollbackOrRequestTooLargeRefusal"
                 }
               }
             },
@@ -41896,7 +41944,7 @@
               "minLength": 64,
               "maxLength": 64
             },
-            "description": "The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
+            "description": "The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
           }
         ],
         "responses": {
@@ -53036,7 +53084,7 @@
               "minLength": 64,
               "maxLength": 64
             },
-            "description": "The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
+            "description": "The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
           }
         ],
         "x-marfa-local-command": true
@@ -56505,7 +56553,7 @@
               "minLength": 64,
               "maxLength": 64
             },
-            "description": "The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
+            "description": "The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
           }
         ],
         "x-marfa-local-command": true
@@ -65442,7 +65490,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: `time_zone` isn't an IANA time zone, the view lists more than 100,000 items (narrow its `query`), it has more than 1,000 groups, or it holds a setting that can't be listed.\n- `invalid_id`: the ID is invalid.\n- `invalid_transition`: the view is revoked.",
+            "description": "- `validation_error`: `time_zone` isn't an IANA time zone, the view lists more than 100,000 items (narrow its `query`), it has more than 1,000 groups or their keys come to more than 4 MiB, or it holds a setting that can't be listed.\n- `invalid_id`: the ID is invalid.\n- `invalid_transition`: the view is revoked.",
             "content": {
               "application/json": {
                 "schema": {
@@ -75726,7 +75774,7 @@
               "minLength": 64,
               "maxLength": 64
             },
-            "description": "The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
+            "description": "The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read."
           }
         ]
       }
@@ -84825,7 +84873,7 @@
                     "minimum": 1,
                     "maximum": 33554432,
                     "default": 16777216,
-                    "description": "The largest body the bulk operations accept, in bytes, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line. Absent: the server's default applies."
+                    "description": "The largest body the bulk operations accept, in bytes, the most the properties of an item or an edge can come to, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line. Absent: the server's default applies."
                   },
                   "disk_reserve_bytes": {
                     "type": "integer",
@@ -85806,7 +85854,7 @@
                     "minimum": 1,
                     "maximum": 33554432,
                     "default": 16777216,
-                    "description": "The largest body the bulk operations accept, in bytes, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line. `null` removes it, so the server's default applies."
+                    "description": "The largest body the bulk operations accept, in bytes, the most the properties of an item or an edge can come to, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line. `null` removes it, so the server's default applies."
                   },
                   "disk_reserve_bytes": {
                     "type": [
@@ -86433,7 +86481,7 @@
                     },
                     {
                       "key": "max_bulk_request_bytes",
-                      "description": "The largest body the bulk operations accept, in bytes. A restore refuses a row larger than this. It may be set to at most 33554432, half of the 67108864 bytes a restore reads on one archive line. An export or backup refuses an item, version or edge whose line passes that limit, and names it. The server waits 180 seconds for a body, so a body larger than about 21 MiB can't arrive in time over a 1 Mbit/s link.",
+                      "description": "The largest body the bulk operations accept, in bytes, and the most the properties of an item or an edge can come to. A restore refuses a row larger than this. It may be set to at most 33554432, half of the 67108864 bytes a restore reads on one archive line. An export or backup refuses an item, version or edge whose line passes that limit, and names it. The server waits 180 seconds for a body, so a body larger than about 21 MiB can't arrive in time over a 1 Mbit/s link.",
                       "value": 16777216,
                       "default": 16777216,
                       "stored": null,

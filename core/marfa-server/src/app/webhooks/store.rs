@@ -223,17 +223,26 @@ pub fn by_id(
     Ok(found.filter(|subscription| reach.is_none_or(|maker| *maker == subscription.owner.maker())))
 }
 
+const REACHED: &str =
+    "WHERE (?1 IS NULL AND ?2 IS NULL) OR key_id = ?1 OR grant_id = ?2 ORDER BY created_at, id";
+
 pub fn list(tx: &Transaction<'_>, reach: Option<&Maker>) -> Result<Vec<Subscription>> {
-    let (key_id, grant_id) = match reach {
-        Some(maker) => maker_columns(maker),
-        None => (None, None),
-    };
-    let mut statement = tx.prepare(&format!(
-        "{SUBSCRIPTION} WHERE (?1 IS NULL AND ?2 IS NULL) OR key_id = ?1 OR grant_id = ?2 \
-         ORDER BY created_at, id"
-    ))?;
+    let (key_id, grant_id) = reach.map_or((None, None), maker_columns);
+    let mut statement = tx.prepare(&format!("{SUBSCRIPTION} {REACHED}"))?;
     let rows = statement.query_map(params![key_id, grant_id], identified)?;
     readable_rows(rows)
+}
+
+pub fn ids(tx: &Transaction<'_>, reach: Option<&Maker>) -> Result<Vec<String>> {
+    let (key_id, grant_id) = reach.map_or((None, None), maker_columns);
+    let mut statement = tx.prepare(&format!("SELECT id FROM webhooks {REACHED}"))?;
+    let ids = statement.query_map(params![key_id, grant_id], |row| row.get(0))?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn readable_by_id(tx: &Transaction<'_>, id: &str) -> Result<Option<Subscription>> {
+    let mut statement = tx.prepare_cached(&format!("{SUBSCRIPTION} WHERE id = ?1"))?;
+    Ok(readable_rows(statement.query_map([id], identified)?)?.pop())
 }
 
 pub fn active(tx: &Transaction<'_>) -> Result<Vec<Subscription>> {

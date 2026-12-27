@@ -31,6 +31,7 @@ use crate::app::faults::{
 };
 use crate::app::provenance;
 use crate::app::refusal::{Code, Refusal, Result};
+use crate::app::room;
 use crate::failure::Failure;
 
 pub fn io_refusal() -> Refusal {
@@ -166,6 +167,11 @@ impl Db {
         if self.faults.refusing(REFUSE_READ) {
             return Err(io_refusal());
         }
+        let body = room::carried();
+        let job = move |tx: &Transaction<'_>| {
+            let _body = body;
+            job(tx)
+        };
         self.readers
             .read(job)
             .await
@@ -259,7 +265,10 @@ impl Db {
             ));
         }
         let clock = self.clock.get().cloned();
+        let body = room::carried();
         let job = move |tx: &Transaction<'_>| {
+            // Named so that it outlasts what `job` owns.
+            let _body = body;
             let before = tx.total_changes();
             let done = job(tx)?;
             // The trusted time is kept with what a write stamped: on its own it would cost a job that wrote nothing a flush.

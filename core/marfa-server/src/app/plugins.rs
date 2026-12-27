@@ -7,9 +7,10 @@ use serde_json::{Value, json};
 
 use super::App;
 use super::access::{Caller, Level, Permission};
+use super::answers::Listing;
 use super::catalog::{self, Catalog, Origin, Snapshot};
 use super::clock::Stamp;
-use super::items::{self, reading};
+use super::items::{self, Reader, reading};
 use super::refusal::{Code, Refusal, Result};
 use super::{connector_hosts, connector_settings, edge_types, types};
 
@@ -235,14 +236,22 @@ fn require_same_connector(held: &Installed, bundle: &Obj) -> Result<()> {
     ))
 }
 
-pub async fn list(app: &App, caller: &Caller) -> Result<Vec<Value>> {
-    reading(app, caller, |read| {
-        rows(read.tx)?
-            .iter()
-            .map(|installed| presented(read.tx, installed, &read.catalog))
-            .collect()
-    })
-    .await
+pub struct Plugins;
+
+impl Listing for Plugins {
+    type Named = String;
+
+    fn named(&self, read: &Reader<'_, '_>) -> Result<Vec<String>> {
+        let mut statement = read.tx.prepare("SELECT name FROM plugins ORDER BY name")?;
+        let names = statement.query_map([], |row| row.get(0))?;
+        Ok(names.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn record(&self, read: &Reader<'_, '_>, name: &String) -> Result<Option<Value>> {
+        row(read.tx, name)?
+            .map(|installed| presented(read.tx, &installed, &read.catalog))
+            .transpose()
+    }
 }
 
 pub async fn get(app: &App, caller: &Caller, name: String) -> Result<Value> {
