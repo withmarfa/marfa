@@ -362,14 +362,24 @@ fn clearing_an_answered_edit_renders_its_file_no_more() {
     let (a, b) = (item_of(&folder, "a.md"), item_of(&folder, "b.md"));
     edited(dir.path(), &folder, "a.md", "edited");
     let edit = answered(&folder, Verdict::Accepted, None);
-    let owed = format!("receipt_pending/{}", edit[0].id);
-    store::meta_set(&folder.core.conn().unwrap(), &owed, "refused").unwrap();
+    // An answer stays while a write that waits depends on it.
+    let conn = folder.core.conn().unwrap();
+    conn.execute(
+        "INSERT INTO queue (id, kind, idempotency_key, payload, verdict, queued_at, depends_on)
+         VALUES ('waits', 'delete_extension', 'waits', '{}', 'dead', '2026-01-01T00:00:00Z', json_array(?1))",
+        [&edit[0].id],
+    )
+    .unwrap();
+    drop(conn);
     passes.run(&folder, false).unwrap();
     assert!(
         queue(&folder).iter().any(|row| row.id == edit[0].id),
         "the witness: the answer is in the queue"
     );
-    store::meta_delete(&folder.core.conn().unwrap(), &owed).unwrap();
+    let conn = folder.core.conn().unwrap();
+    conn.execute("DELETE FROM queue WHERE id = 'waits'", [])
+        .unwrap();
+    drop(conn);
     super::test_support::rendered();
 
     edited(dir.path(), &folder, "b.md", "edited too");
