@@ -1529,6 +1529,41 @@ describe("between writers", () => {
     ).toEqual([]);
   });
 
+  it("draws the links of text sent to a conflicted copy from that copy", async () => {
+    const target = await note(device, named("Copy target"));
+    await drained(device);
+    const link = `[[${named("Copy target")}]]`;
+    for (const answered of [true, false]) {
+      const at = `the conflict answered first ${String(answered)}`;
+      const host = await note(device, named(`Copy host ${String(answered)}`));
+      await drained(device);
+      const { version } = value(await device.get(host.id));
+      const save = async (body: string) =>
+        value(
+          await device.update(host.id, {
+            version,
+            properties: { body },
+            asRead: true,
+          }),
+        );
+      await save("mine");
+      await writtenElsewhere(host.id, "theirs");
+      if (answered) await drained(device);
+      const saved = await save(`mine ${link}`);
+      await drained(device);
+      value(await device.catchUp());
+      await drained(device);
+
+      const copy = (
+        value(await device.queue()).find((write) => write.id === saved.id) ?? {}
+      ).item_id;
+      trackItem(ctx, String(copy));
+      expect(copy, at).not.toBe(host.id);
+      expect(await referencesFrom(String(copy)), at).toEqual([target.id]);
+      expect(await referencesFrom(host.id), at).toEqual([]);
+    }
+  });
+
   it("waits offline, and resolves and sends at the drain after reconnecting", async () => {
     let down = false;
     const proxy: Server = createServer(async (request, response) => {

@@ -396,6 +396,91 @@ describe("the choice that the owner's own items sync with a two-way connector", 
     expect(await listed(own, plugin.ticket)).toEqual([mine.id]);
   });
 
+  it("opens none of the owner's items on a former target type to an open rewrite, their agreements included, though the choice was on there and is on for another kind", async () => {
+    const { plugin, key, choose } = await synced(undefined, (bundle) => {
+      bundle.connector.kinds[1].direction = "both";
+    });
+    const own = key.client;
+    const theirs = await made(owner, plugin.ticket);
+    const mine = await made(own, plugin.ticket);
+    await choose({ owner_items: true });
+    const other = `user.other${fresh()}`;
+    const registeredType = await owner.registerType(ticketType(other) as never);
+    expect(registeredType.status).toBe(201);
+    const theirsThere = await made(owner, other);
+
+    const registered = await own.registerConnector({ name: `own ${fresh()}` });
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    const { id } = registered.data;
+    const process = `run-${fresh()}`;
+    await own.takeConnectorHold(id, process);
+    const all = [theirs.id, mine.id, theirsThere.id];
+    const agree = async (body: Record<string, unknown>) => {
+      const answer = await own.writeConnectorAgreements(id, {
+        process,
+        ...body,
+      });
+      expect(answer.status, JSON.stringify(answer.error)).toBe(200);
+      return answer.data;
+    };
+    const set = all.map((item_id) => ({ item_id, waiting: true, record: {} }));
+    const answered = async () => {
+      const looked = await own.lookupConnectorAgreements(id, all);
+      const listed = await own.listConnectorAgreements(id);
+      return [looked, listed].map((answer) => {
+        expect(answer.status, JSON.stringify(answer.error)).toBe(200);
+        return answer.data.data.map((row) => row.item_id).sort();
+      });
+    };
+    // The witness: while the choice is on for tickets, the owner's ticket has an agreement.
+    expect(await agree({ set })).toMatchObject({
+      written: 2,
+      skipped: [theirsThere.id],
+    });
+    const onTicketsNow = [theirs.id, mine.id].sort();
+    expect(await answered()).toEqual([onTicketsNow, onTicketsNow]);
+
+    const comments = async (version: number, target_type: string) => {
+      const saved = await owner.saveConnectorMapping(plugin.name, {
+        version,
+        kinds: {
+          issue: { target_type: plugin.issue },
+          comment: {
+            target_type,
+            owner_items: true,
+            fields: {
+              title: { from: "title" },
+              reporter: { fixed: "tracker" },
+            },
+          },
+        },
+      });
+      expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    };
+    await comments(2, other);
+    const asked = await owner.rewriteConnectorItems(plugin.name, {
+      kinds: ["issue"],
+    });
+    expect(asked.status, JSON.stringify(asked.error)).toBe(200);
+    await closedTo(own, theirs.id);
+    expect(await listed(own, plugin.ticket)).toEqual([mine.id]);
+    expect((await own.getItem(theirsThere.id)).status).toBe(200);
+    expect(await agree({ set })).toMatchObject({
+      written: 2,
+      skipped: [theirs.id],
+    });
+    expect(await agree({ clear: [theirs.id] })).toMatchObject({
+      cleared: 0,
+      skipped: [theirs.id],
+    });
+    const open = [mine.id, theirsThere.id].sort();
+    expect(await answered()).toEqual([open, open]);
+
+    // The witness: a kind that lands on tickets with the choice on opens the one it kept.
+    await comments(3, plugin.ticket);
+    expect(await answered()).toEqual([onTicketsNow, onTicketsNow]);
+  });
+
   it("decides a write held on the writer by the choice saved while it waited", async ({
     signal,
   }) => {
