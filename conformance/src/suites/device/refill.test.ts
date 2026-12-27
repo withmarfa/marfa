@@ -813,6 +813,83 @@ describe("a refill's sweep", () => {
       "the sweep took the edge the person made their new item with",
     ).toEqual([aimed]);
   });
+
+  it("lets go of an item it kept only for a link once the link's last write is answered or withdrawn", async () => {
+    const [withdrawn, refused, carried] = [uuidv7(), uuidv7(), uuidv7()];
+    const rows: Rows = {
+      "core.note": [
+        { item: { id: "from" } },
+        { item: { id: withdrawn } },
+        { item: { id: refused } },
+        { item: { id: carried } },
+      ],
+    };
+    const { h } = await agedOut("refill-lets-go-of-ends", rows, {
+      before: async (whole) => {
+        for (const target of [withdrawn, refused, refused]) {
+          const linked = await whole.device.createEdge({
+            source: "from",
+            target,
+            type: "core.related",
+          });
+          expect(linked.ok, JSON.stringify(linked)).toBe(true);
+        }
+        const made = await whole.device.create({
+          type: "core.note",
+          properties: { title: "new" },
+          edges: { "core.related": [carried] },
+        });
+        expect(made.ok, JSON.stringify(made)).toBe(true);
+      },
+    });
+    rows["core.note"] = [{ item: { id: "from" } }];
+    const refilled = await h.device.hydrate(["core.note"], "library");
+    expect(refilled.ok && refilled.value.in_place).toBe(true);
+    const drained = async (): Promise<[string[], boolean[]]> => {
+      expect((await h.device.drain()).ok).toBe(true);
+      const queued = await h.device.queue();
+      expect(queued.ok, JSON.stringify(queued)).toBe(true);
+      const held = [];
+      for (const id of ["from", withdrawn, refused, carried])
+        held.push((await h.device.get(id)).ok);
+      return [
+        queued.ok ? queued.value.map((write) => String(write.verdict)) : [],
+        held,
+      ];
+    };
+    const queued = await h.device.queue();
+    const [toWithdrawn, , , create] = queued.ok ? queued.value : [];
+    const gone = refusal(404, "item_not_found", "No such item");
+    const row = wireItem({
+      id: create?.item_id ?? "",
+      properties: { title: "new" },
+    });
+    scriptWrites(h.server, {
+      edges: [answers.keyReused(), gone, answers.serverFault(), gone],
+      create: [answers.created(row)],
+      read: [
+        (request) =>
+          request.pathname.endsWith(create?.item_id ?? "-")
+            ? answers.updated(row)
+            : gone,
+      ],
+    });
+    h.server.copyAnswer("GET", /^\/edges\/[^/]+$/, gone);
+    h.server.copyAnswer(
+      "GET",
+      `/items/${row.id as string}/edges`,
+      edgesPage([]),
+    );
+    expect(await drained(), "a write that waits kept no item").toEqual([
+      ["blocked", "refused", "null", "null"],
+      [true, true, true, true],
+    ]);
+    expect((await h.device.withdraw(toWithdrawn?.id ?? "")).ok).toBe(true);
+    expect(await drained()).toEqual([
+      ["refused", "refused", "accepted"],
+      [true, false, false, false],
+    ]);
+  });
 });
 
 describe("a stale copy before its refill reads a page", () => {

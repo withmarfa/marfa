@@ -704,7 +704,23 @@ fn a_refill_keeps_the_rows_a_waiting_edge_write_names_as_either_end() {
         .unwrap();
     assert_eq!(moved.from_id, "moved-to");
     assert!(edge_held(&core, aimed.edge_id.as_deref().unwrap()));
-    assert_eq!(core.queue().unwrap().len(), 2);
+    let queued = core.queue().unwrap();
+    assert_eq!(queued.len(), 2);
+
+    // An event brings one of them before its last write is answered.
+    let conn = core.conn().unwrap();
+    crate::reach::set_listed(&conn, "aimed-at", true).unwrap();
+    for write in &queued {
+        let refused = store::Answered {
+            verdict: crate::Verdict::Refused,
+            reason: None,
+            answer: None,
+            conflicted_copy_id: None,
+        };
+        store::record_verdict(&conn, &write.id, &refused).unwrap();
+    }
+    assert!(store::item_held(&conn, "aimed-at").unwrap());
+    assert!(!store::item_held(&conn, "moved-to").unwrap());
 }
 
 #[test]

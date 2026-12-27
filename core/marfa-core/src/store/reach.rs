@@ -2,7 +2,7 @@ use super::completeness::{
     hydration_complete, is_hidden, let_go_unless_kept, refilling, slice, slice_keeps_held,
     slice_query,
 };
-use super::marks::item_held;
+use super::marks::{item_held, pinned};
 use super::meta::{META_REFILL, meta_delete, meta_delete_under, meta_get, meta_set};
 use super::rows::{WAITING, evict_item, forget_edge, whole_edge_types};
 use crate::error::CoreError;
@@ -153,8 +153,12 @@ pub(crate) fn forget_refused_older(conn: &Connection) -> Result<(), CoreError> {
     meta_delete_under(conn, REFUSED_OLDER)
 }
 
+/// Marks an item a refill's sweep kept only because a waiting write names it (`device/refill-sweep-link-answered`).
+const SWEEP_KEPT: &str = "sweep_kept/";
+
 fn forget_marks_of_the_walk(conn: &Connection) -> Result<(), CoreError> {
     for prefix in [
+        SWEEP_KEPT,
         "item_listed/",
         crate::reach::UNLISTED_BEFORE,
         "item_early/",
@@ -182,6 +186,7 @@ pub fn start_refill(conn: &Connection) -> Result<(), CoreError> {
     meta_delete_under(conn, "item_listed/")?;
     meta_delete_under(conn, "item_early/")?;
     meta_delete_under(conn, EDGE_BROUGHT)?;
+    meta_delete_under(conn, SWEEP_KEPT)?;
     forget_refused_older(conn)
 }
 
@@ -255,7 +260,13 @@ pub(super) fn edge_write_ends(conn: &Connection, id: &str) -> Result<Vec<String>
 }
 
 pub(super) fn let_go_of_ends(conn: &Connection, ends: &[String]) -> Result<(), CoreError> {
-    if ends.is_empty() || slice_query(conn)?.is_none() {
+    if ends.is_empty() {
+        return Ok(());
+    }
+    if slice_query(conn)?.is_none() {
+        for end in ends {
+            let_go_if_sweep_kept(conn, end)?;
+        }
         return Ok(());
     }
     let catalog = crate::catalog::load(conn)?;
@@ -263,6 +274,18 @@ pub(super) fn let_go_of_ends(conn: &Connection, ends: &[String]) -> Result<(), C
         if item_held(conn, end)? {
             let_go_unless_kept(conn, &catalog, end)?;
         }
+    }
+    Ok(())
+}
+
+fn let_go_if_sweep_kept(conn: &Connection, id: &str) -> Result<(), CoreError> {
+    let mark = format!("{SWEEP_KEPT}{id}");
+    if meta_get(conn, &mark)?.is_none() || waiting_write_names(conn, id)? {
+        return Ok(());
+    }
+    meta_delete(conn, &mark)?;
+    if !crate::reach::answered(conn, id)? && !pinned(conn, id)? {
+        evict_item(conn, id, &whole_edge_types(conn)?)?;
     }
     Ok(())
 }
@@ -309,13 +332,17 @@ pub fn sweep_refill(conn: &Connection) -> Result<(u64, u64), CoreError> {
     let whole = whole_edge_types(conn)?;
     let named = named_by_waiting_writes(conn)?;
     let mut items = 0;
-    for id in unbrought(
+    for id in unbrought(&format!(
         "SELECT id FROM items
           WHERE NOT EXISTS (SELECT 1 FROM meta WHERE key = 'item_listed/' || items.id)
             AND NOT EXISTS (SELECT 1 FROM pins WHERE pins.item_id = items.id)
-          ORDER BY id",
-    )? {
-        if !named.contains(&id) && evict_item(conn, &id, &whole)? {
+            AND NOT EXISTS (SELECT 1 FROM queue WHERE queue.item_id = items.id
+                             AND queue.kind = 'create_item' AND {WAITING})
+          ORDER BY id"
+    ))? {
+        if named.contains(&id) {
+            meta_set(conn, &format!("{SWEEP_KEPT}{id}"), "1")?;
+        } else if evict_item(conn, &id, &whole)? {
             items += 1;
         }
     }

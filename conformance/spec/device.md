@@ -1052,6 +1052,14 @@ When a refill completes, a device MUST remove each item and edge of the copy tha
 
 **Tests:** `device/refill.test.ts › fills again in place, changing, adding and sweeping items`, `› keeps a pinned item and an item a queued write names through the sweep`, `› keeps the items a queued edge write names and the edge itself`, `› keeps the edges a queued create carries and the items they point to`.
 
+### `device/refill-sweep-link-answered`
+
+When the last queued write whose edge a refill kept an item for (`device/refill-sweep`) is answered or withdrawn, a device MUST remove the item, except one that is pinned or that an event or a read has brought since the refill.
+
+**Reason:** the item was kept so that the waiting link showed both its ends. The server no longer lists it, so with nothing waiting it is what the refill would have removed. A blocked or dead write still waits for the person.
+
+**Tests:** `device/refill.test.ts › lets go of an item it kept only for a link once the link's last write is answered or withdrawn`.
+
 ### `device/refill-no-early-sweep`
 
 While a refill has started and not completed, a device MUST NOT remove an item or edge the refill has not brought.
