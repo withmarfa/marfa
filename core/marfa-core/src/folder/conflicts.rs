@@ -242,7 +242,6 @@ impl Folder {
         )
     }
 
-    // What the person can do about a save that was refused.
     pub(super) fn refused_said(&self, path: &str, why: &str) -> String {
         format!(
             "{}. Correct the file and push it again, or take the item's text with {}, which keeps yours",
@@ -568,7 +567,6 @@ impl Folder {
         Ok(files)
     }
 
-    // The file where it is now, in conflict or not.
     fn as_now(&self, file: Conflicted, conflicted: &[Conflicted]) -> Result<Conflicted> {
         let same = conflicted.iter().filter(|now| now.item == file.item);
         if let Some(now) = same.min_by_key(|now| now.bound_to != file.bound_to) {
@@ -583,7 +581,7 @@ impl Folder {
         })
     }
 
-    // Sends what waits and reads what the server holds since, as a push does: an edit sent before can't be withdrawn until it has its answer. Answers why it couldn't, where the server couldn't be reached.
+    // An edit sent before can't be withdrawn until it has its answer. Answers why the server couldn't be reached.
     fn exchange(&self) -> Result<Option<String>> {
         let exchanged = self.drain().and_then(|drained| {
             if drained.report.unavailable.is_none() {
@@ -641,7 +639,7 @@ impl Folder {
         }
     }
 
-    // Withdraws the edits that hold the file's text back, and keeps that text where the person can take it back. Takes the file away where the item has another here, whose path it answers too.
+    // Takes the file away where the item has another here, whose path it answers beside the kept text's.
     fn keep_text(&self, file: &Conflicted) -> Result<(String, Option<String>)> {
         let (_, edge_types) = &self.edge_catalog()?;
         let Some(now) = self.read_now(&file.path, edge_types)? else {
@@ -667,7 +665,7 @@ impl Folder {
             if beside.is_none() {
                 state::bind(tx, &bound)?;
             }
-            // On disk before the edits are gone, and only once nothing can refuse to let them go: a stop here leaves one text too many, never none.
+            // On disk before the edits are gone, and only once nothing can refuse to let them go: a stop here leaves a text too many, never none.
             let bytes = now.source.as_deref().unwrap_or_default();
             let kept = state::Retained {
                 dir: dir.into(),
@@ -690,7 +688,7 @@ impl Folder {
         Ok(settled)
     }
 
-    // Again where a change made elsewhere meanwhile, or a save the file held by then, put a file in conflict anew.
+    // Again where another change of the item, or a save the file held by then, put the file in conflict anew.
     fn send_files_text(
         &self,
         mut files: Vec<Conflicted>,
@@ -765,7 +763,7 @@ impl Folder {
         Ok(waits.then(|| format!("the next push sends its text{why}")))
     }
 
-    // Withdraws the edits that hold the file's text back, and records the item as it is now as what the file showed of each field in conflict, so the next scan sends the file's text as an edit of that version.
+    // Records the item as it is now as what the file showed of each field in conflict, in the step that withdraws the edits: a scan then sends the file's text as an edit of that version, also after a stop here.
     fn stand_on_newest(&self, file: &Conflicted) -> Result<()> {
         let (catalog, edge_types) = &self.edge_catalog()?;
         let Some(now) = self.read_now(&file.path, edge_types)? else {
@@ -821,7 +819,7 @@ impl Folder {
                     (Some(read), shows())
                 }
             };
-            // The version the buffer was read from, as the latest: a scan judges the fields owed with that one.
+            // As the latest, since a scan judges what is owed with that one.
             if let Some(read) = read {
                 let read = Generation {
                     how: How::Written,
