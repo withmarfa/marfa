@@ -128,16 +128,17 @@ pub fn by_key(tx: &Transaction<'_>, key_id: &str) -> Result<Option<Registration>
         .optional()?)
 }
 
+pub fn of_source(tx: &Transaction<'_>, source: &str) -> Result<Option<Registration>> {
+    Ok(tx
+        .prepare_cached("SELECT * FROM connectors WHERE source = ?1")?
+        .query_row([source], registration)
+        .optional()?)
+}
+
 pub fn newest_first(tx: &Transaction<'_>) -> Result<Vec<Registration>> {
     let mut statement = tx.prepare_cached("SELECT * FROM connectors ORDER BY seq DESC")?;
     let rows = statement.query_map([], registration)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
-pub fn names_source(tx: &Transaction<'_>, source: &str) -> Result<bool> {
-    Ok(tx
-        .prepare_cached("SELECT EXISTS (SELECT 1 FROM connectors WHERE source = ?1)")?
-        .query_row([source], |row| row.get(0))?)
 }
 
 // The agreements are walked source by source, never row by row.
@@ -158,15 +159,6 @@ pub fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-pub fn hosted_of_source(tx: &Transaction<'_>, source: &str) -> Result<Vec<Registration>> {
-    let mut statement = tx.prepare_cached(
-        "SELECT c.* FROM connectors c JOIN api_keys k ON k.id = c.key_id \
-         WHERE c.source = ?1 AND k.made_by_host IS NOT NULL ORDER BY c.seq DESC",
-    )?;
-    let rows = statement.query_map([source], registration)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
 pub fn declared_by_keys(tx: &Transaction<'_>) -> Result<Vec<(String, Vec<String>)>> {
     let mut statement = tx.prepare_cached("SELECT key_id, read_only_types FROM connectors")?;
     let rows = statement.query_map([], |row| {
@@ -175,50 +167,53 @@ pub fn declared_by_keys(tx: &Transaction<'_>) -> Result<Vec<(String, Vec<String>
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-pub struct Fresh<'a> {
-    pub id: &'a str,
+pub struct Declared<'a> {
     pub key_id: &'a str,
-    pub source: &'a str,
     pub name: &'a str,
     pub description: Option<&'a str>,
-    pub declared: &'a [String],
+    pub read_only_types: &'a [String],
     pub at: &'a str,
 }
 
-pub fn insert(tx: &Transaction<'_>, fresh: &Fresh<'_>) -> Result<()> {
-    let declared = serde_json::to_string(fresh.declared)
-        .map_err(|_| Refusal::internal("read_only_types did not print"))?;
+impl Declared<'_> {
+    fn types_text(&self) -> Result<String> {
+        serde_json::to_string(self.read_only_types)
+            .map_err(|_| Refusal::internal("read_only_types did not print"))
+    }
+}
+
+pub fn insert(tx: &Transaction<'_>, id: &str, source: &str, new: &Declared<'_>) -> Result<()> {
     tx.prepare_cached(
         "INSERT INTO connectors (id, key_id, source, name, description, read_only_types, \
          registered_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
     )?
     .execute(params![
-        fresh.id,
-        fresh.key_id,
-        fresh.source,
-        fresh.name,
-        fresh.description,
-        declared,
-        fresh.at
+        id,
+        new.key_id,
+        source,
+        new.name,
+        new.description,
+        new.types_text()?,
+        new.at
     ])?;
     Ok(())
 }
 
-pub fn replace(
-    tx: &Transaction<'_>,
-    id: &str,
-    name: &str,
-    description: Option<&str>,
-    declared: &[String],
-    at: &str,
-) -> Result<()> {
-    let declared = serde_json::to_string(declared)
-        .map_err(|_| Refusal::internal("read_only_types did not print"))?;
+// It sets `read_only_types` though only the key may be new: the trigger that reloads what each key
+// declares runs on that column.
+pub fn replace(tx: &Transaction<'_>, id: &str, new: &Declared<'_>) -> Result<()> {
     tx.prepare_cached(
-        "UPDATE connectors SET name = ?2, description = ?3, read_only_types = ?4, updated_at = ?5 \
-         WHERE id = ?1",
+        "UPDATE connectors SET key_id = ?2, name = ?3, description = ?4, read_only_types = ?5, \
+         updated_at = ?6 WHERE id = ?1",
     )?
-    .execute(params![id, name, description, declared, at])?;
+    .execute(params![
+        id,
+        new.key_id,
+        new.name,
+        new.description,
+        new.types_text()?,
+        new.at
+    ])?;
     Ok(())
 }
 
@@ -322,6 +317,12 @@ pub fn put_hold(
 pub fn drop_hold(tx: &Transaction<'_>, connector_id: &str, process: &str) -> Result<()> {
     tx.prepare_cached("DELETE FROM connector_holds WHERE connector_id = ?1 AND process = ?2")?
         .execute(params![connector_id, process])?;
+    Ok(())
+}
+
+pub fn clear_hold(tx: &Transaction<'_>, connector_id: &str) -> Result<()> {
+    tx.prepare_cached("DELETE FROM connector_holds WHERE connector_id = ?1")?
+        .execute([connector_id])?;
     Ok(())
 }
 

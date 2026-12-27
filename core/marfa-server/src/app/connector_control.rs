@@ -189,6 +189,28 @@ pub(crate) fn chosen(tx: &Transaction<'_>, plugin: &str) -> Result<Chosen> {
     })
 }
 
+pub(crate) struct Assigned {
+    pub paused: bool,
+    pub expected_from: Option<String>,
+}
+
+pub(crate) fn assigned(tx: &Transaction<'_>, source: &str) -> Result<Option<Assigned>> {
+    let held: Option<(String, Option<String>)> = tx
+        .prepare_cached(
+            "SELECT plugin, expected_from FROM plugin_connectors \
+             WHERE source = ?1 AND host_id IS NOT NULL",
+        )?
+        .query_row([source], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    held.map(|(plugin, expected_from)| {
+        Ok(Assigned {
+            paused: chosen(tx, &plugin)?.paused,
+            expected_from,
+        })
+    })
+    .transpose()
+}
+
 fn pending_count(tx: &Transaction<'_>, plugin: &str, at: &str) -> Result<i64> {
     Ok(tx
         .prepare_cached(
@@ -237,6 +259,7 @@ pub async fn pause(app: &App, caller: &Caller, name: String, paused: bool) -> Re
         unit.tx().execute(
             "UPDATE plugin_connectors SET paused = ?2, \
              run_requested_at = CASE WHEN ?2 = 1 THEN NULL ELSE run_requested_at END, \
+             expected_from = CASE WHEN paused = 1 AND ?2 = 0 THEN ?3 ELSE expected_from END, \
              updated_at = ?3 WHERE plugin = ?1",
             params![held.name, paused, unit.at],
         )?;

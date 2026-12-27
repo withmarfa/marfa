@@ -142,6 +142,12 @@ pub(crate) fn record_of_key(tx: &Transaction<'_>, key_id: &str) -> Result<Option
         .optional()?)
 }
 
+pub(crate) fn record_of_live_key(tx: &Transaction<'_>, key_id: &str) -> Result<Record> {
+    record_of_key(tx, key_id)?.ok_or_else(|| {
+        Refusal::internal("a live key holds a registration and is no plugin's connector key")
+    })
+}
+
 pub(crate) fn records(tx: &Transaction<'_>) -> Result<Vec<Record>> {
     let mut statement = tx.prepare_cached(
         "SELECT plugin, source, host_id, key_id, id, sandbox_mode, sandbox_start_sequence \
@@ -262,7 +268,7 @@ pub(crate) fn remove_for_plugin(unit: &Unit<'_, '_>, plugin: &str) -> Result<Opt
         return Ok(None);
     };
     let key_id = end_connector_key(unit, &record)?;
-    let registrations = connectors::remove_hosted_of_source(unit, &record.source)?;
+    let registration = connectors::remove_of_source(unit, &record.source)?;
     let (state, agreements) = connectors::kept_of_source(unit.tx(), &record.source)?;
     unit.tx()
         .execute("DELETE FROM plugin_connectors WHERE plugin = ?1", [plugin])?;
@@ -270,7 +276,7 @@ pub(crate) fn remove_for_plugin(unit: &Unit<'_, '_>, plugin: &str) -> Result<Opt
         removed: json!({
             "source": record.source,
             "key_id": key_id,
-            "registrations": registrations,
+            "registration": registration,
         }),
         kept: json!({ "source": record.source, "state": state, "agreements": agreements }),
     }))
@@ -843,7 +849,8 @@ pub async fn assign(
             end_connector_key(unit, &record)?;
             key_id = None;
             unit.tx().execute(
-                "UPDATE plugin_connectors SET host_id = ?2, updated_at = ?3 WHERE plugin = ?1",
+                "UPDATE plugin_connectors SET host_id = ?2, updated_at = ?3, \
+                 expected_from = CASE WHEN ?2 IS NOT NULL THEN ?3 END WHERE plugin = ?1",
                 params![plugin, host, unit.at],
             )?;
         }

@@ -36,13 +36,6 @@ fn no_connector(name: &str) -> Refusal {
     .with_detail("plugin", name)
 }
 
-fn no_plugin_connector() -> Refusal {
-    Refusal::new(
-        Code::ConnectorNotFound,
-        "This registration's key is no plugin's connector key, so it has no settings.",
-    )
-}
-
 /// The sealing name: one install of one plugin's connector and one setting.
 fn sealed_as(install: &str, setting: &str) -> String {
     format!("connector:{install}:{setting}")
@@ -454,8 +447,7 @@ pub async fn own(app: &App, caller: &Caller, registration: String) -> Result<Val
     connectors::reading(app, caller, move |tx, caller, _| {
         let found = connectors::find(tx, &registration)?;
         caller.require_own_connector_key(&found.key_id)?;
-        let record =
-            connector_hosts::record_of_key(tx, &found.key_id)?.ok_or_else(no_plugin_connector)?;
+        let record = connector_hosts::record_of_live_key(tx, &found.key_id)?;
         let installed = plugins::installed(tx, &record.plugin)?
             .ok_or_else(|| Refusal::internal("a plugin's connector outlived its plugin"))?;
         let sign_in = sign_in_of(&installed)?;

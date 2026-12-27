@@ -7701,7 +7701,7 @@
           },
           "key_id": {
             "type": "string",
-            "description": "The ID of the API key the connector registered under.",
+            "description": "The ID of the API key the connector last registered with. It changes when a later key for the plugin registers.",
             "example": "01a1011c-6264-7f44-88f4-78dde6c478dc"
           },
           "source": {
@@ -7721,7 +7721,7 @@
           },
           "registered_at": {
             "type": "string",
-            "description": "When the connector first registered.",
+            "description": "When the connector first registered. A later key keeps it.",
             "example": "2026-10-03T09:30:00.000Z"
           },
           "updated_at": {
@@ -7959,7 +7959,7 @@
           },
           "connector_id": {
             "type": "string",
-            "description": "The ID of the current connector registration for the endpoint's source.",
+            "description": "The ID of the registration of the endpoint's connector.",
             "example": "01a1011d-cf52-76e6-a56e-b54cda26b54a"
           },
           "label": {
@@ -15511,18 +15511,19 @@
                     "description": "The ID of the connector's key Marfa revoked, or `null` if none stood.",
                     "example": "01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18"
                   },
-                  "registrations": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    },
-                    "description": "The IDs of the connector registrations under the source that Marfa deleted."
+                  "registration": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The ID of the connector's registration Marfa deleted, or `null` if it had none.",
+                    "example": "01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18"
                   }
                 },
                 "required": [
                   "source",
                   "key_id",
-                  "registrations"
+                  "registration"
                 ],
                 "additionalProperties": false,
                 "description": "What Marfa removed of the plugin's connector, or `null` for a plugin with no connector."
@@ -16545,7 +16546,7 @@
                     "string",
                     "null"
                   ],
-                  "description": "The ID of the registration the connector's current key made, or `null`.",
+                  "description": "The ID of the registration, once the connector's current key has registered. `null` before that.",
                   "example": "01a1fa32-7c10-7a55-a0e4-1b8d3f6c2e90"
                 },
                 "key_minted": {
@@ -17861,7 +17862,7 @@
               "string",
               "null"
             ],
-            "description": "The ID of the registration the connector's current key made, or `null`.",
+            "description": "The ID of the registration, once the connector's current key has registered. `null` before that.",
             "example": "01a1fa32-7c10-7a55-a0e4-1b8d3f6c2e90"
           },
           "paused": {
@@ -43676,7 +43677,7 @@
           "Plugins"
         ],
         "summary": "Remove a plugin",
-        "description": "Removes a plugin's install record. Its types and edge types stay, with their items, edges and provenance. A plugin with a connector loses its key and registrations; its source keeps its state and agreements.",
+        "description": "Removes a plugin's install record. Its types and edge types stay, with their items, edges and provenance. A plugin with a connector loses its key and registration; its source keeps its state and agreements.",
         "security": [
           {
             "bearerAuth": []
@@ -66396,7 +66397,7 @@
           "Connectors"
         ],
         "summary": "Register a connector",
-        "description": "Registers the key a connector host minted for a plugin's connector and returns it. Repeating it replaces its name, description and `read_only_types` and keeps its ID. A later key for the plugin inherits its source's inbound endpoints and deliveries.",
+        "description": "Registers the key a connector host minted for a plugin's connector and returns it. A connector has one registration: registering again, even with a later key, replaces its name, description and `read_only_types` and keeps its ID, runs and endpoints.",
         "security": [
           {
             "bearerAuth": []
@@ -66440,7 +66441,7 @@
         },
         "responses": {
           "200": {
-            "description": "Returns the existing connector with its name, description and `read_only_types` replaced. Its `id` and `registered_at` don't change.",
+            "description": "Returns the existing connector with its name, description and `read_only_types` replaced. Its `id`, `registered_at`, runs, endpoints and deliveries stay. If an earlier key held it, `key_id` is now yours and that key's hold is gone.",
             "content": {
               "application/json": {
                 "schema": {
@@ -69260,7 +69261,7 @@
             }
           },
           "404": {
-            "description": "- `connector_not_found`: no connector has this ID, or its key isn't one a connector host minted for a plugin's connector.",
+            "description": "- `connector_not_found`: no connector has this ID.",
             "content": {
               "application/json": {
                 "schema": {
@@ -69509,7 +69510,7 @@
             }
           },
           "404": {
-            "description": "- `connector_not_found`: no connector has this ID, or its key isn't one a connector host minted for a plugin's connector.",
+            "description": "- `connector_not_found`: no connector has this ID.",
             "content": {
               "application/json": {
                 "schema": {
@@ -70317,7 +70318,7 @@
           "Connector state"
         ],
         "summary": "Delete a connector's state",
-        "description": "Deletes the state document, current problems and every agreement of the connector's source, which every registration of that source reads. No hold is needed.",
+        "description": "Deletes the state document, current problems and every agreement of the connector's source, which its next key would otherwise read. No hold is needed.",
         "security": [
           {
             "bearerAuth": []

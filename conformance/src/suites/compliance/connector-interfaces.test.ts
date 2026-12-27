@@ -498,7 +498,7 @@ describe("connector interfaces", () => {
             { name: `${label} successor` },
             successor.key,
           );
-          expect(successorRegistration.status, label).toBe(201);
+          expect(successorRegistration.status, label).toBe(200);
           const next = ((await successorRegistration.json()) as { id: string })
             .id;
           if (door === "state") {

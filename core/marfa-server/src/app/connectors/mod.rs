@@ -41,15 +41,11 @@ fn held(expires_at: Option<&str>) -> Refusal {
 }
 
 pub(crate) fn source_held(tx: &Transaction<'_>, source: &str) -> Result<bool> {
-    Ok(store::kept_for(tx, source)? || super::inbound::kept_for(tx, source)?)
+    store::kept_for(tx, source)
 }
 
 pub(crate) fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
     store::sources(tx)
-}
-
-pub(crate) fn registered_for(tx: &Transaction<'_>, source: &str) -> Result<bool> {
-    store::names_source(tx, source)
 }
 
 pub(crate) fn find(tx: &Transaction<'_>, id: &str) -> Result<Registration> {
@@ -130,33 +126,27 @@ pub async fn register(app: &App, caller: &Caller, request: Register) -> Result<(
         if super::connector_hosts::record_of_key(tx, &key.id)?.is_none() {
             return Err(Refusal::plugin_install_required());
         }
-        let description = request.description.as_deref();
-        let (id, created) = match store::by_key(tx, &key.id)? {
+        let declared = store::Declared {
+            key_id: &key.id,
+            name: &request.name,
+            description: request.description.as_deref(),
+            read_only_types: &request.read_only_types,
+            at: &unit.at,
+        };
+        // A source is one live key's at a time (`api_keys_held_source`), so a registration under
+        // another key is an ended key's.
+        let (id, created) = match store::of_source(tx, &key.source)? {
             Some(standing) => {
-                store::replace(
-                    tx,
-                    &standing.id,
-                    &request.name,
-                    description,
-                    &request.read_only_types,
-                    &unit.at,
-                )?;
+                store::replace(tx, &standing.id, &declared)?;
+                if standing.key_id != key.id {
+                    store::clear_hold(tx, &standing.id)?;
+                }
                 (standing.id, false)
             }
             None => {
                 let id = uuid::Uuid::now_v7().to_string();
-                store::insert(
-                    tx,
-                    &store::Fresh {
-                        id: &id,
-                        key_id: &key.id,
-                        source: &key.source,
-                        name: &request.name,
-                        description,
-                        declared: &request.read_only_types,
-                        at: &unit.at,
-                    },
-                )?;
+                store::insert(tx, &id, &key.source, &declared)?;
+                super::inbound::bind(tx, &key.source, &id)?;
                 (id, true)
             }
         };
@@ -166,7 +156,6 @@ pub async fn register(app: &App, caller: &Caller, request: Register) -> Result<(
             Some(json!({ "name": request.name, "created": created })),
         )?;
         let registration = find(tx, &id)?;
-        super::inbound::bind(tx, &registration.source, &registration.id)?;
         Ok((created, registration_json(tx, &registration, &unit.at)?))
     })
     .await
@@ -201,6 +190,9 @@ pub fn concerns(tx: &Transaction<'_>, at: &str) -> Result<Vec<Concern>> {
     let now = Stamp::read(at)?.ms();
     let mut found = Vec::new();
     for registration in store::newest_first(tx)? {
+        let Some(assigned) = super::connector_control::assigned(tx, &registration.source)? else {
+            continue;
+        };
         let run = store::last_run(tx, &registration.id)?;
         let mut reasons = Vec::new();
         if let Some(run) = run.as_ref().filter(|run| run.outcome == "failed") {
@@ -214,15 +206,16 @@ pub fn concerns(tx: &Transaction<'_>, at: &str) -> Result<Vec<Concern>> {
             reasons.push(Reason::Problems(problems));
         }
         let mut heard = [
-            Some(registration.registered_at.as_str()),
+            Some(registration.updated_at.as_str()),
             registration.last_heartbeat_at.as_deref(),
             run.as_ref().map(|run| run.reported_at.as_str()),
+            assigned.expected_from.as_deref(),
         ]
         .into_iter()
         .flatten()
         .map(|at| Stamp::read(at).map(Stamp::ms));
         let latest = heard.try_fold(i64::MIN, |latest, at| at.map(|at| latest.max(at)))?;
-        if now - latest > housekeeping::DAY_MS {
+        if !assigned.paused && now - latest > housekeeping::DAY_MS {
             reasons.push(Reason::Quiet);
         }
         if !reasons.is_empty() {
@@ -282,19 +275,18 @@ pub(crate) fn remove_in(unit: &Unit<'_, '_>, id: &str) -> Result<i64> {
     Ok(runs)
 }
 
-pub(crate) fn remove_hosted_of_source(unit: &Unit<'_, '_>, source: &str) -> Result<Vec<String>> {
-    let mut removed = Vec::new();
-    for registration in store::hosted_of_source(unit.tx(), source)? {
-        store::delete(unit.tx(), &registration.id)?;
-        unit.audit_also(
-            DELETED,
-            "connector",
-            &registration.id,
-            Some(json!({ "name": registration.name })),
-        )?;
-        removed.push(registration.id);
-    }
-    Ok(removed)
+pub(crate) fn remove_of_source(unit: &Unit<'_, '_>, source: &str) -> Result<Option<String>> {
+    let Some(registration) = store::of_source(unit.tx(), source)? else {
+        return Ok(None);
+    };
+    store::delete(unit.tx(), &registration.id)?;
+    unit.audit_also(
+        DELETED,
+        "connector",
+        &registration.id,
+        Some(json!({ "name": registration.name })),
+    )?;
+    Ok(Some(registration.id))
 }
 
 pub(crate) fn registration_of_key(tx: &Transaction<'_>, key_id: &str) -> Result<Option<String>> {
@@ -319,7 +311,7 @@ fn summary(registration: &Registration) -> Value {
 
 pub struct Deletion {
     pub connector: Value,
-    pub held: Option<super::inbound::Held>,
+    pub held: super::inbound::Held,
     pub runs: i64,
     pub state_kept: bool,
     pub agreements_kept: i64,
@@ -348,10 +340,7 @@ pub(crate) fn deletion(tx: &Transaction<'_>, caller: &Caller, id: &str) -> Resul
     for type_id in &registration.read_only_types {
         fingerprint.text(type_id);
     }
-    fingerprint.flag(held.is_some());
-    if let Some(held) = &held {
-        held.bind(&mut fingerprint);
-    }
+    held.bind(&mut fingerprint);
     let mut connector = summary(&registration);
     connector["description"] = registration.description.clone().into();
     connector["read_only_types"] = registration.read_only_types.clone().into();

@@ -98,12 +98,16 @@ async function connector(
   return mine;
 }
 
-async function successor(first: Connector, label: string): Promise<Connector> {
+async function successor(
+  first: Connector,
+  label: string,
+  status: 200 | 201,
+): Promise<Connector> {
   const next = await first.held.remint();
   const registered = await next.client.registerConnector({
     name: `${ctx.runId} ${label}`,
   });
-  expect(registered.status).toBe(201);
+  expect(registered.status).toBe(status);
   const mine = {
     client: next.client,
     id: registered.data.id,
@@ -1776,12 +1780,11 @@ describe("what a connector keeps on the instance", () => {
       ).data.written,
     ).toBe(1);
 
-    const next = await successor(first, "successor");
+    const next = await successor(first, "successor", 200);
     expect((await first.client.getConnector(first.id)).status).toBe(401);
-    expect(next.id).not.toBe(first.id);
+    expect(next.id).toBe(first.id);
     expect(next.keyId).not.toBe(first.keyId);
     expect(next.source).toBe(source);
-    expect((await operator.getConnector(first.id)).status).toBe(200);
     expect((await next.client.getConnectorState(next.id)).data).toEqual(
       state.data,
     );
@@ -1822,14 +1825,6 @@ describe("what a connector keeps on the instance", () => {
     expect(audited.data.data.map((r) => r.details)).toEqual([
       { source, state: true, agreements: 1 },
     ]);
-    expect(
-      (
-        await client.listAudit({
-          resource_id: next.id,
-          action: "connector_state.delete",
-        })
-      ).data.data,
-    ).toEqual([]);
   });
 
   it("clears what a removed registration left, through a later registration of its source", async () => {
@@ -1857,7 +1852,7 @@ describe("what a connector keeps on the instance", () => {
     ).toBe(1);
     expect((await operator.deleteConnector(gone.id)).status).toBe(200);
 
-    const later = await successor(gone, "clearer");
+    const later = await successor(gone, "clearer", 201);
     // The witness: what the removed registration kept is still there.
     expect((await later.client.getConnectorState(later.id)).data.state).toEqual(
       { cursor: "left behind" },

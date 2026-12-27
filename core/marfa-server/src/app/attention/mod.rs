@@ -712,8 +712,10 @@ async fn connected(app: &Arc<App>, at: &str) -> Result<Vec<Concern>> {
             let mut said = Vec::new();
             for reason in &concern.reasons {
                 said.push(match reason {
-                    Reason::Failed(Some(error)) => format!("The last run failed: {error}"),
-                    Reason::Failed(None) => "The last run failed.".to_string(),
+                    Reason::Failed(error) => match error.as_deref().map(str::trim_end) {
+                        None | Some("") => "The last run failed.".to_string(),
+                        Some(error) => sentence(format!("The last run failed: {error}")),
+                    },
                     Reason::Problems(problems) => reported(problems),
                     Reason::Quiet => "Nothing heard from it for more than a day.".to_string(),
                 });
@@ -740,6 +742,16 @@ async fn connected(app: &Arc<App>, at: &str) -> Result<Vec<Concern>> {
 const PROBLEMS_NAMED: usize = 3;
 const PROBLEM_CHARACTERS_NAMED: usize = 200;
 
+fn sentence(mut text: String) -> String {
+    let ends = text
+        .trim_end_matches(['"', '\'', '”', '’', '»', ')', ']', '}'])
+        .ends_with(['.', '!', '?', '…', '。', '！', '？']);
+    if !ends {
+        text.push('.');
+    }
+    text
+}
+
 fn reported(problems: &[String]) -> String {
     let named: Vec<String> = problems
         .iter()
@@ -763,10 +775,7 @@ fn reported(problems: &[String]) -> String {
     if more > 0 {
         said.push_str(&format!("; and {more} more"));
     }
-    if !said.ends_with(['.', '!', '?', '…']) {
-        said.push('.');
-    }
-    said
+    sentence(said)
 }
 
 async fn synced(app: &Arc<App>, at: &str) -> Result<Vec<Concern>> {

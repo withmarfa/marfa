@@ -1006,7 +1006,7 @@ describe("a refresh that outlasts what it answers", () => {
       const registered = await replacement.client.registerConnector({
         name: connector.name,
       });
-      expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+      expect(registered.status, JSON.stringify(registered.error)).toBe(200);
       // The witness: the answer carried a token that is not the one stored before it.
       expect(rotated).not.toBe(connector.refresh);
 
@@ -1132,7 +1132,7 @@ describe("a refresh that outlasts what it answers", () => {
       const registered = await replacement.client.registerConnector({
         name: connector.name,
       });
-      expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+      expect(registered.status, JSON.stringify(registered.error)).toBe(200);
       const next = await replacement.client.getConnectorAccessToken(
         registered.data.id,
       );

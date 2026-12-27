@@ -36,7 +36,7 @@ pub enum PluginsCommand {
         /// The plugin's name.
         name: String,
     },
-    /// Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registrations go, and its source keeps its state and agreements. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
+    /// Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registration goes, and its source keeps its state and agreements. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
     Remove {
         /// The plugin's name.
         name: String,
@@ -946,20 +946,19 @@ fn removed_words(answer: &Value) -> String {
     );
     let removed = &answer["removed"]["connector"];
     if removed.is_object() {
-        let registrations = removed["registrations"].as_array().map_or(0, Vec::len);
         let kept = &answer["kept"]["connector"];
         let agreements = kept["agreements"].as_u64().unwrap_or_default();
         said.push_str(&format!(
-            "; its connector stopped: {}, {registrations} {} removed; source {} keeps {} and {agreements} {}",
+            "; its connector stopped: {}, {}; source {} keeps {} and {agreements} {}",
             if removed["key_id"].is_string() {
                 "its key revoked"
             } else {
                 "no key to revoke"
             },
-            if registrations == 1 {
-                "registration"
+            if removed["registration"].is_string() {
+                "its registration removed"
             } else {
-                "registrations"
+                "no registration to remove"
             },
             removed["source"].as_str().unwrap_or_default(),
             if kept["state"].as_bool() == Some(true) {

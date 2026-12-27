@@ -32,11 +32,41 @@ If `GET /attention` carries a query field, then the server MUST answer `400 vali
 
 ### `instance/attention-concerns`
 
-When `GET /attention` completes its checks, the server MUST include degraded or down health components, housekeeping jobs whose last run failed, connectors whose last run failed or that report problems or have said nothing for more than 24 hours, unhandled faults (`instance/attention-fault`), active folders whose current sign-ins report problems, paused removals or a first sync waiting, live keys expiring within the next seven days inclusive, active webhooks whose every recorded attempt has failed for 24 hours (`instance/attention-webhook-failing`), files whose altered bytes the server keeps while the copy record holds no copy it wrote of them (`instance/attention-file-damaged`), and a clock more than 7 days later or more than an hour earlier than the trusted time (`housekeeping/clock-ahead-held`, `housekeeping/clock-followed`).
+When `GET /attention` completes its checks, the server MUST include degraded or down health components, housekeeping jobs whose last run failed, connectors whose last run failed or that report problems or have said nothing for more than 24 hours, as `instance/attention-connector-silence` counts them and except as `instance/attention-connector-unassigned` and `instance/attention-connector-paused` say, unhandled faults (`instance/attention-fault`), active folders whose current sign-ins report problems, paused removals or a first sync waiting, live keys expiring within the next seven days inclusive, active webhooks whose every recorded attempt has failed for 24 hours (`instance/attention-webhook-failing`), files whose altered bytes the server keeps while the copy record holds no copy it wrote of them (`instance/attention-file-damaged`), and a clock more than 7 days later or more than an hour earlier than the trusted time (`housekeeping/clock-ahead-held`, `housekeeping/clock-followed`).
 
-**Reason:** connector silence follows the latest registration, heartbeat, or received run; folder totals exclude historical sign-ins and do not claim that a copy is online.
+**Reason:** folder totals exclude historical sign-ins and do not claim that a copy is online.
 
 **Tests:** `cli/attention.test.ts › shares attention with the private socket and a key holding instance.read, keeps known concerns, and refuses every other credential`.
+
+### `instance/attention-connector-silence`
+
+When `GET /attention` judges how long a connector has said nothing, the server MUST count from the latest of the times its registration was last made or repeated, its last heartbeat arrived, its last run was reported, it was last assigned to a host that did not have it, and it was last resumed from a pause.
+
+**Reason:** a key its host minted and never registered with does not hide the silence.
+
+**Tests:** `compliance/connector-attention.test.ts › lists a source whose key was replaced once, with its problems, and as quiet only a day after its next key was last heard`, `› goes on listing a silent connector as quiet once its host mints a key that never registers`, `› lists nothing of a connector assigned to no host, and counts its silence from its next assignment`, `› never says a paused connector has gone quiet, still tells its failed run and its problems, and counts its silence from when it is resumed`.
+
+### `instance/attention-connector-unassigned`
+
+While a plugin's connector is assigned to no host, the server MUST leave its registration out of `GET /attention`.
+
+**Reason:** the owner expects a connector no host has to do nothing, and no key can report a run that would clear its last failure.
+
+**Tests:** `compliance/connector-attention.test.ts › lists nothing of a connector assigned to no host, and counts its silence from its next assignment`.
+
+### `instance/attention-connector-paused`
+
+While a plugin's connector is paused, the server MUST NOT say in `GET /attention` that it has gone quiet.
+
+**Tests:** `compliance/connector-attention.test.ts › never says a paused connector has gone quiet, still tells its failed run and its problems, and counts its silence from when it is resumed`.
+
+### `instance/attention-connector-sentence`
+
+Where the last run of a connector failed with an `error`, when `GET /attention` completes its checks, the server MUST follow the error in the description of that connector's entry, less the white space it ends with, by a full stop, unless it ends with a full stop, a question mark, an exclamation mark or an ellipsis, with or without closing quotation marks and brackets after it.
+
+**Reason:** the connector words its error, and the entry's next sentence follows it.
+
+**Tests:** `compliance/connector-attention.test.ts › ends the error of a connector's last run as a sentence, whatever it ends with`.
 
 ### `instance/attention-connector-problems`
 
