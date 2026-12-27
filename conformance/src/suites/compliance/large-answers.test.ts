@@ -11,6 +11,9 @@ import {
   trackItem,
   trackKey,
 } from "../../utils/setup.js";
+import { controlRequest } from "../../utils/control-request.js";
+import { bootFreshServer } from "../../utils/fresh-server.js";
+import { clientsFor, DISK_ONLY } from "../../utils/own-blob-server.js";
 import { askUnread, readAnswer as read } from "../../utils/unread-answer.js";
 
 /** Thirty of these come to more than the sockets and the server hold between them for a reader that has stopped. */
@@ -179,6 +182,91 @@ describe("an answer larger than the server holds at once", () => {
     );
     expect(body.next_cursor).toBeNull();
   }, 60_000);
+
+  it("to a listing with no cursor holds every record, in order", async () => {
+    const server = await bootFreshServer("large-answers", DISK_ONLY);
+    try {
+      const local = (path: string, body?: unknown) =>
+        controlRequest(server.controlSocket, path, {
+          method: body === undefined ? "GET" : "POST",
+          ...(body === undefined ? {} : { body }),
+        });
+      // A source at its longest, of four bytes a character, and as many as a key claims.
+      const [keys, each] = [6, 1000];
+      const sources: string[] = [];
+      const labels: string[] = [];
+      for (let at = 0; at < keys; at++) {
+        const claims = Array.from({ length: each }, (_, claim) => {
+          const own = `${String((at * 5) % keys)}-${String(claim)}-`;
+          return own + "\u{1F600}".repeat(200 - own.length);
+        });
+        sources.push(...claims);
+        labels.push(`large-${String(at)}`);
+        const minted = await local("/keys", {
+          label: labels.at(-1),
+          source: labels.at(-1),
+          sources: claims,
+          type_permissions: { "core.note": "write" },
+        });
+        expect(minted.status, JSON.stringify(minted.body)).toBe(201);
+        const made = await fetch(`${server.apiUrl}/items/bulk`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${minted.body.key as string}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            items: claims.map((source) => ({
+              type: "core.note",
+              source,
+              properties: { body: "x" },
+            })),
+          }),
+        });
+        const text = await made.text();
+        expect(made.status, text.slice(0, 500)).toBe(200);
+      }
+      sources.sort();
+
+      const { operator } = clientsFor(server);
+      const large = (body: unknown) =>
+        expect(Buffer.byteLength(JSON.stringify(body))).toBeGreaterThan(
+          4 * 1024 * 1024,
+        );
+      const listed = await operator.listKeys();
+      expect(listed.status, JSON.stringify(listed.error)).toBe(200);
+      large(listed.data);
+      expect(
+        listed.data.data
+          .map((key) => key.label)
+          .filter((label) => labels.includes(label)),
+      ).toEqual(labels);
+
+      const read = async (path: string): Promise<unknown> => {
+        const answer = await fetch(`${server.apiUrl}${path}`, {
+          headers: { authorization: `Bearer ${server.workingKey}` },
+        });
+        expect(answer.status, path).toBe(200);
+        const body: unknown = await answer.json();
+        large(body);
+        return body;
+      };
+      const named = (await read("/sources")) as {
+        data: { source: string }[];
+        next_cursor: null;
+      };
+      expect(named.next_cursor).toBeNull();
+      const held = new Set(sources);
+      expect(
+        named.data.map((row) => row.source).filter((code) => held.has(code)),
+      ).toEqual(sources);
+      expect(await read("/items/stats?by=source")).toEqual(
+        Object.fromEntries(sources.map((source) => [source, 1])),
+      );
+    } finally {
+      await server.stop();
+    }
+  }, 120_000);
 
   /** What came of an answer whose client stopped at its head while `meanwhile` ran. */
   async function stoppedFor(

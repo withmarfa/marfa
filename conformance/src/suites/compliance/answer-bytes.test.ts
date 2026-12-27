@@ -12,7 +12,6 @@ import { tuning } from "../../utils/tuning.js";
 import { askUnread, readAnswer } from "../../utils/unread-answer.js";
 
 const ROOM_WAIT_MS = 3000;
-const CREDENTIAL_BYTES = 64 * 1024 * 1024;
 /** Four of these fill a credential's room, and none is held whole by the sockets of a reader that has stopped. */
 const LARGE = 16_300_000;
 const FILLS = 4;
@@ -195,30 +194,4 @@ describe("the answers one credential has yet to read", () => {
     for (const answer of unread) answer.destroy();
     (await waits).destroy();
   }, 30_000);
-
-  it("are sent whole when one alone is larger than 64 MiB", async () => {
-    const mine = await keyOf("alone");
-    // Four bytes a character, so a tag at its longest takes about 500 bytes of the answer.
-    const [items, each, pages] = [340, 100, 4];
-    for (let page = 0; page < pages; page++) {
-      const tagged = Array.from({ length: items }, (_, item) => ({
-        ...note,
-        tags: Array.from({ length: each }, (_, at) => {
-          const own = `${String(page)}-${String(item)}-${String(at)}-`;
-          return own + "😀".repeat(128 - own.length);
-        }),
-      }));
-      const made = await askUnread(server.apiUrl, "POST", "/items/bulk", mine, {
-        items: tagged,
-      });
-      expect(made.statusCode).toBe(200);
-      made.resume();
-    }
-    const { text, whole } = await readAnswer(await read(mine, "/tags"));
-    expect(whole).toBe(true);
-    expect(Buffer.byteLength(text)).toBeGreaterThan(CREDENTIAL_BYTES);
-    expect((JSON.parse(text) as { data: unknown[] }).data).toHaveLength(
-      items * each * pages,
-    );
-  }, 120_000);
 });

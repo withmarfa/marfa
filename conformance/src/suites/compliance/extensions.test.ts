@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { v7 as uuidv7 } from "uuid";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import {
   MarfaClient,
@@ -14,7 +15,18 @@ import {
   cleanup,
 } from "../../utils/setup.js";
 import { createBookmark, createNote } from "../../generators/items.js";
+import { editLineFile, itemsArchive } from "../../utils/archive.js";
+import {
+  bootFreshServer,
+  FRESH_SERVER_TIMEOUT_MS,
+  type FreshServer,
+} from "../../utils/fresh-server.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
+import {
+  clientsFor,
+  DISK_ONLY,
+  everythingClient,
+} from "../../utils/own-blob-server.js";
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -866,5 +878,102 @@ describe("an extension namespace's revision", () => {
     const other = await send("");
     expect(other.status).toBe(422);
     expect(other.headers.get("X-Error-Code")).toBe("idempotency_key_reused");
+  });
+});
+
+describe("the extensions of one item together", () => {
+  const LIMIT = 16 * 1024 * 1024;
+  // Four bytes a character, so 41 of these come near the limit and 42 past it.
+  const TEXT = "\u{1F600}".repeat(102_000);
+  // A server of its own: each write announces the item whole, and other files read the shared server's events from the first.
+  let server: FreshServer;
+  let owned: MarfaClient;
+
+  beforeAll(async () => {
+    server = await bootFreshServer("extensions-together", DISK_ONLY);
+    owned = await everythingClient(server);
+  }, FRESH_SERVER_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await server.stop();
+  }, FRESH_SERVER_TIMEOUT_MS);
+
+  const nameOf = (at: number) => `held-${String(at)}`;
+
+  async function restoredWith(count: number): Promise<string> {
+    const id = uuidv7();
+    const extensions = Object.fromEntries(
+      Array.from({ length: count }, (_, at) => [nameOf(at), { text: TEXT }]),
+    );
+    const archive = editLineFile(
+      itemsArchive([
+        { id, type: "core.note", source: "extensions", properties: {} },
+      ]),
+      "items",
+      (text) => {
+        const line = JSON.parse(text) as { metadata: { extensions: unknown } };
+        line.metadata.extensions = extensions;
+        return `${JSON.stringify(line)}\n`;
+      },
+    );
+    const restored = await clientsFor(server).local.restoreArchive(archive);
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    expect(restored.data.imported).toBe(1);
+    return id;
+  }
+
+  async function listed(id: string): Promise<ItemExtension[]> {
+    const read = await owned.listItemExtensions(id);
+    expect(read.status, JSON.stringify(read.error)).toBe(200);
+    return read.data.data;
+  }
+
+  const bytesOf = (data: ItemExtension[]) =>
+    Buffer.byteLength(JSON.stringify({ data }));
+
+  async function expectRefused(
+    id: string,
+    namespace: string,
+    data: Record<string, unknown>,
+  ): Promise<void> {
+    const before = await listed(id);
+    const over = await owned.setItemExtension(id, namespace, data);
+    expect(over.status, namespace).toBe(400);
+    expect(over.error?.error, namespace).toMatchObject({
+      code: "validation_error",
+      details: { limit_bytes: LIMIT },
+    });
+    expect(await listed(id), namespace).toEqual(before);
+  }
+
+  it("take a write that brings them to 16 MiB, and refuse a byte more with 400 validation_error, leaving them as they stood", async () => {
+    const id = await restoredWith(41);
+    const put = (text: string) => owned.setItemExtension(id, "last", { text });
+    expect((await put("")).status).toBe(200);
+    const text = "x".repeat(LIMIT - bytesOf(await listed(id)));
+    const exact = await put(text);
+    expect(exact.status, JSON.stringify(exact.error)).toBe(200);
+    expect(bytesOf(await listed(id))).toBe(LIMIT);
+
+    await expectRefused(id, "last", { text: `${text}x` });
+    await expectRefused(id, "another", {});
+    expect((await put("")).status).toBe(200);
+  });
+
+  it("are all kept by a restore, whatever they come to, and then take a write that shortens them", async () => {
+    const id = await restoredWith(42);
+    const kept = await listed(id);
+    expect(kept).toHaveLength(42);
+    expect(kept.every((entry) => entry.document?.text === TEXT)).toBe(true);
+    expect(bytesOf(kept)).toBeGreaterThan(LIMIT);
+
+    await expectRefused(id, "another", {});
+    const shorter = await owned.setItemExtension(id, nameOf(0), {
+      text: TEXT.slice(2),
+    });
+    expect(shorter.status, JSON.stringify(shorter.error)).toBe(200);
+    const now = await listed(id);
+    expect(now).toHaveLength(42);
+    expect(bytesOf(now)).toBe(bytesOf(kept) - 4);
   });
 });

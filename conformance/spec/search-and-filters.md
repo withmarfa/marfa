@@ -2064,23 +2064,23 @@ When the items of a page fill it exactly and it holds the last item, the server 
 
 **Reason:** a walk then never ends on an empty page it was sent to. A page can still be short or empty with a cursor to follow, so a walk stops on `null` and never on a short page (`connectors/list-agreements-short-page`).
 
-**Tests:** `compliance/full-last-page.test.ts › %s answers null when the items fill the page exactly`, `› covers every door that takes a cursor`.
+**Tests:** `compliance/full-last-page.test.ts › %s answers null when the items fill the page exactly`, `› covers every door that takes a cursor and a limit`.
 
 ### `search-and-filters/page-ends-by-size`
 
-When the records in a page of `GET /items`, `GET /search`, `GET /views/{id}/items`, `GET /items/{id}/versions`, `GET /edges`, `GET /items/{id}/edges`, `GET /items/{id}/backrefs` or `GET /items/{id}/tables/{table}/rows` come to 4 MiB, the server MUST end the page at the record that brings them there, before its `limit`.
+When the records in a page of `GET /items`, `GET /search`, `GET /views/{id}/items`, `GET /items/{id}/versions`, `GET /edges`, `GET /items/{id}/edges`, `GET /items/{id}/backrefs`, `GET /items/{id}/tables/{table}/rows` or `GET /tags` come to 4 MiB, the server MUST end the page at the record that brings them there, whatever its `limit`.
 
 **Reason:** the server holds a page until its client has read it, so a page is bounded by its size as well as by its count. The record that reaches the size is in the page, so a record larger than 4 MiB is answered whole and ends its page. An edge, a table row and a search hit count at what is stored of them, without what the answer adds.
 
-**Tests:** `compliance/page-bytes.test.ts › of the item listing ends before its limit and the next one continues after its last item, in every order`, `› of a search ends before its limit and the next one continues the ranking and a sort`, `› of a view ends before its limit and the next one continues in the view's order`, `› of an item's history ends before its limit, and so does the history an item read carries`, `› of edges ends before its limit on every edge listing, and so does a block an item read carries`, `› of table rows ends before its limit, by id and by a column`, `› holds a record larger than a page's bytes alone, and never holds none`.
+**Tests:** `compliance/page-bytes.test.ts › of the item listing ends before its limit and the next one continues after its last item, in every order`, `› of a search ends before its limit and the next one continues the ranking and a sort`, `› of a view ends before its limit and the next one continues in the view's order`, `› of an item's history ends before its limit, and so does the history an item read carries`, `› of edges ends before its limit on every edge listing, and so does a block an item read carries`, `› of table rows ends before its limit, by id and by a column`, `› of tags ends by its size, and the next one continues by count and then by tag`, `› holds a record larger than a page's bytes alone, and never holds none`.
 
 ### `search-and-filters/page-short-continues`
 
-When a page holds fewer records than its `limit` and records of the listing follow it, the server MUST answer a `next_cursor` that continues after the last record the page holds.
+When records of a listing follow a page that holds fewer than its `limit`, or that has none, the server MUST answer a `next_cursor` that continues after the last record the page holds.
 
 **Reason:** only a `next_cursor` of `null` ends a listing. A client that stops at a page shorter than its `limit` would leave the rest unread with nothing to say so.
 
-**Tests:** `compliance/page-bytes.test.ts › of the item listing ends before its limit and the next one continues after its last item, in every order`, `› of a search ends before its limit and the next one continues the ranking and a sort`, `› of a view ends before its limit and the next one continues in the view's order`, `› of table rows ends before its limit, by id and by a column`.
+**Tests:** `compliance/page-bytes.test.ts › of the item listing ends before its limit and the next one continues after its last item, in every order`, `› of a search ends before its limit and the next one continues the ranking and a sort`, `› of a view ends before its limit and the next one continues in the view's order`, `› of table rows ends before its limit, by id and by a column`, `› of tags ends by its size, and the next one continues by count and then by tag`.
 
 ## Export
 

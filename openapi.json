@@ -6579,21 +6579,21 @@
             "items": {
               "$ref": "#/components/schemas/TagCount"
             },
-            "description": "Every tag."
+            "description": "The tags on this page."
           },
           "next_cursor": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Always `null`: Marfa returns every tag in one page."
+            "description": "Pass as `cursor` for the next page; `null` on the last. A page can be short, or empty, with a cursor still to follow, so a walk stops on `null` and never on a short page."
           }
         },
         "required": [
           "data",
           "next_cursor"
         ],
-        "description": "A page holding every tag."
+        "description": "A page of tags with their counts, highest count first."
       },
       "TagCount": {
         "type": "object",
@@ -34999,15 +34999,27 @@
           "Metadata"
         ],
         "summary": "List tags",
-        "description": "Returns every tag in use on the active items you can read, with the number of items that carry it. Sorted by count, highest first, then by tag.",
+        "description": "Returns the tags in use on the active items you can read, each with the number of items that carry it. Sorted by count, highest first, then by tag. A page ends only by its size, so it holds every tag unless they come to more than 4 MiB.",
         "security": [
           {
             "bearerAuth": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The `next_cursor` from the previous page. Leave it out to get the first page."
+            },
+            "required": false,
+            "description": "The `next_cursor` from the previous page. Leave it out to get the first page.",
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Returns each tag and its count.",
+            "description": "Returns a page of tags, each with its count.",
             "content": {
               "application/json": {
                 "schema": {
@@ -35038,7 +35050,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take.",
+            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take, or `cursor` is malformed or came from another listing.",
             "content": {
               "application/json": {
                 "schema": {
@@ -35478,7 +35490,7 @@
           "Extensions"
         ],
         "summary": "Replace an extension namespace",
-        "description": "Replaces the data in one extension namespace on the item, and returns the namespaces you can read. Marfa announces `metadata.changed`.",
+        "description": "Replaces the data in one extension namespace on the item, and returns the namespaces you can read. An item's extensions can come to 16 MiB together. Marfa announces `metadata.changed`.",
         "security": [
           {
             "bearerAuth": []
@@ -35582,7 +35594,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the body is not a JSON object, its JSON is longer than 102,400 characters, or `read_revision` is named more than once or is not a revision Marfa returns.\n- `invalid_id`: the ID is not a valid item ID.\n- `invalid_properties`: the body holds a whole number a 64-bit float can't keep.",
+            "description": "- `validation_error`: the body is not a JSON object, its JSON is longer than 102,400 characters, the item's extensions would come to more than 16 MiB together, or `read_revision` is named more than once or is not a revision Marfa returns.\n- `invalid_id`: the ID is not a valid item ID.\n- `invalid_properties`: the body holds a whole number a 64-bit float can't keep.",
             "content": {
               "application/json": {
                 "schema": {

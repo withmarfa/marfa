@@ -7,7 +7,6 @@ use serde_json::{Map, Value};
 
 use super::App;
 use super::access::{Caller, Permission};
-use super::answers::Page;
 use super::refusal::{Refusal, Result};
 
 pub use expiry::{UNREAD, expire};
@@ -218,9 +217,9 @@ fn entry_json(row: &Row<'_>) -> rusqlite::Result<(Value, (String, String))> {
     Ok((Value::Object(out), position))
 }
 
-type Listed = (Vec<Value>, Option<(String, String)>);
+type Page = (Vec<Value>, Option<(String, String)>);
 
-fn page(tx: &Transaction<'_>, filter: &Filter) -> Result<Listed> {
+fn page(tx: &Transaction<'_>, filter: &Filter) -> Result<Page> {
     let mut clauses: Vec<String> = Vec::new();
     let mut values: Vec<&dyn ToSql> = Vec::new();
     for (column, value) in [
@@ -274,20 +273,16 @@ fn page(tx: &Transaction<'_>, filter: &Filter) -> Result<Listed> {
     let sql = format!(
         "SELECT * FROM audit_log {condition} ORDER BY created_at DESC, id DESC LIMIT ?{limit_at}"
     );
-    let mut statement = tx.prepare(&sql)?;
-    let mut page = Page::new(filter.limit.into());
-    let mut last = None;
-    for row in statement.query_map(params_from_iter(values), entry_json)? {
-        if page.is_full() {
-            break;
-        }
-        let (entry, position) = row?;
-        let bytes = entry.to_string().len();
-        page.push(entry, bytes);
-        last = Some(position);
-    }
-    let next = last.filter(|_| page.more);
-    Ok((page.records, next))
+    let mut rows = tx
+        .prepare(&sql)?
+        .query_map(params_from_iter(values), entry_json)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let more = rows.len() > filter.limit as usize;
+    rows.truncate(filter.limit as usize);
+    let next = more
+        .then(|| rows.last().map(|(_, position)| position.clone()))
+        .flatten();
+    Ok((rows.into_iter().map(|(entry, _)| entry).collect(), next))
 }
 
 /// A page of the log, read for a credential that holds `audit.read` on the state the read sees.

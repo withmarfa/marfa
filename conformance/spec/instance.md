@@ -2566,7 +2566,7 @@ While a request of a credential waits under `instance/request-bytes-wait`, the s
 
 ### `instance/request-bytes-undeclared`
 
-When a body that declares no length passes 65536 bytes, the server MUST count it toward its credential's 67108864 bytes at all that its operation takes.
+When a body that declares no length passes 65536 bytes, the server MUST count it toward its credential's 67108864 bytes at all that its operation takes, until it has arrived whole.
 
 **Reason:** the server cannot know how much is still to come. A body counted as it grew could hold a part of the room while it waited for the rest, and two such bodies would wait for each other.
 
@@ -2709,12 +2709,6 @@ While a read of a credential waits under `instance/answer-bytes-wait`, the serve
 **Reason:** all of an app's devices share one credential, so a save on one would otherwise wait behind what another is slow to read.
 
 **Tests:** `compliance/answer-bytes.test.ts › leave a save, a small answer, a blob, an export and an event stream to be answered at once`.
-
-### `instance/answer-bytes-alone`
-
-When an answer is larger than 67108864 bytes, and its credential has no other answer to read, the server MUST send it whole.
-
-**Tests:** `compliance/answer-bytes.test.ts › are sent whole when one alone is larger than 64 MiB`.
 
 ## The root in a browser
 

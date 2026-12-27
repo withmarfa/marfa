@@ -708,7 +708,7 @@ fn refuse_extensions_past_limit(
     let before = empty + rows::extensions_bytes(tx, seq, entry("", ""))?;
     let held = rows::extension(tx, seq, namespace)?;
     let held = held.map_or(0, |data| entry(namespace, &data));
-    let after = before + entry(namespace, text) - held;
+    let after = (before + entry(namespace, text)).saturating_sub(held);
     if after > MAX_EXTENSIONS_BYTES && after > before {
         return Err(Refusal::validation(
             "An item's extensions can come to at most 16 MiB together.",

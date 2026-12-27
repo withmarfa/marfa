@@ -673,7 +673,7 @@ export interface paths {
         };
         /**
          * List tags
-         * @description Returns every tag in use on the active items you can read, with the number of items that carry it. Sorted by count, highest first, then by tag.
+         * @description Returns the tags in use on the active items you can read, each with the number of items that carry it. Sorted by count, highest first, then by tag. A page ends only by its size, so it holds every tag unless they come to more than 4 MiB.
          */
         get: operations["listTags"];
         put?: never;
@@ -698,7 +698,7 @@ export interface paths {
         get: operations["getItemExtension"];
         /**
          * Replace an extension namespace
-         * @description Replaces the data in one extension namespace on the item, and returns the namespaces you can read. Marfa announces `metadata.changed`.
+         * @description Replaces the data in one extension namespace on the item, and returns the namespaces you can read. An item's extensions can come to 16 MiB together. Marfa announces `metadata.changed`.
          */
         put: operations["replaceItemExtension"];
         post?: never;
@@ -6223,11 +6223,11 @@ export interface components {
             /** @description The start, in UTC, of the computed occurrence this stored exception takes the place of. Present only on an exception. */
             replaces?: string;
         };
-        /** @description A page holding every tag. */
+        /** @description A page of tags with their counts, highest count first. */
         TagCountPage: {
-            /** @description Every tag. */
+            /** @description The tags on this page. */
             data: components["schemas"]["TagCount"][];
-            /** @description Always `null`: Marfa returns every tag in one page. */
+            /** @description Pass as `cursor` for the next page; `null` on the last. A page can be short, or empty, with a cursor still to follow, so a walk stops on `null` and never on a short page. */
             next_cursor: string | null;
         };
         /** @description A tag, and how many items carry it. */
@@ -20883,14 +20883,17 @@ export interface operations {
     };
     listTags: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The `next_cursor` from the previous page. Leave it out to get the first page. */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Returns each tag and its count. */
+            /** @description Returns a page of tags, each with its count. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -20916,7 +20919,7 @@ export interface operations {
                     "application/json": components["schemas"]["TagCountPage"];
                 };
             };
-            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take. */
+            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take, or `cursor` is malformed or came from another listing. */
             400: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -21225,7 +21228,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `validation_error`: the body is not a JSON object, its JSON is longer than 102,400 characters, or `read_revision` is named more than once or is not a revision Marfa returns.
+             * @description - `validation_error`: the body is not a JSON object, its JSON is longer than 102,400 characters, the item's extensions would come to more than 16 MiB together, or `read_revision` is named more than once or is not a revision Marfa returns.
              *     - `invalid_id`: the ID is not a valid item ID.
              *     - `invalid_properties`: the body holds a whole number a 64-bit float can't keep.
              */

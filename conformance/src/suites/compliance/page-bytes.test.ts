@@ -4,9 +4,12 @@ import type { TestContext } from "../../client/types.js";
 import {
   cleanup,
   createTestContext,
+  getClientFromEnv,
   trackEdge,
   trackEdgeType,
   trackItem,
+  trackKey,
+  trackType,
   trackView,
 } from "../../utils/setup.js";
 
@@ -312,6 +315,87 @@ describe("a page of large records", () => {
         small.flatMap((page) => page.data.map((held) => held.id)),
       );
     }
+  }, 60_000);
+
+  it("of tags ends by its size, and the next one continues by count and then by tag", async () => {
+    // A type and a key of its own, so the list holds only these tags.
+    const type = `user.page-tags-${ctx.runId}`;
+    const registered = await client.registerType({
+      id: type,
+      fields: { title: { type: "string" } },
+    } as never);
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    trackType(ctx, type);
+    const minted = await getClientFromEnv().client.createKey({
+      label: `${ctx.source}-tags`,
+      source: `${ctx.source}-tags`,
+      type_permissions: { [type]: "write" },
+    });
+    expect(minted.status, JSON.stringify(minted.error)).toBe(201);
+    trackKey(ctx, minted.data.id);
+    const mine = (path: string, body?: unknown) =>
+      fetch(`${apiUrl}${path}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          authorization: `Bearer ${minted.data.key}`,
+          "content-type": "application/json",
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+
+    // A tag at its longest, of four bytes a character: 9,000 come to more than a page.
+    const [sets, twice, each] = [90, 40, 100];
+    const tagsOf = (set: number) =>
+      Array.from({ length: each }, (_, at) => {
+        const own = `${String((set * 7) % sets).padStart(2, "0")}-${String(at)}-`;
+        return own + "\u{1F600}".repeat(128 - own.length);
+      });
+    const all = Array.from({ length: sets }, (_, set) => tagsOf(set));
+    const made = await mine("/items/bulk", {
+      items: [...all, ...all.slice(0, twice)].map((tags) => ({
+        type,
+        properties: { title: "tagged" },
+        tags,
+      })),
+    });
+    const text = await made.text();
+    expect(made.status, text.slice(0, 500)).toBe(200);
+    const { results } = JSON.parse(text) as { results: { id: string }[] };
+    for (const { id } of results) trackItem(ctx, id);
+
+    const read: Page[] = [];
+    let cursor: string | null = null;
+    do {
+      const answered = await mine(
+        cursor === null ? "/tags" : `/tags?cursor=${cursor}`,
+      );
+      const body = await answered.text();
+      expect(answered.status, body.slice(0, 500)).toBe(200);
+      read.push(JSON.parse(body) as Page);
+      if (read.length === 1) {
+        expect(Buffer.byteLength(body)).toBeGreaterThan(PAGE_BYTES);
+        expect(Buffer.byteLength(body)).toBeLessThan(PAGE_BYTES + 20_000);
+      }
+      cursor = read.at(-1)!.next_cursor;
+    } while (cursor !== null && read.length < 9);
+    expect(read).toHaveLength(2);
+    const counted = (from: string[][], count: number) =>
+      from
+        .flat()
+        .sort()
+        .map((tag) => ({ tag, count }));
+    expect(read.flatMap((page) => page.data)).toEqual([
+      ...counted(all.slice(0, twice), 2),
+      ...counted(all.slice(twice), 1),
+    ]);
+
+    const other = await send("GET", `/items?source=${ctx.source}&limit=1`);
+    const { next_cursor } = (await other.json()) as Page;
+    const refused = await mine(`/tags?cursor=${next_cursor!}`);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "validation_error", details: { field: "cursor" } },
+    });
   }, 60_000);
 
   it("holds a record larger than a page's bytes alone, and never holds none", async () => {

@@ -217,7 +217,7 @@ where
     Ok(Sliced { first, rest })
 }
 
-/// A listing with no cursor: what it lists, read first, and then the record of each.
+/// What a listing with no cursor holds, read a record at a time.
 pub(crate) trait Listing: Send + 'static {
     type Named: Send + 'static;
 
@@ -232,25 +232,24 @@ pub(crate) async fn listed<L: Listing>(
     caller: &Caller,
     listing: L,
 ) -> Result<Sliced> {
-    let mut left = Vec::new().into_iter().peekable();
+    let mut left = Vec::new().into_iter();
     let mut held = 0;
     sliced(app, caller, move |read, slice| {
         if slice.is_first {
-            left = listing.named(read)?.into_iter().peekable();
+            left = listing.named(read)?.into_iter();
             slice.text.push_str("{\"data\":[");
         }
-        while left.peek().is_some() {
-            if slice.is_full() {
-                return Ok(false);
-            }
-            let Some(named) = left.next() else { break };
+        while !slice.is_full() {
+            let Some(named) = left.next() else {
+                slice.text.push_str("],\"next_cursor\":null}");
+                return Ok(true);
+            };
             if let Some(record) = listing.record(read, &named)? {
                 slice.record(held, &number::json(&record));
                 held += 1;
             }
         }
-        slice.text.push_str("],\"next_cursor\":null}");
-        Ok(true)
+        Ok(false)
     })
     .await
 }
@@ -286,6 +285,29 @@ mod tests {
         assert!(!beside.is_full());
         beside.push((), 1);
         assert!(beside.is_full());
+    }
+
+    #[test]
+    fn the_first_records_are_the_same_whatever_order_they_are_offered_in() {
+        let held = |most: usize, sizes: &[usize], order: &[usize]| {
+            let mut first = Firsts::new(most);
+            for at in order {
+                first.offer(*at, |_| Ok("a".repeat(sizes[*at]))).unwrap();
+            }
+            let left_out = first.left_out;
+            let kept: Vec<usize> = first.in_order().into_iter().map(|(at, _)| at).collect();
+            (kept, left_out)
+        };
+        let half = ANSWER_BYTES / 2;
+        for order in [[0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1]] {
+            assert_eq!(held(9, &[1; 4], &order), (vec![0, 1, 2, 3], 0));
+            assert_eq!(held(2, &[1; 4], &order), (vec![0, 1], 2));
+            assert_eq!(held(9, &[half; 4], &order), (vec![0, 1], 2));
+            assert_eq!(held(9, &[half - 1, half, 1, 1], &order), (vec![0, 1, 2], 1));
+            assert_eq!(held(9, &[2 * ANSWER_BYTES; 4], &order), (vec![0], 3));
+        }
+        assert_eq!(held(9, &[half, half], &[1, 0]), (vec![0, 1], 0));
+        assert_eq!(held(9, &[], &[]), (vec![], 0));
     }
 
     #[tokio::test]

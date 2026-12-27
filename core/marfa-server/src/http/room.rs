@@ -29,8 +29,7 @@ const RETRY_AFTER_SECONDS: i64 = 5;
 /// has four bytes for each of these, which only lists of one- and two-digit numbers are under.
 const MAX_VALUES: usize = 4 * 1024 * 1024;
 
-/// What a write holds for its answer until it has one. Eight at once keep the one writer busy, and
-/// no more than eight answers can come out larger than the room that is left.
+/// What a write holds for its answer until it has one. Eight at once keep the one writer busy.
 const WRITE_ANSWER_BYTES: usize = 8 * 1024 * 1024;
 
 /// What only reads, so that it can be run again. It reads with a body to name what it reads.

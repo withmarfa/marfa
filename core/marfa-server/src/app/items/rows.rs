@@ -1287,8 +1287,7 @@ pub(super) fn of_types(
     types: &[String],
     after: Option<&Position>,
     limit: i64,
-    mut take: impl FnMut(Item) -> Result<bool>,
-) -> Result<()> {
+) -> Result<Vec<Item>> {
     let bound = if after.is_some() {
         "(created_at, id) > (?2, ?3)"
     } else {
@@ -1299,14 +1298,13 @@ pub(super) fn of_types(
          ORDER BY created_at, id LIMIT ?4"
     );
     let (at, id) = after.map_or((None, None), |(at, id)| (Some(at), Some(id)));
-    let mut statement = tx.prepare_cached(&sql)?;
-    let types = serde_json::json!(types).to_string();
-    for row in statement.query_map(params![types, at, id, limit], item_of)? {
-        if !take(row?)? {
-            break;
-        }
-    }
-    Ok(())
+    Ok(tx
+        .prepare_cached(&sql)?
+        .query_map(
+            params![serde_json::json!(types).to_string(), at, id, limit],
+            item_of,
+        )?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 pub(super) fn held_names(

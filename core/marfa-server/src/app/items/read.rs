@@ -5,7 +5,7 @@ use std::cmp;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use marfa_rules::{names, number};
+use marfa_rules::names;
 use rusqlite::Transaction;
 use serde_json::{Value, json};
 
@@ -1061,7 +1061,7 @@ impl<'a, 'c> Reader<'a, 'c> {
         &self,
         listing: Listing,
         trashed: bool,
-        shown: impl Fn(&Item) -> Result<(T, usize)>,
+        shown: impl Fn(&Item) -> Result<T>,
     ) -> Result<(Vec<T>, Option<String>)> {
         let q = listing.q.trim().to_lowercase();
         let named = json!(["summaries", listing.type_id, q, trashed]);
@@ -1115,8 +1115,7 @@ impl<'a, 'c> Reader<'a, 'c> {
                     if page.is_full() {
                         return Ok(false);
                     }
-                    let (record, bytes) = shown(&row)?;
-                    page.push(record, bytes);
+                    page.push(shown(&row)?, 0);
                     last = after.clone();
                     Ok(true)
                 },
@@ -1144,31 +1143,23 @@ impl Reader<'_, '_> {
         let after = cursor
             .map(|cursor| self.cursors.open_at(&scope, cursor))
             .transpose()?;
-        let mut page = Page::new(limit);
-        let mut last = None;
-        rows::of_types(
-            self.tx,
-            types,
-            after.as_ref(),
-            limit.saturating_add(1),
-            |row| {
-                if page.is_full() {
-                    return Ok(false);
-                }
+        let mut page = rows::of_types(self.tx, types, after.as_ref(), limit.saturating_add(1))?;
+        let more = page.len() as i64 > limit;
+        page.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        let next = match page.last().filter(|_| more) {
+            Some(row) => Some(self.cursors.issue_at(&scope, &row.created_at, &row.id)?),
+            None => None,
+        };
+        let data = page
+            .iter()
+            .map(|row| {
                 let mut summary =
-                    summary_of(self.tx, &self.catalog, &row, &self.links, &self.caller)?;
+                    summary_of(self.tx, &self.catalog, row, &self.links, &self.caller)?;
                 summary["state"] = json!(row.state);
-                let bytes = number::json(&summary).len();
-                page.push(summary, bytes);
-                last = Some((row.created_at, row.id));
-                Ok(true)
-            },
-        )?;
-        let next = last
-            .filter(|_| page.more)
-            .map(|(at, id)| self.cursors.issue_at(&scope, &at, &id))
-            .transpose()?;
-        Ok((page.records, next))
+                Ok(summary)
+            })
+            .collect::<Result<Vec<Value>>>()?;
+        Ok((data, next))
     }
 }
 
@@ -1179,13 +1170,8 @@ pub(super) fn types_walk(
     limit: usize,
     taken: &mut HashSet<String>,
 ) -> Result<Vec<plan::Purging>> {
-    let mut found = Vec::new();
-    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-    rows::of_types(tx, types, None, limit, |row| {
-        found.push(row);
-        Ok(true)
-    })?;
-    plan::rows_walk(tx, found, taken)
+    let rows = rows::of_types(tx, types, None, i64::try_from(limit).unwrap_or(i64::MAX))?;
+    plan::rows_walk(tx, rows, taken)
 }
 
 pub(crate) struct Walked {
@@ -1249,16 +1235,9 @@ pub fn counts_of_types(
 pub async fn summaries(app: &App, caller: &Caller, listing: Listing) -> Result<String> {
     reading(app, caller, move |read| {
         let (data, next) = read.named_page(listing, false, |row| {
-            let summary = summary_of(read.tx, &read.catalog, row, &read.links, &read.caller)?;
-            let text = summary.to_string();
-            let bytes = text.len();
-            Ok((text, bytes))
+            summary_of(read.tx, &read.catalog, row, &read.links, &read.caller)
         })?;
-        Ok(format!(
-            "{{\"data\":[{}],\"next_cursor\":{}}}",
-            data.join(","),
-            json!(next)
-        ))
+        Ok(json!({ "data": data, "next_cursor": next }).to_string())
     })
     .await
 }
@@ -1282,15 +1261,12 @@ pub async fn bin(app: &App, caller: &Caller, listing: Listing) -> Result<String>
             summary["trashed_by"] = json!(row.trashed_by);
             summary["eligible_for_deletion_at"] =
                 json!(eligible_at(row.retained_from.as_deref(), retention_days)?);
-            let text = summary.to_string();
-            let bytes = text.len();
-            Ok((text, bytes))
+            Ok(summary)
         })?;
-        Ok(format!(
-            "{{\"data\":[{}],\"next_cursor\":{},\"retention_days\":{retention_days}}}",
-            data.join(","),
-            json!(next)
-        ))
+        Ok(
+            json!({ "data": data, "next_cursor": next, "retention_days": retention_days })
+                .to_string(),
+        )
     })
     .await
 }
@@ -1301,7 +1277,7 @@ pub async fn bin_selection(
     listing: Listing,
 ) -> Result<(Vec<(String, i64)>, Option<String>)> {
     reading(app, caller, move |read| {
-        read.named_page(listing, true, |row| Ok(((row.id.clone(), row.version), 0)))
+        read.named_page(listing, true, |row| Ok((row.id.clone(), row.version)))
     })
     .await
 }
@@ -1375,7 +1351,7 @@ pub async fn purge_preview(app: &App, caller: &Caller, choosing: Choosing) -> Re
                 limit,
                 cursor,
             };
-            read.named_page(listing, true, |row| Ok((row.id.clone(), 0)))
+            read.named_page(listing, true, |row| Ok(row.id.clone()))
         };
         let (ids, next_cursor, plan) = match choosing {
             Choosing::Ids(asked) => {
