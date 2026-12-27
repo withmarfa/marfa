@@ -1543,7 +1543,7 @@ fn link(id: &str, app: bool, open: bool, remote: &Remote, out: &Printer) -> Resu
     })?;
     let answer = remote.json(&get_request(id, &[]))?;
     let item = answer.get("item").unwrap_or(&Value::Null);
-    let web_url = || item_link(item, "web_url", &["http", "https"]);
+    let web_url = || item_link(item, "web_url", super::WEB);
     let app_url = || item_link(item, "app_url", &["marfa"]);
     let wanted = if app { app_url()? } else { web_url()? };
     let shown = if out.json {
@@ -1569,19 +1569,13 @@ fn link(id: &str, app: bool, open: bool, remote: &Remote, out: &Printer) -> Resu
     Ok(())
 }
 
-/// A link the server put on an item, kept only if it is one address in a scheme
-/// it may hand over: the opener and the terminal take what it says.
 fn item_link(item: &Value, name: &str, schemes: &[&str]) -> Result<String, CliError> {
     let link = item.get(name).and_then(Value::as_str).ok_or_else(|| {
         CliError::Invalid(
             "the server gives no item links: it needs a newer release of Marfa".into(),
         )
     })?;
-    let plain = url::Url::parse(link).is_ok_and(|parsed| schemes.contains(&parsed.scheme()))
-        && !link
-            .chars()
-            .any(|c| c.is_whitespace() || output::needs_escape(c));
-    if plain {
+    if super::is_link(link, schemes) {
         Ok(link.to_string())
     } else {
         let expected = match schemes {

@@ -1,18 +1,12 @@
 import { createServer } from "node:http";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cleanup, trackItem } from "../../utils/setup.js";
 import { tempFolder } from "../../utils/temp-folder.js";
-import { cliContext, unique } from "./harness.js";
+import { cliContext, systemOpener, unique } from "./harness.js";
 import type { CliContext, ItemEnvelope } from "./harness.js";
 
 // Listeners of this file's own: the real server answers every item with both links, so one without them, or from another address, is a listener.
@@ -76,20 +70,8 @@ async function serving(
   };
 }
 
-function opener(name: string, status: number): { path: string; seen: string } {
-  const folder = join(dir, name);
-  mkdirSync(folder);
-  const seen = join(folder, "seen");
-  for (const program of ["open", "xdg-open"]) {
-    const file = join(folder, program);
-    writeFileSync(
-      file,
-      `#!/bin/sh\nprintf '%s' "$1" > '${seen}'\nexit ${String(status)}\n`,
-    );
-    chmodSync(file, 0o700);
-  }
-  return { path: folder, seen };
-}
+const opener = (name: string, status: number) =>
+  systemOpener(join(dir, name), status);
 
 describe("an item's link from the terminal", () => {
   it("prints the web_url of an item alone on one line, from the sign-in address and not the API address", async () => {
