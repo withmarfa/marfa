@@ -7,6 +7,7 @@ use super::queue::{queued_write, read_writes};
 use super::reach::{edge_write_ends, let_go_of_ends};
 use super::rows::remove_item;
 use super::stamps::{Owed, owe_read_back, settle_read_back};
+use super::under_key::edge_writes_judged_by;
 use super::verdicts::{RECEIPT_PENDING, held_for, take_out};
 use super::write_state::{WRITE_STATE, forget_write_state};
 use crate::error::CoreError;
@@ -172,7 +173,7 @@ pub(super) fn forget_answered_inner(
 ) -> Result<usize, CoreError> {
     let mut cleared = 0;
     loop {
-        let pass = forget_answered_once(conn, only, except)?;
+        let pass = forget_answered_once(conn, only, except, clean_effects)?;
         if pass == 0 {
             if clean_effects {
                 for prefix in WRITE_STATE.into_iter().chain(["dead_effect/"]) {
@@ -196,6 +197,7 @@ fn forget_answered_once(
     conn: &Connection,
     only: Option<&str>,
     except: Option<&str>,
+    clearing: bool,
 ) -> Result<usize, CoreError> {
     let free = content_free_kinds();
     // Kept while an unanswered or releasable row names it, which would
@@ -225,11 +227,12 @@ fn forget_answered_once(
             ":dead": Verdict::Dead.as_str(),
         },
     )?;
-    let needed = serde_json::to_string(
-        &answered_uploads_needed(conn)?
-            .into_keys()
-            .collect::<Vec<_>>(),
-    )?;
+    let mut needed: Vec<String> = answered_uploads_needed(conn)?.into_keys().collect();
+    // A count of what is unsent lists no answered write, and is also made of a store whose queue names the ends of an edge otherwise.
+    if clearing {
+        needed.extend(edge_writes_judged_by(conn)?);
+    }
+    let needed = serde_json::to_string(&needed)?;
     Ok(unreleasable
         + conn.execute(
             &format!(

@@ -65,13 +65,26 @@ async function stalledSubscriber(
     // The response ends with its last chunk; the connection may stay open.
     if (terminated()) ended?.();
   });
-  socket.pause();
+  // A write made after this frame is one the stream has to deliver.
+  const opened = new Promise<void>((resolve, reject) => {
+    const look = (): void => {
+      if (!Buffer.concat(chunks).includes("event: stream_cursor\n")) return;
+      socket.off("data", look);
+      socket.pause();
+      resolve();
+    };
+    socket.on("data", look);
+    socket.once("close", () => {
+      reject(new Error("the stream closed before its stream_cursor"));
+    });
+  });
   socket.write(
     `GET ${url.pathname.replace(/\/$/, "")}/events HTTP/1.1\r\n` +
       `Host: ${url.host}\r\n` +
       `Authorization: Bearer ${apiKey}\r\n` +
       "Accept: text/event-stream\r\n\r\n",
   );
+  await opened;
   const readAll = (): Promise<{ text: string; terminated: boolean }> =>
     new Promise((resolve, reject) => {
       ended = () => {
@@ -111,8 +124,6 @@ describe("a reader that stops reading", () => {
   }) => {
     const { socket, readAll } = await stalledSubscriber(apiUrl, apiKey);
     try {
-      // The subscription settles before the writes it has to fall behind on.
-      await new Promise((r) => setTimeout(r, 300));
       const writtenIds: string[] = [];
       let last = "";
       for (let written = 0; written < WRITTEN; written += 10 * BODY.length) {
@@ -134,8 +145,9 @@ describe("a reader that stops reading", () => {
         }
       }
 
-      // The reader takes nothing for longer than a ping interval.
-      await new Promise((r) => setTimeout(r, PING_MS + 5_000));
+      // The reader's system can take a last piece some seconds after the reader stops, and the
+      // limit counts from it.
+      await new Promise((r) => setTimeout(r, PING_MS + 15_000));
 
       // Reading now reaches the end of the stream: the server closed it, and
       // would otherwise hold it open for good.
@@ -213,7 +225,6 @@ describe("a reader that stops reading", () => {
         fresh.workingKey,
       );
       try {
-        await new Promise((r) => setTimeout(r, 300));
         for (let written = 0; written < WRITTEN; written += 10 * BODY.length) {
           const r = await writer.bulkItems(
             Array.from({ length: 10 }, (_, i) =>

@@ -16,6 +16,7 @@ pub mod environment;
 pub mod error;
 pub mod filter;
 pub mod fingerprint;
+mod fit;
 pub mod folder;
 pub mod folder_access;
 pub mod grammar;

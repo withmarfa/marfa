@@ -2200,6 +2200,20 @@ When `marfa plugins index` is given a folder of bundles, the CLI MUST write `plu
 
 **Tests:** `device/plugins-check.test.ts › builds a source folder into a bundle stamped with its version, and writes an index naming its SHA-256`.
 
+### `cli/plugins-list-plain`
+
+When `marfa plugins list` prints without `--json`, the CLI MUST print one row for each plugin holding only its name, its version, whether it has a connector and its assigned host: the host's name, its ID where `GET /connector-hosts` does not give the name, or `none` for a connector no host runs.
+
+**Reason:** the manifest is read with `--json`, and a key without `connectors.manage` still lists its plugins.
+
+**Tests:** `cli/connector-hosts.test.ts › lists one row for each plugin, with its version, whether it has a connector and its host's name`.
+
+### `cli/plugins-list-hosts-read`
+
+While no listed connector is assigned to a host, the CLI MUST send no `GET /connector-hosts` for `marfa plugins list`.
+
+**Tests:** `cli/connector-hosts.test.ts › lists one row for each plugin, with its version, whether it has a connector and its host's name`.
+
 ## Connector hosts
 
 ### `cli/hosts-link-printed`
@@ -2222,6 +2236,18 @@ When `marfa plugins install` is given `--host` for a plugin with a connector, th
 
 **Tests:** `cli/connector-hosts.test.ts › installs a plugin with a connector onto a host with --host, and names the one host it could use without it`.
 
+### `cli/plugins-install-host-unknown`
+
+If the `--host` of `marfa plugins install` names no host the instance holds, by ID or by name, or a name that more than one host has, then the CLI MUST refuse with code `invalid` and send no `POST /plugins`.
+
+**Tests:** `cli/connector-hosts.test.ts › installs and updates nothing when --host names no single host`.
+
+### `cli/plugins-install-host-unassigned`
+
+If assigning the connector fails after `marfa plugins install --host` installed the plugin, then the CLI MUST exit as it does for that failure alone, with a message that says the plugin is installed and gives the `marfa plugins assign` command that finishes, keeping `--url`, `--profile` and `--socket`, leaving out `--key`, quoting each word for a shell and naming a host by its ID where its name cannot be typed.
+
+**Tests:** `cli/connector-hosts.test.ts › says the plugin is installed and how to finish when assigning it to --host fails`.
+
 ### `cli/plugins-install-one-host`
 
 When `marfa plugins install` installs a plugin whose connector no host runs, without `--host`, while the instance has exactly one connector host, the CLI MUST name that host in what it prints and assign nothing.
@@ -2242,6 +2268,14 @@ When `marfa plugins remove` removes a plugin with a connector, the CLI MUST prin
 
 **Tests:** `cli/connector-hosts.test.ts › assigns a connector to a host and to none, and says what removing its plugin stops and keeps`.
 
+### `cli/connectors-agreements-plain`
+
+When `marfa connectors agreements list` or `lookup` prints without `--json`, the CLI MUST print each agreement's item, whether it is waiting and when it was written, and not its record.
+
+**Reason:** a record is the connector's own object, read with `--json`.
+
+**Tests:** `cli/connectors.test.ts › holds its registration, keeps its state and agreements, and the operator clears them`.
+
 ## Pausing, running and previewing a connector
 
 ### `cli/plugins-control`
@@ -2249,6 +2283,12 @@ When `marfa plugins remove` removes a plugin with a connector, the CLI MUST prin
 When `marfa plugins pause`, `marfa plugins resume`, `marfa plugins run` or `marfa plugins status` is given a plugin, the CLI MUST send `POST /plugins/{name}/connector/pause`, `POST /plugins/{name}/connector/resume`, `POST /plugins/{name}/connector/run` or `GET /plugins/{name}/connector`, and print the connector's state the server answers.
 
 **Tests:** `cli/connector-control.test.ts › pauses, resumes and runs a connector now, and shows what the owner chose`.
+
+### `cli/plugins-control-host`
+
+When the CLI prints a connector's state without `--json`, the CLI MUST name the assigned host by its name, or by its ID where `GET /connector-hosts` does not give the name, and say that no host is assigned where none is.
+
+**Tests:** `cli/connector-hosts.test.ts › names a connector's host in its state, or says that none is assigned`.
 
 ### `cli/plugins-interval`
 

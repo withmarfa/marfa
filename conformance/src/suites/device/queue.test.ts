@@ -4449,6 +4449,70 @@ describe("an answer the device applies keeps what it has not had answered", () =
     ).toEqual(["/items", `/items/${LANDED}/tags`]);
   });
 
+  it("moves the copy onto the item a create landed on at the next drain, though a catch-up brought that item and nothing else waits, and asks nothing after", async () => {
+    const LANDED = "01a00000-0000-7000-8000-0000000000f6";
+    const theirs = {
+      id: LANDED,
+      version: 1,
+      type: "core.note",
+      tier: "library" as const,
+      properties: { title: "theirs", body: "theirs" },
+      occurred_at: "2026-01-01T00:00:00.000Z",
+      source: "notes",
+      source_id: "caught.md",
+    };
+    const landed = wireItem(theirs);
+    for (const [answer, verdict] of [
+      [answers.upserted(landed), "accepted"],
+      [answers.ancestorUnavailable(theirs, 0), "refused"],
+    ] as const) {
+      harness = await startHarness(`queue-landed-nothing-waits-${verdict}`);
+      const { device, server } = harness;
+      scriptHydration(server, { head: "10", items: held() });
+      expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
+      // The hydration's head read answers once more, then `stream` does.
+      let stream: Answer = copyHeadRead("10");
+      server.copyAnswer("GET", "/events", () => stream);
+      expect((await device.catchUp()).ok).toBe(true);
+      const created = await device.create({
+        type: "core.note",
+        properties: { title: "mine" },
+        source: "notes",
+        sourceId: "caught.md",
+      });
+      if (!created.ok) throw new Error(JSON.stringify(created));
+      const local = created.value.item_id ?? "";
+      let readable = false;
+      scriptWrites(server, {
+        create: [answer],
+        read: [
+          () => (readable ? answers.updated(landed) : answers.serverFault()),
+        ],
+      });
+      expect((await device.drain()).ok).toBe(true);
+      const { edges: _edges, ...row } = landed;
+      stream = copyReplay("11", [copyItemEvent("11", "item.created", row)]);
+      expect((await device.catchUp()).ok).toBe(true);
+      // The witness: the copy holds one item twice until the answer is applied.
+      expect((await device.get(LANDED)).ok, verdict).toBe(true);
+      expect((await device.get(local)).ok, verdict).toBe(true);
+
+      readable = true;
+      expect((await device.drain()).ok).toBe(true);
+      expect((await device.get(local)).ok, verdict).toBe(false);
+      expect((await device.get(LANDED)).ok, verdict).toBe(true);
+      expect(
+        (await queueOf(device)).map((write) => [write.verdict, write.item_id]),
+      ).toEqual([[verdict, LANDED]]);
+
+      const asked = server.requests.length;
+      expect((await device.drain()).ok).toBe(true);
+      expect(server.requests.slice(asked), verdict).toEqual([]);
+      await harness.stop();
+      harness = undefined;
+    }
+  });
+
   it("sends a create carrying a natural key without the id it minted, and holds the item the answer names", async () => {
     harness = await hydratedHarness("queue-keyed-create-id", { items: held() });
     const { device, server } = harness;
@@ -6704,6 +6768,62 @@ describe("an edit behind an edit of the same item", () => {
       ],
       "the other device's body was overwritten by an edit that never read it",
     ).toEqual(["elsewhere", "elsewhere"]);
+  });
+
+  it("bases what is typed over text the server did not take on the version that text was typed on, where it hides another device's", async () => {
+    for (const { taken, withdrawn, asRead } of [
+      { taken: "blocked", withdrawn: false, asRead: false },
+      { taken: "blocked", withdrawn: true, asRead: true },
+      { taken: "refused", withdrawn: false, asRead: true },
+    ]) {
+      const at = `${taken}, withdrawn ${String(withdrawn)}`;
+      const run = await startHarness("typed-over-not-taken");
+      harness = run;
+      const { device, server } = run;
+      scriptHydration(server, { head: "10", items: rows() });
+      const { edges: _edges, ...theirs } = wireItem({
+        id: HELD.id,
+        version: HELD.version + 1,
+        properties: { title: "held", body: "theirs" },
+      });
+      server.copyAnswer(
+        "GET",
+        "/events",
+        copyReplay("11", [copyItemEvent("11", "item.updated", theirs)]),
+      );
+      expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
+      await edit(device, HELD.id, { body: "mine" }, HELD.version);
+      expect((await device.catchUp()).ok).toBe(true);
+      const door = scriptDoor(run, {
+        refuse: (_id, nth) => {
+          if (nth !== 1) return undefined;
+          return taken === "blocked"
+            ? answers.keyReused()
+            : refusal(400, "validation_error", "not an edit this takes");
+        },
+      });
+      elsewhere(door, HELD.id, { body: "theirs" });
+      const first = await drained(device);
+      expect(verdictsOf(first, "update_item", HELD.id), at).toEqual([taken]);
+      const [not] = first.verdicts;
+      if (withdrawn)
+        expect((await device.withdraw(not?.id ?? "")).ok, at).toBe(true);
+      // The witness: the editor names the version that holds their body.
+      const typed = await device.update(HELD.id, {
+        properties: { body: "mine and more" },
+        version: HELD.version + 1,
+        asRead,
+      });
+      expect(typed.ok, JSON.stringify(typed)).toBe(true);
+      const report = await drained(device);
+
+      expect(verdictsOf(report, "update_item", HELD.id), at).toEqual([
+        "conflicted",
+      ]);
+      expect(door.rows.get(HELD.id)?.properties.body, at).toBe("theirs");
+      expect(copies(door), at).toEqual(["mine and more"]);
+      await run.stop();
+    }
   });
 
   it("leaves a change another device makes between two edits for the server to merge or conflict", async () => {

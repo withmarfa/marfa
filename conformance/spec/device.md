@@ -1264,6 +1264,14 @@ When an event carries the version and the `updated_at` of the item the copy hold
 
 **Tests:** `device/catch-up.test.ts › applies a transition, a delete and a restore, none of which move the version`, `› applies a tag write that leaves the version where it was`.
 
+### `device/catch-up-own-conflict`
+
+Where a store follows no folder, while an edit of an item that a device sent is unanswered, when an `item.updated` event gives the item at a later version and otherwise as the copy holds it beneath the edit, a device MUST NOT take that version from the event.
+
+**Reason:** the server answers an edit in conflict by raising the item's version and leaving its content alone, and the event can come before the answer. Taken then, that version would show the edit's text, and show the item without it once the answer came, and a save that names it could not be told to go on from either.
+
+**Tests:** `device/open-editor-live.test.ts › lands what is typed on text just read, where the event of a write came before its answer`.
+
 ### `device/server-item-order`
 
 When a device takes an item from any read of the server, a device MUST NOT replace an item it holds that is later by version and then by `updated_at`.
@@ -2686,7 +2694,7 @@ While a create that names `edges` waits for its answer, or a device owes the rea
 
 ### `device/create-edge-edit-base`
 
-When the answer to a create that named `edges`, or the read `device/create-edges-read-rest` describes, brings the server's edge in place of one the device showed, a device MUST send each delete of that edge, and each edit of it queued on version 0, on version 1 with the fingerprint of an edge of that type between those items with no properties.
+When the answer to a create that named `edges`, or the read `device/create-edges-read-rest` describes, brings the server's edge in place of one the device showed, a device MUST send each delete of that edge, and each edit of it queued on version 0, other than those `queue-and-verdicts/removal-overtaken` settles, on version 1 with the fingerprint of an edge of that type between those items with no properties.
 
 **Reason:** a create makes its edges with no properties, and that is how the copy showed them. A create that lands on an item by its natural key can name an edge the item holds already, and the server then refuses the write `409 version_conflict` where that edge holds another writer's properties, which the copy never showed. An edge has no history and no place in the bin, so a delete taken there would lose them for good.
 
@@ -8746,7 +8754,7 @@ A body written through a working copy is read by the rule a folder reads a Markd
 
 ### `device/body-edges`
 
-When a create or an edit through a working copy changes an item's body, a device MUST queue the edges that the links and embeds of the change name, at the write or, where `device/body-older-version` or `device/body-not-whole` says, once the server answers it.
+When a create or an edit through a working copy changes an item's body, a device MUST queue the edges that the links and embeds of the change name, at the write or, where `device/body-older-version`, `device/body-not-whole` or `device/body-edge-from-copy` says, once the server answers it.
 
 **Reason:** an app on a binding or the command line has no folder, so without this a link it saves names nothing, and every app would need its own copy of the rule.
 
@@ -9017,6 +9025,14 @@ When an edit moves an item to another type, a device MUST read the body before t
 **Reason:** a body that a retype only moves makes no change to the item's edges.
 
 **Tests:** `device/body-edges-live.test.ts › reads a retyped item's body in the property its new type keeps it in`.
+
+### `device/body-edge-from-copy`
+
+When an edit sent to a conflicted copy (`queue-and-verdicts/edit-follows-copy`, `queue-and-verdicts/own-text-copy`) changes its body, a device MUST queue the edges that the links and embeds of the change name from the conflicted copy, once the server has answered the edit and the working copy holds the conflicted copy.
+
+**Reason:** the server draws a conflicted copy's edges only as it makes the copy, and the text is the conflicted copy's from then on.
+
+**Tests:** `device/body-edges-live.test.ts › draws the links of text sent to a conflicted copy from that copy`.
 
 ### `device/body-older-version`
 

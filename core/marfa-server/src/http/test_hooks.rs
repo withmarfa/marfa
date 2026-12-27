@@ -55,7 +55,9 @@ pub async fn move_clock(State(app): State<Arc<App>>, body: JsonBody) -> Answer {
         (Some(advance), None, None) if only => {
             let ms = advance.as_u64().ok_or_else(one_of)?;
             app.clock.advance(ms).map_err(refused)?;
-            app.db.write(Write::own(), |_| Ok(())).await?;
+            // Kept by name: a job that changes no row commits nothing and wakes nothing.
+            let clock = app.clock.clone();
+            app.db.write(Write::own(), move |tx| clock.keep(tx)).await?;
         }
         (None, Some(jump), None) if only => {
             let ms = jump.as_i64().ok_or_else(one_of)?;

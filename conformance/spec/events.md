@@ -1094,7 +1094,7 @@ If a client opens `GET /events` with a key that has been revoked, then the serve
 
 If a stream's reader takes nothing for a ping interval, 30 seconds, while the server holds a frame for it, then the server MUST close the stream.
 
-**Reason:** a stalled reader would otherwise hold the server's connection and the stream's task without end. The server keeps no copy of what the reader did not take, so the reader reconnects from the last id it took and the log serves the rest.
+**Reason:** a stalled reader would otherwise hold the server's connection and the stream's task without end. The server keeps no copy of what the reader did not take, so the reader reconnects from the last id it took and the log serves the rest. A reader takes bytes when its own system does, as `instance/unread-response-ends` says.
 
 **Tests:** `compliance/stream-stalled-reader.test.ts › is closed once it has taken nothing for a ping interval, and resumes from the last id it took`.
 

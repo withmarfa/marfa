@@ -194,10 +194,6 @@ impl Caller {
             || self.opens_owners(type_id, source)
     }
 
-    pub fn may_hold_agreement(&self, type_id: &str, source: &str) -> bool {
-        self.may_read_type(type_id) || self.mapped_onto(type_id, source)
-    }
-
     pub fn moves_back(&self, from: &str, source: &str, to: &str) -> bool {
         self.mapped(source)
             .is_some_and(|mapped| mapped.returns(from, to))
