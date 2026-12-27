@@ -189,26 +189,40 @@ pub(crate) fn chosen(tx: &Transaction<'_>, plugin: &str) -> Result<Chosen> {
     })
 }
 
-pub(crate) struct Assigned {
+pub(crate) struct Expected {
+    pub plugin: String,
+    pub source: String,
+    pub host: String,
     pub paused: bool,
-    pub expected_from: Option<String>,
+    pub from: Option<String>,
 }
 
-pub(crate) fn assigned(tx: &Transaction<'_>, source: &str) -> Result<Option<Assigned>> {
-    let held: Option<(String, Option<String>)> = tx
-        .prepare_cached(
-            "SELECT plugin, expected_from FROM plugin_connectors \
-             WHERE source = ?1 AND host_id IS NOT NULL",
-        )?
-        .query_row([source], |row| Ok((row.get(0)?, row.get(1)?)))
-        .optional()?;
-    held.map(|(plugin, expected_from)| {
-        Ok(Assigned {
+pub(crate) fn expected(tx: &Transaction<'_>) -> Result<Vec<Expected>> {
+    let mut statement = tx.prepare_cached(
+        "SELECT c.plugin, c.source, h.name, c.expected_from FROM plugin_connectors AS c \
+         JOIN connector_hosts AS h ON h.id = c.host_id ORDER BY c.plugin",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    })?;
+    let mut found = Vec::new();
+    for row in rows {
+        let (plugin, source, host, from): (String, String, String, Option<String>) = row?;
+        found.push(Expected {
             paused: chosen(tx, &plugin)?.paused,
-            expected_from,
-        })
-    })
-    .transpose()
+            plugin,
+            source,
+            host,
+            from,
+        });
+    }
+    Ok(found)
+}
+
+pub(crate) fn expect_from(tx: &Transaction<'_>, source: &str, at: &str) -> Result<()> {
+    tx.prepare_cached("UPDATE plugin_connectors SET expected_from = ?2 WHERE source = ?1")?
+        .execute(params![source, at])?;
+    Ok(())
 }
 
 fn pending_count(tx: &Transaction<'_>, plugin: &str, at: &str) -> Result<i64> {

@@ -245,7 +245,11 @@ it("keeps one registration as its connector moves to another host and its host i
   expect(removed.status, JSON.stringify(removed.error)).toBe(200);
   expect(removed.data).toMatchObject({
     removed: {
-      connector: { source: held.source, key_id: null, registration: held.id },
+      connector: {
+        source: held.source,
+        key_id: null,
+        registrations: [held.id],
+      },
     },
   });
   expect(await registrationsOf(held.source)).toEqual([]);

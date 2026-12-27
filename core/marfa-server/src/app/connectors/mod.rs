@@ -17,7 +17,7 @@ use super::items;
 use super::query::bad_cursor;
 use super::refusal::{Code, Refusal, Result};
 use super::unit::Unit;
-use crate::app::clock::Stamp;
+use crate::app::clock::{BEHIND_MS, Stamp};
 pub use read_only::{ReadOnly, Registry};
 pub use request::{Batch, Lookup, Register, Replace, Run, Take, released};
 pub(crate) use request::{Fields, Stray, invalid, missing, required, text};
@@ -140,6 +140,7 @@ pub async fn register(app: &App, caller: &Caller, request: Register) -> Result<(
                 store::replace(tx, &standing.id, &declared)?;
                 if standing.key_id != key.id {
                     store::clear_hold(tx, &standing.id)?;
+                    super::connector_control::expect_from(tx, &key.source, &unit.at)?;
                 }
                 (standing.id, false)
             }
@@ -178,25 +179,48 @@ pub enum Reason {
     Failed(Option<String>),
     Problems(Vec<String>),
     Quiet,
+    NotStarted { host: String },
 }
 
 pub struct Concern {
-    pub id: String,
+    pub reference: String,
     pub name: String,
     pub reasons: Vec<Reason>,
 }
 
 pub fn concerns(tx: &Transaction<'_>, at: &str) -> Result<Vec<Concern>> {
-    let now = Stamp::read(at)?.ms();
+    let now = Stamp::read(at)?;
+    // Setting a clock right moves it back by seconds, and word that came just before then still counts.
+    let ahead = now.plus_ms(BEHIND_MS)?;
+    let silent = |heard: &[Option<&str>]| -> Result<bool> {
+        let mut latest = None;
+        for at in heard.iter().flatten() {
+            let at = Stamp::read(at)?;
+            if at <= ahead {
+                latest = latest.max(Some(at));
+            }
+        }
+        Ok(latest.is_none_or(|latest| now.ms() - latest.ms() > housekeeping::DAY_MS))
+    };
     let mut found = Vec::new();
-    for registration in store::newest_first(tx)? {
-        let Some(assigned) = super::connector_control::assigned(tx, &registration.source)? else {
+    for expected in super::connector_control::expected(tx)? {
+        let Some(registration) = store::of_source(tx, &expected.source)? else {
+            if !expected.paused && silent(&[expected.from.as_deref()])? {
+                found.push(Concern {
+                    reference: expected.plugin.clone(),
+                    name: expected.plugin,
+                    reasons: vec![Reason::NotStarted {
+                        host: expected.host,
+                    }],
+                });
+            }
             continue;
         };
-        let run = store::last_run(tx, &registration.id)?;
         let mut reasons = Vec::new();
-        if let Some(run) = run.as_ref().filter(|run| run.outcome == "failed") {
-            reasons.push(Reason::Failed(run.error.clone()));
+        if let Some(run) =
+            store::last_run(tx, &registration.id)?.filter(|run| run.outcome == "failed")
+        {
+            reasons.push(Reason::Failed(run.error));
         }
         let problems: Vec<String> = problems(tx, &registration)?
             .into_iter()
@@ -205,22 +229,19 @@ pub fn concerns(tx: &Transaction<'_>, at: &str) -> Result<Vec<Concern>> {
         if !problems.is_empty() {
             reasons.push(Reason::Problems(problems));
         }
-        let mut heard = [
-            Some(registration.updated_at.as_str()),
+        let reported = store::last_reported_by(tx, &registration.id, ahead)?;
+        let heard = [
+            expected.from.as_deref(),
+            Some(registration.registered_at.as_str()),
             registration.last_heartbeat_at.as_deref(),
-            run.as_ref().map(|run| run.reported_at.as_str()),
-            assigned.expected_from.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        .map(|at| Stamp::read(at).map(Stamp::ms));
-        let latest = heard.try_fold(i64::MIN, |latest, at| at.map(|at| latest.max(at)))?;
-        if !assigned.paused && now - latest > housekeeping::DAY_MS {
+            reported.as_deref(),
+        ];
+        if !expected.paused && silent(&heard)? {
             reasons.push(Reason::Quiet);
         }
         if !reasons.is_empty() {
             found.push(Concern {
-                id: registration.id,
+                reference: registration.id,
                 name: registration.name,
                 reasons,
             });
@@ -271,6 +292,7 @@ pub(crate) fn remove_in(unit: &Unit<'_, '_>, id: &str) -> Result<i64> {
         .require_connector_key_or_manager(&registration.key_id)?;
     let runs = store::run_count(unit.tx(), id)?;
     store::delete(unit.tx(), id)?;
+    super::connector_control::expect_from(unit.tx(), &registration.source, &unit.at)?;
     unit.audit("connector", id, Some(json!({ "name": registration.name })))?;
     Ok(runs)
 }
@@ -428,17 +450,14 @@ pub async fn runs(app: &App, caller: &Caller, id: String, window: Window) -> Res
             return Err(not_found());
         }
         let after = match &window.after {
-            Some((reported, seq)) => Some((
-                reported.as_str(),
-                seq.parse::<i64>().map_err(|_| bad_cursor())?,
-            )),
+            Some((_, seq)) => Some(seq.parse().map_err(|_| bad_cursor())?),
             None => None,
         };
         let mut page = store::runs_page(tx, &id, after, window.limit + 1)?;
         let more = page.len() as i64 > window.limit;
         page.truncate(usize::try_from(window.limit).unwrap_or(usize::MAX));
         let next = match page.last().filter(|_| more) {
-            Some(last) => Some(window.next(&secret, &last.reported_at, &last.seq.to_string())?),
+            Some(last) => Some(window.next(&secret, "", &last.seq.to_string())?),
             None => None,
         };
         let data: Vec<Value> = page.iter().map(run_json).collect();

@@ -3977,6 +3977,28 @@ async fn a_schema_48_database_upgrades_through_49_with_one_registration_for_each
         .close()
         .await;
     let conn = Connection::open(&place.file).unwrap();
+    conn.execute(
+        "INSERT INTO connector_hosts (id, name, created_at, updated_at) \
+         VALUES ('host', 'Studio', 'a', 'a')",
+        [],
+    )
+    .unwrap();
+    for (plugin, assigned_to) in [("github", Some("host")), ("rss", None)] {
+        conn.execute(
+            "INSERT INTO plugins (name, version, title, description, mark, maker, marfa, \
+             manifest, edge_types, installed_at, updated_at, fingerprint) \
+             VALUES (?1, '1.0.0', ?1, 'Feeds.', 'lucide:rss', 'Marfa', '0.0.1', '{}', '[]', 'a', \
+             'a', ?2)",
+            [plugin, &"0".repeat(64)],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO plugin_connectors (plugin, source, host_id, created_at, updated_at) \
+             VALUES (?1, ?1, ?2, 'a', 'b')",
+            rusqlite::params![plugin, assigned_to],
+        )
+        .unwrap();
+    }
     // (registration, source, who minted its key, whether the key's row and its audit entry stand)
     let host = Some("host");
     for (n, (id, source, minted_by, row, audited)) in [
@@ -4018,6 +4040,8 @@ async fn a_schema_48_database_upgrades_through_49_with_one_registration_for_each
             [id, source, &day],
         )
         .unwrap();
+        // The clock ran years ahead while the second one reported.
+        let reported = if id == "github 2" { "2028-01-01" } else { &day };
         for run in 0..if source == "github" { 60 } else { 20 } {
             conn.execute(
                 "INSERT INTO connector_runs (id, connector_id, outcome, started_at, finished_at, \
@@ -4025,7 +4049,7 @@ async fn a_schema_48_database_upgrades_through_49_with_one_registration_for_each
                 [
                     &format!("{id} run {run:02}"),
                     id,
-                    &format!("{day}T{:02}:{:02}:00.000Z", run / 10, run % 10),
+                    &format!("{reported}T{:02}:{:02}:00.000Z", run / 10, run % 10),
                 ],
             )
             .unwrap();
@@ -4073,6 +4097,10 @@ async fn a_schema_48_database_upgrades_through_49_with_one_registration_for_each
             .collect::<rusqlite::Result<_>>()
             .unwrap()
     };
+    assert_eq!(
+        texts("SELECT plugin || ' ' || ifnull(expected_from, '') FROM plugin_connectors"),
+        ["github b", "rss "]
+    );
     let kept = ["github 3", "rss 2", "unknown"];
     assert_eq!(texts("SELECT id FROM connectors ORDER BY source"), kept);
     assert_eq!(
@@ -4104,7 +4132,7 @@ async fn a_schema_48_database_upgrades_through_49_with_one_registration_for_each
     let runs = |connector: &str| {
         texts(&format!(
             "SELECT id FROM connector_runs WHERE connector_id = '{connector}' \
-             ORDER BY reported_at DESC, seq DESC"
+             ORDER BY seq DESC"
         ))
     };
     let github = runs("github 3");

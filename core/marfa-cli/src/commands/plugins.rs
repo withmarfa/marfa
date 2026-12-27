@@ -1000,19 +1000,20 @@ fn removed_words(answer: &Value) -> String {
     );
     let removed = &answer["removed"]["connector"];
     if removed.is_object() {
+        let registrations = removed["registrations"].as_array().map_or(0, Vec::len);
         let kept = &answer["kept"]["connector"];
         let agreements = kept["agreements"].as_u64().unwrap_or_default();
         said.push_str(&format!(
-            "; its connector stopped: {}, {}; source {} keeps {} and {agreements} {}",
+            "; its connector stopped: {}, {registrations} {} removed; source {} keeps {} and {agreements} {}",
             if removed["key_id"].is_string() {
                 "its key revoked"
             } else {
                 "no key to revoke"
             },
-            if removed["registration"].is_string() {
-                "its registration removed"
+            if registrations == 1 {
+                "registration"
             } else {
-                "no registration to remove"
+                "registrations"
             },
             removed["source"].as_str().unwrap_or_default(),
             if kept["state"].as_bool() == Some(true) {

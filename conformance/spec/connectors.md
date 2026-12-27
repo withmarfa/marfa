@@ -986,9 +986,11 @@ When the connector's own key or a caller authorized by `connectors.manage` or lo
 
 ### `connectors/runs-newest-first`
 
-When the server lists runs, the server MUST list them newest first by `reported_at`.
+When the server lists runs, the server MUST list the run reported last first, in the order the server recorded them, whatever their `reported_at`.
 
-**Tests:** `compliance/connectors.test.ts › lists runs newest first and names the last on the registration`.
+**Reason:** a clock that ran ahead for a moment dates a run later than the runs reported after it, and the last run is what says whether the connector works.
+
+**Tests:** `compliance/connectors.test.ts › lists runs newest first and names the last on the registration`, `compliance/connector-attention.test.ts › keeps, lists and judges a connector's runs in the order it reported them, though a clock that ran ahead dated some later`.
 
 ### `connectors/runs-limit-default`
 
@@ -1018,15 +1020,15 @@ If `GET /connectors/{id}/runs` names a query key the operation does not declare,
 
 ### `connectors/runs-capped-drop-earliest`
 
-When a registration has 100 runs and a run is reported, the server MUST drop the run reported earliest.
+When a registration has 100 runs and a run is reported, the server MUST drop the run reported first, in the order of `connectors/runs-newest-first`.
 
-**Tests:** `compliance/connectors.test.ts › keeps the last hundred runs`.
+**Tests:** `compliance/connectors.test.ts › keeps the last hundred runs`, `compliance/connector-attention.test.ts › keeps, lists and judges a connector's runs in the order it reported them, though a clock that ran ahead dated some later`.
 
 ### `connectors/last-run`
 
-When the server answers a registration, the server MUST give `last_run` as the newest run in the order of `connectors/runs-newest-first`.
+When the server answers a registration, the server MUST give `last_run` as the run reported last, in the order of `connectors/runs-newest-first`.
 
-**Tests:** `compliance/connectors.test.ts › lists runs newest first and names the last on the registration`.
+**Tests:** `compliance/connectors.test.ts › lists runs newest first and names the last on the registration`, `compliance/connector-attention.test.ts › keeps, lists and judges a connector's runs in the order it reported them, though a clock that ran ahead dated some later`.
 
 ## The hold
 

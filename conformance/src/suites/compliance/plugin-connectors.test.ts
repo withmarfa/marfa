@@ -1032,7 +1032,7 @@ describe("removing a plugin with a connector", () => {
         connector: {
           source,
           key_id: connector.id,
-          registration: registered.data.id,
+          registrations: [registered.data.id],
         },
       },
       kept: {

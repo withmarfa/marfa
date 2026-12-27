@@ -616,7 +616,7 @@ When the server removes a plugin with a connector, the server MUST keep the stat
 
 ### `plugins/remove-connector-answer`
 
-When the server removes a plugin with a connector, the server MUST answer `removed.connector` with its `source`, the `key_id` of the key it revoked or `null`, and `registration` naming the registration it deleted or `null`, and `kept.connector` with its `source`, `state` saying whether the source keeps a state document and `agreements` counting its agreements.
+When the server removes a plugin with a connector, the server MUST answer `removed.connector` with its `source`, the `key_id` of the key it revoked or `null`, and `registrations` listing the `id` of each registration it deleted, and `kept.connector` with its `source`, `state` saying whether the source keeps a state document and `agreements` counting its agreements.
 
 **Reason:** an app's removal sheet shows what goes and what stays.
 

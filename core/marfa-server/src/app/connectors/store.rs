@@ -233,11 +233,23 @@ pub fn heartbeat(tx: &Transaction<'_>, id: &str, at: &str) -> Result<()> {
 pub fn last_run(tx: &Transaction<'_>, connector_id: &str) -> Result<Option<Run>> {
     Ok(tx
         .prepare_cached(
-            "SELECT * FROM connector_runs WHERE connector_id = ?1 \
-             ORDER BY reported_at DESC, seq DESC LIMIT 1",
+            "SELECT * FROM connector_runs WHERE connector_id = ?1 ORDER BY seq DESC LIMIT 1",
         )?
         .query_row([connector_id], run)
         .optional()?)
+}
+
+pub fn last_reported_by(
+    tx: &Transaction<'_>,
+    connector_id: &str,
+    latest: Stamp,
+) -> Result<Option<String>> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT max(reported_at) FROM connector_runs \
+             WHERE connector_id = ?1 AND reported_at <= ?2",
+        )?
+        .query_row(params![connector_id, latest], |row| row.get(0))?)
 }
 
 pub fn insert_run(tx: &Transaction<'_>, kept: usize, report: &Run) -> Result<()> {
@@ -257,8 +269,7 @@ pub fn insert_run(tx: &Transaction<'_>, kept: usize, report: &Run) -> Result<()>
     ])?;
     tx.prepare_cached(
         "DELETE FROM connector_runs WHERE connector_id = ?1 AND seq NOT IN \
-         (SELECT seq FROM connector_runs WHERE connector_id = ?1 \
-          ORDER BY reported_at DESC, seq DESC LIMIT ?2)",
+         (SELECT seq FROM connector_runs WHERE connector_id = ?1 ORDER BY seq DESC LIMIT ?2)",
     )?
     .execute(params![report.connector_id, kept as i64])?;
     Ok(())
@@ -273,16 +284,15 @@ pub fn run_count(tx: &Transaction<'_>, connector_id: &str) -> Result<i64> {
 pub fn runs_page(
     tx: &Transaction<'_>,
     connector_id: &str,
-    after: Option<(&str, i64)>,
+    after: Option<i64>,
     limit: i64,
 ) -> Result<Vec<Run>> {
-    let (reported, seq) = after.unwrap_or(("\u{10ffff}", i64::MAX));
     let mut statement = tx.prepare_cached(
-        "SELECT * FROM connector_runs WHERE connector_id = ?1 \
-         AND (reported_at < ?2 OR (reported_at = ?2 AND seq < ?3)) \
-         ORDER BY reported_at DESC, seq DESC LIMIT ?4",
+        "SELECT * FROM connector_runs WHERE connector_id = ?1 AND seq < ?2 \
+         ORDER BY seq DESC LIMIT ?3",
     )?;
-    let rows = statement.query_map(params![connector_id, reported, seq, limit], run)?;
+    let after = after.unwrap_or(i64::MAX);
+    let rows = statement.query_map(params![connector_id, after, limit], run)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

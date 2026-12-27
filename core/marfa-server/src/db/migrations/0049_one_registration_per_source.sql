@@ -1,6 +1,12 @@
--- When a plugin's connector was last assigned to a host or resumed: its silence counts from no
--- earlier than this.
+-- When a plugin's connector was last expected to start anew: its silence counts from no earlier than
+-- this. Of a connector already assigned, no more is known than that it was by its last change.
 ALTER TABLE plugin_connectors ADD COLUMN expected_from TEXT;
+UPDATE plugin_connectors SET expected_from = updated_at WHERE host_id IS NOT NULL;
+
+-- `seq` counts over every registration's runs, so they keep the order they were reported in when one
+-- registration takes another's.
+DROP INDEX connector_runs_newest;
+CREATE INDEX connector_runs_newest ON connector_runs (connector_id);
 
 -- Foreign keys are off while a migration runs, so each table that hangs off a registration is
 -- cleared by name.
@@ -37,7 +43,7 @@ FROM temp.superseded AS s WHERE connector_runs.connector_id = s.id;
 DELETE FROM connector_runs WHERE seq IN (
     SELECT seq FROM (
         SELECT seq, row_number() OVER (
-            PARTITION BY connector_id ORDER BY reported_at DESC, seq DESC
+            PARTITION BY connector_id ORDER BY seq DESC
         ) AS place
         FROM connector_runs
     ) WHERE place > 100

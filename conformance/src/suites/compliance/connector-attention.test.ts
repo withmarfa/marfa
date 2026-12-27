@@ -7,7 +7,12 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
-import { DAY_MS, HOUR_MS } from "../../utils/moved-clock.js";
+import {
+  DAY_MS,
+  HOUR_MS,
+  jumpClock,
+  MINUTE_MS,
+} from "../../utils/moved-clock.js";
 import { linkedHost } from "../../utils/plugin-connector.js";
 import {
   connectorOn,
@@ -45,9 +50,9 @@ async function connectorConcerns(): Promise<Concern[]> {
   return data.filter((concern) => concern.kind === "connector");
 }
 
-async function said(id: string): Promise<Concern | undefined> {
+async function said(reference: string): Promise<Concern | undefined> {
   const mine = (await connectorConcerns()).filter(
-    (concern) => concern.reference === id,
+    (concern) => concern.reference === reference,
   );
   expect(mine.length).toBeLessThanOrEqual(1);
   return mine[0];
@@ -62,11 +67,26 @@ async function silentFor(ms: number): Promise<void> {
   await server.advanceClock(ms);
 }
 
+async function whileAhead(work: () => Promise<void>): Promise<void> {
+  await jumpClock(server, 365 * DAY_MS);
+  try {
+    await work();
+  } finally {
+    await jumpClock(server, -365 * DAY_MS);
+  }
+}
+
+async function heartbeat(by: MarfaClient, id: string): Promise<void> {
+  const beat = await by.sendConnectorHeartbeat(id);
+  expect(beat.status, JSON.stringify(beat.error)).toBe(200);
+}
+
 async function run(
   by: MarfaClient,
   id: string,
   outcome: "succeeded" | "failed",
   error?: string,
+  summary?: string,
 ): Promise<void> {
   const reported = await by.reportConnectorRun(
     {
@@ -74,6 +94,7 @@ async function run(
       started_at: "2026-01-01T00:00:00.000Z",
       finished_at: "2026-01-01T00:00:01.000Z",
       ...(error === undefined ? {} : { error }),
+      ...(summary === undefined ? {} : { summary }),
     },
     id,
   );
@@ -203,6 +224,124 @@ it("never says a paused connector has gone quiet, still tells its failed run and
   await control(silent, "resume");
   await silentFor(2 * HOUR_MS);
   expect(await said(silent.id)).toMatchObject(QUIET);
+});
+
+it("calls a connector quiet a day after its key first registered, however often that key registers again", async () => {
+  const held = await connectorOn(server, "Restarted");
+  await silentFor(DAY_MS + HOUR_MS);
+  const next = await held.remint();
+  const start = async () => {
+    const started = await next.client.registerConnector({ name: "Restarted" });
+    expect([started.status, started.data.id]).toEqual([200, held.id]);
+  };
+  await start();
+  expect(await said(held.id)).toBeUndefined();
+  for (let half = 0; half < 2; half += 1) {
+    await silentFor(DAY_MS / 2 - MINUTE_MS);
+    await start();
+    expect(await said(held.id)).toBeUndefined();
+  }
+  await silentFor(HOUR_MS);
+  await start();
+  expect(await said(held.id)).toMatchObject(QUIET);
+});
+
+it("takes no time far ahead of the clock as word from a connector, and a clock set back by a minute as no silence", async () => {
+  let held!: RegisteredConnector;
+  let unstarted!: RegisteredConnector;
+  await whileAhead(async () => {
+    unstarted = await connectorOn(server, "Ahead", { register: false });
+    held = await connectorOn(server, "Ahead");
+    await heartbeat(held.client, held.id);
+    await run(held.client, held.id, "succeeded");
+    expect(await said(held.id)).toBeUndefined();
+    expect(await said(unstarted.plugin)).toBeUndefined();
+  });
+  expect(await said(held.id)).toMatchObject(QUIET);
+  expect(await said(unstarted.plugin)).toBeDefined();
+
+  await heartbeat(held.client, held.id);
+  await jumpClock(server, -MINUTE_MS);
+  try {
+    expect(await said(held.id)).toBeUndefined();
+  } finally {
+    await jumpClock(server, MINUTE_MS);
+  }
+  await silentFor(DAY_MS + HOUR_MS);
+  expect(await said(held.id)).toMatchObject(QUIET);
+});
+
+it("keeps, lists and judges a connector's runs in the order it reported them, though a clock that ran ahead dated some later", async () => {
+  const held = await connectorOn(server, "Ordered");
+  const report = (outcome: "succeeded" | "failed", summary: string) =>
+    run(held.client, held.id, outcome, undefined, summary);
+  await whileAhead(async () => {
+    for (let n = 1; n <= 99; n += 1) {
+      await report("succeeded", `ahead ${String(n)}`);
+    }
+    await report("failed", "ahead 100");
+  });
+  expect(await said(held.id)).toMatchObject({
+    title: "Ordered failed its last run",
+  });
+  await report("succeeded", "after");
+  expect(await said(held.id)).toBeUndefined();
+
+  const registration = await owner.getConnector(held.id);
+  expect(registration.data.last_run?.summary).toBe("after");
+  const listed: (string | null | undefined)[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await owner.listConnectorRuns(held.id, { limit: 60, cursor });
+    expect(page.status, JSON.stringify(page.error)).toBe(200);
+    listed.push(...page.data.data.map((one) => one.summary));
+    cursor = page.data.next_cursor ?? undefined;
+  } while (cursor !== undefined);
+  expect(listed).toEqual([
+    "after",
+    ...Array.from({ length: 99 }, (_, n) => `ahead ${String(100 - n)}`),
+  ]);
+});
+
+it("lists a connector with no registration by its plugin, once a day has passed since it was last expected to start", async () => {
+  const held = await connectorOn(server, "Unstarted", { register: false });
+  const host = await owner.getConnectorHost(held.hostId);
+  expect(host.status, JSON.stringify(host.error)).toBe(200);
+  const unstarted = {
+    kind: "connector",
+    reference: held.plugin,
+    title: `The connector of plugin ${held.plugin} hasn't started`,
+    description: `The connector host ${host.data.name} was to start it, but it hasn't registered with this server. Run \`marfa-connector-host status\` on that machine to see why. If that machine no longer runs connectors, choose another host with \`marfa plugins assign ${held.plugin} --host <HOST>\`.`,
+  };
+  await silentFor(DAY_MS - HOUR_MS);
+  expect(await said(held.plugin)).toBeUndefined();
+  await silentFor(2 * HOUR_MS);
+  expect(await said(held.plugin)).toEqual(unstarted);
+  const next = await held.remint();
+  expect(await said(held.plugin)).toEqual(unstarted);
+
+  await control(held, "pause");
+  expect(await said(held.plugin)).toBeUndefined();
+  await control(held, "resume");
+  expect(await said(held.plugin)).toBeUndefined();
+  await silentFor(DAY_MS + HOUR_MS);
+  expect(await said(held.plugin)).toEqual(unstarted);
+
+  const started = await next.client.registerConnector({ name: "Unstarted" });
+  expect(started.status, JSON.stringify(started.error)).toBe(201);
+  expect(await said(held.plugin)).toBeUndefined();
+  await silentFor(DAY_MS + HOUR_MS);
+  expect(await said(started.data.id)).toMatchObject(QUIET);
+  expect(await said(held.plugin)).toBeUndefined();
+
+  // As a connector host does before the next version starts.
+  const deleted = await next.client.deleteConnector(started.data.id);
+  expect(deleted.status, JSON.stringify(deleted.error)).toBe(200);
+  expect(await said(held.plugin)).toBeUndefined();
+  await silentFor(DAY_MS + HOUR_MS);
+  expect(await said(held.plugin)).toEqual(unstarted);
+  await assign(held, null);
+  expect(await said(held.plugin)).toBeUndefined();
 });
 
 it("ends the error of a connector's last run as a sentence, whatever it ends with", async () => {
