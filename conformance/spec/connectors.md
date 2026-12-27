@@ -1276,7 +1276,7 @@ If the server refuses `PUT /connectors/{id}/state`, then the server MUST leave t
 
 ### `connectors/state-own-key-only`
 
-If a caller other than the connector's own key, including an app token or a key holding `connectors.manage`, sends `GET /connectors/{id}/state`, `PUT /connectors/{id}/state`, `POST /connectors/{id}/agreements`, `POST /connectors/{id}/agreements/lookup` `GET /connectors/{id}/agreements` or `GET /connectors/{id}/agreements/purged`, then the server MUST answer `403 forbidden`.
+If a caller other than the connector's own key, including an app token or a key holding `connectors.manage`, sends `GET /connectors/{id}/state`, `PUT /connectors/{id}/state`, `POST /connectors/{id}/agreements`, `POST /connectors/{id}/agreements/lookup`, `GET /connectors/{id}/agreements` or `GET /connectors/{id}/agreements/purged`, then the server MUST answer `403 forbidden`.
 
 **Tests:** `compliance/connector-state.test.ts › keeps state and agreements to the connector's own key`, `compliance/connector-purged-links.test.ts › answers a purged link to its own connector's key alone, and lets no other connector clear it`, `compliance/connector-direct-authority.test.ts › refuses private socket 403 on every own-key read and write`.
 
@@ -1696,7 +1696,7 @@ When a key reads an item again that it could not read for a time, whether by its
 
 ## Purged links
 
-A purged link is the `link` of an agreement whose item was purged, kept for the connector's source until the connector clears it. It proves which record at the service the connector had agreed for the item. It asks for nothing: `item.purged` says that an item was purged and how it came to the bin (`items/purge-announced`), and which purges a connector carries to its service is the connector's own choice.
+A purged link is the `link` of an agreement whose item was purged, kept for the connector's source until the connector clears it. It proves which record at the service the connector had agreed for the item. It asks for nothing: `item.purged` says that an item was purged and carries the marks of a trash by the server or by a cascade (`items/purge-announced`), and which purges a connector carries to its service is the connector's own choice. The event doesn't say that the connector's own key put the item in the bin, and another item can stand for the same record by the time the connector reads the link, so a connector checks both before it deletes the record.
 
 ### `connectors/purged-link-kept`
 

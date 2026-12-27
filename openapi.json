@@ -7706,7 +7706,7 @@
           },
           "source": {
             "type": "string",
-            "description": "The source of that key. The connector's state document and agreements belong to this source."
+            "description": "The source of that key. The connector's state document, agreements and purged links belong to this source."
           },
           "name": {
             "type": "string",
@@ -43776,7 +43776,7 @@
           "Plugins"
         ],
         "summary": "Remove a plugin",
-        "description": "Removes a plugin's install record. Its types and edge types stay, with their items, edges and provenance. A plugin with a connector loses its key and registration; its source keeps its state and agreements.",
+        "description": "Removes a plugin's install record. Its types and edge types stay, with their items, edges and provenance. A plugin with a connector loses its key and registration; its source keeps its state, agreements and purged links.",
         "security": [
           {
             "bearerAuth": []
@@ -67314,7 +67314,7 @@
           "Connectors"
         ],
         "summary": "Delete a connector",
-        "description": "Deletes the connector, its runs and hold, and its inbound endpoints with every delivery they stored. Its state document and agreements stay with its source, for a later key with the same source.",
+        "description": "Deletes the connector, its runs and hold, and its inbound endpoints with every delivery they stored. Its state document, agreements and purged links stay with its source, for a later key with the same source.",
         "security": [
           {
             "bearerAuth": []

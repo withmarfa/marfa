@@ -1048,7 +1048,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a plugin
-         * @description Removes a plugin's install record. Its types and edge types stay, with their items, edges and provenance. A plugin with a connector loses its key and registration; its source keeps its state and agreements.
+         * @description Removes a plugin's install record. Its types and edge types stay, with their items, edges and provenance. A plugin with a connector loses its key and registration; its source keeps its state, agreements and purged links.
          */
         delete: operations["removePlugin"];
         options?: never;
@@ -2160,7 +2160,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a connector
-         * @description Deletes the connector, its runs and hold, and its inbound endpoints with every delivery they stored. Its state document and agreements stay with its source, for a later key with the same source.
+         * @description Deletes the connector, its runs and hold, and its inbound endpoints with every delivery they stored. Its state document, agreements and purged links stay with its source, for a later key with the same source.
          */
         delete: operations["deleteConnector"];
         options?: never;
@@ -6768,7 +6768,7 @@ export interface components {
              * @example 01a1011c-6264-7f44-88f4-78dde6c478dc
              */
             key_id: string;
-            /** @description The source of that key. The connector's state document and agreements belong to this source. */
+            /** @description The source of that key. The connector's state document, agreements and purged links belong to this source. */
             source: string;
             /** @description The connector's name. */
             name: string;
