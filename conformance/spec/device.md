@@ -1344,11 +1344,11 @@ When a device takes an item from any read of the server, a device MUST NOT repla
 
 ### `device/read-back-not-held`
 
-When the read after the answer to a write gives an item the copy does not hold, other than the item a create was answered with, a device MUST leave the item out of the copy until an event brings it in.
+When the read after the answer to a write gives an item the copy does not hold, other than the item a create was answered with where no event has let that item go since the read was asked, a device MUST leave the item out of the copy until an event brings it in.
 
 **Reason:** a held stream applies events while a drain's read is out, so the event that let the item go can be behind the cursor, and nothing later would take the item out again. The event that brings an item in has the device read its edges (`device/catch-up-entering-edges`), which this read does not.
 
-**Tests:** `device/binding-late-answer.test.ts › brings back no item an event let go while the read after an answer was made`, `device/retype-live.test.ts › brings an item its own write returned to the slice back by the event, with its edges`.
+**Tests:** `device/binding-late-answer.test.ts › brings back no item an event let go while the read after an answer was made`, `› brings back no item an event let go while the read after its create was made`, `device/retype-live.test.ts › brings an item its own write returned to the slice back by the event, with its edges`.
 
 ### `device/catch-up-leaves-slice`
 

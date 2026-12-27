@@ -513,12 +513,29 @@ pub(super) fn apply_read_back_unchecked(
         ReadBack::Item {
             id, held: Some(_), ..
         } if !store::item_held(conn, id)? => Ok(()),
-        _ => take_read_back(conn, read),
+        _ => take_whole(conn, read),
     }
 }
 
-/// As `apply_read_back_unchecked`, bringing in the item a create was answered with.
+/// As `apply_read_back_unchecked`, bringing in the item a create was answered with unless it can have been let go since the read was asked.
 pub(super) fn take_read_back(conn: &rusqlite::Connection, read: &ReadBack) -> Result<()> {
+    if let ReadBack::Item {
+        context,
+        id,
+        held: Some(_),
+        ..
+    } = read
+        && !store::item_held(conn, id)?
+        && context.let_go_since(conn)?
+    {
+        // The answer to the create has brought its edges.
+        store::evict_item(conn, id, &store::whole_edge_types(conn)?)?;
+        return Ok(());
+    }
+    take_whole(conn, read)
+}
+
+fn take_whole(conn: &rusqlite::Connection, read: &ReadBack) -> Result<()> {
     match read {
         ReadBack::Nothing | ReadBack::Unread => {}
         ReadBack::Edge {
