@@ -54,7 +54,9 @@ mod usage;
 mod walk;
 pub use access::{MACOS_ASKING, MACOS_REFUSED, access_said, access_title, macos_asks_about};
 pub use beneath::BeneathReport;
-pub use conflicts::{CONFLICT, COPIED, UNCOPIED};
+pub use conflicts::{
+    CONFLICT, COPIED, ConflictSettled, ConflictText, ConflictedFile, ConflictsSettled, UNCOPIED,
+};
 pub(crate) use descent::{descent_broken, descent_shown, descents_broken_by_fill};
 pub use detached::AWAY;
 pub use drain::Drained;

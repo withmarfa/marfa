@@ -194,6 +194,10 @@ fn went_to_a_copy(row: &crate::model::QueuedWrite, item: &str) -> bool {
 
 // Records an edit of the file's item that the drain sent to a conflicted copy (`queue-and-verdicts/edit-follows-copy`).
 fn follow_to_copy(bound: &mut state::Bound, row: &crate::model::QueuedWrite) {
+    let hash = Some(bound.content_hash.as_str());
+    let as_sent = bound.bases.held.iter().any(|generation| {
+        generation.write() == Some(&row.id) && generation.bytes.as_deref() == hash
+    });
     bound.bases.remove_sent(&row.id);
     let fields = basing::named_by(&row.body);
     let (Some(copy), Some(latest)) = (&row.item_id, bound.bases.latest()) else {
@@ -202,6 +206,7 @@ fn follow_to_copy(bound: &mut state::Bound, row: &crate::model::QueuedWrite) {
     let mut sent = latest.apart.clone();
     sent.retain(|field, _| fields.contains(field));
     for apart in sent.values_mut() {
+        apart.owed &= !as_sent;
         let held = apart.copy.take().filter(|held| held.item == *copy);
         apart.copy = Some(InCopy {
             sent: Some(row.id.clone()),
@@ -447,6 +452,18 @@ fn settle_generations(
     Ok(())
 }
 
+// The upload whose refusal refused `row` unsent: the server's reason is its answer.
+fn refused_upload(
+    conn: &rusqlite::Connection,
+    row: &crate::model::QueuedWrite,
+) -> Result<Option<crate::model::QueuedWrite>> {
+    let uploads = crate::store::queued_writes_named(conn, &row.depends_on)?;
+    Ok(uploads.into_iter().find(|upload| {
+        upload.kind == WriteKind::UploadBlob
+            && upload.verdict == Some(crate::model::Verdict::Refused)
+    }))
+}
+
 fn take_off_answered(
     conn: &rusqlite::Connection,
     bound: &mut state::Bound,
@@ -516,8 +533,10 @@ fn take_off_answered(
                 bound.held = over_limit;
             }
             Some(crate::model::Verdict::Refused) if !gone => {
-                let code = verdict.reason.clone().unwrap_or_default();
-                let message = row
+                let upload = refused_upload(conn, row)?;
+                let said = upload.as_ref().unwrap_or(row);
+                let code = said.reason.clone().unwrap_or_default();
+                let message = said
                     .answer
                     .as_deref()
                     .and_then(|answer| serde_json::from_str::<Value>(answer).ok())
@@ -555,6 +574,7 @@ fn take_off_answered(
             Some(
                 crate::model::Verdict::Accepted
                 | crate::model::Verdict::Merged
+                | crate::model::Verdict::Conflicted
                 | crate::model::Verdict::Refused,
             ) => {
                 bound
@@ -562,7 +582,6 @@ fn take_off_answered(
                     .refused
                     .retain(|refused| refused.save >= save || !change.supersedes(&refused.change));
             }
-            Some(crate::model::Verdict::Conflicted) => {}
             Some(crate::model::Verdict::Dead) => continue,
             _ => continue,
         }
@@ -576,6 +595,11 @@ fn take_off_answered(
             bound.edit_line = Some(bound.edit_line.unwrap_or(0).max(line));
         }
     }
+    // A withdrawn write is never answered. One with a line stays, to say the file spent it.
+    bound
+        .writes
+        .queued
+        .retain(|queued| queued.line.is_some() || rows.iter().any(|row| row.id == queued.id));
     bound
         .writes
         .linked
