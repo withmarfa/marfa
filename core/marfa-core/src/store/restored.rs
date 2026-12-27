@@ -264,31 +264,26 @@ fn holds_content(
 
 const READ_AHEAD: &str = "read_ahead/";
 
-fn read_ahead(subject: Subject, id: &str) -> String {
+pub(crate) fn read_ahead(subject: Subject, id: &str) -> String {
     format!("{READ_AHEAD}{}/{id}", subject_name(subject))
-}
-
-/// The items whose row came from an answer or a read, with the events before it not yet taken.
-pub(crate) fn items_read_ahead(conn: &Connection) -> Result<Vec<String>, CoreError> {
-    let noted = super::meta_under(conn, &read_ahead(Subject::Item, ""))?;
-    Ok(noted.into_iter().map(|(id, _)| id).collect())
 }
 
 fn filling(conn: &Connection) -> Result<bool, CoreError> {
     Ok(!super::hydration_complete(conn)? || super::refilling(conn)?)
 }
 
-// Notes a row the copy is about to take with content it does not hold, until the stream is known to have passed it. A fill notes none: it ends by comparing the copy with the server.
+// Notes a row the copy is about to take and does not hold as it is, until the stream is known to have passed it. A fill notes none: it ends by comparing the copy with the server.
 pub(super) fn note_read_ahead(
     conn: &Connection,
     subject: Subject,
     id: &str,
-    version: i64,
+    (version, updated_at): (i64, &str),
     fingerprint: impl FnOnce() -> Option<String>,
 ) -> Result<(), CoreError> {
-    let same_version = stamp(conn, subject, id)?.is_some_and(|held| held.version == version);
+    let unmoved = stamp(conn, subject, id)?
+        .is_some_and(|held| held.version == version && held.updated_at == updated_at);
     if filling(conn)?
-        || (same_version && holds_content(conn, subject, id, version, fingerprint().as_deref()))
+        || (unmoved && holds_content(conn, subject, id, version, fingerprint().as_deref()))
     {
         return Ok(());
     }
@@ -2964,7 +2959,7 @@ mod tests {
     #[test]
     fn an_answer_that_changed_nothing_is_shown_only_by_a_row_the_stream_brought() {
         type Before = fn(&Connection);
-        let cases: [(&str, Before, String, bool); 11] = [
+        let cases: [(&str, Before, String, bool); 12] = [
             (
                 "streamed",
                 |c| streamed(c, "held", 2),
@@ -2994,6 +2989,18 @@ mod tests {
                 |c| {
                     streamed(c, "first", 1);
                     read(c, "held", 2);
+                },
+                unchanged("held", 2),
+                false,
+            ),
+            (
+                "read ahead of the stream after a change of its tags",
+                |c| {
+                    streamed(c, "held", 2);
+                    let mut row = titled("held", 2).item.unwrap();
+                    row.updated_at = "2026-11-19T12:00:00.000Z".into();
+                    let catalog = marfa_rules::catalog::Catalog::empty();
+                    store::put_server_item(c, &row, None, &catalog).unwrap();
                 },
                 unchanged("held", 2),
                 false,

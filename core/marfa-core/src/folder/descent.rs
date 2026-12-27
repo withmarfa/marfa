@@ -6,12 +6,16 @@ use std::collections::{BTreeMap, HashSet};
 use rusqlite::{Connection, params};
 
 use super::pull::{NotWritten, PullReport};
-use super::{CoreError, Folder, Item, ItemState, Result, hold_to_judge, state};
+use super::{CoreError, Folder, Item, Result, hold_to_judge, state};
 use crate::catch_up::ask_unless_stopped;
 use crate::http::Http;
+use crate::model::Subject;
 use crate::store;
 
 const BROKEN: &str = "folder_descent_broken/";
+
+/// The mark of an item that the server is known to have kept as it was before the fill.
+const KEPT: &str = "kept";
 
 const UNASKED: &str = "Marfa can't tell yet whether the item's version on the server was made from the version in this file, so it leaves the file as it is and asks the server again at the next pull";
 
@@ -29,33 +33,65 @@ pub(crate) fn descent_broken(conn: &Connection, item_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Call in the transaction that starts a fill, before it clears a row. `purged` holds the items purged since the copy's last event, or `None` where the log does not show them all. The log withholds the events of an item the key cannot read, so one the copy does not hold counts as purged.
+/// Call in the transaction that starts a fill, before it clears a row. `purged` holds the items purged since the copy's last event, or `None` where the log does not show them all. The log withholds the events of an item the key cannot read, so one the copy does not hold counts as purged. An earlier mark stays, since the file is known from before it.
 pub(crate) fn descents_broken_by_fill(conn: &Connection, purged: Option<&[String]>) -> Result<()> {
     for item_id in purged.into_iter().flatten() {
         descent_broken(conn, item_id)?;
     }
+    if purged.is_none() && store::hydration_complete(conn)? {
+        // What was known of an earlier break says nothing across this one.
+        conn.execute(
+            "UPDATE meta SET value = 'true' WHERE key GLOB ?1 || '*'",
+            [BROKEN],
+        )?;
+    }
     conn.execute(
-        "INSERT OR REPLACE INTO meta (key, value)
-         SELECT ?1 || item_id, 'true'
+        "INSERT OR IGNORE INTO meta (key, value)
+         SELECT ?1 || item_id, COALESCE(
+                  (SELECT COALESCE(row ->> 'updated_at', updated_at)
+                     FROM items LEFT JOIN beneath ON subject = 'item' AND beneath.id = items.id
+                    WHERE ?2 AND items.id = item_id
+                      AND NOT EXISTS (SELECT 1 FROM meta WHERE key = ?3 || item_id)),
+                  'true')
            FROM (SELECT item_id FROM folder_files UNION SELECT item_id FROM folder_carried)
           WHERE ?2 OR item_id NOT IN (SELECT id FROM items)",
-        params![BROKEN, purged.is_none()],
+        params![
+            BROKEN,
+            purged.is_none(),
+            store::restored::read_ahead(Subject::Item, "")
+        ],
     )?;
     Ok(())
 }
 
-/// For an item the server was just found to hold at this version, now or in its history, so the pull asks nothing of a file known as it.
+/// When the server wrote the row that the log had given the copy before the fill. A row read ahead of the log leaves no time: a server put back can have written it since.
+fn written_at(mark: &str) -> Option<i64> {
+    marfa_rules::time::read(mark).ok()
+}
+
+/// For an item whose history the server was just found to hold this version in, so the pull asks nothing of a file known as it.
 pub(crate) fn descent_shown(conn: &Connection, item: &Item) -> Result<()> {
-    let print = item.fingerprint();
-    let shown = state::records_of(conn, &item.id)?.iter().all(|record| {
-        record.bound.bases.last_known().is_some_and(|known| {
-            known.version == item.version && print.is_some() && known.fingerprint == print
-        })
-    });
-    if shown {
+    if files_known_as(conn, item)? {
         store::meta_delete(conn, &broken(&item.id))?;
     }
     Ok(())
+}
+
+fn files_known_as(conn: &Connection, item: &Item) -> Result<bool> {
+    let print = item.fingerprint();
+    Ok(state::records_of(conn, &item.id)?.iter().all(|record| {
+        record.bound.bases.last_known().is_some_and(|known| {
+            known.version == item.version && print.is_some() && known.fingerprint == print
+        })
+    }))
+}
+
+/// The item as the server gave it, without a waiting write laid over it.
+fn served(conn: &Connection, item_id: &str) -> Result<Option<Item>> {
+    Ok(match store::beneath_item(conn, item_id)? {
+        Some(item) => Some(item),
+        None => store::items_by_ids(conn, &[item_id.to_string()])?.pop(),
+    })
 }
 
 pub(super) fn broken_count(conn: &Connection) -> Result<usize> {
@@ -87,21 +123,35 @@ impl Folder {
         context: &crate::reach::Context,
         report: &mut PullReport,
     ) -> Result<HashSet<String>> {
+        self.mark_kept()?;
         let mut unasked = HashSet::new();
         let mut out_of_reach = false;
         let asking: BTreeMap<String, Option<String>> = {
             let conn = self.core.conn()?;
-            let ahead = store::restored::items_read_ahead(&conn)?.into_iter();
-            let marked = store::meta_under(&conn, BROKEN)?.into_iter();
-            ahead
-                .map(|id| (id, None))
-                .chain(marked.map(|(id, mark)| (id, Some(mark))))
-                .collect()
+            let ahead = store::restored::read_ahead(Subject::Item, "");
+            let ahead = store::meta_under(&conn, &ahead)?.into_iter();
+            let mut asking: BTreeMap<_, _> = ahead.map(|(id, _)| (id, None)).collect();
+            for (item_id, mark) in store::meta_under(&conn, BROKEN)? {
+                if state::item_in_folder(&conn, &item_id)? {
+                    asking.insert(item_id, Some(mark));
+                } else {
+                    store::meta_delete(&conn, &broken(&item_id))?;
+                }
+            }
+            asking
         };
         for (item_id, mark) in asking {
             let Some((mut descent, asked)) = self.descent_held(&item_id)? else {
                 continue;
             };
+            // A row the fill kept only for its pin shows nothing of the server.
+            if asked.is_empty()
+                && descent == Descent::Proven
+                && mark.is_some()
+                && !crate::reach::answered(&*self.core.conn()?, &item_id)?
+            {
+                continue;
+            }
             if !asked.is_empty() && descent != Descent::Disproven {
                 let answer = match out_of_reach {
                     true => None,
@@ -126,7 +176,10 @@ impl Folder {
                     unasked.insert(item_id);
                     continue;
                 };
-                descent = descent.max(answer);
+                descent = descent.max(match answer {
+                    Descent::Silent if mark.as_deref() == Some(KEPT) => Descent::Proven,
+                    answer => answer,
+                });
             }
             let mut conn = self.core.conn()?;
             let tx = conn.transaction()?;
@@ -154,14 +207,39 @@ impl Folder {
         Ok(unasked)
     }
 
+    /// `folder-setup/restored-descent-witnessed`: finds the latest row from before the fill that the server still holds as it was. A server put back loses everything after one point, so it kept what it had written by then.
+    fn mark_kept(&self) -> Result<()> {
+        let mut conn = self.core.conn()?;
+        let tx = conn.transaction()?;
+        let mut rows: Vec<_> = store::meta_under(&tx, BROKEN)?
+            .into_iter()
+            .filter_map(|(item_id, mark)| Some((written_at(&mark)?, item_id, mark)))
+            .collect();
+        rows.sort_unstable();
+        let mut kept_until = None;
+        for (at, item_id, mark) in rows.iter().rev() {
+            if let Some(item) = served(&tx, item_id)?
+                && item.updated_at == *mark
+                && crate::reach::answered(&tx, item_id)?
+                && files_known_as(&tx, &item)?
+            {
+                kept_until = Some(*at);
+                break;
+            }
+        }
+        for (_, item_id, _) in rows.iter().take_while(|(at, ..)| Some(*at) <= kept_until) {
+            // One the fill did not bring can have been purged, which an archive can undo.
+            let given = crate::reach::answered(&tx, item_id)?;
+            store::meta_set(&tx, &broken(item_id), if given { KEPT } else { "true" })?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// What the copy shows of the item's descent from the version each file of it is known as, and the versions only the item's history can show. `None` where the copy holds no version from the server.
     fn descent_held(&self, item_id: &str) -> Result<Option<(Descent, Vec<Known>)>> {
         let conn = self.core.conn()?;
-        let item = match store::beneath_item(&conn, item_id)? {
-            Some(item) => Some(item),
-            None => store::items_by_ids(&conn, &[item_id.to_string()])?.pop(),
-        };
-        let Some(item) = item.filter(|item| item.version > 0) else {
+        let Some(item) = served(&conn, item_id)?.filter(|item| item.version > 0) else {
             return Ok(None);
         };
         let (mut descent, mut asked) = (Descent::Proven, Vec::new());
@@ -177,12 +255,11 @@ impl Folder {
                 // Content that came back is the file's, whatever the item held between.
                 Ordering::Less if shown == Descent::Proven => shown,
                 Ordering::Less => match &known.fingerprint {
-                    // The server answers no history of an item in the bin.
-                    Some(print) if item.state != ItemState::Trashed => {
+                    Some(print) => {
                         asked.push((known.version, print.clone()));
                         Descent::Proven
                     }
-                    _ => Descent::Silent,
+                    None => Descent::Silent,
                 },
             });
         }
@@ -213,16 +290,20 @@ fn descent_in_history(http: &Http, item_id: &str, asked: &[Known]) -> Result<Opt
     let mut answers = vec![Descent::Silent; asked.len()];
     let mut cursor: Option<String> = None;
     loop {
-        let (id, after) = (item_id.to_string(), cursor.take());
+        let (id, after) = (item_id.to_string(), cursor.clone());
         let read = ask_unless_stopped(&crate::NEVER_STOPPED, http, move |http| {
-            http.version_page(&id, after.as_deref())
+            match http.version_page(&id, after.as_deref())? {
+                None if after.is_none() => http.first_versions(&id),
+                page => Ok(page),
+            }
         });
         // `device/expire-write-unreadable`
         let Some(page) = crate::restored::heard(read)? else {
             return Ok(Some(Descent::Silent));
         };
         let Some(page) = page else {
-            return Ok(None);
+            // The server answers no later page of an item in the bin.
+            return Ok(cursor.and(answers.into_iter().max()));
         };
         for snapshot in &page.data {
             for ((version, print), answer) in asked.iter().zip(&mut answers) {

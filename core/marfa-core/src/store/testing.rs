@@ -21,6 +21,7 @@ pub(crate) fn put_event_item(
 ) -> crate::Result<bool> {
     let put = put_server_item(conn, item, tags, catalog)?;
     restored::read_ahead_passed(conn, i64::MAX)?;
+    crate::reach::set_listed(conn, &item.id, true)?;
     Ok(put)
 }
 
