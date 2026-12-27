@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
+import type { MarfaEdge } from "../../client/types.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -7,6 +8,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { callTool, connectMcp, toolError } from "../../utils/mcp.js";
+import { expectMatchesSchema } from "../../utils/openapi.js";
 import { clientsFor, DISK_ONLY, runJob } from "../../utils/own-blob-server.js";
 import { ENDED, settled, sourceOf, start } from "../../utils/transfers.js";
 
@@ -77,6 +79,19 @@ async function held(id: string): Promise<{
   const r = await client.getItem(id);
   expect(r.status, JSON.stringify(r.error)).toBe(200);
   return r.data.item as never;
+}
+
+async function underTwiceTheLimit<T>(write: () => Promise<T>): Promise<T> {
+  const limited = async (bytes: number) => {
+    const set = await operator.patchConfig({ max_bulk_request_bytes: bytes });
+    expect(set.status, JSON.stringify(set.error)).toBe(200);
+  };
+  await limited(2 * LIMIT);
+  try {
+    return await write();
+  } finally {
+    await limited(LIMIT);
+  }
 }
 
 const REFUSED = {
@@ -399,18 +414,8 @@ describe("the properties of one item", () => {
   });
 
   it("already past the limit are read whole, and take a write that shortens them or leaves them as they are and none that adds to them", async () => {
-    const raise = async (bytes: number) => {
-      const set = await operator.patchConfig({ max_bulk_request_bytes: bytes });
-      expect(set.status, JSON.stringify(set.error)).toBe(200);
-    };
-    await raise(2 * LIMIT);
     const past = filled(2 * LIMIT - 10, { more: "m".repeat(100) });
-    let item: { id: string; version: number };
-    try {
-      item = await made(past);
-    } finally {
-      await raise(LIMIT);
-    }
+    const item = await underTwiceTheLimit(() => made(past));
     expect((await held(item.id)).properties).toEqual(past);
 
     const longer = await client.updateItem(item.id, {
@@ -434,5 +439,184 @@ describe("the properties of one item", () => {
     expect(shorter.status, JSON.stringify(shorter.error)).toBe(200);
     const now = await held(item.id);
     expect(sizeOf(now.properties)).toBe(sizeOf(past) - 1);
+  });
+});
+
+describe("the properties of one edge", () => {
+  async function drawn(
+    properties: Properties,
+    { type = TYPE, edge_type = "about" } = {},
+  ): Promise<MarfaEdge> {
+    const [from, to] = [await made({}, { type }), await made({}, { type })];
+    const r = await client.createEdge({
+      from_id: from.id,
+      to_id: to.id,
+      edge_type,
+      properties,
+    });
+    expect(r.status, JSON.stringify(r.error)).toBe(201);
+    return r.data.edge;
+  }
+
+  async function stored(id: string): Promise<MarfaEdge> {
+    const r = await client.getEdge(id);
+    expect(r.status, JSON.stringify(r.error)).toBe(200);
+    return r.data.edge;
+  }
+
+  it("take a write that brings them to exactly the limit, and refuse a byte more with 413 request_too_large, leaving the edge as it stood", async () => {
+    const edge = await drawn({ body: "x" });
+    const grown = await client.updateEdge(edge.id, {
+      version: edge.version,
+      properties: filled(LIMIT, { more: "m" }),
+    });
+    expect(grown.status, JSON.stringify(grown.error)).toBe(200);
+    const now = await stored(edge.id);
+    expect(sizeOf(now.properties)).toBe(LIMIT);
+
+    const over = await client.updateEdge(edge.id, {
+      version: now.version,
+      properties: { more: "mm" },
+    });
+    expect(over.status).toBe(413);
+    expect(over.error?.error).toMatchObject(REFUSED);
+    await expectMatchesSchema("PATCH", "/edges/{id}", 413, over.error);
+    expect(await stored(edge.id)).toEqual(now);
+  });
+
+  it("that come to the limit are exported, and restored whole onto another instance", async () => {
+    const type = "user.joined";
+    const registered = await client.registerType({
+      id: type,
+      fields: { body: { type: "string" } },
+    } as never);
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    // Numbers that take another count of digits stored than sent.
+    const exact = filled(LIMIT, { numbers: [1e20, 1e21, 1.5e-7, 1.0] });
+    const edge = await drawn(exact, { type });
+    const archive = await client.exportArchive({ type });
+    expect(archive.status).toBe(200);
+    const target = clientsFor(small);
+    const restored = await target.local.restoreArchive(archive.data);
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    const kept = await target.working.getEdge(edge.id);
+    expect(kept.data.edge.properties).toEqual(exact);
+  });
+
+  const more = { more: "m".repeat(GROWS) };
+  const grow: [string, (edge: MarfaEdge) => Promise<unknown>][] = [
+    [
+      "PATCH /edges/{id}",
+      async ({ id, version }) => {
+        const r = await client.updateEdge(id, { version, properties: more });
+        expect(r.status).toBe(413);
+        return r.error?.error;
+      },
+    ],
+    [
+      "PATCH /edges/{id} that moves an end",
+      async ({ id, version }) => {
+        const r = await client.updateEdge(id, {
+          version,
+          from_id: (await made({})).id,
+          properties: more,
+        });
+        expect(r.status).toBe(413);
+        return r.error?.error;
+      },
+    ],
+    [
+      "an entry of POST /edges/bulk",
+      async ({ from_id, to_id, edge_type }) => {
+        const next = { from_id: to_id, to_id: from_id, edge_type: "about" };
+        const r = await client.bulkEdges({
+          atomic: false,
+          edges: [{ from_id, to_id, edge_type, properties: more }, next],
+        });
+        expect(r.status, JSON.stringify(r.error)).toBe(200);
+        expect(r.data.results.map((entry) => entry.outcome)).toEqual([
+          "errored",
+          "created",
+        ]);
+        return r.data.results[0]!.error;
+      },
+    ],
+    [
+      "an atomic page of POST /edges/bulk",
+      async ({ from_id, to_id, edge_type }) => {
+        const r = await client.bulkEdges({
+          edges: [{ from_id, to_id, edge_type, properties: more }],
+        });
+        expect(r.status).toBe(413);
+        await expectMatchesSchema("POST", "/edges/bulk", 413, r.error);
+        const rolledBack = r.error?.error;
+        expect(rolledBack?.code).toBe("bulk_atomic_rollback");
+        return rolledBack?.details;
+      },
+    ],
+  ];
+
+  it.each(grow)(
+    "are refused past the limit by %s, which leaves the edge as it stood",
+    async (_what, attempt) => {
+      const edge = await drawn(filled(LIMIT - 1_000), {
+        edge_type: "parent-of",
+      });
+      expect(await attempt(edge)).toMatchObject(REFUSED);
+      expect(await stored(edge.id)).toEqual(edge);
+    },
+  );
+
+  it("are refused past the limit by POST /edges, after a duplicate triple, and no edge is made", async () => {
+    const [from, to] = [await made({}), await made({})];
+    const asked = {
+      from_id: from.id,
+      to_id: to.id,
+      edge_type: "about",
+      properties: filled(LIMIT + 1),
+    };
+    const refused = await client.createEdge(asked);
+    expect(refused.status).toBe(413);
+    expect(refused.error?.error).toMatchObject(REFUSED);
+    await expectMatchesSchema("POST", "/edges", 413, refused.error);
+    const listed = await client.listItemEdges(from.id);
+    expect(listed.data.data).toEqual([]);
+
+    const fits = await client.createEdge({ ...asked, properties: {} });
+    expect(fits.status, JSON.stringify(fits.error)).toBe(201);
+    const again = await client.createEdge(asked);
+    expect(again.error?.error).toMatchObject({
+      code: "edge_constraint_violation",
+      details: { constraint: "duplicate" },
+    });
+  });
+
+  it("already past the limit are read whole, and take a write that shortens them or leaves them as they are and none that adds to them", async () => {
+    const past = filled(2 * LIMIT - 10, { more: "m".repeat(100) });
+    const edge = await underTwiceTheLimit(() =>
+      drawn(past, { edge_type: "parent-of" }),
+    );
+    expect((await stored(edge.id)).properties).toEqual(past);
+
+    const longer = await client.updateEdge(edge.id, {
+      version: edge.version,
+      properties: { more: "m".repeat(101) },
+    });
+    expect(longer.status).toBe(413);
+    expect(longer.error?.error).toMatchObject(REFUSED);
+
+    const moved = await client.updateEdge(edge.id, {
+      version: edge.version,
+      from_id: (await made({})).id,
+    });
+    expect(moved.status, JSON.stringify(moved.error)).toBe(200);
+    expect(moved.data.edge.properties).toEqual(past);
+
+    const shorter = await client.updateEdge(edge.id, {
+      version: moved.data.edge.version,
+      properties: { more: "m".repeat(99) },
+    });
+    expect(shorter.status, JSON.stringify(shorter.error)).toBe(200);
+    expect(sizeOf((await stored(edge.id)).properties)).toBe(sizeOf(past) - 1);
   });
 });

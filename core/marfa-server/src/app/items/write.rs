@@ -597,6 +597,34 @@ pub fn ruled(error: RuleError) -> Refusal {
     }
 }
 
+// The limit a restore holds an archived item or edge to: an export and a backup refuse whole where
+// one is past it.
+pub(crate) fn refuse_past_limit(
+    record: &str,
+    properties: &str,
+    held: Option<&str>,
+    limit: usize,
+) -> Result<()> {
+    if properties.len() <= limit {
+        return Ok(());
+    }
+    if let Some(held) = held
+        && properties.len() <= number::object(&parsed(held)?).len()
+    {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        Code::RequestTooLarge,
+        format!(
+            "The {record}'s properties would come to {} bytes, more than the {limit} it can hold, \
+             which `max_bulk_request_bytes` sets.",
+            properties.len()
+        ),
+    )
+    .with_detail("field", "properties")
+    .with_detail("limit_bytes", limit))
+}
+
 pub(crate) fn property_named(path: &str) -> String {
     pointer::dotted(path.strip_prefix("/properties").unwrap_or(path))
 }
@@ -1501,37 +1529,14 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     }
 
     fn insert(&self, row: &NewRow<'_>) -> Result<Item> {
-        self.refuse_past_limit(row.properties, None)?;
+        refuse_past_limit("item", row.properties, None, self.unit.bulk_cap)?;
         rows::insert(self.unit.tx(), row)
     }
 
     fn advance(&self, row: &Item, next: &Landed<'_>) -> Result<Item> {
-        self.refuse_past_limit(next.properties, Some(row))?;
+        let held = Some(row.properties.as_str());
+        refuse_past_limit("item", next.properties, held, self.unit.bulk_cap)?;
         rows::advance(self.unit.tx(), row, &Uuid::now_v7().to_string(), next)
-    }
-
-    // The limit a restore holds an archived item to: an export and a backup refuse whole where one
-    // item is past it.
-    fn refuse_past_limit(&self, properties: &str, held: Option<&Item>) -> Result<()> {
-        let limit = self.unit.bulk_cap;
-        if properties.len() <= limit {
-            return Ok(());
-        }
-        if let Some(held) = held
-            && properties.len() <= number::object(&parsed(&held.properties)?).len()
-        {
-            return Ok(());
-        }
-        Err(Refusal::new(
-            Code::RequestTooLarge,
-            format!(
-                "The item's properties would come to {} bytes, more than the {limit} it can hold, \
-                 which `max_bulk_request_bytes` sets.",
-                properties.len()
-            ),
-        )
-        .with_detail("field", "properties")
-        .with_detail("limit_bytes", limit))
     }
 
     fn release_key(&self, row: &Item) -> Result<()> {

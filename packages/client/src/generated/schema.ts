@@ -7826,7 +7826,7 @@ export interface components {
              */
             max_request_bytes?: number;
             /**
-             * @description The largest body the bulk operations accept, in bytes, the most an item's properties can come to, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line.
+             * @description The largest body the bulk operations accept, in bytes, the most the properties of an item or an edge can come to, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line.
              * @default 16777216
              */
             max_bulk_request_bytes?: number;
@@ -22973,7 +22973,7 @@ export interface operations {
             };
             /**
              * @description - `invalid_id`: the ID is not a valid item ID.
-             *     - `validation_error`: the body names a field the operation doesn't take, `group` names a column the table doesn't declare or a `bucket` its type doesn't take, `time_zone` is not an IANA name, `filter` is malformed, the filter selects more than 100000 rows, or the groups number more than 1000. `details.field` names the field.
+             *     - `validation_error`: the body has an undeclared field, `group` names a column the table doesn't declare or a `bucket` its type doesn't take, `time_zone` isn't an IANA name, `filter` is malformed or selects more than 100000 rows, or the groups number more than 1000 or have keys of more than 4 MiB together. `details.field` names the field.
              */
             400: {
                 headers: {
@@ -24771,7 +24771,10 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            /**
+             * @description - `request_too_large`: the request body is larger than this instance accepts.
+             *     - `bulk_atomic_rollback`: with `atomic` true, an entry would take its edge's properties past what one edge can hold. `details.code` is `request_too_large`.
+             */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -24780,7 +24783,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RequestTooLargeRefusal"];
+                    "application/json": components["schemas"]["BulkAtomicRollbackOrRequestTooLargeRefusal"];
                 };
             };
             /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
@@ -38769,7 +38772,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `validation_error`: `time_zone` isn't an IANA time zone, the view lists more than 100,000 items (narrow its `query`), it has more than 1,000 groups, or it holds a setting that can't be listed.
+             * @description - `validation_error`: `time_zone` isn't an IANA time zone, the view lists more than 100,000 items (narrow its `query`), it has more than 1,000 groups or their keys come to more than 4 MiB, or it holds a setting that can't be listed.
              *     - `invalid_id`: the ID is invalid.
              *     - `invalid_transition`: the view is revoked.
              */
@@ -49905,7 +49908,7 @@ export interface operations {
                      */
                     max_request_bytes?: number;
                     /**
-                     * @description The largest body the bulk operations accept, in bytes, the most an item's properties can come to, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line. Absent: the server's default applies.
+                     * @description The largest body the bulk operations accept, in bytes, the most the properties of an item or an edge can come to, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line. Absent: the server's default applies.
                      * @default 16777216
                      */
                     max_bulk_request_bytes?: number;
@@ -50461,7 +50464,7 @@ export interface operations {
                      */
                     max_request_bytes?: number | null;
                     /**
-                     * @description The largest body the bulk operations accept, in bytes, the most an item's properties can come to, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line. `null` removes it, so the server's default applies.
+                     * @description The largest body the bulk operations accept, in bytes, the most the properties of an item or an edge can come to, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line. `null` removes it, so the server's default applies.
                      * @default 16777216
                      */
                     max_bulk_request_bytes?: number | null;
@@ -50826,7 +50829,7 @@ export interface operations {
                      *         },
                      *         {
                      *           "key": "max_bulk_request_bytes",
-                     *           "description": "The largest body the bulk operations accept, in bytes, and the most an item's properties can come to. A restore refuses a row larger than this. It may be set to at most 33554432, half of the 67108864 bytes a restore reads on one archive line. An export or backup refuses an item, version or edge whose line passes that limit, and names it. The server waits 180 seconds for a body, so a body larger than about 21 MiB can't arrive in time over a 1 Mbit/s link.",
+                     *           "description": "The largest body the bulk operations accept, in bytes, and the most the properties of an item or an edge can come to. A restore refuses a row larger than this. It may be set to at most 33554432, half of the 67108864 bytes a restore reads on one archive line. An export or backup refuses an item, version or edge whose line passes that limit, and names it. The server waits 180 seconds for a body, so a body larger than about 21 MiB can't arrive in time over a 1 Mbit/s link.",
                      *           "value": 16777216,
                      *           "default": 16777216,
                      *           "stored": null,

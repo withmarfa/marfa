@@ -30,9 +30,9 @@ Where one request meets more than one refusal below, `edges/create-order` says w
 
 ### `edges/create-order`
 
-When `POST /edges` meets more than one of the answers this chapter gives it, the server MUST give the first in this order: a missing field; a key the operation does not declare; a malformed id; a from item no item holds, in the bin or that the key may not read; no write on the from item's type; no write on the edge type; a stale `from_version`; an `id` that an edge the key may read holds, acknowledged under `edges/id-repeat` or refused under `edges/id-reused`; an edge type nothing registered; a self-loop; invalid `properties`; a to item no item holds, in the bin or that the key may not read; no write on the to item's type, for an edge type that cascades on delete; an endpoint type, a revoked folder or nesting, the from item's type before the to item's; a duplicate triple; cardinality; a cycle; an `id` that an edge the key may not read holds.
+When `POST /edges` meets more than one of the answers this chapter gives it, the server MUST give the first in this order: a missing field; a key the operation does not declare; a malformed id; a from item no item holds, in the bin or that the key may not read; no write on the from item's type; no write on the edge type; a stale `from_version`; an `id` that an edge the key may read holds, acknowledged under `edges/id-repeat` or refused under `edges/id-reused`; an edge type nothing registered; a self-loop; invalid `properties`; a to item no item holds, in the bin or that the key may not read; no write on the to item's type, for an edge type that cascades on delete; an endpoint type, a revoked folder or nesting, the from item's type before the to item's; a duplicate triple; cardinality; a cycle; an `id` that an edge the key may not read holds; `properties` past `edges/properties-limit`.
 
-**Tests:** `compliance/edge-check-order.test.ts › refuses an undeclared key after a missing field and before a malformed id`, `› refuses a malformed id before it looks for the from item`, `› answers a from item in the bin as missing before it asks for write on the from item's type`, `› refuses write on the from item's type before write on the edge type`, `› refuses write on the edge type before it recognizes a repeated edge id`, `› refuses a reused edge id before it looks up the edge type`, `› answers an unknown edge type before it judges a self-loop`, `› refuses a self-loop before it checks properties`, `› refuses bad properties before it looks for the to item`, `› refuses bad properties before it checks the endpoint types`, `› answers a missing to item before it checks the endpoint types`, `› answers a missing to item as forbidden when the key lacks write on the edge type`, `› checks the from item's type before the to item's type`, `› refuses an endpoint type before it names a duplicate`, `› names a duplicate before cardinality`, `› refuses cardinality before a cycle`, `› answers a missing edge type as missing_required_field before it judges a malformed id`, `compliance/edge-cascade-to.test.ts › refuses write on a cascading to item's type after it finds the to item of a create and before it checks the endpoint types`, `compliance/edge-check-order.test.ts › acknowledges a repeated edge id and triple after the to item went to the bin`, `› acknowledges a repeated edge id and triple after its edge type was force deleted`, `› answers an unknown edge type before it refuses an id an unreadable edge holds`, `› answers a self-loop before it refuses an id an unreadable edge holds`, `› answers a duplicate triple before it refuses an id an unreadable edge holds`.
+**Tests:** `compliance/edge-check-order.test.ts › refuses an undeclared key after a missing field and before a malformed id`, `› refuses a malformed id before it looks for the from item`, `› answers a from item in the bin as missing before it asks for write on the from item's type`, `› refuses write on the from item's type before write on the edge type`, `› refuses write on the edge type before it recognizes a repeated edge id`, `› refuses a reused edge id before it looks up the edge type`, `› answers an unknown edge type before it judges a self-loop`, `› refuses a self-loop before it checks properties`, `› refuses bad properties before it looks for the to item`, `› refuses bad properties before it checks the endpoint types`, `› answers a missing to item before it checks the endpoint types`, `› answers a missing to item as forbidden when the key lacks write on the edge type`, `› checks the from item's type before the to item's type`, `› refuses an endpoint type before it names a duplicate`, `› names a duplicate before cardinality`, `› refuses cardinality before a cycle`, `› answers a missing edge type as missing_required_field before it judges a malformed id`, `compliance/edge-cascade-to.test.ts › refuses write on a cascading to item's type after it finds the to item of a create and before it checks the endpoint types`, `compliance/edge-check-order.test.ts › acknowledges a repeated edge id and triple after the to item went to the bin`, `› acknowledges a repeated edge id and triple after its edge type was force deleted`, `› answers an unknown edge type before it refuses an id an unreadable edge holds`, `› answers a self-loop before it refuses an id an unreadable edge holds`, `› answers a duplicate triple before it refuses an id an unreadable edge holds`, `compliance/properties-limit.test.ts › are refused past the limit by POST /edges, after a duplicate triple, and no edge is made`.
 
 ### `edges/inline-order`
 
@@ -547,6 +547,36 @@ If `PATCH /edges/{id}` is refused `409 version_conflict`, then the server MUST l
 If `PATCH /edges/{id}` moves no end and names no `properties`, then the server MUST answer `400 missing_required_field`.
 
 **Tests:** `compliance/edge-move.test.ts › refuses an update that moves no end and names no properties`.
+
+## The size of an edge's properties
+
+### `edges/properties-limit`
+
+If a write would make an edge's properties longer than they are and longer, as JSON with no spaces, than the largest body the bulk write operations take, then the server MUST refuse the write with `request_too_large` and that number of bytes in `details.limit_bytes`.
+
+**Reason:** an export, a backup and a restore take no edge with longer properties (`archive/restore-item-over-cap`), so an edge that outgrew them could not be kept. An item's properties have the same limit (`items/properties-limit`).
+
+**Tests:** `compliance/properties-limit.test.ts › take a write that brings them to exactly the limit, and refuse a byte more with 413 request_too_large, leaving the edge as it stood`, `› are refused past the limit by %s, which leaves the edge as it stood`, `› are refused past the limit by POST /edges, after a duplicate triple, and no edge is made`.
+
+### `edges/properties-limit-archived`
+
+When an edge's properties come to exactly what `edges/properties-limit` allows, the server MUST take the edge in an export and restore it from that export.
+
+**Tests:** `compliance/properties-limit.test.ts › that come to the limit are exported, and restored whole onto another instance`.
+
+### `edges/properties-limit-shorter`
+
+While an edge's properties are longer than `edges/properties-limit` allows, the server MUST take a write that makes them shorter or leaves them as they are.
+
+**Reason:** an owner can lower `max_bulk_request_bytes` after an edge was written, and must be able to correct the edge.
+
+**Tests:** `compliance/properties-limit.test.ts › already past the limit are read whole, and take a write that shortens them or leaves them as they are and none that adds to them`.
+
+### `edges/properties-limit-read`
+
+While an edge's properties are longer than `edges/properties-limit` allows, the server MUST answer the edge with all of them.
+
+**Tests:** `compliance/properties-limit.test.ts › already past the limit are read whole, and take a write that shortens them or leaves them as they are and none that adds to them`.
 
 ## The fingerprint of an edge
 
