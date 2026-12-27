@@ -448,16 +448,18 @@ async fn by_device_code(
                 "This device code has expired.",
             )));
         }
+        // A clock set back since the last poll would otherwise hold the client for as long as the step.
         let waited = code.last_polled_at.is_none_or(|last| {
-            now.ms()
-                >= last
-                    .ms()
-                    .saturating_add(code.interval_seconds * MS_PER_SECOND)
+            now < last
+                || now.ms()
+                    >= last
+                        .ms()
+                        .saturating_add(code.interval_seconds * MS_PER_SECOND)
         });
-        store::note_device_poll(tx, &digest, now)?;
         if !waited {
             return Ok(Err(Problem::new("slow_down", "Poll less often.")));
         }
+        store::note_device_poll(tx, &digest, now)?;
         match code.status {
             DeviceStatus::Denied => Ok(Err(Problem::new(
                 "access_denied",

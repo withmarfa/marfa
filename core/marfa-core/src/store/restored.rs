@@ -6,7 +6,9 @@ use super::rows::WAITING;
 use super::stamps::{Stamp, beneath_edge, beneath_item, stamp};
 use super::time::now_millis;
 use crate::error::CoreError;
-use crate::model::{BlockedReason, Edge, Item, ItemState, QueuedWrite, Subject, WriteKind};
+use crate::model::{
+    BlockedReason, Edge, Item, ItemState, QueuedWrite, Subject, Verdict, WriteKind,
+};
 use crate::wire::EventPayload;
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -1413,46 +1415,54 @@ pub(crate) fn go_after(conn: &Connection, id: &str, after: &[&String]) -> Result
     )
 }
 
+/// Whether the queue holds a change of the item's state, not a kept one, that the person made after the kept edit at `seq` or that the server did not take.
+pub(crate) fn state_changed_since(
+    conn: &Connection,
+    item: &str,
+    seq: i64,
+) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (
+           SELECT 1 FROM queue
+            WHERE item_id = ?1 AND (seq > ?2 OR verdict IS NOT 'accepted')
+              AND kind IN ('delete_item', 'restore_item', 'transition_item', 'trash_named_item')
+              AND id NOT IN (SELECT write_id FROM recoveries))",
+        params![item, seq],
+        |row| row.get(0),
+    )?)
+}
+
+/// A change of state the server answered with that state already there: another writer made it.
+const STATE_MET: &str = "coalesce(
+  payload ->> 'from' = iif(kind = 'trash_named_item', 'trashed', payload ->> 'state'), 0)";
+
 /// Whether a kept write this one goes after still waits, for its answer or for the person.
 pub(crate) fn behind_kept(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(conn.query_row_cached(
         &format!(
             "SELECT EXISTS (
                SELECT 1 FROM meta, json_each(meta.value) AS ahead JOIN queue ON queue.id = ahead.value
-                WHERE meta.key = ?1 AND {WAITING})"
+                WHERE meta.key = ?1 AND {WAITING} AND NOT {STATE_MET})"
         ),
         [format!("{KEPT_AFTER}{id}")],
         |row| row.get(0),
     )?)
 }
 
-/// The links that waiting kept writes make, move or remove, each with the link the server holds under that id.
-pub(crate) fn kept_links(conn: &Connection) -> Result<Vec<(String, Option<Edge>)>, CoreError> {
-    let ids = conn
-        .prepare_cached(&format!(
-            "SELECT edge_id FROM recoveries CROSS JOIN queue ON queue.id = write_id
-              WHERE (kind IN ('create_edge', 'delete_edge')
-                     OR (kind = 'update_edge'
-                         AND coalesce(payload ->> 'from_id', payload ->> 'to_id') IS NOT NULL))
-                AND {WAITING}"
-        ))?
-        .query_map([], |row| row.get(0))?
-        .collect::<Result<Vec<String>, _>>()?;
-    ids.into_iter()
-        .map(|id| {
-            let there = beneath_edge(conn, &id)?;
-            Ok((id, there))
-        })
-        .collect()
+/// `device/restored-kept-waits-withdrawn`: whether the write is a kept one the person released, held behind another and never sent.
+pub(crate) fn released_waits(conn: &Connection, row: &QueuedWrite) -> Result<bool, CoreError> {
+    Ok(row.verdict == Some(Verdict::Blocked)
+        && row.reason.as_deref() == Some(crate::model::AWAITING_DEPENDENCY)
+        && kept_otherwise(conn, &row.id)?
+        && super::unsent(conn, &row.id)?)
 }
 
-/// The item and all it leads to: down the links of the types in `down`, and up those of the types in `up`, other than the links in `but`.
+/// The item and all it leads to: down the links of the types in `down`, and up those of the types in `up`.
 pub(crate) fn led_to(
     conn: &Connection,
     id: &str,
     down: &[&str],
     up: &[&str],
-    but: &[&str],
 ) -> Result<Vec<String>, CoreError> {
     Ok(conn
         .prepare_cached(
@@ -1460,19 +1470,12 @@ pub(crate) fn led_to(
                SELECT ?1
                UNION SELECT to_id FROM led JOIN edges ON from_id = led.id
                 WHERE edge_type IN (SELECT value FROM json_each(?2))
-                  AND edges.id NOT IN (SELECT value FROM json_each(?4))
                UNION SELECT from_id FROM led JOIN edges ON to_id = led.id
-                WHERE edge_type IN (SELECT value FROM json_each(?3))
-                  AND edges.id NOT IN (SELECT value FROM json_each(?4)))
+                WHERE edge_type IN (SELECT value FROM json_each(?3)))
              SELECT id FROM led",
         )?
         .query_map(
-            params![
-                id,
-                serde_json::to_string(down)?,
-                serde_json::to_string(up)?,
-                serde_json::to_string(but)?
-            ],
+            params![id, serde_json::to_string(down)?, serde_json::to_string(up)?],
             |row| row.get(0),
         )?
         .collect::<Result<_, _>>()?)
@@ -1492,6 +1495,20 @@ pub(crate) fn answer_of(
         |row| row.get(0),
     )?;
     Ok(Some((receipt, body)))
+}
+
+pub(crate) fn copy_answered(
+    conn: &Connection,
+    write_id: &str,
+) -> Result<Option<String>, CoreError> {
+    Ok(conn
+        .query_row_cached(
+            "SELECT conflicted_copy_id FROM answer_receipts WHERE write_id = ?1",
+            [write_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
 }
 
 /// This device's kept answered writes to an item, earliest first, shown by an event or not.
@@ -2171,7 +2188,7 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
     Ok(if kept { TrashBack::Named(taken) } else { whole })
 }
 
-pub(crate) fn binned_there(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+fn binned_there(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     let state: Option<String> = conn
         .prepare_cached("SELECT state FROM items WHERE id = ?1")?
         .query_row([id], |row| row.get(0))
@@ -2226,6 +2243,7 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<(), CoreError> {
     super::meta_delete(conn, META_CHECKING)?;
     log_read(conn, Some(now_millis()))?;
     forget_events_taken(conn)?;
+    super::forget_own_text(conn)?;
     super::meta_set(conn, META_RESTORE_FOUND, "true")
 }
 
@@ -4056,6 +4074,12 @@ pub(crate) fn behind_refused_copy(conn: &Connection, row: &QueuedWrite) -> Resul
 }
 
 pub(crate) fn set_phase(conn: &Connection, write_id: &str, phase: Phase) -> Result<(), CoreError> {
+    if phase == Phase::Copy
+        && !waits_as_copy(conn, write_id)?
+        && let Some(write) = super::queue::queued_write(conn, write_id)?
+    {
+        super::own_text::note_own_text(conn, &write, None)?;
+    }
     conn.prepare_cached("UPDATE recoveries SET phase = ?2 WHERE write_id = ?1")?
         .execute(params![write_id, phase.as_str()])?;
     Ok(())

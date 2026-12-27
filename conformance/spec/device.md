@@ -1264,6 +1264,14 @@ When an event carries the version and the `updated_at` of the item the copy hold
 
 **Tests:** `device/catch-up.test.ts › applies a transition, a delete and a restore, none of which move the version`, `› applies a tag write that leaves the version where it was`.
 
+### `device/catch-up-own-conflict`
+
+Where a store follows no folder, while an edit of an item that a device sent is unanswered, when an `item.updated` event gives the item at a later version and otherwise as the copy holds it beneath the edit, a device MUST NOT take that version from the event.
+
+**Reason:** the server answers an edit in conflict by raising the item's version and leaving its content alone, and the event can come before the answer. Taken then, that version would show the edit's text, and show the item without it once the answer came, and a save that names it could not be told to go on from either.
+
+**Tests:** `device/open-editor-live.test.ts › lands what is typed on text just read, where the event of a write came before its answer`.
+
 ### `device/server-item-order`
 
 When a device takes an item from any read of the server, a device MUST NOT replace an item it holds that is later by version and then by `updated_at`.
@@ -1958,7 +1966,7 @@ While a write queued under `device/restored-kept` creates an item, a device MUST
 
 ### `device/restored-kept-order`
 
-When a device queues writes under `device/restored-kept`, a device MUST queue the creates of items first and then those of each other item and edge in the order the server answered the last lost write that changed its ends, state or type, or its last lost write where none did, other than a move into the bin, which goes after every write that names an item it takes along, except the removal of an edge the server answered later.
+When a device queues writes under `device/restored-kept`, a device MUST queue the creates of items first and then those of each other item and edge in the order the server answered this device's last write that made it or changed its ends, state or type, or its last write where none did, other than a move into the bin, which goes after every write that names an item it takes along, except the removal of an edge the server answered later.
 
 **Reason:** the person's writes landed in that order, so sent in it again each meets what it met. Each item and edge goes back in one step for all its writes, so a move into the bin needs more than its time: a note moved out of a folder, which was then binned, and moved on goes back in one move answered after the trash, and the trash sent first would take the note into the bin, where the server refuses the move. An edge taken away while both its ends were in the bin was there for the trash to follow, so it goes after.
 
@@ -1966,19 +1974,19 @@ When a device queues writes under `device/restored-kept`, a device MUST queue th
 
 ### `device/restored-kept-waits`
 
-While a write queued under `device/restored-kept` waits for its answer or for the person, a device MUST hold, `blocked` with the reason `awaiting_dependency`, each released write queued under it that goes after it: a move into the bin as `device/restored-kept-order` gives, a write that names an item it takes out of the bin, and a create or move of an edge into the place of the edge it moves or removes, into a cycle through that edge, or to an item whose type it changes.
+While a write queued under `device/restored-kept`, other than a change of state the server refused with the item already in that state, waits for its answer or for the person, a device MUST hold, `blocked` with the reason `awaiting_dependency`, each released write queued under it that goes after it: a move into the bin as `device/restored-kept-order` gives, a write that names an item it takes out of the bin, and a create or move of an edge into the place of the edge it moves or removes, into a cycle through that edge, or to an item whose type it changes.
 
-**Reason:** the person can release one kept write alone, in any order, and the server would refuse it for a state only the write ahead changes, or bin a note the person had moved out. Held, it goes in the drain that answers the write ahead. It depends on nothing the write ahead makes, so withdrawing that one, or the server refusing it, lets it go.
+**Reason:** the person can release one kept write alone, in any order, and the server would refuse it for a state only the write ahead changes, or bin a note the person had moved out. Held, it goes in the drain that answers the write ahead. It depends on nothing the write ahead makes, so withdrawing that one, or the server refusing it, lets it go. A trash of an item another client binned meanwhile stays kept for the person (`device/restored-lifecycle-changed`), but has nothing left to do that another write could need.
 
-**Tests:** `device/server-restored-order-live.test.ts › leaves %s as the person left it, released one by one from the last`, `› holds a trash until the move out of the folder is sent or withdrawn`.
+**Tests:** `device/server-restored-order-live.test.ts › leaves %s as the person left it, released one by one from the last`, `› holds a trash until the move out of the folder is sent or withdrawn`, `› puts back a removal whose trash another client made meanwhile`.
 
-### `device/restored-kept-meets-later`
+### `device/restored-kept-waits-withdrawn`
 
-While a create, a move or a removal of an edge queued under `device/restored-kept` waits for its answer or for the person, a device MUST hold, `blocked` with the reason `awaiting_dependency`, each other write that puts an edge in a place the server still holds that edge in, or that moves an item into the bin while that write is all that makes a trash of the item take other items there than the copy shows.
+When a caller withdraws a released write a device holds `awaiting_dependency` under `device/restored-kept` and has never sent, a device MUST take it out of the queue.
 
-**Reason:** the copy shows the edge as the kept write leaves it, so the person writes on what the server does not hold yet. It would refuse the new edge, take along a note the person had moved out of the folder, or leave out one they had moved in. The queue shows the write as waiting (`queue-and-verdicts/binding-shows-waiting`), and it goes once the kept write is answered or withdrawn, one drain later where it was queued first. Any other write goes at once: an edge in another place, a trash that takes the same items either way, or an edge in a place another client has freed since.
+**Reason:** the person could withdraw the write before they released it, and nothing has gone to the server since.
 
-**Tests:** `device/server-restored-order-live.test.ts › holds %s until the kept write is sent`, `› sends %s at once`, `› holds a link whose answer was lost, in the place of one the restore brought back`.
+**Tests:** `device/server-restored-order-live.test.ts › withdraws a released trash that waits for the move out of the folder`.
 
 ### `device/restored-link-made-again`
 
@@ -1990,11 +1998,11 @@ When a device puts back under `device/restored-kept` an edge with both ends move
 
 ### `device/restored-link-taken-up`
 
-When a device queues under `device/restored-kept` a removal or a move of an edge, and the server refused `edge_constraint_violation` a later create of an edge in the place that edge had left, a device MUST queue that create again under `device/restored-kept`, with the person's refused edits of the new edge laid on it, unless another edge it puts back takes the place or the person removed the new edge.
+When a device queues under `device/restored-kept` a removal or a move of an edge, and the server refused `edge_constraint_violation` a later create of an edge in the place that edge had left, a device MUST queue that create, or the last where it refused several, again under `device/restored-kept`, with the person's refused edits of the new edge laid on it, unless another edge it puts back takes the place or the person removed the new edge.
 
 **Reason:** the restore brought the edge back into its place, so the server refused what it would have taken from the person before. The edits were refused because the create was (`queue-and-verdicts/release-takes-dependants`), so they go with it.
 
-**Tests:** `device/server-restored-order-live.test.ts › takes up again a link the server refused where the one it had taken away came back`, `› keeps nothing of a refused link the person then removed`.
+**Tests:** `device/server-restored-order-live.test.ts › takes up again a link the server refused where the one it had taken away came back`, `› takes up the last of the links the server refused in one place`, `› keeps nothing of a refused link the person then removed`.
 
 ### `device/restored-removal-met`
 
@@ -2022,11 +2030,11 @@ When a device makes an item again under `device/restored-kept` or `device/restor
 
 ### `device/restored-state-own-edit`
 
-When the server accepts an edit released under `device/restored-release-exact` or `device/restored-release-merge` as the version after the one a move of state queued behind it under `device/restored-kept` names, a device MUST name in that move the version and fingerprint the answer gave.
+When the server accepts an edit released under `device/restored-release-exact` or `device/restored-release-merge` as the version after the one a move of state queued behind it under `device/restored-kept` names, and the queue holds no move of that item's state the person made since and none the server refused, a device MUST name in that move the version and fingerprint the answer gave.
 
-**Reason:** the version is new only by the person's own edit, so the move is not refused as made on what another writer changed since (`device/restored-lifecycle-changed`).
+**Reason:** the version is new only by the person's own edit, so the move is not refused as made on what another writer changed since (`device/restored-lifecycle-changed`). A person who has since taken the item out of the bin again does not want it back there, so that removal stays blocked for them to decide.
 
-**Tests:** `device/server-restored-order-live.test.ts › leaves %s as the person left it, released all at once`.
+**Tests:** `device/server-restored-order-live.test.ts › leaves %s as the person left it, released all at once`, `› leaves out of the bin a note the person edited, binned and has taken out since`.
 
 ### `device/restored-rows-kept`
 
@@ -2774,7 +2782,7 @@ While a create that names `edges` waits for its answer, or a device owes the rea
 
 ### `device/create-edge-edit-base`
 
-When the answer to a create that named `edges`, or the read `device/create-edges-read-rest` describes, brings the server's edge in place of one the device showed, a device MUST send each delete of that edge, and each edit of it queued on version 0, on version 1 with the fingerprint of an edge of that type between those items with no properties.
+When the answer to a create that named `edges`, or the read `device/create-edges-read-rest` describes, brings the server's edge in place of one the device showed, a device MUST send each delete of that edge, and each edit of it queued on version 0, other than those `queue-and-verdicts/removal-overtaken` settles, on version 1 with the fingerprint of an edge of that type between those items with no properties.
 
 **Reason:** a create makes its edges with no properties, and that is how the copy showed them. A create that lands on an item by its natural key can name an edge the item holds already, and the server then refuses the write `409 version_conflict` where that edge holds another writer's properties, which the copy never showed. An edge has no history and no place in the bin, so a delete taken there would lose them for good.
 
@@ -8834,7 +8842,7 @@ A body written through a working copy is read by the rule a folder reads a Markd
 
 ### `device/body-edges`
 
-When a create or an edit through a working copy changes an item's body, a device MUST queue the edges that the links and embeds of the change name, at the write or, where `device/body-older-version` or `device/body-not-whole` says, once the server answers it.
+When a create or an edit through a working copy changes an item's body, a device MUST queue the edges that the links and embeds of the change name, at the write or, where `device/body-older-version`, `device/body-not-whole` or `device/body-edge-from-copy` says, once the server answers it.
 
 **Reason:** an app on a binding or the command line has no folder, so without this a link it saves names nothing, and every app would need its own copy of the rule.
 
@@ -9105,6 +9113,14 @@ When an edit moves an item to another type, a device MUST read the body before t
 **Reason:** a body that a retype only moves makes no change to the item's edges.
 
 **Tests:** `device/body-edges-live.test.ts › reads a retyped item's body in the property its new type keeps it in`.
+
+### `device/body-edge-from-copy`
+
+When an edit sent to a conflicted copy (`queue-and-verdicts/edit-follows-copy`, `queue-and-verdicts/own-text-copy`) changes its body, a device MUST queue the edges that the links and embeds of the change name from the conflicted copy, once the server has answered the edit and the working copy holds the conflicted copy.
+
+**Reason:** the server draws a conflicted copy's edges only as it makes the copy, and the text is the conflicted copy's from then on.
+
+**Tests:** `device/body-edges-live.test.ts › draws the links of text sent to a conflicted copy from that copy`.
 
 ### `device/body-older-version`
 

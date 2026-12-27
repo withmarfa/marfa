@@ -4,6 +4,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use commits::Commits;
 use marfa_rules::sign_in::OWNER_SCOPES;
 use marfa_server::app::access::{Caller, Holder, standing_transfer_holder};
 use marfa_server::app::auth::Visit;
@@ -24,6 +25,7 @@ use marfa_server::settings::{Environment, Settings};
 use serde_json::{Value, json};
 use support::{commit_unpublished, remove_unpublished};
 
+mod commits;
 mod support;
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -3134,6 +3136,88 @@ async fn registrations_from_one_address_stop_at_their_limit() {
 
     instance.app.clock.advance(60_000).unwrap();
     instance.register(NOTES).await;
+}
+
+#[tokio::test]
+async fn an_open_door_with_nothing_to_keep_commits_nothing() {
+    let instance = Instance::signed_in().await;
+    instance.without_limits();
+    let client = instance.register(OFFLINE_NOTES).await;
+    let spent = instance.code(&client, OFFLINE_NOTES).await;
+    let tokens = instance.exchange(&client, &spent).await.json();
+    let ended = text_at(&tokens, "refresh_token");
+    instance.revoke(&client, ended).await;
+    refused_as(&instance.exchange(&client, &spent).await, "invalid_grant");
+    let device = instance.register_device(NOTES).await;
+    let polled = instance.device_requested(&device, NOTES).await;
+    let first = instance.poll(&device, &polled).await;
+    refused_as(&first, "authorization_pending");
+    let never = |prefix: &str| format!("{prefix}{}", "0".repeat(64));
+
+    let commits = Commits::beside(instance._dir.path());
+    for _ in 0..3 {
+        let before = commits.mark();
+        for code in ["never issued", &spent] {
+            refused_as(&instance.exchange(&client, code).await, "invalid_grant");
+            assert_eq!(commits.mark(), before, "the code {code}");
+        }
+        for token in ["never issued", ended] {
+            refused_as(&instance.refresh(&client, token).await, "invalid_grant");
+            assert_eq!(commits.mark(), before, "the refresh token {token}");
+        }
+        let unknown = instance.poll(&device, "never issued").await;
+        refused_as(&unknown, "invalid_grant");
+        assert_eq!(commits.mark(), before, "an unknown device code");
+        refused_as(&instance.poll(&device, &polled).await, "slow_down");
+        assert_eq!(commits.mark(), before, "a device code polled too soon");
+        for token in [never("marfa_at_"), never("marfa_rt_"), ended.to_string()] {
+            instance.revoke(&client, &token).await;
+            assert_eq!(commits.mark(), before, "the revoked token {token}");
+        }
+        let back = instance.send(get("/connect/oauth/callback?state=s&code=c", None));
+        assert_eq!(back.await.status, StatusCode::BAD_REQUEST);
+        assert_eq!(commits.mark(), before, "an unknown connector sign-in");
+
+        instance.device_requested(&device, NOTES).await;
+        assert_ne!(commits.mark(), before, "the witness: a code is stored");
+    }
+}
+
+#[tokio::test]
+async fn a_poll_told_to_slow_down_does_not_move_when_the_next_is_answered() {
+    let instance = Instance::signed_in().await;
+    instance.app.clock.pause(true);
+    let client = instance.register_device(NOTES).await;
+    let device_code = instance.device_requested(&client, NOTES).await;
+    for (waited_ms, answer) in [
+        (0, "authorization_pending"),
+        (4_000, "slow_down"),
+        (999, "slow_down"),
+        (1, "authorization_pending"),
+        (4_999, "slow_down"),
+    ] {
+        instance.app.clock.advance(waited_ms).unwrap();
+        refused_as(&instance.poll(&client, &device_code).await, answer);
+    }
+}
+
+#[tokio::test]
+async fn a_clock_set_back_does_not_hold_a_polling_device_for_the_length_of_the_step() {
+    let instance = Instance::signed_in().await;
+    instance.app.clock.pause(true);
+    let client = instance.register_device(NOTES).await;
+    let device_code = instance.device_requested(&client, NOTES).await;
+    refused_as(
+        &instance.poll(&client, &device_code).await,
+        "authorization_pending",
+    );
+    instance.app.clock.jump(-60_000).unwrap();
+    refused_as(
+        &instance.poll(&client, &device_code).await,
+        "authorization_pending",
+    );
+    // The witness: the interval holds again, counted from the poll just answered.
+    refused_as(&instance.poll(&client, &device_code).await, "slow_down");
 }
 
 #[tokio::test]

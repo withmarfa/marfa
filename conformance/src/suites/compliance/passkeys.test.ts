@@ -13,6 +13,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { testAuthenticator } from "../../utils/passkey-authenticator.js";
 import { visibleText } from "../../utils/page-html.js";
+import { faultsOn } from "../../utils/store-faults.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
 let document: OpenApiDocument;
@@ -729,6 +730,54 @@ describe("owner passkeys", () => {
     },
     2 * FRESH_SERVER_TIMEOUT_MS,
   );
+  it("refuses an assertion with no live challenge while writes wait for the lock, as one on a live challenge does", async () => {
+    const ended = await options("authenticate");
+    const moved = await controlRequest(
+      server.controlSocket,
+      "/_control/test/clock",
+      { method: "POST", body: { advance_ms: 5 * 60_000 } },
+    );
+    expect(moved.status).toBe(200);
+    const answered = await options("authenticate");
+    const attempt = (cookies: string) =>
+      post(
+        "/auth/passkeys/sign-in",
+        {
+          response: testAuthenticator().authentication(
+            answered.body.challenge,
+            base,
+            1,
+            HOST,
+          ),
+        },
+        cookies,
+      );
+    expect((await attempt(answered.cookie)).status).toBe(401);
+    const live = await options("authenticate");
+    const unreadable = `${live.cookie.split("=")[0]!}=unreadable`;
+
+    const faults = faultsOn(server.controlSocket);
+    await faults.setFault("refuse:write-lock");
+    try {
+      for (const [challenge, cookies] of Object.entries({
+        missing: "",
+        unreadable,
+        ended: ended.cookie,
+        answered: answered.cookie,
+      })) {
+        const refused = await attempt(cookies);
+        expect(refused.status, challenge).toBe(400);
+      }
+      // The witness: an answer to a live challenge spends it, so it waits.
+      const waited = await attempt(live.cookie);
+      expect(waited.status).toBe(503);
+      expect(
+        ((await waited.json()) as { error: { code: string } }).error.code,
+      ).toBe("write_contention");
+    } finally {
+      await faults.clearFault("refuse:write-lock");
+    }
+  });
   it("offers no passkey once the sign-in address has moved to a host the passkey was not made for", async () => {
     const move = async (address: string) => {
       const moved = await controlRequest(server.controlSocket, "/config", {

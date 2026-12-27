@@ -251,10 +251,12 @@ describe("a grant refusal waits for the credential", () => {
       const queued = value(await device.queue()).find(
         (row) => row.id === second.id,
       );
+      // `queue-and-verdicts/own-text-base`
+      const base = caughtUpVersion === 4 ? 4 : 3;
       expect(queued).toMatchObject({
-        base_version: caughtUpVersion,
+        base_version: base,
         reason: "awaiting_dependency",
-        body: { version: caughtUpVersion },
+        body: { version: base },
       });
       permitted = true;
       expect(
@@ -264,10 +266,7 @@ describe("a grant refusal waits for the credential", () => {
         (request) => request.method === "PATCH",
       );
       expect(sent.map((request) => JSON.parse(request.body).version)).toEqual([
-        3,
-        3,
-        3,
-        caughtUpVersion === 4 ? 4 : 3,
+        3, 3, 3, 4,
       ]);
       expect(sent.map((request) => request.headers["idempotency-key"])).toEqual(
         [

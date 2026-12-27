@@ -260,8 +260,12 @@ impl Db {
         }
         let clock = self.clock.get().cloned();
         let job = move |tx: &Transaction<'_>| {
+            let before = tx.total_changes();
             let done = job(tx)?;
-            if let Some(clock) = &clock {
+            // The trusted time is kept with what a write stamped: on its own it would cost a job that wrote nothing a flush.
+            if let Some(clock) = &clock
+                && tx.total_changes() != before
+            {
                 clock.keep(tx)?;
             }
             Ok(done)

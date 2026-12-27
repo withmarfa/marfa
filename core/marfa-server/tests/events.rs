@@ -7,8 +7,8 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
 use axum::serve::Listener;
 use marfa_server::app::App;
-use marfa_server::http::listening::{PUBLIC_HEADER_READ_TIMEOUT, Peer, Source};
-use marfa_server::http::{control, public, serve};
+use marfa_server::http::listening::{Peer, Source};
+use marfa_server::http::{Patience, control, public, serve};
 use marfa_server::settings::{Environment, Settings};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -102,7 +102,7 @@ impl Instance {
             async move {
                 let _ = stopping.await;
             },
-            PUBLIC_HEADER_READ_TIMEOUT,
+            Patience::PUBLIC,
             None,
         ));
         Instance {
@@ -301,4 +301,52 @@ async fn a_key_revoked_before_the_first_frame_ends_the_stream_before_any_frame_t
         !text.contains("event: stream_cursor") && !text.contains("event: stream_live"),
         "a frame followed the revocation: {text}"
     );
+}
+
+#[tokio::test]
+async fn a_reader_that_takes_a_little_at_a_time_is_still_served_long_past_the_limit() {
+    let instance = Instance::start().await;
+    let (_, token) = instance.key().await;
+    // More than hyper and the pipe hold, so the stream has frames left to hand over throughout.
+    const NOTES: usize = 24;
+    for n in 0..NOTES {
+        instance.note(&token, n, 30 * 1024).await;
+    }
+    let (mut near, mut text) = instance.stream(&token, Some("0"), "id: ").await;
+
+    // A piece takes about a minute to drain at this rate, twice the limit.
+    tokio::time::pause();
+    let mut little = [0; 1024];
+    for second in 0..90 {
+        sleep(Duration::from_secs(1)).await;
+        near.read_exact(&mut little)
+            .await
+            .unwrap_or_else(|_| panic!("the stream was closed after {second} seconds"));
+        text.push_str(&String::from_utf8_lossy(&little));
+    }
+
+    let mut buffer = vec![0; 64 * 1024];
+    while !text.contains("event: stream_live") {
+        let read = near.read(&mut buffer).await.unwrap();
+        assert!(read > 0, "the stream closed before stream_live");
+        text.push_str(&String::from_utf8_lossy(&buffer[..read]));
+    }
+    assert_eq!(events(&text), NOTES);
+}
+
+#[tokio::test]
+async fn a_reader_that_takes_nothing_is_let_go_and_gives_back_its_place() {
+    let instance = Instance::start().await;
+    let (_, token) = instance.key().await;
+    let (mut near, _) = instance.stream(&token, None, "event: stream_live").await;
+    unsent(&instance, &token, 12).await;
+    assert_eq!(instance.app.viewers.open(), 1);
+
+    tokio::time::pause();
+    sleep(Duration::from_secs(40)).await;
+    let (text, closed) = rest(&mut near, Duration::from_secs(5)).await;
+    assert!(closed, "the connection stayed open");
+    assert!(!text.ends_with("0\r\n\r\n"), "the response was finished");
+    sleep(Duration::from_secs(5)).await;
+    assert_eq!(instance.app.viewers.open(), 0);
 }

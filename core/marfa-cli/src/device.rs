@@ -311,7 +311,7 @@ pub enum DeviceCommand {
     },
     /// Send a blocked, dead or unsent refused write again.
     ///
-    /// A write blocked `awaiting_dependency` goes once the write it waits
+    /// A write blocked `awaiting_dependency` is settled once the write it waits
     /// behind is answered or withdrawn, never by this command. A released write
     /// goes under the idempotency key it holds: a row write goes again with
     /// every write sent in its batch, as they went, under the batch's key, and
@@ -336,6 +336,9 @@ pub enum DeviceCommand {
     /// `instance_changed`, `record_unread` or `server_restored`, out of the
     /// queue without sending it, and put the copy back to what the server
     /// holds.
+    ///
+    /// A write released from `server_restored` that waits behind another,
+    /// blocked `awaiting_dependency`, can still be withdrawn until it is sent.
     ///
     /// A release sends a write again on the version it already names. A write
     /// blocked `conflict_unresolved` is refused the same way each time, and
@@ -1054,8 +1057,8 @@ pub struct UpdateArgs {
     pub source_id: Option<String>,
     /// The version is one read before the version the copy holds now, and
     /// the server merges the edit against it rather than taking it as newer
-    /// than what came in since. An edit read at a negative version that the
-    /// item no longer reads at becomes a conflicted copy.
+    /// than what came in since. An edit made over text of this copy's that
+    /// hid another writer's then goes to a conflicted copy.
     #[arg(long)]
     pub as_read: bool,
     /// The server refuses the edit with `version_conflict`, merging nothing,

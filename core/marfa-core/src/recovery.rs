@@ -892,6 +892,9 @@ fn rebase_states_behind(conn: &Connection, edit: &QueuedWrite, answer: &str) -> 
     else {
         return Ok(());
     };
+    if store::restored::state_changed_since(conn, &item.id, edit.seq)? {
+        return Ok(());
+    }
     for row in store::waiting_writes_for_item(conn, &item.id)? {
         if row.seq > edit.seq
             && row.base_version == Some(item.version - 1)

@@ -1261,7 +1261,7 @@ When a file that names a note's item ID replaces the file of a file item at a Ma
 A device attributes a save from a file to a generation of its item only where it can identify, for the saved buffer, the generation that buffer was made from. These statements name the generation identified for a saved buffer:
 
 - A `marfa_version` line that the folder's record holds with one fingerprint, as a generation the device wrote into the file and that no accepted edit consumed, identifies that generation (`folder-documents/version-stale-merge`).
-- A line accepted edits consumed identifies the answer of the last accepted edit from that line where the saved buffer holds that edit: a pull wrote the line over the edit while it waited, or the device has written into the file, since it read the bytes the edit sent, nothing but the `marfa_version` line `folder-documents/version-own-edit-landed` writes (`folder-documents/version-consumed`). A line a pull wrote over a write queued outside the file identifies that write's answer once it lands, since every buffer of that line holds the write (`folder-documents/version-external-write`).
+- A line accepted edits consumed identifies the answer of the last accepted edit from that line where the saved buffer holds that edit: a pull wrote the line over the edit while it waited, or the device has written into the file, since it read the bytes the edit sent, nothing but the `marfa_version` line `folder-documents/version-own-edit-landed` writes (`folder-documents/version-consumed`). A line a pull wrote over a create or an edit of the item queued outside the file identifies that write's answer once it lands, since every buffer of that line holds the write (`folder-documents/version-external-write`).
 - A file with no `marfa_version` line, as every `.txt` note and file item is, identifies the last generation the device wrote into the file or sent from it, where the device last read the file back as those bytes (`folder-documents/version-unknown-base`).
 
 A save from a buffer with no generation identified is held as one whose base is unproven (`folder-documents/version-buffer-identified`, `folder-files/unproven-held`).
@@ -1320,9 +1320,9 @@ When a pull writes a newer version line over a waiting edit that is then refused
 
 ### `folder-documents/version-external-write`
 
-When a write queued outside the file lands after a pull rewrote the file over it, a device MUST base the next edit from that file's rewritten line on the version and fingerprint the server answered for that write.
+When a create or an edit of an item queued outside the item's file lands after a pull rewrote the file over it, a device MUST base the next edit from that file's rewritten line on the version and fingerprint the server answered for that write.
 
-**Reason:** the pull rendered the write while it waited, so every buffer of the line it wrote holds the write, and the write's answer is the generation that buffer shows where the server took the write as sent. The copy may have moved past that answer through a pull the buffer never took, and a merge from the answer keeps that pull's change.
+**Reason:** the pull rendered the write while it waited, so every buffer of the line it wrote holds the write, and the write's answer is the generation that buffer shows where the server took the write as sent. A write to one of the item's edges is no such base, since its answer gives a version of the edge. The copy may have moved past that answer through a pull the buffer never took, and a merge from the answer keeps that pull's change.
 
 **Tests:** `device/folders-placement.test.ts › keeps the line a pull wrote over an edit queued outside the file spent, once that edit lands`.
 
@@ -1434,7 +1434,7 @@ While a conflicted copy holds the body a document shows, a device MUST send the 
 
 **Reason:** the copy's edges then match its text, and the item's edges match the other writer's. The document's edge lines are the item's own, so a change of them still goes to the item.
 
-**Tests:** `device/folders-second-save-live.test.ts › links the copy to what its text names and leaves the item's links alone, with both saves made before the server answered: %s`.
+**Tests:** `device/folders-second-save-live.test.ts › links the copy to what its text names and leaves the item's links alone, with both saves made before the server answered: %s`, `› links the copy to what its text names where a pull follows a run killed once the copy was made`.
 
 ### `folder-documents/version-copy-lost`
 

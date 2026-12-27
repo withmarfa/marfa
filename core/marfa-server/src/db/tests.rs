@@ -13,6 +13,7 @@ use tempfile::TempDir;
 
 use super::migrate::{MIGRATIONS, Migration};
 use super::{Db, Lock, Options, Write};
+use crate::app::clock::{self, Clock};
 use crate::app::faults::Faults;
 use crate::app::items::bulk::each;
 use crate::app::provenance;
@@ -1382,6 +1383,45 @@ async fn a_write_that_rolls_back_raises_nothing() {
 
     db.write(WRITE, |tx| add(tx, 2)).await.unwrap();
     assert!(commits.has_changed().unwrap());
+}
+
+#[tokio::test]
+async fn a_write_that_changed_no_row_commits_nothing_and_raises_nothing() {
+    let place = folder();
+    let db = opened(&place.file, MIGRATIONS, Arc::default());
+    let clock = Arc::new(Clock::new(0));
+    db.keep_clock(clock.clone());
+    let beside = Connection::open(&place.file).unwrap();
+    let version = || -> i64 {
+        beside
+            .pragma_query_value(None, "data_version", |row| row.get(0))
+            .unwrap()
+    };
+    let (before, mut commits) = (version(), db.commits());
+    commits.borrow_and_update();
+
+    let asking = clock.clone();
+    db.write(WRITE, move |_| Ok(asking.instant()))
+        .await
+        .unwrap();
+    assert_eq!(version(), before);
+    assert!(!commits.has_changed().unwrap());
+
+    let at = db
+        .write(WRITE, move |tx| {
+            let at = clock.instant();
+            tx.execute(
+                "INSERT INTO passkey_challenges_answered (digest, expires_at) VALUES ('d', ?1)",
+                [at],
+            )?;
+            Ok(at)
+        })
+        .await
+        .unwrap();
+    assert_ne!(version(), before, "the witness: a row written is committed");
+    assert!(commits.has_changed().unwrap());
+    let kept = db.read(clock::kept).await.unwrap().unwrap();
+    assert!(kept.trusted_at >= at);
 }
 
 #[tokio::test]
