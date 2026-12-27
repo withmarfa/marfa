@@ -20,7 +20,10 @@ export class StreamTap {
   private parts: Buffer[] = [];
   private held = 0;
 
-  private constructor(private readonly answer: IncomingMessage) {
+  private constructor(
+    private readonly answer: IncomingMessage,
+    private readonly stopsAt: number,
+  ) {
     answer.on("data", (part: Buffer) => this.took(part));
     const end = () => (this.ended = true);
     answer.once("end", end);
@@ -28,7 +31,13 @@ export class StreamTap {
     answer.once("error", end);
   }
 
-  static open(apiUrl: string, key: string, after?: string): Promise<StreamTap> {
+  /** With `stopsAt`, it stops reading once it has that much of a frame that is not whole. */
+  static open(
+    apiUrl: string,
+    key: string,
+    after?: string,
+    stopsAt = Infinity,
+  ): Promise<StreamTap> {
     return new Promise((resolve, reject) => {
       const headers = {
         authorization: `Bearer ${key}`,
@@ -38,7 +47,9 @@ export class StreamTap {
         `${apiUrl}/events`,
         { agent: false, headers },
         (answer) => {
-          if (answer.statusCode === 200) return resolve(new StreamTap(answer));
+          if (answer.statusCode === 200) {
+            return resolve(new StreamTap(answer, stopsAt));
+          }
           answer.resume();
           reject(new Error(`the stream answered ${String(answer.statusCode)}`));
         },
@@ -52,7 +63,10 @@ export class StreamTap {
     this.parts.push(part);
     this.held += part.length;
     const last = part.subarray(-1).toString("latin1") === "\n";
-    if (!last && !part.includes(END)) return;
+    if (!last && !part.includes(END)) {
+      if (this.held > this.stopsAt) this.answer.pause();
+      return;
+    }
     let text = Buffer.concat(this.parts);
     for (let end = text.indexOf(END); end >= 0; end = text.indexOf(END)) {
       this.framed(text.subarray(0, end + END.length));
@@ -78,7 +92,7 @@ export class StreamTap {
     return this.frames.flatMap((frame) => frame.id ?? []);
   }
 
-  /** How much of a frame that is not whole yet has arrived. */
+  /** How much has arrived of a frame that is not whole. */
   begun(): number {
     return this.held;
   }
@@ -102,8 +116,8 @@ export class StreamTap {
     );
   }
 
-  pause(): void {
-    this.answer.pause();
+  stopped(): boolean {
+    return this.answer.isPaused();
   }
 
   close(): void {

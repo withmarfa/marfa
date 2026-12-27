@@ -3989,6 +3989,42 @@
         ],
         "description": "An error response."
       },
+      "BulkAtomicRollbackOrRequestTooLargeRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "bulk_atomic_rollback",
+                  "request_too_large"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
+      },
       "BulkActionJob": {
         "type": "object",
         "properties": {
@@ -28590,11 +28626,11 @@
             }
           },
           "413": {
-            "description": "`request_too_large`: the request body is larger than this instance accepts.",
+            "description": "- `request_too_large`: the request body is larger than this instance accepts.\n- `bulk_atomic_rollback`: with `atomic` true, an entry would take its item's properties past what one item can hold. `details.code` is `request_too_large`.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RequestTooLargeRefusal"
+                  "$ref": "#/components/schemas/BulkAtomicRollbackOrRequestTooLargeRefusal"
                 }
               }
             },

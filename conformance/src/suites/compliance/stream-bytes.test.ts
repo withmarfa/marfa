@@ -91,8 +91,8 @@ async function keyOf(
   return minted.body as { id: string; key: string };
 }
 
-const opened = (log: Log, key: string) =>
-  StreamTap.open(log.server.apiUrl, key, log.before);
+const opened = (log: Log, key: string, stopsAt?: number) =>
+  StreamTap.open(log.server.apiUrl, key, log.before, stopsAt);
 
 /** Streams that each stop reading inside the large event. */
 async function filled(
@@ -102,13 +102,8 @@ async function filled(
 ): Promise<StreamTap[]> {
   return Promise.all(
     Array.from({ length: FILLS }, async () => {
-      const tap = await opened(log, key);
-      await tap.until(
-        "the large event to begin",
-        (tap) => tap.begun() > MEBIBYTE,
-        signal,
-      );
-      tap.pause();
+      const tap = await opened(log, key, MEBIBYTE);
+      await tap.until("it to stop", (tap) => tap.stopped(), signal);
       return tap;
     }),
   );
@@ -217,8 +212,8 @@ describe("the events the streams of one credential have yet to read", () => {
     const waits = await waiting(patient, key, signal);
     const another = () =>
       askUnread(patient.server.apiUrl, "GET", "/events", key);
+    await cap(FILLS + 1);
     try {
-      await cap(FILLS + 1);
       const refused = await another();
       expect(refused.statusCode).toBe(503);
       expect(refused.headers["x-error-code"]).toBe("stream_capacity_exhausted");

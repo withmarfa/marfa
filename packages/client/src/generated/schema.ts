@@ -5189,6 +5189,23 @@ export interface components {
                 };
             };
         };
+        /** @description An error response. */
+        BulkAtomicRollbackOrRequestTooLargeRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "bulk_atomic_rollback" | "request_too_large";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
         /** @description A bulk action Marfa runs in the background, with its progress. */
         BulkActionJob: {
             /**
@@ -17289,7 +17306,10 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            /**
+             * @description - `request_too_large`: the request body is larger than this instance accepts.
+             *     - `bulk_atomic_rollback`: with `atomic` true, an entry would take its item's properties past what one item can hold. `details.code` is `request_too_large`.
+             */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -17298,7 +17318,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RequestTooLargeRefusal"];
+                    "application/json": components["schemas"]["BulkAtomicRollbackOrRequestTooLargeRefusal"];
                 };
             };
             /**
