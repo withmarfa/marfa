@@ -1655,6 +1655,34 @@ mod tests {
     }
 
     #[test]
+    fn writes_that_change_nothing_are_kept_as_one_and_only_over_an_earlier_answer() {
+        let conn = copy();
+        let answer = |id: &str, values: Value, outcome: &str, batch: &str| {
+            let op = json!([{ "op": "patch", "id": R, "values": values }]);
+            let write = queued(&conn, id, 1, op, true);
+            let results = [json!({ "id": R, "outcome": outcome })];
+            keep_receipts(&conn, &write, batch, TEN, &results, false).unwrap();
+            conn.execute_batch("DELETE FROM queue; DELETE FROM rows_laid;")
+                .unwrap();
+            let kept = receipts(&conn, "item", "steps").unwrap();
+            kept.into_iter()
+                .map(|one| (one.batch, one.effect))
+                .collect::<Vec<_>>()
+        };
+        let set = |values: Value| Effect::Patch(values.as_object().cloned().unwrap());
+        assert_eq!(answer("w1", json!({ "count": 1 }), "unchanged", ""), []);
+        answer("w2", json!({ "count": 5 }), "patched", "b");
+        answer("w3", json!({ "count": 1 }), "unchanged", "");
+        assert_eq!(
+            answer("w4", json!({ "note": "x" }), "unchanged", ""),
+            [
+                ("b".to_string(), set(json!({ "count": 5 }))),
+                (String::new(), set(json!({ "count": 1, "note": "x" }))),
+            ]
+        );
+    }
+
+    #[test]
     fn a_column_an_earlier_lost_write_set_is_kept_after_the_restored_server_answers_a_later_one() {
         let score = || json!([{ "op": "patch", "id": R, "values": { "score": 1 } }]);
         let note = || json!([{ "op": "patch", "id": R, "values": { "note": "x" } }]);
@@ -3188,6 +3216,29 @@ mod tests {
                     ("b", patch(json!({ "note": "lost" })), None, Lost),
                     ("c", Effect::Delete, Some("a"), Held),
                     ("d", put(json!({ "count": 0 })), Some("theirs"), Held),
+                ],
+                Some(patch(json!({ "note": "lost" }))),
+            ),
+            (
+                "a write that changed nothing lies over a lost one, and is no loss of its own",
+                vec![
+                    (
+                        "a",
+                        patch(json!({ "count": 5, "note": "lost" })),
+                        None,
+                        Lost,
+                    ),
+                    ("", patch(json!({ "count": 1 })), None, Held),
+                ],
+                Some(patch(json!({ "count": 1, "note": "lost" }))),
+            ),
+            (
+                "an undo takes back what changed nothing after the write it undoes",
+                vec![
+                    ("a", patch(json!({ "note": "lost" })), None, Lost),
+                    ("b", put(json!({ "count": 7 })), None, Lost),
+                    ("", put(json!({ "count": 7 })), None, Held),
+                    ("c", put(json!({ "note": "lost" })), Some("b"), Lost),
                 ],
                 Some(patch(json!({ "note": "lost" }))),
             ),
