@@ -559,7 +559,8 @@ fn taken(
             store::move_last_activity(&tx, item, at)?;
         }
         for (write, results) in writes.iter().zip(&shares) {
-            if let (Some(batch), Some(at)) = (batch, at) {
+            if let Some(at) = at {
+                let batch = batch.unwrap_or_default();
                 crate::restored_rows::keep_receipts(&tx, write, batch, at, results, seen)?;
             }
             crate::restored_rows::fold(&tx, write, at, results)?;

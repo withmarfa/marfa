@@ -370,7 +370,13 @@ fn a_row_the_replay_showed_is_kept_where_the_server_is_restored_before_the_fill_
             )
             .unwrap();
         }
-        crate::restored_rows::keep_lost(&conn, "kept", "steps").unwrap();
+        crate::restored_rows::keep_lost(
+            &conn,
+            "kept",
+            "steps",
+            &crate::restored_rows::Log::default(),
+        )
+        .unwrap();
         drop(conn);
         assert_eq!(
             kept_rows(&core),
@@ -449,7 +455,13 @@ fn a_row_write_a_failed_hydration_replayed_is_kept_when_the_next_finds_a_restore
     );
     hydrate(&core).unwrap();
     // The table fills whole from a server that lacks the row.
-    crate::restored_rows::keep_lost(&core.conn().unwrap(), "kept", "steps").unwrap();
+    crate::restored_rows::keep_lost(
+        &core.conn().unwrap(),
+        "kept",
+        "steps",
+        &crate::restored_rows::Log::default(),
+    )
+    .unwrap();
     let rows = kept_rows(&core);
     assert_eq!(
         rows,
@@ -502,7 +514,13 @@ fn a_row_a_failed_hydration_replayed_is_let_go_when_the_next_proves_the_log_from
     );
     hydrate(&core).unwrap();
     assert_eq!(held_rows(&core), 0, "the retry kept a row the log showed");
-    crate::restored_rows::keep_lost(&core.conn().unwrap(), "kept", "steps").unwrap();
+    crate::restored_rows::keep_lost(
+        &core.conn().unwrap(),
+        "kept",
+        "steps",
+        &crate::restored_rows::Log::default(),
+    )
+    .unwrap();
     let kept: i64 = core
         .conn()
         .unwrap()

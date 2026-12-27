@@ -1772,7 +1772,7 @@ pub(crate) fn forget_change_receipts(conn: &Connection) -> Result<(), CoreError>
         [],
     )?;
     super::meta_delete_under(conn, READ_AHEAD)?;
-    crate::restored_rows::forget_changes(conn)
+    crate::restored_rows::passed(conn)
 }
 
 pub(crate) fn event_print(kind: &str, payload: &EventPayload) -> String {
