@@ -9,9 +9,7 @@ use super::test_support::{
     ScannedDir, bound_item, changed_elsewhere, trashed_elsewhere, watched_notes,
 };
 use super::*;
-use crate::scripted::{
-    Answer, Scripted, Then, certified, copy_marker, json as answered, refusal, stream, types,
-};
+use crate::scripted::{Answer, Scripted, json as answered, refusal};
 
 struct Broken {
     dir: ScannedDir,
@@ -340,114 +338,6 @@ fn a_fill_breaks_the_descent_of_what_the_log_purged_or_could_not_show() {
     crate::store::purge_item(&conn, &purged).unwrap();
     crate::store::purge_item(&conn, "elsewhere").unwrap();
     assert_eq!(ids(marked()), BTreeSet::from([purged]));
-}
-
-/// A catch-up of a folder of three notes, written one after another, whose log no longer holds the last event the copy took and withholds the later ones. Answers its result, the notes left to be asked about, and those read. `changed` alters what the server holds of each.
-fn past_a_gap(
-    ahead: Option<&str>,
-    changed: impl Fn(&str, &mut Value),
-) -> (Result<String>, Vec<&'static str>, Vec<&'static str>) {
-    const NAMES: [&str; 3] = ["Old.md", "Idle.md", "New.md"];
-    let (_dir, folder, server, _) = watched_notes(&NAMES);
-    let ids = NAMES.map(|name| bound_item(&folder, name).unwrap());
-    {
-        let conn = folder.core.conn().unwrap();
-        for (day, (name, id)) in NAMES.iter().zip(&ids).enumerate() {
-            conn.execute(
-                "UPDATE items SET version = 2, updated_at = ?2 WHERE id = ?1",
-                [id, &format!("2026-01-0{}T00:00:00.000Z", day + 1)],
-            )
-            .unwrap();
-            if ahead == Some(name) {
-                let ahead = crate::store::restored::read_ahead(crate::model::Subject::Item, id);
-                crate::store::meta_set(&conn, &ahead, "2 1").unwrap();
-            }
-        }
-        crate::store::mark_read_only_read(&conn).unwrap();
-        crate::store::set_cursor(&conn, "10", Some(&"a".repeat(32))).unwrap();
-    }
-    for (name, id) in NAMES.iter().zip(&ids) {
-        let mut item = serde_json::to_value(folder.core.get(id).unwrap().unwrap()).unwrap();
-        changed(name, &mut item);
-        let read = json!({ "item": item, "metadata": { "tags": [] }, "listed": true });
-        server.on(
-            &format!("/items/{id}"),
-            vec![certified(answered(200, &read.to_string()))],
-        );
-    }
-    for (path, shipped) in [
-        (
-            "/types",
-            json!(marfa_rules::builtin::shipped_types().unwrap()),
-        ),
-        (
-            "/edge-types",
-            json!(marfa_rules::builtin::shipped_edge_types().unwrap()),
-        ),
-    ] {
-        let page = json!({ "data": shipped, "next_cursor": null }).to_string();
-        server.on(path, vec![certified(answered(200, &page))]);
-    }
-    let opened = copy_marker("stream_cursor", "12").replace(
-        "\"cursor_fingerprint\":null",
-        &format!(
-            "\"cursor_fingerprint\":\"{}\",\"resume_checked\":false",
-            "b".repeat(32)
-        ),
-    );
-    let frames = vec![opened, copy_marker("stream_live", "12")];
-    server.on("/events", vec![stream(frames, Then::End)]);
-    let caught_up = folder.core.catch_up().map(|report| report.cursor);
-    let named = |which: &dyn Fn(&String) -> bool| {
-        let named = NAMES.into_iter().zip(&ids).filter(|(_, id)| which(id));
-        named.map(|(name, _)| name).collect()
-    };
-    let marks = crate::store::meta_under(&folder.core.conn().unwrap(), "folder_descent_broken/");
-    let marks = marks.unwrap().into_iter().collect::<BTreeMap<_, _>>();
-    (
-        caught_up,
-        named(&|id| marks.contains_key(id)),
-        named(&|id| !server.seen(&format!("/items/{id}")).is_empty()),
-    )
-}
-
-#[test]
-fn a_catch_up_past_a_gap_asks_for_the_latest_notes_until_the_server_holds_one_as_the_log_gave_it() {
-    let edited = |item: &mut Value| item["version"] = 3.into();
-    let tagged = |item: &mut Value| item["updated_at"] = "2026-02-01T00:00:00.000Z".into();
-    let none: &[&str] = &[];
-    for (ahead, changed, left, read) in [
-        (None, vec![], none, &["New.md"][..]),
-        (None, vec!["New.md"], &["New.md"], &["Idle.md", "New.md"]),
-        (Some("New.md"), vec![], &["New.md"], &["Idle.md", "New.md"]),
-        (None, vec!["Old.md"], none, &["New.md"]),
-    ] {
-        for change in [&edited as &dyn Fn(&mut Value), &tagged] {
-            let (cursor, marked, asked) = past_a_gap(ahead, |name, item| {
-                if changed.contains(&name) {
-                    change(item);
-                }
-            });
-            assert_eq!(cursor.unwrap(), "12", "{changed:?}");
-            assert_eq!((&marked[..], &asked[..]), (left, read), "{changed:?}");
-        }
-    }
-}
-
-#[test]
-fn a_catch_up_past_a_gap_ends_where_the_server_holds_a_note_as_it_was_before_the_copys_version() {
-    let earlier = |item: &mut Value| item["version"] = 1.into();
-    let other = |item: &mut Value| item["properties"]["body"] = "another text\n".into();
-    for change in [&earlier as &dyn Fn(&mut Value), &other] {
-        let (ended, marked, _) = past_a_gap(None, |name, item| {
-            if name == "New.md" {
-                change(item);
-            }
-        });
-        let ended = ended.unwrap_err().to_string();
-        assert!(ended.contains("server_restored"), "{ended}");
-        assert!(marked.is_empty());
-    }
 }
 
 #[test]

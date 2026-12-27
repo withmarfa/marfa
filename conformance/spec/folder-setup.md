@@ -1238,22 +1238,6 @@ Where a server's log aged past the last event a folder's copy took, and the serv
 
 **Tests:** `device/folders-rolled-back-live.test.ts › takes another client's edit of a note whose history was thinned while the log aged only where a note the server wrote %s than the text in the file stands as it was`.
 
-### `folder-setup/restored-descent-resumed`
-
-When the server's log no longer holds the last event a folder's copy took and still holds the next (`events/resume-fingerprint-retired`), a device MUST ask the server for the items of the folder's files, the latest `updated_at` first, until the server holds one with the version, fingerprint and `updated_at` that the log had given the copy, before it takes a later event.
-
-**Reason:** a server put back from a backup that then wrote as many events as it lost sends the same events as one that went on, and the copy's own rows show nothing of what it lost. An item that still stands as the log gave it shows that the server lost nothing it wrote before (`folder-setup/restored-descent-witnessed`), so one read is enough where the latest item is unchanged. The device has not read every event of an item that it asked for and did not find so, and asks for its history as `folder-setup/restored-descent-asked` gives.
-
-**Tests:** `device/folders-rolled-back-live.test.ts › %s at a note another client edits %s the folder takes the event after its last one, which the log no longer holds, on a server %s`.
-
-### `folder-setup/restored-descent-resumed-behind`
-
-If the server holds an item asked for under `folder-setup/restored-descent-resumed` at an earlier version than the copy, or at the same version with another fingerprint, then a device MUST stop the folder under `folder-setup/restored-stops`.
-
-**Reason:** nobody has to edit the note first. Once another client takes it past the version the file has, the folder has no gap left to ask about.
-
-**Tests:** `device/folders-rolled-back-live.test.ts › %s at a note another client edits %s the folder takes the event after its last one, which the log no longer holds, on a server %s`.
-
 ### `folder-setup/own-write-unread`
 
 While a folder's copy holds an item at a lower version than the server's answer to a write from the folder gave, with the read after that answer still to be made and no catch-up completed since the answer, a device MUST NOT queue a change from a file of the folder or write a file into its directory.

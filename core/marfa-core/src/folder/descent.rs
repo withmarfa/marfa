@@ -1,18 +1,16 @@
-//! A later version was made from an earlier one only where the device has seen every event of the item between them. A purge breaks that, since an archive the owner restores can bring the item back as it was before. So do a fill or a catch-up whose log no longer holds the copy's last event, and a row read ahead of the log.
+//! A later version was made from an earlier one only where the device has seen every event of the item between them. A purge breaks that, since an archive the owner restores can bring the item back as it was before. So do a fill that could not read the log since the copy's last event, and a row read ahead of the log.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
-use std::sync::atomic::AtomicBool;
 
 use rusqlite::{Connection, params};
 
 use super::pull::{NotWritten, PullReport};
 use super::{CoreError, Folder, Item, Result, hold_to_judge, state};
-use crate::catch_up::{RESTORED, ask_unless_stopped};
+use crate::catch_up::ask_unless_stopped;
 use crate::http::Http;
 use crate::model::Subject;
 use crate::store;
-use crate::{Core, restored};
 
 const BROKEN: &str = "folder_descent_broken/";
 
@@ -63,60 +61,6 @@ pub(crate) fn descents_broken_by_fill(conn: &Connection, purged: Option<&[String
             store::restored::read_ahead(Subject::Item, "")
         ],
     )?;
-    Ok(())
-}
-
-/// `folder-setup/restored-descent-resumed`: call before a catch-up takes the first event after one the log no longer holds. Answers the items to give `descents_unshown`.
-pub(crate) fn unshown_by_log(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Vec<String>> {
-    let item_ids = last_written_first(&*core.conn()?)?;
-    let mut unshown = Vec::new();
-    for item_id in item_ids {
-        let (held, ahead) = {
-            let conn = core.conn()?;
-            let ahead = store::restored::read_ahead(Subject::Item, &item_id);
-            let held = served(&conn, &item_id)?.filter(|item| item.version > 0);
-            (held, store::meta_get(&conn, &ahead)?.is_some())
-        };
-        if let Some(held) = held
-            && let Some(Some(server)) =
-                restored::heard(restored::read_server_item(http, stop, &item_id))?
-        {
-            let shown = match held.version.cmp(&server.version) {
-                Ordering::Less => Descent::Silent,
-                Ordering::Equal => shown_as(server.fingerprint(), held.fingerprint().as_deref()),
-                Ordering::Greater => Descent::Disproven,
-            };
-            if shown == Descent::Disproven {
-                return Err(CoreError::expired(format!(
-                    "the server no longer holds a version this copy took, {RESTORED}"
-                )));
-            }
-            if shown == Descent::Proven && server.updated_at == held.updated_at && !ahead {
-                break;
-            }
-        }
-        unshown.push(item_id);
-    }
-    Ok(unshown)
-}
-
-fn last_written_first(conn: &Connection) -> Result<Vec<String>> {
-    let mut read = conn.prepare(
-        "SELECT item_id
-           FROM (SELECT item_id FROM folder_files UNION SELECT item_id FROM folder_carried)
-           LEFT JOIN items ON items.id = item_id
-           LEFT JOIN beneath ON subject = 'item' AND beneath.id = item_id
-          ORDER BY COALESCE(row ->> 'updated_at', updated_at) DESC",
-    )?;
-    let ids = read.query_map([], |row| row.get(0))?;
-    Ok(ids.collect::<rusqlite::Result<_>>()?)
-}
-
-/// Call in the transaction that moves the copy past the event the log no longer holds.
-pub(crate) fn descents_unshown(conn: &Connection, item_ids: &[String]) -> Result<()> {
-    for item_id in item_ids {
-        store::meta_set(conn, &broken(item_id), "true")?;
-    }
     Ok(())
 }
 

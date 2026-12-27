@@ -252,42 +252,12 @@ pub(crate) fn open(
     Ok(frames)
 }
 
-/// What a stream resumed after an event the log no longer holds leaves to be asked about, found once before the copy goes past that event.
-#[derive(Default)]
-struct Gap {
-    looked: bool,
-    unshown: Vec<String>,
-}
-
-impl Gap {
-    fn look(
-        &mut self,
-        core: &Core,
-        context: &Context,
-        http: &Http,
-        stop: &AtomicBool,
-        opening: &crate::restored::Opening,
-    ) -> Result<()> {
-        // A fill compares the whole copy itself.
-        if !self.looked
-            && !context.building()
-            && opening.fingerprint().is_some()
-            && !opening.proven()
-        {
-            self.unshown = crate::folder::unshown_by_log(core, http, stop)?;
-        }
-        self.looked = true;
-        Ok(())
-    }
-}
-
 /// Withheld frames are never sent, so the replay's marker is the only sign this reader is past them. Never moves the cursor back.
 fn pass_withheld(
     core: &Core,
     context: &Context,
     held: &str,
     live: &crate::wire::EventPayload,
-    gap: &Gap,
 ) -> Result<Option<String>> {
     let fingerprint = live.cursor_fingerprint.as_deref();
     let Some(live) = live.cursor.as_deref() else {
@@ -299,12 +269,9 @@ fn pass_withheld(
     if reached <= have {
         return Ok(None);
     }
-    let mut conn = core.conn()?;
-    let tx = conn.transaction()?;
-    context.same_copy(&tx)?;
-    crate::folder::descents_unshown(&tx, &gap.unshown)?;
-    store::set_cursor(&tx, live, fingerprint)?;
-    tx.commit()?;
+    let conn = core.conn()?;
+    context.same_copy(&conn)?;
+    store::set_cursor(&conn, live, fingerprint)?;
     Ok(Some(live.to_string()))
 }
 
@@ -623,7 +590,6 @@ fn replay(
     let mut catalog = adopt(core, context, &catalog, catalog_changed)?;
     let mut opening = crate::restored::Opening::read(&*core.conn()?, &cursor, !context.building())?;
     let mut unchecked = false;
-    let mut gap = Gap::default();
     let bound = whole_stream(core);
     let mut frames = open(http, &opening.from(), opening.fingerprint(), bound)?;
     let mut opened_under = http.authorization();
@@ -671,7 +637,6 @@ fn replay(
                 }
                 commit_cursor(core, context, behind, stop)?;
                 (opening, frames) = opened_again(core, context, http, &report.cursor, bound, stop)?;
-                gap = Gap::default();
                 opened_at.clone_from(&report.cursor);
                 opened_under = http.authorization();
                 head = None;
@@ -737,9 +702,8 @@ fn replay(
                             return Err(reach::invalid());
                         }
                         commit_cursor(core, context, behind, stop)?;
-                        gap.look(core, context, http, stop, &opening)?;
                         if let Some(cursor) =
-                            pass_withheld(core, context, &report.cursor, &payload, &gap)?
+                            pass_withheld(core, context, &report.cursor, &payload)?
                         {
                             report.cursor = cursor;
                         }
@@ -767,7 +731,6 @@ fn replay(
                         renewed_at = Some(report.cursor.clone());
                         (opening, frames) =
                             opened_again(core, context, http, &report.cursor, bound, stop)?;
-                        gap = Gap::default();
                         opened_at.clone_from(&report.cursor);
                         opened_under = http.authorization();
                         head = None;
@@ -791,24 +754,13 @@ fn replay(
                             refuse_if_stopped(stop)?;
                             catalog = adopt(core, context, &refreshed_catalog, catalog_changed)?;
                         }
-                        gap.look(core, context, http, stop, &opening)?;
                         if !unchecked && !context.building() {
                             store::restored::taking_unchecked(&*core.conn()?)?;
                             unchecked = true;
                         }
                         let taken = take(
-                            core,
-                            context,
-                            &catalog,
-                            &slice,
-                            &id,
-                            kind,
-                            &payload,
-                            &gap.unshown,
-                            true,
-                            stop,
+                            core, context, &catalog, &slice, &id, kind, &payload, true, stop,
                         )?;
-                        gap.unshown.clear();
                         if taken.behind {
                             behind.last = Some(id.clone());
                             behind.fingerprint = payload.event_fingerprint.clone();

@@ -12,8 +12,8 @@ use marfa_rules::wire::WireCatalog;
 use super::beneath::{SETTLE_EVERY, may_owe, settle_beneath};
 use super::take::{Unexplained, pinned_row, take, unexplained};
 use super::{
-    Change, ChangeEvent, FollowReport, Gap, Pace, Pending, Slice, adopt, diverged,
-    mark_synced_if_same, open, pass_withheld, start,
+    Change, ChangeEvent, FollowReport, Pace, Pending, Slice, adopt, diverged, mark_synced_if_same,
+    open, pass_withheld, start,
 };
 use crate::error::CoreError;
 use crate::http::Http;
@@ -533,7 +533,6 @@ pub(super) fn read_stream(
     let mut pass = crate::tables::Pass::default();
     let mut filling = pass.owes(&*core.conn()?, now())?;
     let mut unchecked = false;
-    let mut gap = Gap::default();
     loop {
         if stop.load(Ordering::Relaxed) {
             return Ok(Ended::Stopped);
@@ -644,9 +643,13 @@ pub(super) fn read_stream(
                     return Err(reach::invalid());
                 }
                 match core.http().and_then(|http| {
-                    let http = context.http(http);
-                    gap.look(core, context, &http, stop, opening)?;
-                    crate::restored::went_back(core, &http, stop, opening, &LogRead::Taken)
+                    crate::restored::went_back(
+                        core,
+                        &context.http(http),
+                        stop,
+                        opening,
+                        &LogRead::Taken,
+                    )
                 }) {
                     Err(error) if error.is_environmental() => {
                         report.failed_opens += 1;
@@ -655,8 +658,7 @@ pub(super) fn read_stream(
                     }
                     other => other?,
                 }
-                if let Some(cursor) = pass_withheld(core, context, &report.cursor, &payload, &gap)?
-                {
+                if let Some(cursor) = pass_withheld(core, context, &report.cursor, &payload)? {
                     report.cursor = cursor;
                 }
                 unsettled = 0;
@@ -699,23 +701,9 @@ pub(super) fn read_stream(
                     store::restored::taking_unchecked(&*core.conn()?)?;
                     unchecked = true;
                 }
-                let looked = core
-                    .http()
-                    .and_then(|http| gap.look(core, context, &context.http(http), stop, opening));
-                let taken = match looked.and_then(|()| {
-                    take(
-                        core,
-                        context,
-                        catalog,
-                        slice,
-                        &id,
-                        kind,
-                        &payload,
-                        &gap.unshown,
-                        false,
-                        stop,
-                    )
-                }) {
+                let taken = match take(
+                    core, context, catalog, slice, &id, kind, &payload, false, stop,
+                ) {
                     Err(ref error) if crate::folder::copy_changed(error) => {
                         context.same_copy(&*core.conn()?)?;
                         // Pins changed during an awaited read. Replay this event
@@ -729,7 +717,6 @@ pub(super) fn read_stream(
                     }
                     other => other?,
                 };
-                gap.unshown.clear();
                 told.unstalled(&report.cursor, recovery, on_change);
                 match &taken.change {
                     Some(change) => {
