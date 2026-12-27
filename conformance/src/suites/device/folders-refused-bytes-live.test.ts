@@ -3,6 +3,7 @@ import {
   existsSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -70,7 +71,9 @@ const refusal = (status: number, code: string) => ({
 
 describe("a folder whose server refuses a picture's new bytes", () => {
   it.each([
-    { refused: "the bytes", code: "blob_too_large", settled: "saved again" },
+    // Scripted: no real answer is known that refuses a changed file's upload for good.
+    { refused: "the bytes", code: "validation_error", settled: "saved again" },
+    { refused: "the bytes", code: "validation_error", settled: "discarded" },
     { refused: "the change", code: "validation_error", settled: "discarded" },
     {
       refused: "the change of an item in the bin",
@@ -92,7 +95,7 @@ describe("a folder whose server refuses a picture's new bytes", () => {
         w.answerInstead((method, asked) =>
           refused === "the bytes"
             ? method === "POST" && asked === "/blobs"
-              ? refusal(413, code)
+              ? refusal(400, code)
               : undefined
             : method === "PATCH" && asked === `/items/${id}`
               ? refusal(422, code)
@@ -117,14 +120,19 @@ describe("a folder whose server refuses a picture's new bytes", () => {
       ).toEqual([]);
 
       if (settled === "discarded") {
+        const kind = refused === "the bytes" ? "upload_blob" : "update_item";
         const write = value(await folder.device().queue()).find(
-          (row) => row.kind === "update_item" && row.verdict === "refused",
+          (row) => row.kind === kind && row.verdict === "refused",
         );
         value(await folder.device().text(["discard", write!.id]));
       } else save("again");
       value(await folder.push());
       expect(shown()).toBe(settled === "discarded" ? "later" : "again");
       expect((await status())?.flag).toBeUndefined();
+      expect(
+        (await w.client().getItem(id)).data!.item.properties.executable,
+        "the permission held back with the refused bytes was never sent",
+      ).toBe(true);
       await changeElsewhere("last");
       value(await folder.push());
       expect(shown()).toBe("last");
@@ -132,11 +140,17 @@ describe("a folder whose server refuses a picture's new bytes", () => {
     TIMEOUT,
   );
 
-  it(
-    "leaves a picture deleted whose new bytes the server refused, and writes it again, no longer refused, once its item changes",
-    async () => {
-      const { w, folder, path, save, shown, status, changeElsewhere } =
-        await pictureIn("folder-refused-deleted");
+  it.each([{ name: "as it was" }, { name: "renamed" }])(
+    "leaves a picture, $name, deleted whose new bytes the server refused, and writes it again, no longer refused, once its item changes",
+    async ({ name }) => {
+      const picture = await pictureIn("folder-refused-deleted");
+      const { w, folder, save, changeElsewhere } = picture;
+      let { path } = picture;
+      const shown = () => readFileSync(path, "utf8");
+      const status = async () =>
+        value(await folder.status()).files.find((file) =>
+          path.endsWith(file.path),
+        );
       save("mine");
       w.answerInstead((method) =>
         method === "PATCH" ? refusal(422, "validation_error") : undefined,
@@ -144,6 +158,10 @@ describe("a folder whose server refuses a picture's new bytes", () => {
       value(await folder.push());
       expect((await status())?.flag, "the witness").toBe("refused");
       w.answerInstead(() => undefined);
+      if (name === "renamed") {
+        renameSync(path, (path = join(folder.dir, "Renamed.png")));
+        value(await folder.push());
+      }
       rmSync(path);
       value(await folder.push());
       expect(existsSync(path), "the deleted picture came back").toBe(false);
@@ -178,6 +196,162 @@ describe("a folder whose server refuses a picture's new bytes", () => {
       expect(
         beside.map((name) => readFileSync(join(folder.dir, name), "utf8")),
       ).toEqual(["mine"]);
+    },
+    TIMEOUT,
+  );
+});
+
+/** A file whose edit was refused and whose item another device then changed, in a type that keeps both copies. */
+async function heldAndChanged(kind: "picture" | "note") {
+  const w = await world(`folder-held-${kind}`);
+  const client = w.client();
+  let type = "core.note";
+  if (kind === "picture") {
+    type = "user.kept-picture";
+    const registered = await client.registerType({
+      id: type,
+      parent: "core.file.image",
+      fields: {},
+      merge_policy: { default: "keep_both_copies" },
+    });
+    expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
+  }
+  const made = await client.createFolder({
+    title: kind,
+    query: { types: [type] },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  const upload = async (words: string) => {
+    const sent = await client.uploadBlob(
+      new TextEncoder().encode(words),
+      "image/png",
+    );
+    expect(sent.ok, JSON.stringify(sent.error)).toBe(true);
+    return sent.data!.hash;
+  };
+  const property = kind === "picture" ? "blob_ref" : "body";
+  const held = async (words: string) =>
+    kind === "picture" ? await upload(words) : `${words}\n`;
+  const title = kind === "picture" ? "Picture.png" : "Note";
+  const created = await client.createItem({
+    type,
+    properties: {
+      title,
+      [property]: await held("first"),
+      ...(kind === "picture" ? { mime_type: "image/png" } : {}),
+    },
+  });
+  expect(created.ok, JSON.stringify(created.error)).toBe(true);
+  const id = created.data!.item.id;
+  const base = tempFolder(`marfa-held-${kind}-`);
+  const folder = new CliFolder(join(base, "Home"), {
+    binary: requireBinary(),
+    url: w.url,
+    key: w.original.workingKey,
+    registry: join(base, "folders.json"),
+  });
+  value(await folder.add(made.data.item.id));
+  value(await folder.push());
+  const name = kind === "picture" ? title : `${title}.md`;
+  let path = join(folder.dir, name);
+  const words = (of: string) => {
+    const text = readFileSync(of, "utf8");
+    return kind === "picture" ? text : text.split("---\n").at(-1)!.trim();
+  };
+  const save = (saved: string) => {
+    const text = readFileSync(path, "utf8");
+    writeFileSync(
+      path,
+      kind === "picture"
+        ? saved
+        : `${text.slice(0, text.lastIndexOf("---\n") + 4)}${saved}\n`,
+    );
+  };
+  const changeElsewhere = async (changed: string) => {
+    const item = await client.getItem(id);
+    const edited = await client.updateItem(id, {
+      properties: { [property]: await held(changed) },
+      version: item.data!.item.version,
+    });
+    expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+  };
+  save("mine");
+  w.answerInstead((method) =>
+    method === "PATCH" ? refusal(422, "validation_error") : undefined,
+  );
+  value(await folder.push());
+  w.answerInstead(() => undefined);
+  await changeElsewhere("theirs");
+  value(await folder.pullCatchingUp());
+  expect(words(path), "the witness").toBe("mine");
+  return {
+    folder,
+    save,
+    changeElsewhere,
+    shown: () => words(path),
+    rename: () => {
+      renameSync(path, (path = join(folder.dir, `Renamed ${name}`)));
+    },
+    remove: () => {
+      rmSync(path);
+    },
+    status: async () =>
+      value(await folder.status()).files.find((file) =>
+        path.endsWith(file.path),
+      ),
+    /** What the files beside this one hold. */
+    beside: () =>
+      readdirSync(folder.dir, { withFileTypes: true })
+        .filter((file) => file.isFile() && join(folder.dir, file.name) !== path)
+        .map((file) => words(join(folder.dir, file.name))),
+    onServer: async () => {
+      const item = (await client.getItem(id)).data!.item;
+      expect(item.state).not.toBe("trashed");
+      return item.properties[property];
+    },
+    held,
+  };
+}
+
+describe("a file that holds a refused edit while another device changes its item", () => {
+  it.each([
+    { kind: "picture" as const, renamed: false },
+    { kind: "picture" as const, renamed: true },
+    { kind: "note" as const, renamed: false },
+  ])(
+    "keeps the next save of a $kind as a conflicted copy and lets the file go, renamed first: $renamed",
+    async ({ kind, renamed }) => {
+      const file = await heldAndChanged(kind);
+      if (renamed) {
+        file.rename();
+        value(await file.folder.push());
+      }
+      file.save("again");
+      value(await file.folder.push());
+      value(await file.folder.push());
+      expect(await file.onServer(), "their words were replaced").toBe(
+        await file.held("theirs"),
+      );
+      expect(file.beside()).toContain("again");
+      expect(file.shown()).toBe("theirs");
+      expect((await file.status())?.flag).toBeUndefined();
+      await file.changeElsewhere("last");
+      value(await file.folder.push());
+      expect(file.shown()).toBe("last");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "writes back a picture renamed and then deleted, rather than trash bytes it never showed",
+    async () => {
+      const file = await heldAndChanged("picture");
+      file.rename();
+      value(await file.folder.push());
+      file.remove();
+      value(await file.folder.push());
+      expect(await file.onServer()).toBe(await file.held("theirs"));
+      expect(file.shown()).toBe("theirs");
     },
     TIMEOUT,
   );

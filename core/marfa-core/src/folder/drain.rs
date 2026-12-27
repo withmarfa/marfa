@@ -569,6 +569,7 @@ fn take_off_answered(
             Some(
                 crate::model::Verdict::Accepted
                 | crate::model::Verdict::Merged
+                | crate::model::Verdict::Conflicted
                 | crate::model::Verdict::Refused,
             ) => {
                 bound
@@ -576,7 +577,6 @@ fn take_off_answered(
                     .refused
                     .retain(|refused| refused.save >= save || !change.supersedes(&refused.change));
             }
-            Some(crate::model::Verdict::Conflicted) => {}
             Some(crate::model::Verdict::Dead) => continue,
             _ => continue,
         }

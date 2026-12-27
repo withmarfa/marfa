@@ -1663,6 +1663,11 @@ impl Folder {
         } else {
             bound.blob.clone()
         };
+        let apart = if !changed && bound.writes.refused_edit() {
+            basing::bytes_apart(&*self.core.conn()?, bound, held, catalog)?
+        } else {
+            Default::default()
+        };
         let record = |tx: &Connection, queued: Option<&QueuedWrite>| -> Result<()> {
             let sent = match queued {
                 Some(queued) => {
@@ -1674,7 +1679,10 @@ impl Folder {
                         crate::store::set_base_fingerprint(tx, &queued.id, named)?;
                     }
                     Some((
-                        sending(&queued.id, base_version, None, &file.hash),
+                        Generation {
+                            apart: apart.clone(),
+                            ..sending(&queued.id, base_version, None, &file.hash)
+                        },
                         base.as_ref().and_then(|base| base.on),
                     ))
                 }

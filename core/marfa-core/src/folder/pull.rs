@@ -2693,7 +2693,7 @@ impl Folder {
             return Ok(false);
         }
         if bytes_of(item, catalog).is_some() {
-            let known = bound.bases.last_known().map(|known| known.version);
+            let known = bound.bases.last_known().map(super::basing::bytes_known_at);
             return Ok(bound.writes.refused_edit()
                 && known == Some(item.version)
                 && !self.another_write_waits(item, bound)?);

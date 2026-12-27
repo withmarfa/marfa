@@ -1894,7 +1894,7 @@ When a person deletes a bound file whose edit the server refused, a device MUST 
 
 **Reason:** The refused edit never reached the item, and the device reads back the item in its place, so its absence from what the device would write now is no change made elsewhere. Counted as one, a pull would write the file back inside the grace and the person's delete of their own file would never stand. A refused edit spends no version, so a change another device makes to the item's properties moves its version and brings the file back under `folder-files/missing-file-changed-revives`. The server changes tags, state and edges without a version step, so they are still compared, a refused tag or state change aside. A write of the device's own that the server has not answered sits in the working copy at the version it was based on, so while one waits the whole item is compared.
 
-**Tests:** `device/folders-held-links.test.ts › trashes the item of a deleted file whose edit the server refused`, `› writes back a deleted file whose edit the server refused when another device archives its item`, `device/folders-refused-bytes-live.test.ts › leaves a picture deleted whose new bytes the server refused, and writes it again, no longer refused, once its item changes`.
+**Tests:** `device/folders-held-links.test.ts › trashes the item of a deleted file whose edit the server refused`, `› writes back a deleted file whose edit the server refused when another device archives its item`, `device/folders-refused-bytes-live.test.ts › leaves a picture, $name, deleted whose new bytes the server refused, and writes it again, no longer refused, once its item changes`, `› writes back a picture renamed and then deleted, rather than trash bytes it never showed`.
 
 ### `folder-files/missing-refused-edit-revived`
 
@@ -1902,7 +1902,7 @@ When a pull writes back a missing file that held a refused edit, tag, state or e
 
 **Reason:** the file then shows the item and none of what was refused, and a file still held would take no later change.
 
-**Tests:** `device/folders-refused-bytes-live.test.ts › leaves a picture deleted whose new bytes the server refused, and writes it again, no longer refused, once its item changes`.
+**Tests:** `device/folders-refused-bytes-live.test.ts › leaves a picture, $name, deleted whose new bytes the server refused, and writes it again, no longer refused, once its item changes`.
 
 ### `folder-files/pull-missing-file-not-written`
 
@@ -2282,7 +2282,7 @@ While an edit, a tag, a state or an edge read from a departed folder item's file
 
 ### `folder-files/refusal-discarded`
 
-When a caller discards a refused edit, tag, state or edge read from a folder's file (`queue-and-verdicts/discard-refused`), a device MUST stop flagging the file `refused` for that write, other than a file larger than the server takes (`folder-guards/over-limit-held`).
+When a caller discards a refused edit, tag, state or edge read from a folder's file, or the refused upload of a file item's new bytes (`queue-and-verdicts/discard-refused`), a device MUST stop flagging the file `refused` for that write, other than a file larger than the server takes (`folder-guards/over-limit-held`).
 
 **Reason:** the discard lets go of what the file holds and the server refused, so the next pull treats the file as one with nothing unsent: it writes the item over the file, or removes the file where the item has left the folder. A write that leaves the queue any other way ends no flag, because nobody let go of it. A file that is too large is flagged for what it holds now, not for one write.
 
@@ -2652,9 +2652,11 @@ When a directory admits a file item on a volume preserving executable permission
 
 ### `folder-files/executable-updated`
 
-When a bound file’s executable permission changes on a volume preserving permissions, a device MUST queue an update carrying the new `executable` value even if the file’s bytes do not change.
+When a bound file’s executable permission changes on a volume preserving permissions, other than while the file holds a refused edit (`folder-documents/refused-edit-kept`), a device MUST queue an update carrying the new `executable` value even if the file’s bytes do not change.
 
-**Tests:** `device/folders.test.ts › keeps a file's executable permission`.
+**Reason:** the next save of a file with a refused edit carries its permission too, and the next scan sends it once the refusal is discarded.
+
+**Tests:** `device/folders.test.ts › keeps a file's executable permission`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`.
 
 ### `folder-files/executable-pulled`
 

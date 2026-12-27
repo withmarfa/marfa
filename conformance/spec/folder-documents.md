@@ -1082,9 +1082,9 @@ While an item is in the bin and its file holds a refused state change, a device 
 
 ### `folder-documents/refused-edit-replaced`
 
-When a later save lands an edit replacing a refused edit, a device MUST release the file's refusal hold.
+When a later save lands an edit replacing a refused edit, on the item or in a conflicted copy, a device MUST release the file's refusal hold.
 
-**Tests:** `device/folders-frontmatter.test.ts › lets a file go once a later save lands after a refused one`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`.
+**Tests:** `device/folders-frontmatter.test.ts › lets a file go once a later save lands after a refused one`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`, `› keeps the next save of a $kind as a conflicted copy and lets the file go, renamed first: $renamed`.
 
 ### `folder-documents/refused-tag-mended`
 
