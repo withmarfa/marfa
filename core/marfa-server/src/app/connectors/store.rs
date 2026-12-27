@@ -128,6 +128,12 @@ pub fn by_key(tx: &Transaction<'_>, key_id: &str) -> Result<Option<Registration>
         .optional()?)
 }
 
+pub fn ids_newest_first(tx: &Transaction<'_>) -> Result<Vec<String>> {
+    let mut statement = tx.prepare_cached("SELECT id FROM connectors ORDER BY seq DESC")?;
+    let ids = statement.query_map([], |row| row.get(0))?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn newest_first(tx: &Transaction<'_>) -> Result<Vec<Registration>> {
     let mut statement = tx.prepare_cached("SELECT * FROM connectors ORDER BY seq DESC")?;
     let rows = statement.query_map([], registration)?;

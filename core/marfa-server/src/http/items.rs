@@ -17,6 +17,7 @@ use super::answer::{Answer, Stopped, json_answer, refusal_body, sliced_answer, t
 use super::body::{Bag, JsonBody, ReadBody, only_declared};
 use super::listing::{Params, states_of};
 use super::query;
+use super::trash::named_in;
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::base::Base;
@@ -1350,8 +1351,8 @@ pub async fn clear_extension(
 }
 
 pub async fn tags(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
-    query::only(&uri, &[])?;
-    let answer = items::tag_counts(&app, &caller).await?;
+    query::only(&uri, &["cursor"])?;
+    let answer = items::tag_counts(&app, &caller, named_in(&uri, "cursor")?).await?;
     Ok(text_answer(StatusCode::OK, answer))
 }
 

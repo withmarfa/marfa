@@ -2561,6 +2561,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 "Extension data exceeds maximum size of 100KB",
             ));
         }
+        super::refuse_extensions_past_limit(self.unit.tx(), row.seq, namespace, &text)?;
         let held = Referencing::Extension(row.seq, namespace);
         let decided = references::decide(
             self.unit.tx(),

@@ -7,11 +7,13 @@ use serde_json::{Map, Value, json};
 
 use super::App;
 use super::access::{Axis, Caller, Grants, Level, Permission};
+use super::answers::Listing;
 use super::auth::limits::{connector_link_lanes, hold_to};
 use super::catalog;
 use super::clock::Stamp;
 use super::connector_control;
 use super::connectors;
+use super::items::Reader;
 use super::keys::{self, Maker};
 use super::mapping;
 use super::plugins;
@@ -302,14 +304,6 @@ fn found(tx: &Transaction<'_>, id: &str) -> Result<Host> {
     host(tx, id)?.ok_or_else(|| host_not_found(id))
 }
 
-fn hosts(tx: &Transaction<'_>) -> Result<Vec<Host>> {
-    let mut statement = tx.prepare_cached(&format!(
-        "SELECT {HOST_COLUMNS} FROM connector_hosts ORDER BY created_at, id"
-    ))?;
-    let rows = statement.query_map([], host_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
 fn assigned(tx: &Transaction<'_>, host_id: &str) -> Result<Vec<Record>> {
     let mut statement = tx.prepare_cached(
         "SELECT plugin, source, host_id, key_id, id, sandbox_mode, sandbox_start_sequence \
@@ -459,16 +453,25 @@ pub async fn link(app: &App, caller: &Caller, id: String) -> Result<Value> {
     .await
 }
 
-pub async fn list(app: &App, caller: &Caller) -> Result<Value> {
-    connectors::reading(app, caller, |tx, caller, at| {
-        caller.require(Permission::ConnectorsManage)?;
-        let mut data = Vec::new();
-        for host in hosts(tx)? {
-            data.push(presented(tx, &host, at)?);
-        }
-        Ok(json!({ "data": data, "next_cursor": null }))
-    })
-    .await
+pub struct ConnectorHosts;
+
+impl Listing for ConnectorHosts {
+    type Named = String;
+
+    fn named(&self, read: &Reader<'_, '_>) -> Result<Vec<String>> {
+        read.caller.require(Permission::ConnectorsManage)?;
+        let mut statement = read
+            .tx
+            .prepare_cached("SELECT id FROM connector_hosts ORDER BY created_at, id")?;
+        let ids = statement.query_map([], |row| row.get(0))?;
+        Ok(ids.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn record(&self, read: &Reader<'_, '_>, id: &String) -> Result<Option<Value>> {
+        host(read.tx, id)?
+            .map(|host| presented(read.tx, &host, &read.at))
+            .transpose()
+    }
 }
 
 pub async fn get(app: &App, caller: &Caller, id: String) -> Result<Value> {

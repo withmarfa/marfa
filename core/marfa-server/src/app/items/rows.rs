@@ -1035,6 +1035,17 @@ pub(super) fn extensions(tx: &Transaction<'_>, seq: i64) -> Result<Vec<(String, 
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
+/// What an item's extensions take as JSON, with `each` bytes more for every one.
+pub(super) fn extensions_bytes(tx: &Transaction<'_>, seq: i64, each: usize) -> Result<usize> {
+    let bytes: i64 = tx
+        .prepare_cached(
+            "SELECT coalesce(sum(?2 + octet_length(json_quote(namespace)) - 2 \
+             + octet_length(json(data))), 0) FROM item_extensions WHERE item_seq = ?1",
+        )?
+        .query_row(params![seq, each as i64], |row| row.get(0))?;
+    Ok(usize::try_from(bytes).unwrap_or_default())
+}
+
 pub(super) fn extension(tx: &Transaction<'_>, seq: i64, namespace: &str) -> Result<Option<String>> {
     Ok(tx
         .query_row(
@@ -1276,7 +1287,8 @@ pub(super) fn of_types(
     types: &[String],
     after: Option<&Position>,
     limit: i64,
-) -> Result<Vec<Item>> {
+    mut take: impl FnMut(Item) -> Result<bool>,
+) -> Result<()> {
     let bound = if after.is_some() {
         "(created_at, id) > (?2, ?3)"
     } else {
@@ -1287,13 +1299,14 @@ pub(super) fn of_types(
          ORDER BY created_at, id LIMIT ?4"
     );
     let (at, id) = after.map_or((None, None), |(at, id)| (Some(at), Some(id)));
-    Ok(tx
-        .prepare_cached(&sql)?
-        .query_map(
-            params![serde_json::json!(types).to_string(), at, id, limit],
-            item_of,
-        )?
-        .collect::<rusqlite::Result<_>>()?)
+    let mut statement = tx.prepare_cached(&sql)?;
+    let types = serde_json::json!(types).to_string();
+    for row in statement.query_map(params![types, at, id, limit], item_of)? {
+        if !take(row?)? {
+            break;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn held_names(

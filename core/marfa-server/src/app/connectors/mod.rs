@@ -10,10 +10,11 @@ use serde_json::{Map, Value, json};
 
 use super::App;
 use super::access::Caller;
+use super::answers::Listing;
 use super::faults::HOLD_CONNECTOR_WRITE;
 use super::fingerprint::Fingerprint;
 use super::housekeeping;
-use super::items;
+use super::items::{self, Reader};
 use super::query::bad_cursor;
 use super::refusal::{Code, Refusal, Result};
 use super::unit::Unit;
@@ -172,17 +173,21 @@ pub async fn register(app: &App, caller: &Caller, request: Register) -> Result<(
     .await
 }
 
-pub async fn list(app: &App, caller: &Caller) -> Result<Value> {
-    reading(app, caller, |tx, caller, at| {
-        let mut data = Vec::new();
-        for registration in store::newest_first(tx)? {
-            if caller.sees_connector(&registration.key_id) {
-                data.push(registration_json(tx, &registration, at)?);
-            }
-        }
-        Ok(json!({ "data": data, "next_cursor": null }))
-    })
-    .await
+pub struct Connectors;
+
+impl Listing for Connectors {
+    type Named = String;
+
+    fn named(&self, read: &Reader<'_, '_>) -> Result<Vec<String>> {
+        store::ids_newest_first(read.tx)
+    }
+
+    fn record(&self, read: &Reader<'_, '_>, id: &String) -> Result<Option<Value>> {
+        store::by_id(read.tx, id)?
+            .filter(|registration| read.caller.sees_connector(&registration.key_id))
+            .map(|registration| registration_json(read.tx, &registration, &read.at))
+            .transpose()
+    }
 }
 
 pub enum Reason {

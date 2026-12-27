@@ -1,10 +1,12 @@
 //! How much of an answer is held at once. A page of a listing ends once it holds `ANSWER_BYTES`.
 //! An answer with no cursor is read and sent in slices of that size.
 
+use std::collections::BinaryHeap;
 use std::sync::Arc;
 
 use futures_util::StreamExt;
 use futures_util::stream::{self, BoxStream};
+use marfa_rules::number;
 use serde_json::Value;
 
 use super::App;
@@ -66,6 +68,49 @@ impl Page<String> {
             self.records.join(","),
             next_cursor.map_or(Value::Null, Value::from)
         )
+    }
+}
+
+/// The first records of an order, as many as a page holds, offered in any order.
+pub(crate) struct Firsts<T> {
+    held: BinaryHeap<(T, String)>,
+    bytes: usize,
+    most: usize,
+    pub left_out: usize,
+}
+
+impl<T: Ord> Firsts<T> {
+    pub fn new(most: usize) -> Firsts<T> {
+        Firsts {
+            held: BinaryHeap::new(),
+            bytes: 0,
+            most,
+            left_out: 0,
+        }
+    }
+
+    /// Answers `false` once the page is full and `record` sorts after it.
+    pub fn offer(&mut self, record: T, print: impl FnOnce(&T) -> Result<String>) -> Result<bool> {
+        let is_full = self.held.len() >= self.most || self.bytes >= ANSWER_BYTES;
+        if is_full && self.held.peek().is_some_and(|(last, _)| *last < record) {
+            self.left_out += 1;
+            return Ok(false);
+        }
+        let text = print(&record)?;
+        self.bytes += text.len();
+        self.held.push((record, text));
+        while self.held.peek().is_some_and(|(_, last)| {
+            self.held.len() > self.most || self.bytes - last.len() >= ANSWER_BYTES
+        }) {
+            let dropped = self.held.pop();
+            self.bytes -= dropped.map_or(0, |(_, text)| text.len());
+            self.left_out += 1;
+        }
+        Ok(true)
+    }
+
+    pub fn in_order(self) -> Vec<(T, String)> {
+        self.held.into_sorted_vec()
     }
 }
 
@@ -170,6 +215,44 @@ where
         .boxed()
     });
     Ok(Sliced { first, rest })
+}
+
+/// A listing with no cursor: what it lists, read first, and then the record of each.
+pub(crate) trait Listing: Send + 'static {
+    type Named: Send + 'static;
+
+    fn named(&self, read: &Reader<'_, '_>) -> Result<Vec<Self::Named>>;
+
+    /// `None` for what the caller can't see, or what is gone since it was named.
+    fn record(&self, read: &Reader<'_, '_>, named: &Self::Named) -> Result<Option<Value>>;
+}
+
+pub(crate) async fn listed<L: Listing>(
+    app: &Arc<App>,
+    caller: &Caller,
+    listing: L,
+) -> Result<Sliced> {
+    let mut left = Vec::new().into_iter().peekable();
+    let mut held = 0;
+    sliced(app, caller, move |read, slice| {
+        if slice.is_first {
+            left = listing.named(read)?.into_iter().peekable();
+            slice.text.push_str("{\"data\":[");
+        }
+        while left.peek().is_some() {
+            if slice.is_full() {
+                return Ok(false);
+            }
+            let Some(named) = left.next() else { break };
+            if let Some(record) = listing.record(read, &named)? {
+                slice.record(held, &number::json(&record));
+                held += 1;
+            }
+        }
+        slice.text.push_str("],\"next_cursor\":null}");
+        Ok(true)
+    })
+    .await
 }
 
 #[cfg(test)]

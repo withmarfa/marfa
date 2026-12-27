@@ -1,7 +1,9 @@
+use std::sync::Arc;
+
 use marfa_rules::query::SortField;
 use rusqlite::Transaction;
 use rusqlite::types::Value;
-use serde_json::{Map, Value as Json, json};
+use serde_json::{Value as Json, json};
 
 use super::compile::{Ask, Sql, judge, judge_mapped, selection};
 use super::cursor::Position;
@@ -10,7 +12,7 @@ use super::reach::Reach;
 use super::sorted::{self, Reading};
 use crate::app::App;
 use crate::app::access::Caller;
-use crate::app::answers::Page;
+use crate::app::answers::{Page, Sliced, sliced};
 use crate::app::catalog::{self, Snapshot};
 use crate::app::items::{self, Many, Reader, reading, sort_keys};
 use crate::app::refusal::Result;
@@ -216,31 +218,41 @@ pub(super) fn stats_sql(
     ask: &Ask,
     read_catalog: &crate::app::catalog::Catalog,
     by: By,
+    after: Option<&str>,
 ) -> Result<Sql> {
-    let mut sql = Sql::new(&format!(
-        "SELECT {}, COUNT(*) FROM items i WHERE ",
-        by.column()
-    ));
+    let column = by.column();
+    let mut sql = Sql::new(&format!("SELECT {column}, COUNT(*) FROM items i WHERE "));
     sql.append(&selection(reach, ask, read_catalog, false)?);
-    sql.push(" GROUP BY 1");
+    if let Some(after) = after {
+        sql.push(&format!(" AND {column} > "));
+        sql.bind(after.to_string());
+    }
+    sql.push(" GROUP BY 1 ORDER BY 1");
     Ok(sql)
 }
 
-pub async fn stats(app: &App, caller: &Caller, ask: Ask, by: By) -> Result<Map<String, Json>> {
-    reading(app, caller, move |read| {
+pub async fn stats(app: &Arc<App>, caller: &Caller, ask: Ask, by: By) -> Result<Sliced> {
+    let mut after: Option<String> = None;
+    sliced(app, caller, move |read, slice| {
         let reach = Reach::of_own(read)?;
         judge_mapped(read, &ask)?;
-        let sql = stats_sql(&reach, &ask, &read.catalog, by)?;
+        if slice.is_first {
+            slice.text.push('{');
+        }
+        let sql = stats_sql(&reach, &ask, &read.catalog, by, after.as_deref())?;
         let mut statement = read.tx.prepare_cached(&sql.text)?;
-        let counts = statement.query_map(rusqlite::params_from_iter(&sql.values), |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-        })?;
-        counts
-            .map(|count| {
-                let (bucket, count) = count?;
-                Ok((bucket, Json::from(count)))
-            })
-            .collect()
+        let mut counts = statement.query(rusqlite::params_from_iter(&sql.values))?;
+        while let Some(row) = counts.next()? {
+            if slice.is_full() {
+                return Ok(false);
+            }
+            let (bucket, count): (String, i64) = (row.get(0)?, row.get(1)?);
+            let record = format!("{}:{count}", Json::from(bucket.as_str()));
+            slice.record(usize::from(after.is_some()), &record);
+            after = Some(bucket);
+        }
+        slice.text.push('}');
+        Ok(true)
     })
     .await
 }

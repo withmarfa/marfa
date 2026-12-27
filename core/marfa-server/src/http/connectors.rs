@@ -5,14 +5,17 @@ use axum::http::{StatusCode, Uri};
 use axum::response::Response;
 use serde_json::json;
 
-use super::answer::{Answer, json_answer};
+use super::answer::{Answer, json_answer, sliced_answer};
 use super::body::JsonBody;
 use super::items::invalid_field;
 use super::listing::{Params, whole_limit};
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
-use crate::app::connectors::{self, Batch, Lookup, Register, Replace, Run, Take, Window, released};
+use crate::app::answers::listed;
+use crate::app::connectors::{
+    self, Batch, Connectors, Lookup, Register, Replace, Run, Take, Window, released,
+};
 
 const PAGE: i64 = 50;
 const MOST: i64 = 200;
@@ -37,8 +40,7 @@ pub async fn register(
 
 pub async fn list(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
     query::only(&uri, &[])?;
-    let listed = connectors::list(&app, &caller).await?;
-    Ok(json_answer(StatusCode::OK, &listed))
+    Ok(sliced_answer(listed(&app, &caller, Connectors).await?))
 }
 
 pub async fn read(

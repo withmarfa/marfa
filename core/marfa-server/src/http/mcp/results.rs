@@ -1,5 +1,9 @@
 use serde_json::{Map, Value, json};
 
+use crate::app::App;
+use crate::app::access::Caller;
+use crate::app::answers::Listing;
+use crate::app::items::reading;
 use crate::app::refusal::Refusal;
 use crate::http::answer::refusal_body;
 
@@ -124,20 +128,56 @@ pub fn json_length(value: &Value) -> usize {
     text_of(value).encode_utf16().count()
 }
 
-pub fn fit_list(entries: Vec<Value>, room: usize) -> (Vec<Value>, usize) {
-    let total = entries.len();
-    let mut used = 2;
-    let mut kept = Vec::new();
-    for entry in entries {
-        let width = json_length(&entry) + 1;
-        if used + width > room {
-            break;
+struct Fitting {
+    kept: Vec<Value>,
+    left_out: usize,
+    left: usize,
+}
+
+impl Fitting {
+    fn new(room: usize) -> Fitting {
+        Fitting {
+            kept: Vec::new(),
+            left_out: 0,
+            left: room.saturating_sub(2),
         }
-        used += width;
-        kept.push(entry);
     }
-    let left_out = total - kept.len();
-    (kept, left_out)
+
+    fn offer(&mut self, entry: Value) {
+        let width = json_length(&entry) + 1;
+        if self.left_out > 0 || width > self.left {
+            self.left_out += 1;
+        } else {
+            self.left -= width;
+            self.kept.push(entry);
+        }
+    }
+}
+
+pub fn fit_list(entries: Vec<Value>, room: usize) -> (Vec<Value>, usize) {
+    let mut fitting = Fitting::new(room);
+    entries.into_iter().for_each(|entry| fitting.offer(entry));
+    (fitting.kept, fitting.left_out)
+}
+
+/// As [`fit_list`], for a listing read one record at a time, each kept as `shown` gives it.
+pub async fn fit_listing<L: Listing>(
+    app: &App,
+    caller: &Caller,
+    listing: L,
+    room: usize,
+    shown: impl Fn(Value) -> Value + Send + 'static,
+) -> Result<(Vec<Value>, usize), Refusal> {
+    reading(app, caller, move |read| {
+        let mut fitting = Fitting::new(room);
+        for named in listing.named(read)? {
+            if let Some(record) = listing.record(read, &named)? {
+                fitting.offer(shown(record));
+            }
+        }
+        Ok((fitting.kept, fitting.left_out))
+    })
+    .await
 }
 
 /// A page whose `data` fits `room`, read again with fewer rows until it does, so that its own

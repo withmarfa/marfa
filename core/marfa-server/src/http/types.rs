@@ -4,22 +4,19 @@ use axum::extract::{Path, State};
 use axum::http::{StatusCode, Uri};
 use serde_json::json;
 
-use super::answer::{Answer, json_answer};
+use super::answer::{Answer, json_answer, sliced_answer};
 use super::body::JsonBody;
 use super::query;
 use crate::app::App;
 use crate::app::access::{Caller, Door, SchemaKind};
-use crate::app::types;
+use crate::app::answers::listed;
+use crate::app::types::{self, Types};
 
 const ICON_FIELDS: [&str; 1] = ["icon"];
 
 pub async fn list(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
     query::only(&uri, &[])?;
-    let data = types::list(&app, &caller).await?;
-    Ok(json_answer(
-        StatusCode::OK,
-        &json!({ "data": data, "next_cursor": null }),
-    ))
+    Ok(sliced_answer(listed(&app, &caller, Types).await?))
 }
 
 pub async fn read(

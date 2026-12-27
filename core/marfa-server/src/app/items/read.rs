@@ -1,10 +1,11 @@
 //! Each read runs in one transaction: it authorizes and hydrates from the same snapshot, so
 //! nothing it answers is newer than what it judged. An answer in slices is one read for each.
 
+use std::cmp;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use marfa_rules::names;
+use marfa_rules::{names, number};
 use rusqlite::Transaction;
 use serde_json::{Value, json};
 
@@ -16,7 +17,7 @@ use super::{
 use crate::app::App;
 use crate::app::access::reach::Demand;
 use crate::app::access::{Caller, Level, Permission};
-use crate::app::answers::{Page, Slice, Sliced, sliced};
+use crate::app::answers::{Firsts, Page, Slice, Sliced, sliced};
 use crate::app::blobs::Hash;
 use crate::app::catalog::{self, Catalog, Snapshot};
 use crate::app::clock::Stamp;
@@ -40,6 +41,7 @@ const WALK_BATCH: i64 = 200;
 pub(crate) struct Reader<'a, 'c> {
     pub tx: &'a Transaction<'c>,
     pub caller: Caller,
+    pub at: String,
     pub catalog: Arc<Catalog>,
     pub read_only: ReadOnly,
     pub cursors: Secret,
@@ -112,6 +114,7 @@ where
         job(&Reader {
             tx,
             caller,
+            at,
             catalog,
             read_only,
             cursors,
@@ -166,6 +169,7 @@ impl<'a, 'c> Reader<'a, 'c> {
         Reader {
             tx: self.tx,
             caller,
+            at: self.at.clone(),
             catalog: self.catalog.clone(),
             read_only: self.read_only.clone(),
             cursors: self.cursors.clone(),
@@ -876,10 +880,29 @@ pub async fn captions(
     .await
 }
 
-pub(crate) fn readable_tags(read: &Reader<'_, '_>) -> Result<Vec<(String, i64)>> {
+/// The most carried first, then by tag.
+pub(crate) type TagPlace = (cmp::Reverse<i64>, String);
+
+/// The tags after `after`, at most `most` of them and as many as a page holds.
+pub(crate) fn first_tags(
+    read: &Reader<'_, '_>,
+    after: Option<&TagPlace>,
+    most: usize,
+) -> Result<Firsts<TagPlace>> {
     let rules = &read.catalog.rules;
     let levers = read.caller.levers()?;
-    let mut listed: Vec<(String, i64)> = Vec::new();
+    let mut first = Firsts::new(most);
+    let mut offer = |tag: String, count: i64| -> Result<()> {
+        let place = (cmp::Reverse(count), tag);
+        if after.is_none_or(|after| *after < place) {
+            first.offer(place, |(cmp::Reverse(count), tag)| {
+                let tag = Value::from(tag.as_str());
+                Ok(format!("{{\"tag\":{tag},\"count\":{count}}}"))
+            })?;
+        }
+        Ok(())
+    };
+    let mut held: Option<(String, i64)> = None;
     rows::active_tags(read.tx, |tag, type_id, source, count| {
         if super::is_hidden(type_id)
             || !read.caller.may_read_type(type_id)
@@ -887,27 +910,46 @@ pub(crate) fn readable_tags(read: &Reader<'_, '_>) -> Result<Vec<(String, i64)>>
         {
             return Ok(());
         }
-        match listed.last_mut() {
+        match &mut held {
             Some((last, total)) if last == tag => *total += count,
-            _ => listed.push((tag.to_string(), count)),
+            _ => {
+                if let Some((tag, count)) = held.replace((tag.to_string(), count)) {
+                    offer(tag, count)?;
+                }
+            }
         }
         Ok(())
     })?;
-    listed.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    Ok(listed)
+    if let Some((tag, count)) = held {
+        offer(tag, count)?;
+    }
+    Ok(first)
 }
 
-pub async fn tag_counts(app: &App, caller: &Caller) -> Result<String> {
+const TAGS: &str = "tags";
+
+pub async fn tag_counts(app: &App, caller: &Caller, cursor: Option<String>) -> Result<String> {
     reading(app, caller, move |read| {
         read.caller.require_reach()?;
-        let mut text = String::from("{\"data\":[");
-        for (at, (tag, count)) in readable_tags(read)?.into_iter().enumerate() {
-            let comma = if at > 0 { "," } else { "" };
-            let tag = Value::from(tag);
-            text.push_str(&format!("{comma}{{\"tag\":{tag},\"count\":{count}}}"));
+        let after = cursor
+            .map(|cursor| {
+                let (count, tag) = read.cursors.open_at(TAGS, &cursor)?;
+                let count = count.parse().map_err(|_| bad_cursor())?;
+                Ok::<TagPlace, Refusal>((cmp::Reverse(count), tag))
+            })
+            .transpose()?;
+        let first = first_tags(read, after.as_ref(), usize::MAX)?;
+        let more = first.left_out > 0;
+        let (mut page, mut last) = (Page::new(i64::MAX), None);
+        for (place, text) in first.in_order() {
+            page.push_text(text);
+            last = Some(place);
         }
-        text.push_str("],\"next_cursor\":null}");
-        Ok(text)
+        let next = last
+            .filter(|_| more)
+            .map(|(count, tag)| read.cursors.issue_at(TAGS, &count.0.to_string(), &tag))
+            .transpose()?;
+        Ok(page.answered(next))
     })
     .await
 }
@@ -1019,7 +1061,7 @@ impl<'a, 'c> Reader<'a, 'c> {
         &self,
         listing: Listing,
         trashed: bool,
-        shown: impl Fn(&Item) -> Result<T>,
+        shown: impl Fn(&Item) -> Result<(T, usize)>,
     ) -> Result<(Vec<T>, Option<String>)> {
         let q = listing.q.trim().to_lowercase();
         let named = json!(["summaries", listing.type_id, q, trashed]);
@@ -1073,7 +1115,8 @@ impl<'a, 'c> Reader<'a, 'c> {
                     if page.is_full() {
                         return Ok(false);
                     }
-                    page.push(shown(&row)?, 0);
+                    let (record, bytes) = shown(&row)?;
+                    page.push(record, bytes);
                     last = after.clone();
                     Ok(true)
                 },
@@ -1101,23 +1144,31 @@ impl Reader<'_, '_> {
         let after = cursor
             .map(|cursor| self.cursors.open_at(&scope, cursor))
             .transpose()?;
-        let mut page = rows::of_types(self.tx, types, after.as_ref(), limit.saturating_add(1))?;
-        let more = page.len() as i64 > limit;
-        page.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-        let next = match page.last().filter(|_| more) {
-            Some(row) => Some(self.cursors.issue_at(&scope, &row.created_at, &row.id)?),
-            None => None,
-        };
-        let data = page
-            .iter()
-            .map(|row| {
+        let mut page = Page::new(limit);
+        let mut last = None;
+        rows::of_types(
+            self.tx,
+            types,
+            after.as_ref(),
+            limit.saturating_add(1),
+            |row| {
+                if page.is_full() {
+                    return Ok(false);
+                }
                 let mut summary =
-                    summary_of(self.tx, &self.catalog, row, &self.links, &self.caller)?;
+                    summary_of(self.tx, &self.catalog, &row, &self.links, &self.caller)?;
                 summary["state"] = json!(row.state);
-                Ok(summary)
-            })
-            .collect::<Result<Vec<Value>>>()?;
-        Ok((data, next))
+                let bytes = number::json(&summary).len();
+                page.push(summary, bytes);
+                last = Some((row.created_at, row.id));
+                Ok(true)
+            },
+        )?;
+        let next = last
+            .filter(|_| page.more)
+            .map(|(at, id)| self.cursors.issue_at(&scope, &at, &id))
+            .transpose()?;
+        Ok((page.records, next))
     }
 }
 
@@ -1128,8 +1179,13 @@ pub(super) fn types_walk(
     limit: usize,
     taken: &mut HashSet<String>,
 ) -> Result<Vec<plan::Purging>> {
-    let rows = rows::of_types(tx, types, None, i64::try_from(limit).unwrap_or(i64::MAX))?;
-    plan::rows_walk(tx, rows, taken)
+    let mut found = Vec::new();
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    rows::of_types(tx, types, None, limit, |row| {
+        found.push(row);
+        Ok(true)
+    })?;
+    plan::rows_walk(tx, found, taken)
 }
 
 pub(crate) struct Walked {
@@ -1193,9 +1249,16 @@ pub fn counts_of_types(
 pub async fn summaries(app: &App, caller: &Caller, listing: Listing) -> Result<String> {
     reading(app, caller, move |read| {
         let (data, next) = read.named_page(listing, false, |row| {
-            summary_of(read.tx, &read.catalog, row, &read.links, &read.caller)
+            let summary = summary_of(read.tx, &read.catalog, row, &read.links, &read.caller)?;
+            let text = summary.to_string();
+            let bytes = text.len();
+            Ok((text, bytes))
         })?;
-        Ok(json!({ "data": data, "next_cursor": next }).to_string())
+        Ok(format!(
+            "{{\"data\":[{}],\"next_cursor\":{}}}",
+            data.join(","),
+            json!(next)
+        ))
     })
     .await
 }
@@ -1219,12 +1282,15 @@ pub async fn bin(app: &App, caller: &Caller, listing: Listing) -> Result<String>
             summary["trashed_by"] = json!(row.trashed_by);
             summary["eligible_for_deletion_at"] =
                 json!(eligible_at(row.retained_from.as_deref(), retention_days)?);
-            Ok(summary)
+            let text = summary.to_string();
+            let bytes = text.len();
+            Ok((text, bytes))
         })?;
-        Ok(
-            json!({ "data": data, "next_cursor": next, "retention_days": retention_days })
-                .to_string(),
-        )
+        Ok(format!(
+            "{{\"data\":[{}],\"next_cursor\":{},\"retention_days\":{retention_days}}}",
+            data.join(","),
+            json!(next)
+        ))
     })
     .await
 }
@@ -1235,7 +1301,7 @@ pub async fn bin_selection(
     listing: Listing,
 ) -> Result<(Vec<(String, i64)>, Option<String>)> {
     reading(app, caller, move |read| {
-        read.named_page(listing, true, |row| Ok((row.id.clone(), row.version)))
+        read.named_page(listing, true, |row| Ok(((row.id.clone(), row.version), 0)))
     })
     .await
 }
@@ -1309,7 +1375,7 @@ pub async fn purge_preview(app: &App, caller: &Caller, choosing: Choosing) -> Re
                 limit,
                 cursor,
             };
-            read.named_page(listing, true, |row| Ok(row.id.clone()))
+            read.named_page(listing, true, |row| Ok((row.id.clone(), 0)))
         };
         let (ids, next_cursor, plan) = match choosing {
             Choosing::Ids(asked) => {

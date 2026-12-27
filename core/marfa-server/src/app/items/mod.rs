@@ -42,7 +42,7 @@ pub use read::{
     purge_preview, snapshot_at, summaries, tag_counts, titles, trash_preview, types_under_vendor,
 };
 pub(crate) use read::{
-    Reader, listed, listed_row, readable_tags, reading, reading_background, reading_under,
+    Reader, first_tags, listed, listed_row, reading, reading_background, reading_under,
     walked_of_types,
 };
 pub(crate) use rows::{any, fill_fingerprints};
@@ -672,12 +672,41 @@ fn extension_documents_text(
     item: &Item,
     shown: impl Fn(&str) -> bool,
 ) -> Result<String> {
-    let entries: Vec<String> = rows::extensions(tx, item.seq)?
-        .into_iter()
-        .filter(|(namespace, _)| shown(namespace))
-        .map(|(namespace, data)| extension_text(&namespace, Some(&data)))
-        .collect();
-    Ok(format!("{{\"data\":[{}]}}", entries.join(",")))
+    let mut text = String::from("{\"data\":[");
+    let mut comma = "";
+    for (namespace, data) in rows::extensions(tx, item.seq)? {
+        if shown(&namespace) {
+            text.push_str(comma);
+            text.push_str(&extension_text(&namespace, Some(&data)));
+            comma = ",";
+        }
+    }
+    text.push_str("]}");
+    Ok(text)
+}
+
+const MAX_EXTENSIONS_BYTES: usize = 16 * 1024 * 1024;
+
+/// The limit is on the answer that lists them all, so many small ones count too.
+fn refuse_extensions_past_limit(
+    tx: &Transaction<'_>,
+    seq: i64,
+    namespace: &str,
+    text: &str,
+) -> Result<()> {
+    let entry = |namespace, data: &str| extension_text(namespace, Some(data)).len() + ",".len();
+    let empty = "{\"data\":[]}".len() - ",".len();
+    let before = empty + rows::extensions_bytes(tx, seq, entry("", ""))?;
+    let held = rows::extension(tx, seq, namespace)?;
+    let held = held.map_or(0, |data| entry(namespace, &data));
+    let after = before + entry(namespace, text) - held;
+    if after > MAX_EXTENSIONS_BYTES && after > before {
+        return Err(Refusal::validation(
+            "An item's extensions can come to at most 16 MiB together.",
+        )
+        .with_detail("limit_bytes", MAX_EXTENSIONS_BYTES));
+    }
+    Ok(())
 }
 
 fn extension_text(namespace: &str, data: Option<&str>) -> String {
