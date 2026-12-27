@@ -170,8 +170,8 @@ function siblingsOf(components: Iterable<string>): {
 }
 
 describe("the page envelope in the document", () => {
-  it("is answered by forty doors", () => {
-    expect(pages.size).toBe(40);
+  it("is answered by forty-one doors", () => {
+    expect(pages.size).toBe(41);
   });
 
   it("answers data and next_cursor, required, and only declared siblings, on every door", () => {

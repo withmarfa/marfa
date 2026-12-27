@@ -151,6 +151,11 @@ describe("a revoked key", () => {
         { item_ids: [row.data.item.id] },
       ],
       ["GET", "/connectors/{id}/agreements", `${base}/agreements`],
+      [
+        "GET",
+        "/connectors/{id}/agreements/purged",
+        `${base}/agreements/purged`,
+      ],
       ["POST", "/connectors/{id}/endpoints", `${base}/endpoints`, {}],
       ["GET", "/connectors/{id}/endpoints", `${base}/endpoints`],
       [

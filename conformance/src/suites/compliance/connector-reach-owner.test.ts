@@ -301,28 +301,40 @@ describe("the choice that the owner's own items sync with a two-way connector", 
     await closedTo(reader, claimed.id);
     expect(await listed(reader, type)).toEqual([theirs.id]);
 
-    const registered = await second.key.client.registerConnector({
-      name: `second ${fresh()}`,
-    });
-    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-    const process = `run-${fresh()}`;
-    await second.key.client.takeConnectorHold(registered.data.id, process);
-    const agreed = await second.key.client.writeConnectorAgreements(
-      registered.data.id,
-      {
-        process,
-        set: [{ item_id: others.id, waiting: false, record: {} }],
-      },
-    );
-    expect(agreed.data, JSON.stringify(agreed.error)).toMatchObject({
-      written: 1,
-    });
-    const removed = await owner.removePlugin(second.plugin.name);
-    expect(removed.status, JSON.stringify(removed.error)).toBe(200);
-    expect((await owner.getPlugin(second.plugin.name)).status).toBe(404);
+    const third = await synced(type);
+    const beside = await made(third.key.client, type);
+    const purged = await made(third.key.client, type);
+    for (const [by, item_id, link] of [
+      [second, others.id, null],
+      [third, purged.id, "record-1"],
+    ] as const) {
+      const registered = await by.key.client.registerConnector({
+        name: `${by.plugin.name} ${fresh()}`,
+      });
+      expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+      const process = `run-${fresh()}`;
+      await by.key.client.takeConnectorHold(registered.data.id, process);
+      const agreed = await by.key.client.writeConnectorAgreements(
+        registered.data.id,
+        { process, set: [{ item_id, waiting: false, record: {}, link }] },
+      );
+      expect(agreed.data, JSON.stringify(agreed.error)).toMatchObject({
+        written: 1,
+      });
+    }
+    // The third keeps a purged link alone, the second an agreement.
+    expect((await owner.deleteItem(purged.id)).status).toBe(200);
+    expect((await owner.purgeItem(purged.id)).status).toBe(200);
+    for (const { plugin } of [second, third]) {
+      const removed = await owner.removePlugin(plugin.name);
+      expect(removed.status, JSON.stringify(removed.error)).toBe(200);
+      expect((await owner.getPlugin(plugin.name)).status).toBe(404);
+    }
 
-    await closedTo(reader, others.id);
-    expect(await listed(reader, type)).not.toContain(others.id);
+    for (const { id } of [others, beside]) {
+      await closedTo(reader, id);
+      expect(await listed(reader, type)).not.toContain(id);
+    }
     expect((await owner.getItem(others.id)).data.item.state).toBe("active");
   });
 

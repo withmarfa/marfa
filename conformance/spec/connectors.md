@@ -352,11 +352,11 @@ When a registration is removed and its key registers again, the server MUST NOT 
 
 ### `connectors/delete-keeps-state`
 
-When a registration is removed, the server MUST keep the state document and the agreements of its source.
+When a registration is removed, the server MUST keep the state document, the agreements and the purged links of its source.
 
 **Reason:** they belong to the source, which a later key can register under.
 
-**Tests:** `compliance/connector-state.test.ts › clears what a removed registration left, through a later registration of its source`.
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`, `compliance/connector-state.test.ts › clears what a removed registration left, through a later registration of its source`.
 
 ### `connectors/delete-concurrent`
 
@@ -1276,9 +1276,9 @@ If the server refuses `PUT /connectors/{id}/state`, then the server MUST leave t
 
 ### `connectors/state-own-key-only`
 
-If a caller other than the connector's own key, including an app token or a key holding `connectors.manage`, sends `GET /connectors/{id}/state`, `PUT /connectors/{id}/state`, `POST /connectors/{id}/agreements`, `POST /connectors/{id}/agreements/lookup` or `GET /connectors/{id}/agreements`, then the server MUST answer `403 forbidden`.
+If a caller other than the connector's own key, including an app token or a key holding `connectors.manage`, sends `GET /connectors/{id}/state`, `PUT /connectors/{id}/state`, `POST /connectors/{id}/agreements`, `POST /connectors/{id}/agreements/lookup`, `GET /connectors/{id}/agreements` or `GET /connectors/{id}/agreements/purged`, then the server MUST answer `403 forbidden`.
 
-**Tests:** `compliance/connector-state.test.ts › keeps state and agreements to the connector's own key`, `compliance/connector-direct-authority.test.ts › refuses private socket 403 on every own-key read and write`.
+**Tests:** `compliance/connector-state.test.ts › keeps state and agreements to the connector's own key`, `compliance/connector-purged-links.test.ts › answers a purged link to its own connector's key alone, and lets no other connector clear it`, `compliance/connector-direct-authority.test.ts › refuses private socket 403 on every own-key read and write`.
 
 ### `connectors/state-other-keeps`
 
@@ -1288,25 +1288,25 @@ If the server refuses a key that is not the connector's own on an operation that
 
 ## Whose state it is
 
-A source is the label a key is minted under. The keys that register for one source, one after the other, share a state document and agreements.
+A source is the label a key is minted under. The keys that register for one source, one after the other, share a state document, agreements and purged links.
 
 ### `connectors/source-successor`
 
-When a key minted under a source registers after the key that kept state under that source was revoked, the server MUST give it the same state document and the same agreements, whether it takes the revoked key's registration over or that registration was removed.
+When a key minted under a source registers after the key that kept state under that source was revoked, the server MUST give it the same state document, the same agreements and the same purged links, whether it takes the revoked key's registration over or that registration was removed.
 
-**Tests:** `compliance/connector-state.test.ts › hands the state and the agreements to the next key with the same source`, `› clears what a removed registration left, through a later registration of its source`.
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`, `compliance/connector-state.test.ts › hands the state and the agreements to the next key with the same source`, `› clears what a removed registration left, through a later registration of its source`.
 
 ### `connectors/source-reads-apart`
 
-When a connector of one source reads its state document or its agreements, the server MUST NOT answer what a connector of another source kept.
+When a connector of one source reads its state document, its agreements or its purged links, the server MUST NOT answer what a connector of another source kept.
 
-**Tests:** `compliance/connector-state.test.ts › keeps each source's state and agreements apart`.
+**Tests:** `compliance/connector-purged-links.test.ts › answers a purged link to its own connector's key alone, and lets no other connector clear it`, `compliance/connector-state.test.ts › keeps each source's state and agreements apart`.
 
 ### `connectors/source-writes-apart`
 
-When a connector of one source writes or clears its state document or its agreements, the server MUST NOT change what a connector of another source kept.
+When a connector of one source writes or clears its state document, its agreements or its purged links, the server MUST NOT change what a connector of another source kept.
 
-**Tests:** `compliance/connector-state.test.ts › keeps each source's state and agreements apart`.
+**Tests:** `compliance/connector-purged-links.test.ts › answers a purged link to its own connector's key alone, and lets no other connector clear it`, `compliance/connector-state.test.ts › keeps each source's state and agreements apart`.
 
 ### `connectors/source-records-apart`
 
@@ -1335,6 +1335,12 @@ When the connector's own key or a caller authorized by `connectors.manage` or lo
 When the connector's own key or a caller authorized by `connectors.manage` or local authority clears a registration's state, the server MUST remove every agreement of the source.
 
 **Tests:** `compliance/connector-state.test.ts › clears the state and the agreements for the own key or the manager, and audits it`.
+
+### `connectors/clear-purged-links`
+
+When the connector's own key or a caller authorized by `connectors.manage` or local authority clears a registration's state, the server MUST remove every purged link of the source.
+
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`.
 
 ### `connectors/clear-unfenced`
 
@@ -1378,9 +1384,9 @@ When the server clears a source's state, the server MUST record a `connector_sta
 
 ### `connectors/clear-audit-details`
 
-When the server records a `connector_state.delete` audit entry, the server MUST carry the `source`, whether a state document went as `state`, and the number of agreements removed as `agreements` in its `details`.
+When the server records a `connector_state.delete` audit entry, the server MUST carry the `source`, whether a state document went as `state`, the number of agreements removed as `agreements` and the number of purged links removed as `purged_links` in its `details`.
 
-**Tests:** `compliance/connector-state.test.ts › clears the state and the agreements for the own key or the manager, and audits it`, `› goes with a purged item`.
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`, `compliance/connector-state.test.ts › clears the state and the agreements for the own key or the manager, and audits it`, `› goes with a purged item`.
 
 ## A vendor entry a purge left a tombstone for
 
@@ -1396,7 +1402,7 @@ When a key sends `POST /items` for an item that holds a link or natural key a to
 
 ## Writing agreements
 
-An agreement is a connector's record of what it and its vendor last agreed about one item, one for each item and source. Writing one announces nothing and leaves the item alone.
+An agreement is a connector's record of what it and its vendor last agreed about one item, one for each item and source. Beside the `record`, which the server never reads inside, it can hold a `link`: the ID of the item's record at the service, which is all the server keeps of the agreement once the item is purged. Writing one announces nothing and leaves the item alone.
 
 ### `connectors/agreements-written`
 
@@ -1406,9 +1412,9 @@ When the connector's own key sends `POST /connectors/{id}/agreements` with a `pr
 
 ### `connectors/agreements-set`
 
-When `POST /connectors/{id}/agreements` names an item in `set` with its `waiting` and its `record`, the server MUST replace that item's agreement with them.
+When `POST /connectors/{id}/agreements` names an item in `set` with its `waiting`, its `record` and, where it holds one, its `link`, the server MUST replace that item's agreement with them, holding no link where `set` leaves `link` out or names `null`.
 
-**Tests:** `compliance/connector-state.test.ts › writes and clears agreements, skipping an id it cannot hold`.
+**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`, `› takes a link of 1 to 16384 characters, or none, and refuses any other and one that holds a NUL, writing nothing`, `compliance/connector-state.test.ts › writes and clears agreements, skipping an id it cannot hold`.
 
 ### `connectors/agreements-clear`
 
@@ -1418,7 +1424,7 @@ When `POST /connectors/{id}/agreements` names an item in `clear`, the server MUS
 
 ### `connectors/agreements-skip-absent`
 
-If an id in `set` or `clear` names no stored item, then the server MUST name it in `skipped`, the ids from `set` before those from `clear`, each in the order named, and not refuse the batch.
+If an id in `set` names no stored item, or an id in `clear` names neither a stored item nor one whose purged link the server keeps for the source, then the server MUST name it in `skipped`, the ids from `set` before those from `clear`, each in the order named, and not refuse the batch.
 
 **Tests:** `compliance/connector-state.test.ts › writes and clears agreements, skipping an id it cannot hold`, `› refuses a batch over its caps and writes nothing`, `› lists skipped set ids before skipped clear ids, whatever order the body names them`.
 
@@ -1469,6 +1475,12 @@ When an entry of `set` names a `record` of exactly 16 KiB serialized, the server
 If an entry of `set` names a `record` that is not a JSON object, then the server MUST answer `400 validation_error`.
 
 **Tests:** `compliance/connector-state.test.ts › refuses a batch over its caps and writes nothing`.
+
+### `connectors/agreements-link-bounds`
+
+If an entry of `set` names a `link` that is neither `null` nor a string of 1 to 16384 characters with no U+0000 among them, then the server MUST answer `400 validation_error`.
+
+**Tests:** `compliance/connector-purged-links.test.ts › takes a link of 1 to 16384 characters, or none, and refuses any other and one that holds a NUL, writing nothing`.
 
 ### `connectors/agreements-waiting-boolean`
 
@@ -1558,11 +1570,11 @@ When an item is trashed, the server MUST keep its agreement.
 
 ### `connectors/agreements-purge-removes`
 
-When an item is purged, the server MUST remove its agreement.
+When an item is purged, the server MUST remove its agreement, with its `waiting` and its `record`.
 
-**Reason:** the reads leave out an item that is gone, so only the count of a later clear shows it.
+**Reason:** a record is the connector's own and can hold what the item held, so nothing of it outlives the item. The `link` alone stays, as a purged link (`connectors/purged-link-kept`).
 
-**Tests:** `compliance/connector-state.test.ts › goes with a purged item`.
+**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`, `compliance/connector-state.test.ts › goes with a purged item`.
 
 ## Reading agreements
 
@@ -1580,9 +1592,9 @@ When `POST /connectors/{id}/agreements/lookup` names an item more than once, the
 
 ### `connectors/lookup-fields`
 
-When the server answers an agreement, the server MUST give its `item_id`, `waiting`, `record` and `updated_at`.
+When the server answers an agreement, the server MUST give its `item_id`, `waiting`, `record`, `link` and `updated_at`, with `link` `null` where it holds none.
 
-**Tests:** `compliance/connector-state.test.ts › writes and clears agreements, skipping an id it cannot hold`.
+**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`, `compliance/connector-state.test.ts › writes and clears agreements, skipping an id it cannot hold`.
 
 ### `connectors/lookup-no-cursor`
 
@@ -1681,6 +1693,102 @@ When a page of agreements holds agreements for items the key does not read, the 
 When a key reads an item again that it could not read for a time, whether by its type map or by its plugin's mapping, the server MUST answer the agreement it kept for that item.
 
 **Tests:** `compliance/connector-state.test.ts › leaves an item the key no longer reads out of its reads and its clears`, `compliance/connector-reach.test.ts › skips its own items of the mapped type once the kind is off, keeps their agreements, and answers them again once it is back`, `› sets, looks up, lists and clears the agreement of its own item on the former target type while a rewrite is open, keeps it through its move, skips it once the request is cleared, and answers it again once the kind is mapped back`.
+
+## Purged links
+
+A purged link is the `link` of an agreement whose item was purged, kept for the connector's source until the connector clears it. It proves which record at the service the connector had agreed for the item. It asks for nothing: `item.purged` says that an item was purged and carries the marks of a trash by the server or by a cascade (`items/purge-announced`), and which purges a connector carries to its service is the connector's own choice. An item removed with an app's data, and a view that is deleted, can go without having been in the bin, and its event then says `active` or `archived` and carries no such mark. The event doesn't say that the connector's own key put the item in the bin, and another item can stand for the same record by the time the connector reads the link, so a connector checks both before it deletes the record.
+
+### `connectors/purged-link-kept`
+
+Where the agreement's source is that of an installed plugin's connector, whether or not that connector is paused, has a connector host or holds a registration, when an item whose agreement holds a `link` is purged, by a request for it or for an item it is a part of, by a bulk `purge`, by `marfa_purge`, by `POST /trash/empty`, by the removal of an app's data (`keys-and-oauth/app-data-remove`, `keys-and-oauth/grant-revoke-remove-data`), by the deletion of a view or by the `trash-purge` job, the server MUST keep a purged link for that source, holding only the `item_id`, the `link` and, as `purged_at`, the time of the purge.
+
+**Reason:** the connector deletes the record at its service only where it had agreed the item under that record's ID, and the item's own properties, which a person can edit, do not prove it.
+
+**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`, `› keeps the link by every way an owner purges: one item, a part with its host, a bulk action, the purge tool and the whole bin`, `› keeps the link of an item purged while it stands, with an app's data, with the data of an app that is ended and by a view's delete, and announces each the connector still reads as active`, `› keeps the link while the connector is paused, assigned to no host or has no registration`, `compliance/housekeeping-connector-data.test.ts › keeps a source's state document and the agreements of its items through every job, and removes an agreement with its purged item, whose link stays`.
+
+### `connectors/purged-link-none`
+
+When an item is purged whose agreement holds no `link`, the server MUST NOT keep a purged link for the agreement's source.
+
+**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`.
+
+### `connectors/purged-link-uninstalled`
+
+If an item is purged whose agreement's source is that of no installed plugin's connector, then the server MUST NOT keep a purged link for that source.
+
+**Reason:** a removed plugin's agreements stay with its source (`plugins/remove-connector-keeps`). No connector can read or clear a link kept for one, every archive would carry it, and the plugin installed again could delete a record at its service by it. A purged link kept before the removal stays.
+
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`.
+
+### `connectors/purged-link-own-purge`
+
+When a plugin's connector key purges an item, the server MUST NOT keep a purged link for the key's own source.
+
+**Reason:** a connector purges what its service withdrew, and `item.purged` does not say who purged. A link kept for such a purge could be taken for one a person made, and the connector would then delete a record that nobody deleted.
+
+**Tests:** `compliance/connector-purged-links.test.ts › keeps no link for the connector whose own key purges the item, and keeps another connector's`.
+
+### `connectors/purged-link-item-back`
+
+When an item is created or restored under the ID of a purged link, the server MUST remove every purged link of that ID.
+
+**Reason:** the item stands again, so a connector that carried the earlier purge would delete the record of an item its owner has.
+
+**Tests:** `compliance/connector-purged-links.test.ts › drops the purged link once an item of that ID is created again, whose own purge keeps only what is agreed since`, `› restores one only where the instance holds neither the item nor a purged link of its own, and drops one for an item the archive brings back`.
+
+### `connectors/purged-link-lookup`
+
+When `POST /connectors/{id}/agreements/lookup` names an item whose purged link the server keeps for the connector's source and no restore brought, the server MUST answer it in `purged`, beside `data`, with its `item_id`, `link` and `purged_at`, once and in the order the item was first named.
+
+**Reason:** a connector reads that an item was purged in the log and asks for it by its ID. A list of its own keeps a purged link from being taken for an agreement.
+
+**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`.
+
+### `connectors/purged-link-lookup-restored`
+
+The server MUST NOT answer in `POST /connectors/{id}/agreements/lookup` a purged link that a restore brought.
+
+**Reason:** its item was purged on the instance that wrote the archive, or here before the archive was made, and restoring an archive asks for no delete at any service. The listing still names it (`connectors/purged-link-list`), so the connector can say that the service may hold the record, and clear it.
+
+**Tests:** `compliance/connector-purged-links.test.ts › carries them, and restores them into another instance marked and out of the lookup, with no purge in its log`, `› restores one only where the instance holds neither the item nor a purged link of its own, and drops one for an item the archive brings back`.
+
+### `connectors/purged-link-list`
+
+When the connector's own key sends `GET /connectors/{id}/agreements/purged`, the server MUST list the purged links of the connector's source, the one purged longest ago first, each with its `item_id`, `link`, `purged_at` and, as `restored_at`, the time a restore stored it or `null` where no restore did.
+
+**Reason:** a connector whose log no longer reaches a purge never reads its event, and finds and clears what it left here.
+
+**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`, `› lists purged links a page at a time, the one purged longest ago first`, `› carries them, and restores them into another instance marked and out of the lookup, with no purge in its log`.
+
+### `connectors/purged-link-limit-default`
+
+When `GET /connectors/{id}/agreements/purged` names no `limit`, the server MUST list at most 50 purged links.
+
+**Tests:** `compliance/connector-purged-links.test.ts › lists purged links a page at a time, the one purged longest ago first`.
+
+### `connectors/purged-link-limit-bounds`
+
+If `GET /connectors/{id}/agreements/purged` names a `limit` that is not a whole number of 1 to 200, then the server MUST answer `400 validation_error` naming `limit`.
+
+**Tests:** `compliance/page-limits.test.ts › $door refuses a limit of 0, a negative and a non-number, naming limit`, `› $door takes its largest page and refuses a limit past it or a fraction`.
+
+### `connectors/purged-link-paged`
+
+When a `limit` cuts the list of purged links short, the server MUST answer a `next_cursor` that reaches the rest.
+
+**Tests:** `compliance/connector-purged-links.test.ts › lists purged links a page at a time, the one purged longest ago first`.
+
+### `connectors/purged-link-undeclared-key`
+
+If `GET /connectors/{id}/agreements/purged` names a query key the operation does not declare, then the server MUST answer `400 validation_error` with the key in `details.unknown_parameters`.
+
+**Tests:** `compliance/connector-purged-links.test.ts › lists purged links a page at a time, the one purged longest ago first`.
+
+### `connectors/purged-link-clear`
+
+When `POST /connectors/{id}/agreements` names in `clear` an item whose purged link the server keeps for the connector's source, the server MUST remove the purged link and count it in `cleared`.
+
+**Tests:** `compliance/connector-purged-links.test.ts › clears a purged link by its item's ID, counts it, and skips the ID once it is gone`, `› carries them, and restores them into another instance marked and out of the lookup, with no purge in its log`.
 
 ## The fence
 

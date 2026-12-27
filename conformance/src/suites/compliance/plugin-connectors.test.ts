@@ -1037,7 +1037,7 @@ describe("removing a plugin with a connector", () => {
       },
       kept: {
         types: [`${root}.entry`],
-        connector: { source, state: true, agreements: 1 },
+        connector: { source, state: true, agreements: 1, purged_links: 0 },
       },
     });
     expect((await connector.client.getCurrentKey()).status).toBe(401);

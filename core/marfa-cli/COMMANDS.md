@@ -1790,7 +1790,7 @@ marfa plugins get [OPTIONS] <NAME>
 
 ### marfa plugins remove
 
-Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registration goes, and its source keeps its state and agreements. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
+Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registration goes, and its source keeps its state, agreements and purged links. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
 
 ```text
 marfa plugins remove [OPTIONS] <NAME>
@@ -3770,7 +3770,7 @@ marfa connectors state put [OPTIONS] --process <PROCESS> <ID>
 
 ### marfa connectors state delete
 
-Remove the state document, current problems and every agreement. The connector's own key, or `connectors.manage`.
+Remove the state document, current problems, every agreement and every purged link. The connector's own key, or `connectors.manage`.
 
 ```text
 marfa connectors state delete [OPTIONS] <ID>
@@ -3834,6 +3834,24 @@ marfa connectors agreements list [OPTIONS] <ID>
 | Option | Description |
 | --- | --- |
 | `--waiting <WAITING>` | Only the ones waiting to be carried to the vendor, or only the others. One of `true`, `false`. |
+| `--limit <LIMIT>` | How many at most. |
+| `--cursor <CURSOR>` | The cursor the previous page answered with. |
+| `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |
+
+### marfa connectors agreements purged
+
+The links kept from the agreements of purged items, the one purged longest ago first. Clear one with `write`, naming its item in `clear`.
+
+```text
+marfa connectors agreements purged [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The connector id. |
+
+| Option | Description |
+| --- | --- |
 | `--limit <LIMIT>` | How many at most. |
 | `--cursor <CURSOR>` | The cursor the previous page answered with. |
 | `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |
@@ -4817,7 +4835,7 @@ Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
 
 Send a blocked, dead or unsent refused write again.
 
-A write blocked `awaiting_dependency` is released only by the answer to the write it waits behind, never by this command. A released write goes under the idempotency key it holds: a row write goes again with every write sent in its batch, as they went, under the batch's key, and an undo under its own. One blocked `key_spent`, `conflict_unresolved` or `ancestor_unavailable` goes under a fresh key instead. A write blocked `server_restored` was never sent: the copy queued it to put back what the server lost when it was restored to an earlier point. A write blocked `record_unread` whose copy is now built from another instance than the one it was made for, or that was made for one the device cannot tell, is held `instance_changed` instead, and goes only when released again.
+A write blocked `awaiting_dependency` is settled once the write it waits behind is answered or withdrawn, never by this command. A released write goes under the idempotency key it holds: a row write goes again with every write sent in its batch, as they went, under the batch's key, and an undo under its own. One blocked `key_spent`, `conflict_unresolved` or `ancestor_unavailable` goes under a fresh key instead. A write blocked `server_restored` was never sent: the copy queued it to put back what the server lost when it was restored to an earlier point. A write blocked `record_unread` whose copy is now built from another instance than the one it was made for, or that was made for one the device cannot tell, is held `instance_changed` instead, and goes only when released again.
 
 ```text
 marfa device release [OPTIONS] [ID]
@@ -4836,6 +4854,8 @@ Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
 ### marfa device withdraw
 
 Take a write that is `dead`, or blocked `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread` or `server_restored`, out of the queue without sending it, and put the copy back to what the server holds.
+
+A write released from `server_restored` that waits behind another, blocked `awaiting_dependency`, can still be withdrawn until it is sent.
 
 A release sends a write again on the version it already names. A write blocked `conflict_unresolved` is refused the same way each time, and one blocked `ancestor_unavailable` too, unless the credential it is sent with has come to read the snapshot it names. A write blocked `key_spent` goes again only under a fresh key. A `dead` write has failed five times in a way that counts. The writes held for the withdrawn write are refused unsent; the writes queued behind it that do not wait for it go as they stand. A row write goes with every write sent in its batch.
 

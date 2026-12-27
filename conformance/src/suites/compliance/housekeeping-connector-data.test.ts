@@ -67,7 +67,7 @@ describe("housekeeping and what a connector keeps", () => {
   }
 
   it(
-    "keeps a source's state document and the agreements of its items through every job, and removes an agreement with its purged item",
+    "keeps a source's state document and the agreements of its items through every job, and removes an agreement with its purged item, whose link stays",
     async ({ signal }) => {
       const process = randomUUID();
       const first = await register(process);
@@ -85,6 +85,7 @@ describe("housekeeping and what a connector keeps", () => {
           item_id,
           waiting: true,
           record: { etag: item_id },
+          link: `record of ${item_id}`,
         })),
       });
       expect(agreed.status, JSON.stringify(agreed.error)).toBe(200);
@@ -115,6 +116,9 @@ describe("housekeeping and what a connector keeps", () => {
         binned,
       ]);
       expect(found.data.data.map((row) => row.item_id)).toEqual([kept]);
+      expect(
+        found.data.purged.map(({ item_id, link }) => [item_id, link]),
+      ).toEqual([[binned, `record of ${binned}`]]);
       const listing = await first.client.listConnectorAgreements(first.id);
       expect(listing.data.data.map((row) => row.item_id)).toEqual([kept]);
     },

@@ -18,13 +18,14 @@ const ROOM: usize = ANSWER_BUDGET_CHARS - 4_000;
 
 const DELETE_NEXT: &str = "Nothing has been deleted. Deleting cannot be undone. Show the person what would be deleted and ask them; only if they agree, call marfa_delete_connector again with this id and confirm.";
 const COUNTED: &str = "Runs and handled deliveries are counted as they stand now. A running connector adds more, and the confirmation does not cover them: deleting removes every run and handled delivery there is when it happens.";
-const KEPT: &str = "The source's state and agreements outlive the registration, so a connector that registers again for this source picks them up. Clear them with part \"state\".";
+const KEPT: &str = "The source's state, agreements and purged links outlive the registration, so a connector that registers again for this source picks them up. Clear them with part \"state\".";
 const DELETED_NEXT: &str = "Deleted. The registration and its runs are gone, with everything the preview listed under goes_with.";
 const DELETE_REPEATED: &str =
     "This confirmation already deleted this connector. This call changed nothing.";
 
 const CLEAR_NEXT: &str = "Nothing has been cleared. Clearing cannot be undone. Show the person what would be cleared and ask them; only if they agree, call marfa_delete_connector again with this id, part \"state\" and confirm.";
-const NOTHING_TO_CLEAR: &str = "This connector's source has no state or agreements to clear.";
+const NOTHING_TO_CLEAR: &str =
+    "This connector's source has no state, agreements or purged links to clear.";
 const CLEARED_NEXT: &str =
     "Cleared. The connector starts its next run with no state and no agreements.";
 const CLEAR_REPEATED: &str =
@@ -40,13 +41,13 @@ pub fn definition() -> Definition {
     Definition {
         name: NAME,
         title: "Delete a connector or clear its state",
-        description: "Use to delete a connector's registration, with its runs, its inbound endpoints and their deliveries. With part \"state\", clears the source's state, problems and agreements instead, so the connector starts over. The first call only previews; show the person and ask. Only if they agree, call again with the same id and part and confirm. A confirmation works once, for this credential only. This cannot be undone.",
+        description: "Use to delete a connector's registration, with its runs, its inbound endpoints and their deliveries. With part \"state\", clears the source's state, problems, agreements and purged links instead, so the connector starts over. The first call only previews; show the person and ask. Only if they agree, call again with the same id and part and confirm. A confirmation works once, for this credential only. This cannot be undone.",
         input: json!({
             "type": "object",
             "properties": {
                 "id": { "type": "string", "minLength": 1, "description": "The connector's ID." },
                 "part": { "type": "string", "enum": ["registration", "state"],
-                    "description": "What to remove: the registration, or the source's state and agreements. The registration when left out." },
+                    "description": "What to remove: the registration, or the source's state, agreements and purged links. The registration when left out." },
                 "confirm": { "type": "string", "minLength": 1,
                     "description": "The confirm token from the preview, sent with the same id and part. Leave out to preview." },
             },
@@ -77,11 +78,14 @@ pub fn definition() -> Definition {
                 "stays": { "type": "object", "properties": {
                     "state": { "type": "boolean" },
                     "agreements": { "type": "integer" },
+                    "purged_links": { "type": "integer" },
                 } },
                 "state": { "type": "boolean", "description": "Whether the source has state to clear." },
                 "problems": { "type": "integer" },
                 "agreements": { "type": "integer" },
                 "waiting": { "type": "integer", "description": "Agreements waiting on a change." },
+                "purged_links": { "type": "integer",
+                    "description": "Links kept from the agreements of purged items. Clearing them loses which records at the service the connector had agreed for those items." },
                 "counts": { "type": "string" },
                 "kept": { "type": "string" },
                 "confirm": { "type": "string" },
@@ -130,7 +134,11 @@ fn deletion_body(
     body.insert("goes_with".into(), Value::Object(goes_with));
     body.insert(
         "stays".into(),
-        json!({ "state": deletion.state_kept, "agreements": deletion.agreements_kept }),
+        json!({
+            "state": deletion.stays.state,
+            "agreements": deletion.stays.agreements,
+            "purged_links": deletion.stays.purged_links,
+        }),
     );
     body.insert("counts".into(), COUNTED.into());
     body.insert("confirm".into(), token.text.into());
@@ -151,7 +159,8 @@ fn clearing_body(
     body.insert("problems".into(), clearing.problems.into());
     body.insert("agreements".into(), clearing.agreements.into());
     body.insert("waiting".into(), clearing.waiting.into());
-    if !clearing.state && clearing.agreements == 0 {
+    body.insert("purged_links".into(), clearing.purged_links.into());
+    if !clearing.state && clearing.agreements == 0 && clearing.purged_links == 0 {
         body.insert("next".into(), NOTHING_TO_CLEAR.into());
         return Ok(body);
     }

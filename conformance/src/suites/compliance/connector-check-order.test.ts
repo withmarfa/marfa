@@ -190,6 +190,12 @@ const bodyDoors: Door[] = [
     stranger: forbidden,
   },
   {
+    label: "GET agreements/purged",
+    bad: { method: "GET", path: "/agreements/purged?limit=0" },
+    good: { method: "GET", path: "/agreements/purged" },
+    stranger: forbidden,
+  },
+  {
     label: "GET deliveries",
     bad: { method: "GET", path: "/deliveries?limit=0" },
     good: { method: "GET", path: "/deliveries" },

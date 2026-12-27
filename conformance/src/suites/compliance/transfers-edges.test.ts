@@ -1,13 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
-import type { TransferStatus } from "../../client/types.js";
+import type { TransferImport, TransferStatus } from "../../client/types.js";
 import { controlRequest } from "../../utils/control-request.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
-import { workbook, XLSX_MIME } from "../../utils/office-documents.js";
+import {
+  type SheetCell,
+  workbook,
+  XLSX_MIME,
+} from "../../utils/office-documents.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import {
   bookType,
@@ -48,6 +52,54 @@ beforeAll(async () => {
 afterAll(async () => {
   await server.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
+
+async function trackType(): Promise<string> {
+  const id = `user.${name("xfer-track")}`;
+  const made = await client.registerType({
+    id,
+    fields: { title: { type: "string" }, track: { type: "object" } },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  return id;
+}
+
+// Confirms a file that reads and finds its items, so that finding none of a file that fails means something.
+async function readsThenFails(
+  signal: AbortSignal,
+  asked: {
+    reads: { file: Buffer; saves: number };
+    fails: Buffer[];
+    code: string;
+    format?: TransferImport["format"];
+    more?: Partial<TransferImport>;
+  },
+): Promise<void> {
+  const format = asked.format ?? "xlsx";
+  const run = async (file: Buffer, phase: "completed" | "failed") => {
+    const as = name("limit");
+    const made = await start(client, {
+      ...items(as),
+      blob: await upload(
+        client,
+        file,
+        format === "xlsx" ? XLSX_MIME : undefined,
+      ),
+      format,
+      ...asked.more,
+      confirm: true,
+    });
+    const ended = await settled(client, made.id, [phase], signal);
+    return {
+      code: ended.error?.code,
+      saved: await itemsOf(client, book, sourceOf(book, as)),
+    };
+  };
+  expect((await run(asked.reads.file, "completed")).saved).toHaveLength(
+    asked.reads.saves,
+  );
+  for (const file of asked.fails)
+    expect(await run(file, "failed")).toEqual({ code: asked.code, saved: [] });
+}
 
 describe("who may use a transfer", () => {
   it("answers 404 to another credential that reads, confirms or cancels a transfer, and lets one that maintains the instance cancel it", async ({
@@ -452,6 +504,819 @@ describe("the file a transfer reads", () => {
     const previewed = await settled(client, named.id, ["previewed"], signal);
     expect(previewed.preview?.counts).toMatchObject({ new: 1 });
     await client.cancelTransfer(named.id);
+  });
+
+  it("refuses each record that an array formula with no saved result covers, and reads the results of one that saved them", async ({
+    signal,
+  }) => {
+    const read = async (years: { first?: number; second?: number }) => {
+      const first: SheetCell = {
+        formula: "D2:D3*1",
+        array: "C2:C3",
+        ...(years.first && { result: years.first }),
+      };
+      const file = workbook({
+        Books: [
+          ["ID", "Title", "Year"],
+          [1, "Dune", first],
+          [2, "Emma", ...(years.second ? [years.second] : [])],
+          [3, "Ulysses", 1922],
+        ],
+      });
+      const made = await start(client, {
+        ...items(name("array")),
+        blob: await upload(client, file, XLSX_MIME),
+        format: "xlsx",
+      });
+      const previewed = await settled(client, made.id, ["previewed"], signal);
+      await client.cancelTransfer(made.id);
+      return previewed.preview!;
+    };
+
+    const saved = await read({ first: 1965, second: 1815 });
+    expect(saved.counts).toMatchObject({ new: 3, refused: 0 });
+
+    const unsaved = await read({});
+    expect(unsaved.counts).toMatchObject({ new: 1, refused: 2 });
+    const refused = unsaved.records.filter(
+      (record) => record.outcome === "refused",
+    );
+    expect(refused.map((record) => record.position)).toEqual([
+      "row 2",
+      "row 3",
+    ]);
+    for (const record of refused) {
+      const reasons = record.reasons?.join(" ");
+      expect(reasons).toContain("Year");
+      expect(reasons).toContain("never saved its result");
+    }
+  });
+
+  it("refuses the records an array formula covers past a first cell that alone has a result, and leaves a blank that the file leaves out beside other results", async ({
+    signal,
+  }) => {
+    const read = async (last: SheetCell[]) => {
+      const first = { formula: "D2:D4*1", array: "C2:C4", result: 0 };
+      const file = workbook({
+        Books: [
+          ["ID", "Title", "Year"],
+          [1, "Dune", first],
+          [2, "Emma"],
+          [3, "Ulysses", ...last],
+        ],
+      });
+      const made = await start(client, {
+        ...items(name("array-first")),
+        blob: await upload(client, file, XLSX_MIME),
+        format: "xlsx",
+      });
+      const previewed = await settled(client, made.id, ["previewed"], signal);
+      await client.cancelTransfer(made.id);
+      return previewed.preview!;
+    };
+
+    expect((await read([1922])).counts).toMatchObject({ new: 3, refused: 0 });
+
+    const alone = await read([]);
+    expect(alone.counts).toMatchObject({ new: 1, refused: 2 });
+    for (const record of alone.records.slice(1)) {
+      expect(record.outcome).toBe("refused");
+      expect(record.reasons?.join(" ")).toContain("never saved its result");
+    }
+  });
+
+  it("names a formula with no saved result by its first 200 characters", async ({
+    signal,
+  }) => {
+    const formula = `1${"+1".repeat(2000)}`;
+    const file = workbook({
+      Books: [
+        ["ID", "Title", "Year"],
+        [1, "Dune", { formula }],
+      ],
+    });
+    const made = await start(client, {
+      ...items(name("long-formula")),
+      blob: await upload(client, file, XLSX_MIME),
+      format: "xlsx",
+    });
+    const previewed = await settled(client, made.id, ["previewed"], signal);
+    await client.cancelTransfer(made.id);
+    const reasons = previewed.preview!.records[0]!.reasons!.join(" ");
+    expect(reasons).toContain(formula.slice(0, 200));
+    expect(reasons).not.toContain(formula.slice(0, 201));
+  });
+
+  it("fails a workbook whose array formulas cover more than 5000000 cells between them with too_many_cells and saves nothing", async ({
+    signal,
+  }) => {
+    // Each row starts an array formula over every row below it, so the cells covered grow with the square of the rows.
+    const sheet = (rows: number, result?: number): Buffer => {
+      const last = `Z${String(rows + 1)}`;
+      return workbook({
+        Books: [
+          ["ID", "Title", "Year"],
+          ...Array.from({ length: rows }, (_, at): SheetCell[] => [
+            at + 1,
+            "Dune",
+            {
+              formula: "1",
+              array: `C${String(at + 2)}:${last}`,
+              ...(result !== undefined && { result }),
+            },
+          ]),
+        ],
+      });
+    };
+    const saved = workbook({
+      Books: [
+        ["ID", "Title", "Year"],
+        [1, "Dune", { formula: "1", array: "C2:C3", result: 1965 }],
+        [2, "Emma", 1815],
+      ],
+    });
+    await readsThenFails(signal, {
+      reads: { file: saved, saves: 2 },
+      fails: [sheet(1000), sheet(1000, 1965)],
+      code: "too_many_cells",
+    });
+  });
+
+  it("fails a workbook that would take too much memory to open with workbook_too_big and saves nothing", async ({
+    signal,
+  }) => {
+    const styled = (styles: number): Buffer =>
+      workbook(
+        {
+          Books: [
+            ["ID", "Title"],
+            [1, "Dune"],
+          ],
+        },
+        {
+          "xl/styles.xml": `<styleSheet><cellXfs>${"<xf/>".repeat(styles)}</cellXfs></styleSheet>`,
+        },
+      );
+    await readsThenFails(signal, {
+      reads: { file: styled(1000), saves: 1 },
+      fails: [styled(1_100_000)],
+      code: "workbook_too_big",
+    });
+  });
+
+  it("reads a workbook with a tag or a cell of 2097152 bytes, and fails one with a byte more with workbook_too_big and saves nothing", async ({
+    signal,
+  }) => {
+    const limit = 2_097_152;
+    const celled = (bytes: number): Buffer =>
+      workbook({
+        Books: [
+          ["ID", "Title", "Long"],
+          [1, "Dune", "x".repeat(bytes)],
+        ],
+      });
+    const tagged = (bytes: number): Buffer => {
+      const open = '<row x="';
+      const row = `${open}${"x".repeat(bytes - open.length - 2)}">`;
+      const cells = ["ID", "Title", "Long"].map(
+        (header) => `<c t="inlineStr"><is><t>${header}</t></is></c>`,
+      );
+      return workbook(
+        { Books: [] },
+        {
+          "xl/worksheets/sheet1.xml": `<worksheet><sheetData><row>${cells.join("")}</row>${row}<c><v>1</v></c></row></sheetData></worksheet>`,
+        },
+      );
+    };
+    for (const file of [celled, tagged])
+      await readsThenFails(signal, {
+        reads: { file: file(limit), saves: 1 },
+        fails: [file(limit + 1)],
+        code: "workbook_too_big",
+        more: { skip: ["Long"] },
+      });
+  });
+
+  it("counts the comments inside the text of a cell or a name of a workbook with the text", async ({
+    signal,
+  }) => {
+    const comments = (bytes: number) => "<!---->".repeat(Math.ceil(bytes / 7));
+    const commented = (at: "cell" | "name", bytes: number): Buffer => {
+      const title = at === "cell" ? `Dune${comments(bytes)}` : "Dune";
+      const name = at === "name" ? `A1${comments(bytes)}` : "A1";
+      return workbook(
+        {
+          Books: [
+            ["ID", "Title"],
+            [1, title],
+          ],
+        },
+        {
+          "xl/workbook.xml": `<workbook><sheets><sheet name="Books" id="rId1"/></sheets><definedNames><definedName name="n">${name}</definedName></definedNames></workbook>`,
+        },
+      );
+    };
+    for (const at of ["cell", "name"] as const)
+      await readsThenFails(signal, {
+        reads: { file: commented(at, 1000), saves: 1 },
+        fails: [commented(at, 2_097_152)],
+        code: "workbook_too_big",
+      });
+  });
+
+  it("fails a file whose cells hold more than 5000000 values in their JSON lists with too_many_cells and saves nothing", async ({
+    signal,
+  }) => {
+    const listed = (values: number): Buffer => {
+      const list = `[${Array.from({ length: values }, () => '""a""').join(",")}]`;
+      const rows = [1, 2, 3, 4, 5].map((id) => `${String(id)},T,"${list}"`);
+      return Buffer.from(`ID,Title,Tags\n${rows.join("\n")}\n`);
+    };
+    await readsThenFails(signal, {
+      reads: { file: listed(1), saves: 5 },
+      fails: [listed(1_000_000)],
+      code: "too_many_cells",
+      format: "csv",
+    });
+  });
+
+  it("fails a JSON or JSON Lines file of more than 5000000 values with too_many_cells and saves nothing", async ({
+    signal,
+  }) => {
+    // A record of a file that reads holds two values, and no list of a record holds more than a type allows.
+    const zeros = (values: number) => "0,".repeat(values - 1) + "0";
+    const list = `[${zeros(10_000)}]`;
+    const file = (records: number): string[] =>
+      Array.from(
+        { length: records },
+        (_, at) => `{"ID":${String(at)},"Title":"T","Long":${list}}`,
+      );
+    for (const format of ["json", "jsonl"] as const) {
+      const written = (records: number): Buffer => {
+        const lines = file(records);
+        return Buffer.from(
+          format === "json" ? `[${lines.join(",")}]` : lines.join("\n"),
+        );
+      };
+      await readsThenFails(signal, {
+        reads: { file: written(2), saves: 2 },
+        fails: [written(500)],
+        code: "too_many_cells",
+        format,
+        more: { skip: ["Long"] },
+      });
+    }
+
+    // An empty list or object is one value, so this file holds half of what its brackets and commas come to.
+    const empty = `[${"[],{},".repeat(4_999)}[],{}]`;
+    const as = name("empty-lists");
+    const made = await start(client, {
+      ...items(as),
+      blob: await upload(
+        client,
+        `[${Array.from(
+          { length: 300 },
+          (_, at) => `{"ID":${String(at)},"Title":"T","Long":${empty}}`,
+        ).join(",")}]`,
+      ),
+      format: "json",
+      skip: ["Long"],
+      confirm: true,
+    });
+    const ended = await settled(client, made.id, ["completed"], signal);
+    expect(ended.report).toMatchObject({ created: 300, complete: true });
+  });
+
+  it("saves a record of 1000000 values, and refuses one of a value more alone, from a cell and from a JSON file", async ({
+    signal,
+  }) => {
+    const type = await trackType();
+    // The object, its list and the title are three of the record's values.
+    const record = (values: number) => ({
+      track: { points: Array.from({ length: values - 3 }, () => 0) },
+    });
+    const quoted = (value: unknown) =>
+      `"${JSON.stringify(value).replaceAll('"', '""')}"`;
+    const records = [record(1_000_000), record(1_000_001), { track: {} }];
+    for (const [format, content] of [
+      [
+        "csv",
+        `ID,Title,Track\n${records.map(({ track }, at) => `${String(at)},T,${quoted(track)}`).join("\n")}\n`,
+      ],
+      [
+        "json",
+        JSON.stringify(
+          records.map(({ track }, at) => ({
+            ID: String(at),
+            Title: "T",
+            Track: track,
+          })),
+        ),
+      ],
+    ] as const) {
+      const as = name("wide-record");
+      const made = await start(client, {
+        type,
+        name: as,
+        match_key: "ID",
+        blob: await upload(client, content),
+        format,
+        confirm: true,
+      });
+      const ended = await settled(client, made.id, ["completed"], signal);
+      expect(ended.report, format).toMatchObject({ created: 2 });
+      expect(ended.report!.refused, format).toHaveLength(1);
+      expect(ended.report!.refused![0]!.reasons, format).toEqual([
+        expect.stringContaining("at most 1000000 values"),
+      ]);
+      const saved = await itemsOf(client, type, sourceOf(type, as));
+      expect(saved.map((item) => item.source_id).sort()).toEqual(["0", "2"]);
+      const [largest] = saved.filter((item) => item.source_id === "0");
+      expect(largest!.properties.track).toEqual(records[0]!.track);
+    }
+  });
+
+  it("refuses both records of a key that one of them holds beside too many values or a value too large, and leaves what Marfa holds", async ({
+    signal,
+  }) => {
+    const type = await trackType();
+    const as = name("kept-key");
+    const table = await client.createItem({
+      type: "core.table",
+      properties: {
+        title: "Wines",
+        columns: { name: { type: "string" }, note: { type: "string" } },
+      },
+    });
+    expect(table.ok, JSON.stringify(table.error)).toBe(true);
+    const rows = {
+      item: table.data.item.id,
+      table: "table",
+      match_key: "name",
+    };
+    const books = { type, name: as, match_key: "ID" };
+    const run = async (target: Partial<TransferImport>, records: unknown[]) => {
+      const made = await start(client, {
+        ...target,
+        blob: await upload(client, JSON.stringify(records)),
+        format: "json",
+        confirm: true,
+      });
+      return (await settled(client, made.id, ["completed"], signal)).report!;
+    };
+    const many = { points: Array.from({ length: 1_000_001 }, () => 0) };
+    for (const [target, first, second] of [
+      [
+        rows,
+        { note: "n".repeat(70_000), name: "Rioja" },
+        { note: "second", name: "Rioja" },
+      ],
+      [
+        books,
+        { Track: many, Title: "first", ID: "1" },
+        { Title: "second", ID: "1" },
+      ],
+    ] as const) {
+      const held = { ...second, [target === rows ? "note" : "Title"]: "held" };
+      expect(await run(target, [held])).toMatchObject({ created: 1 });
+      expect(
+        await run(target, [
+          { ...second, [target === rows ? "name" : "ID"]: "other" },
+        ]),
+      ).toMatchObject({ created: 1 });
+      const report = await run(target, [first, second]);
+      expect(report).toMatchObject({
+        created: 0,
+        updated: 0,
+        totals: { refused: 2 },
+      });
+      for (const refused of report.refused!)
+        expect(refused.reasons.at(-1)).toContain("appears in 2 records");
+    }
+    const read = await client.listRows(rows.item, rows.table);
+    expect(read.data.data.map((row) => row.values.note).sort()).toEqual([
+      "held",
+      "second",
+    ]);
+    const saved = await itemsOf(client, type, sourceOf(type, as));
+    expect(saved.map((item) => item.properties.title).sort()).toEqual([
+      "held",
+      "second",
+    ]);
+  });
+
+  it("refuses only the record of an item too large to compare, names its key, and imports past one that no record names", async ({
+    signal,
+  }) => {
+    const type = await trackType();
+    const as = name("large-held");
+    const points = Array.from({ length: 2_000_001 }, () => 0);
+    for (const [key, properties] of [
+      ["unnamed", { title: "Old", track: { points } }],
+      ["small", { title: "Old" }],
+      ["large", { title: "Old", track: { points } }],
+      ["last", { title: "Old" }],
+    ] as const) {
+      const made = await client.bulkItems({
+        items: [
+          { type, source: sourceOf(type, as), source_id: key, properties },
+        ],
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+    }
+    const titles = async () =>
+      Object.fromEntries(
+        (await itemsOf(client, type, sourceOf(type, as))).map((item) => [
+          item.source_id,
+          item.properties.title,
+        ]),
+      );
+    const run = async (keys: string[]) => {
+      const made = await start(client, {
+        type,
+        name: as,
+        match_key: "ID",
+        content: `ID,Title\n${keys.map((key) => `${key},New`).join("\n")}\n`,
+        format: "csv",
+        confirm: true,
+      });
+      return (await settled(client, made.id, ["completed"], signal)).report!;
+    };
+    expect(await run(["small"])).toMatchObject({ updated: 1, complete: true });
+    const report = await run(["small", "large", "last", "added"]);
+    expect(report).toMatchObject({
+      created: 1,
+      updated: 1,
+      unchanged: 1,
+      totals: { refused: 1 },
+    });
+    expect(report.refused![0]!.reasons).toEqual([
+      expect.stringMatching(/"large" is too large to compare/),
+    ]);
+    expect(await titles()).toEqual({
+      unnamed: "Old",
+      small: "New",
+      large: "Old",
+      last: "New",
+      added: "New",
+    });
+  });
+
+  it("fails an import that would hold more than 2147483648 bytes in memory with too_much_text and saves nothing", async ({
+    signal,
+  }) => {
+    // Every record of this file takes room for each of its links, and no record of the file that reads does.
+    const links: string[] = [];
+    for (let at = 0; at < 24; at += 1) {
+      const id = `xfer-held-${String(at)}`;
+      const made = await client.registerEdgeType({
+        id,
+        cardinality: "many-to-many",
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      links.push(`Linked=${id}:${book}`);
+    }
+    const file = (records: number, linked: string): Buffer =>
+      Buffer.from(
+        `ID,Title,Linked\n${Array.from(
+          { length: records },
+          (_, at) => `${String(at)},T,${linked}`,
+        ).join("\n")}\n`,
+      );
+    await readsThenFails(signal, {
+      reads: { file: file(3, ""), saves: 3 },
+      fails: [file(100_000, "T")],
+      code: "too_much_text",
+      format: "csv",
+      more: { links },
+    });
+  });
+
+  it("cuts the message of an error to 4000 characters, and counts the columns it has no room to name", async ({
+    signal,
+  }) => {
+    const failing = async (headers: string[], zone?: string) => {
+      const made = await start(client, {
+        ...items(name("message")),
+        content: `ID,Title,${headers.join(",")}\n1,Dune\n`,
+        format: "csv",
+        time_zone: zone,
+      });
+      const failed = await settled(client, made.id, ["failed"], signal);
+      return failed.error!.message!;
+    };
+    const one = await failing(["Region"]);
+    expect(one).toContain('"Region"');
+    expect(one).not.toContain("more");
+
+    const headers = Array.from(
+      { length: 200 },
+      (_, at) => `${"h".repeat(150)}${String(at)}`,
+    );
+    const many = await failing(headers);
+    expect(many.length).toBeLessThanOrEqual(4000);
+    expect(many).toContain(`"${headers[0]!}"`);
+    const named = headers.filter((header) => many.includes(`"${header}"`));
+    expect(many).toContain(`and ${String(200 - named.length)} more`);
+
+    const long = await failing(["Year"], "z".repeat(10_000));
+    expect(long).toHaveLength(4001);
+    expect(long.endsWith("…")).toBe(true);
+  });
+
+  it("shows a long header cut in the preview, and maps, skips and matches a column by the header as it is shown", async ({
+    signal,
+  }) => {
+    const [id, title, other] = ["i", "t", "o"].map((letter) =>
+      letter.repeat(5000),
+    ) as [string, string, string];
+    const content = `${id},${title},${other}\n1,Dune,x\n`;
+    const shown = (header: string) => `${header.slice(0, 200)}…`;
+    for (const named of [(header: string) => header, shown]) {
+      const made = await start(client, {
+        ...items(name("long-header")),
+        match_key: named(id),
+        map: { [named(title)]: "title" },
+        skip: [named(other)],
+        content,
+        format: "csv",
+      });
+      const previewed = await settled(client, made.id, ["previewed"], signal);
+      await client.cancelTransfer(made.id);
+      expect(previewed.preview!.columns).toEqual([
+        { header: shown(id), to: null },
+        { header: shown(title), to: "title" },
+        { header: shown(other), to: null },
+      ]);
+      expect(previewed.preview!.records[0]).toMatchObject({
+        key: "1",
+        outcome: "new",
+      });
+    }
+  });
+
+  it("shows a long key and long values cut in the preview and the report, and saves and matches them whole", async ({
+    signal,
+  }) => {
+    const type = "user.xfer-long";
+    const registered = await client.registerType({
+      id: type,
+      fields: { title: { type: "string" }, parts: { type: "object" } },
+    });
+    expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
+    const shown = (text: string) => `${text.slice(0, 200)}…`;
+    const [key, other] = ["k", "o"].map((letter) => letter.repeat(1000)) as [
+      string,
+      string,
+    ];
+    const record = (id: string, letter: string) => ({
+      ID: id,
+      title: letter.repeat(1000),
+      parts: { all: Array.from({ length: 300 }, () => letter) },
+      tags: Array.from(
+        { length: 50 },
+        (_, at) => `${letter} ${String(at).padStart(2, "0")}`,
+      ),
+    });
+    const as = name("long");
+    const asked = (letter: string) => ({
+      type,
+      name: as,
+      match_key: "ID",
+      content: JSON.stringify([record(key, letter), record(other, letter)]),
+      format: "json" as const,
+    });
+    const values = (letter: string) => ({
+      title: shown(record(key, letter).title),
+      parts: shown(JSON.stringify(record(key, letter).parts)),
+    });
+
+    const first = await start(client, asked("a"));
+    const added = await settled(client, first.id, ["previewed"], signal);
+    expect(added.preview!.samples[0]).toMatchObject({
+      key: shown(key),
+      values: values("a"),
+    });
+    expect(added.preview!.records[0]!.key).toBe(shown(key));
+    await client.confirmTransfer(first.id);
+    await settled(client, first.id, ["completed"], signal);
+    const saved = await itemsOf(client, type, sourceOf(type, as));
+    const held = saved.find((item) => item.source_id === key)!;
+    const { title, parts } = record(key, "a");
+    expect(held.properties).toEqual({ title, parts });
+
+    const second = await start(client, asked("b"));
+    const changed = await settled(client, second.id, ["previewed"], signal);
+    expect(changed.preview!.counts).toMatchObject({ new: 0, changed: 2 });
+    const tags = (letter: string) =>
+      shown(JSON.stringify(record(key, letter).tags));
+    const fields = [
+      ...(["title", "parts"] as const).map((field) => ({
+        field,
+        in_marfa: values("a")[field],
+        from_file: values("b")[field],
+      })),
+      { field: "tags", in_marfa: tags("a"), from_file: tags("b") },
+    ];
+    expect(changed.preview!.records[0]).toMatchObject({
+      key: shown(key),
+      changes: fields,
+    });
+    const edited = await client.updateItem(held.id, {
+      version: 1,
+      properties: { title: "Edited" },
+    });
+    expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+    await client.confirmTransfer(second.id);
+    const ended = await settled(client, second.id, ["completed"], signal);
+    expect(ended.report!.updated).toBe(1);
+    expect(
+      ended.report!.changed_since_preview!.map((mark) => mark.key),
+    ).toEqual([shown(key)]);
+    const after = await itemsOf(client, type, sourceOf(type, as));
+    expect(
+      after.find((item) => item.source_id === other)!.properties.title,
+    ).toBe("b".repeat(1000));
+  });
+
+  it("ends the lists of a preview and a report where they come to 8388608 bytes, and still counts every record", async ({
+    signal,
+  }) => {
+    const limit = 8_388_608;
+    // One text that every cell shares, of characters that each take six bytes in JSON.
+    const text = "_x0001_".repeat(199);
+    const file = (headers: string[], rows: (at: number) => string[]) => {
+      const cells = (of: string[]) => `<row>${of.join("")}</row>`;
+      const header = headers.map((name) => `<c t="str"><v>${name}</v></c>`);
+      const body = Array.from({ length: 200 }, (_, at) => cells(rows(at)));
+      return workbook(
+        { Books: [] },
+        {
+          "xl/sharedStrings.xml": `<sst><si><t>${text}</t></si></sst>`,
+          "xl/worksheets/sheet1.xml": `<worksheet><sheetData>${cells(header)}${body.join("")}</sheetData></worksheet>`,
+        },
+      );
+    };
+    const long = '<c t="s"><v>0</v></c>';
+    const size = (entries: unknown) =>
+      Buffer.byteLength(JSON.stringify(entries));
+
+    // No cell is a number, so each record is refused with a reason for each column.
+    const headers = Array.from({ length: 64 }, (_, at) => `n${String(at)}`);
+    const refused = await start(client, {
+      new_table: "Numbers",
+      kinds: Object.fromEntries(headers.map((header) => [header, "number"])),
+      blob: await upload(
+        client,
+        file(headers, () => headers.map(() => long)),
+        XLSX_MIME,
+      ),
+      format: "xlsx",
+    });
+    const { preview } = await settled(
+      client,
+      refused.id,
+      ["previewed"],
+      signal,
+    );
+    const entry = size(preview!.records[0]);
+    expect(preview).toMatchObject({
+      counts: { refused: 200 },
+      records_total: 200,
+      records_listed: false,
+    });
+    expect(size(preview!.records)).toBeLessThan(limit + 200);
+    expect(size(preview!.records)).toBeGreaterThan(limit - 2 * entry);
+    await client.confirmTransfer(refused.id);
+    const { report } = await settled(client, refused.id, ["completed"], signal);
+    expect(report!.totals!.refused).toBe(200);
+    expect(size(report!.refused)).toBeLessThan(limit + 200);
+    expect(size(report!.refused)).toBeGreaterThan(limit - 2 * entry);
+
+    // Each sample holds a text for each of its fields.
+    const fields = Array.from({ length: 1600 }, (_, at) => `f${String(at)}`);
+    const type = "user.xfer-wide";
+    const registered = await client.registerType({
+      id: type,
+      fields: Object.fromEntries(
+        fields.map((field) => [field, { type: "string" as const }]),
+      ),
+    });
+    expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
+    const sampled = await start(client, {
+      type,
+      name: name("wide"),
+      match_key: "ID",
+      blob: await upload(
+        client,
+        file(["ID", ...fields], (at) => [
+          `<c><v>${String(at)}</v></c>`,
+          ...fields.map(() => long),
+        ]),
+        XLSX_MIME,
+      ),
+      format: "xlsx",
+    });
+    const wide = await settled(client, sampled.id, ["previewed"], signal);
+    await client.cancelTransfer(sampled.id);
+    expect(wide.preview!.counts.new).toBe(200);
+    expect(wide.preview!.samples).toHaveLength(4);
+    expect(size(wide.preview!.samples)).toBeLessThan(limit);
+  });
+
+  it("quotes the first 200 characters of a long value in a record's reasons", async ({
+    signal,
+  }) => {
+    const year = "nineteen".repeat(1000);
+    const made = await start(client, {
+      ...items(name("long-value")),
+      content: `ID,Title,Year\n1,Dune,${year}\n`,
+      format: "csv",
+    });
+    const previewed = await settled(client, made.id, ["previewed"], signal);
+    await client.cancelTransfer(made.id);
+    const reasons = previewed.preview!.records[0]!.reasons!.join(" ");
+    expect(reasons).toContain(`${year.slice(0, 200)}…`);
+    expect(reasons).not.toContain(year.slice(0, 201));
+  });
+
+  it("fails a file that is not read within the time a read may take with read_too_long, saves nothing and reads the next", async ({
+    signal,
+  }) => {
+    const written = name("in-time");
+    const reads = await start(client, {
+      ...items(written),
+      content: BOOKS,
+      format: "csv",
+      confirm: true,
+    });
+    await settled(client, reads.id, ["completed"], signal);
+    expect(await itemsOf(client, book, sourceOf(book, written))).toHaveLength(
+      2,
+    );
+
+    const as = name("slow");
+    await server.setFault("fail:transfer:read-time=1");
+    const slow = await start(client, {
+      ...items(as),
+      content: BOOKS,
+      format: "csv",
+      confirm: true,
+    });
+    const failed = await settled(client, slow.id, ["failed"], signal);
+    await server.clearFault("fail:transfer:read-time");
+    expect(failed.error?.code).toBe("read_too_long");
+    expect(await itemsOf(client, book, sourceOf(book, as))).toEqual([]);
+
+    const next = await start(client, {
+      ...items(name("next")),
+      content: BOOKS,
+      format: "csv",
+    });
+    await settled(client, next.id, ["previewed"], signal);
+    await client.cancelTransfer(next.id);
+  });
+
+  it("fails a file that its store does not send in time with read_too_long", async ({
+    signal,
+  }) => {
+    const blob = await upload(client, BOOKS);
+    await server.setFault("hold:blob-read");
+    await server.setFault("fail:transfer:read-time=1");
+    const made = await start(client, {
+      ...items(name("unsent")),
+      blob,
+      format: "csv",
+    });
+    const failed = await settled(client, made.id, ["failed"], signal);
+    await server.clearFault("hold:blob-read");
+    await server.clearFault("fail:transfer:read-time");
+    expect(failed.error?.code).toBe("read_too_long");
+  });
+
+  it("ends a transfer canceled while its store has not sent the file, and runs the next", async ({
+    signal,
+  }) => {
+    const blob = await upload(client, BOOKS);
+    await server.setFault("hold:blob-read");
+    const made = await start(client, {
+      ...items(name("held-file")),
+      blob,
+      format: "csv",
+    });
+    await server.waitForHold("hold:blob-read", signal);
+    const canceled = await client.cancelTransfer(made.id);
+    expect(canceled.data.phase).toBe("canceled");
+
+    // The store still holds the first file back, so the next runs only if nothing waits for it.
+    const next = await start(client, {
+      ...items(name("after-held")),
+      content: BOOKS,
+      format: "csv",
+    });
+    await settled(client, next.id, ["previewed"], signal);
+    await server.clearFault("hold:blob-read");
+    await client.cancelTransfer(next.id);
   });
 
   it("fails a file of more than 100000 records with too_many_records and saves nothing", async ({

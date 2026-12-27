@@ -749,10 +749,15 @@ fn held(tx: &Transaction<'_>, item: &Item) -> Result<Held> {
         feed(&mut digest, table.last_batch.as_bytes());
     }
     counted(&mut digest, agreements.len());
-    for (source, waiting, record) in &agreements {
-        feed(&mut digest, source.as_bytes());
-        feed(&mut digest, &[u8::from(*waiting)]);
-        feed(&mut digest, record.as_bytes());
+    for agreement in &agreements {
+        feed(&mut digest, agreement.source.as_bytes());
+        feed(&mut digest, &[u8::from(agreement.waiting)]);
+        feed(&mut digest, agreement.record.as_bytes());
+        // A link is never empty, so an empty part says there is none.
+        feed(
+            &mut digest,
+            agreement.link.as_deref().unwrap_or_default().as_bytes(),
+        );
     }
     Ok(Held {
         versions: holding.versions,
