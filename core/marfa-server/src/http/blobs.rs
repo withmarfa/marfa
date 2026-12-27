@@ -1,6 +1,5 @@
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -113,10 +112,8 @@ pub(super) fn header_of(value: &str) -> HeaderValue {
     HeaderValue::from_str(value).unwrap_or_else(|_| HeaderValue::from_static(DEFAULT_TYPE))
 }
 
-/// Streams a window of a blob, one chunk ahead of a reader that must keep reading.
 struct Reading {
     chunks: mpsc::Receiver<std::io::Result<Bytes>>,
-    stalled: Arc<AtomicBool>,
     length: u64,
 }
 
@@ -128,10 +125,6 @@ impl HttpBody for Reading {
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, std::io::Error>>> {
-        if self.stalled.load(Ordering::Acquire) {
-            let error = std::io::Error::new(std::io::ErrorKind::TimedOut, "the read stalled");
-            return Poll::Ready(Some(Err(error)));
-        }
         self.chunks
             .poll_recv(context)
             .map(|next| next.map(|chunk| chunk.map(Frame::data)))
@@ -144,8 +137,6 @@ impl HttpBody for Reading {
 
 pub(super) fn stream(mut bytes: ByteStream, length: u64, idle: Duration) -> Body {
     let (send, chunks) = mpsc::channel(QUEUED);
-    let stalled = Arc::new(AtomicBool::new(false));
-    let flag = stalled.clone();
     tokio::spawn(async move {
         let mut left = length;
         while left > 0 {
@@ -164,22 +155,13 @@ pub(super) fn stream(mut bytes: ByteStream, length: u64, idle: Duration) -> Body
             };
             let count = chunk.as_ref().map_or(0, |bytes| bytes.len() as u64);
             let failed = chunk.is_err();
-            match tokio::time::timeout(idle, send.send(chunk)).await {
-                Ok(Ok(())) if !failed => {}
-                Ok(_) => return,
-                Err(_) => {
-                    flag.store(true, Ordering::Release);
-                    return;
-                }
+            if send.send(chunk).await.is_err() || failed {
+                return;
             }
             left -= count;
         }
     });
-    Body::new(Reading {
-        chunks,
-        stalled,
-        length,
-    })
+    Body::new(Reading { chunks, length })
 }
 
 fn unsatisfiable(size: u64) -> Response {

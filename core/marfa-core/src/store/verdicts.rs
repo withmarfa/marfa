@@ -7,7 +7,7 @@ use super::covered::{
 };
 use super::laying::{put_back, record_refusal, replaces_properties};
 use super::marks::removal_accepted;
-use super::meta::{meta_delete, meta_get, meta_keys, meta_set, meta_under};
+use super::meta::{meta_delete, meta_get, meta_keys, meta_set, meta_under, prefix_end};
 use super::queue::{QUEUE_SEQ_GIVEN, queued_write, queued_writes, read_writes, rows_reached_by};
 use super::reach::{edge_write_ends, let_go_of_ends};
 use super::removing::refuse_removing;
@@ -81,6 +81,9 @@ pub fn last_sent_seq(conn: &Connection, id: &str) -> Result<Option<i64>, CoreErr
         .optional()?
         .flatten())
 }
+
+// What a write keeps of an answer, cleared with the verdict the answer gave (`queue-and-verdicts/refusal-parked`).
+const ANSWER_GONE: &str = "answer = NULL, conflicted_copy_id = NULL";
 
 /// Only on an answer that proves the attempt was not applied anywhere.
 pub fn mark_unsent(conn: &Connection, id: &str) -> Result<(), CoreError> {
@@ -189,6 +192,16 @@ pub fn pending_landings(conn: &Connection) -> Result<HashMap<String, String>, Co
         .into_iter()
         .filter_map(|(id, shape)| Some((id, shape.strip_prefix("land:")?.to_string())))
         .collect())
+}
+
+/// Whether an answer taken still waits to be applied to the copy.
+pub fn any_receipt_pending(conn: &Connection) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (SELECT 1 FROM meta WHERE key >= ?1 AND key < ?2
+            AND substr(key, length(?1) + 1) IN (SELECT id FROM queue))",
+        params![RECEIPT_PENDING, prefix_end(RECEIPT_PENDING)],
+        |row| row.get(0),
+    )?)
 }
 
 pub struct Streak {
@@ -325,7 +338,7 @@ pub fn count_lapsed_in_flight(conn: &Connection, id: &str) -> Result<i64, CoreEr
 pub fn block_unanswered(conn: &Connection, reason: BlockedReason) -> Result<usize, CoreError> {
     Ok(conn.execute_cached(
         &format!(
-            "UPDATE queue SET verdict = ?1, reason = ?2, answered_at = ?3,
+            "UPDATE queue SET verdict = ?1, reason = ?2, {ANSWER_GONE}, answered_at = ?3,
                     answered_after_seq = {QUEUE_SEQ_GIVEN}
               WHERE verdict IS NULL"
         ),
@@ -354,7 +367,7 @@ pub fn block_for_another_instance(
     )?;
     let held = conn.execute(
         &format!(
-            "UPDATE queue SET verdict = ?1, reason = ?2, answered_at = ?3,
+            "UPDATE queue SET verdict = ?1, reason = ?2, {ANSWER_GONE}, answered_at = ?3,
                     answered_after_seq = {QUEUE_SEQ_GIVEN}
               WHERE {WAITING} AND made_for IS NOT NULL AND made_for IS NOT ?5
                 AND (verdict IS NOT ?1 OR reason IS NOT ?4)"
@@ -380,7 +393,7 @@ fn hold_for_instance(
     held: &mut HashSet<String>,
 ) -> Result<bool, CoreError> {
     let mut update = conn.prepare_cached(&format!(
-        "UPDATE queue SET reason = ?2, answered_at = ?3,
+        "UPDATE queue SET reason = ?2, {ANSWER_GONE}, answered_at = ?3,
                     answered_after_seq = {QUEUE_SEQ_GIVEN}
               WHERE id IN (SELECT value FROM json_each(?1)) AND verdict = ?4 AND reason = ?5
                 AND EXISTS (
@@ -409,7 +422,7 @@ fn hold_for_instance(
 pub(crate) fn hold_record_unread(conn: &Connection, ids: &[String]) -> Result<usize, CoreError> {
     Ok(conn.execute(
         &format!(
-            "UPDATE queue SET verdict = ?1, reason = ?2, answered_at = ?3,
+            "UPDATE queue SET verdict = ?1, reason = ?2, {ANSWER_GONE}, answered_at = ?3,
                     answered_after_seq = {QUEUE_SEQ_GIVEN}
               WHERE id IN (SELECT value FROM json_each(?4))
                 AND ({WAITING} OR (verdict = ?5 AND sent = 0))"
@@ -435,9 +448,11 @@ pub fn unblock_awaiting(conn: &Connection) -> Result<usize, CoreError> {
 
 fn unblock(conn: &Connection, reason: &str) -> Result<usize, CoreError> {
     Ok(conn.execute_cached(
-        "UPDATE queue SET verdict = NULL, reason = NULL, answered_at = NULL,
-                answered_after_seq = NULL
-          WHERE verdict = ?1 AND reason = ?2",
+        &format!(
+            "UPDATE queue SET verdict = NULL, reason = NULL, {ANSWER_GONE}, answered_at = NULL,
+                    answered_after_seq = NULL
+              WHERE verdict = ?1 AND reason = ?2"
+        ),
         params![Verdict::Blocked.as_str(), reason],
     )?)
 }
@@ -584,8 +599,8 @@ pub fn release_tracking_instance_changes(
         conn.execute_cached(
             &format!(
                 "UPDATE queue
-                    SET verdict = NULL, reason = NULL, answer = NULL,
-                        conflicted_copy_id = NULL, answered_at = NULL, answered_after_seq = NULL,
+                    SET verdict = NULL, reason = NULL, {ANSWER_GONE},
+                        answered_at = NULL, answered_after_seq = NULL,
                         refusals = 0, environmental_streak = 0, environmental_since = NULL,
                         environmental_last = NULL, last_failure = NULL,
                         unanswered_sent_at = NULL, claim_anchor = NULL,
