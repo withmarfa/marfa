@@ -255,6 +255,27 @@ describe("the choice that the owner's own items sync with a two-way connector", 
     }
   });
 
+  it("looks up none of the tombstones the owner's items leave with the choice on, where the lookup found the items", async () => {
+    const { plugin, key, choose } = await synced();
+    await choose({ owner_items: true });
+    const theirs = await made(owner, plugin.ticket, { source_id: fresh() });
+    const named = {
+      type: plugin.ticket,
+      source: theirs.source!,
+      source_ids: [theirs.source_id!],
+    };
+    const before = await key.client.lookupItems(named);
+    expect(before.data.data.map((item) => item.id)).toEqual([theirs.id]);
+    expect((await owner.deleteItem(theirs.id)).status).toBe(200);
+    expect((await owner.purgeItem(theirs.id)).status).toBe(200);
+
+    // The witness: the owner is answered the tombstone.
+    expect((await owner.lookupItems(named)).data.tombstones).toHaveLength(1);
+    const looked = await key.client.lookupItems(named);
+    expect(looked.status, JSON.stringify(looked.error)).toBe(200);
+    expect(looked.data).toEqual({ data: [], tombstones: [] });
+  });
+
   it("never counts as the owner's an item another connector holds, by its source, a claim or what it keeps", async () => {
     const first = await synced();
     const type = first.plugin.ticket;
