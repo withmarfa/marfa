@@ -1190,7 +1190,7 @@ When a client follows `next_cursor` through a `GET /items` listing sorted by a p
 
 The items of one page and the key that continues them are in `search-and-filters/page-envelope`.
 
-This section holds the pages of `GET /items` and `GET /search`. The other listings state theirs beside the rest of their rules, such as `edges/list-limit-default`, `events/audit-limit-default`, `events/record-limit-default`, `items/owner-trash-limit-default`, `search-and-filters/owner-summaries-limit-default`, `views/items-limit`, `versions/history-default-limit`, `connectors/runs-limit-default`, `connectors/list-agreements-limit-default`, `inbound-webhooks/deliveries-limit-default` and `folder-status/inventory-limit`.
+This section holds the pages of `GET /items` and `GET /search`. The other listings state theirs beside the rest of their rules, such as `edges/list-limit-default`, `events/audit-limit-default`, `events/record-limit-default`, `items/owner-trash-limit-default`, `search-and-filters/owner-summaries-limit-default`, `views/items-limit`, `versions/history-default-limit`, `connectors/runs-limit-default`, `connectors/list-agreements-limit-default`, `connectors/purged-link-limit-default`, `inbound-webhooks/deliveries-limit-default` and `folder-status/inventory-limit`.
 
 ### `search-and-filters/limit-listing-default`
 
@@ -2044,7 +2044,7 @@ When a list or a search answers, the server MUST carry the items under `data` an
 
 **Reason:** a client reads every page from one shape, and the siblings are `occurrences/answer-keys`, the `min_copies` of `GET /blobs/stores`, the `retention_days` of `GET /trash`, and the `vendor`, `client_id` and `types` of `GET /app-vendors/{vendor}/data` (`keys-and-oauth/app-data-list`).
 
-**Tests:** `compliance/envelope.test.ts › GET %s answers data and next_cursor`, `› names forty doors, every one the document publishes as a page`.
+**Tests:** `compliance/envelope.test.ts › GET %s answers data and next_cursor`, `› names forty-one doors, every one the document publishes as a page`.
 
 ### `search-and-filters/page-whole-set`
 

@@ -86,6 +86,7 @@ const INSTANCE_KINDS: Record<string, string> = {
   app_vendor: "app_vendor_count",
   connector_setting: "connector_setting_count",
   connector_mapping: "connector_mapping_count",
+  connector_purged_link: "connector_purged_link_count",
 };
 
 function instanceCounts(text: string): Record<string, number> {

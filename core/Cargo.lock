@@ -3020,6 +3020,7 @@ dependencies = [
  "csv",
  "encoding_rs",
  "marfa-rules",
+ "quick-xml 0.42.0",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

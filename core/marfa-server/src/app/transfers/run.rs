@@ -1,23 +1,23 @@
+use std::pin::{Pin, pin};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures_util::StreamExt;
 use marfa_transfer::json::{Plan, preview_json, report_json};
 use marfa_transfer::read::{self, Format, Limits, ReadOptions};
-use marfa_transfer::{
-    Answer, Formats, Import, Link, Machine, Method, Options, Request, Step, Target,
-};
+use marfa_transfer::{Answer, Formats, Import, Machine, Method, Options, Request, Step, Target};
 use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
 
 use super::store;
-use super::{Ask, File, IDLE_MINUTES, Job, LISTED, MINUTE_MS, Place};
+use super::{Ask, File, IDLE_MINUTES, Job, MINUTE_MS, Place};
 use crate::app::App;
 use crate::app::access::{Caller, standing_transfer_holder};
 use crate::app::blobs::Hash;
 use crate::app::clock::Stamp;
 use crate::app::faults::{
-    FAIL_TRANSFER_END, FAIL_TRANSFER_FEED, FAIL_TRANSFER_PROGRESS, Faults,
+    FAIL_TRANSFER_END, FAIL_TRANSFER_FEED, FAIL_TRANSFER_PROGRESS, FAIL_TRANSFER_READ_TIME, Faults,
     HOLD_TRANSFER_BETWEEN_WRITES, HOLD_TRANSFER_CLAIMED, HOLD_TRANSFER_PROGRESS, Point,
 };
 use crate::app::oauth::scope::ScopeSet;
@@ -27,6 +27,8 @@ use crate::db::Write;
 const BUSY_PAUSE: Duration = Duration::from_millis(50);
 const RETRY: Duration = Duration::from_millis(250);
 const MOST_RATE_WAITS: u32 = 5;
+const READ_MINUTES: u64 = 5;
+const LONGEST_MESSAGE: usize = 4000;
 const LONGEST_RATE_WAIT_SECS: u64 = 60;
 pub(super) const READ_FAILED: &str = "transfer_failed";
 const NO_LONGER_AUTHENTICATES: &str = "The credential that started this transfer no longer authenticates, so nothing further was sent.";
@@ -46,7 +48,7 @@ pub(super) const STOPPED_UNWRITTEN: &str =
 pub(super) struct Unsaved {
     id: String,
     phase: &'static str,
-    report: Option<Value>,
+    report: Option<Arc<Value>>,
     error: Option<Value>,
     sent: Option<i64>,
 }
@@ -58,9 +60,15 @@ pub(super) struct Failure {
 
 impl Failure {
     pub(super) fn new(code: &str, message: impl Into<String>) -> Failure {
+        let mut message = message.into();
+        // A message can quote the file, which holds texts of any length.
+        if let Some((end, _)) = message.char_indices().nth(LONGEST_MESSAGE) {
+            message.truncate(end);
+            message.push('…');
+        }
         Failure {
             code: code.into(),
-            message: message.into(),
+            message,
         }
     }
 
@@ -356,7 +364,7 @@ impl Acting<'_> {
             .ok_or_else(revoked)
     }
 
-    async fn send(&self, request: &Request) -> std::result::Result<Answer, Failure> {
+    async fn send(&self, request: Request) -> std::result::Result<Answer, Failure> {
         let caller = self.caller().await?;
         Ok(self.door.send(caller, request).await)
     }
@@ -398,7 +406,6 @@ async fn read_and_preview(
     ask: &Ask,
 ) -> std::result::Result<Option<Machine>, Failure> {
     let id = held.id.as_str();
-    let bytes = file_bytes(app, &acting.caller().await?, ask).await?;
     let format = Format::from_name(&ask.format).ok_or_else(|| {
         Failure::new(
             "unknown_format",
@@ -408,33 +415,54 @@ async fn read_and_preview(
             ),
         )
     })?;
-    let (target, options, links) = match resolve(acting, ask).await {
+    let (target, options) = match resolve(acting, ask).await {
         Ok(resolved) => resolved,
         Err(Halt::Failed(failure)) => return Err(failure),
         Err(Halt::Cut(cut)) => return end_reading(app, id, None, cut).await,
     };
-    let options = Options { links, ..options };
+    let passed = app.faults.fail(FAIL_TRANSFER_READ_TIME, None);
+    let mut deadline = pin!(async {
+        if !passed {
+            tokio::time::sleep(Duration::from_secs(READ_MINUTES * 60)).await;
+        }
+    });
+    let caller = acting.caller().await?;
+    let fetching = pin!(file_bytes(app, &caller, ask));
+    let bytes = match watched(app, id, deadline.as_mut(), fetching, None).await? {
+        Ok(bytes) => bytes?,
+        Err(cut) => return end_reading(app, id, None, cut).await,
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let options = Options {
+        stop: stop.clone(),
+        held_by_others: app.transfers.kept(),
+        ..options
+    };
     let sheet_options = ReadOptions {
         encoding: ask.encoding.clone(),
         sheet: ask.sheet.clone(),
-        limits: Limits::default(),
+        stop: stop.clone(),
+        ..ReadOptions::default()
     };
     let place = ask.target.clone();
     let title = match &place {
         Place::NewTable { title } => Some(title.clone()),
         _ => None,
     };
-    let built = tokio::task::spawn_blocking(move || {
+    let mut reading = tokio::task::spawn_blocking(move || {
         let sheet = read::read(&bytes, format, &sheet_options)?;
+        drop(bytes);
         let import = Import::new(sheet, target, options)?;
         let plan = plan_of(&import, title.as_deref());
         let records = import.len();
         Ok::<_, marfa_transfer::Refusal>((Machine::new(import, false), plan, records))
-    })
-    .await
-    .map_err(|_| Failure::new(READ_FAILED, "The file could not be read."))?
-    .map_err(|refusal| Failure::new(refusal.code(), refusal.to_string()))?;
-    let (mut machine, plan, records) = built;
+    });
+    let built = match watched(app, id, deadline, Pin::new(&mut reading), Some(&stop)).await? {
+        Ok(built) => built.map_err(|_| Failure::new(READ_FAILED, "The file could not be read."))?,
+        Err(cut) => return end_reading(app, id, None, cut).await,
+    };
+    let (mut machine, plan, records) =
+        built.map_err(|refusal| Failure::new(refusal.code(), refusal.to_string()))?;
     let mut step = machine.start();
     let report = loop {
         match step {
@@ -448,7 +476,7 @@ async fn read_and_preview(
                 {
                     return end_reading(app, id, Some(machine), cut).await;
                 }
-                let answer = acting.send(&request).await?;
+                let answer = acting.send(request).await?;
                 let (next, stepped) = feed(machine, answer, None)
                     .await
                     .map_err(|_| Failure::new(READ_FAILED, "The import could not continue."))?;
@@ -457,11 +485,10 @@ async fn read_and_preview(
             }
         }
     };
-    if let Some(stopped) = &report.stopped {
-        return Err(Failure::new(READ_FAILED, stopped.clone()));
+    if let Some(stopped) = report.stopped {
+        return Err(Failure::new(report.code.unwrap_or(READ_FAILED), stopped));
     }
-    let preview = report.preview.clone().unwrap_or_default();
-    let shown = preview_json(&preview, &plan, LISTED);
+    let shown = Arc::new(preview_json(&report.preview.unwrap_or_default(), &plan));
     let records = i64::try_from(records).unwrap_or(i64::MAX);
     let phase = if ask.confirm {
         store::WRITING
@@ -500,6 +527,37 @@ async fn read_and_preview(
             Err(Failure::new(READ_FAILED, refusal.message.to_string()))
         }
     }
+}
+
+// Work with a `stop` is on a thread of its own, which is waited for once it is told to stop: the runner takes no other transfer until then, so two files are never held at once.
+async fn watched<T>(
+    app: &App,
+    id: &str,
+    mut deadline: Pin<&mut impl Future<Output = ()>>,
+    mut work: Pin<&mut impl Future<Output = T>>,
+    stop: Option<&AtomicBool>,
+) -> std::result::Result<std::result::Result<T, Cut>, Failure> {
+    let mut changes = app.transfers.changes();
+    let ended = loop {
+        changes.borrow_and_update();
+        if let Some(cut) = cut(app, id).await {
+            break Ok(Err(cut));
+        }
+        tokio::select! {
+            biased;
+            () = deadline.as_mut() => break Err(Failure::new(
+                "read_too_long",
+                format!("The file took longer than {READ_MINUTES} minutes to read, so nothing was imported. Split it into smaller files."),
+            )),
+            done = work.as_mut() => return Ok(Ok(done)),
+            _ = changes.changed() => {}
+        }
+    };
+    if let Some(stop) = stop {
+        stop.store(true, Ordering::Relaxed);
+        work.await;
+    }
+    ended
 }
 
 async fn end_reading(
@@ -619,6 +677,8 @@ pub(super) fn get(path: String, query: Vec<(String, String)>) -> Request {
         body: None,
         idempotency_key: None,
         delay_secs: 0,
+        most_values: None,
+        outline_keeps: None,
     }
 }
 
@@ -628,7 +688,7 @@ pub(super) async fn read_json(
 ) -> std::result::Result<Value, Halt> {
     let mut waited = 0;
     loop {
-        let answer = acting.send(&request).await?;
+        let answer = acting.send(request.clone()).await?;
         if let Answer::Reply {
             status: 429,
             retry_after: Some(seconds),
@@ -667,6 +727,10 @@ fn read_answer(answer: Answer) -> std::result::Result<Value, Failure> {
                 ),
             ))
         }
+        Answer::TooLarge { .. } => Err(Failure::new(
+            READ_FAILED,
+            "Marfa's answer to a read the transfer needs is too large.",
+        )),
         Answer::Lost => Err(Failure::new(
             READ_FAILED,
             "Marfa could not be reached to read what the transfer needs.",
@@ -690,10 +754,7 @@ pub(super) async fn definition(
     read_json(acting, get(path, Vec::new())).await
 }
 
-async fn resolve(
-    acting: &Acting<'_>,
-    ask: &Ask,
-) -> std::result::Result<(Target, Options, Vec<Link>), Halt> {
+async fn resolve(acting: &Acting<'_>, ask: &Ask) -> std::result::Result<(Target, Options), Halt> {
     let fail = |message: String| Failure::new("invalid_import", message);
     let mut links = Vec::new();
     let target = match &ask.target {
@@ -784,17 +845,18 @@ async fn resolve(
                 .collect(),
             time_zone: ask.time_zone.clone(),
         },
-        links: Vec::new(),
+        links,
+        ..Options::default()
     };
-    Ok((target, options, links))
+    Ok((target, options))
 }
 
 // False when a cancel was recorded: nothing was saved and the write must not go out.
-async fn save(app: &App, id: &str, sent: i64, report: &Value) -> Result<bool> {
+async fn save(app: &App, id: &str, sent: i64, report: Value) -> Result<bool> {
     if app.faults.fail(FAIL_TRANSFER_PROGRESS, None) {
         return Err(crate::db::io_refusal());
     }
-    let (id, report, at) = (id.to_string(), report.clone(), app.clock.stamp());
+    let (id, report, at) = (id.to_string(), Arc::new(report), app.clock.stamp());
     patiently(app, || {
         let (id, report, at, faults) = (id.clone(), report.clone(), at.clone(), app.faults.clone());
         app.db.write(Write::own(), move |tx| {
@@ -827,7 +889,7 @@ async fn end_sent(
     let unsaved = Unsaved {
         id: id.to_string(),
         phase,
-        report,
+        report: report.map(Arc::new),
         error,
         sent,
     };
@@ -852,7 +914,7 @@ async fn save_end(app: &App, unsaved: &Unsaved) -> bool {
                 if let Some(sent) = sent {
                     store::unsent(tx, &id, sent)?;
                 }
-                store::end(tx, &id, phase, &at, report.as_ref(), error.as_ref())
+                store::end(tx, &id, phase, &at, report.as_deref(), error.as_ref())
             })
         })
         .await
@@ -878,7 +940,7 @@ pub(super) async fn finish_failed(
 ) {
     let report = machine.map(|mut machine| {
         let report = machine.interrupt(failure.message.clone());
-        report_json(&report, true, LISTED)
+        report_json(&report, true)
     });
     end(app, id, store::FAILED, report, Some(failure.json())).await;
 }
@@ -998,7 +1060,7 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
     loop {
         let request = match step {
             Step::Done(report) => {
-                let value = report_json(&report, true, LISTED);
+                let value = report_json(&report, true);
                 let (phase, error) = match &report.stopped {
                     Some(stopped) => (
                         store::FAILED,
@@ -1025,8 +1087,8 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
         let writing = is_write(&request);
         let caller = if writing {
             sent += 1;
-            let marked = report_json(&machine.progress(), true, LISTED);
-            match save(app, id, sent, &marked).await {
+            let marked = report_json(&machine.report(), true);
+            match save(app, id, sent, marked).await {
                 Ok(true) => {}
                 Ok(false) => return stopped_by(app, id, machine, Cut::Canceled, None).await,
                 Err(refusal) => {
@@ -1050,7 +1112,7 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
                 Err(failure) => return stopped_unsent(app, id, machine, &failure, None).await,
             }
         };
-        let answer = acting.door.send(caller, &request).await;
+        let answer = acting.door.send(caller, request).await;
         let refused = refused_access(&answer);
         let panic_at = writing.then(|| (app.faults.clone(), FAIL_TRANSFER_FEED));
         let (next, stepped) = match feed(machine, answer, panic_at).await {
@@ -1068,14 +1130,14 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
                 Step::Done(report) => *report,
                 Step::Send(_) => machine.interrupt(failure.message.clone()),
             };
-            let value = report_json(&report, true, LISTED);
+            let value = report_json(&report, true);
             end(app, id, store::FAILED, Some(value), Some(failure.json())).await;
             return Ran::Done;
         }
         if refused && let Step::Send(_) = &step {
             let message = "The credential that started this transfer was refused, so nothing further was sent.";
             let report = machine.interrupt(message.into());
-            let value = report_json(&report, true, LISTED);
+            let value = report_json(&report, true);
             let failure = Failure::new("credential_refused", message);
             end(app, id, store::FAILED, Some(value), Some(failure.json())).await;
             return Ran::Done;
@@ -1091,7 +1153,7 @@ async fn stopped_unsent(
     sent: Option<i64>,
 ) -> Ran {
     let report = machine.interrupt(failure.message.clone());
-    let value = report_json(&report, true, LISTED);
+    let value = report_json(&report, true);
     end_sent(
         app,
         id,
@@ -1114,13 +1176,13 @@ async fn stopped_by(
     match cut {
         Cut::Canceled => {
             let report = machine.interrupt(CANCELED_TEXT.into());
-            let value = report_json(&report, true, LISTED);
+            let value = report_json(&report, true);
             end_sent(app, id, store::CANCELED, Some(value), None, sent).await;
             Ran::Done
         }
         Cut::Stopping => {
             let report = machine.interrupt(SERVER_STOPPED.into());
-            let value = report_json(&report, true, LISTED);
+            let value = report_json(&report, true);
             let failure = Failure::new("server_stopped", SERVER_STOPPED);
             end_sent(
                 app,
@@ -1155,5 +1217,5 @@ pub(super) fn unsent_report(machine: Option<&mut Machine>, records: usize, messa
         Some(machine) => machine.interrupt(message.into()),
         None => marfa_transfer::Report::unsent(message, records),
     };
-    report_json(&report, false, LISTED)
+    report_json(&report, false)
 }

@@ -4,7 +4,7 @@ use marfa_rules::plugin::reserved_root;
 use rusqlite::Transaction;
 use serde_json::Value;
 
-use super::intake::{LineFile, sort_of};
+use super::intake::{LineFile, purged_link, sort_of};
 use super::write::{Archive, lines};
 use crate::app::access::{Caller, ConnectorRestore, Permission};
 use crate::app::catalog::Catalog;
@@ -35,6 +35,7 @@ pub(super) fn judge(
         mappings: registrations.mapped(),
         states: states(tx, archive)?,
         agreements: agreements(tx, archive)?,
+        purged_links: purged_links(tx, archive)?,
         types: types(tx, caller, archive, before)?,
     })
 }
@@ -135,6 +136,37 @@ fn agreements(tx: &Transaction<'_>, archive: &Archive) -> Result<Vec<String>> {
             if sources.len() == MOST_NAMED {
                 break;
             }
+        }
+    }
+    Ok(sources.into_iter().collect())
+}
+
+// The permission check asks this before the archive's items are written and the write asks it
+// after, and an archived item the instance holds under another ID is not written: only the
+// archive's own IDs give both the same answer.
+pub(super) fn stores_purged_link(
+    tx: &Transaction<'_>,
+    archive: &Archive,
+    source: &str,
+    item_id: &str,
+) -> Result<bool> {
+    Ok(!archive.item_ids.contains(item_id)
+        && items::type_of(tx, item_id)?.is_none()
+        && !connectors::holds_purged_link(tx, source, item_id)?)
+}
+
+fn purged_links(tx: &Transaction<'_>, archive: &Archive) -> Result<Vec<String>> {
+    let mut sources = BTreeSet::new();
+    for line in lines(&archive.spools[LineFile::Instance.slot()]) {
+        let Some((source, held)) = purged_link(&line?) else {
+            continue;
+        };
+        if sources.contains(&source) || !stores_purged_link(tx, archive, &source, &held.item_id)? {
+            continue;
+        }
+        sources.insert(source);
+        if sources.len() == MOST_NAMED {
+            break;
         }
     }
     Ok(sources.into_iter().collect())

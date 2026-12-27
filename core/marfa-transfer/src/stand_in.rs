@@ -6,7 +6,8 @@ use marfa_rules::rows::MAX_OPERATIONS;
 use serde_json::{Map, Value, json};
 
 use crate::link::{LINK_MARK, holds};
-use crate::run::{Answer, IdSource, Machine, Method, Report, Request, Step};
+use crate::read::values_in;
+use crate::run::{Answer, IdSource, Machine, Method, Report, Request, Step, outline};
 
 #[derive(Clone)]
 pub struct Row {
@@ -97,6 +98,7 @@ fn stored_time(entry: &Value) -> Option<String> {
 pub enum Fault {
     LoseAfter,
     LoseBefore,
+    TooLarge,
     // The answer is lost, and the write is done only after the next request is handled, as a request that was held up on its way lands late.
     LandLate,
     Status(u16, &'static str),
@@ -116,6 +118,8 @@ pub struct Server {
     pub requests: Vec<Request>,
     pub faults: HashMap<usize, Fault>,
     pub page: usize,
+    // The most values an answer to a read holds, in place of what its request allows.
+    pub most_values: Option<usize>,
     pub always_unknown: bool,
     unknown: Option<bool>,
     replays: HashMap<String, Value>,
@@ -195,7 +199,7 @@ fn selects(filter: &FilterExpression, item: &Item) -> bool {
         };
         item.properties
             .get(name)
-            .is_some_and(|held| holds(held, &wanted, false))
+            .is_some_and(|held| holds(held, &wanted, true))
     })
 }
 
@@ -273,6 +277,7 @@ impl Server {
         self.requests.push(request.clone());
         match self.faults.remove(&self.requests.len()) {
             Some(Fault::LoseBefore) => return Answer::Lost,
+            Some(Fault::TooLarge) => return Answer::TooLarge { outline: None },
             Some(Fault::LandLate) => {
                 self.late.push(request.clone());
                 return Answer::Lost;
@@ -280,6 +285,7 @@ impl Server {
             Some(Fault::Status(status, code)) => return failure(status, code, Value::Null),
             Some(Fault::Wait(status, seconds)) => {
                 return Answer::Reply {
+                    bytes: 0,
                     status,
                     body: json!({ "error": { "code": "rate_limited", "message": "Wait." } }),
                     retry_after: Some(seconds),
@@ -287,6 +293,7 @@ impl Server {
             }
             Some(Fault::InFlight(seconds)) => {
                 return Answer::Reply {
+                    bytes: 0,
                     status: 409,
                     body: json!({ "error": { "code": "idempotency_key_in_flight", "message": "In flight." } }),
                     retry_after: Some(seconds),
@@ -301,7 +308,18 @@ impl Server {
             }
             None => {}
         }
-        self.route(request)
+        let answer = self.route(request);
+        if let (Some(most), Answer::Reply { body, .. }) = (self.most_values, &answer)
+            && request.reads()
+        {
+            let bytes = serde_json::to_vec(body).unwrap();
+            if values_in(&bytes) > most {
+                return Answer::TooLarge {
+                    outline: outline(&bytes, request.outline_keeps.as_deref()),
+                };
+            }
+        }
+        answer
     }
 
     fn route(&mut self, request: &Request) -> Answer {
@@ -876,7 +894,10 @@ impl Server {
             .filter(|item| filter.as_ref().is_none_or(|filter| selects(filter, item)))
             .collect();
         let from: usize = query(request, "cursor").map_or(0, |cursor| cursor.parse().unwrap());
-        let end = (from + self.page).min(all.len());
+        let size = query(request, "limit")
+            .map_or(self.page, |limit| limit.parse().unwrap())
+            .min(self.page);
+        let end = (from + size).min(all.len());
         let include = |wanted: &str| {
             query(request, "include").is_some_and(|include| include.contains(wanted))
         };

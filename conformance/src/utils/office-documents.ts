@@ -77,15 +77,31 @@ export function manyParagraphs(count: number): Buffer {
 export const XLSX_MIME =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
-function cell(reference: string, value: string | number): string {
+/** A formula, over the cells `array` names when it is an array formula, with the result the file saved if it saved one. */
+interface FormulaCell {
+  formula: string;
+  array?: string;
+  result?: number;
+}
+
+export type SheetCell = string | number | FormulaCell;
+
+function cell(reference: string, value: SheetCell): string {
+  if (typeof value === "object") {
+    const array = value.array ? ` t="array" ref="${value.array}"` : "";
+    const result =
+      value.result === undefined ? "" : `<v>${String(value.result)}</v>`;
+    return `<c r="${reference}"><f${array}>${value.formula}</f>${result}</c>`;
+  }
   return typeof value === "number"
     ? `<c r="${reference}"><v>${String(value)}</v></c>`
     : `<c r="${reference}" t="inlineStr"><is><t>${value}</t></is></c>`;
 }
 
-/** A workbook of the named sheets, each a list of rows of text or numbers. */
+/** A workbook of the named sheets, each a list of rows of text, numbers or formulas, with the XML of any part given beside them. */
 export function workbook(
-  sheets: Record<string, (string | number)[][]>,
+  sheets: Record<string, SheetCell[][]>,
+  parts: Record<string, string> = {},
 ): Buffer {
   const names = Object.keys(sheets);
   const text = (value: string) => Buffer.from(value);
@@ -131,5 +147,6 @@ export function workbook(
       `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows}</sheetData></worksheet>`,
     );
   });
+  for (const [name, xml] of Object.entries(parts)) files[name] = text(xml);
   return zip(files);
 }

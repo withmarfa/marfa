@@ -298,6 +298,12 @@ fn a_reading_handle_is_refused_at_every_write_door() {
                 .unwrap_err(),
         ),
         (
+            "refill",
+            reader
+                .refill(&std::sync::atomic::AtomicBool::new(false))
+                .unwrap_err(),
+        ),
+        (
             "drain_until",
             reader
                 .drain_until(&std::sync::atomic::AtomicBool::new(false))
@@ -394,7 +400,7 @@ fn a_reading_handle_is_refused_at_every_write_door() {
     );
     assert_eq!(
         refusals.len(),
-        65,
+        66,
         "an entry has gone from the list above, and a door dropped from \
          it is a door nothing here covers"
     );
@@ -414,7 +420,7 @@ fn a_reading_handle_is_refused_at_every_write_door() {
         "set_aside_damaged",
         "catch_up_pass",
         "follow_from",
-        "hydrate_filling",
+        "filling",
         "transition_locally",
         "tagging",
         "extension_write",

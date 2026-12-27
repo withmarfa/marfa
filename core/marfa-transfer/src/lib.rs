@@ -8,6 +8,7 @@ pub mod json;
 mod link;
 pub mod read;
 mod resolve;
+mod room;
 mod run;
 mod sheet;
 #[cfg(test)]
@@ -22,7 +23,8 @@ pub use link::Link;
 pub use resolve::{
     LinkSpec, Registry, item_type, link_specs, resolve_links, table_columns, type_fields,
 };
-pub use run::{Answer, Machine, Method, Report, Request, Step};
+pub use room::MAX_KEPT_BYTES;
+pub use run::{Answer, Machine, Method, Report, Request, Step, outline};
 pub use target::{Options, Target};
 
 #[cfg(test)]

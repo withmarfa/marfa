@@ -1790,7 +1790,7 @@ marfa plugins get [OPTIONS] <NAME>
 
 ### marfa plugins remove
 
-Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registration goes, and its source keeps its state and agreements. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
+Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registration goes, and its source keeps its state, agreements and purged links. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
 
 ```text
 marfa plugins remove [OPTIONS] <NAME>
@@ -3770,7 +3770,7 @@ marfa connectors state put [OPTIONS] --process <PROCESS> <ID>
 
 ### marfa connectors state delete
 
-Remove the state document, current problems and every agreement. The connector's own key, or `connectors.manage`.
+Remove the state document, current problems, every agreement and every purged link. The connector's own key, or `connectors.manage`.
 
 ```text
 marfa connectors state delete [OPTIONS] <ID>
@@ -3838,6 +3838,24 @@ marfa connectors agreements list [OPTIONS] <ID>
 | `--cursor <CURSOR>` | The cursor the previous page answered with. |
 | `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |
 
+### marfa connectors agreements purged
+
+The links kept from the agreements of purged items, the one purged longest ago first. Clear one with `write`, naming its item in `clear`.
+
+```text
+marfa connectors agreements purged [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The connector id. |
+
+| Option | Description |
+| --- | --- |
+| `--limit <LIMIT>` | How many at most. |
+| `--cursor <CURSOR>` | The cursor the previous page answered with. |
+| `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |
+
 ## operations
 
 Every published operation and the command that reaches it.
@@ -3883,6 +3901,20 @@ marfa device hydrate [OPTIONS] --type <TYPE> --tier <TIER>
 | `--tier <TIER>` | The tier to hold the slice at, or `all` for both. One of `library`, `feed`, `all`. |
 | `--edge-type <TYPE>` | An edge type to hold whole: every edge of it the key reads, whichever ends the copy holds. Repeatable. |
 | `--in-place-only` | Fill only a stale copy, and only in place. Where the instance, the key's reach or the slice has changed, the server was restored to an earlier point, or the copy is not waiting to be filled again, the hydration is refused copy_expired with the reason before it changes anything, and the copy, its queue and its files stay as they were. Where the server refuses the key or its reach, the stale copy still ends, keeping the queue: `device status` then shows its hydration as expired, where a refused fill leaves a stale copy stale. |
+
+Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
+
+### marfa device refill
+
+Fill the copy again in place over the slice it holds, keeping its queue, its files and its pins.
+
+Use it to read every item again on a copy that is current, where a `hydrate` would empty the copy first. It asks the server first, so a server that cannot be reached or refuses the key leaves a current copy as it was. From then on the copy keeps answering, marked stale, until a fill completes, or until the server refuses the key or its reach, which expires the copy. One that stopped before it finished is carried on by the next `refill`, or by a `hydrate` of the same slice.
+
+It never empties the copy. Where it finds, before it begins, that the instance or the key's reach has changed, or the server was restored to an earlier point, it is refused copy_expired with the reason, and the copy stays as it was. A copy never hydrated, part way through its first hydration or expired is refused: hydrate it. It registers no declared type.
+
+```text
+marfa device refill [OPTIONS]
+```
 
 Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
 

@@ -49,7 +49,7 @@ fn exported_rows_import_back_as_nothing_to_do() {
         let mut server = Server::new();
         server.rows.insert(rows_key(), held);
         let import = Import::new(sheet, cellar(), Options::default()).unwrap();
-        let counts = preview(import, &mut server).counts();
+        let counts = preview(import, &mut server).counts;
         assert_eq!(
             (counts.unchanged, counts.new, counts.changed, counts.refused),
             (3, 0, 0, 0),
@@ -66,7 +66,7 @@ fn an_edited_export_plans_only_the_edit() {
     let mut server = Server::new();
     server.rows.insert(rows_key(), held);
     let import = Import::new(csv(&edited), cellar(), Options::default()).unwrap();
-    let counts = preview(import, &mut server).counts();
+    let counts = preview(import, &mut server).counts;
     assert_eq!((counts.changed, counts.unchanged), (1, 2));
 }
 
@@ -135,7 +135,7 @@ fn exported_items_import_back_as_nothing_to_do() {
             },
         )
         .unwrap();
-        let counts = preview(import, &mut server).counts();
+        let counts = preview(import, &mut server).counts;
         assert_eq!(
             (counts.unchanged, counts.new, counts.changed, counts.refused),
             (3, 0, 0, 0),

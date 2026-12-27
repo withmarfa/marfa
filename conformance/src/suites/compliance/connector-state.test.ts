@@ -757,7 +757,7 @@ describe("what a connector keeps on the instance", () => {
       200,
       read.data,
     );
-    expect(Object.keys(read.data)).toEqual(["data"]);
+    expect(Object.keys(read.data)).toEqual(["data", "purged"]);
     expect(
       read.data.data.map(({ item_id, waiting: w, record }) => ({
         item_id,
@@ -1426,7 +1426,7 @@ describe("what a connector keeps on the instance", () => {
       action: "connector_state.delete",
     });
     expect(audited.data.data.map((r) => r.details)).toEqual([
-      { source: mine.source, state: false, agreements: 1 },
+      { source: mine.source, state: false, agreements: 1, purged_links: 0 },
     ]);
   });
 
@@ -1668,8 +1668,8 @@ describe("what a connector keeps on the instance", () => {
     });
     expect(audited.status).toBe(200);
     expect(audited.data.data.map((row) => row.details)).toEqual([
-      { source: mine.source, state: true, agreements: 2 },
-      { source: mine.source, state: true, agreements: 2 },
+      { source: mine.source, state: true, agreements: 2, purged_links: 0 },
+      { source: mine.source, state: true, agreements: 2, purged_links: 0 },
     ]);
     expect(audited.data.data.map((row) => row.key_id)).toEqual([
       current.data.id,
@@ -1693,7 +1693,12 @@ describe("what a connector keeps on the instance", () => {
     }
     for (const mine of [a, b]) {
       const own = [
-        { item_id: row.id, waiting: true, record: { etag: mine.id } },
+        {
+          item_id: row.id,
+          waiting: true,
+          record: { etag: mine.id },
+          link: null,
+        },
       ];
       const read = await mine.client.lookupConnectorAgreements(mine.id, [
         row.id,
@@ -1823,7 +1828,7 @@ describe("what a connector keeps on the instance", () => {
     });
     expect(audited.status).toBe(200);
     expect(audited.data.data.map((r) => r.details)).toEqual([
-      { source, state: true, agreements: 1 },
+      { source, state: true, agreements: 1, purged_links: 0 },
     ]);
   });
 

@@ -936,23 +936,28 @@ impl Core {
             .filter(|(name, _)| !blob::names_kept(&attached, name))
             .collect();
         let bytes = counted.iter().map(|(_, size)| **size).sum();
+        let staying = match &self.cache {
+            Some(cache) if !counted.is_empty() => self.queue_keeps(conn).ok().map(|kept| {
+                counted
+                    .iter()
+                    .filter(|(name, _)| cache.stays(&kept, name))
+                    .map(|(_, size)| **size)
+                    .sum::<u64>()
+            }),
+            _ => Some(0),
+        };
         // Where the queue cannot be read a trim takes nothing, so what it
         // would keep makes no difference.
-        let staying = || {
-            let (Some(cache), Ok(kept)) = (&self.cache, self.queue_keeps(conn)) else {
-                return 0;
-            };
-            counted
-                .iter()
-                .filter(|(name, _)| cache.stays(&kept, name))
-                .map(|(_, size)| **size)
-                .sum()
-        };
-        let in_force = file_cache::in_force(setting, volume, bytes, staying);
+        let in_force = file_cache::in_force(setting, volume, bytes, || staying.unwrap_or(0));
         Ok(FileCache {
             setting,
             budget: in_force.bytes,
             held: held.as_ref().ok().copied(),
+            removable: held
+                .as_ref()
+                .ok()
+                .and(staying)
+                .map(|staying| bytes - staying),
             held_unreadable: held.err().cloned(),
             volume_unreadable: in_force.volume_unreadable,
             backup_mark_failure: store::meta_get(conn, file_cache::META_BACKUP_UNMARKED)?,

@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 32] = [
+const SHAPES: [&str; 33] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -888,6 +888,7 @@ const SHAPES: [&str; 32] = [
     "3b848280ddcba93c",
     "90449fe19dcedb37",
     "b8e6443e48309c2a",
+    "7f4357098d44aceb",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -2131,9 +2132,12 @@ fn a_merged_or_conflicted_answer_of_schema_31_proves_nothing_once_upgraded() {
             conn.execute(insert, [path, &bases.to_string()]).unwrap();
         }
     }
-    conn.execute_batch("DROP INDEX answer_receipts_copies; PRAGMA user_version = 31;")
-        .unwrap();
     drop(conn);
+    super::super::testing::as_schema_32(&path);
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("DROP INDEX answer_receipts_copies; PRAGMA user_version = 31;")
+        .unwrap();
     let conn = open(&path).unwrap();
     for (path, print) in expected {
         for read in [
@@ -2149,6 +2153,56 @@ fn a_merged_or_conflicted_answer_of_schema_31_proves_nothing_once_upgraded() {
                 .collect();
             assert_eq!(prints, [print, Some("f4")], "{path}: {read}");
         }
+    }
+}
+
+#[test]
+fn a_store_given_schema_32_has_its_shape_and_still_owes_the_comparison_of_its_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    let conn = open(&path).unwrap();
+    let made = shape_of(&conn);
+    conn.execute_batch(
+        "INSERT INTO row_receipts (write_id, item_id, name, id, batch, at, removal, answered_at, seen)
+           VALUES ('owed', 'a', 'steps', 'r', 'b1', '', 0, 1, 1),
+                  ('shown', 'a', 'steps', 's', 'b2', '', 0, 1, 1),
+                  ('restored', 'b', 'steps', 'r', 'b3', '', 0, 1, 1);
+         INSERT INTO held_tables (item_id, name, restored) VALUES ('a', 'steps', 0), ('b', 'steps', 1);",
+    )
+    .unwrap();
+    drop(conn);
+    crate::store::testing::as_schema_32(&path);
+    {
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(
+            crate::folder::state::hash(shape_of(&conn).as_bytes()),
+            SHAPES[31]
+        );
+        conn.execute_batch(
+            "INSERT INTO held_outcomes (item_id, name, id, op, at)
+               VALUES ('a', 'steps', 'r', 'put', ''), ('b', 'steps', 'r', 'put', '');
+             INSERT INTO row_receipts_past (item_id, name, id, batch, removal, answered_at, ord)
+               VALUES ('a', 'steps', 'r', 'b0', 1, 1, 1), ('a', 'steps', 'r', 'b0', 0, 1, 2);",
+        )
+        .unwrap();
+    }
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+    for (kept, expected) in [
+        ("seen = 0 AND passed = 1", vec!["owed"]),
+        ("batch = 'b0' AND seen = 1", vec!["b0:1", "b0:2"]),
+    ] {
+        let writes: Vec<String> = conn
+            .prepare(&format!(
+                "SELECT write_id FROM row_receipts WHERE {kept} ORDER BY ord"
+            ))
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(writes, expected);
     }
 }
 
