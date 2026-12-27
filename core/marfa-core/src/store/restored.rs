@@ -268,6 +268,12 @@ fn read_ahead(subject: Subject, id: &str) -> String {
     format!("{READ_AHEAD}{}/{id}", subject_name(subject))
 }
 
+/// The items whose row came from an answer or a read, with the events before it not yet taken.
+pub(crate) fn items_read_ahead(conn: &Connection) -> Result<Vec<String>, CoreError> {
+    let noted = super::meta_under(conn, &read_ahead(Subject::Item, ""))?;
+    Ok(noted.into_iter().map(|(id, _)| id).collect())
+}
+
 fn filling(conn: &Connection) -> Result<bool, CoreError> {
     Ok(!super::hydration_complete(conn)? || super::refilling(conn)?)
 }

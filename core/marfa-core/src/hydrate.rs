@@ -293,6 +293,10 @@ fn attempt(
             } else {
                 None
             };
+            let purged = match log.proven && store::restored::in_folder(&*core.conn()?)? {
+                true => replay::purged_since(core, http, &cursor, stop)?,
+                false => None,
+            };
             crate::catch_up::refuse_if_stopped(stop)?;
             let mut conn = core.conn()?;
             let tx = conn.transaction()?;
@@ -352,6 +356,7 @@ fn attempt(
                     crate::restored_rows::release_unproven(&tx)?;
                 }
             }
+            crate::folder::descents_broken_by_fill(&tx, purged.as_deref())?;
             if of_instance && !log.proven && store::restored::in_folder(&tx)? {
                 // `folder-setup/restored-aged-history-silent`
                 store::restored::hold_answered(&tx)?;

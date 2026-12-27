@@ -455,6 +455,7 @@ pub fn purge_item(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     }
     crate::folder::shown::forget(conn, id)?;
     super::own_text::forget_own_text_of(conn, id)?;
+    crate::folder::descent_broken(conn, id)?;
     let removed = remove_item(conn, id, "from_id = ?1 OR to_id = ?1", &[])?;
     Ok(removed || unpinned)
 }
