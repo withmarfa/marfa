@@ -64,6 +64,8 @@ pub(crate) enum Fill {
     Any,
     /// Refused where a stale copy cannot be filled in place (`device/refill-in-place-only`).
     InPlaceOnly,
+    /// `InPlaceOnly` for a current copy too (`device/refill-current`).
+    Again,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -79,6 +81,28 @@ pub(crate) fn hydrate(
 ) -> Result<HydrateReport> {
     let result = hydrate_inner(core, http, types, tier, edge_types, query, fill, stop);
     crate::catch_up::unless_stopped(result, stop)
+}
+
+pub(crate) fn refill(core: &Core, http: &Http, stop: &AtomicBool) -> Result<HydrateReport> {
+    let (types, tier, edge_types, query) = {
+        let mut conn = core.conn()?;
+        if !store::refilling(&conn)? {
+            crate::catch_up::refuse_unless_current(&mut conn)?;
+        }
+        let (types, tier) = store::slice(&conn)?.ok_or_else(crate::reach::invalid)?;
+        let edge_types = store::whole_edge_types(&conn)?;
+        (types, tier, edge_types, store::slice_query(&conn)?)
+    };
+    hydrate(
+        core,
+        http,
+        &types,
+        tier,
+        &edge_types,
+        query.as_ref(),
+        Fill::Again,
+        stop,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -101,7 +125,14 @@ fn hydrate_inner(
     let mut restart = None;
     let mut pages = 0;
     loop {
-        let before = crate::reach::Before::capture(&*core.conn()?)?;
+        let before = {
+            let conn = core.conn()?;
+            // `device/refill-current-unstarted`
+            match fill == Fill::Again && store::hydrated(&conn)? {
+                true => None,
+                false => Some(crate::reach::Before::capture(&conn)?),
+            }
+        };
         match attempt(
             core,
             http,
@@ -114,8 +145,10 @@ fn hydrate_inner(
             &mut pages,
             stop,
         )
-        .map_err(|error| before.failed(core, error).unwrap_or_else(|error| error))?
-        {
+        .map_err(|error| match &before {
+            Some(before) => before.failed(core, error).unwrap_or_else(|error| error),
+            None => error,
+        })? {
             Attempt::Done(report) => return Ok(*report),
             // Not through `failed`, which would end the stale copy this
             // refusal keeps.
@@ -178,6 +211,7 @@ fn attempt(
                 edge_types,
                 query,
             },
+            fill,
         )
     };
     // Before `expire_if_built_elsewhere`, which ends a stale copy built under another instance or reach.
@@ -188,7 +222,11 @@ fn attempt(
     let mut under_reach = confirmed.for_reach(&fence).naming(&instance);
     crate::catch_up::refuse_if_stopped(stop)?;
     let mut catalog_rows = under_reach.catalog()?;
-    let declared = declare_on_instance(core, &under_reach, &catalog_rows, stop)?;
+    let declared = match fill {
+        // `device/refill-registers-nothing`: a registration changes the reach the copy was built under.
+        Fill::Again => declare::Declared::default(),
+        _ => declare_on_instance(core, &under_reach, &catalog_rows, stop)?,
+    };
     if declared.changed {
         // A registration or replacement changes the reach, so the head and catalog read before it are stale.
         events::Head {
@@ -244,7 +282,7 @@ fn attempt(
             stop,
         )?,
     };
-    if fill == Fill::InPlaceOnly
+    if fill != Fill::Any
         && let Start::Fresh(Some(HydrateRestart::HeadPastLog)) = start
     {
         return Ok(Attempt::NotInPlace(HydrateRestart::HeadPastLog.as_str()));
@@ -298,9 +336,9 @@ fn attempt(
             let tx = conn.transaction()?;
             let not_in_place = match restarted {
                 Some(HydrateRestart::HeadPastLog) => Some(HydrateRestart::HeadPastLog.as_str()),
-                _ => not_in_place(&tx, &built)?,
+                _ => not_in_place(&tx, &built, fill)?,
             };
-            if fill == Fill::InPlaceOnly
+            if fill != Fill::Any
                 && let Some(reason) = not_in_place
             {
                 return Ok(Attempt::NotInPlace(reason));
@@ -326,6 +364,13 @@ fn attempt(
                 true => log.shown.as_ref(),
                 false => None,
             };
+            if in_place && !store::refilling(&tx)? {
+                // `device/restored-aged-cursor-checked`
+                if !log.proven {
+                    store::restored::hold_answered(&tx)?;
+                }
+                crate::reach::owe_refill(&tx)?;
+            }
             for row in shown.into_iter().flatten() {
                 store::restored::logged_seen(&tx, row)?;
             }

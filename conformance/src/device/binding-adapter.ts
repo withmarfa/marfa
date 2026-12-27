@@ -659,6 +659,13 @@ export class BindingDevice {
     );
   }
 
+  refill(stop?: StopHandle): Call<BindingHydrateReport> {
+    return this.call(
+      "refill",
+      ...(stop === undefined ? [] : [{ $stop: stop.name }]),
+    );
+  }
+
   catchUp(stop?: StopHandle): Call<BindingCatchUpReport> {
     return this.call(
       "catchUp",

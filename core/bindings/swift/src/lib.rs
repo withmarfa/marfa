@@ -311,7 +311,7 @@ pub struct HydrateReport {
     pub resumed: bool,
     /// Why an interrupted hydration was filled again from the first page rather than resumed, such as `slice_changed` or `head_aged_out`.
     pub restarted: Option<String>,
-    /// Whether the copy was filled again over the rows it held, which it answered marked stale meanwhile, rather than cleared first: so it is filled when the copy was stale and the instance, the reach and the slice are those it was built under.
+    /// Whether the copy was filled again over the rows it held, which it answered marked stale meanwhile, rather than cleared first: so a refill fills it, and a hydration of a stale copy whose instance, reach and slice are those it was built under.
     pub in_place: bool,
     pub cursor: String,
     /// Types the app declared that the instance did not hold and now does.
@@ -480,6 +480,8 @@ pub struct FileCache {
     pub held: Option<u64>,
     /// Why `held` is unknown; none when it is known.
     pub held_unreadable: Option<String>,
+    /// The bytes `remove_fetched_files` would take now; none where the cache or the queue could not be read.
+    pub removable: Option<u64>,
     /// The default budget is 2 GiB because the disk could not be read.
     pub volume_unreadable: bool,
     /// Why the files fetched last could not be kept out of backups; none once a fetched file is marked.
@@ -1727,6 +1729,16 @@ guarded! {
                     .hydrate_until(&types, tier.into(), &edge_types, &stop)?
             }
             .into())
+        }
+
+        /// Fills the copy again in place over the slice it holds, as an app's "Download Again" does, keeping its queue, its files and its pins.
+        ///
+        /// It reads what it is judged by from the server first, so a server that cannot be reached or refuses it leaves a current copy as it was. From then on the copy answers marked stale until a fill completes, through a stop or a lost connection, and the next `refill` or `hydrate` carries on.
+        ///
+        /// It never clears the copy: where only that would do, it is refused `copy_expired` with the reason `instance_changed`, `reach_changed` or `head_past_log`.
+        /// A copy that has no whole slice to fill again is refused as `catch_up` is: hydrate it.
+        pub fn refill(&self, stop: Option<Arc<Stop>>) -> Result<HydrateReport, MarfaError> {
+            Ok(self.inner.refill(&flag_of(stop))?.into())
         }
 
         /// Declares the types this app saves, each an object with its `id`, its `fields` and whatever else a type carries.

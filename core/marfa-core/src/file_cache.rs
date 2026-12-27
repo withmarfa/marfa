@@ -56,6 +56,8 @@ pub struct FileCache {
     /// read, and `held_unreadable` says why. A cache not made yet holds 0.
     pub held: Option<u64>,
     pub held_unreadable: Option<String>,
+    /// The bytes `Core::remove_fetched_files` would take now; `None` where the cache or the queue could not be read.
+    pub removable: Option<u64>,
     /// Whether the default budget is the floor because the volume holding
     /// the cache could not be read, or read as a size of zero.
     pub volume_unreadable: bool,

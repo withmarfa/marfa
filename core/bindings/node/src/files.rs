@@ -37,6 +37,8 @@ pub struct FileCache {
     pub held: Option<i64>,
     /// Why `held` is unknown; absent when it is known.
     pub held_unreadable: Option<String>,
+    /// The bytes `removeFetchedFiles` would take now; absent where the cache or the queue could not be read.
+    pub removable: Option<i64>,
     /// The default budget is 2 GiB because the disk could not be read.
     pub volume_unreadable: bool,
     /// Why the files fetched last could not be kept out of backups; absent once a fetched file is marked.
@@ -149,6 +151,7 @@ impl From<marfa_core::FileCache> for FileCache {
             budget: cache.budget.map(count),
             held: cache.held.map(count),
             held_unreadable: cache.held_unreadable,
+            removable: cache.removable.map(count),
             volume_unreadable: cache.volume_unreadable,
             backup_mark_failure: cache.backup_mark_failure,
             attachments: cache.attachments.map(Into::into),

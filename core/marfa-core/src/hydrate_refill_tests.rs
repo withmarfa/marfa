@@ -2476,23 +2476,15 @@ fn history_of_changed(versions: &[(i64, &str, &str)]) -> Answer {
     ))
 }
 
+fn holding_mine(core: &Core, receipt: impl FnOnce(&Core, String)) {
+    let mut mine = row("changed", 1, &[]);
+    mine["item"]["properties"]["title"] = "mine".into();
+    put(core, &[mine]);
+    receipt(core, held_print(core));
+}
+
 fn refill_after_aged_cursor(server: &Scripted, receipt: impl FnOnce(&Core, String)) -> Arc<Core> {
-    let core = aged_out_after(server, copy(server), |core| {
-        let mut mine = row("changed", 1, &[])["item"].clone();
-        mine["properties"]["title"] = "mine".into();
-        let conn = core.conn().unwrap();
-        let catalog = crate::catalog::load(&conn).unwrap();
-        store::put_server_item(
-            &conn,
-            &serde_json::from_value(mine).unwrap(),
-            Some(&[]),
-            &catalog,
-        )
-        .unwrap();
-        drop(conn);
-        let print = held_print(core);
-        receipt(core, print);
-    });
+    let core = aged_out_after(server, copy(server), |core| holding_mine(core, receipt));
     server.on("/items", refill_pages());
     server.on("/items/bulk-get", vec![pinned_row()]);
     server.on("/events", vec![head("60"), replay(vec![], "60")]);
@@ -2527,6 +2519,34 @@ fn an_aged_cursor_keeps_a_confirmed_edit_the_restored_server_lost_and_thinned() 
         core.get("changed").unwrap().unwrap().properties["title"],
         "mine",
         "the copy shows the person's edit"
+    );
+}
+
+#[test]
+fn a_current_copy_filled_again_past_an_aged_cursor_keeps_a_confirmed_edit_the_server_lost() {
+    let server = Scripted::start();
+    let core = copy(&server);
+    crate::stop_tests::holding_a_catalog(&core);
+    holding_mine(&core, |core, print| answered_seen(core, &print));
+    server.on("/items", refill_pages());
+    server.on("/items/changed/versions", vec![history_of_changed(&[])]);
+    let too_old = vec![scripted::copy_marker("stream_cursor", "60"), TOO_OLD.into()];
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            scripted::stream(too_old, Then::End),
+            replay(vec![], "60"),
+        ],
+    );
+
+    assert!(core.refill(&crate::NEVER_STOPPED).unwrap().in_place);
+
+    let kept = kept_for(&core, "changed");
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(
+        kept[0].blocked_reason(),
+        Some(crate::BlockedReason::ServerRestored)
     );
 }
 

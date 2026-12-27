@@ -84,6 +84,22 @@ pub enum DeviceCommand {
         #[arg(long)]
         in_place_only: bool,
     },
+    /// Fill the copy again in place over the slice it holds, keeping its
+    /// queue, its files and its pins.
+    ///
+    /// Use it to read every item again on a copy that is current, where a
+    /// `hydrate` would empty the copy first. It asks the server first, so a
+    /// server that cannot be reached or refuses the key leaves a current
+    /// copy as it was. From then on the copy keeps answering, marked stale,
+    /// until a fill completes. One that stopped before it finished is
+    /// carried on by the next `refill`, or by a `hydrate` of the same slice.
+    ///
+    /// It never empties the copy. Where the instance or the key's reach has
+    /// changed, or the server was restored to an earlier point, it is
+    /// refused copy_expired with the reason, and the copy stays as it was.
+    /// A copy never hydrated, part way through its first hydration or
+    /// expired is refused: hydrate it. It registers no declared type.
+    Refill,
     /// Hold one item by id whatever the slice says of it, read now and kept
     /// current, even after it leaves the slice.
     Pin {
@@ -1353,70 +1369,12 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
             } else {
                 core.hydrate_until(&types, tier.into(), &edge_types, stop_after(None))?
             };
-            output::report(&report, json, || {
-                let whole = if report.edge_types.is_empty() {
-                    String::new()
-                } else {
-                    format!(", {} held whole", printable(&report.edge_types.join(",")))
-                };
-                let pages = if report.resumed {
-                    format!("{} page(s), {} in all", report.pages, report.pages_total)
-                } else {
-                    format!("{} page(s)", report.pages)
-                };
-                let mut line = format!(
-                    "hydrated {} item(s) and {} edge(s) of {} at {}{whole} in {pages}; cursor {}",
-                    report.items,
-                    report.edges,
-                    printable(&report.types.join(",")),
-                    report.tier,
-                    printable(&report.cursor)
-                );
-                if report.resumed {
-                    line.push_str("\nresumed the interrupted hydration from the page it had reached");
-                }
-                if report.in_place {
-                    line.push_str(
-                        "\nfilled the copy again over the items it held, taking out the ones the server no longer has",
-                    );
-                }
-                if let Some(restart) = report.restarted {
-                    line.push_str(&format!(
-                        "\nstarted again from the first page: {} ({})",
-                        restart.says(),
-                        restart.as_str()
-                    ));
-                }
-                if !report.registered_types.is_empty() {
-                    line.push_str(&format!(
-                        "\nregistered {} on the server",
-                        printable(&report.registered_types.join(","))
-                    ));
-                }
-                for held in &report.unregistered_types {
-                    line.push_str(&format!(
-                        "\nnot registered: {} ({}): {}",
-                        printable(&held.id),
-                        printable(&held.code),
-                        printable(&held.message)
-                    ));
-                }
-                if !report.replaced_types.is_empty() {
-                    line.push_str(&format!(
-                        "\nreplaced {} on the server",
-                        printable(&report.replaced_types.join(","))
-                    ));
-                }
-                for held in &report.unreplaced_types {
-                    line.push_str(&format!(
-                        "\nnot replaced: {} ({}): {}",
-                        printable(&held.id),
-                        printable(&held.code),
-                        printable(&held.message)
-                    ));
-                }
-                line
-            })
+            output::report(&report, json, || hydrated_text(&report))
+        }
+        DeviceCommand::Refill => {
+            stop_on_interrupt();
+            let report = store.open_with_server(named)?.refill(stop_after(None))?;
+            output::report(&report, json, || hydrated_text(&report))
         }
         DeviceCommand::Pin { id } => {
             let was_pinned = store.open_with_server(named)?.pin(&id)?;
@@ -2637,6 +2595,71 @@ fn folder_row(row: &marfa_core::FolderRow, json: bool) -> Result<(), CliError> {
     })
 }
 
+fn hydrated_text(report: &marfa_core::HydrateReport) -> String {
+    let whole = if report.edge_types.is_empty() {
+        String::new()
+    } else {
+        format!(", {} held whole", printable(&report.edge_types.join(",")))
+    };
+    let pages = if report.resumed {
+        format!("{} page(s), {} in all", report.pages, report.pages_total)
+    } else {
+        format!("{} page(s)", report.pages)
+    };
+    let mut line = format!(
+        "hydrated {} item(s) and {} edge(s) of {} at {}{whole} in {pages}; cursor {}",
+        report.items,
+        report.edges,
+        printable(&report.types.join(",")),
+        report.tier,
+        printable(&report.cursor)
+    );
+    if report.resumed {
+        line.push_str("\nresumed the interrupted hydration from the page it had reached");
+    }
+    if report.in_place {
+        line.push_str(
+            "\nfilled the copy again over the items it held, taking out the ones the server no longer has",
+        );
+    }
+    if let Some(restart) = report.restarted {
+        line.push_str(&format!(
+            "\nstarted again from the first page: {} ({})",
+            restart.says(),
+            restart.as_str()
+        ));
+    }
+    if !report.registered_types.is_empty() {
+        line.push_str(&format!(
+            "\nregistered {} on the server",
+            printable(&report.registered_types.join(","))
+        ));
+    }
+    for held in &report.unregistered_types {
+        line.push_str(&format!(
+            "\nnot registered: {} ({}): {}",
+            printable(&held.id),
+            printable(&held.code),
+            printable(&held.message)
+        ));
+    }
+    if !report.replaced_types.is_empty() {
+        line.push_str(&format!(
+            "\nreplaced {} on the server",
+            printable(&report.replaced_types.join(","))
+        ));
+    }
+    for held in &report.unreplaced_types {
+        line.push_str(&format!(
+            "\nnot replaced: {} ({}): {}",
+            printable(&held.id),
+            printable(&held.code),
+            printable(&held.message)
+        ));
+    }
+    line
+}
+
 fn parse_file_budget(value: &str) -> Result<marfa_core::FileBudget, CliError> {
     match value {
         "keep-all" => Ok(marfa_core::FileBudget::KeepAll),
@@ -2667,7 +2690,12 @@ fn file_cache_text(cache: &marfa_core::FileCache) -> String {
         ""
     };
     let held = match (cache.held, &cache.held_unreadable) {
-        (Some(held), _) => format!("{held} byte(s)"),
+        (Some(held), _) => format!(
+            "{held} byte(s){}",
+            cache.removable.map_or_else(String::new, |bytes| format!(
+                ", {bytes} of them of files that can be fetched again"
+            ))
+        ),
         (None, reason) => format!(
             "unknown, the cache could not be read: {}",
             printable(reason.as_deref().unwrap_or("no reason given"))

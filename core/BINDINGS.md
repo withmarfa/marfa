@@ -142,6 +142,21 @@ One thread tells every listener, so `changed` must return promptly.
 
 Each binding takes a `Stop` on the calls that can be stopped, such as a hydration, a catch-up, a drain and a read of the server's catalog. Raise it when the app's own cancellation is requested. What a stopped call leaves is in the contract (`device/stop-canceled` and the statements after it).
 
+## Fill a copy again
+
+`refill` (`Core::refill`, `refill` in the Swift and Node bindings, `device refill` in the binary) reads every item of the slice the copy holds from the server again, in place. Call it when the person asks to download everything again, such as after a type has changed or when an item looks wrong. `hydrate` on a current copy empties the copy first, so a hydration cut short leaves only part of it. `refill` takes no types, tier or edge types, only a `Stop`, and answers a `HydrateReport`.
+
+- Every queued write stays, whatever its verdict, and so does every waiting upload, attachment and pin (`device/refill-current`). A write made during the refill is queued. Drain once the refill completes.
+- It asks the server before it changes anything. If the server can't be reached, or refuses the key, a current copy is left as it was, and `status().hydration` is still `complete` (`device/refill-current-unstarted`).
+- From then on the copy is `stale` until a fill completes. Lists, searches and reads by ID answer from the items it held and say so, reads and writes of edges are refused `HydrationIncomplete`, and tables held in the copy are read from the server until a follow or catch-up fills them again. `status()` gives `items_listed` and `items_expected`, for a progress bar.
+- After a stop, a lost connection or a restart of the app, call `refill` again, or `hydrate` for the same slice. Either carries on in place.
+- It never empties the copy. Where only a hydration that empties it would do, it is refused `CopyExpired` with the reason `instance_changed`, `reach_changed` or `head_past_log`, and the copy stays as it was (`device/refill-current-never-clears`). Ask the person, then call `hydrate`.
+- A copy that has never hydrated, that a first hydration left part-filled or that expired is refused before the server is asked: `NoCursor`, `HydrationIncomplete` or `CopyExpired` (`device/refill-no-whole-slice`). Call `hydrate`.
+- It registers no type the app declared (`device/refill-registers-nothing`). The next `hydrate` does.
+- Like a hydration, it takes the stream from a `watch` for its duration, and is refused while a `follow`, a catch-up or another fill of the copy runs.
+
+`fileCache` gives `removable`, the bytes that `removeFetchedFiles` would take now, for an app that shows a figure beside that action. `held` is higher, because it counts attachments and uploads still waiting (`device/file-removable-reported`).
+
 ## Refuse an edit where the item has moved
 
 An edit queued with `exact` set (on `Edit` in Swift and Node, `--exact` on `device items update`) is sent with `version_match: exact`. Where another writer moved the item past the edit's base version, the server answers `409 version_conflict` and merges none of the edit, `conflict=auto` included. The write is refused with the reason `version_conflict`, keeps the server's answer with the item as it holds it, and is not sent again; the copy then reads the item back and shows it as the server holds it (`queue-and-verdicts/exact-update-refused`). Use it for a change a person made to what they saw, such as a move to another tier, where a merge onto a later version would act on something they never saw. An edit without `exact` is merged, or blocked `conflict_unresolved` where the server cannot merge it.
