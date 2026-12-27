@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::App;
 use super::access::Caller;
-use super::access::reach::Demand;
+use super::access::reach::{self, Demand};
 use super::items::{Reader, reading, reading_under};
 use super::refusal::Result;
 
@@ -105,22 +105,39 @@ impl Sliced {
     }
 }
 
-type Filled<F> = (String, Option<F>);
+/// What is left of an answer, with what its caller could read when it began.
+struct Left<F> {
+    fill: F,
+    authority: Option<Value>,
+}
 
-fn filling<F>(
-    mut fill: F,
-    is_first: bool,
-) -> impl FnOnce(&Reader<'_, '_>) -> Result<Filled<F>> + Send + 'static
+type Filled<F> = (String, Option<Left<F>>);
+
+fn filling<F>(left: Left<F>) -> impl FnOnce(&Reader<'_, '_>) -> Result<Filled<F>> + Send + 'static
 where
     F: FnMut(&Reader<'_, '_>, &mut Slice) -> Result<bool> + Send + 'static,
 {
+    let Left {
+        mut fill,
+        authority,
+    } = left;
     move |read| {
+        let is_first = authority.is_none();
+        if !is_first && authority != Some(read.caller.read_authority()?) {
+            return Err(reach::changed());
+        }
         let mut slice = Slice {
             text: String::new(),
             is_first,
         };
-        let is_whole = fill(read, &mut slice)?;
-        Ok((slice.text, (!is_whole).then_some(fill)))
+        if fill(read, &mut slice)? {
+            return Ok((slice.text, None));
+        }
+        let authority = match authority {
+            None => Some(read.caller.read_authority()?),
+            held => held,
+        };
+        Ok((slice.text, Some(Left { fill, authority })))
     }
 }
 
@@ -132,16 +149,20 @@ where
     F: FnMut(&Reader<'_, '_>, &mut Slice) -> Result<bool> + Send + 'static,
 {
     let demand = Demand::pending();
-    let (first, fill) = reading(app, caller, filling(fill, true)).await?;
-    let rest = fill.map(|fill| {
+    let whole = Left {
+        fill,
+        authority: None,
+    };
+    let (first, left) = reading(app, caller, filling(whole)).await?;
+    let rest = left.map(|left| {
         let (app, caller) = (app.clone(), caller.clone());
-        stream::try_unfold(Some(fill), move |fill| {
+        stream::try_unfold(Some(left), move |left| {
             let (app, caller, demand) = (app.clone(), caller.clone(), demand.clone());
             async move {
-                let Some(fill) = fill else {
+                let Some(left) = left else {
                     return Ok(None);
                 };
-                reading_under(&app, &caller, demand, filling(fill, false))
+                reading_under(&app, &caller, demand, filling(left))
                     .await
                     .map(Some)
             }

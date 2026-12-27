@@ -5,6 +5,7 @@ import {
   cleanup,
   createTestContext,
   trackEdge,
+  trackEdgeType,
   trackItem,
   trackView,
 } from "../../utils/setup.js";
@@ -165,44 +166,100 @@ describe("a page of large records", () => {
     expect(continued.next_cursor).toBeNull();
   }, 60_000);
 
-  it("of edges ends before its limit on every edge listing, and so does a block an item read carries", async () => {
-    const [from] = notes;
-    for (const to of [...notes.slice(1), notes[0]!]) {
-      const target =
-        to === from
-          ? (
-              await client.createItem({
-                type: "core.note",
-                source: ctx.source,
-                properties: { title: "last", body: "small" },
-                state: "archived",
-              } as never)
-            ).data.item.id
-          : to;
-      if (to === from) trackItem(ctx, target);
-      const made = await client.createEdge({
-        edge_type: "references",
-        from_id: from!,
-        to_id: target,
-        properties: { why: "e".repeat(LARGE) },
-      });
-      expect(made.status, JSON.stringify(made.error)).toBe(201);
-      trackEdge(ctx, made.data.edge.id);
-    }
-    const id = (edge: Record<string, unknown>) => edge.id;
-    await endsBySize(`/items/${from!}/edges?edge_type=references`, id);
+  async function edgeType(name: string): Promise<string> {
+    const id = `user.page-bytes-${name}-${ctx.runId}`;
+    const made = await client.registerEdgeType({
+      id,
+      cardinality: "many-to-many",
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    trackEdgeType(ctx, id);
+    return id;
+  }
 
-    const read = await send("GET", `/items/${from!}`);
-    const { references } = (
+  async function edge(type: string, from: string, to: string): Promise<void> {
+    const made = await client.createEdge({
+      edge_type: type,
+      from_id: from,
+      to_id: to,
+      properties: { why: "e".repeat(LARGE) },
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    trackEdge(ctx, made.data.edge.id);
+  }
+
+  async function smallNote(title: string): Promise<string> {
+    const made = await client.createItem({
+      type: "core.note",
+      source: ctx.source,
+      properties: { title },
+      state: "archived",
+    } as never);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    trackItem(ctx, made.data.item.id);
+    return made.data.item.id;
+  }
+
+  const id = (record: Record<string, unknown>) => record.id;
+
+  it("of edges ends before its limit on every edge listing, and so does a block an item read carries", async () => {
+    const hub = await smallNote("hub");
+    const [out, back] = [await edgeType("out"), await edgeType("back")];
+    for (const note of notes) {
+      await edge(out, hub, note);
+      await edge(back, note, hub);
+    }
+    await endsBySize(`/edges?edge_type=${out}`, id);
+    await endsBySize(`/items/${hub}/edges?edge_type=${out}`, id);
+    await endsBySize(`/items/${hub}/backrefs?edge_type=${back}`, id);
+
+    const read = await send("GET", `/items/${hub}`);
+    const block = (
       (await read.json()) as { item: { edges: Record<string, Page> } }
-    ).item.edges;
-    expect(references!.data).toHaveLength(FITS);
+    ).item.edges[out]!;
+    expect(block.data).toHaveLength(FITS);
     const rest = await walked(
-      `/items/${from!}/edges?edge_type=references&cursor=${references!.next_cursor!}`,
+      `/items/${hub}/edges?edge_type=${out}&cursor=${block.next_cursor!}`,
     );
     expect(rest).toHaveLength(1);
-    const delivered = [...references!.data, ...rest[0]!.data].map(id);
+    const delivered = [...block.data, ...rest[0]!.data].map(id);
     expect(new Set(delivered).size).toBe(COUNT);
+  }, 60_000);
+
+  it("of edges is shared by the blocks of an item, and by the blocks of its backrefs", async () => {
+    const hub = await smallNote("shared");
+    const types = [await edgeType("one"), await edgeType("two")];
+    // Three of each come to less than a page's bytes, and all six to more.
+    const each = notes.slice(0, 3);
+    for (const type of types) {
+      for (const note of each) {
+        await edge(type, hub, note);
+        await edge(type, note, hub);
+      }
+    }
+    const read = await send("GET", `/items/${hub}?include=backrefs`);
+    const body = (await read.json()) as {
+      item: { edges: Record<string, Page> };
+      backrefs: Record<string, Page>;
+    };
+    for (const [blocks, listing] of [
+      [body.item.edges, "edges"],
+      [body.backrefs, "backrefs"],
+    ] as const) {
+      const held = types.map((type) => blocks[type]!);
+      const count = held.reduce((sum, block) => sum + block.data.length, 0);
+      expect(count, listing).toBe(FITS);
+      const delivered = held.flatMap((block) => block.data.map(id));
+      for (const [at, block] of held.entries()) {
+        if (block.next_cursor === null) continue;
+        const rest = await walked(
+          `/items/${hub}/${listing}?edge_type=${types[at]!}&cursor=${block.next_cursor}`,
+        );
+        delivered.push(...rest.flatMap((page) => page.data.map(id)));
+      }
+      expect(new Set(delivered).size, listing).toBe(2 * each.length);
+      expect(delivered, listing).toHaveLength(2 * each.length);
+    }
   }, 60_000);
 
   it("of table rows ends before its limit, by id and by a column", async () => {

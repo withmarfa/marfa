@@ -285,6 +285,16 @@ pub(super) fn type_and_source_by_id(
         .optional()?)
 }
 
+pub(super) fn seq_type_and_source_by_id(
+    tx: &Transaction<'_>,
+    id: &str,
+) -> Result<Option<(i64, String, String)>> {
+    let mut statement = tx.prepare_cached("SELECT seq, type, source FROM items WHERE id = ?1")?;
+    Ok(statement
+        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .optional()?)
+}
+
 pub(super) fn live_type_and_source_by_id(
     tx: &Transaction<'_>,
     id: &str,
@@ -1058,16 +1068,23 @@ pub(super) fn remove_extension(tx: &Transaction<'_>, seq: i64, namespace: &str) 
     Ok(())
 }
 
-pub(super) fn active_tags(tx: &Transaction<'_>) -> Result<Vec<(String, String, String, i64)>> {
+/// Gives `take` each tag, type and source of the active items with their count, tag by tag.
+pub(super) fn active_tags(
+    tx: &Transaction<'_>,
+    mut take: impl FnMut(&str, &str, &str, i64) -> Result<()>,
+) -> Result<()> {
     let mut statement = tx.prepare_cached(
         "SELECT t.tag, i.type, i.source, COUNT(*) FROM item_tags t \
          JOIN items i ON i.seq = t.item_seq WHERE i.state = 'active' \
-         GROUP BY t.tag, i.type, i.source",
+         GROUP BY t.tag, i.type, i.source ORDER BY t.tag",
     )?;
-    let found = statement.query_map([], |row| {
-        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-    })?;
-    Ok(found.collect::<rusqlite::Result<_>>()?)
+    let mut found = statement.query([])?;
+    while let Some(row) = found.next()? {
+        let text =
+            |at| -> Result<&str> { Ok(row.get_ref(at)?.as_str().map_err(rusqlite::Error::from)?) };
+        take(text(0)?, text(1)?, text(2)?, row.get(3)?)?;
+    }
+    Ok(())
 }
 
 /// Parameter 1 changes per lookup. The reach and limit stay bound for the request.

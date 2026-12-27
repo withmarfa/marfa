@@ -1,7 +1,7 @@
 //! Each read runs in one transaction: it authorizes and hydrates from the same snapshot, so
 //! nothing it answers is newer than what it judged. An answer in slices is one read for each.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use marfa_rules::names;
@@ -438,6 +438,7 @@ pub async fn snapshot_at(
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Many {
     pub metadata: bool,
+    pub tags: bool,
     pub extensions: bool,
     pub edges: bool,
     pub hidden: bool,
@@ -465,8 +466,7 @@ struct Got {
     seen: HashSet<String>,
     include: Many,
     outlook: Option<Outlook>,
-    /// The `seq` and id of each item answered.
-    held: Vec<(i64, String)>,
+    held: Vec<String>,
     listed: Vec<bool>,
     /// How many of `held` have their metadata answered; `None` while items are left.
     described: Option<usize>,
@@ -486,6 +486,10 @@ impl Got {
             && let Some(became) = enrichment::reading_of(read.tx, &read.catalog, row, outlook)?
         {
             text.push_str(&format!(",\"reading\":{became}"));
+        }
+        if self.include.tags {
+            let tags = json!(rows::tags(read.tx, row.seq)?);
+            text.push_str(&format!(",\"tags\":{tags}"));
         }
         text.push('}');
         if self.include.writer {
@@ -516,7 +520,7 @@ impl Got {
             if read.certified {
                 self.listed.push(read.lists(&row)?);
             }
-            self.held.push((row.seq, row.id));
+            self.held.push(row.id);
         }
         Ok(true)
     }
@@ -539,16 +543,16 @@ impl Got {
         }
         if self.include.metadata {
             let mut at = self.described.unwrap_or_default();
-            while let Some((seq, id)) = self.held.get(at) {
+            while let Some(id) = self.held.get(at) {
                 if slice.is_full() {
                     self.described = Some(at);
                     return Ok(false);
                 }
-                // The item was answered in an earlier snapshot, and each has metadata at its place.
-                rows::type_and_source_by_id(read.tx, id)?
-                    .filter(|(type_id, source)| read.caller.may_read_item(type_id, source))
+                // Looked up again, since an item purged and restored since has another `seq`.
+                let (seq, _, _) = rows::seq_type_and_source_by_id(read.tx, id)?
+                    .filter(|(_, type_id, source)| read.caller.may_read_item(type_id, source))
                     .ok_or_else(not_found)?;
-                slice.record(at, &metadata_of(read.tx, *seq, id, &read.caller)?);
+                slice.record(at, &metadata_of(read.tx, seq, id, &read.caller)?);
                 at += 1;
             }
             slice.text.push(']');
@@ -874,16 +878,21 @@ pub async fn captions(
 
 pub(crate) fn readable_tags(read: &Reader<'_, '_>) -> Result<Vec<(String, i64)>> {
     let rules = &read.catalog.rules;
-    let mut counts: BTreeMap<String, i64> = BTreeMap::new();
-    for (tag, type_id, source, count) in rows::active_tags(read.tx)? {
-        if !super::is_hidden(&type_id)
-            && read.caller.may_read_type(&type_id)
-            && read.caller.levers()?.lists(rules, &type_id, &source)
+    let levers = read.caller.levers()?;
+    let mut listed: Vec<(String, i64)> = Vec::new();
+    rows::active_tags(read.tx, |tag, type_id, source, count| {
+        if super::is_hidden(type_id)
+            || !read.caller.may_read_type(type_id)
+            || !levers.lists(rules, type_id, source)
         {
-            *counts.entry(tag).or_default() += count;
+            return Ok(());
         }
-    }
-    let mut listed: Vec<(String, i64)> = counts.into_iter().collect();
+        match listed.last_mut() {
+            Some((last, total)) if last == tag => *total += count,
+            _ => listed.push((tag.to_string(), count)),
+        }
+        Ok(())
+    })?;
     listed.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     Ok(listed)
 }
@@ -891,11 +900,14 @@ pub(crate) fn readable_tags(read: &Reader<'_, '_>) -> Result<Vec<(String, i64)>>
 pub async fn tag_counts(app: &App, caller: &Caller) -> Result<String> {
     reading(app, caller, move |read| {
         read.caller.require_reach()?;
-        let data: Vec<Value> = readable_tags(read)?
-            .into_iter()
-            .map(|(tag, count)| serde_json::json!({ "tag": tag, "count": count }))
-            .collect();
-        Ok(serde_json::json!({ "data": data, "next_cursor": null }).to_string())
+        let mut text = String::from("{\"data\":[");
+        for (at, (tag, count)) in readable_tags(read)?.into_iter().enumerate() {
+            let comma = if at > 0 { "," } else { "" };
+            let tag = Value::from(tag);
+            text.push_str(&format!("{comma}{{\"tag\":{tag},\"count\":{count}}}"));
+        }
+        text.push_str("],\"next_cursor\":null}");
+        Ok(text)
     })
     .await
 }

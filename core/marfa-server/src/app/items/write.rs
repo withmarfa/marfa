@@ -1563,14 +1563,18 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         if !rules.known(&put.type_id) {
             return Err(unknown_type(&put.type_id));
         }
+        // Each step copies all that was sent, so the copy before it goes before the next is made.
         let sent = put.properties.unwrap_or_default();
-        let properties = rules.created_properties(&put.type_id, &sent);
+        let created = rules.created_properties(&put.type_id, &sent);
+        drop(sent);
         rules
-            .validate_properties(&put.type_id, &properties, true)
+            .validate_properties(&put.type_id, &created, true)
             .map_err(ruled)?;
-        let mut properties = rules.coerced_properties(&put.type_id, &properties);
-        let decided = self.referenced(None, &put.type_id, &mut properties, Naming::default())?;
-        let properties = rules.in_answer_order(&put.type_id, &properties);
+        let mut coerced = rules.coerced_properties(&put.type_id, &created);
+        drop(created);
+        let decided = self.referenced(None, &put.type_id, &mut coerced, Naming::default())?;
+        let properties = rules.in_answer_order(&put.type_id, &coerced);
+        drop(coerced);
         let state = put.state.as_deref().unwrap_or("active");
         let at = self.unit.at.as_str();
         let tier = put
@@ -1581,6 +1585,8 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let writer = self.writer();
         let key = title_key(rules, &put.type_id, &properties);
         let link = self.held_link(&put.type_id, &properties, None)?;
+        let text = number::object(&properties);
+        drop(properties);
         if let Some(inline) = &put.edges
             && edges::read_stale(&self.edge_writing(), &id, inline)?
         {
@@ -1595,7 +1601,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 tier,
                 source,
                 source_id: put.source_id.as_deref(),
-                properties: &number::object(&properties),
+                properties: &text,
                 title_key: key.as_deref(),
                 schema_version: self.catalog.version_of(&put.type_id),
                 occurred_at: put.occurred_at.as_deref().unwrap_or(at),

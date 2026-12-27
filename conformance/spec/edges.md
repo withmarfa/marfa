@@ -374,7 +374,7 @@ When the edges in the blocks of `item.edges`, or in the blocks of `backrefs`, co
 
 **Reason:** a block is a page, which ends by its size too (`search-and-filters/page-ends-by-size`), and the blocks of one item are held together.
 
-**Tests:** `compliance/page-bytes.test.ts › of edges ends before its limit on every edge listing, and so does a block an item read carries`.
+**Tests:** `compliance/page-bytes.test.ts › of edges ends before its limit on every edge listing, and so does a block an item read carries`, `› of edges is shared by the blocks of an item, and by the blocks of its backrefs`.
 
 ### `edges/hydrate-whole`
 

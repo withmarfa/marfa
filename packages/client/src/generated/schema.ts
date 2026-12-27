@@ -12734,7 +12734,7 @@ export interface components {
         "X-Request-ID": string;
         /** @description The machine-readable error code, identical to `error.code` in the body and drawn from the same enum the response schema lists. Read it rather than matching on `error.message`, which is prose written for a person and may be reworded. Present on every error the server renders, including one served from an idempotency record. */
         "X-Error-Code": string;
-        /** @description Whole seconds to wait before retrying, sent with a rate limit's refusal and with a write turned away while a restore runs. For a rate limit it is rounded up from the time left until the latest end among the limits that are spent, and never fewer than 1, so a client that honors it needs no backoff of its own. While a restore runs it is always 5. */
+        /** @description Whole seconds to wait before retrying, sent with `429 rate_limited` and with a write turned away while a restore runs. For a rate limit it is rounded up from the time left until the latest end among the limits that are spent, and never fewer than 1, so a client that honors it needs no backoff of its own. For a request that waited too long behind the bodies or the unread answers of your other requests, it is always 5. While a restore runs it is always 5. */
         "Retry-After": number;
         /** @description Sent as `true` when this response was served from the record of an earlier request carrying the same `Idempotency-Key`, rather than by performing the write. It is only ever sent on a replay and only with that value, so its absence means the write was performed. The status and body are the first attempt's, which is why the header can arrive on an error: a recorded 409 replays as a 409. Read a replayed response exactly as the original would have been read: the header says where the answer came from, not that anything went wrong. */
         "Idempotency-Replayed": "true";
@@ -12782,7 +12782,7 @@ export interface operations {
                 include?: string;
             };
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path?: never;
@@ -13366,7 +13366,7 @@ export interface operations {
                 state?: string;
             };
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path: {
@@ -16505,7 +16505,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
                 /** @description The ID of the instance you expect, as `GET /` returns it. If another instance answers at this address, Marfa returns `409 instance_changed` and doesn't write. Leave it out to send the request to whichever instance answers. */
                 "X-Marfa-Instance-Id"?: string;
@@ -21793,7 +21793,7 @@ export interface operations {
                 columns?: string;
             };
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path: {
@@ -22404,7 +22404,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path: {
@@ -23427,7 +23427,7 @@ export interface operations {
                 cursor?: string;
             };
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path?: never;
@@ -23872,7 +23872,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path: {
@@ -24748,7 +24748,7 @@ export interface operations {
                 cursor?: string;
             };
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path: {
@@ -31208,7 +31208,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path?: never;
@@ -33151,7 +33151,7 @@ export interface operations {
                 include?: string;
             };
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path?: never;
@@ -44195,7 +44195,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path?: never;

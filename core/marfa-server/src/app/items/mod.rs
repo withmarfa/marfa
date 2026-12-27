@@ -636,26 +636,35 @@ fn metadata_text(
     shown: impl Fn(&str) -> bool,
 ) -> Result<String> {
     let tags = rows::tags(tx, seq)?;
-    let head = marfa_rules::number::to_vec(&json!({ "item_id": id, "tags": tags }))
+    let mut text = marfa_rules::number::to_vec(&json!({ "item_id": id, "tags": tags }))
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .ok_or_else(|| Refusal::internal("metadata did not print"))?;
-    let open = head
-        .strip_suffix('}')
-        .ok_or_else(|| Refusal::internal("metadata did not print as an object"))?;
-    Ok(format!(
-        "{open},\"extensions\":{}}}",
-        extensions_text(tx, seq, shown)?
-    ))
+    if text.pop() != Some('}') {
+        return Err(Refusal::internal("metadata did not print as an object"));
+    }
+    text.push_str(",\"extensions\":");
+    text.push_str(&extensions_text(tx, seq, shown)?);
+    text.push('}');
+    Ok(text)
 }
 
 fn extensions_text(tx: &Transaction<'_>, seq: i64, shown: impl Fn(&str) -> bool) -> Result<String> {
-    let entries: Vec<String> = rows::extensions(tx, seq)?
-        .into_iter()
-        .filter(|(namespace, _)| shown(namespace))
-        .map(|(namespace, data)| format!("{}:{data}", Value::from(namespace)))
-        .collect();
-    Ok(format!("{{{}}}", entries.join(",")))
+    // Written straight into one text: an item's extensions can come to many times its properties.
+    let mut text = String::from("{");
+    for (namespace, data) in rows::extensions(tx, seq)? {
+        if !shown(&namespace) {
+            continue;
+        }
+        if text.len() > 1 {
+            text.push(',');
+        }
+        text.push_str(&Value::from(namespace).to_string());
+        text.push(':');
+        text.push_str(&data);
+    }
+    text.push('}');
+    Ok(text)
 }
 
 fn extension_documents_text(

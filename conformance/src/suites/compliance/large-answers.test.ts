@@ -1,4 +1,4 @@
-import { request, type IncomingMessage } from "node:http";
+import type { IncomingMessage } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
@@ -11,6 +11,7 @@ import {
   trackItem,
   trackKey,
 } from "../../utils/setup.js";
+import { askUnread, readAnswer as read } from "../../utils/unread-answer.js";
 
 /** Thirty of these come to more than the sockets and the server hold between them for a reader that has stopped. */
 const LARGE = 950_000;
@@ -45,44 +46,12 @@ afterAll(async () => {
   await cleanup(ctx);
 }, 120_000);
 
-function asked(
+const asked = (
   method: string,
   path: string,
   key: string,
   body?: unknown,
-): Promise<IncomingMessage> {
-  const text = body === undefined ? undefined : JSON.stringify(body);
-  return new Promise((resolve, reject) => {
-    const req = request(
-      `${apiUrl}${path}`,
-      {
-        method,
-        agent: false,
-        headers: {
-          authorization: `Bearer ${key}`,
-          ...(text === undefined ? {} : { "content-type": "application/json" }),
-        },
-      },
-      resolve,
-    );
-    req.once("error", reject);
-    req.end(text);
-  });
-}
-
-/** What came of the answer, and whether it came whole. */
-async function read(
-  answer: IncomingMessage,
-): Promise<{ text: string; whole: boolean }> {
-  let text = "";
-  answer.setEncoding("utf8");
-  try {
-    for await (const chunk of answer) text += String(chunk);
-  } catch {
-    return { text, whole: false };
-  }
-  return { text, whole: answer.complete };
-}
+): Promise<IncomingMessage> => askUnread(apiUrl, method, path, key, body);
 
 describe("an answer larger than the server holds at once", () => {
   it("to a read by id holds every item named, in order, each with its metadata at its place", async () => {
@@ -211,27 +180,155 @@ describe("an answer larger than the server holds at once", () => {
     expect(body.next_cursor).toBeNull();
   }, 60_000);
 
-  it("ends with its connection, unfinished, when its key is revoked while it is sent", async () => {
+  /** What came of an answer whose client stopped at its head while `meanwhile` ran. */
+  async function stoppedFor(
+    asking: Promise<IncomingMessage>,
+    meanwhile: () => Promise<void>,
+  ): Promise<{ text: string; whole: boolean }> {
+    const answer = await asking;
+    expect(answer.statusCode).toBe(200);
+    answer.pause();
+    await meanwhile();
+    return read(answer);
+  }
+
+  async function reader(label: string): Promise<{ id: string; key: string }> {
     const minted = await getClientFromEnv().client.createKey({
-      label: "large-answers-revoked",
-      source: `${ctx.source}-revoked`,
-      type_permissions: { "core.note": "read" },
+      label: `large-answers-${label}`,
+      source: `${ctx.source}-${label}`,
+      type_permissions: { "core.note": "read", "core.bookmark": "read" },
     });
     expect(minted.status, JSON.stringify(minted.error)).toBe(201);
     trackKey(ctx, minted.data.id);
-    const { id: keyId, key } = minted.data;
-    // The witness: the same request under the same key, read without a stop.
-    const before = await asked("POST", "/items/bulk-get", key, { ids: notes });
-    expect((await read(before)).whole).toBe(true);
+    return minted.data;
+  }
 
-    const answer = await asked("POST", "/items/bulk-get", key, { ids: notes });
-    expect(answer.statusCode).toBe(200);
-    answer.pause();
-    const revoked = await getManagementClient().revokeKey(keyId);
-    expect(revoked.status, JSON.stringify(revoked.error)).toBe(200);
-    const { text, whole } = await read(answer);
-    expect(whole).toBe(false);
-    expect(text.length).toBeLessThan(COUNT * LARGE);
-    expect(() => JSON.parse(text) as unknown).toThrow();
+  function expectCutShort(got: { text: string; whole: boolean }): void {
+    expect(got.whole).toBe(false);
+    expect(() => JSON.parse(got.text) as unknown).toThrow();
+  }
+
+  const byId = { ids: notes };
+  const lookedUp = { type: "core.note", ids: notes };
+
+  it("ends with its connection, unfinished, when its key is revoked while it is sent", async () => {
+    const { id, key } = await reader("revoked");
+    // The witness: the same stop under the same key, with nothing changed.
+    const still = await stoppedFor(
+      asked("POST", "/items/bulk-get", key, byId),
+      async () => undefined,
+    );
+    expect(still.whole).toBe(true);
+
+    expectCutShort(
+      await stoppedFor(
+        asked("POST", "/items/bulk-get", key, byId),
+        async () => {
+          const revoked = await getManagementClient().revokeKey(id);
+          expect(revoked.status, JSON.stringify(revoked.error)).toBe(200);
+        },
+      ),
+    );
+  }, 60_000);
+
+  it("ends with its connection, unfinished, when its key can read less than when it began", async () => {
+    const { id, key } = await reader("narrowed");
+    const allow = async (types: Record<string, "read">) => {
+      const changed = await getClientFromEnv().client.updateKey(id, {
+        type_permissions: types,
+      });
+      expect(changed.status, JSON.stringify(changed.error)).toBe(200);
+    };
+    for (const [path, body] of [
+      ["/items/bulk-get", byId],
+      ["/items/lookup", lookedUp],
+    ] as const) {
+      await allow({ "core.note": "read", "core.bookmark": "read" });
+      expectCutShort(
+        await stoppedFor(asked("POST", path, key, body), () =>
+          allow({ "core.bookmark": "read" }),
+        ),
+      );
+    }
+  }, 60_000);
+
+  async function small(id?: string, tag = "before"): Promise<string> {
+    const made = await client.createItem({
+      type: "core.note",
+      source: ctx.source,
+      properties: { title: "small" },
+      tags: [tag],
+      ...(id === undefined ? {} : { id }),
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    return made.data.item.id;
+  }
+
+  async function purge(id: string): Promise<void> {
+    expect((await client.deleteItem(id)).status).toBe(200);
+    const purged = await client.purgeItem(id);
+    expect(purged.status, JSON.stringify(purged.error)).toBe(200);
+  }
+
+  it("ends with its connection, unfinished, when an item it holds is purged before its metadata is read", async () => {
+    const first = await small();
+    expectCutShort(
+      await stoppedFor(
+        asked("POST", "/items/bulk-get", apiKey, {
+          ids: [first, ...notes],
+          include: ["metadata"],
+        }),
+        () => purge(first),
+      ),
+    );
+  }, 60_000);
+
+  it("holds the metadata an item has when its metadata is read, though the item was purged and made again since", async () => {
+    const first = await small();
+    // A later item, so that the one made again can't take the place of the one purged.
+    trackItem(ctx, await small());
+    const { text, whole } = await stoppedFor(
+      asked("POST", "/items/bulk-get", apiKey, {
+        ids: [first, ...notes],
+        include: ["metadata"],
+      }),
+      async () => {
+        await purge(first);
+        trackItem(ctx, await small(first, "after"));
+      },
+    );
+    expect(whole).toBe(true);
+    const { metadata } = JSON.parse(text) as {
+      metadata: { item_id: string; tags: string[] }[];
+    };
+    expect(metadata[0]).toMatchObject({ item_id: first, tags: ["after"] });
+  }, 60_000);
+
+  it("ends with its connection, unfinished, when an event it has yet to answer is changed", async () => {
+    const window =
+      "/occurrences?from=2032-01-01T00:00:00Z&to=2032-02-01T00:00:00Z&type=core.event";
+    const made = await client.createItem({
+      type: "core.event",
+      source: ctx.source,
+      properties: {
+        title: "Daily",
+        starts_at: "2032-01-01T09:00:00Z",
+        ends_at: "2032-01-01T10:00:00Z",
+        timezone: "UTC",
+        recurrence: ["RRULE:FREQ=DAILY;COUNT=30"],
+        body: "a".repeat(LARGE),
+      },
+    } as never);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    trackItem(ctx, made.data.item.id);
+    expectCutShort(
+      await stoppedFor(asked("GET", window, apiKey), async () => {
+        const changed = await client.updateItem(made.data.item.id, {
+          version: made.data.item.version,
+          properties: { title: "Changed" },
+        });
+        expect(changed.status, JSON.stringify(changed.error)).toBe(200);
+      }),
+    );
   }, 60_000);
 });
