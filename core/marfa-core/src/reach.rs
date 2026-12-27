@@ -389,7 +389,7 @@ fn keep_for_refill(conn: &Connection, refill: &store::Refill) -> Result<()> {
 
 /// Has every item the copy holds read again, keeping them, its queue and its files meanwhile.
 pub(crate) fn owe_refill(conn: &Connection) -> Result<()> {
-    let Some(refill) = as_refill(conn)? else {
+    let Some(refill) = refill_of_current(conn)? else {
         // The resume point stays so the log is still read from its head.
         if store::meta_get(conn, store::META_HYDRATE_RESUME)?.is_some() {
             store::meta_set(conn, store::META_HYDRATE_FROM_START, "1")?;
@@ -405,8 +405,7 @@ pub(crate) fn owe_refill(conn: &Connection) -> Result<()> {
     keep_for_refill(conn, &refill)
 }
 
-/// What a refill of a current copy is judged by; `None` for any other copy.
-pub(crate) fn as_refill(conn: &Connection) -> Result<Option<store::Refill>> {
+pub(crate) fn refill_of_current(conn: &Connection) -> Result<Option<store::Refill>> {
     if !store::hydrated(conn)? {
         return Ok(None);
     }

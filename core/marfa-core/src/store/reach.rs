@@ -153,7 +153,7 @@ pub(crate) fn forget_refused_older(conn: &Connection) -> Result<(), CoreError> {
     meta_delete_under(conn, REFUSED_OLDER)
 }
 
-/// Marks an item a refill's sweep kept only because a waiting write names it (`device/refill-sweep-link-answered`).
+// `device/refill-sweep-link-answered`
 const SWEEP_KEPT: &str = "sweep_kept/";
 
 fn forget_marks_of_the_walk(conn: &Connection) -> Result<(), CoreError> {

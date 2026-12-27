@@ -34,7 +34,7 @@ pub(super) fn not_in_place(
     fill: Fill,
 ) -> Result<Option<&'static str>> {
     let refill = match store::refill(conn)? {
-        None if fill == Fill::Again => crate::reach::as_refill(conn)?,
+        None if fill == Fill::Again => crate::reach::refill_of_current(conn)?,
         refill => refill,
     };
     let Some(refill) = refill else {
