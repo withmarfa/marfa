@@ -287,7 +287,7 @@ describe("what a purge leaves of an agreement", () => {
     expect(await links(mine, ids)).toEqual(expected);
   });
 
-  it("keeps the link of an item purged while it stands, announced as active: with an app's data, with the data of an app that is ended and by a view's delete", async ({
+  it("keeps the link of an item purged while it stands, with an app's data, with the data of an app that is ended and by a view's delete, and announces each the connector still reads as active", async ({
     signal,
   }) => {
     const { local } = clientsFor(server);
