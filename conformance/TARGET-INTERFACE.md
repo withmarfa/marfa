@@ -124,13 +124,6 @@ stays because that thing is what it checks.
   also rewrites one held delivery's stored headers so they do not read and
   removes another's stored body while the server is stopped, because no door
   or fault stores either.
-- `compliance/connector-older-registration.test.ts` inserts a row into the
-  connector registrations table, with the key a plain mint made, as a server
-  wrote it before a connector needed a key a connector host minted, and where a
-  test needs it, makes that registration the holder of its source in the
-  inbound sources table, as registering last did. No door registers a
-  connector under any other key now, and the file asks what the server does
-  with such a registration over HTTP.
 - `compliance/database-file.test.ts` reads, copies or damages the database
   file and the files beside it: a stop that moves the log into the file, a copy
   taken file by file under a read transaction, credential rows removed, a file
@@ -240,6 +233,9 @@ stays because that thing is what it checks.
   a database edited by hand moves a sealed value. It also damages one plugin
   connector's record and another's stored manifest while the server is
   stopped, because no operation stores either unreadable.
+- `compliance/connector-attention.test.ts` writes times that do not read into one
+  plugin connector's record while the server runs, because no operation stores
+  one.
 - `compliance/type-conflicts.test.ts` writes a stored type definition. Only a
   build that ships a field on a type, below which a registered type declares the
   field in another shape, holds a conflict: every door and a restore refuse one,
@@ -1082,6 +1078,7 @@ it.
 | `fail:health-write[=<n>]`          | Each time `GET /health` probes that the database accepts a write.                                                                                                                                                | The probe's write fails with `SQLITE_IOERR`, and the `database_write` component reports it.                                                                                                                                                                                        |
 | `fail:transfer:progress[=<n>]`     | Each time the transfer runner saves a transfer's progress.                                                                                                                                                       | The save fails with `SQLITE_IOERR`; a failed save before a write stops the transfer without sending that write.                                                                                                                                                                    |
 | `fail:transfer:end[=<n>]`          | Each time the transfer runner saves the end of a transfer.                                                                                                                                                       | The save fails with `SQLITE_IOERR`; the transfer stays open and the runner takes no other until the end is saved.                                                                                                                                                                  |
+| `fail:transfer:read-time[=<n>]`    | Each time the transfer runner reads an import's file.                                                                                                                                                            | The time a read may take has passed as soon as it starts; the transfer ends `failed`.                                                                                                                                                                                              |
 | `fail:transfer:feed[=<n>]`         | Each time the transfer runner hands the answer of a write to the machine that reads it.                                                                                                                          | The machine panics; the transfer ends `failed` with the report last saved, marked stopped.                                                                                                                                                                                         |
 | `fail:event-stamp[=<n>]`           | Each event a write appends to the event log.                                                                                                                                                                     | The nth event is stamped a year after the target's clock.                                                                                                                                                                                                                          |
 | `fail:folder-status-report[=<n>]`  | In `PUT /folders/{id}/status`, after the report is stored and before the transaction commits.                                                                                                                    | The request fails with `SQLITE_IOERR` and its transaction rolls back, so the folder keeps its earlier report.                                                                                                                                                                      |

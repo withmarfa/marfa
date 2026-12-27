@@ -56,11 +56,7 @@ async function register(key: string) {
     { name: "Source reader" },
     key,
   );
-  const value = (await response.json()) as {
-    id: string;
-    last_run: unknown;
-    hold_expires_at: unknown;
-  };
+  const value = (await response.json()) as { id: string };
   return { ...value, status: response.status, key };
 }
 async function fixture(expiresAt?: string) {
@@ -193,8 +189,10 @@ describe("source-owned inbound continuity", () => {
         register(successorKey.key),
         register(successorKey.key),
       ]);
-      expect(answers.map((a) => a.status).sort()).toEqual([200, 201]);
-      expect(answers[0]!.id).toBe(answers[1]!.id);
+      expect(answers.map((a) => [a.status, a.id])).toEqual([
+        [200, old.id],
+        [200, old.id],
+      ]);
       const successor = answers[0]!;
       expect(
         (
@@ -207,8 +205,6 @@ describe("source-owned inbound continuity", () => {
         ).status,
       ).toBe(401);
       expect(await holders(source)).toEqual([successor.id]);
-      expect(successor.last_run).toBeNull();
-      expect(successor.hold_expires_at).toBeNull();
       expect(await registrationsOf(successorKey.id)).toEqual([successor.id]);
       expect((await listed(successor.id, successor.key)).data).toMatchObject([
         {
@@ -239,18 +235,9 @@ describe("source-owned inbound continuity", () => {
         id: original,
         outcome: "processed",
       });
-      expect((await listed(old.id, server.managementKey)).data).toEqual([]);
-      expect(
-        (await call(`/connectors/${old.id}/endpoints/${endpoint.id}`, "DELETE"))
-          .status,
-      ).toBe(404);
       expect(
         (await send(server.apiUrl, endpoint.path, "after binding")).status,
       ).toBe(202);
-      expect((await call(`/connectors/${old.id}`, "DELETE")).status).toBe(200);
-      expect(
-        (await listed(successor.id, successor.key)).data.map((e) => e.id),
-      ).toEqual([endpoint.id]);
       const lostKey = await mint("discarded-registration-reply");
       await new Promise<void>((resolve, reject) => {
         const req = httpRequest(
@@ -353,16 +340,15 @@ describe("source-owned inbound continuity", () => {
     expect(refused.status).toBe(404);
     expect(codeOf(refused)).toBe("not_found");
     const successor = await register((await mint(source)).key);
-    expect(successor.status).toBe(201);
+    expect(successor.status).toBe(200);
     expect(await ids(successor)).toEqual([taken]);
 
     const rebinding = await arriving();
     const next = await register((await mint(source)).key);
-    expect(next.status).toBe(201);
+    expect(next.status).toBe(200);
     rebinding.finish("d".repeat(100));
     const stored = idOf(await rebinding.answer);
     expect(await ids(next)).toEqual([taken, stored]);
-    expect((await listed(successor.id, server.managementKey)).data).toEqual([]);
   });
   it("preserves retired endpoints and retained bodies after key expiry, and stores once a successor key is minted", async () => {
     await server.restart({
@@ -410,7 +396,7 @@ describe("source-owned inbound continuity", () => {
     expect(revocations.data.data).toHaveLength(1);
     const gap = idOf(await send(server.apiUrl, endpoint.path, "unregistered"));
     const successor = await register(next.key);
-    expect(successor.status).toBe(201);
+    expect(successor.status).toBe(200);
     const inherited = (await listed(successor.id, successor.key)).data;
     expect(inherited.map((e) => e.id).sort()).toEqual(
       [endpoint.id, retired.id].sort(),
@@ -561,8 +547,9 @@ describe("source-owned inbound continuity", () => {
       await server.waitForHold("hold:write", signal);
       await server.clearFault("hold:write");
       const admitted = await control;
-      expect(admitted.status).toBe(201);
-      expect(await holders(source)).toEqual([admitted.id]);
+      expect(admitted.status).toBe(200);
+      expect(await holders(source)).toEqual([old.id]);
+      expect(await registrationsOf(live.id)).toEqual([old.id]);
       expect(await registrationAudits(live.id)).toBe(1);
       expect((await send(server.apiUrl, endpoint.path, "control")).status).toBe(
         202,

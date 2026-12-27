@@ -1,3 +1,4 @@
+mod purged_links;
 pub mod read_only;
 mod request;
 mod store;
@@ -17,9 +18,10 @@ use super::items;
 use super::query::bad_cursor;
 use super::refusal::{Code, Refusal, Result};
 use super::unit::Unit;
-use crate::app::clock::Stamp;
+use crate::app::clock::{BEHIND_MS, Stamp};
+pub use purged_links::PurgedLink;
 pub use read_only::{ReadOnly, Registry};
-pub use request::{Batch, Lookup, Register, Replace, Run, Take, released};
+pub use request::{Batch, Lookup, Register, Replace, Run, Take, link, released};
 pub(crate) use request::{Fields, Stray, invalid, missing, required, text};
 pub(crate) use store::{Registration, agreements_on};
 
@@ -41,15 +43,21 @@ fn held(expires_at: Option<&str>) -> Refusal {
 }
 
 pub(crate) fn source_held(tx: &Transaction<'_>, source: &str) -> Result<bool> {
-    Ok(store::kept_for(tx, source)? || super::inbound::kept_for(tx, source)?)
+    store::kept_for(tx, source)
 }
 
 pub(crate) fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
     store::sources(tx)
 }
 
-pub(crate) fn registered_for(tx: &Transaction<'_>, source: &str) -> Result<bool> {
-    store::names_source(tx, source)
+pub(crate) fn keep_purged_links(unit: &Unit<'_, '_>, item_id: &str) -> Result<()> {
+    let caller = &unit.caller;
+    let purged_by = caller.is_plugin_connector().then(|| caller.own_source());
+    purged_links::keep(unit.tx(), item_id, purged_by, &unit.at)
+}
+
+pub(crate) fn drop_purged_links(tx: &Transaction<'_>, item_id: &str) -> Result<()> {
+    purged_links::drop_item(tx, item_id)
 }
 
 pub(crate) fn find(tx: &Transaction<'_>, id: &str) -> Result<Registration> {
@@ -130,33 +138,28 @@ pub async fn register(app: &App, caller: &Caller, request: Register) -> Result<(
         if super::connector_hosts::record_of_key(tx, &key.id)?.is_none() {
             return Err(Refusal::plugin_install_required());
         }
-        let description = request.description.as_deref();
-        let (id, created) = match store::by_key(tx, &key.id)? {
+        let declared = store::Declared {
+            key_id: &key.id,
+            name: &request.name,
+            description: request.description.as_deref(),
+            read_only_types: &request.read_only_types,
+            at: &unit.at,
+        };
+        // A source is one live key's at a time (`api_keys_held_source`), so a registration under
+        // another key is an ended key's.
+        let (id, created) = match store::of_source(tx, &key.source)? {
             Some(standing) => {
-                store::replace(
-                    tx,
-                    &standing.id,
-                    &request.name,
-                    description,
-                    &request.read_only_types,
-                    &unit.at,
-                )?;
+                store::replace(tx, &standing.id, &declared)?;
+                if standing.key_id != key.id {
+                    store::clear_hold(tx, &standing.id)?;
+                    super::connector_control::expect_from(tx, &key.source, &unit.at)?;
+                }
                 (standing.id, false)
             }
             None => {
                 let id = uuid::Uuid::now_v7().to_string();
-                store::insert(
-                    tx,
-                    &store::Fresh {
-                        id: &id,
-                        key_id: &key.id,
-                        source: &key.source,
-                        name: &request.name,
-                        description,
-                        declared: &request.read_only_types,
-                        at: &unit.at,
-                    },
-                )?;
+                store::insert(tx, &id, &key.source, &declared)?;
+                super::inbound::bind(tx, &key.source, &id)?;
                 (id, true)
             }
         };
@@ -166,7 +169,6 @@ pub async fn register(app: &App, caller: &Caller, request: Register) -> Result<(
             Some(json!({ "name": request.name, "created": created })),
         )?;
         let registration = find(tx, &id)?;
-        super::inbound::bind(tx, &registration.source, &registration.id)?;
         Ok((created, registration_json(tx, &registration, &unit.at)?))
     })
     .await
@@ -189,22 +191,46 @@ pub enum Reason {
     Failed(Option<String>),
     Problems(Vec<String>),
     Quiet,
+    NotStarted { host: String },
 }
 
 pub struct Concern {
-    pub id: String,
+    pub reference: String,
     pub name: String,
     pub reasons: Vec<Reason>,
 }
 
 pub fn concerns(tx: &Transaction<'_>, at: &str) -> Result<Vec<Concern>> {
-    let now = Stamp::read(at)?.ms();
+    let now = Stamp::read(at)?;
+    // Setting a clock right moves it back by seconds, and word that came just before then still counts.
+    let ahead = now.plus_ms(BEHIND_MS)?;
+    let silent = |heard: &[Option<Stamp>]| {
+        heard
+            .iter()
+            .flatten()
+            .filter(|at| **at <= ahead)
+            .max()
+            .is_none_or(|latest| now.ms() - latest.ms() > housekeeping::DAY_MS)
+    };
     let mut found = Vec::new();
-    for registration in store::newest_first(tx)? {
-        let run = store::last_run(tx, &registration.id)?;
+    for expected in super::connector_control::expected(tx)? {
+        let Some(registration) = store::of_source(tx, &expected.source)? else {
+            if !expected.paused && silent(&[expected.from]) {
+                found.push(Concern {
+                    reference: expected.plugin.clone(),
+                    name: expected.plugin,
+                    reasons: vec![Reason::NotStarted {
+                        host: expected.host,
+                    }],
+                });
+            }
+            continue;
+        };
         let mut reasons = Vec::new();
-        if let Some(run) = run.as_ref().filter(|run| run.outcome == "failed") {
-            reasons.push(Reason::Failed(run.error.clone()));
+        if let Some(run) =
+            store::last_run(tx, &registration.id)?.filter(|run| run.outcome == "failed")
+        {
+            reasons.push(Reason::Failed(run.error));
         }
         let problems: Vec<String> = problems(tx, &registration)?
             .into_iter()
@@ -213,21 +239,20 @@ pub fn concerns(tx: &Transaction<'_>, at: &str) -> Result<Vec<Concern>> {
         if !problems.is_empty() {
             reasons.push(Reason::Problems(problems));
         }
-        let mut heard = [
-            Some(registration.registered_at.as_str()),
-            registration.last_heartbeat_at.as_deref(),
-            run.as_ref().map(|run| run.reported_at.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        .map(|at| Stamp::read(at).map(Stamp::ms));
-        let latest = heard.try_fold(i64::MIN, |latest, at| at.map(|at| latest.max(at)))?;
-        if now - latest > housekeeping::DAY_MS {
+        let reported = store::last_reported_by(tx, &registration.id, ahead)?;
+        let read = |at: Option<&str>| at.map(Stamp::read).transpose();
+        let heard = [
+            expected.from,
+            read(Some(&registration.registered_at))?,
+            read(registration.last_heartbeat_at.as_deref())?,
+            read(reported.as_deref())?,
+        ];
+        if !expected.paused && silent(&heard) {
             reasons.push(Reason::Quiet);
         }
         if !reasons.is_empty() {
             found.push(Concern {
-                id: registration.id,
+                reference: registration.id,
                 name: registration.name,
                 reasons,
             });
@@ -278,34 +303,43 @@ pub(crate) fn remove_in(unit: &Unit<'_, '_>, id: &str) -> Result<i64> {
         .require_connector_key_or_manager(&registration.key_id)?;
     let runs = store::run_count(unit.tx(), id)?;
     store::delete(unit.tx(), id)?;
+    super::connector_control::expect_from(unit.tx(), &registration.source, &unit.at)?;
     unit.audit("connector", id, Some(json!({ "name": registration.name })))?;
     Ok(runs)
 }
 
-pub(crate) fn remove_hosted_of_source(unit: &Unit<'_, '_>, source: &str) -> Result<Vec<String>> {
-    let mut removed = Vec::new();
-    for registration in store::hosted_of_source(unit.tx(), source)? {
-        store::delete(unit.tx(), &registration.id)?;
-        unit.audit_also(
-            DELETED,
-            "connector",
-            &registration.id,
-            Some(json!({ "name": registration.name })),
-        )?;
-        removed.push(registration.id);
-    }
-    Ok(removed)
+pub(crate) fn remove_of_source(unit: &Unit<'_, '_>, source: &str) -> Result<Option<String>> {
+    let Some(registration) = store::of_source(unit.tx(), source)? else {
+        return Ok(None);
+    };
+    store::delete(unit.tx(), &registration.id)?;
+    unit.audit_also(
+        DELETED,
+        "connector",
+        &registration.id,
+        Some(json!({ "name": registration.name })),
+    )?;
+    Ok(Some(registration.id))
 }
 
 pub(crate) fn registration_of_key(tx: &Transaction<'_>, key_id: &str) -> Result<Option<String>> {
     Ok(store::by_key(tx, key_id)?.map(|registration| registration.id))
 }
 
-pub(crate) fn kept_of_source(tx: &Transaction<'_>, source: &str) -> Result<(bool, i64)> {
-    Ok((
-        store::document(tx, source)?.is_some(),
-        store::agreement_counts(tx, source)?.0,
-    ))
+pub struct Kept {
+    pub state: bool,
+    pub agreements: i64,
+    pub purged_links: i64,
+}
+
+impl Kept {
+    pub fn of(tx: &Transaction<'_>, source: &str) -> Result<Kept> {
+        Ok(Kept {
+            state: store::document(tx, source)?.is_some(),
+            agreements: store::agreement_counts(tx, source)?.0,
+            purged_links: purged_links::count(tx, source)?,
+        })
+    }
 }
 
 fn summary(registration: &Registration) -> Value {
@@ -319,10 +353,9 @@ fn summary(registration: &Registration) -> Value {
 
 pub struct Deletion {
     pub connector: Value,
-    pub held: Option<super::inbound::Held>,
+    pub held: super::inbound::Held,
     pub runs: i64,
-    pub state_kept: bool,
-    pub agreements_kept: i64,
+    pub stays: Kept,
     digest: String,
 }
 
@@ -348,18 +381,14 @@ pub(crate) fn deletion(tx: &Transaction<'_>, caller: &Caller, id: &str) -> Resul
     for type_id in &registration.read_only_types {
         fingerprint.text(type_id);
     }
-    fingerprint.flag(held.is_some());
-    if let Some(held) = &held {
-        held.bind(&mut fingerprint);
-    }
+    held.bind(&mut fingerprint);
     let mut connector = summary(&registration);
     connector["description"] = registration.description.clone().into();
     connector["read_only_types"] = registration.read_only_types.clone().into();
     Ok(Deletion {
         connector,
         runs: store::run_count(tx, &registration.id)?,
-        state_kept: store::document(tx, &registration.source)?.is_some(),
-        agreements_kept: store::agreement_counts(tx, &registration.source)?.0,
+        stays: Kept::of(tx, &registration.source)?,
         held,
         digest: fingerprint.finish(),
     })
@@ -439,17 +468,14 @@ pub async fn runs(app: &App, caller: &Caller, id: String, window: Window) -> Res
             return Err(not_found());
         }
         let after = match &window.after {
-            Some((reported, seq)) => Some((
-                reported.as_str(),
-                seq.parse::<i64>().map_err(|_| bad_cursor())?,
-            )),
+            Some((_, seq)) => Some(seq.parse().map_err(|_| bad_cursor())?),
             None => None,
         };
         let mut page = store::runs_page(tx, &id, after, window.limit + 1)?;
         let more = page.len() as i64 > window.limit;
         page.truncate(usize::try_from(window.limit).unwrap_or(usize::MAX));
         let next = match page.last().filter(|_| more) {
-            Some(last) => Some(window.next(&secret, &last.reported_at, &last.seq.to_string())?),
+            Some(last) => Some(window.next(&secret, "", &last.seq.to_string())?),
             None => None,
         };
         let data: Vec<Value> = page.iter().map(run_json).collect();
@@ -544,6 +570,7 @@ pub(crate) fn clear_in(unit: &Unit<'_, '_>, id: &str) -> Result<usize> {
         .require_connector_key_or_manager(&registration.key_id)?;
     let state = store::clear_document(tx, &registration.source)?;
     let agreements = store::clear_agreements(tx, &registration.source)?;
+    let purged_links = purged_links::drop_source(tx, &registration.source)?;
     unit.audit(
         "connector",
         id,
@@ -551,6 +578,7 @@ pub(crate) fn clear_in(unit: &Unit<'_, '_>, id: &str) -> Result<usize> {
             "source": registration.source,
             "state": state,
             "agreements": agreements,
+            "purged_links": purged_links,
         })),
     )?;
     Ok(agreements)
@@ -562,6 +590,7 @@ pub struct Clearing {
     pub problems: usize,
     pub agreements: i64,
     pub waiting: i64,
+    pub purged_links: i64,
     digest: String,
 }
 
@@ -591,6 +620,7 @@ pub(crate) fn clearing(tx: &Transaction<'_>, caller: &Caller, id: &str) -> Resul
         }
     }
     store::bind_agreements(tx, &registration.source, &mut fingerprint)?;
+    let purged_links = purged_links::bind(tx, &registration.source, &mut fingerprint)?;
     let (agreements, waiting) = store::agreement_counts(tx, &registration.source)?;
     Ok(Clearing {
         connector: summary(&registration),
@@ -598,6 +628,7 @@ pub(crate) fn clearing(tx: &Transaction<'_>, caller: &Caller, id: &str) -> Resul
         problems: document.as_ref().map_or(0, |held| held.problems.len()),
         agreements,
         waiting,
+        purged_links,
         digest: fingerprint.finish(),
     })
 }
@@ -643,6 +674,7 @@ fn agreement_json(agreement: &store::Agreement) -> Value {
         "item_id": agreement.item_id,
         "waiting": agreement.waiting,
         "record": agreement.record,
+        "link": agreement.link,
         "updated_at": agreement.updated_at,
     })
 }
@@ -679,16 +711,20 @@ pub async fn write_agreements(
                 &row.item_id,
                 row.waiting,
                 &printed(&row.record)?,
+                row.link.as_deref(),
                 &unit.at,
             )?;
             written += 1;
         }
         for item_id in &request.clear {
-            if !readable(tx, &unit.caller, item_id)? {
-                skipped_clear.push(item_id.clone());
+            if readable(tx, &unit.caller, item_id)? {
+                cleared += store::drop_agreement(tx, &registration.source, item_id)?;
                 continue;
             }
-            cleared += store::drop_agreement(tx, &registration.source, item_id)?;
+            match purged_links::drop_one(tx, &registration.source, item_id)? {
+                0 => skipped_clear.push(item_id.clone()),
+                dropped => cleared += dropped,
+            }
         }
         skipped_set.extend(skipped_clear);
         Ok(json!({ "written": written, "cleared": cleared, "skipped": skipped_set }))
@@ -707,20 +743,24 @@ pub async fn lookup_agreements(
         caller.require_own_connector_key(&registration.key_id)?;
         request.checked()?;
         let mut named = HashSet::new();
-        let mut data = Vec::new();
+        let (mut data, mut purged) = (Vec::new(), Vec::new());
         for item_id in request
             .item_ids
             .iter()
             .filter(|id| named.insert(id.as_str()))
         {
-            if !readable(tx, caller, item_id)? {
+            if readable(tx, caller, item_id)? {
+                let held = store::agreement_of(tx, &registration.source, item_id)?;
+                data.extend(held.as_ref().map(agreement_json));
                 continue;
             }
-            if let Some(agreement) = store::agreement_of(tx, &registration.source, item_id)? {
-                data.push(agreement_json(&agreement));
-            }
+            let kept = purged_links::of(tx, &registration.source, item_id)?;
+            purged.extend(
+                kept.filter(|kept| kept.restored_at.is_none())
+                    .map(|kept| kept.json()),
+            );
         }
-        Ok(json!({ "data": data }))
+        Ok(json!({ "data": data, "purged": purged }))
     })
     .await
 }
@@ -759,16 +799,45 @@ pub async fn list_agreements(
     .await
 }
 
+pub async fn list_purged_links(
+    app: &App,
+    caller: &Caller,
+    id: String,
+    window: Window,
+) -> Result<Value> {
+    let secret = app.cursor_secret.clone();
+    reading(app, caller, move |tx, caller, _| {
+        let registration = find(tx, &id)?;
+        caller.require_own_connector_key(&registration.key_id)?;
+        let after = window
+            .after
+            .as_ref()
+            .map(|(purged, item)| (purged.as_str(), item.as_str()));
+        let mut page = purged_links::page(tx, &registration.source, after, window.limit + 1)?;
+        let more = page.len() as i64 > window.limit;
+        page.truncate(usize::try_from(window.limit).unwrap_or(usize::MAX));
+        let next = match page.last().filter(|_| more) {
+            Some(last) => Some(window.next(&secret, &last.purged_at, &last.item_id)?),
+            None => None,
+        };
+        let data: Vec<Value> = page.iter().map(PurgedLink::listed).collect();
+        Ok(json!({ "data": data, "next_cursor": next }))
+    })
+    .await
+}
+
 #[derive(Default)]
 pub struct Archived {
     pub states: Vec<(String, serde_json::Map<String, serde_json::Value>)>,
     pub agreements: Vec<(String, store::Agreement)>,
+    pub purged_links: Vec<(String, PurgedLink)>,
 }
 
 pub fn archived(tx: &rusqlite::Transaction<'_>) -> super::refusal::Result<Archived> {
     Ok(Archived {
         states: store::documents(tx)?,
         agreements: store::every_agreement(tx)?,
+        purged_links: purged_links::every(tx)?,
     })
 }
 
@@ -804,14 +873,32 @@ pub fn restore_agreement(
     item_id: &str,
     waiting: bool,
     record: &serde_json::Map<String, serde_json::Value>,
+    link: Option<&str>,
     at: &str,
 ) -> super::refusal::Result<bool> {
     if super::items::type_of(tx, item_id)?.is_none() || holds_agreement(tx, source, item_id)? {
         return Ok(false);
     }
     let record = serde_json::Value::Object(record.clone()).to_string();
-    store::put_agreement(tx, source, item_id, waiting, &record, at)?;
+    store::put_agreement(tx, source, item_id, waiting, &record, link, at)?;
     Ok(true)
+}
+
+pub fn holds_purged_link(
+    tx: &rusqlite::Transaction<'_>,
+    source: &str,
+    item_id: &str,
+) -> super::refusal::Result<bool> {
+    Ok(purged_links::of(tx, source, item_id)?.is_some())
+}
+
+pub fn restore_purged_link(
+    tx: &rusqlite::Transaction<'_>,
+    source: &str,
+    held: &PurgedLink,
+    at: &str,
+) -> super::refusal::Result<bool> {
+    purged_links::restore(tx, source, held, at)
 }
 
 #[cfg(test)]

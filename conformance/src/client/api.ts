@@ -36,6 +36,7 @@ import type {
   ConnectorRewriteRequest,
   ConnectorAgreementsInput,
   ConnectorAgreementsWritten,
+  PurgedLinkRow,
   ConnectorHoldTaken,
   ConnectorRow,
   ConnectorRun,
@@ -1639,10 +1640,31 @@ export class MarfaClient {
   async lookupConnectorAgreements(
     id: string,
     itemIds: string[],
-  ): Promise<ApiResponse<{ data: ConnectorAgreementRow[] }>> {
-    return this.request<{ data: ConnectorAgreementRow[] }>(
-      `/connectors/${id}/agreements/lookup`,
-      { method: "POST", body: { item_ids: itemIds } },
+  ): Promise<
+    ApiResponse<{ data: ConnectorAgreementRow[]; purged: PurgedLinkRow[] }>
+  > {
+    return this.request<{
+      data: ConnectorAgreementRow[];
+      purged: PurgedLinkRow[];
+    }>(`/connectors/${id}/agreements/lookup`, {
+      method: "POST",
+      body: { item_ids: itemIds },
+    });
+  }
+
+  async listPurgedLinks(
+    id: string,
+    query: { limit?: number; cursor?: string } = {},
+  ): Promise<
+    ApiResponse<PaginatedResult<PurgedLinkRow & { restored_at: string | null }>>
+  > {
+    const params = new URLSearchParams();
+    for (const [name, value] of Object.entries(query)) {
+      if (value !== undefined) params.set(name, String(value));
+    }
+    const search = params.toString();
+    return this.request(
+      `/connectors/${id}/agreements/purged${search === "" ? "" : `?${search}`}`,
     );
   }
 

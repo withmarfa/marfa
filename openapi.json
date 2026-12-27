@@ -7701,12 +7701,12 @@
           },
           "key_id": {
             "type": "string",
-            "description": "The ID of the API key the connector registered under.",
+            "description": "The ID of the API key the connector last registered with. It changes when a later key for the plugin registers.",
             "example": "01a1011c-6264-7f44-88f4-78dde6c478dc"
           },
           "source": {
             "type": "string",
-            "description": "The source of that key. The connector's state document and agreements belong to this source."
+            "description": "The source of that key. The connector's state document, agreements and purged links belong to this source."
           },
           "name": {
             "type": "string",
@@ -7721,7 +7721,7 @@
           },
           "registered_at": {
             "type": "string",
-            "description": "When the connector first registered.",
+            "description": "When the connector first registered. A later key keeps it.",
             "example": "2026-10-03T09:30:00.000Z"
           },
           "updated_at": {
@@ -7933,7 +7933,7 @@
             "items": {
               "$ref": "#/components/schemas/ConnectorRun"
             },
-            "description": "The runs, newest reported first."
+            "description": "The runs, last reported first."
           },
           "next_cursor": {
             "type": [
@@ -7959,7 +7959,7 @@
           },
           "connector_id": {
             "type": "string",
-            "description": "The ID of the current connector registration for the endpoint's source.",
+            "description": "The ID of the registration of the endpoint's connector.",
             "example": "01a1011d-cf52-76e6-a56e-b54cda26b54a"
           },
           "label": {
@@ -8345,6 +8345,14 @@
             "additionalProperties": {},
             "description": "The connector's own record of the item, as it wrote it."
           },
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The ID of the item's record at the service, as the connector wrote it. Marfa keeps it if the item is purged. `null` when the connector wrote none.",
+            "example": "record-1042"
+          },
           "updated_at": {
             "type": "string",
             "description": "When the agreement was last written.",
@@ -8355,6 +8363,7 @@
           "item_id",
           "waiting",
           "record",
+          "link",
           "updated_at"
         ],
         "description": "An agreement is a connector's record of what it and its vendor last agreed about one item."
@@ -8382,6 +8391,91 @@
           "next_cursor"
         ],
         "description": "One page of a connector's agreements."
+      },
+      "PurgedLink": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The ID of the item that was purged.",
+            "example": "01a1012c-0b4e-7d95-9c27-5a8e1f3b6d40"
+          },
+          "link": {
+            "type": "string",
+            "description": "The `link` the item's agreement held when the item was purged.",
+            "example": "record-1041"
+          },
+          "purged_at": {
+            "type": "string",
+            "description": "When the item was purged, in UTC.",
+            "example": "2026-10-05T14:12:08.000Z"
+          }
+        },
+        "required": [
+          "item_id",
+          "link",
+          "purged_at"
+        ],
+        "description": "A purged link is the `link` of an agreement whose item was purged. It says which record the connector had agreed, not that the record is to be deleted."
+      },
+      "ListedPurgedLink": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The ID of the item that was purged.",
+            "example": "01a1012c-0b4e-7d95-9c27-5a8e1f3b6d40"
+          },
+          "link": {
+            "type": "string",
+            "description": "The `link` the item's agreement held when the item was purged.",
+            "example": "record-1041"
+          },
+          "purged_at": {
+            "type": "string",
+            "description": "When the item was purged, in UTC.",
+            "example": "2026-10-05T14:12:08.000Z"
+          },
+          "restored_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When a restore brought the purged link, or `null` when this instance purged the item. Delete nothing at the service for a restored one: nobody asked this instance to.",
+            "example": null
+          }
+        },
+        "required": [
+          "item_id",
+          "link",
+          "purged_at",
+          "restored_at"
+        ],
+        "description": "A purged link as a listing gives it, with whether this instance purged the item."
+      },
+      "PurgedLinkPage": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListedPurgedLink"
+            },
+            "description": "The purged links, the one purged longest ago first."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last."
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "description": "One page of a connector's purged links."
       },
       "FolderSummaryPage": {
         "type": "object",
@@ -8477,11 +8571,11 @@
               "file",
               "unavailable"
             ],
-            "description": "health: degraded or down; job: run failed; connector: failing or quiet; folder: sync issues; key: expiring; webhook: failing; backup: needs a look; setting: secret to set; clock: ahead or behind; fault: recent; file: damaged; unavailable: no answer."
+            "description": "health: degraded or down; job: run failed; connector: failing or silent; folder: sync issues; key: expiring; webhook: failing; backup: needs a look; setting: secret to set; clock: ahead or behind; fault: recent; file: damaged; unavailable: no answer."
           },
           "reference": {
             "type": "string",
-            "description": "A component, job, connector, folder, key or webhook ID, an unanswered check, a backup concern, like `store`, a secret to set, `clock_ahead` or `clock_behind`, a fault's kind and place, such as `database:POST /items/{id}`, `damaged`, or `other`."
+            "description": "A component, job, connector, folder, key or webhook ID, a plugin's name, an unanswered check, a backup concern like `store`, a secret to set, `clock_ahead` or `clock_behind`, a fault's kind and place (`database:GET /items`), `damaged`, or `other`."
           },
           "title": {
             "type": "string",
@@ -15516,7 +15610,7 @@
                     "items": {
                       "type": "string"
                     },
-                    "description": "The IDs of the connector registrations under the source that Marfa deleted."
+                    "description": "The ID of the connector's registration Marfa deleted. Empty if it had none."
                   }
                 },
                 "required": [
@@ -15571,12 +15665,18 @@
                     "type": "integer",
                     "minimum": 0,
                     "description": "How many agreements the source keeps."
+                  },
+                  "purged_links": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "How many purged links the source keeps."
                   }
                 },
                 "required": [
                   "source",
                   "state",
-                  "agreements"
+                  "agreements",
+                  "purged_links"
                 ],
                 "additionalProperties": false,
                 "description": "What stays of the plugin's connector with its source, or `null` for a plugin with no connector."
@@ -16545,7 +16645,7 @@
                     "string",
                     "null"
                   ],
-                  "description": "The ID of the registration the connector's current key made, or `null`.",
+                  "description": "The ID of the registration, once the connector's current key has registered. `null` before that.",
                   "example": "01a1fa32-7c10-7a55-a0e4-1b8d3f6c2e90"
                 },
                 "key_minted": {
@@ -17861,7 +17961,7 @@
               "string",
               "null"
             ],
-            "description": "The ID of the registration the connector's current key made, or `null`.",
+            "description": "The ID of the registration, once the connector's current key has registered. `null` before that.",
             "example": "01a1fa32-7c10-7a55-a0e4-1b8d3f6c2e90"
           },
           "paused": {
@@ -19139,7 +19239,7 @@
               "string",
               "null"
             ],
-            "description": "The record's match key, or `null` when the import has none.",
+            "description": "The record's match key, or `null` when the import has none. A key of more than 200 characters is cut to its first 200 and an ellipsis.",
             "example": "D-1007"
           },
           "note": {
@@ -19225,7 +19325,7 @@
               "properties": {
                 "header": {
                   "type": "string",
-                  "description": "A header of the file.",
+                  "description": "A header of the file. A header of more than 200 characters is cut to its first 200 and an ellipsis, and an import can name the column by either.",
                   "example": "Amount"
                 },
                 "to": {
@@ -19278,7 +19378,7 @@
               "properties": {
                 "header": {
                   "type": "string",
-                  "description": "A header of the file.",
+                  "description": "A header of the file. A header of more than 200 characters is cut to its first 200 and an ellipsis, and an import can name the column by either.",
                   "example": "Closed"
                 },
                 "column": {
@@ -19323,13 +19423,13 @@
                     "string",
                     "null"
                   ],
-                  "description": "The record's match key, or `null`.",
+                  "description": "The record's match key, or `null`. A key of more than 200 characters is cut to its first 200 and an ellipsis.",
                   "example": "D-1001"
                 },
                 "values": {
                   "type": "object",
                   "additionalProperties": {},
-                  "description": "The values the new record would hold."
+                  "description": "The values the new record would hold. A text of more than 200 characters, or a list or an object of more than 200 in JSON, is given as its first 200 and an ellipsis."
                 }
               },
               "required": [
@@ -19340,7 +19440,7 @@
               "additionalProperties": false,
               "description": "One new record and the values it would hold."
             },
-            "description": "The first new records, up to 5, with their values."
+            "description": "The first new records with their values, up to 5, and fewer where they come to more than 8 MiB of JSON."
           },
           "records": {
             "type": "array",
@@ -19357,7 +19457,7 @@
                     "string",
                     "null"
                   ],
-                  "description": "The record's match key, or `null`.",
+                  "description": "The record's match key, or `null`. A key of more than 200 characters is cut to its first 200 and an ellipsis.",
                   "example": "D-1001"
                 },
                 "outcome": {
@@ -19381,10 +19481,10 @@
                         "example": "amount"
                       },
                       "in_marfa": {
-                        "description": "The value Marfa holds now."
+                        "description": "The value Marfa holds now. A text of more than 200 characters, or a list or an object of more than 200 in JSON, is given as its first 200 and an ellipsis."
                       },
                       "from_file": {
-                        "description": "The value the file gives."
+                        "description": "The value the file gives. A text of more than 200 characters, or a list or an object of more than 200 in JSON, is given as its first 200 and an ellipsis."
                       }
                     },
                     "required": [
@@ -19423,7 +19523,7 @@
               "additionalProperties": false,
               "description": "What the import would do with one record."
             },
-            "description": "What would happen to each record, in the file's order, up to the first 1,000."
+            "description": "What would happen to each record, in the file's order, up to the first 1,000, and fewer where they come to more than 8 MiB of JSON."
           },
           "records_total": {
             "type": "integer",
@@ -19432,7 +19532,7 @@
           },
           "records_listed": {
             "type": "boolean",
-            "description": "`true` if `records` lists every record, `false` if it stops at 1,000."
+            "description": "`true` if `records` lists every record, `false` if it stops before the last one."
           },
           "link_counts": {
             "type": "object",
@@ -19748,7 +19848,7 @@
               "links_not_written"
             ],
             "additionalProperties": false,
-            "description": "How many records each list holds in all, which a list may show only in part."
+            "description": "How many records each list holds in all. A list shows up to its first 1,000, and fewer where the lists come to more than 8 MiB of JSON between them."
           }
         },
         "required": [
@@ -19769,7 +19869,7 @@
           },
           "message": {
             "type": "string",
-            "description": "Why the transfer failed, for a person to read. Absent when `withheld` is `true`, because it can quote the file or the records it shows.",
+            "description": "Why the transfer failed, for a person to read. A message of more than 4,000 characters is cut to its first 4,000 and an ellipsis. Absent when `withheld` is `true`, because it can quote the file or the records it shows.",
             "example": "The workbook has several sheets. Name one."
           }
         },
@@ -25820,7 +25920,7 @@
         },
         "responses": {
           "200": {
-            "description": "Returns the items found and the tombstones purges left for the keys named. A key that an item holds again has no tombstone. You get no tombstones if you can read only subtypes of `type`.",
+            "description": "Returns the items found and the tombstones purges left for the keys named. A key that an item holds again has no tombstone. You get no tombstones if you can read only subtypes of `type`. A connector that reaches `type` only through its mapping gets only the tombstones under its own `source`, and none by `links`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -43676,7 +43776,7 @@
           "Plugins"
         ],
         "summary": "Remove a plugin",
-        "description": "Removes a plugin's install record. Its types and edge types stay, with their items, edges and provenance. A plugin with a connector loses its key and registrations; its source keeps its state and agreements.",
+        "description": "Removes a plugin's install record. Its types and edge types stay, with their items, edges and provenance. A plugin with a connector loses its key and registration; its source keeps its state, agreements and purged links.",
         "security": [
           {
             "bearerAuth": []
@@ -66396,7 +66496,7 @@
           "Connectors"
         ],
         "summary": "Register a connector",
-        "description": "Registers the key a connector host minted for a plugin's connector and returns it. Repeating it replaces its name, description and `read_only_types` and keeps its ID. A later key for the plugin inherits its source's inbound endpoints and deliveries.",
+        "description": "Registers the key a connector host minted for a plugin's connector and returns it. A connector has one registration: registering again, even with a later key, replaces its name, description and `read_only_types` and keeps its ID, runs and endpoints.",
         "security": [
           {
             "bearerAuth": []
@@ -66440,7 +66540,7 @@
         },
         "responses": {
           "200": {
-            "description": "Returns the existing connector with its name, description and `read_only_types` replaced. Its `id` and `registered_at` don't change.",
+            "description": "Returns the existing connector with its name, description and `read_only_types` replaced. Its `id`, `registered_at`, runs, endpoints and deliveries stay. If an earlier key held it, `key_id` is now yours and that key's hold is gone.",
             "content": {
               "application/json": {
                 "schema": {
@@ -67214,7 +67314,7 @@
           "Connectors"
         ],
         "summary": "Delete a connector",
-        "description": "Deletes the connector, its runs and hold, and its inbound endpoints with every delivery they stored. Its state document and agreements stay with its source, for a later key with the same source.",
+        "description": "Deletes the connector, its runs and hold, and its inbound endpoints with every delivery they stored. Its state document, agreements and purged links stay with its source, for a later key with the same source.",
         "security": [
           {
             "bearerAuth": []
@@ -69260,7 +69360,7 @@
             }
           },
           "404": {
-            "description": "- `connector_not_found`: no connector has this ID, or its key isn't one a connector host minted for a plugin's connector.",
+            "description": "- `connector_not_found`: no connector has this ID.",
             "content": {
               "application/json": {
                 "schema": {
@@ -69509,7 +69609,7 @@
             }
           },
           "404": {
-            "description": "- `connector_not_found`: no connector has this ID, or its key isn't one a connector host minted for a plugin's connector.",
+            "description": "- `connector_not_found`: no connector has this ID.",
             "content": {
               "application/json": {
                 "schema": {
@@ -70317,7 +70417,7 @@
           "Connector state"
         ],
         "summary": "Delete a connector's state",
-        "description": "Deletes the state document, current problems and every agreement of the connector's source, which every registration of that source reads. No hold is needed.",
+        "description": "Deletes the state document, current problems, every agreement and every purged link of the connector's source, which its next key would otherwise read. No hold is needed.",
         "security": [
           {
             "bearerAuth": []
@@ -70676,6 +70776,16 @@
                           "type": "object",
                           "additionalProperties": {},
                           "description": "The connector's record of the item: a JSON object of at most 16 KiB serialized."
+                        },
+                        "link": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "minLength": 1,
+                          "maxLength": 16384,
+                          "description": "The ID of the item's record at the service. It can't hold a NUL character. If the item is purged, Marfa keeps it for the connector until you clear it. Leave it out, or send `null`, to keep nothing.",
+                          "example": "record-1042"
                         }
                       },
                       "required": [
@@ -70695,7 +70805,7 @@
                       "maxLength": 200
                     },
                     "maxItems": 500,
-                    "description": "The IDs of items whose agreements to remove. Leave it out to remove none."
+                    "description": "The IDs of items whose agreements to remove, or of purged items whose purged links to remove. Leave it out to remove none."
                   }
                 },
                 "required": [
@@ -70720,14 +70830,14 @@
                     },
                     "cleared": {
                       "type": "integer",
-                      "description": "How many agreements Marfa removed."
+                      "description": "How many agreements and purged links Marfa removed."
                     },
                     "skipped": {
                       "type": "array",
                       "items": {
                         "type": "string"
                       },
-                      "description": "The IDs Marfa skipped, in the order named, `set` first. An ID is skipped if no stored item has it or it names an item you can't read. A trashed item counts as stored."
+                      "description": "The IDs Marfa skipped, in the order named, `set` first. An ID is skipped if no stored item has it or it names an item you can't read. A trashed item counts as stored, and so does a purged link in `clear`."
                     }
                   },
                   "required": [
@@ -71094,6 +71204,7 @@
                       "record": {
                         "remote_version": 3
                       },
+                      "link": "record-1042",
                       "updated_at": "2026-10-03T10:06:20.766Z"
                     }
                   ],
@@ -71315,7 +71426,7 @@
           "Connector state"
         ],
         "summary": "Look up connector agreements",
-        "description": "Looks up the agreements of the named items and returns those that exist, each item once, in the order you first named it. An item you can't read is left out.",
+        "description": "Looks up the agreements of the named items, and the purged links of those this instance purged. Each item comes once, in the order you first named it. An item you can't read is left out.",
         "security": [
           {
             "bearerAuth": []
@@ -71372,7 +71483,7 @@
         },
         "responses": {
           "200": {
-            "description": "Returns the agreements.",
+            "description": "Returns the agreements and the purged links.",
             "content": {
               "application/json": {
                 "schema": {
@@ -71384,10 +71495,18 @@
                         "$ref": "#/components/schemas/ConnectorAgreement"
                       },
                       "description": "The agreements found. This list never pages."
+                    },
+                    "purged": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PurgedLink"
+                      },
+                      "description": "The purged links of the named items. An item this instance purged is here if its agreement held a `link` and you haven't cleared it. A purge by the connector's own key, or while its plugin isn't installed, keeps none."
                     }
                   },
                   "required": [
-                    "data"
+                    "data",
+                    "purged"
                   ]
                 },
                 "example": {
@@ -71398,7 +71517,15 @@
                       "record": {
                         "remote_version": 3
                       },
+                      "link": "record-1042",
                       "updated_at": "2026-10-03T10:06:20.766Z"
+                    }
+                  ],
+                  "purged": [
+                    {
+                      "item_id": "01a1012c-0b4e-7d95-9c27-5a8e1f3b6d40",
+                      "link": "record-1041",
+                      "purged_at": "2026-10-05T14:12:08.000Z"
                     }
                   ]
                 }
@@ -71566,6 +71693,282 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RequestTooLargeRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalErrorRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "503": {
+            "description": "`write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again. While a restore runs, `details.reason` is `restore_running`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteContentionRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "507": {
+            "description": "`insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsufficientStorageRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/connectors/{id}/agreements/purged": {
+      "get": {
+        "operationId": "listPurgedLinks",
+        "tags": [
+          "Connector state"
+        ],
+        "summary": "List purged links",
+        "description": "Returns the links kept from the agreements of the source's purged items, those a restore brought included, the one purged longest ago first.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The ID of the connector."
+            },
+            "required": true,
+            "description": "The ID of the connector.",
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50,
+              "description": "The maximum number of results to return."
+            },
+            "required": false,
+            "description": "The maximum number of results to return.",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "The `next_cursor` from the previous page. Leave it out to get the first page."
+            },
+            "required": false,
+            "description": "The `next_cursor` from the previous page. Leave it out to get the first page.",
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Returns a page of purged links.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgedLinkPage"
+                },
+                "example": {
+                  "data": [
+                    {
+                      "item_id": "01a1012c-0b4e-7d95-9c27-5a8e1f3b6d40",
+                      "link": "record-1041",
+                      "purged_at": "2026-10-05T14:12:08.000Z",
+                      "restored_at": null
+                    }
+                  ],
+                  "next_cursor": null
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "400": {
+            "description": "- `validation_error`: a query parameter is unknown or invalid, or `cursor` is malformed or came from another listing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "403": {
+            "description": "- `forbidden`: your credential isn't the connector's own key. Management permission does not authorize connector activity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "404": {
+            "description": "- `connector_not_found`: no connector has this ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorNotFoundRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "412": {
+            "description": "`contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractMismatchRefusal"
                 }
               }
             },
@@ -90470,6 +90873,14 @@
                       "type": "number",
                       "description": "How many connector agreements Marfa skipped because the instance holds no such item or already holds an agreement for it."
                     },
+                    "connector_purged_links_added": {
+                      "type": "number",
+                      "description": "How many purged links Marfa stored, for connectors to read and clear."
+                    },
+                    "connector_purged_links_skipped": {
+                      "type": "number",
+                      "description": "How many purged links Marfa skipped because the archive or the instance holds the item, or the instance already holds a purged link for it."
+                    },
                     "app_vendors_added": {
                       "type": "number",
                       "description": "How many vendor bindings Marfa stored, each giving an `app.<vendor>` namespace to the app that holds it."
@@ -90555,6 +90966,8 @@
                     "connector_states_skipped",
                     "connector_agreements_added",
                     "connector_agreements_skipped",
+                    "connector_purged_links_added",
+                    "connector_purged_links_skipped",
                     "app_vendors_added",
                     "app_vendors_skipped",
                     "rows_imported",
@@ -90610,6 +91023,8 @@
                   "connector_states_skipped": 0,
                   "connector_agreements_added": 0,
                   "connector_agreements_skipped": 0,
+                  "connector_purged_links_added": 0,
+                  "connector_purged_links_skipped": 0,
                   "app_vendors_added": 0,
                   "app_vendors_skipped": 0,
                   "rows_imported": 0,
@@ -91992,6 +92407,14 @@
                       "type": "number",
                       "description": "How many connector agreements Marfa skipped because the instance holds no such item or already holds an agreement for it."
                     },
+                    "connector_purged_links_added": {
+                      "type": "number",
+                      "description": "How many purged links Marfa stored, for connectors to read and clear."
+                    },
+                    "connector_purged_links_skipped": {
+                      "type": "number",
+                      "description": "How many purged links Marfa skipped because the archive or the instance holds the item, or the instance already holds a purged link for it."
+                    },
                     "app_vendors_added": {
                       "type": "number",
                       "description": "How many vendor bindings Marfa stored, each giving an `app.<vendor>` namespace to the app that holds it."
@@ -92097,6 +92520,8 @@
                     "connector_states_skipped",
                     "connector_agreements_added",
                     "connector_agreements_skipped",
+                    "connector_purged_links_added",
+                    "connector_purged_links_skipped",
                     "app_vendors_added",
                     "app_vendors_skipped",
                     "rows_imported",
@@ -92151,6 +92576,8 @@
                   "connector_states_skipped": 0,
                   "connector_agreements_added": 0,
                   "connector_agreements_skipped": 0,
+                  "connector_purged_links_added": 0,
+                  "connector_purged_links_skipped": 0,
                   "app_vendors_added": 0,
                   "app_vendors_skipped": 0,
                   "rows_imported": 0,
@@ -92809,7 +93236,7 @@
     },
     {
       "name": "Connector state",
-      "description": "What the instance keeps for a connector's source: its hold, its state document and its agreements.",
+      "description": "What the instance keeps for a connector's source: its hold, its state document, its agreements and its purged links.",
       "x-operation-order": [
         "takeConnectorHold",
         "releaseConnectorHold",
@@ -92820,7 +93247,8 @@
         "deleteConnectorState",
         "writeConnectorAgreements",
         "listConnectorAgreements",
-        "lookupConnectorAgreements"
+        "lookupConnectorAgreements",
+        "listPurgedLinks"
       ]
     },
     {

@@ -618,33 +618,25 @@ When the server removes a plugin with a connector, the server MUST revoke the ke
 
 ### `plugins/remove-connector-registration`
 
-When the server removes a plugin with a connector, the server MUST delete in the same write every connector registration of the connector's source that a key a connector host minted made, as `DELETE /connectors/{id}` deletes one, with its runs, its hold and its inbound endpoints.
+When the server removes a plugin with a connector, the server MUST delete in the same write the registration of the connector's source, as `DELETE /connectors/{id}` deletes one, with its runs, its hold and its inbound endpoints.
 
-**Tests:** `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`, `compliance/connector-older-registration.test.ts › is kept, with its source, when its source's plugin is removed, which deletes the registrations of keys a host minted`.
-
-### `plugins/remove-connector-keeps-older`
-
-When the server removes a plugin with a connector, the server MUST keep every connector registration of the connector's source that a key no connector host minted made, with its runs and its hold, and with the inbound endpoints of its source where it holds the source.
-
-**Reason:** the plugin did not make it, so removing the plugin does not remove it, and an owner deletes it with `DELETE /connectors/{id}`. A source's inbound endpoints go with the registration that holds the source (`inbound-webhooks/endpoints-go-with-it`), so a host-minted registration that took the source from the older one takes the source's endpoints with it when the plugin goes.
-
-**Tests:** `compliance/connector-older-registration.test.ts › is kept, with its source, when its source's plugin is removed, which deletes the registrations of keys a host minted`, `› keeps its runs, its hold and its endpoints when its source's plugin is removed and the plugin's key holds no registration`.
+**Tests:** `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`, `compliance/connector-successor.test.ts › keeps one registration as its connector moves to another host and its host is removed, and starts another once the plugin is installed again`.
 
 ### `plugins/remove-connector-keeps`
 
-When the server removes a plugin with a connector, the server MUST keep the state document and the agreements of the connector's source and the items written under it.
+When the server removes a plugin with a connector, the server MUST keep the state document, the agreements and the purged links of the connector's source and the items written under it.
 
 **Reason:** they belong to the source, as `connectors/delete-keeps-state` keeps them, so the plugin installed again takes them up.
 
-**Tests:** `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`.
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`, `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`.
 
 ### `plugins/remove-connector-answer`
 
-When the server removes a plugin with a connector, the server MUST answer `removed.connector` with its `source`, the `key_id` of the key it revoked or `null`, and `registrations` listing the `id` of each registration it deleted, and `kept.connector` with its `source`, `state` saying whether the source keeps a state document and `agreements` counting its agreements.
+When the server removes a plugin with a connector, the server MUST answer `removed.connector` with its `source`, the `key_id` of the key it revoked or `null`, and `registrations` listing the `id` of each registration it deleted, and `kept.connector` with its `source`, `state` saying whether the source keeps a state document, `agreements` counting its agreements and `purged_links` counting its purged links.
 
 **Reason:** an app's removal sheet shows what goes and what stays.
 
-**Tests:** `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`.
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`, `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`.
 
 ### `plugins/remove-no-connector`
 
@@ -892,7 +884,7 @@ If a valid credential other than a host's key sends `GET /connector-hosts/self`,
 
 ### `plugins/host-self`
 
-When a host's key sends `GET /connector-hosts/self`, the server MUST answer `200` with the host's `id` and `name`, and `connectors` listing, for each plugin whose connector is assigned to the host, its `plugin`, `version`, `fingerprint`, its connector section as `connector`, `registration_id` naming the registration the connector's current key made or `null`, `key_minted`, `key_id` naming its live minted key or `null`, `sandbox_start_sequence` as `plugins/host-sandbox-sequence` gives it, and `paused`, `run_requested_at` and `run_every_minutes` as `plugins/control-read` gives them.
+When a host's key sends `GET /connector-hosts/self`, the server MUST answer `200` with the host's `id` and `name`, and `connectors` listing, for each plugin whose connector is assigned to the host, its `plugin`, `version`, `fingerprint`, its connector section as `connector`, `registration_id` naming the registration the connector's current key holds or `null`, `key_minted`, `key_id` naming its live minted key or `null`, `sandbox_start_sequence` as `plugins/host-sandbox-sequence` gives it, and `paused`, `run_requested_at` and `run_every_minutes` as `plugins/control-read` gives them.
 
 **Reason:** a host skips starting a connector the owner paused, starts one the owner asked to run now, and starts each at the interval in force.
 
@@ -924,7 +916,7 @@ When the server deletes a type that a plugin brought, the server MUST remove in 
 
 When the server mints a connector's key for its host, the server MUST revoke in the same write the key it minted for that connector before.
 
-**Reason:** the source is unique among live keys, and the new key registers as `connectors/register-successor` says.
+**Reason:** the source is unique among live keys, and the new key takes the source's registration over as `connectors/register-takes-over` says.
 
 **Tests:** `compliance/connector-hosts.test.ts › revokes the connector key a host minted when it mints again, and when the connector moves to another host or is unassigned`.
 
@@ -1224,7 +1216,7 @@ If the server cannot read the record or the declared settings of one plugin's co
 
 **Reason:** one record that a hand edit or a fault left unreadable does not hide what else needs the owner.
 
-**Tests:** `compliance/connector-settings.test.ts › lists every other entry when the record or settings of one plugin's connector do not read, the unreadable secret of a connector that reads among them`.
+**Tests:** `compliance/connector-settings.test.ts › lists every other entry when the record or settings of one plugin's connector do not read, the unreadable secret of a connector that reads among them`, `compliance/connector-attention.test.ts › judges each connector when the times in another's record do not read`.
 
 ## A connector's sign-in
 
@@ -1974,7 +1966,7 @@ When a plugin's connector key reads or writes an item of one of its connector's 
 
 ### `plugins/reach-cascade`
 
-When a connector key, which is a plugin's connector key or any key that holds a connector registration, moves an item to the bin, restores it from the bin or purges it, the server MUST carry with it no item the key could not itself write through that door, and no item the cascade reaches only through one, leaving each where it is.
+When a plugin's connector key moves an item to the bin, restores it from the bin or purges it, the server MUST carry with it no item the key could not itself write through that door, and no item the cascade reaches only through one, leaving each where it is.
 
 **Reason:** a cascade follows edges the owner made too, such as their child of the connector's item or their comment on it. An item the connector could not move itself does not go with the connector's, whichever door it uses and whatever type it is, so the owner's items go only where the owner opened them (`plugins/reach-owner-write`). The server decides it on the items as they stand in the write that moves them.
 
@@ -2008,7 +2000,7 @@ If a plugin's connector key creates an item of an enabled kind's `target_type` t
 
 While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, when the key sends `GET /items/{id}`, `GET /items/{id}/edges`, `GET /items/{id}/backrefs`, `GET /items/{id}/versions`, `GET /items/{id}/extensions`, `GET /items/{id}/extensions/{namespace}`, `GET /items/{id}/tables`, `GET /items/{id}/tables/{table}/rows`, `GET /items/{id}/tables/{table}/rows/{row}`, `GET /items/{id}/tables/{table}/totals`, `GET /items/{id}/tables/{table}/batches`, `POST /items/lookup` or `POST /items/bulk-get` for an item of that type whose `source` is its own, the server MUST find the item as it would were that type granted read in its type map.
 
-**Reason:** a connector reads its own items back to update them, with the edges it reads from them (`plugins/reach-edges-own`), and their versions, extensions and table rows, which it writes as it writes the item. It also lists and counts them (`plugins/reach-list-own`), exports them (`transfers/export-own-source`), finds them by title and by bytes (`items/titles-scope`, `items/blobs-scope`), follows their events (`plugins/reach-events-own`), keeps their agreements (`plugins/reach-agreements-own`) and settles their tombstones (`plugins/reach-tombstones-own`). Every other door, among them search, the summaries, `GET /export`, a folder, the MCP tools that only read (`plugins/reach-mcp-reads`) and the copy stream a working copy follows, answers the type as the key's type map reaches it.
+**Reason:** a connector reads its own items back to update them, with the edges it reads from them (`plugins/reach-edges-own`), and their versions, extensions and table rows, which it writes as it writes the item. It also lists and counts them (`plugins/reach-list-own`), exports them (`transfers/export-own-source`), finds them by title and by bytes (`items/titles-scope`, `items/blobs-scope`), follows their events (`plugins/reach-events-own`), keeps their agreements (`plugins/reach-agreements-own`), and looks up and settles their tombstones (`plugins/reach-tombstones-lookup`, `plugins/reach-tombstones-own`). Every other door, among them search, the summaries, `GET /export`, a folder, the MCP tools that only read (`plugins/reach-mcp-reads`) and the copy stream a working copy follows, answers the type as the key's type map reaches it.
 
 **Tests:** `compliance/connector-reach.test.ts › creates, updates, tags, links, fills the table of, trashes, restores and purges its own items on its mapped target type`, `› reads an edge from its own item of the mapped type on every edge door, and never one from the owner's item into its own`, `› reads the versions, extensions and table rows of its own item of the mapped type, and answers the owner's item of that type as one it cannot read`, `compliance/transfers-export-mapped.test.ts › exports only its own items of the mapped type, by type and by view, never the owner's it lists, where the owner's key exports both`.
 
@@ -2068,6 +2060,30 @@ While a plugin's connector key's mapping holds an enabled kind whose `target_typ
 
 **Tests:** `compliance/connector-reach.test.ts › settles the tombstones of its own purged items of the mapped type by source and natural key, and none by link or under another source`, `› lists its own items of the mapped type page by page and none of the owner's, which the owner lists beside them, and lists, streams and settles none once the kind is off`.
 
+### `plugins/reach-tombstones-lookup`
+
+While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, when the key sends `POST /items/lookup` naming that type and its own source as `source`, the server MUST answer `tombstones` as it would were that type granted read in its type map.
+
+**Reason:** the connector tells an item the owner purged from one Marfa never had in the request that finds its items. Left out without a word, a tombstone reads as an item to make again.
+
+**Tests:** `compliance/connector-reach.test.ts › looks up the tombstones of its own purged items of the mapped type by source and natural key, and none by link or under another source`.
+
+### `plugins/reach-tombstones-lookup-other`
+
+While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, when the key sends `POST /items/lookup` naming that type and a `source` other than its own, the server MUST answer `tombstones` as an empty list.
+
+**Reason:** the tombstones under another source tell what someone else purged. `owner_items` opens the owner's items to the key (`plugins/reach-owner-read`), and never what they left.
+
+**Tests:** `compliance/connector-reach.test.ts › looks up the tombstones of its own purged items of the mapped type by source and natural key, and none by link or under another source`, `compliance/connector-reach-owner.test.ts › looks up none of the tombstones the owner's items leave with the choice on, where the lookup found the items`.
+
+### `plugins/reach-tombstones-lookup-links`
+
+While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, when the key sends `POST /items/lookup` naming that type and `links`, the server MUST answer `tombstones` as an empty list.
+
+**Reason:** a link's tombstone names no source, so the server cannot tell the key's own from the owner's.
+
+**Tests:** `compliance/connector-reach.test.ts › looks up the tombstones of its own purged items of the mapped type by source and natural key, and none by link or under another source`.
+
 ### `plugins/reach-agreements-own`
 
 While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, when the key sends `POST /connectors/{id}/agreements`, `POST /connectors/{id}/agreements/lookup` or `GET /connectors/{id}/agreements` and an id it names or an agreement it reads is for an item of that type whose `source` is its own, the server MUST answer that item as it would were that type granted read in its type map.
@@ -2104,6 +2120,22 @@ While a rewrite request the connector has not cleared names an enabled kind, whe
 
 **Tests:** `compliance/connector-reach.test.ts › lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`.
 
+### `plugins/reach-former-tombstones`
+
+While a rewrite request the connector has not cleared names an enabled kind, when the plugin's connector key sends `POST /items/lookup` naming a type that kind was mapped onto before (`plugins/mapping-former-target`), the server MUST answer `tombstones` as `plugins/reach-tombstones-lookup`, `plugins/reach-tombstones-lookup-other` and `plugins/reach-tombstones-lookup-links` answer them on a mapped target type.
+
+**Reason:** the owner can purge an item that waits to be moved, and the connector must not make it again on the kind's new target. It makes nothing on the type it leaves, so it settles no tombstone there (`items/tombstone-settle-grant`).
+
+**Tests:** `compliance/connector-reach.test.ts › looks up the tombstones of its own purged items of the former target type while a rewrite is open, never another source's, and settles none`.
+
+### `plugins/reach-former-events`
+
+While a rewrite request the connector has not cleared names an enabled kind, when the plugin's connector key holds open `GET /events` without `copy=true`, the server MUST send it the events of a type that kind was mapped onto before as `plugins/reach-events-own` sends those of a mapped target type.
+
+**Reason:** the owner can change, trash or purge an item that waits to be moved, and the connector carries that to its service.
+
+**Tests:** `compliance/connector-reach.test.ts › streams the events of its own items of the former target type while a rewrite is open and never the owner's or another source's, settled by a later event`.
+
 ### `plugins/reach-former-agreements`
 
 While a rewrite request the connector has not cleared names an enabled kind, when the plugin's connector key sends `POST /connectors/{id}/agreements`, `POST /connectors/{id}/agreements/lookup` or `GET /connectors/{id}/agreements` and an id it names or an agreement it reads is for an item of a type that kind was mapped onto before whose `source` is its own, the server MUST answer that item as `plugins/reach-agreements-own` answers an item of a mapped target type.
@@ -2134,11 +2166,11 @@ When the connector clears the last rewrite request naming a kind (`plugins/rewri
 
 **Reason:** a cleared request says the move is done, so the reach it opened ends with it.
 
-**Tests:** `compliance/connector-reach.test.ts › lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`, `› sets, looks up, lists and clears the agreement of its own item on the former target type while a rewrite is open, keeps it through its move, skips it once the request is cleared, and answers it again once the kind is mapped back`.
+**Tests:** `compliance/connector-reach.test.ts › lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`, `› sets, looks up, lists and clears the agreement of its own item on the former target type while a rewrite is open, keeps it through its move, skips it once the request is cleared, and answers it again once the kind is mapped back`, `› looks up the tombstones of its own purged items of the former target type while a rewrite is open, never another source's, and settles none`.
 
 ### `plugins/reach-owner-source`
 
-The server MUST treat an item as one of the owner's items only while no connector holds its `source`: it is not an installed plugin's connector's source, not a source a plugin's connector key claims, not the source or a claimed source of a connector registration's key, and not a source that keeps a connector's state document, an agreement or an inbound endpoint.
+The server MUST treat an item as one of the owner's items only while no connector holds its `source`: it is not an installed plugin's connector's source, not a source a plugin's connector key claims, not the source or a claimed source of a connector registration's key, and not a source that keeps a connector's state document, an agreement, a purged link or an inbound endpoint.
 
 **Reason:** an item written by a key, an app or an import, or under no named source, is the owner's, and an item a connector brought stays that connector's, after its plugin is removed too.
 
@@ -2310,11 +2342,11 @@ The owner pauses a plugin's connector, resumes it, asks it to run now, or sets h
 
 ### `plugins/control-read`
 
-When a caller holding `connectors.manage`, or the plugin's connector key, sends `GET /plugins/{name}/connector` for an installed plugin with a `connector`, the server MUST answer `200` with `plugin`, `source`, `host`, `registration` naming the registration the connector's current key made or `null`, `paused`, `run_requested_at`, `mapping_version` as `GET /plugins/{name}/connector/mapping` gives `version`, `rewrites` holding the number of rewrite requests waiting, and `previews` holding the number of mapping previews pending, `host_sandbox` as `plugins/host-sandbox-current` gives it, `run_every_minutes` holding the interval in force, `run_every_minutes_default` holding the plugin's declared interval or 15, `run_every_minutes_set` holding the owner's choice or `null`, and `held_sources` holding every source a connector holds (`plugins/reach-owner-source`), sorted in ascending code-point order.
+When a caller holding `connectors.manage`, or the plugin's connector key, sends `GET /plugins/{name}/connector` for an installed plugin with a `connector`, the server MUST answer `200` with `plugin`, `source`, `host`, `registration` naming the registration the connector's current key holds or `null`, `paused`, `run_requested_at`, `mapping_version` as `GET /plugins/{name}/connector/mapping` gives `version`, `rewrites` holding the number of rewrite requests waiting, and `previews` holding the number of mapping previews pending, `host_sandbox` as `plugins/host-sandbox-current` gives it, `run_every_minutes` holding the interval in force, `run_every_minutes_default` holding the plugin's declared interval or 15, `run_every_minutes_set` holding the owner's choice or `null`, and `held_sources` holding every source a connector holds (`plugins/reach-owner-source`), sorted in ascending code-point order.
 
 **Reason:** a connector checks one door each run, and an app draws the connector's page from the same answer.
 
-**Tests:** `compliance/connector-control.test.ts › stores a pause, a resume and a run request, answering each on the connector's door and to its host`, `› answers the interval in force, the plugin's default and the owner's choice, and gives the host the interval in force`, `› lists every source a connector holds in code-point order: another connector's, a claimed one, and one a state document, an agreement or an inbound endpoint keeps`.
+**Tests:** `compliance/connector-control.test.ts › stores a pause, a resume and a run request, answering each on the connector's door and to its host`, `› answers the interval in force, the plugin's default and the owner's choice, and gives the host the interval in force`, `› lists every source a connector holds in code-point order: another connector's, a claimed one, and one a state document, an agreement, a purged link or an inbound endpoint keeps`.
 
 ### `plugins/control-read-permission`
 

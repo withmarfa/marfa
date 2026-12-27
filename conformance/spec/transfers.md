@@ -198,6 +198,92 @@ If a file has more than 16384 columns, then the server MUST end the transfer as 
 
 **Tests:** `compliance/transfers-limits.test.ts › fails a file of more than 16384 columns with too_many_columns and saves nothing`.
 
+### `transfers/workbook-arrays-limit`
+
+If the array formulas of a sheet cover more than 5000000 cells of the rows it holds, counting a cell once for each formula that covers it, then the server MUST end the transfer as `failed` with the error code `too_many_cells` and save no record.
+
+**Reason:** the work a sheet asks for stays in proportion to what it holds.
+
+**Tests:** `compliance/transfers-edges.test.ts › fails a workbook whose array formulas cover more than 5000000 cells between them with too_many_cells and saves nothing`.
+
+### `transfers/workbook-opened-limit`
+
+If the styles, shared texts, sheets and names of an Excel file would take more than 536870912 bytes of memory to open, then the server MUST end the transfer as `failed` with the error code `workbook_too_big` and save no record.
+
+**Reason:** a few bytes of a file can ask for a style that takes hundreds, and a server on a small machine keeps serving while it reads one.
+
+**Tests:** `compliance/transfers-edges.test.ts › fails a workbook that would take too much memory to open with workbook_too_big and saves nothing`.
+
+### `transfers/workbook-text-limit`
+
+If a tag, the text of a cell or the text of a name in an Excel file is longer than 2097152 bytes as the file writes it, with any tags and comments inside the text, then the server MUST end the transfer as `failed` with the error code `workbook_too_big` and save no record.
+
+**Tests:** `compliance/transfers-edges.test.ts › reads a workbook with a tag or a cell of 2097152 bytes, and fails one with a byte more with workbook_too_big and saves nothing`, `› counts the comments inside the text of a cell or a name of a workbook with the text`.
+
+### `transfers/json-values-limit`
+
+If the cells of a file that go to a field or a column, and the values inside the JSON lists and objects that the text of those cells holds, come to more than 5000000, then the server MUST end the transfer as `failed` with the error code `too_many_cells` and save no record.
+
+**Tests:** `compliance/transfers-edges.test.ts › fails a file whose cells hold more than 5000000 values in their JSON lists with too_many_cells and saves nothing`.
+
+### `transfers/json-file-values-limit`
+
+If the values in a JSON or JSON Lines file, counting each field of a record and each value inside its lists and objects but not the record itself, come to more than 5000000, then the server MUST end the transfer as `failed` with the error code `too_many_cells` and save no record.
+
+**Tests:** `compliance/transfers-edges.test.ts › fails a JSON or JSON Lines file of more than 5000000 values with too_many_cells and saves nothing`.
+
+### `transfers/record-values-limit`
+
+If the cells of one record that go to a field or a column, and the values inside their lists and objects, come to more than 1000000, then the server MUST list that record alone as refused.
+
+**Reason:** a record is sent whole, and the server holds it a few times over while it writes it.
+
+**Tests:** `compliance/transfers-edges.test.ts › saves a record of 1000000 values, and refuses one of a value more alone, from a cell and from a JSON file`.
+
+### `transfers/memory-limit`
+
+If an import and the previews that are open would hold more than 2147483648 bytes in memory between them once the file is read, with what Marfa holds of the records it names, then the server MUST end the transfer as `failed` with the error code `too_much_text` and save no record.
+
+**Reason:** what an import holds can be many times its file, and a server on a small machine keeps serving while it holds a preview.
+
+**Tests:** `compliance/transfers-edges.test.ts › fails an import that would hold more than 2147483648 bytes in memory with too_much_text and saves nothing`.
+
+### `transfers/large-item-unnamed`
+
+While Marfa holds an item under the import's name that no record of the file matches, the server MUST import the file whatever the size of that item.
+
+**Tests:** `compliance/transfers-edges.test.ts › refuses only the record of an item too large to compare, names its key, and imports past one that no record names`.
+
+### `transfers/large-item-refused`
+
+If Marfa's answer that holds the item a record of the file matches, with its tags and, where the import links, the first page of its edges of each type, comes to more than 2000000 values, then the server MUST list that record alone as refused.
+
+**Reason:** a record is compared with the whole item, and what an import holds has a limit.
+
+**Tests:** `compliance/transfers-edges.test.ts › refuses only the record of an item too large to compare, names its key, and imports past one that no record names`.
+
+### `transfers/large-item-reason`
+
+When the server refuses a record because the item it matches is too large to compare, the server MUST name the record's key in the reason.
+
+**Tests:** `compliance/transfers-edges.test.ts › refuses only the record of an item too large to compare, names its key, and imports past one that no record names`.
+
+### `transfers/error-message-cut`
+
+If the message of a transfer's error would be longer than 4000 characters, then the server MUST answer its first 4000 characters and an ellipsis.
+
+**Reason:** a message can quote the file, whose names and texts have no limit of their own.
+
+**Tests:** `compliance/transfers-edges.test.ts › cuts the message of an error to 4000 characters, and counts the columns it has no room to name`.
+
+### `transfers/read-time-limit`
+
+If the server has not fetched and read a file within five minutes, then the server MUST end the transfer as `failed` with the error code `read_too_long` and save no record.
+
+**Reason:** one transfer runs at a time, so a read without end, or a store that sends the file slowly, would hold back every other.
+
+**Tests:** `compliance/transfers-edges.test.ts › fails a file that is not read within the time a read may take with read_too_long, saves nothing and reads the next`, `› fails a file that its store does not send in time with read_too_long`.
+
 ### `transfers/workbook-values`
 
 When an Excel cell holds a date, or a formula with a result the file saved, the server MUST read the date as an ISO date and the formula as its saved result.
@@ -220,9 +306,9 @@ If a header of the file goes to no field of the type or column of the table, and
 
 ### `transfers/column-unmatched-named`
 
-If a header of the file goes to no field of the type or column of the table, and the import neither maps nor skips it, then the server MUST name the header in the error's `message`.
+If a header of the file goes to no field of the type or column of the table, and the import neither maps nor skips it, then the server MUST name the header in the error's `message`, or count it among those the message has no room to name.
 
-**Tests:** `cli/transfer-files.test.ts › refuses a column that matches no column of the table until it is mapped or skipped, and names it`.
+**Tests:** `cli/transfer-files.test.ts › refuses a column that matches no column of the table until it is mapped or skipped, and names it`, `compliance/transfers-edges.test.ts › cuts the message of an error to 4000 characters, and counts the columns it has no room to name`.
 
 ### `transfers/map`
 
@@ -241,6 +327,52 @@ Where an import's `skip` names a header, the server MUST write none of the heade
 Where an import's `skip` names a header, the server MUST list the header in the preview's `columns` with `to` as `null`.
 
 **Tests:** `cli/transfer-files.test.ts › refuses a column that matches no column of the table until it is mapped or skipped, and names it`.
+
+### `transfers/header-cut`
+
+If a header of the file is longer than 200 characters, then the server MUST show its first 200 characters and an ellipsis in the preview and in the reasons of a record.
+
+**Tests:** `compliance/transfers-edges.test.ts › shows a long header cut in the preview, and maps, skips and matches a column by the header as it is shown`.
+
+### `transfers/header-named-cut`
+
+When an import names a column by a header as the preview shows it cut, and one header of the file alone is cut to that, the server MUST read it as the whole header.
+
+**Reason:** a person picks a column from the preview, which is where an app reads the headers from.
+
+**Tests:** `compliance/transfers-edges.test.ts › shows a long header cut in the preview, and maps, skips and matches a column by the header as it is shown`.
+
+### `transfers/preview-key-cut`
+
+If a record's key is longer than 200 characters, then the server MUST show its first 200 characters and an ellipsis in the preview and in the report.
+
+**Tests:** `compliance/transfers-edges.test.ts › shows a long key and long values cut in the preview and the report, and saves and matches them whole`.
+
+### `transfers/preview-value-cut`
+
+If a text in a preview's `samples` or `changes` is longer than 200 characters, or a list or an object there is longer than 200 characters as JSON, then the server MUST show its first 200 characters and an ellipsis in its place.
+
+**Tests:** `compliance/transfers-edges.test.ts › shows a long key and long values cut in the preview and the report, and saves and matches them whole`.
+
+### `transfers/preview-cut-whole-written`
+
+When an import whose preview shows a key or a value cut is confirmed, the server MUST match by the whole key and save the whole value.
+
+**Tests:** `compliance/transfers-edges.test.ts › shows a long key and long values cut in the preview and the report, and saves and matches them whole`.
+
+### `transfers/preview-size`
+
+If the entries of a preview's `records` or `samples` would come to more than 8388608 bytes of JSON, then the server MUST end that list before the entry that passes it.
+
+**Reason:** a preview is held, stored and answered whole, each time it is read.
+
+**Tests:** `compliance/transfers-edges.test.ts › ends the lists of a preview and a report where they come to 8388608 bytes, and still counts every record`.
+
+### `transfers/report-size`
+
+If the entries of a report's lists of records would come to more than 8388608 bytes of JSON between them, then the server MUST end the lists before the entry that passes it.
+
+**Tests:** `compliance/transfers-edges.test.ts › ends the lists of a preview and a report where they come to 8388608 bytes, and still counts every record`.
 
 ### `transfers/new-table-kinds`
 
@@ -266,6 +398,12 @@ If a value in the file does not fit the field or column it goes to, then the ser
 
 **Tests:** `cli/transfer-files.test.ts › refuses each record whose value does not fit its column, and says which, while it saves the others`.
 
+### `transfers/value-refused-cut`
+
+When the server quotes a value of the file in a record's reasons, the server MUST quote at most the value's first 200 characters.
+
+**Tests:** `compliance/transfers-edges.test.ts › quotes the first 200 characters of a long value in a record's reasons`.
+
 ### `transfers/workbook-refused`
 
 If an Excel cell holds an error, or a formula the file saved no result for, then the server MUST list that record alone as refused.
@@ -279,6 +417,28 @@ If an Excel cell holds an error, or a formula the file saved no result for, then
 If an Excel cell holds an error, or a formula the file saved no result for, then the server MUST name the column and the reason in the record's reasons.
 
 **Tests:** `cli/transfer-files.test.ts › reads an Excel date and a formula's saved result, and refuses an error cell with its reason while it saves the other record`.
+
+### `transfers/workbook-array-refused`
+
+If an Excel file saved no result for an array formula, then the server MUST list as refused each record with a cell that the formula covers and the file holds no value for.
+
+**Reason:** the file names the formula in the first of its cells alone, so the others look empty when they are not.
+
+**Tests:** `compliance/transfers-edges.test.ts › refuses each record that an array formula with no saved result covers, and reads the results of one that saved them`.
+
+### `transfers/workbook-array-first`
+
+If an Excel file saved a result for the first cell of an array formula and holds no other cell that the formula covers, then the server MUST list as refused each record with one of those other cells.
+
+**Reason:** a program that writes the formula without running it can give its first cell a made-up result and leave out the rest, and an empty value would hide that.
+
+**Tests:** `compliance/transfers-edges.test.ts › refuses the records an array formula covers past a first cell that alone has a result, and leaves a blank that the file leaves out beside other results`.
+
+### `transfers/workbook-formula-shown`
+
+When the server names a formula the file saved no result for in a record's reasons, the server MUST show at most the formula's first 200 characters.
+
+**Tests:** `compliance/transfers-edges.test.ts › names a formula with no saved result by its first 200 characters`.
 
 ### `transfers/date-two-ways`
 
@@ -312,7 +472,7 @@ If two records of the file hold the same key, then the server MUST list each of 
 
 **Reason:** the file does not say which of the two the person means.
 
-**Tests:** `cli/rows-transfer.test.ts › refuses every record whose key repeats in the file, and saves nothing for them`, `cli/items-transfer.test.ts › refuses a name that cannot be a source, and each record whose key repeats in the file`.
+**Tests:** `cli/rows-transfer.test.ts › refuses every record whose key repeats in the file, and saves nothing for them`, `cli/items-transfer.test.ts › refuses a name that cannot be a source, and each record whose key repeats in the file`, `compliance/transfers-edges.test.ts › refuses both records of a key that one of them holds beside too many values or a value too large, and leaves what Marfa holds`.
 
 ### `transfers/key-repeats-named`
 
@@ -374,7 +534,7 @@ If every record of the file already holds what Marfa holds, then the server MUST
 
 ### `transfers/rerun-counted`
 
-If every record of the file already holds what Marfa holds, then the server MUST count each record as `unchanged`.
+If every record of the file already holds what Marfa holds, and none of `transfers/memory-limit`, `transfers/record-values-limit` and `transfers/large-item-refused` applies, then the server MUST count each record as `unchanged`.
 
 **Tests:** `cli/rows-transfer.test.ts › imports the same file again and changes nothing`, `cli/items-transfer.test.ts › imports books under a key and a name twice, and the second time changes nothing`.
 
@@ -825,6 +985,14 @@ When the caller cancels a previewed transfer, the server MUST end it as `cancele
 When the caller cancels a transfer while the server reads its file, the server MUST end the transfer as `canceled` and never answer it as `previewed`.
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › ends a transfer canceled while it reads its file, and never answers previewed`.
+
+### `transfers/cancel-fetching`
+
+When the caller cancels a transfer whose file its store has not sent, the server MUST end the transfer as `canceled` without waiting for the file.
+
+**Reason:** one transfer runs at a time, so a slow store would otherwise hold back every other.
+
+**Tests:** `compliance/transfers-edges.test.ts › ends a transfer canceled while its store has not sent the file, and runs the next`.
 
 ## Who may use a transfer
 

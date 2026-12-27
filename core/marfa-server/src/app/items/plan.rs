@@ -14,7 +14,6 @@ use super::{Door, Item, Mark, is_system, not_found, parsed, rows};
 use crate::app::access::{Caller, Level, Permission};
 use crate::app::base::Base;
 use crate::app::catalog::Catalog;
-use crate::app::connectors;
 use crate::app::edges::write::touching;
 use crate::app::edges::{Edge, Store};
 use crate::app::idempotency::{Claim, Need};
@@ -120,30 +119,19 @@ impl<'c> Gate<'_, 'c> {
         }
     }
 
-    fn carried(&self) -> Result<Carried<'_, '_, 'c>> {
-        Ok(Carried {
+    fn carried(&self) -> Carried<'_, '_, 'c> {
+        Carried {
             gate: self,
-            bound: self.connector_key()?,
+            bound: self.caller.is_plugin_connector(),
             source_alone_only: false,
-        })
+        }
     }
 
-    fn purge_carried(&self, source_alone_only: bool) -> Result<Carried<'_, '_, 'c>> {
-        Ok(Carried {
+    fn purge_carried(&self, source_alone_only: bool) -> Carried<'_, '_, 'c> {
+        Carried {
             source_alone_only,
-            ..self.carried()?
-        })
-    }
-
-    /// Read on the state this write commits.
-    fn connector_key(&self) -> Result<bool> {
-        Ok(match self.caller {
-            Caller::Key(key) => {
-                self.caller.is_plugin_connector()
-                    || connectors::registration_of_key(self.tx, &key.id)?.is_some()
-            }
-            _ => false,
-        })
+            ..self.carried()
+        }
     }
 
     /// For a connector key, only an item it could write itself, decided on the state this write commits.
@@ -505,7 +493,7 @@ fn binned(gate: &Gate<'_, '_>, asked: &[Asked]) -> Result<Plan> {
         .map(|row| gate.binnable(row))
         .collect::<Result<Vec<Item>>>()?;
     let ids: Vec<String> = named.iter().map(|row| row.id.clone()).collect();
-    let closure = graph::closure(&gate.carried()?, &ids)?;
+    let closure = graph::closure(&gate.carried(), &ids)?;
     let moved = out_of_bin(gate.tx, &closure)?;
     let first_named = || ids.first().cloned().unwrap_or_default();
     require_free(gate, &moved, |link| {
@@ -617,7 +605,7 @@ fn purge_walk(
     let mut purging = Vec::new();
     while let Some(item) = waiting.pop_front() {
         let edges = edges_taken(gate.tx, &item.id, &mut taken)?;
-        for link in gate.purge_carried(source_alone_only)?.inbound(&item.id)? {
+        for link in gate.purge_carried(source_alone_only).inbound(&item.id)? {
             if with_hosts(gate, &link.edge_type)
                 && !going.contains(&link.from)
                 && let Some(part) = rows::by_id(gate.tx, &link.from)?
@@ -761,10 +749,15 @@ fn held(tx: &Transaction<'_>, item: &Item) -> Result<Held> {
         feed(&mut digest, table.last_batch.as_bytes());
     }
     counted(&mut digest, agreements.len());
-    for (source, waiting, record) in &agreements {
-        feed(&mut digest, source.as_bytes());
-        feed(&mut digest, &[u8::from(*waiting)]);
-        feed(&mut digest, record.as_bytes());
+    for agreement in &agreements {
+        feed(&mut digest, agreement.source.as_bytes());
+        feed(&mut digest, &[u8::from(agreement.waiting)]);
+        feed(&mut digest, agreement.record.as_bytes());
+        // A link is never empty, so an empty part says there is none.
+        feed(
+            &mut digest,
+            agreement.link.as_deref().unwrap_or_default().as_bytes(),
+        );
     }
     Ok(Held {
         versions: holding.versions,
@@ -824,7 +817,7 @@ pub(super) struct Returning {
 
 fn beneath_marked(gate: &Gate<'_, '_>, row: &Item, mark: &Mark) -> Result<Vec<Item>> {
     let mut found = Vec::new();
-    for id in graph::cascade_reach(&gate.carried()?, &row.id)? {
+    for id in graph::cascade_reach(&gate.carried(), &row.id)? {
         if let Some(below) = rows::by_id(gate.tx, &id)?
             && below.state == "trashed"
             && below
@@ -848,9 +841,9 @@ pub(super) fn returning(gate: &Gate<'_, '_>, row: &Item) -> Result<Vec<Returning
     let taken = match &row.mark {
         Some(mark) => beneath_marked(gate, row, mark)?,
         None => {
-            let reached: Option<HashSet<String>> = if gate.connector_key()? {
+            let reached: Option<HashSet<String>> = if gate.caller.is_plugin_connector() {
                 Some(
-                    graph::cascade_reach(&gate.carried()?, &row.id)?
+                    graph::cascade_reach(&gate.carried(), &row.id)?
                         .into_iter()
                         .collect(),
                 )
@@ -878,7 +871,7 @@ pub(super) fn returning(gate: &Gate<'_, '_>, row: &Item) -> Result<Vec<Returning
     let mut host = row.clone();
     let mut next = 0;
     loop {
-        for link in gate.carried()?.inbound(&host.id)? {
+        for link in gate.carried().inbound(&host.id)? {
             if !with_hosts(gate, &link.edge_type) || seen.contains(&link.from) {
                 continue;
             }
@@ -922,7 +915,7 @@ pub(super) fn late_part(gate: &Gate<'_, '_>, source: &Item, host: &Item) -> Resu
             return Ok(Vec::new());
         }
     }
-    let closure = graph::closure(&gate.carried()?, std::slice::from_ref(&source.id))?;
+    let closure = graph::closure(&gate.carried(), std::slice::from_ref(&source.id))?;
     let moved = out_of_bin(gate.tx, &closure)?;
     require_free(gate, &moved, |_| source.id.clone())?;
     Ok(moved

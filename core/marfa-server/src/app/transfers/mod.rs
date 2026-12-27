@@ -38,8 +38,6 @@ const MINUTE_MS: i64 = 60_000;
 const TOUCH_MINUTES: i64 = 1;
 const CANCEL_WAIT: Duration = Duration::from_secs(15);
 const MIB: i64 = 1024 * 1024;
-// Each list of records in a preview or report is cut here; its counts are whole.
-pub const LISTED: usize = 1000;
 
 pub const STOPPED_BY_RESTART: &str = "The server stopped while this transfer was writing. What was saved before then stands. Records of the request that was being sent may or may not be saved, and are listed as unsettled.";
 
@@ -125,7 +123,7 @@ pub type Replying<'a> = Pin<Box<dyn Future<Output = Answer> + Send + 'a>>;
 
 // The server's own API, reached in process. A request goes through the layers an outside one does, as the caller it names.
 pub trait Door: Send + Sync {
-    fn send<'a>(&'a self, caller: Caller, request: &'a Request) -> Replying<'a>;
+    fn send(&self, caller: Caller, request: Request) -> Replying<'_>;
 }
 
 struct Held {
@@ -243,6 +241,13 @@ impl Transfers {
             .ok()
             .and_then(|mut held| held.remove(id))
             .map(|held| held.machine)
+    }
+
+    // What the previews that are open hold of an import's `MAX_KEPT_BYTES`.
+    fn kept(&self) -> u64 {
+        self.held.lock().map_or(0, |held| {
+            held.values().map(|held| held.machine.held()).sum()
+        })
     }
 
     fn has_unsaved(&self) -> bool {
@@ -424,7 +429,8 @@ fn status(caller: &Caller, held: &store::Transfer) -> Result<Value> {
     Ok(out)
 }
 
-fn answer(transfer: &store::Transfer, withheld: bool) -> Result<Value> {
+// Takes the preview and the report out of the transfer, since either can be large.
+fn answer(transfer: &mut store::Transfer, withheld: bool) -> Result<Value> {
     let mut out = Map::new();
     out.insert("id".into(), json!(transfer.id));
     out.insert("phase".into(), json!(transfer.phase));
@@ -454,13 +460,13 @@ fn answer(transfer: &store::Transfer, withheld: bool) -> Result<Value> {
     if withheld {
         out.insert("withheld".into(), json!(true));
     } else {
-        if let Some(preview) = &transfer.preview {
-            out.insert("preview".into(), preview.clone());
+        if let Some(preview) = transfer.preview.take() {
+            out.insert("preview".into(), preview);
         }
         if !transfer.is_open()
-            && let Some(report) = &transfer.report
+            && let Some(report) = transfer.report.take()
         {
-            out.insert("report".into(), report.clone());
+            out.insert("report".into(), report);
         }
     }
     let error = match &transfer.error {
@@ -553,7 +559,7 @@ fn readable(
 fn seen(
     tx: &rusqlite::Transaction<'_>,
     caller: &Caller,
-    held: &store::Transfer,
+    held: &mut store::Transfer,
     at: &str,
 ) -> Result<Value> {
     if !caller.may_use_transfer(&held.holder, false) {
@@ -689,8 +695,8 @@ pub async fn queue(
                 &id,
                 Some(json!({ "transfer_id": id, "confirm": job.confirm() })),
             )?;
-            let made = store::by_id(tx, &id)?.ok_or_else(not_found)?;
-            let body = seen(tx, &unit.caller, &made, &unit.at)?.to_string();
+            let mut made = store::by_id(tx, &id)?.ok_or_else(not_found)?;
+            let body = seen(tx, &unit.caller, &mut made, &unit.at)?.to_string();
             if let Some(claim) = &claim {
                 idempotency::complete(unit, claim, 202, body.as_bytes())?;
             }
@@ -800,8 +806,8 @@ async fn find(
         .read(move |tx| {
             let at = clock.stamp();
             let caller = caller.current(tx, &at)?;
-            let held = usable(tx, &caller, &id, may_end_any)?;
-            let shown = seen(tx, &caller, &held, &at)?;
+            let mut held = usable(tx, &caller, &id, may_end_any)?;
+            let shown = seen(tx, &caller, &mut held, &at)?;
             Ok((held, shown))
         })
         .await
@@ -933,25 +939,26 @@ pub async fn read(app: &App, caller: &Caller, id: String) -> Result<Value> {
         .read(move |tx| {
             let at = clock.stamp();
             let caller = viewer.current(tx, &at)?;
-            let held = usable(tx, &caller, &asked, false)?;
+            let mut held = usable(tx, &caller, &asked, false)?;
             let writes = caller.narrows_transfer(&held.holder).is_some()
                 || touch_due(&held, recent.as_deref());
-            Ok((writes, seen(tx, &caller, &held, &at)?))
+            Ok((writes, seen(tx, &caller, &mut held, &at)?))
         })
         .await?;
     if !writes {
         return Ok(shown);
     }
+    drop(shown);
     let (caller, clock) = (caller.clone(), app.clock.clone());
     app.db
         .write(Write::own(), move |tx| {
             let at = clock.stamp();
             let caller = caller.current(tx, &at)?;
-            let held = claim(tx, &caller, &id, false)?;
+            let mut held = claim(tx, &caller, &id, false)?;
             if held.phase == store::PREVIEWED {
                 store::touch(tx, &id, &at, not_after.as_deref())?;
             }
-            seen(tx, &caller, &held, &at)
+            seen(tx, &caller, &mut held, &at)
         })
         .await
 }
@@ -966,8 +973,8 @@ pub async fn confirm(app: &App, caller: &Caller, id: String) -> Result<Value> {
                 return Err(not_previewed(&held.phase));
             }
             unit.audit("transfer", &id, Some(json!({ "transfer_id": id })))?;
-            let confirmed = store::by_id(tx, &id)?.ok_or_else(not_found)?;
-            seen(tx, &unit.caller, &confirmed, &unit.at)
+            let mut confirmed = store::by_id(tx, &id)?.ok_or_else(not_found)?;
+            seen(tx, &unit.caller, &mut confirmed, &unit.at)
         })
         .await?;
     app.transfers.wake();
@@ -1002,8 +1009,8 @@ pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
                 }
                 _ => {}
             }
-            let decided = store::by_id(tx, &asked)?.ok_or_else(not_found)?;
-            let shown = seen(tx, &unit.caller, &decided, &unit.at)?;
+            let mut decided = store::by_id(tx, &asked)?.ok_or_else(not_found)?;
+            let shown = seen(tx, &unit.caller, &mut decided, &unit.at)?;
             Ok((decided, shown))
         })
         .await;

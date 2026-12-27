@@ -76,6 +76,15 @@ pub enum Keys {
     },
 }
 
+impl Keys {
+    fn source(&self) -> Option<&str> {
+        match self {
+            Keys::Natural { source, .. } => Some(source),
+            Keys::Links(_) => None,
+        }
+    }
+}
+
 fn check_keys(catalog: &Catalog, type_id: &str, keys: Option<&Keys>) -> Result<()> {
     if !catalog.rules.known(type_id) {
         return Err(

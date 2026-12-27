@@ -566,7 +566,7 @@ describe("what an item holds binds a marfa_purge confirmation", () => {
     expect(await gone(id)).toBe(true);
   });
 
-  it("refuses a confirmation when a connector wrote an agreement on the item while it was in the trash", async () => {
+  it("refuses a confirmation when a connector wrote an agreement on the item, or changed its link, while it was in the trash", async () => {
     const held = await connectorOn(server, "mcp-purge", {
       keyChanges: { type_permissions: { "*": "write" } },
     });
@@ -582,32 +582,34 @@ describe("what an item holds binds a marfa_purge confirmation", () => {
     expect(
       (shown.goes_with as Record<string, number>).connector_agreements,
     ).toBe(0);
-    // The witness that a connector writes an agreement on an item in the trash.
-    const written = await connector.writeConnectorAgreements(registration, {
-      process,
-      set: [{ item_id: id, waiting: false, record: { remote: "r-1" } }],
-    });
-    expect(written.status, JSON.stringify(written.error)).toBe(200);
-    expect(written.data.written).toBe(1);
-
-    const stale = toolError(
-      await callTool(admin, "marfa_purge", {
-        ids: [id],
-        confirm: shown.confirm,
-      }),
-    );
-    expect(stale.code).toBe("confirmation_stale");
-    expect(stale.items).toEqual(shown.items);
-    expect(
-      (stale.goes_with as Record<string, number>).connector_agreements,
-    ).toBe(1);
-    expect((await binned()).has(id)).toBe(true);
+    const agree = async (link: string | null) => {
+      // The witness that a connector writes an agreement on an item in the trash.
+      const written = await connector.writeConnectorAgreements(registration, {
+        process,
+        set: [{ item_id: id, waiting: false, record: { remote: "r-1" }, link }],
+      });
+      expect(written.status, JSON.stringify(written.error)).toBe(200);
+      expect(written.data.written).toBe(1);
+    };
+    const refused = async (confirm: unknown) => {
+      const stale = toolError(
+        await callTool(admin, "marfa_purge", { ids: [id], confirm }),
+      );
+      expect(stale.code).toBe("confirmation_stale");
+      expect(stale.items).toEqual(shown.items);
+      expect(
+        (stale.goes_with as Record<string, number>).connector_agreements,
+      ).toBe(1);
+      expect((await binned()).has(id)).toBe(true);
+      return stale.confirm;
+    };
+    await agree(null);
+    const agreed = await refused(shown.confirm);
+    await agree("record-1");
+    const linked = await refused(agreed);
 
     const done = toolResult(
-      await callTool(admin, "marfa_purge", {
-        ids: [id],
-        confirm: stale.confirm,
-      }),
+      await callTool(admin, "marfa_purge", { ids: [id], confirm: linked }),
     );
     expect(done.purged).toBe(1);
     const looked = await connector.lookupConnectorAgreements(registration, [

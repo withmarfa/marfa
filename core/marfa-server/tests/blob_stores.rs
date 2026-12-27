@@ -783,6 +783,15 @@ fn marker_key(prefix: &str) -> String {
 }
 
 impl Instance {
+    async fn phase(&self, transfer: &str) -> String {
+        let request = Request::builder()
+            .uri(format!("/transfers/{transfer}"))
+            .header(header::AUTHORIZATION, format!("Bearer {}", self.writer))
+            .body(Body::empty());
+        let read = send(&self.public, request.unwrap()).await;
+        read.body["phase"].as_str().unwrap().to_string()
+    }
+
     async fn name_bucket(&self, s3: &FakeS3, prefix: &str) {
         let settings: serde_json::Map<String, Value> = s3
             .settings(BUCKET, prefix)
@@ -2739,4 +2748,75 @@ async fn a_file_purged_while_its_bytes_are_read_is_not_said_to_be_found() {
     assert!(!instance.file(&hash).exists());
     let said = "SELECT count(*) FROM audit_log WHERE action = 'blob.copy_found'";
     assert_eq!(instance.count(said), 0);
+}
+
+#[tokio::test]
+async fn a_cancel_ends_a_transfer_whose_file_a_store_sends_slowly_and_frees_the_runner() {
+    let s3 = FakeS3::start().await;
+    let env = s3.settings(BUCKET, "blobs");
+    let instance = Instance::start(&pairs(&env)).await;
+    let app = &instance.app;
+    app.transfers
+        .attach(marfa_server::http::transfer_door(app.clone()));
+    marfa_server::app::transfers::start(app);
+    let bearer = format!("Bearer {}", instance.writer);
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/blobs")
+        .header(header::AUTHORIZATION, &bearer)
+        .body(Body::from("body\nslow\n"));
+    let stored = send(&instance.public, request.unwrap()).await;
+    let hash = stored.body["hash"].as_str().unwrap().to_string();
+    instance.run("blob-replicate").await;
+    let key = object_key(&s3, "blobs", &hash);
+    std::fs::remove_file(instance.file(&hash)).unwrap();
+
+    let start = async |file: Value| {
+        let mut import = json!({
+            "format": "csv", "match_key": "body", "type": "core.note", "name": "slow",
+        });
+        import
+            .as_object_mut()
+            .unwrap()
+            .extend(file.as_object().unwrap().clone());
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri("/transfers")
+            .header(header::AUTHORIZATION, &bearer)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({ "import": import }).to_string()));
+        let started = send(&instance.public, request.unwrap()).await;
+        assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.body);
+        started.body["id"].as_str().unwrap().to_string()
+    };
+    let previewed = async |id: &str| {
+        loop {
+            let phase = instance.phase(id).await;
+            if phase != "queued" && phase != "reading" {
+                break phase;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    // The witness: the file reads from the store that has it.
+    let read = start(json!({ "blob": hash })).await;
+    assert_eq!(previewed(&read).await, "previewed");
+
+    // A piece a second, so that the store never falls silent for long.
+    s3.set_mode(Mode::Trickle(10));
+    let before = s3.requests(&Method::GET, &key);
+    let slow = start(json!({ "blob": hash })).await;
+    while s3.requests(&Method::GET, &key) == before {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let began = Instant::now();
+    let canceled = instance
+        .call(Method::POST, &format!("/transfers/{slow}/cancel"), None)
+        .await;
+    assert_eq!(canceled.body["phase"], "canceled", "{}", canceled.body);
+    assert!(began.elapsed() < Duration::from_secs(5));
+
+    let next = start(json!({ "content": "body\nnext\n" })).await;
+    assert_eq!(previewed(&next).await, "previewed");
+    assert!(began.elapsed() < Duration::from_secs(5));
 }

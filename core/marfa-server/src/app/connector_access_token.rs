@@ -29,13 +29,6 @@ const BACKOFF_MS: i64 = 30 * 1000;
 
 const OWNER_WORDS: [&str; 3] = ["invalid_grant", "invalid_client", "unauthorized_client"];
 
-fn no_plugin_connector() -> Refusal {
-    Refusal::new(
-        Code::ConnectorNotFound,
-        "This registration's key is no plugin's connector key, so it has no access token.",
-    )
-}
-
 fn not_signed_in(plugin: &str) -> Refusal {
     Refusal::new(
         Code::ConnectorNotSignedIn,
@@ -213,9 +206,7 @@ async fn read(app: &App, caller: &Caller, registration: &str) -> Result<Signed> 
     connectors::reading(app, caller, move |tx, caller, _| {
         let found = connectors::find(tx, &registration)?;
         caller.require_own_connector_key(&found.key_id)?;
-        let record =
-            connector_hosts::record_of_key(tx, &found.key_id)?.ok_or_else(no_plugin_connector)?;
-        let plugin = record.plugin;
+        let plugin = connector_hosts::record_of_live_key(tx, &found.key_id)?.plugin;
         let connector = connector_settings::for_sign_in(tx, &plugin)?;
         let sign_in = connector
             .sign_in
@@ -392,22 +383,10 @@ struct Settled {
 }
 
 /// Judges the caller and its registration again, as a request now would be judged.
-fn stands(
-    tx: &Transaction<'_>,
-    caller: &Caller,
-    at: &str,
-    registration: &str,
-    plugin: &str,
-) -> Result<()> {
+fn stands(tx: &Transaction<'_>, caller: &Caller, at: &str, registration: &str) -> Result<()> {
     let caller = caller.current(tx, at)?;
     let found = connectors::find(tx, registration)?;
-    caller.require_own_connector_key(&found.key_id)?;
-    let record =
-        connector_hosts::record_of_key(tx, &found.key_id)?.ok_or_else(no_plugin_connector)?;
-    if record.plugin != plugin {
-        return Err(no_plugin_connector());
-    }
-    Ok(())
+    caller.require_own_connector_key(&found.key_id)
 }
 
 fn ended(outcome: Result<()>) -> Result<Option<Refusal>> {
@@ -461,9 +440,8 @@ async fn refresh(
     let (named, held) = (plugin.clone(), standing.clone());
     let settled = if rotated.is_none() && matches!(verdict, Judged::Failed(_)) {
         // Nothing to store: the caller is judged as a read.
-        let judged_plugin = plugin.clone();
         let outcome = connectors::reading(&app, &caller, move |tx, caller, at| {
-            Ok(stands(tx, caller, at, &registration, &judged_plugin))
+            Ok(stands(tx, caller, at, &registration))
         })
         .await;
         Settled {
@@ -515,7 +493,7 @@ async fn refresh(
                 }
                 settled.standing = Some(next);
             }
-            settled.ended = ended(stands(tx, &caller, &unit.at, &registration, &plugin))?;
+            settled.ended = ended(stands(tx, &caller, &unit.at, &registration))?;
             if let (Some(life_ms), None, Some(next)) =
                 (verdict_for_write, &settled.ended, &settled.standing)
             {
