@@ -310,11 +310,14 @@ fn unread(error: &axum::Error) -> Stopped {
     }
 }
 
+pub(super) fn is_over(error: &axum::Error) -> bool {
+    std::error::Error::source(error)
+        .is_some_and(|source| source.is::<http_body_util::LengthLimitError>())
+}
+
 async fn buffered(body: Body, limit: usize) -> Result<Bytes, Stopped> {
     axum::body::to_bytes(body, limit).await.map_err(|error| {
-        let over = std::error::Error::source(&error)
-            .is_some_and(|source| source.is::<http_body_util::LengthLimitError>());
-        if over {
+        if is_over(&error) {
             too_large(limit).into()
         } else {
             unread(&error)
