@@ -129,6 +129,23 @@ async function changed(response: Response, label = "") {
   expect(response.headers.get("X-Marfa-Reach"), label).toBeNull();
 }
 
+async function readerOf(...types: string[]): Promise<string> {
+  const source = `${ctx.source}-reader-${randomUUID()}`;
+  // The owner's door: the management key reads no type, so it mints no reader.
+  const minted = await new MarfaClient({
+    baseUrl: server.apiUrl,
+    controlSocket: server.controlSocket,
+  }).createKey({
+    label: source,
+    source,
+    permissions: [],
+    type_permissions: Object.fromEntries(types.map((type) => [type, "read"])),
+  });
+  expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
+  trackKey(ctx, minted.data.id);
+  return minted.data.key;
+}
+
 async function seed(body: string) {
   const result = await client.createItem({
     type: "core.note",
@@ -425,9 +442,10 @@ describe("the order POST /items/bulk-get asks its refusals in", () => {
 describe("the order a conditional GET asks its refusals in", () => {
   it("answers 400 to a malformed copy of a stale reach, and 409 to the stale reach itself", async () => {
     const row = await seed("an item to retype");
-    const proof = await bootstrap();
+    const key = await readerOf("core.note");
+    const proof = await bootstrap(key);
     const door = "/items?include=metadata";
-    const witness = await request(door, { proof: proof.reach });
+    const witness = await request(door, { proof: proof.reach, key });
     expect(witness.status).toBe(200);
     expect(witness.headers.get("X-Marfa-Reach")).toBe(proof.reach);
 
@@ -439,7 +457,7 @@ describe("the order a conditional GET asks its refusals in", () => {
     });
     expect(retyped.ok, JSON.stringify(retyped.error)).toBe(true);
 
-    await changed(await request(door, { proof: proof.reach }));
+    await changed(await request(door, { proof: proof.reach, key }));
     for (const [name, malformed] of [
       ["uppercase", proof.reach.toUpperCase()],
       ["short", proof.reach.slice(1)],
@@ -449,7 +467,7 @@ describe("the order a conditional GET asks its refusals in", () => {
       ["listed twice", `${proof.reach}, ${proof.reach}`],
     ] as const) {
       await expectRefused(
-        await request(door, { proof: malformed }),
+        await request(door, { proof: malformed, key }),
         400,
         "validation_error",
         name,
@@ -457,7 +475,7 @@ describe("the order a conditional GET asks its refusals in", () => {
     }
     const repeated = await fetch(`${server.apiUrl}${door}`, {
       headers: [
-        ["Authorization", `Bearer ${server.workingKey}`],
+        ["Authorization", `Bearer ${key}`],
         ["X-Marfa-Reach", proof.reach],
         ["X-Marfa-Reach", proof.reach],
       ],
@@ -599,8 +617,9 @@ describe("what a move to another type does to the reach", () => {
     };
     const mover = await create(from, `mover-${ctx.runId}`);
     const holder = await create(to, `taken-${ctx.runId}`);
-    const proof = await bootstrap();
-    await holds(proof);
+    const reader = await readerOf(from);
+    const proof = await bootstrap(reader);
+    await holds(proof, reader);
 
     const move = (vendor: string) =>
       client.updateItem(mover.id, {
@@ -614,23 +633,24 @@ describe("what a move to another type does to the reach", () => {
     expect(refused.error?.error.code).toBe("link_taken");
     expect(refused.error?.error.details?.existing_id).toBe(holder.id);
     expect((await client.getItem(mover.id)).data.item.type).toBe(from);
-    await holds(proof, server.workingKey, "after the refused move");
+    await holds(proof, reader, "after the refused move");
 
     const moved = await move(`free-${ctx.runId}`);
     expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
     expect(moved.data.item.type).toBe(to);
-    await moves(proof, server.workingKey, "after the move");
+    await moves(proof, reader, "after the move");
   });
 
   it("changes the reach for a PATCH that moves the item to another type and writes properties, and keeps it for one that writes properties alone", async () => {
     const row = await seed("an item to move with properties");
-    const proof = await bootstrap();
+    const reader = await readerOf("core.note");
+    const proof = await bootstrap(reader);
     const written = await client.updateItem(row.id, {
       version: row.version,
       properties: { body: "written in place" },
     });
     expect(written.ok, JSON.stringify(written.error)).toBe(true);
-    await holds(proof, server.workingKey, "after the write in place");
+    await holds(proof, reader, "after the write in place");
 
     const moved = await client.updateItem(row.id, {
       version: written.data.item.version,
@@ -643,7 +663,7 @@ describe("what a move to another type does to the reach", () => {
     expect(moved.data.item.properties.url).toBe(
       "https://example.com/reach-order-move",
     );
-    await moves(proof, server.workingKey, "after the move");
+    await moves(proof, reader, "after the move");
   });
 });
 

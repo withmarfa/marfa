@@ -87,6 +87,21 @@ pub fn raise_reach(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+pub fn type_moves(tx: &Transaction<'_>) -> Result<Vec<(String, String, i64)>> {
+    let mut statement = tx.prepare_cached("SELECT from_type, to_type, moves FROM type_moves")?;
+    let found = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    Ok(found.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn count_type_move(tx: &Transaction<'_>, from: &str, to: &str) -> Result<()> {
+    tx.prepare_cached(
+        "INSERT INTO type_moves (from_type, to_type, moves) VALUES (?1, ?2, 1) \
+         ON CONFLICT (from_type, to_type) DO UPDATE SET moves = moves + 1",
+    )?
+    .execute([from, to])?;
+    Ok(())
+}
+
 /// Kept here because no backup trigger watches this table.
 pub fn note_health_probe(tx: &Transaction<'_>, stamp: &str) -> Result<()> {
     tx.execute(

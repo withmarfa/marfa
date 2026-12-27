@@ -1498,6 +1498,14 @@ While a write of its own to an edge still waits, a device MUST show that write o
 
 **Tests:** `device/catch-up.test.ts › keeps an edge whose from item moved outside the slice while a move of its own waits`, `› lays its own waiting move of an edge's to item over the server's change to the edge`, `› applies an edge event beneath an edge edit it has not had answered`, `› lays its own waiting edit of the edge over the edge the item brings`, `› keeps an edge it deleted, with the delete waiting, out of the edges the item brings`.
 
+### `device/catch-up-retyped`
+
+When an item moves between two types the copy's credential reads, and its reach stands, a device MUST take the move from its event, reading no listing page.
+
+**Reason:** a person who turns a note into a task sees one item change, however many the copy holds.
+
+**Tests:** `device/retype-live.test.ts › takes another client's change of type from its event, reading no listing page`, `› takes it on a held stream`, `› lets the item go where its slice does not take the new type, and brings it back with its edges when it returns`.
+
 ### `device/catch-up-entering-tags`
 
 When an event brings an item into the copy, a device MUST hold the item with its tags.
@@ -6726,7 +6734,7 @@ If a catch-up or a held stream ends `decoding` on an event whose data the device
 
 If the server says the copy's reach has changed, other than in the read after the answer a drain has just had to a move of an edge's from item or to a change of an item's type (`queue-and-verdicts/edge-from-move-carries-on`), then a device MUST end the operation `copy_expired` with the reason `reach_changed`, expiring the copy and keeping its queue.
 
-**Reason:** a retype, a narrowed grant or a changed source filter cannot then leave old items readable as current. The copy keeps the cursor it held, so the next hydration can find a restore behind it (`device/hydrate-log-checked`).
+**Reason:** an item moved out of what the key reads, a narrowed grant or a changed source filter cannot then leave old items readable as current. The copy keeps the cursor it held, so the next hydration can find a restore behind it (`device/hydrate-log-checked`).
 
 **Tests:** `device/reach-live.test.ts › expires on real %s and rebuilds without losing unsent work`, `› ends a real held stream when grants narrow, keeping unsent work`, `device/tables-live.test.ts › expires its copy when its key narrows between two pages of a fill, and holds the rows withheld once it fills again`.
 

@@ -35,6 +35,19 @@ impl Caller {
     }
 }
 
+fn moved_across(tx: &Transaction<'_>, caller: &Caller) -> Result<i64> {
+    // A source filter judges by source too, so any move can change what it lists.
+    let filtered = !caller.levers()?.source_filter_form().is_null();
+    let crosses =
+        |from: &str, to: &str| filtered || caller.may_read_type(from) != caller.may_read_type(to);
+    let moves = instance::type_moves(tx)?;
+    Ok(moves
+        .iter()
+        .filter(|(from, to, _)| crosses(from, to))
+        .map(|(_, _, moves)| moves)
+        .sum())
+}
+
 /// Judges a reach in a snapshot. The caller it is given must have been read in that snapshot.
 #[derive(Clone)]
 pub struct Judge {
@@ -58,7 +71,8 @@ impl Judge {
         let form = json!([
             FORM,
             self.instance_id,
-            instance::reach_counter(tx)?,
+            // One sum, so a database with no move counted gives each credential the reach it had.
+            instance::reach_counter(tx)? + moved_across(tx, caller)?,
             caller.credential_handle(),
             caller.read_authority()?,
         ]);

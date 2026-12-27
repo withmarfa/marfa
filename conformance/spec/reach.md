@@ -270,13 +270,29 @@ When a write that moves no item to another type changes an item's tier or state,
 
 **Tests:** `compliance/reach.test.ts › keeps the reach across a tier change, a state change, a trash and a restore`.
 
-### `reach/moves-retype`
+### `reach/moves-retype-across`
 
-When `PATCH /items/{id}` or a `POST /items/bulk` entry moves an item to another type, the server MUST change the reach.
+When a write or a `POST /types/{id}/move` job moves an item from a type a credential may read to one it may not, or from one it may not to one it may, the server MUST give the credential a different reach.
 
-**Reason:** the item may leave or enter what a key reads, which no event the key reads announces.
+**Reason:** the item leaves or enters what the credential reads, with the edges drawn from it (`edges/read-id-from`) and the table values that name it (`tables/rows-item-withheld`), and no event tells a credential that lost the item, since the event of the move names a type it may not read.
 
-**Tests:** `compliance/reach.test.ts › refuses stale HTTP and resume proofs before resource lookup after retype, read narrowing or read widening`, `› ends an open copy stream with a no-id detail-free terminal after a structural change`, `› changes the reach when a bulk write retypes an item, and keeps it when the type is unchanged`, `compliance/reach-order.test.ts › changes the reach for a PATCH that moves the item to another type and writes properties, and keeps it for one that writes properties alone`.
+**Tests:** `compliance/reach-retype.test.ts › changes the reach of a key that reads only the type an item leaves, and of one that reads only the type it enters`, `› changes the reach of a key narrowed before a move and widened again after it`, `compliance/reach.test.ts › refuses stale HTTP and resume proofs before resource lookup after retype, read narrowing or read widening`, `› ends an open copy stream with a no-id detail-free terminal after a structural change`, `› changes the reach when a bulk write retypes an item, and keeps it when the type is unchanged`, `compliance/reach-order.test.ts › changes the reach for a PATCH that moves the item to another type and writes properties, and keeps it for one that writes properties alone`, `device/reach-live.test.ts › expires on real %s and rebuilds without losing unsent work`.
+
+### `reach/moves-retype-filtered`
+
+Where the source filter that applies to a credential names a type, when a write or a `POST /types/{id}/move` job moves an item to another type, the server MUST give the credential a different reach.
+
+**Reason:** the move can take the item out of what the filter hides, and the listing then gives the edges drawn from it (`edges/read-source-filter`), which no event announces.
+
+**Tests:** `compliance/reach-retype.test.ts › changes the reach of a key under a source filter when an item moves between two types it reads`.
+
+### `reach/keeps-retype-within`
+
+Where no source filter that names a type applies to a credential, when a write or a `POST /types/{id}/move` job moves an item between two types the credential may read, or between two it may not, the server MUST leave the credential's reach as it was.
+
+**Reason:** a credential that reads both types is sent the move as `item.updated` (`events/update-announced`, `types/move-announced`), from which a device holds the item at its new type, lets it go (`device/catch-up-leaves-slice`) or brings it in (`device/catch-up-entering-edges`). A credential that reads neither could not read the item before the move or after it.
+
+**Tests:** `compliance/reach-retype.test.ts › keeps the reach of a key that reads both types and of one that reads neither, by PATCH, by a bulk write and by a type move`, `› sends a key that reads both types the move on its open copy stream`, `device/retype-live.test.ts › takes another client's change of type from its event, reading no listing page`.
 
 ### `reach/keeps-same-type`
 
