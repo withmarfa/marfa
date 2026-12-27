@@ -514,10 +514,13 @@ describe("a connector's key", () => {
   const typeMap = async (id: string) =>
     (await owner.listKeys()).data.data.find((held) => held.id === id)
       ?.type_permissions;
-  const register = async (key: string): Promise<string> => {
+  const register = async (
+    key: string,
+    status: 200 | 201 = 201,
+  ): Promise<string> => {
     const made = await client(key).registerConnector({ name: "Entries" });
-    expect(made.status, JSON.stringify(made.error)).toBe(201);
-    await expectMatchesSchema("POST", "/connectors", 201, made.data);
+    expect(made.status, JSON.stringify(made.error)).toBe(status);
+    await expectMatchesSchema("POST", "/connectors", status, made.data);
     expect(await problems(made.data.id)).toEqual(made.data.problems);
     return made.data.id;
   };
@@ -574,7 +577,7 @@ describe("a connector's key", () => {
     const action = `To let this connector write the type ${type}, remove the plugin ${name}, delete the type, then install the plugin and set up its connector again.`;
     const mintAgain = async () => {
       const key = await connectorKey(server, host, name);
-      return { ...key, connector: await register(key.key) };
+      return { ...key, connector: await register(key.key, 200) };
     };
     for (const held of [() => ({ ...first, connector: id }), mintAgain]) {
       const { connector, ...key } = await held();
@@ -615,7 +618,7 @@ describe("a connector's key", () => {
       { plugin: name, key_minted: false },
     ]);
     const after = await connectorKey(server, host, name);
-    expect(await problems(await register(after.key))).toEqual({});
+    expect(await problems(await register(after.key, 200))).toEqual({});
     expect((await after.client.createItem(note(type))).status).toBe(201);
   });
 

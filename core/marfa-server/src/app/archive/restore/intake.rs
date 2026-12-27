@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use flate2::write::MultiGzDecoder;
-use marfa_rules::schema::{Obj, icon_issue};
+use marfa_rules::schema::icon_issue;
 use marfa_rules::time;
 use serde_json::{Map, Value, json};
 
@@ -23,7 +23,7 @@ use crate::app::blobs::{Hash, Scratch, no_working_file};
 use crate::app::catalog::{Catalog, Origin};
 use crate::app::items::restored::restored_source;
 use crate::app::refusal::{Code, Refusal, Result};
-use crate::app::{plugins, sources, stored, types};
+use crate::app::{edge_types, plugins, sources, stored, types};
 
 fn invalid(message: impl Into<String>) -> Refusal {
     Refusal::validation(message.into())
@@ -153,7 +153,7 @@ pub struct Registrations {
     // `None` where the manifest does not say, or says no time that reads.
     pub exported_at: Option<String>,
     pub types: Vec<types::write::Archived>,
-    pub edge_types: Vec<Obj>,
+    pub edge_types: Vec<edge_types::Archived>,
     pub icons: Vec<(String, Option<String>)>,
     pub sources: Vec<sources::Archived>,
     pub plugins: Vec<plugins::Archived>,
@@ -368,6 +368,17 @@ fn archived_origin(line: &Value, version: u64, type_id: Option<&str>) -> Result<
         (_, Some(other)) => Err(refused(format!(
             "The archive names a type's origin {other}, which an archive at version {version} does not hold."
         ))),
+    }
+}
+
+fn registering_plugin(line: &Value) -> Result<Option<String>> {
+    match line.pointer("/provenance/plugin") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(name)) if marfa_rules::plugin::is_name(name) => Ok(Some(name.clone())),
+        Some(_) => Err(invalid(
+            "The archive names the plugin that registered an edge type in no form a plugin is named.",
+        )
+        .with_detail("entry", INSTANCE)),
     }
 }
 
@@ -689,7 +700,10 @@ impl Rows {
                 {
                     return Err(registered_twice("edge_type", id));
                 }
-                registrations.edge_types.push(definition.clone());
+                registrations.edge_types.push(edge_types::Archived {
+                    definition: definition.clone(),
+                    plugin: registering_plugin(line)?,
+                });
             }
             "type_icon" => {
                 let type_id = body

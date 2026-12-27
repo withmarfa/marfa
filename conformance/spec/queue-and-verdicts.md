@@ -2154,7 +2154,7 @@ When a caller releases writes, a device MUST lay each of them back over the copy
 
 ### `queue-and-verdicts/withdraw-refused-reasons`
 
-When a caller withdraws a write that is not `dead` and not `blocked` `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread` or `server_restored`, a device MUST answer that it withdrew no write, changing nothing.
+When a caller withdraws a write that is not `dead` and not `blocked` `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread` or `server_restored`, other than one `device/restored-kept-waits-withdrawn` takes out, a device MUST answer that it withdrew no write, changing nothing.
 
 **Reason:** an unanswered write may yet land, a write blocked `credential_refused` or `awaiting_dependency` clears on its own or is released, and an answered write has been written.
 
@@ -2700,7 +2700,7 @@ When a caller queues an update naming the version `queue-and-verdicts/waiting-co
 
 ### `queue-and-verdicts/waiting-copy-late-save`
 
-If a caller queues an update naming a version below 0 that the copy does not show the item at, then a device MUST refuse it `invalid`, or `version_conflict` where it is queued exact, queueing nothing, but where `queue-and-verdicts/waiting-copy-late-save-kept` keeps it as a conflicted copy.
+If a caller queues an update naming a version below 0 that the copy does not show the item at, then a device MUST refuse it `invalid`, or `version_conflict` where it is queued exact, queueing nothing, but where `queue-and-verdicts/waiting-copy-late-save-kept` keeps it as a conflicted copy or `queue-and-verdicts/own-text-copy` sends it to one.
 
 **Reason:** the item shows other text than the person who made the save saw. Where the server makes the conflicted copy itself, the item's version moves, and an update on the version before it is refused the same way unless it is said to be read there.
 
@@ -2708,7 +2708,7 @@ If a caller queues an update naming a version below 0 that the copy does not sho
 
 ### `queue-and-verdicts/waiting-copy-late-save-kept`
 
-Where a store follows no folder, when a caller queues an update said to be read, and not queued exact, of an item the copy shows at another version than 0, and the update names a version below 0 that the copy does not show the item at, or names version 0 of an item of which the device has kept an edit as a conflicted copy since it answered the item's create, a device MUST keep the update as a conflicted copy (`device/conflicted-copy-door`), unless the server's item holds what the update sends.
+Where a store follows no folder, when a caller queues an update said to be read, and not queued exact, of an item the copy shows at another version than 0, and the update names a version below 0 that the copy does not show the item at, or names version 0 of an item of which the device has kept an edit as a conflicted copy since it answered the item's create, a device MUST keep the update as a conflicted copy (`device/conflicted-copy-door`), unless `queue-and-verdicts/own-text-copy` sends it to one or the server's item holds what the update sends.
 
 **Reason:** an editor can hold the version it opened the item at for as long as its text is unsaved, so a refusal would meet each of its saves, and the text would never leave the editor. The version names text over the server's item that no version of the item holds, so the server has nothing to merge the save against.
 
@@ -2732,11 +2732,11 @@ Where a store follows no folder, when a caller queues an update of an item while
 
 ### `queue-and-verdicts/waiting-copy-unchanged`
 
-Where a store follows no folder, when a caller queues an update of an item while an edit of an item waits to become a conflicted copy (`device/conflicted-copy-door`) or for the server to judge its base (`device/unproven-edit-released`, `device/write-unproven-blocked`, `queue-and-verdicts/keyed-create-edit-unshown`, `queue-and-verdicts/keyed-create-edit-unshown-exact`), a device MUST NOT send over a value of the server's item a value the update carries as the copy showed it.
+Where a store follows no folder, when a caller queues an update of an item while an edit of an item waits to become a conflicted copy (`device/conflicted-copy-door`) or for the server to judge its base (`device/unproven-edit-released`, `device/write-unproven-blocked`, `queue-and-verdicts/keyed-create-edit-unshown`, `queue-and-verdicts/keyed-create-edit-unshown-exact`), or queues one that is not exact and names a version the copy showed with this device's text over the server's item, a device MUST NOT send over a value of the server's item a value the update carries as the copy showed it.
 
-**Reason:** an app that saves a whole form sends back what its person left alone. That is no change of theirs, and sent as one it would put the waiting text over the server's.
+**Reason:** an app that saves a whole form sends back what its person left alone. That is no change of theirs, and sent as one it would put this device's text over the server's.
 
-**Tests:** `device/behind-a-create-live.test.ts › lands only what a save of the whole form changed while the copy shows text waiting to become a conflicted copy`.
+**Tests:** `device/behind-a-create-live.test.ts › lands only what a save of the whole form changed while the copy shows text waiting to become a conflicted copy`, `device/open-editor-live.test.ts › sends no own text back over the text it hid when an editor saves the whole form`.
 
 ### `queue-and-verdicts/refused-copy-holds-edits`
 
@@ -2864,15 +2864,15 @@ When an earlier edit of an item or an edge is answered, blocked for a reason oth
 
 **Reason:** the later edit was made, for every property the earlier one carries, against that edit's value laid over the copy, not the server's, so on its own base the server would take the earlier value it carries as newer than the item's and apply it without a word; on the earlier base the server merges or conflicts on it, and refuses one queued exact (`queue-and-verdicts/exact-update-refused`).
 
-**Tests:** `device/queue.test.ts › sends an edit made after a catch-up back onto the base of the edit it was made against where that one conflicted`, `device/update-exact-live.test.ts › refuses a queued exact edit made over this copy's own waiting text once another writer's change lies beneath it`, `device/edge-replay.test.ts › keeps an edge receipt safe with grant blocked $grantBlocked and catch-up version $caughtUpVersion`, `device/grant-recovery.test.ts › holds a later edit while an earlier receipt lacks a grant after catch-up to %s`, `device/behind-a-create-live.test.ts › keeps a save said to be read at a version the copy no longer shows as a conflicted copy, once the copy is made or the item moves`.
+**Tests:** `device/queue.test.ts › sends an edit made after a catch-up back onto the base of the edit it was made against where that one conflicted`, `device/update-exact-live.test.ts › refuses a queued exact edit made over this copy's own waiting text once another writer's change lies beneath it`, `device/edge-replay.test.ts › keeps an edge receipt safe with grant blocked $grantBlocked and catch-up version $caughtUpVersion`, `device/behind-a-create-live.test.ts › keeps a save said to be read at a version the copy no longer shows as a conflicted copy, once the copy is made or the item moves`.
 
 ### `queue-and-verdicts/edit-follows-copy`
 
-When this device's edit of an item is answered `conflicted` with a conflicted copy, a device MUST send each later unsent edit of the item that merges its properties, or that a folder made from a whole file, is not queued exact, carries nothing but properties, was made on the version the copy held, and changes only fields the answer's `strategy` gives `keep_both_copies`, each from the value the conflicted copy holds, to the conflicted copy on version 1, taking the values of each edit sent there as the values the next is checked against.
+When this device's edit of an item is answered `conflicted` with a conflicted copy, a device MUST send each later unsent edit of the item that merges its properties, or that a folder made from a whole file, is not queued exact, carries nothing but properties, was made on what the copy held, changes a field the answer's `strategy` gives `keep_both_copies`, changes each such field from the value the conflicted copy holds, and changes no other field unless it was said to be read, to the conflicted copy on version 1, taking the values of each edit sent there as the values the next is checked against.
 
-**Reason:** the server keeps the conflicted edit's values of those fields on the conflicted copy, and the later edit was made over them, so the conflicted copy is the item it continues; sent to the item it would conflict again, and the person's text would be spread over a conflicted copy for each edit. An edit said to be read on an earlier version is never moved, because its editor may not have read the values the conflicted copy holds. The copy holds no value of the type's `link_field` (`items/link-keep-both`), so an edit that changes the link from any value but none stays on the item. The edits converge on one conflicted copy only while each later edit changes kept fields only: an edit that also changes another field, such as the title, stays an edit of the item and may make a conflicted copy of its own, because sending part of one edit to the item and part to the copy would scatter one save over two items. An edit made from a whole file goes as what it changes, so the copy keeps its other properties.
+**Reason:** the server keeps the conflicted edit's values of those fields on the conflicted copy, and the later edit was made over them, so the conflicted copy is the item it continues; sent to the item it would conflict again, and the person's text would be spread over a conflicted copy for each edit. An edit said to be read on a version the copy did not show those values at is never moved, because its editor may not have read them. The copy holds no value of the type's `link_field` (`items/link-keep-both`), so an edit that changes the link from any value but none stays on the item. An edit that also changes another field, such as the title, stays an edit of the item and may make a conflicted copy of its own, because sending part of one edit to the item and part to the copy would scatter one save over two items. One said to be read goes to the copy whole, because its editor goes on naming the version it opened, and each of its saves would make a conflicted copy (`queue-and-verdicts/own-text-copy`). An edit made from a whole file goes as what it changes, so the copy keeps its other properties.
 
-**Tests:** `device/queue.test.ts › sends an edit made against the body a conflicted one set aside to the copy the server wrote, not to the item`, `› sends each edit made after a catch-up against the body a conflicted one set aside to the copy, each on the answer ahead of it`, `› sends an edit said to be read on an earlier version to the item, not to the copy a conflicted one ahead of it made`, `› sends an edit made over a conflicted one's values $kind`, `› sends the edit behind a conflicted one on its own base, not the version the conflict came back with`, `› sends an edit made after a catch-up back onto the base of the edit it was made against where that one conflicted`, `device/folders-second-save-live.test.ts › goes to the one copy with every save made before the server answered, send-only: %s`.
+**Tests:** `device/queue.test.ts › sends an edit made against the body a conflicted one set aside to the copy the server wrote, not to the item`, `› sends each edit made after a catch-up against the body a conflicted one set aside to the copy, each on the answer ahead of it`, `› sends an edit said to be read on an earlier version to the item, not to the copy a conflicted one ahead of it made`, `› sends an edit made over a conflicted one's values $kind`, `› sends the edit behind a conflicted one on its own base, not the version the conflict came back with`, `› sends an edit made after a catch-up back onto the base of the edit it was made against where that one conflicted`, `device/folders-second-save-live.test.ts › goes to the one copy with every save made before the server answered, send-only: %s`, `device/open-editor-live.test.ts › keeps every save of an editor that goes on naming the version it opened in one conflicted copy`.
 
 ### `queue-and-verdicts/edit-apart-as-stands`
 
@@ -2888,7 +2888,7 @@ An editor holding an item while the copy takes in another device's write has wha
 
 ### `queue-and-verdicts/as-read-sent-on-read`
 
-When a caller queues an update said to be read at a version above 0 and earlier than the one the copy holds, a device MUST send it on the version it was read at, but where `queue-and-verdicts/edit-back-to-base` sends it on an earlier one or `queue-and-verdicts/exact-update-held` refuses it.
+When a caller queues an update said to be read at a version above 0 and earlier than the one the copy holds, a device MUST send it on the version it was read at, but where `queue-and-verdicts/edit-back-to-base` or `queue-and-verdicts/own-text-base` sends it on an earlier one, `queue-and-verdicts/own-text-copy` sends it to a conflicted copy or `queue-and-verdicts/exact-update-held` refuses it.
 
 **Reason:** the server then merges it against that version (`versions/merge-stale`): a property only this edit changed lands, one only the other write changed stands, and one both changed goes as its merge policy says.
 
@@ -2920,9 +2920,9 @@ When a caller queues an update exact and said to be read at version 0 of an item
 
 ### `queue-and-verdicts/as-read-held-ordinary`
 
-When a caller queues an update said to be read at the version the copy holds, a device MUST queue and move it as it does any update.
+When a caller queues an update said to be read at the version the copy holds, a device MUST queue and move it as it does any update, but where `queue-and-verdicts/own-text-base` sends it on an earlier version.
 
-**Tests:** `device/queue.test.ts › moves an edit said to be read on the version the copy holds onto the answer ahead of it, as any edit`.
+**Tests:** `device/queue.test.ts › moves an edit said to be read on the version the copy holds onto the answer ahead of it, as any edit`, `device/open-editor-live.test.ts › lands what is typed on text just read, where the event of a write came before its answer`.
 
 ### `queue-and-verdicts/as-read-laid-whole`
 
@@ -2934,11 +2934,27 @@ While an update said to be read at an earlier version waits, a device MUST lay i
 
 ### `queue-and-verdicts/as-read-never-moved`
 
-When the write ahead of an update said to be read at an earlier version is answered, a device MUST NOT send that update on the answer's version.
+When the write ahead of an update said to be read at an earlier version is answered, and the copy did not show that write's values at that version, a device MUST NOT send the update on the answer's version.
 
 **Reason:** moved, it would be taken as made against content it never read.
 
 **Tests:** `device/queue.test.ts › never moves an edit said to be read onto the answer to an edit ahead of it`.
+
+### `queue-and-verdicts/own-text-base`
+
+Where a store follows no folder, when a caller queues an update that is not exact and changes a property for which the copy showed, at the version the update names and since the device last found the server restored, the value of an earlier edit of this device's over another value of the server's, a device MUST base the update on the version and fingerprint that earlier edit names, but where the server's item now holds the value shown or `queue-and-verdicts/own-text-copy` sends the update to a conflicted copy.
+
+**Reason:** the person never saw the server's value at that version, so on that version the server would take the update over it without a word. The earlier edit can have been answered without that value, refused, withdrawn or blocked since, and an editor goes on naming the version it opened the item at. Based where the text was typed, the server keeps both. A restored server uses its version numbers again, for other text.
+
+**Tests:** `device/queue.test.ts › bases what is typed over text the server did not take on the version that text was typed on, where it hides another device's`, `device/open-editor-live.test.ts › keeps another writer's text from what is typed over an older value a whole-form save showed in its place`, `device/grant-recovery.test.ts › holds a later edit while an earlier receipt lacks a grant after catch-up to %s`, `device/server-restored-live.test.ts › keeps what is typed over a restored edit's text in a conflicted copy where another writer changed the text since, and sends it to the item otherwise`, `› lands what is typed on the text a restored server holds at a version that showed this device's own text before`.
+
+### `queue-and-verdicts/own-text-copy`
+
+Where a store follows no folder, when a caller queues an update said to be read that is not exact, merges its properties and carries nothing else, and a conflicted copy that is neither in the bin nor purged keeps the value an earlier edit of this device's gave a property the update changes, and the copy showed the item only with that value at the version the update names, or that edit was itself said to be read there and its answer gave the item a later version, a device MUST send the whole update to that conflicted copy, on the version the last write sent there made.
+
+**Reason:** the editor goes on from the text the conflicted copy keeps, and names the version it opened for as long as it is open. Sent to the item, its save would replace a value its person never saw or make a conflicted copy for each save. A version does not tell two editors of one device apart: where both opened the item at one version, the later save goes over the earlier one's text on the conflicted copy, whose history keeps it.
+
+**Tests:** `device/open-editor-live.test.ts › sends a save from an editor that showed this device's own text over another writer's to the conflicted copy of that text`, `› keeps every save of an editor that goes on naming the version it opened in one conflicted copy`, `› keeps a save in a new conflicted copy once the one that kept its text is in the bin or purged`, `device/behind-a-create-live.test.ts › keeps a save said to be read at a version the copy no longer shows as a conflicted copy, once the copy is made or the item moves`.
 
 ## An edit refused where the item has moved
 

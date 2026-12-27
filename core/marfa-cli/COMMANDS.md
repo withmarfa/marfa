@@ -1790,7 +1790,7 @@ marfa plugins get [OPTIONS] <NAME>
 
 ### marfa plugins remove
 
-Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registrations go, and its source keeps its state and agreements. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
+Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registration goes, and its source keeps its state and agreements. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
 
 ```text
 marfa plugins remove [OPTIONS] <NAME>
@@ -4133,7 +4133,7 @@ marfa device items update [OPTIONS] <ID>
 | `--clear-property <NAME>` | A property to remove from the item, leaving every other as it is. Repeat it to remove more than one. |
 | `--version <VERSION>` | The version the edit was based on, as the item was read. Required: the device refuses an update that names no version, as the server does. An item reads at a negative version while text over it waits to become a conflicted copy. |
 | `--source-id <KEY>` | The natural key to move the item to. The server refuses one another item already holds, so a rename does not take a name off a note. |
-| `--as-read` | The version is one read before the version the copy holds now, and the server merges the edit against it rather than taking it as newer than what came in since. An edit read at a negative version that the item no longer reads at becomes a conflicted copy. |
+| `--as-read` | The version is one read before the version the copy holds now, and the server merges the edit against it rather than taking it as newer than what came in since. An edit made over text of this copy's that hid another writer's then goes to a conflicted copy. |
 | `--exact` | The server refuses the edit with `version_conflict`, merging nothing, if the item has moved past the version since. An earlier version than the copy holds is refused before anything is queued, unless it is 0 with `--as-read` on an item this copy created and the server has yet to answer: it is queued on the version that create made, and the server refuses it if the item has moved since. |
 | `--type <TYPE>` | The type to move the item to. The server holds its properties to the type it enters. |
 | `--tier <TIER>` | The tier to move the item to. One of `library`, `feed`. |
@@ -4817,7 +4817,7 @@ Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
 
 Send a blocked, dead or unsent refused write again.
 
-A write blocked `awaiting_dependency` is released only by the answer to the write it waits behind, never by this command. A released write goes under the idempotency key it holds: a row write goes again with every write sent in its batch, as they went, under the batch's key, and an undo under its own. One blocked `key_spent`, `conflict_unresolved` or `ancestor_unavailable` goes under a fresh key instead. A write blocked `server_restored` was never sent: the copy queued it to put back what the server lost when it was restored to an earlier point. A write blocked `record_unread` whose copy is now built from another instance than the one it was made for, or that was made for one the device cannot tell, is held `instance_changed` instead, and goes only when released again.
+A write blocked `awaiting_dependency` is settled once the write it waits behind is answered or withdrawn, never by this command. A released write goes under the idempotency key it holds: a row write goes again with every write sent in its batch, as they went, under the batch's key, and an undo under its own. One blocked `key_spent`, `conflict_unresolved` or `ancestor_unavailable` goes under a fresh key instead. A write blocked `server_restored` was never sent: the copy queued it to put back what the server lost when it was restored to an earlier point. A write blocked `record_unread` whose copy is now built from another instance than the one it was made for, or that was made for one the device cannot tell, is held `instance_changed` instead, and goes only when released again.
 
 ```text
 marfa device release [OPTIONS] [ID]
@@ -4836,6 +4836,8 @@ Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
 ### marfa device withdraw
 
 Take a write that is `dead`, or blocked `key_spent`, `ancestor_unavailable`, `conflict_unresolved`, `failing_alone`, `instance_changed`, `record_unread` or `server_restored`, out of the queue without sending it, and put the copy back to what the server holds.
+
+A write released from `server_restored` that waits behind another, blocked `awaiting_dependency`, can still be withdrawn until it is sent.
 
 A release sends a write again on the version it already names. A write blocked `conflict_unresolved` is refused the same way each time, and one blocked `ancestor_unavailable` too, unless the credential it is sent with has come to read the snapshot it names. A write blocked `key_spent` goes again only under a fresh key. A `dead` write has failed five times in a way that counts. The writes held for the withdrawn write are refused unsent; the writes queued behind it that do not wait for it go as they stand. A row write goes with every write sent in its batch.
 

@@ -3844,6 +3844,102 @@ async fn a_schema_47_database_upgrades_through_48_holding_each_open_job_to_its_g
 }
 
 #[tokio::test]
+async fn a_schema_48_database_upgrades_through_49_naming_the_plugin_that_registered_each_edge_type()
+{
+    let place = folder();
+    db_open(&options(&place.file, &MIGRATIONS[..48]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+    let conn = Connection::open(&place.file).unwrap();
+    let digest = "0".repeat(64);
+    for (name, manifest, edge_types) in [
+        (
+            "rss",
+            r#"{"connector":{}}"#,
+            r#"["first","between","latest","alike"]"#,
+        ),
+        ("mail", r#"{"connector":{"sign_in":{}}}"#, r#"["first"]"#),
+    ] {
+        conn.execute(
+            "INSERT INTO plugins (name, version, title, description, mark, maker, marfa, manifest, \
+             edge_types, installed_at, updated_at, fingerprint) \
+             VALUES (?1, '1.0.0', 'T', 'D', 'm', 'M', '0.0.1', ?2, ?3, ?1 || ' one', ?1 || ' three', ?4)",
+            [name, manifest, edge_types, &digest],
+        )
+        .unwrap();
+        conn.execute_batch(&format!(
+            "INSERT INTO plugin_connectors (plugin, source, created_at, updated_at, id) \
+             VALUES ('{name}', '{name}', 'a', 'a', '{name}'); \
+             INSERT INTO connector_sign_in_refusals (plugin, reason, refused_at) \
+             VALUES ('{name}', 'invalid_grant', 'a');"
+        ))
+        .unwrap();
+    }
+    for (id, plugin, at) in [
+        ("1", "rss", "rss one"),
+        ("2", "rss", "rss two"),
+        ("3", "gone", "gone one"),
+    ] {
+        conn.execute(
+            "INSERT INTO audit_log (id, created_at, action, kind, resource_type, resource_id) \
+             VALUES (?1, ?3, 'plugin.install', 'data', 'plugin', ?2)",
+            [id, plugin, at],
+        )
+        .unwrap();
+    }
+    for (id, at) in [
+        ("first", "rss one"),
+        ("between", "rss two"),
+        ("latest", "rss three"),
+        ("removed", "gone one"),
+        ("alike", "a person"),
+    ] {
+        conn.execute(
+            "INSERT INTO edge_types (id, definition, created_at, updated_at) \
+             VALUES (?1, '{}', ?2, ?2)",
+            [id, at],
+        )
+        .unwrap();
+    }
+    drop(conn);
+
+    db_open(&options(&place.file, &MIGRATIONS[..49]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+
+    assert_eq!(version_of(&place.file), 49);
+    let conn = Connection::open(&place.file).unwrap();
+    for (id, plugin) in [
+        ("first", Some("rss")),
+        ("between", Some("rss")),
+        ("latest", Some("rss")),
+        ("removed", Some("gone")),
+        ("alike", None),
+    ] {
+        let held: Option<String> = conn
+            .query_row(
+                "SELECT plugin_name FROM edge_types WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(held.as_deref(), plugin, "{id}");
+    }
+    let refused: Vec<String> = conn
+        .prepare("SELECT plugin FROM connector_sign_in_refusals")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(|name| name.unwrap())
+        .collect();
+    assert_eq!(refused, ["mail"]);
+}
+
+#[tokio::test]
 async fn a_schema_47_database_upgrades_through_48_moving_what_each_app_made_key_kept_to_its_id() {
     const BEFORE: &str = "2026-12-01T09:00:00.000Z";
     const MADE: &str = "2026-12-01T09:00:00.001Z";
@@ -3965,5 +4061,192 @@ async fn a_schema_47_database_upgrades_through_48_moving_what_each_app_made_key_
             "SELECT idempotency_key || ' by ' || fingerprint, credential FROM idempotency_records"
         ),
         expected(|what, whose| format!("{what} by {whose}"))
+    );
+}
+
+#[tokio::test]
+async fn a_schema_49_database_upgrades_through_50_with_one_registration_for_each_source() {
+    let place = folder();
+    db_open(&options(&place.file, &MIGRATIONS[..49]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+    let conn = Connection::open(&place.file).unwrap();
+    conn.execute(
+        "INSERT INTO connector_hosts (id, name, created_at, updated_at) \
+         VALUES ('host', 'Studio', 'a', 'a')",
+        [],
+    )
+    .unwrap();
+    for (plugin, assigned_to) in [("github", Some("host")), ("rss", None)] {
+        conn.execute(
+            "INSERT INTO plugins (name, version, title, description, mark, maker, marfa, \
+             manifest, edge_types, installed_at, updated_at, fingerprint) \
+             VALUES (?1, '1.0.0', ?1, 'Feeds.', 'lucide:rss', 'Marfa', '0.0.1', '{}', '[]', 'a', \
+             'a', ?2)",
+            [plugin, &"0".repeat(64)],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO plugin_connectors (plugin, source, host_id, created_at, updated_at) \
+             VALUES (?1, ?1, ?2, 'a', 'b')",
+            rusqlite::params![plugin, assigned_to],
+        )
+        .unwrap();
+    }
+    // (registration, source, who minted its key, whether the key's row and its audit entry stand)
+    let host = Some("host");
+    for (n, (id, source, minted_by, row, audited)) in [
+        ("github 1", "github", host, false, true),
+        ("github 2", "github", host, true, true),
+        ("github 3", "github", host, true, true),
+        ("rss by hand", "rss", None, false, true),
+        ("rss 1", "rss", host, true, true),
+        ("rss 2", "rss", host, true, true),
+        ("mail by hand", "mail", None, true, true),
+        ("unknown", "unknown", None, false, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let day = format!("2026-12-{:02}", n + 1);
+        if row {
+            conn.execute(
+                "INSERT INTO api_keys (id, hash, label, source, made_by_host, permissions, \
+                 type_permissions, edge_permissions, extension_permissions, \
+                 metadata_permissions, profile_permissions, created_at, revoked_at) \
+                 VALUES (?1, ?1, ?1, ?2, ?3, '[]', '{}', '{}', '{}', '{}', '{}', ?4, ?4)",
+                rusqlite::params![id, source, minted_by, day],
+            )
+            .unwrap();
+        }
+        if audited {
+            let details = serde_json::json!({ "actor": "local:process", "host": minted_by });
+            conn.execute(
+                "INSERT INTO audit_log (id, created_at, action, kind, resource_type, resource_id, \
+                 details) VALUES (?1, ?2, 'key.create', 'access', 'key', ?1, ?3)",
+                rusqlite::params![id, day, details.to_string()],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO connectors (id, key_id, source, name, read_only_types, registered_at, \
+             updated_at) VALUES (?1, ?1, ?2, ?1, '[]', ?3, ?3)",
+            [id, source, &day],
+        )
+        .unwrap();
+        // The clock ran years ahead while the second one reported.
+        let reported = if id == "github 2" { "2028-01-01" } else { &day };
+        for run in 0..if source == "github" { 60 } else { 20 } {
+            conn.execute(
+                "INSERT INTO connector_runs (id, connector_id, outcome, started_at, finished_at, \
+                 reported_at) VALUES (?1, ?2, 'failed', ?3, ?3, ?3)",
+                [
+                    &format!("{id} run {run:02}"),
+                    id,
+                    &format!("{reported}T{:02}:{:02}:00.000Z", run / 10, run % 10),
+                ],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO connector_holds (connector_id, process, expires_at) VALUES (?1, 'p', ?2)",
+            [id, &day],
+        )
+        .unwrap();
+    }
+    for (source, bound_to) in [
+        ("github", "github 2"),
+        ("rss", "rss 2"),
+        ("mail", "mail by hand"),
+    ] {
+        conn.execute_batch(&format!(
+            "INSERT INTO inbound_sources (source, connector_id) VALUES ('{source}', '{bound_to}'); \
+             INSERT INTO inbound_endpoints (id, source, token_hash, token_last4, created_at) \
+             VALUES ('{source} endpoint', '{source}', '{hash}', 'abcd', 'a'); \
+             INSERT INTO inbound_deliveries (id, endpoint_id, source, received_at, method, query, \
+             headers, size, sha256, charge) VALUES ('{source} delivery', '{source} endpoint', \
+             '{source}', 'a', 'POST', '', '[]', 1, '{hash}', 1); \
+             INSERT INTO inbound_bodies (delivery_seq, body) VALUES (last_insert_rowid(), x'00'); \
+             INSERT INTO connector_states (source, state, problems, updated_at) \
+             VALUES ('{source}', '{{}}', '{{\"quota\":\"spent\"}}', 'a');",
+            hash = format!("{source:0>64}"),
+        ))
+        .unwrap();
+    }
+    drop(conn);
+
+    db_open(&options(&place.file, &MIGRATIONS[..50]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+
+    assert_eq!(version_of(&place.file), 50);
+    let conn = Connection::open(&place.file).unwrap();
+    let texts = |query: &str| -> Vec<String> {
+        conn.prepare(query)
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    assert_eq!(
+        texts("SELECT plugin || ' ' || ifnull(expected_from, '') FROM plugin_connectors"),
+        ["github b", "rss "]
+    );
+    let kept = ["github 3", "rss 2", "unknown"];
+    assert_eq!(texts("SELECT id FROM connectors ORDER BY source"), kept);
+    assert_eq!(
+        texts("SELECT connector_id FROM connector_holds ORDER BY connector_id"),
+        kept
+    );
+    assert_eq!(
+        texts("SELECT source || ' by ' || connector_id FROM inbound_sources ORDER BY source"),
+        ["github by github 3", "rss by rss 2", "unknown by unknown"]
+    );
+    for (table, of) in [
+        ("inbound_endpoints", "id"),
+        ("inbound_deliveries", "endpoint_id"),
+        (
+            "inbound_bodies JOIN inbound_deliveries ON seq = delivery_seq",
+            "endpoint_id",
+        ),
+    ] {
+        assert_eq!(
+            texts(&format!("SELECT {of} FROM {table} ORDER BY 1")),
+            ["github endpoint", "rss endpoint"],
+            "{table}"
+        );
+    }
+    assert_eq!(
+        texts("SELECT source FROM connector_states ORDER BY source"),
+        ["github", "mail", "rss"]
+    );
+    let runs = |connector: &str| {
+        texts(&format!(
+            "SELECT id FROM connector_runs WHERE connector_id = '{connector}' \
+             ORDER BY seq DESC"
+        ))
+    };
+    let github = runs("github 3");
+    assert_eq!(github.len(), 100);
+    assert_eq!(github[0], "github 3 run 59");
+    assert_eq!(github[60], "github 2 run 59");
+    assert_eq!(github[99], "github 2 run 20");
+    let rss = runs("rss 2");
+    assert_eq!(rss.len(), 40);
+    assert_eq!((&*rss[0], &*rss[20]), ("rss 2 run 19", "rss 1 run 19"));
+    assert_eq!(runs("unknown").len(), 20);
+    assert_eq!(texts("SELECT id FROM connector_runs").len(), 160);
+    assert!(
+        conn.execute(
+            "INSERT INTO connectors (id, key_id, source, name, read_only_types, registered_at, \
+             updated_at) VALUES ('next', 'next', 'github', 'next', '[]', 'a', 'a')",
+            [],
+        )
+        .is_err()
     );
 }

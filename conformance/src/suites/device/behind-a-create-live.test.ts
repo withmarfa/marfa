@@ -524,27 +524,26 @@ it("keeps a save said to be read at a version the copy no longer shows as a conf
     reach();
     await drained(device);
 
-    let stands = { title: "their title", body: "their words" };
+    let stands = { title: "mine", body: "their words" };
     expect(await verdicts(device), at).toEqual([
       "accepted",
       "conflicted",
-      "conflicted",
+      "accepted",
       "accepted",
       "accepted",
     ]);
-    expect(await copied(device), at).toMatchObject({ body: "my words" });
-    expect(await copied(device, 2), at).toMatchObject({
-      title: "mine",
+    expect(await copied(device), at).toMatchObject({
       body: "my words and yet more",
     });
+    expect((await served(item.id)).properties, at).toEqual(stands);
     for (const named of [-version, -version - 1, 0]) {
       stands = { ...stands, title: `my title at ${String(named)}` };
       await editUnanswered({ title: stands.title });
       const body = `my words, read at ${String(named)}`;
       value(await saveLate(named, body));
       await drained(device);
-      expect((await lastWrite(device)).verdict, at).toBe("conflicted");
-      expect(await copied(device, -1), at).toMatchObject({ body });
+      expect((await lastWrite(device)).verdict, at).toBe("accepted");
+      expect(await copied(device), at).toMatchObject({ body });
       expect((await served(item.id)).properties, at).toEqual(stands);
       expect(value(await device.get(item.id)), at).toMatchObject({
         version: (await served(item.id)).version,
