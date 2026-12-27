@@ -1392,7 +1392,7 @@ If another file takes the path of the folder's settings file while a device puts
 
 ### `folder-files/write-kept-reported`
 
-When a device keeps a person's file beside its path or under a name of the form `.marfa-kept-<id>.tmp`, a device MUST report that file in `flagged` with the flag `kept`.
+When a device keeps a person's file beside its path or under a name of the form `.marfa-kept-<id>.tmp`, other than a text it keeps under `folder-sync/conflict-use-item-kept`, a device MUST report that file in `flagged` with the flag `kept`.
 
 **Tests:** `device/folders-contract-extra-c.test.ts › keeps a second save made as the first goes back beside the file, and reports it`, `device/folders-contract-extra-c.test.ts › keeps and reports a file under a name kept for a file moved out of its path, while cleaning an abandoned one`, `device/folders-contract-extra-c.test.ts › keeps a second save of the folder's settings file in the folder's root, and reports it`, `device/folders-contract-extra-c.test.ts › keeps the file it moved out, and does not bring it back, where the person deleted the file a cut-off pull left`, `device/folders-contract-extra-c.test.ts › keeps a second save under its kept name where no numbered name beside the file is free, and reports it`.
 

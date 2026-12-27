@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import {
+  cpSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -1055,6 +1056,36 @@ describe("a file in conflict that no copy can settle", () => {
   );
 
   it.each(choices)(
+    "changes nothing where the server drops out as the copy is rebuilt for an added type, and settles once it answers: %s",
+    async (text) => {
+      const f = await inConflict(`cut-${text}`);
+      const type = { id: `user.${fresh("added")}`, fields: {} };
+      const added = await w.client().registerType(type as never);
+      expect(added.ok, JSON.stringify(added.error)).toBe(true);
+      // The listing is read only while the copy is built again.
+      w.answerInstead((method, path) =>
+        method === "GET" && path === "/items"
+          ? {
+              status: 503,
+              body: { error: { code: "service_unavailable", message: "No" } },
+            }
+          : undefined,
+      );
+      const cut = await f.folder.settleConflicts(text, "Note.md");
+      expect(cut).toMatchObject({
+        ok: false,
+        refusal: { code: "hydration_incomplete" },
+      });
+      expect(await edits(f)).toEqual(held(2));
+      expect(kept(f)).toEqual([]);
+      w.answerInstead(() => undefined);
+      value(await f.folder.settleConflicts(text, "Note.md"));
+      await settledAs(f, text);
+    },
+    TIMEOUT,
+  );
+
+  it.each(choices)(
     "settles a file moved since the last push by the path it had, and lets go of nothing for one that is gone: %s",
     async (text) => {
       const f = await inConflict(`moved-${text}`);
@@ -1205,6 +1236,27 @@ describe("a file in conflict that no copy can settle", () => {
       const { discarded } = value(await f.folder.discardKept());
       expect(discarded).toEqual([text?.path]);
       expect(readdirSync(at("Archive"))).toEqual(["Note.md"]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "goes on listing the text it kept where it is when the file's directory is copied",
+    async () => {
+      const f = await inConflict("kept-copied");
+      const at = (name: string): string => join(f.folder.dir, name);
+      mkdirSync(at("Work"));
+      f.rename("Work/Note.md");
+      value(await f.folder.settleConflicts("item", "Work/Note.md"));
+      const [before] = value(await f.folder.kept()).kept;
+      // The walk meets the copy first.
+      cpSync(at("Work"), at("A copy"), { recursive: true });
+      await f.push(false);
+      const listed = value(await f.folder.kept()).kept;
+      expect(listed.map(({ path }) => path)).toEqual([before?.path]);
+      const { discarded } = value(await f.folder.discardKept());
+      expect(discarded).toEqual([before?.path]);
+      expect(readdirSync(at("Work"))).toEqual(["Note.md"]);
     },
     TIMEOUT,
   );

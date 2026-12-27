@@ -1174,7 +1174,7 @@ When a person takes the item's text for a file, a device MUST keep the text the 
 
 **Reason:** the text is on no server, so the person can take it back only from this file.
 
-**Tests:** `device/folders-second-save-live.test.ts › settles with the text the person chose, by the command the push gives, and changes no other file: the %s's, with a watch running: %s`, `› keeps the person's text where a settle stops, and settles when it is run again: the %s's, at %s`, `› lists the text it kept where the file's directory was renamed, until the person discards it`, `› is listed and settled through a binding: %s`.
+**Tests:** `device/folders-second-save-live.test.ts › settles with the text the person chose, by the command the push gives, and changes no other file: the %s's, with a watch running: %s`, `› keeps the person's text where a settle stops, and settles when it is run again: the %s's, at %s`, `› lists the text it kept where the file's directory was renamed, until the person discards it`, `› goes on listing the text it kept where it is when the file's directory is copied`, `› is listed and settled through a binding: %s`.
 
 ### `folder-sync/conflict-use-file`
 
@@ -1215,6 +1215,14 @@ When a person settles a file in conflict that was moved within the directory sin
 If a person names a path to settle that is in no conflict, holds no file a device can find, has an earlier save the server has not answered, or whose item is in the bin when the file's text is to go to it, then a device MUST leave the file and its edits as they are, keep no copy of its text, and answer the path with a reason.
 
 **Tests:** `device/folders-second-save-live.test.ts › settles a file moved since the last push by the path it had, and lets go of nothing for one that is gone: %s`, `› keeps no copy of the text while an earlier save has no answer`.
+
+### `folder-sync/conflict-settle-whole`
+
+If a person settles a file while the folder's copy can't be built again whole, then a device MUST refuse the choice `hydration_incomplete`, withdrawing no edit, keeping no text and writing no file.
+
+**Reason:** a copy built in part doesn't say what the item holds. A choice made from it would leave the edits withdrawn with the text not sent, or give the file a text that isn't the item's.
+
+**Tests:** `device/folders-second-save-live.test.ts › changes nothing where the server drops out as the copy is rebuilt for an added type, and settles once it answers: %s`.
 
 ### `folder-sync/conflict-settle-exit`
 

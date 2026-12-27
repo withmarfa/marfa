@@ -524,6 +524,8 @@ impl Folder {
         let known = known.collect::<Result<Vec<_>>>()?;
         self.scan_for_moves()?;
         let unread = self.exchange()?;
+        // A copy cut off while it is built again tells nothing of an item.
+        crate::store::refuse_unless_usable(&*self.core.conn()?)?;
         let mut done = ConflictsSettled::default();
         let mut chosen = BTreeMap::new();
         let conflicted = self.conflicted()?;
