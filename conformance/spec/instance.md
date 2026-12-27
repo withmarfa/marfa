@@ -2540,7 +2540,7 @@ When a request ends, whether it was answered, was refused or broke off, the serv
 
 When a body within its operation's cap is larger than 67108864 bytes, and its credential has no other request with a body unanswered, the server MUST read it.
 
-**Reason:** an owner can raise `max_bulk_request_bytes` and `max_request_bytes` past what one credential may have at once.
+**Reason:** an owner can raise `max_request_bytes` past what one credential may have at once.
 
 **Tests:** `compliance/request-bytes.test.ts › are taken one at a time when one alone is larger than 64 MiB and its operation allows it`.
 

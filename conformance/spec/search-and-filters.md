@@ -2070,7 +2070,7 @@ When the items of a page fill it exactly and it holds the last item, the server 
 
 When the records in a page of `GET /items`, `GET /search`, `GET /views/{id}/items`, `GET /items/{id}/versions`, `GET /edges`, `GET /items/{id}/edges`, `GET /items/{id}/backrefs` or `GET /items/{id}/tables/{table}/rows` come to 4 MiB, the server MUST end the page at the record that brings them there, before its `limit`.
 
-**Reason:** the server holds a page until its client has read it, so a page is bounded by its size as well as by its count. The record that reaches the size is in the page, so a record larger than 4 MiB is answered whole, on a page of its own. An edge, a table row and a search hit count at what is stored of them, without what the answer adds.
+**Reason:** the server holds a page until its client has read it, so a page is bounded by its size as well as by its count. The record that reaches the size is in the page, so a record larger than 4 MiB is answered whole and ends its page. An edge, a table row and a search hit count at what is stored of them, without what the answer adds.
 
 **Tests:** `compliance/page-bytes.test.ts › of the item listing ends before its limit and the next one continues after its last item, in every order`, `› of a search ends before its limit and the next one continues the ranking and a sort`, `› of a view ends before its limit and the next one continues in the view's order`, `› of an item's history ends before its limit, and so does the history an item read carries`, `› of edges ends before its limit on every edge listing, and so does a block an item read carries`, `› of table rows ends before its limit, by id and by a column`, `› holds a record larger than a page's bytes alone, and never holds none`.
 
