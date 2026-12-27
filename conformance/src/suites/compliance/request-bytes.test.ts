@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   afterAll,
   beforeAll,
@@ -85,7 +86,7 @@ async function keyOf(label: string): Promise<string> {
     method: "POST",
     body: {
       label,
-      source: `request-bytes-${label}`,
+      source: `request-bytes-${label}-${randomUUID()}`,
       type_permissions: { "core.note": "write" },
     },
   });

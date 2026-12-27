@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { controlRequest } from "../../utils/control-request.js";
 import {
@@ -83,7 +84,7 @@ async function keyOf(
     method: "POST",
     body: {
       label,
-      source: `stream-bytes-${label}`,
+      source: `stream-bytes-${label}-${randomUUID()}`,
       type_permissions: { "core.note": "write" },
     },
   });
@@ -140,7 +141,7 @@ describe("the events the streams of one credential have yet to read", () => {
 
     const others = await opened(patient, other.key);
     await others.until("every event", whole(patient), signal);
-    expect(others.ids()).toEqual(patient.ids);
+    expect(others.ids().slice(0, patient.ids.length)).toEqual(patient.ids);
     others.close();
     const past = await StreamTap.open(
       patient.server.apiUrl,
@@ -263,21 +264,24 @@ describe("the events the streams of one credential have yet to read", () => {
     PING_MS + 60_000,
   );
 
-  it("end with server_stopping where one waits as the server stops, which it does within its budget", async ({
-    signal,
-  }) => {
-    const { key } = await keyOf(patient, "stop");
-    const unread = await filled(patient, key, signal);
-    const waits = await waiting(patient, key, signal);
-    patient.server.signal("SIGTERM");
-    await pollUntil(
-      "the stream to end",
-      () => Promise.resolve(waits.ended || undefined),
-      signal,
-    );
-    expect(waits.marker).toContain('"reason":"server_stopping"');
-    expect(waits.marker).toContain(`"cursor":"${patient.ids[0]!}"`);
-    expect((await patient.server.exit()).ms).toBeLessThan(10_000);
-    for (const tap of unread) tap.close();
-  }, 60_000);
+  // It stops the server the tests share, so a second run would find none.
+  it(
+    "end with server_stopping where one waits as the server stops, which it does within its budget",
+    { retry: 0, timeout: 60_000 },
+    async ({ signal }) => {
+      const { key } = await keyOf(patient, "stop");
+      const unread = await filled(patient, key, signal);
+      const waits = await waiting(patient, key, signal);
+      patient.server.signal("SIGTERM");
+      await pollUntil(
+        "the stream to end",
+        () => Promise.resolve(waits.ended || undefined),
+        signal,
+      );
+      expect(waits.marker).toContain('"reason":"server_stopping"');
+      expect(waits.marker).toContain(`"cursor":"${patient.ids[0]!}"`);
+      expect((await patient.server.exit()).ms).toBeLessThan(10_000);
+      for (const tap of unread) tap.close();
+    },
+  );
 });

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
 import type { MarfaEdge } from "../../client/types.js";
@@ -51,6 +52,8 @@ beforeAll(async () => {
 afterAll(stopFreshServers, FRESH_SERVER_TIMEOUT_MS);
 
 type Properties = Record<string, unknown>;
+
+const freshly = (name: string): string => `${name}-${randomUUID().slice(0, 8)}`;
 
 const sizeOf = (properties: Properties): number =>
   Buffer.byteLength(JSON.stringify(properties));
@@ -128,7 +131,7 @@ describe("the properties of one item", () => {
   });
 
   it("that come to the limit are exported, and restored whole onto another instance", async () => {
-    const type = "user.exported";
+    const type = freshly("user.exported");
     const registered = await client.registerType({
       id: type,
       fields: { body: { type: "string" } },
@@ -297,7 +300,7 @@ describe("the properties of one item", () => {
   it("are refused past the limit for one item of a bulk action or a type move, which changes the others", async ({
     signal,
   }) => {
-    const from = "user.leaving";
+    const from = freshly("user.leaving");
     const registered = await client.registerType({
       id: from,
       fields: { body: { type: "string" }, more: { type: "string" } },
@@ -343,7 +346,7 @@ describe("the properties of one item", () => {
   it("are refused past the limit for one record of an import, which writes the others", async ({
     signal,
   }) => {
-    const name = "books";
+    const name = freshly("books");
     const source = sourceOf(TYPE, name);
     const near = await client.createItem({
       type: TYPE,
@@ -485,7 +488,7 @@ describe("the properties of one edge", () => {
   });
 
   it("that come to the limit are exported, and restored whole onto another instance", async () => {
-    const type = "user.joined";
+    const type = freshly("user.joined");
     const registered = await client.registerType({
       id: type,
       fields: { body: { type: "string" } },

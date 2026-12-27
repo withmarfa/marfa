@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import { v7 as uuidv7 } from "uuid";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   bootFreshServer,
@@ -56,7 +58,7 @@ async function keyOf(label: string): Promise<string> {
     method: "POST",
     body: {
       label,
-      source: `answer-bytes-${label}`,
+      source: `answer-bytes-${label}-${randomUUID()}`,
       permissions: ["blobs.manage"],
       type_permissions: { "core.note": "write" },
     },
@@ -150,7 +152,7 @@ describe("the answers one credential has yet to read", () => {
       changed.pause();
       unread.push(changed);
     }
-    const id = "019537a0-7b80-7000-8000-0000000000aa";
+    const id = uuidv7();
     await expectRefused(
       askUnread(server.apiUrl, "POST", "/items", mine, { ...note, id }),
     );

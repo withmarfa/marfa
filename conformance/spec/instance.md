@@ -2732,7 +2732,7 @@ The server holds an answer in memory until its last byte is written to the conne
 
 When the answer to a read of more than 65536 bytes would take the answers to its credential's reads that are yet to be read past 67108864 bytes together, and enough of those are read or end within 20 seconds, the server MUST answer the read as it answers one sent then.
 
-**Reason:** a client that opens many large answers and reads none would otherwise have the server hold them all. One that reads as it asks sees some answered a moment later. `instance/request-bytes-refused` says what a longer wait comes to.
+**Reason:** the server holds an answer until its client has read it, so those of one credential are bounded together. A client that reads as it asks sees some answered a moment later. `instance/request-bytes-refused` says what a longer wait comes to.
 
 **Tests:** `compliance/answer-bytes.test.ts › have the next one wait past 64 MiB until they are read, while another credential is answered`.
 

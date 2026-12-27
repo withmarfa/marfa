@@ -1104,7 +1104,7 @@ If a stream's reader takes nothing for a ping interval, 30 seconds, while the se
 
 If an event of more than 65536 bytes would take the events that the server holds for the streams of one credential past 67108864 bytes together, then the server MUST hold it back until enough of them are read or their streams end, and then send it.
 
-**Reason:** a client that opens many streams and reads none would otherwise have the server hold the event once for each. One that reads as it goes gets the event a moment later, whatever the number of its streams.
+**Reason:** the server holds an event for each stream until its reader has taken it, so what the streams of one credential hold is bounded together. A client that reads as it goes gets the event a moment later, whatever the number of its streams.
 
 **Tests:** `compliance/stream-bytes.test.ts › have a large one wait past 64 MiB until others are read, and then reach the stream whole and in order, while everything else is answered`, `› all reach 40 streams that read, whatever they come to together`.
 
