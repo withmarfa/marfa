@@ -2008,7 +2008,7 @@ If a plugin's connector key creates an item of an enabled kind's `target_type` t
 
 While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, when the key sends `GET /items/{id}`, `GET /items/{id}/edges`, `GET /items/{id}/backrefs`, `GET /items/{id}/versions`, `GET /items/{id}/extensions`, `GET /items/{id}/extensions/{namespace}`, `GET /items/{id}/tables`, `GET /items/{id}/tables/{table}/rows`, `GET /items/{id}/tables/{table}/rows/{row}`, `GET /items/{id}/tables/{table}/totals`, `GET /items/{id}/tables/{table}/batches`, `POST /items/lookup` or `POST /items/bulk-get` for an item of that type whose `source` is its own, the server MUST find the item as it would were that type granted read in its type map.
 
-**Reason:** a connector reads its own items back to update them, with the edges it reads from them (`plugins/reach-edges-own`), and their versions, extensions and table rows, which it writes as it writes the item. It also lists and counts them (`plugins/reach-list-own`), exports them (`transfers/export-own-source`), finds them by title and by bytes (`items/titles-scope`, `items/blobs-scope`), follows their events (`plugins/reach-events-own`), keeps their agreements (`plugins/reach-agreements-own`) and settles their tombstones (`plugins/reach-tombstones-own`). Every other door, among them search, the summaries, `GET /export`, a folder, the MCP tools that only read (`plugins/reach-mcp-reads`) and the copy stream a working copy follows, answers the type as the key's type map reaches it.
+**Reason:** a connector reads its own items back to update them, with the edges it reads from them (`plugins/reach-edges-own`), and their versions, extensions and table rows, which it writes as it writes the item. It also lists and counts them (`plugins/reach-list-own`), exports them (`transfers/export-own-source`), finds them by title and by bytes (`items/titles-scope`, `items/blobs-scope`), follows their events (`plugins/reach-events-own`), keeps their agreements (`plugins/reach-agreements-own`), and looks up and settles their tombstones (`plugins/reach-tombstones-lookup`, `plugins/reach-tombstones-own`). Every other door, among them search, the summaries, `GET /export`, a folder, the MCP tools that only read (`plugins/reach-mcp-reads`) and the copy stream a working copy follows, answers the type as the key's type map reaches it.
 
 **Tests:** `compliance/connector-reach.test.ts › creates, updates, tags, links, fills the table of, trashes, restores and purges its own items on its mapped target type`, `› reads an edge from its own item of the mapped type on every edge door, and never one from the owner's item into its own`, `› reads the versions, extensions and table rows of its own item of the mapped type, and answers the owner's item of that type as one it cannot read`, `compliance/transfers-export-mapped.test.ts › exports only its own items of the mapped type, by type and by view, never the owner's it lists, where the owner's key exports both`.
 
@@ -2068,6 +2068,30 @@ While a plugin's connector key's mapping holds an enabled kind whose `target_typ
 
 **Tests:** `compliance/connector-reach.test.ts › settles the tombstones of its own purged items of the mapped type by source and natural key, and none by link or under another source`, `› lists its own items of the mapped type page by page and none of the owner's, which the owner lists beside them, and lists, streams and settles none once the kind is off`.
 
+### `plugins/reach-tombstones-lookup`
+
+While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, when the key sends `POST /items/lookup` naming that type and its own source as `source`, the server MUST answer `tombstones` as it would were that type granted read in its type map.
+
+**Reason:** the connector tells an item the owner purged from one Marfa never had in the request that finds its items. Left out without a word, a tombstone reads as an item to make again.
+
+**Tests:** `compliance/connector-reach.test.ts › looks up the tombstones of its own purged items of the mapped type by source and natural key, and none by link or under another source`.
+
+### `plugins/reach-tombstones-lookup-other`
+
+While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, when the key sends `POST /items/lookup` naming that type and a `source` other than its own, the server MUST answer `tombstones` as an empty list.
+
+**Reason:** the tombstones under another source tell what someone else purged. `owner_items` opens the owner's items to the key (`plugins/reach-owner-read`), and never what they left.
+
+**Tests:** `compliance/connector-reach.test.ts › looks up the tombstones of its own purged items of the mapped type by source and natural key, and none by link or under another source`, `compliance/connector-reach-owner.test.ts › looks up none of the tombstones the owner's items leave with the choice on, where the lookup found the items`.
+
+### `plugins/reach-tombstones-lookup-links`
+
+While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, when the key sends `POST /items/lookup` naming that type and `links`, the server MUST answer `tombstones` as an empty list.
+
+**Reason:** a link's tombstone names no source, so the server cannot tell the key's own from the owner's.
+
+**Tests:** `compliance/connector-reach.test.ts › looks up the tombstones of its own purged items of the mapped type by source and natural key, and none by link or under another source`.
+
 ### `plugins/reach-agreements-own`
 
 While a plugin's connector key's mapping holds an enabled kind whose `target_type` its type map does not grant read on, when the key sends `POST /connectors/{id}/agreements`, `POST /connectors/{id}/agreements/lookup` or `GET /connectors/{id}/agreements` and an id it names or an agreement it reads is for an item of that type whose `source` is its own, the server MUST answer that item as it would were that type granted read in its type map.
@@ -2104,6 +2128,22 @@ While a rewrite request the connector has not cleared names an enabled kind, whe
 
 **Tests:** `compliance/connector-reach.test.ts › lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`.
 
+### `plugins/reach-former-tombstones`
+
+While a rewrite request the connector has not cleared names an enabled kind, when the plugin's connector key sends `POST /items/lookup` naming a type that kind was mapped onto before (`plugins/mapping-former-target`), the server MUST answer `tombstones` as `plugins/reach-tombstones-lookup`, `plugins/reach-tombstones-lookup-other` and `plugins/reach-tombstones-lookup-links` answer them on a mapped target type.
+
+**Reason:** the owner can purge an item that waits to be moved, and the connector must not make it again on the kind's new target. It makes nothing on the type it leaves, so it settles no tombstone there (`items/tombstone-settle-grant`).
+
+**Tests:** `compliance/connector-reach.test.ts › looks up the tombstones of its own purged items of the former target type while a rewrite is open, never another source's, and settles none`.
+
+### `plugins/reach-former-events`
+
+While a rewrite request the connector has not cleared names an enabled kind, when the plugin's connector key holds open `GET /events` without `copy=true`, the server MUST send it the events of a type that kind was mapped onto before as `plugins/reach-events-own` sends those of a mapped target type.
+
+**Reason:** the owner can change, trash or purge an item that waits to be moved, and the connector carries that to its service.
+
+**Tests:** `compliance/connector-reach.test.ts › streams the events of its own items of the former target type while a rewrite is open and never the owner's or another source's, settled by a later event`.
+
 ### `plugins/reach-former-agreements`
 
 While a rewrite request the connector has not cleared names an enabled kind, when the plugin's connector key sends `POST /connectors/{id}/agreements`, `POST /connectors/{id}/agreements/lookup` or `GET /connectors/{id}/agreements` and an id it names or an agreement it reads is for an item of a type that kind was mapped onto before whose `source` is its own, the server MUST answer that item as `plugins/reach-agreements-own` answers an item of a mapped target type.
@@ -2134,7 +2174,7 @@ When the connector clears the last rewrite request naming a kind (`plugins/rewri
 
 **Reason:** a cleared request says the move is done, so the reach it opened ends with it.
 
-**Tests:** `compliance/connector-reach.test.ts › lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`, `› sets, looks up, lists and clears the agreement of its own item on the former target type while a rewrite is open, keeps it through its move, skips it once the request is cleared, and answers it again once the kind is mapped back`.
+**Tests:** `compliance/connector-reach.test.ts › lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`, `› sets, looks up, lists and clears the agreement of its own item on the former target type while a rewrite is open, keeps it through its move, skips it once the request is cleared, and answers it again once the kind is mapped back`, `› looks up the tombstones of its own purged items of the former target type while a rewrite is open, never another source's, and settles none`.
 
 ### `plugins/reach-owner-source`
 

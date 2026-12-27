@@ -186,12 +186,20 @@ impl Caller {
             if key.mapped.as_ref().is_some_and(|mapped| mapped.reads(type_id)))
     }
 
+    fn reads_as_own(&self, type_id: &str, source: &str) -> bool {
+        self.mapped(source)
+            .is_some_and(|mapped| mapped.reads(type_id))
+    }
+
     pub fn may_read_item(&self, type_id: &str, source: &str) -> bool {
         self.may_read_type(type_id)
-            || self
-                .mapped(source)
-                .is_some_and(|mapped| mapped.reads(type_id))
+            || self.reads_as_own(type_id, source)
             || self.opens_owners(type_id, source)
+    }
+
+    pub fn may_read_tombstones(&self, type_id: &str, source: Option<&str>) -> bool {
+        self.may_read_type(type_id)
+            || source.is_some_and(|source| self.reads_as_own(type_id, source))
     }
 
     pub fn moves_back(&self, from: &str, source: &str, to: &str) -> bool {
