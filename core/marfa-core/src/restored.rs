@@ -21,7 +21,6 @@ use marfa_rules::catalog::Catalog;
 mod order;
 
 use order::LostRow;
-pub(crate) use order::holds_back;
 
 pub(crate) struct Opening {
     cursor: u64,
@@ -1786,13 +1785,6 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             && let Some(subject) = row.item_id.as_deref().or(row.edge_id.as_deref())
         {
             store::restored::keep_recovery(tx, id, subject, None)?;
-        }
-        // One of the person's writes ahead can wait for this one (`device/restored-kept-meets-later`), so following it would hold both for good.
-        if let Some(ahead) = store::queued_write(tx, id)?.and_then(|row| row.follows)
-            && kept_ids.contains(id)
-            && !store::restored::kept_otherwise(tx, &ahead)?
-        {
-            store::restored::follow_nothing(tx, id)?;
         }
         store::record_verdict(
             tx,

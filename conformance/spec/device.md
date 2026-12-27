@@ -1948,30 +1948,6 @@ When a caller withdraws a released write a device holds `awaiting_dependency` un
 
 **Tests:** `device/server-restored-order-live.test.ts › withdraws a released trash that waits for the move out of the folder`.
 
-### `device/restored-kept-not-behind`
-
-When a device queues a write under `device/restored-kept`, a device MUST NOT hold it for an earlier write to the same item or edge that is not queued under it.
-
-**Reason:** the earlier write can itself wait for the kept one (`device/restored-kept-state-later`), and each would then hold the other for good.
-
-**Tests:** `device/server-restored-order-live.test.ts › sends an edit made before the device found the restore, once the item is out of the bin again`.
-
-### `device/restored-kept-state-later`
-
-While a change of an item's state queued under `device/restored-kept`, other than one the server refused with the item already in that state, waits for its answer or for the person, a device MUST hold, `blocked` with the reason `awaiting_dependency`, each other write that names the item.
-
-**Reason:** the copy shows the item as the change leaves it. Sent first, an edit of a note still in the bin there would be refused, and so would taking a folder out of the bin before the kept trash puts it there, which would then bin the folder against the person's last word.
-
-**Tests:** `device/server-restored-order-live.test.ts › holds %s until the kept write is sent`, `› settles what waited for a kept trash the person withdraws`.
-
-### `device/restored-kept-meets-later`
-
-While a create, a move or a removal of an edge queued under `device/restored-kept`, or one held before under this statement or `device/restored-kept-state-later`, waits for its answer or for the person, a device MUST hold, `blocked` with the reason `awaiting_dependency`, each other write that puts an edge in a place the server still holds that edge in or into a cycle through it, or that moves an item into the bin while that write is all that makes a trash of the item take other items there than the copy shows.
-
-**Reason:** the copy shows the edge as the kept write leaves it, so the person writes on what the server does not hold yet. It would refuse the new edge, take along a note the person had moved out of the folder, or leave out one they had moved in. The queue shows the write as waiting (`queue-and-verdicts/binding-shows-waiting`), and it goes once the kept write is answered or withdrawn, one drain later where it was queued first. Any other write goes at once: an edge in another place, a trash that takes the same items either way, or an edge in a place another client has freed since.
-
-**Tests:** `device/server-restored-order-live.test.ts › holds %s until the kept write is sent`, `› holds a trash of a folder that would take a note the person has binned since`, `› sends %s at once`, `› holds a link whose answer was lost, in the place of one the restore brought back`.
-
 ### `device/restored-link-made-again`
 
 When a device puts back under `device/restored-kept` an edge with both ends moved, or edges that each take the place another of them leaves, a device MUST put back that edge, or one of those edges, as its removal and a create under a new ID with the properties the copy held.
@@ -2014,11 +1990,11 @@ When a device makes an item again under `device/restored-kept` or `device/restor
 
 ### `device/restored-state-own-edit`
 
-When the server accepts an edit released under `device/restored-release-exact` or `device/restored-release-merge` as the version after the one a move of state queued behind it under `device/restored-kept` names, a device MUST name in that move the version and fingerprint the answer gave.
+When the server accepts an edit released under `device/restored-release-exact` or `device/restored-release-merge` as the version after the one a move of state queued behind it under `device/restored-kept` names, and the queue holds no move of that item's state the person made since and none the server refused, a device MUST name in that move the version and fingerprint the answer gave.
 
-**Reason:** the version is new only by the person's own edit, so the move is not refused as made on what another writer changed since (`device/restored-lifecycle-changed`).
+**Reason:** the version is new only by the person's own edit, so the move is not refused as made on what another writer changed since (`device/restored-lifecycle-changed`). A person who has since taken the item out of the bin again does not want it back there, so that removal stays blocked for them to decide.
 
-**Tests:** `device/server-restored-order-live.test.ts › leaves %s as the person left it, released all at once`.
+**Tests:** `device/server-restored-order-live.test.ts › leaves %s as the person left it, released all at once`, `› leaves out of the bin a note the person edited, binned and has taken out since`.
 
 ### `device/restored-rows-kept`
 

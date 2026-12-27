@@ -1285,25 +1285,26 @@ pub(crate) fn go_after(conn: &Connection, id: &str, after: &[&String]) -> Result
     )
 }
 
-/// A change of state the server answered with that state already there: another writer made it.
-const STATE_MET: &str = "coalesce(
-  payload ->> 'from' = iif(kind = 'trash_named_item', 'trashed', payload ->> 'state'), 0)";
-
-/// Whether the write is not kept, and a kept change of state of an item it names still waits.
-pub(crate) fn state_kept(conn: &Connection, write: &QueuedWrite) -> Result<bool, CoreError> {
+/// Whether the queue holds a change of the item's state, not a kept one, that the person made after the kept edit at `seq` or that the server did not take.
+pub(crate) fn state_changed_since(
+    conn: &Connection,
+    item: &str,
+    seq: i64,
+) -> Result<bool, CoreError> {
     Ok(conn.query_row_cached(
-        &format!(
-            "SELECT EXISTS (
-               SELECT 1 FROM recoveries CROSS JOIN queue ON queue.id = write_id
-                WHERE recoveries.item_id IN (?1, ?2) AND phase <> 'unproven'
-                  AND kind IN ('restore_item', 'transition_item', 'trash_named_item')
-                  AND {WAITING} AND NOT {STATE_MET})
-             AND NOT EXISTS (SELECT 1 FROM recoveries WHERE write_id = ?3)"
-        ),
-        params![write.item_id, write.to_id, write.id],
+        "SELECT EXISTS (
+           SELECT 1 FROM queue
+            WHERE item_id = ?1 AND (seq > ?2 OR verdict IS NOT 'accepted')
+              AND kind IN ('delete_item', 'restore_item', 'transition_item', 'trash_named_item')
+              AND id NOT IN (SELECT write_id FROM recoveries))",
+        params![item, seq],
         |row| row.get(0),
     )?)
 }
+
+/// A change of state the server answered with that state already there: another writer made it.
+const STATE_MET: &str = "coalesce(
+  payload ->> 'from' = iif(kind = 'trash_named_item', 'trashed', payload ->> 'state'), 0)";
 
 /// Whether a kept write this one goes after still waits, for its answer or for the person.
 pub(crate) fn behind_kept(conn: &Connection, id: &str) -> Result<bool, CoreError> {
@@ -1326,40 +1327,12 @@ pub(crate) fn released_waits(conn: &Connection, row: &QueuedWrite) -> Result<boo
         && super::unsent(conn, &row.id)?)
 }
 
-/// The links that waiting kept writes make, move or remove, and those of the writes held behind them before `seq`, each with the link the server holds under that id.
-pub(crate) fn kept_links(
-    conn: &Connection,
-    seq: i64,
-) -> Result<Vec<(String, Option<Edge>)>, CoreError> {
-    let ids = conn
-        .prepare_cached(&format!(
-            "WITH waiting AS MATERIALIZED (
-               SELECT edge_id, seq, reason, id IN (SELECT write_id FROM recoveries) AS kept FROM queue
-                WHERE (kind IN ('create_edge', 'delete_edge')
-                       OR (kind = 'update_edge'
-                           AND coalesce(payload ->> 'from_id', payload ->> 'to_id') IS NOT NULL))
-                  AND {WAITING})
-             SELECT DISTINCT edge_id FROM waiting
-              WHERE EXISTS (SELECT 1 FROM recoveries JOIN queue ON queue.id = write_id WHERE {WAITING})
-                AND (kept OR (seq < ?1 AND reason = 'awaiting_dependency'))"
-        ))?
-        .query_map([seq], |row| row.get(0))?
-        .collect::<Result<Vec<String>, _>>()?;
-    ids.into_iter()
-        .map(|id| {
-            let there = beneath_edge(conn, &id)?;
-            Ok((id, there))
-        })
-        .collect()
-}
-
-/// The item and all it leads to: down the links of the types in `down`, and up those of the types in `up`, other than the links in `but`.
+/// The item and all it leads to: down the links of the types in `down`, and up those of the types in `up`.
 pub(crate) fn led_to(
     conn: &Connection,
     id: &str,
     down: &[&str],
     up: &[&str],
-    but: &[&str],
 ) -> Result<Vec<String>, CoreError> {
     Ok(conn
         .prepare_cached(
@@ -1367,19 +1340,12 @@ pub(crate) fn led_to(
                SELECT ?1
                UNION SELECT to_id FROM led JOIN edges ON from_id = led.id
                 WHERE edge_type IN (SELECT value FROM json_each(?2))
-                  AND edges.id NOT IN (SELECT value FROM json_each(?4))
                UNION SELECT from_id FROM led JOIN edges ON to_id = led.id
-                WHERE edge_type IN (SELECT value FROM json_each(?3))
-                  AND edges.id NOT IN (SELECT value FROM json_each(?4)))
+                WHERE edge_type IN (SELECT value FROM json_each(?3)))
              SELECT id FROM led",
         )?
         .query_map(
-            params![
-                id,
-                serde_json::to_string(down)?,
-                serde_json::to_string(up)?,
-                serde_json::to_string(but)?
-            ],
+            params![id, serde_json::to_string(down)?, serde_json::to_string(up)?],
             |row| row.get(0),
         )?
         .collect::<Result<_, _>>()?)
@@ -2078,7 +2044,7 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
     Ok(if kept { TrashBack::Named(taken) } else { whole })
 }
 
-pub(crate) fn binned_there(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+fn binned_there(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     let state: Option<String> = conn
         .prepare_cached("SELECT state FROM items WHERE id = ?1")?
         .query_row([id], |row| row.get(0))
