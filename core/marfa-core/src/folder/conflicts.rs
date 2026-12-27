@@ -113,7 +113,6 @@ pub(super) fn stands_off(row: &QueuedWrite) -> Option<String> {
     }
 }
 
-/// Whether `row` asked for a conflicted copy that the server refused to make.
 pub(super) fn refused_copy(row: &QueuedWrite) -> bool {
     row.kind == WriteKind::CreateItem && stands_off(row).is_some()
 }

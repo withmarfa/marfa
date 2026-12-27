@@ -518,7 +518,7 @@ When a device judges a file it holds under `folder-files/unproven-held` and the 
 
 When a file bound to a conflicted copy under `folder-files/unproven-copy-bound` is gone before the device sent the request for the copy, or after the server refused the request, a device MUST withdraw the request and its placement, sending nothing for the original or the copy.
 
-**Reason:** the copy holds nothing but what the person deleted, and the original was never changed. A request the server refused made no copy, and would otherwise wait with no file to settle it. A request the device sent and has no answer for may have made the copy, so it is kept; once the copy lands, a delete of its file is a delete of the copy, which goes to the bin with its text, and the original is never put in the bin.
+**Reason:** the copy holds nothing but what the person deleted, and the original was never changed. A request the server refused would otherwise wait with no file to settle it, and a copy that an earlier send of it made stays an item of its own. A request the device sent and has no answer for may have made the copy, so it is kept; once the copy lands, a delete of its file is a delete of the copy, which goes to the bin with its text, and the original is never put in the bin.
 
 **Tests:** `device/folders-unproven-restores.test.ts › withdraws the copy of a file deleted before its request was sent, and moves nothing to the bin`, `› keeps the copy of a file deleted after its request went unanswered, which the server may have made, and moves nothing to the bin`, `device/folders-second-save-live.test.ts › asks no more for a conflicted copy the server refused once its file is deleted, and writes the item's file again`.
 

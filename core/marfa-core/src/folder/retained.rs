@@ -634,7 +634,7 @@ impl Folder {
         Ok(done)
     }
 
-    /// Lets go of each text the person chose to keep that `walked`, a whole walk, found nowhere.
+    // `walked` is a whole walk: one that stopped short proves no text gone.
     pub(super) fn forget_unwalked(&self, walked: &[(WalkRoute, String)]) -> Result<()> {
         let conn = self.core.conn()?;
         let now = landing::seconds(crate::clock::system_time());
