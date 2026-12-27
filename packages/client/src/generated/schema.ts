@@ -673,7 +673,7 @@ export interface paths {
         };
         /**
          * List tags
-         * @description Returns every tag in use on the active items you can read, with the number of items that carry it. Sorted by count, highest first, then by tag.
+         * @description Returns the tags in use on the active items you can read, each with the number of items that carry it. Sorted by count, highest first, then by tag. A page ends only by its size, so it holds every tag unless they come to more than 4 MiB.
          */
         get: operations["listTags"];
         put?: never;
@@ -698,7 +698,7 @@ export interface paths {
         get: operations["getItemExtension"];
         /**
          * Replace an extension namespace
-         * @description Replaces the data in one extension namespace on the item, and returns the namespaces you can read. Marfa announces `metadata.changed`.
+         * @description Replaces the data in one extension namespace on the item, and returns the namespaces you can read. An item's extensions can come to 16 MiB together. Marfa announces `metadata.changed`.
          */
         put: operations["replaceItemExtension"];
         post?: never;
@@ -4734,7 +4734,7 @@ export interface components {
              */
             reason?: "unsupported" | "encrypted" | "over_limit" | "ocr" | "missing" | "failed" | "disabled" | "not_lent";
             /**
-             * @description With `over_limit`, the limit: `enrichment_max_blob_bytes`, `enrichment_max_inflated_bytes` or `enrichment_max_memory_bytes`, or `fixed`, which no setting raises.
+             * @description With `over_limit`, the limit: `enrichment_max_blob_bytes`, `enrichment_max_inflated_bytes` or `enrichment_max_memory_bytes`, or `fixed`, which none of these raises.
              * @enum {string}
              */
             limit?: "blob" | "inflated" | "memory" | "fixed";
@@ -5181,6 +5181,23 @@ export interface components {
                  * @enum {string}
                  */
                 code: "bulk_atomic_rollback";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** @description An error response. */
+        BulkAtomicRollbackOrRequestTooLargeRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "bulk_atomic_rollback" | "request_too_large";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -6243,11 +6260,11 @@ export interface components {
             /** @description The start, in UTC, of the computed occurrence this stored exception takes the place of. Present only on an exception. */
             replaces?: string;
         };
-        /** @description A page holding every tag. */
+        /** @description A page of tags with their counts, highest count first. */
         TagCountPage: {
-            /** @description Every tag. */
+            /** @description The tags on this page. */
             data: components["schemas"]["TagCount"][];
-            /** @description Always `null`: Marfa returns every tag in one page. */
+            /** @description Pass as `cursor` for the next page; `null` on the last. A page can be short, or empty, with a cursor still to follow, so a walk stops on `null` and never on a short page. */
             next_cursor: string | null;
         };
         /** @description A tag, and how many items carry it. */
@@ -7809,7 +7826,7 @@ export interface components {
              */
             max_request_bytes?: number;
             /**
-             * @description The largest body the bulk operations accept, in bytes, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line.
+             * @description The largest body the bulk operations accept, in bytes, the most the properties of an item or an edge can come to, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line.
              * @default 16777216
              */
             max_bulk_request_bytes?: number;
@@ -12809,7 +12826,7 @@ export interface components {
         "X-Request-ID": string;
         /** @description The machine-readable error code, identical to `error.code` in the body and drawn from the same enum the response schema lists. Read it rather than matching on `error.message`, which is prose written for a person and may be reworded. Present on every error the server renders, including one served from an idempotency record. */
         "X-Error-Code": string;
-        /** @description Whole seconds to wait before retrying, sent with a rate limit's refusal and with a write turned away while a restore runs. For a rate limit it is rounded up from the time left until the latest end among the limits that are spent, and never fewer than 1, so a client that honors it needs no backoff of its own. While a restore runs it is always 5. */
+        /** @description Whole seconds to wait before retrying, sent with `429 rate_limited` and with a write turned away while a restore runs. For a rate limit it is rounded up from the time left until the latest end among the limits that are spent, and never fewer than 1, so a client that honors it needs no backoff of its own. For a request that waited too long behind the bodies or the unread answers of your other requests, it is always 5. While a restore runs it is always 5. */
         "Retry-After": number;
         /** @description Sent as `true` when this response was served from the record of an earlier request carrying the same `Idempotency-Key`, rather than by performing the write. It is only ever sent on a replay and only with that value, so its absence means the write was performed. The status and body are the first attempt's, which is why the header can arrive on an error: a recorded 409 replays as a 409. Read a replayed response exactly as the original would have been read: the header says where the answer came from, not that anything went wrong. */
         "Idempotency-Replayed": "true";
@@ -12857,7 +12874,7 @@ export interface operations {
                 include?: string;
             };
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path?: never;
@@ -13441,7 +13458,7 @@ export interface operations {
                 state?: string;
             };
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path: {
@@ -16580,7 +16597,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
                 /** @description The ID of the instance you expect, as `GET /` returns it. If another instance answers at this address, Marfa returns `409 instance_changed` and doesn't write. Leave it out to send the request to whichever instance answers. */
                 "X-Marfa-Instance-Id"?: string;
@@ -17289,7 +17306,10 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            /**
+             * @description - `request_too_large`: the request body is larger than this instance accepts.
+             *     - `bulk_atomic_rollback`: with `atomic` true, an entry would take its item's properties past what one item can hold. `details.code` is `request_too_large`.
+             */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -17298,7 +17318,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RequestTooLargeRefusal"];
+                    "application/json": components["schemas"]["BulkAtomicRollbackOrRequestTooLargeRefusal"];
                 };
             };
             /**
@@ -20958,14 +20978,17 @@ export interface operations {
     };
     listTags: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The `next_cursor` from the previous page. Leave it out to get the first page. */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Returns each tag and its count. */
+            /** @description Returns a page of tags, each with its count. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -20991,7 +21014,7 @@ export interface operations {
                     "application/json": components["schemas"]["TagCountPage"];
                 };
             };
-            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take. */
+            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take, or `cursor` is malformed or came from another listing. */
             400: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -21300,7 +21323,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `validation_error`: the body is not a JSON object, its JSON is longer than 102,400 characters, or `read_revision` is named more than once or is not a revision Marfa returns.
+             * @description - `validation_error`: the body is not a JSON object, its JSON is longer than 102,400 characters, the item's extensions would come to more than 16 MiB together, or `read_revision` is named more than once or is not a revision Marfa returns.
              *     - `invalid_id`: the ID is not a valid item ID.
              *     - `invalid_properties`: the body holds a whole number a 64-bit float can't keep.
              */
@@ -21868,7 +21891,7 @@ export interface operations {
                 columns?: string;
             };
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path: {
@@ -22479,7 +22502,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path: {
@@ -22950,7 +22973,7 @@ export interface operations {
             };
             /**
              * @description - `invalid_id`: the ID is not a valid item ID.
-             *     - `validation_error`: the body names a field the operation doesn't take, `group` names a column the table doesn't declare or a `bucket` its type doesn't take, `time_zone` is not an IANA name, `filter` is malformed, the filter selects more than 100000 rows, or the groups number more than 1000. `details.field` names the field.
+             *     - `validation_error`: the body has an undeclared field, `group` names a column the table doesn't declare or a `bucket` its type doesn't take, `time_zone` isn't an IANA name, `filter` is malformed or selects more than 100000 rows, or the groups number more than 1000 or have keys of more than 4 MiB together. `details.field` names the field.
              */
             400: {
                 headers: {
@@ -23502,7 +23525,7 @@ export interface operations {
                 cursor?: string;
             };
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path?: never;
@@ -23947,7 +23970,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path: {
@@ -24748,7 +24771,10 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            /**
+             * @description - `request_too_large`: the request body is larger than this instance accepts.
+             *     - `bulk_atomic_rollback`: with `atomic` true, an entry would take its edge's properties past what one edge can hold. `details.code` is `request_too_large`.
+             */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -24757,7 +24783,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RequestTooLargeRefusal"];
+                    "application/json": components["schemas"]["BulkAtomicRollbackOrRequestTooLargeRefusal"];
                 };
             };
             /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
@@ -24823,7 +24849,7 @@ export interface operations {
                 cursor?: string;
             };
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path: {
@@ -31283,7 +31309,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path?: never;
@@ -33226,7 +33252,7 @@ export interface operations {
                 include?: string;
             };
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path?: never;
@@ -38746,7 +38772,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `validation_error`: `time_zone` isn't an IANA time zone, the view lists more than 100,000 items (narrow its `query`), it has more than 1,000 groups, or it holds a setting that can't be listed.
+             * @description - `validation_error`: `time_zone` isn't an IANA time zone, the view lists more than 100,000 items (narrow its `query`), it has more than 1,000 groups or their keys come to more than 4 MiB, or it holds a setting that can't be listed.
              *     - `invalid_id`: the ID is invalid.
              *     - `invalid_transition`: the view is revoked.
              */
@@ -44439,7 +44465,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The reach from a copy stream, for a working copy. Marfa reads the current data and checks the reach in one snapshot, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
+                /** @description The reach from a copy stream, for a working copy. Marfa checks the reach in the same snapshot as the data it reads, and returns `409 reach_changed` if it has changed. Leave it out for an ordinary read. */
                 "X-Marfa-Reach"?: string;
             };
             path?: never;
@@ -49882,7 +49908,7 @@ export interface operations {
                      */
                     max_request_bytes?: number;
                     /**
-                     * @description The largest body the bulk operations accept, in bytes, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line. Absent: the server's default applies.
+                     * @description The largest body the bulk operations accept, in bytes, the most the properties of an item or an edge can come to, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line. Absent: the server's default applies.
                      * @default 16777216
                      */
                     max_bulk_request_bytes?: number;
@@ -50438,7 +50464,7 @@ export interface operations {
                      */
                     max_request_bytes?: number | null;
                     /**
-                     * @description The largest body the bulk operations accept, in bytes, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line. `null` removes it, so the server's default applies.
+                     * @description The largest body the bulk operations accept, in bytes, the most the properties of an item or an edge can come to, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line. `null` removes it, so the server's default applies.
                      * @default 16777216
                      */
                     max_bulk_request_bytes?: number | null;
@@ -50803,7 +50829,7 @@ export interface operations {
                      *         },
                      *         {
                      *           "key": "max_bulk_request_bytes",
-                     *           "description": "The largest body the bulk operations accept, in bytes. A restore refuses a row larger than this. It may be set to at most 33554432, half of the 67108864 bytes a restore reads on one archive line. An export or backup refuses an item, version or edge whose line passes that limit, and names it. The server waits 180 seconds for a body, so a body larger than about 21 MiB can't arrive in time over a 1 Mbit/s link.",
+                     *           "description": "The largest body the bulk operations accept, in bytes, and the most the properties of an item or an edge can come to. A restore refuses a row larger than this. It may be set to at most 33554432, half of the 67108864 bytes a restore reads on one archive line. An export or backup refuses an item, version or edge whose line passes that limit, and names it. The server waits 180 seconds for a body, so a body larger than about 21 MiB can't arrive in time over a 1 Mbit/s link.",
                      *           "value": 16777216,
                      *           "default": 16777216,
                      *           "stored": null,

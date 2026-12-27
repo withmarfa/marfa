@@ -6,13 +6,14 @@ use axum::middleware::Next;
 use axum::response::Response;
 use serde_json::{Value, json};
 
-use super::answer::{Answer, json_answer, refusal_answer};
+use super::answer::{Answer, json_answer, refusal_answer, sliced_answer};
 use super::body::JsonBody;
 use super::caller::identify;
 use super::query;
 use crate::app::App;
 use crate::app::access::{Caller, Permission};
-use crate::app::keys::{self, MINT_FIELDS, Mint, UPDATE_FIELDS, Update};
+use crate::app::answers::listed;
+use crate::app::keys::{self, Keys, MINT_FIELDS, Mint, UPDATE_FIELDS, Update};
 use crate::app::limiter::{KEY_OPERATIONS, Lane, retry_seconds};
 use crate::app::refusal::{Code, Refusal};
 use crate::settings::registry::{RATE_LIMIT_ENABLED, RATE_LIMIT_KEYS_REQUESTS};
@@ -69,12 +70,7 @@ pub async fn mint(State(app): State<Arc<App>>, caller: Caller, uri: Uri, body: J
 pub async fn list(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
     caller.require_key_door()?;
     query::only(&uri, &[])?;
-    let keys = keys::list(&app, &caller).await?;
-    let data: Vec<_> = keys.iter().map(keys::Key::to_json).collect();
-    Ok(json_answer(
-        StatusCode::OK,
-        &json!({ "data": data, "next_cursor": null }),
-    ))
+    Ok(sliced_answer(listed(&app, &caller, Keys).await?))
 }
 
 pub async fn current(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {

@@ -4,14 +4,16 @@ use axum::extract::{Path, State};
 use axum::http::{StatusCode, Uri};
 use serde_json::json;
 
-use super::answer::{Answer, json_answer};
+use super::answer::{Answer, json_answer, sliced_answer};
 use super::body::JsonBody;
 use super::listing::{Params, whole_limit};
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
+use crate::app::answers::listed;
 use crate::app::webhooks::{
-    self, CREATE_FIELDS, Create, REPLACE_SECRET_FIELDS, ReplaceSecret, UPDATE_FIELDS, Update,
+    self, CREATE_FIELDS, Create, REPLACE_SECRET_FIELDS, ReplaceSecret, Subscriptions,
+    UPDATE_FIELDS, Update,
 };
 
 pub async fn create(
@@ -30,10 +32,7 @@ pub async fn create(
 pub async fn list(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
     caller.webhook_reach()?;
     query::only(&uri, &[])?;
-    Ok(json_answer(
-        StatusCode::OK,
-        &webhooks::list(&app, &caller).await?,
-    ))
+    Ok(sliced_answer(listed(&app, &caller, Subscriptions).await?))
 }
 
 pub async fn get(

@@ -260,7 +260,12 @@ async fn by_address(
         types,
         hidden: false,
     };
-    let answer = parsed(&items::find_by_address(app, caller, query, true).await?)?;
+    let answer = parsed(
+        &items::find_by_address(app, caller, query, true)
+            .await?
+            .whole()
+            .await?,
+    )?;
     let found = &answer["data"][0];
     let held: Vec<Value> = found["items"].as_array().cloned().unwrap_or_default();
     let ids: Vec<String> = held

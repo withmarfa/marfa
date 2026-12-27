@@ -15,6 +15,7 @@ use super::store::{self, Held};
 use super::{Sight, Table, not_found_row, table_of, tables_of_host};
 use crate::app::App;
 use crate::app::access::Caller;
+use crate::app::answers;
 use crate::app::catalog::{self, Snapshot};
 use crate::app::faults::{FAIL_TABLE_ROWS_PAGE, FAIL_TABLE_ROWS_SCAN};
 use crate::app::housekeeping;
@@ -656,39 +657,39 @@ fn keyed_page(
     asked: &Selected<'_>,
     kept: &Kept<'_>,
     limit: i64,
-) -> Result<Vec<(Held, Bound)>> {
+    page: &mut answers::Page<(Held, Bound)>,
+) -> Result<()> {
+    // One more than the page holds, so that it learns whether more rows follow.
+    let left = |page: &answers::Page<(Held, Bound)>| limit + 1 - page.records.len() as i64;
     let w = asked.withholding;
     let after = asked
         .position
         .map(|at| (at.keys.first().cloned().unwrap_or(Bound::Null), at));
-    let mut found = match &after {
-        Some((value, at)) if *value != Bound::Null => {
-            store::page(tx, &w.query(kept.tied(asked, value, Some(&at.id), limit)?)?)?
-        }
-        _ => Vec::new(),
-    };
-    let left = limit - found.len() as i64;
-    if left > 0 && !matches!(after, Some((Bound::Null, _))) {
-        let value = after.as_ref().map(|(value, _)| value);
-        found.extend(store::page(
-            tx,
-            &w.query(kept.beyond(asked, value, left)?)?,
-        )?);
+    if let Some((value, at)) = &after
+        && *value != Bound::Null
+    {
+        let tied = kept.tied(asked, value, Some(&at.id), left(page))?;
+        store::page(tx, &w.query(tied)?, page)?;
     }
-    let left = limit - found.len() as i64;
-    if left > 0 {
+    if !page.more && !matches!(after, Some((Bound::Null, _))) {
+        let value = after.as_ref().map(|(value, _)| value);
+        let beyond = kept.beyond(asked, value, left(page))?;
+        store::page(tx, &w.query(beyond)?, page)?;
+    }
+    if !page.more {
         let at = match &after {
             Some((Bound::Null, at)) => Some(at.id.as_str()),
             _ => None,
         };
         let none = Bound::Blob(Vec::new());
-        found.extend(
-            store::page(tx, &w.query(kept.tied(asked, &none, at, left)?)?)?
-                .into_iter()
-                .map(|(row, _)| (row, Bound::Null)),
-        );
+        let missing = page.records.len();
+        let tied = kept.tied(asked, &none, at, left(page))?;
+        store::page(tx, &w.query(tied)?, page)?;
+        for (_, key) in page.records.iter_mut().skip(missing) {
+            *key = Bound::Null;
+        }
     }
-    Ok(found)
+    Ok(())
 }
 
 type Unkept = (i64, Sorted);
@@ -749,24 +750,25 @@ fn answered_page(
         position: position.as_ref(),
         descending: asked.descending,
     };
-    let mut found = match &kept {
-        Some(kept) => keyed_page(read.tx, &selected, kept, limit + 1)?,
+    let mut found = answers::Page::new(limit);
+    match &kept {
+        Some(kept) => keyed_page(read.tx, &selected, kept, limit, &mut found)?,
         None if read.faults().fail(FAIL_TABLE_ROWS_SCAN, Some(&table.name)) => {
             return Err(Refusal::internal("the scan of a page of rows failed"));
         }
         None => store::page(
             read.tx,
             &withholding.query(scanned_page(&selected, &key, limit + 1)?)?,
+            &mut found,
         )?,
-    };
-    let more = found.len() as i64 > limit;
-    found.truncate(limit as usize);
-    let next = match found.last().filter(|_| more) {
+    }
+    let next = match found.records.last().filter(|_| found.more) {
         Some((row, key)) => Value::String(issued(&read.cursors, &scope, &row.id, key)?),
         None => Value::Null,
     };
     let mut shown = Shown::of(read, &table, chosen);
     let data = found
+        .records
         .into_iter()
         .map(|(row, _)| shown.row(row))
         .collect::<Result<Vec<_>>>()?;
@@ -1320,8 +1322,13 @@ mod tests {
                     let plan = plan(&tx, &sql);
                     assert!(!plan.contains("B-TREE") && !plan.contains("SCAN"), "{plan}");
                 }
-                let page = keyed_page(&tx, &asked, &kept, 51).unwrap();
-                let ids: Vec<&str> = page.iter().map(|(row, _)| row.id.as_str()).collect();
+                let mut page = answers::Page::new(51);
+                keyed_page(&tx, &asked, &kept, 51, &mut page).unwrap();
+                let ids: Vec<&str> = page
+                    .records
+                    .iter()
+                    .map(|(row, _)| row.id.as_str())
+                    .collect();
                 assert_eq!(ids, found.iter().map(String::as_str).collect::<Vec<_>>());
             }
         }

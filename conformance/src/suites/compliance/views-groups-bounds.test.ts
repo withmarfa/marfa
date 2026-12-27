@@ -97,4 +97,38 @@ describe("the bounds on a view's groups", () => {
     expect(r.data.groups[0]).toEqual({ key: 0, count: 1 });
     expect(r.data.groups.at(-1)).toEqual({ key: GROUPS - 1, count: 1 });
   }, 120_000);
+
+  it("refuses groups whose keys come to more than 4 MiB together, naming group.by, and answers what the view is narrowed to", async () => {
+    // The keys as JSON, quotes included, come to exactly 4 MiB.
+    const sizes = [1_000_000, 1_000_000, 1_000_000, 1_000_000, 194_304];
+    const keys = sizes.map((size, at) => {
+      const start = `${String(at)}é`;
+      return start + "k".repeat(size - 2 - Buffer.byteLength(start));
+    });
+    const topics = [...keys, keys[0]!, "past"];
+    for (const [at, topic] of topics.entries()) {
+      const made = await client.createItem({
+        type: "core.bookmark",
+        properties: { url: `https://example.com/${String(at)}`, topic },
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+    }
+    const query = { types: ["core.bookmark"] };
+    const group = { by: "properties.topic" };
+    const refused = await client.listViewGroups(await view({ query, group }));
+    expect(refused.status).toBe(400);
+    expect(refused.error?.error).toMatchObject({
+      code: "validation_error",
+      details: { field: "group.by", limit_bytes: 4 * 1024 * 1024 },
+    });
+    await expectMatchesSchema("GET", "/views/{id}/groups", 400, refused.error);
+
+    const filter = 'properties.topic neq "past"';
+    const narrowed = await view({ query: { ...query, filter }, group });
+    const r = await client.listViewGroups(narrowed);
+    expect(r.status, JSON.stringify(r.error)).toBe(200);
+    expect(r.data.groups).toEqual(
+      keys.map((key, at) => ({ key, count: at === 0 ? 2 : 1 })),
+    );
+  }, 120_000);
 });

@@ -2146,7 +2146,7 @@ When an archived item's properties, those of one of its earlier versions, or an 
 
 If an archived item's properties, those of one of its earlier versions, or an archived edge's properties are larger than the largest body the bulk write operations take, then the server MUST answer `413 request_too_large` naming the line and the field in `details`.
 
-**Reason:** a restore is not a way to plant an item that the write operations would refuse, and the cap is the largest bulk body (`items/bulk-body-cap`).
+**Reason:** a restore is not a way to plant an item or an edge that the write operations would refuse (`items/properties-limit`, `edges/properties-limit`), and the cap is the largest bulk body (`items/bulk-body-cap`).
 
 **Tests:** `compliance/archive-limits.test.ts › takes %s of exactly the bulk write cap and refuses one byte more, 413 naming the line and the field, and writes nothing`.
 

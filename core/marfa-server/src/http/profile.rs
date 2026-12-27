@@ -11,12 +11,14 @@ use super::answer::{Answer, Stopped, json_answer};
 use super::blobs::{SANDBOX, header_of, stream};
 use super::body::JsonBody;
 use super::query;
+use super::room::{BodyRoom, Holds};
 use crate::app::App;
 use crate::app::access::{Caller, Level};
 use crate::app::auth::Visit;
 use crate::app::auth::avatar::MAX_BYTES;
 use crate::app::auth::owner::{self, Owner, PROFILE_FIELDS, ProfileUpdate};
 use crate::app::refusal::{Code, Refusal};
+use crate::app::room::carrying;
 
 const PROFILE_AVATAR: &str = "/profile/avatar";
 
@@ -50,6 +52,7 @@ async fn arrived(
     body: &mut Body,
     declared: Option<usize>,
     idle: Duration,
+    room: &mut BodyRoom<'_>,
 ) -> Result<Vec<u8>, Stopped> {
     if declared > Some(MAX_BYTES) {
         return Err(too_large().into());
@@ -71,6 +74,7 @@ async fn arrived(
                     if bytes.len().saturating_add(data.len()) > MAX_BYTES {
                         return Err(too_large().into());
                     }
+                    room.reach(bytes.len() + data.len()).await?;
                     bytes.extend_from_slice(&data);
                 }
             }
@@ -86,14 +90,13 @@ async fn put(
 ) -> Result<Owner, Stopped> {
     app.admit_avatar(caller)?;
     query::only(request.uri(), &[])?;
-    let (parts, mut body) = request.into_parts();
-    let bytes = arrived(
-        &mut body,
-        declared_length(&parts.headers),
-        app.upload_idle(),
-    )
-    .await?;
-    Ok(app.put_avatar(caller, bytes, visit).await?)
+    let (mut parts, mut body) = request.into_parts();
+    let declared = declared_length(&parts.headers);
+    let holder = Some(caller.credential_handle());
+    let mut room = BodyRoom::of(app, &mut parts, holder, MAX_BYTES).await?;
+    let bytes = arrived(&mut body, declared, app.upload_idle(), &mut room).await?;
+    let held = room.of_whole(bytes.len());
+    Ok(carrying(held, app.put_avatar(caller, bytes, visit)).await?)
 }
 
 pub async fn put_profile(
@@ -163,6 +166,7 @@ pub async fn read(
         )
     };
     let mut response = Response::new(body);
+    response.extensions_mut().insert(Holds(0));
     let headers = response.headers_mut();
     headers.insert(header::ETAG, header_of(&etag));
     headers.insert(
