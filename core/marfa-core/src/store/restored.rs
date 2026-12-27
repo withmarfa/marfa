@@ -1453,7 +1453,7 @@ pub(crate) fn behind_kept(conn: &Connection, id: &str) -> Result<bool, CoreError
 pub(crate) fn released_waits(conn: &Connection, row: &QueuedWrite) -> Result<bool, CoreError> {
     Ok(row.verdict == Some(Verdict::Blocked)
         && row.reason.as_deref() == Some(crate::model::AWAITING_DEPENDENCY)
-        && kept_otherwise(conn, &row.id)?
+        && recovery(conn, &row.id)?.is_some()
         && super::unsent(conn, &row.id)?)
 }
 

@@ -287,6 +287,39 @@ describe("an answered write the copy never read back", () => {
   );
 
   it(
+    "withdraws a released edit that waits for its note to come out of the bin",
+    async () => {
+      const w = await world("answer-withdrawn");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      value(await w.device.deleteItem(id));
+      value(await w.device.drain());
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(await w.device.restoreItem(id));
+      value(await w.device.drain());
+      value(await w.device.catchUp());
+      await edit(w, id, { title: "mine" });
+      expect(await answered(w)).toBe("accepted");
+      value(await w.device.forget());
+      await w.restore(image);
+      await filled(w);
+      expect((await offered(w)).at(-1)).toEqual([
+        "update_item",
+        { title: "mine" },
+      ]);
+      const kept = (await queue(w.device)).at(-1)?.id ?? "";
+      value(await w.device.release({ id: kept }));
+      value(await w.device.drain());
+      expect((await queue(w.device)).at(-1)?.reason).toBe(
+        "awaiting_dependency",
+      );
+      expect(value(await w.device.withdraw(kept))).toEqual([kept]);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "lays only its own field of a link over the newer text of another client",
     async () => {
       const w = await world("answer-newer-text");

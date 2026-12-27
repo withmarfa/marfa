@@ -1986,7 +1986,7 @@ When a caller withdraws a released write a device holds `awaiting_dependency` un
 
 **Reason:** the person could withdraw the write before they released it, and nothing has gone to the server since.
 
-**Tests:** `device/server-restored-order-live.test.ts › withdraws a released trash that waits for the move out of the folder`.
+**Tests:** `device/server-restored-order-live.test.ts › withdraws a released trash that waits for the move out of the folder`, `device/server-restored-answers-live.test.ts › withdraws a released edit that waits for its note to come out of the bin`.
 
 ### `device/restored-link-made-again`
 
@@ -2030,7 +2030,7 @@ When a device makes an item again under `device/restored-kept` or `device/restor
 
 ### `device/restored-state-own-edit`
 
-When the server accepts an edit released under `device/restored-release-exact` or `device/restored-release-merge` as the version after the one a move of state queued behind it under `device/restored-kept` names, and the queue holds no move of that item's state the person made since and none the server refused, a device MUST name in that move the version and fingerprint the answer gave.
+When the server accepts an edit released under `device/restored-release-exact`, `device/restored-release-merge` or `device/restored-answer-base` as the version after the one a move of state queued behind it under `device/restored-kept` names, and the queue holds no move of that item's state the person made since and none the server refused, a device MUST name in that move the version and fingerprint the answer gave.
 
 **Reason:** the version is new only by the person's own edit, so the move is not refused as made on what another writer changed since (`device/restored-lifecycle-changed`). A person who has since taken the item out of the bin again does not want it back there, so that removal stays blocked for them to decide.
 
