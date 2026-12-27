@@ -1756,6 +1756,8 @@ impl Folder {
                         // folder-files/unproven-executable-left
                         if let Some(runs) = file.executable
                             && !bound.unproven()
+                            // The next save of the file carries the permission too.
+                            && !bound.writes.refused_edit()
                             && let Some(held) = self.core.get(&item_id)?
                             && bytes_of(&held, catalog).is_some()
                             && executable::held(&held) != runs

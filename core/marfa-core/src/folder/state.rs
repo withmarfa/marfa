@@ -84,6 +84,12 @@ impl Writes {
             .find(|entry| matches!(entry.change, Change::State(_)))
     }
 
+    pub fn refused_edit(&self) -> bool {
+        self.refused
+            .iter()
+            .any(|entry| entry.change == Change::Edit)
+    }
+
     pub fn placement_refused(&self) -> bool {
         self.refused
             .iter()
@@ -265,6 +271,11 @@ pub enum Change {
 }
 
 impl Change {
+    /// Whether the file's bytes show the change.
+    pub fn shown(&self) -> bool {
+        !matches!(self, Change::InitialPlacement | Change::DefaultEdge { .. })
+    }
+
     pub fn supersedes(&self, refused: &Change) -> bool {
         match (self, refused) {
             (Change::Edit, Change::Edit)
@@ -1450,6 +1461,29 @@ pub(crate) fn let_go_of_refused(conn: &Connection, write: &str) -> Result<(), Co
         if refused.len() != before {
             record.keep_writes(conn)?;
         }
+    }
+    Ok(())
+}
+
+/// Has each file that holds the refusal of `write`, which was never sent, wait for its answer again. Call in the transaction that releases it.
+pub(crate) fn wait_on_released(conn: &Connection, write: &str) -> Result<(), CoreError> {
+    for mut record in records_refused(conn)? {
+        let writes = &mut record.bound.writes;
+        let Some(at) = writes
+            .refused
+            .iter()
+            .position(|refused| refused.write.as_deref() == Some(write))
+        else {
+            continue;
+        };
+        let refused = writes.refused.remove(at);
+        writes.queued.push(Queued {
+            id: write.into(),
+            save: refused.save,
+            line: None,
+            default: matches!(refused.change, Change::DefaultEdge { .. }),
+        });
+        record.keep_writes(conn)?;
     }
     Ok(())
 }

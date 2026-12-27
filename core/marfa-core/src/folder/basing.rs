@@ -762,3 +762,36 @@ pub(super) fn bytes_base(
             .base(BYTES_FIELD, shown.as_ref()),
     )
 }
+
+// What a new name alone records of a file item's refused bytes: the file doesn't show what the item holds now.
+pub(super) fn bytes_apart(
+    conn: &Connection,
+    bound: &state::Bound,
+    item: &Item,
+    catalog: &Catalog,
+) -> Result<BTreeMap<String, Apart>> {
+    let shown = bound.blob.clone().map(Value::String);
+    let ground = Ground::of(conn, item, (&bound.path, &bound.bases), catalog)?;
+    if ground.shows(BYTES_FIELD, shown.as_ref()) {
+        return Ok(BTreeMap::new());
+    }
+    let apart = match ground.apart.get(BYTES_FIELD) {
+        Some(apart) => apart.clone(),
+        None => {
+            let at = ground
+                .known
+                .clone()
+                .filter(|(version, _)| *version < ground.item.version);
+            ground.apart(BYTES_FIELD, at, false)
+        }
+    };
+    Ok(BTreeMap::from([(BYTES_FIELD.to_string(), apart)]))
+}
+
+// The newest version whose bytes the file showed.
+pub(super) fn bytes_known_at(known: &super::bases::Generation) -> i64 {
+    known
+        .apart
+        .get(BYTES_FIELD)
+        .map_or(known.version, |apart| apart.version)
+}
