@@ -1108,6 +1108,10 @@ impl Folder {
                     other => queued.extend(other?.map(|id| (id, None))),
                 }
             }
+            // A held file is read again at every pass, and what its save could send went when the bytes were first read.
+            let reread = !fresh && retitle.is_none();
+            let before = queued.len();
+            tx.execute_batch("SAVEPOINT folder_save")?;
             for (at, edited) in edits.into_iter().enumerate() {
                 let (base_version, mut base_print) = edited.base;
                 let to = edited.copy.as_ref().map_or(item_id, |copy| &copy.item);
@@ -1139,6 +1143,13 @@ impl Folder {
                         tx.execute_batch("ROLLBACK TO folder_edit; RELEASE folder_edit")?;
                         let held_for = Hold::refused_locally(&error);
                         flagged.push(Flagged::of(&file.key, &held_for));
+                        if reread {
+                            tx.execute_batch("ROLLBACK TO folder_save")?;
+                            queued.truncate(before);
+                            sent.clear();
+                            in_copies.clear();
+                        }
+                        tx.execute_batch("RELEASE folder_save")?;
                         let kept = owing.as_ref().or(bound).map(|bound| {
                             let mut kept = bound.clone();
                             kept.lines.retain(|line| !removed.contains(line));
@@ -1200,6 +1211,7 @@ impl Folder {
                 ));
                 queued.push((id, Some(file.line.unwrap_or(0))));
             }
+            tx.execute_batch("RELEASE folder_save")?;
             if !in_step {
                 for tag in &changes.removed {
                     queued.push((crate::remove_tag_in(tx, item_id, tag)?.id, None));
