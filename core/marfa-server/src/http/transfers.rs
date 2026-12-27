@@ -7,13 +7,13 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, Method, Request, StatusCode, Uri, header};
 use axum::response::Response;
-use marfa_transfer::read::Format;
-use marfa_transfer::{Answer, Method as Verb, Request as Asked};
+use marfa_transfer::read::{Format, values_in};
+use marfa_transfer::{Answer, Method as Verb, Request as Asked, outline};
 use serde_json::{Map, Value};
 use tower::ServiceExt;
 
 use super::answer::{Answer as Reply, json_answer};
-use super::body::{Bag, only_declared};
+use super::body::{Bag, is_over, only_declared};
 use super::caller;
 use super::items::{Sent, invalid_field, keyed, member, text_of};
 use super::query;
@@ -384,7 +384,7 @@ pub struct Internal(pub axum::Router);
 
 const STAND_IN: &str = "Bearer transfer";
 
-fn request_of(asked: &Asked, caller: Caller) -> Option<Request<Body>> {
+fn request_of(asked: Asked, caller: Caller) -> Option<Request<Body>> {
     let method = match asked.method {
         Verb::Get => Method::GET,
         Verb::Post => Method::POST,
@@ -406,8 +406,10 @@ fn request_of(asked: &Asked, caller: Caller) -> Option<Request<Body>> {
             .collect();
         target = format!("{target}?{}", pairs.join("&"));
     }
-    let body = match &asked.body {
-        Some(body) => Body::from(serde_json::to_vec(body).ok()?),
+    let holds_json = asked.body.is_some();
+    // The page is held once more as the API reads it, so it goes here as soon as it is written.
+    let body = match asked.body {
+        Some(body) => Body::from(serde_json::to_vec(&body).ok()?),
         None => Body::empty(),
     };
     let mut request = Request::builder()
@@ -416,7 +418,7 @@ fn request_of(asked: &Asked, caller: Caller) -> Option<Request<Body>> {
         .header(header::AUTHORIZATION, HeaderValue::from_static(STAND_IN))
         .body(body)
         .ok()?;
-    if asked.body.is_some() {
+    if holds_json {
         request.headers_mut().insert(
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/json"),
@@ -432,8 +434,10 @@ fn request_of(asked: &Asked, caller: Caller) -> Option<Request<Body>> {
 }
 
 impl Door for Internal {
-    fn send<'a>(&'a self, caller: Caller, asked: &'a Asked) -> Replying<'a> {
+    fn send(&self, caller: Caller, asked: Asked) -> Replying<'_> {
         Box::pin(async move {
+            let most_values = asked.most_values;
+            let keeps = asked.outline_keeps.clone();
             let Some(request) = request_of(asked, caller) else {
                 return Answer::Lost;
             };
@@ -444,14 +448,22 @@ impl Door for Internal {
                 .get(header::RETRY_AFTER)
                 .and_then(|value| value.to_str().ok())
                 .and_then(|value| value.trim().parse::<u64>().ok());
-            let Ok(bytes) = axum::body::to_bytes(response.into_body(), REPLY_LIMIT).await else {
-                return Answer::Lost;
+            let bytes = match axum::body::to_bytes(response.into_body(), REPLY_LIMIT).await {
+                Ok(bytes) => bytes,
+                Err(error) if is_over(&error) => return Answer::TooLarge { outline: None },
+                Err(_) => return Answer::Lost,
             };
+            if most_values.is_some_and(|most| values_in(&bytes) > most) {
+                return Answer::TooLarge {
+                    outline: outline(&bytes, keeps.as_deref()),
+                };
+            }
             let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
             Answer::Reply {
                 status,
                 body,
                 retry_after,
+                bytes: bytes.len(),
             }
         })
     }

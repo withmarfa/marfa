@@ -6,7 +6,7 @@ use marfa_rules::time;
 use serde_json::{Number, Value};
 
 use crate::error::Refusal;
-use crate::sheet::{Cell, DateSystem, Serial};
+use crate::sheet::{Cell, DateSystem, Serial, shown};
 
 // The most a whole number may hold and stay exact, as Marfa serves it back.
 const EXACT: i128 = 9_007_199_254_740_991;
@@ -195,22 +195,37 @@ impl Local {
     }
 }
 
+// The kinds that a text is read as something else for.
+const CONVERTED: [&str; 7] = [
+    "integer", "number", "boolean", "date", "datetime", "array", "object",
+];
+
+fn kind_of(definition: &Value) -> &str {
+    definition
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("string")
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Convert {
-    columns: HashMap<String, Layout>,
+    // By the place of the file's column.
+    columns: HashMap<usize, Layout>,
     zone: Option<Zone>,
     zone_name: String,
 }
 
 impl Convert {
-    pub(crate) fn new(formats: &Formats) -> Result<Convert, Refusal> {
+    pub(crate) fn new<'a>(
+        formats: impl IntoIterator<Item = (usize, &'a str)>,
+        time_zone: Option<&str>,
+    ) -> Result<Convert, Refusal> {
         let columns = formats
-            .column_date_formats
-            .iter()
-            .map(|(header, format)| Ok((header.clone(), Layout::parse(format)?)))
+            .into_iter()
+            .map(|(column, format)| Ok((column, Layout::parse(format)?)))
             .collect::<Result<HashMap<_, _>, Refusal>>()?;
-        let zone_name = formats.time_zone.as_deref().unwrap_or_default().trim();
-        let zone = match formats.time_zone.as_deref() {
+        let zone_name = time_zone.unwrap_or_default().trim();
+        let zone = match time_zone {
             Some(name) => Some(
                 Zone::named(name.trim()).ok_or_else(|| Refusal::UnknownTimeZone(name.into()))?,
             ),
@@ -231,14 +246,10 @@ impl Convert {
         &self,
         cell: &Cell,
         definition: &Value,
-        header: Option<&str>,
+        column: Option<usize>,
     ) -> Result<Value, String> {
-        let layout = header.and_then(|header| self.columns.get(header));
-        let kind = definition
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or("string");
-        match kind {
+        let layout = column.and_then(|column| self.columns.get(&column));
+        match kind_of(definition) {
             "integer" => integer(cell),
             "number" => float(cell),
             "boolean" => boolean(cell),
@@ -247,6 +258,21 @@ impl Convert {
             "array" => nested(cell, "a list", Value::is_array),
             "object" => nested(cell, "an object", Value::is_object),
             _ => text(cell),
+        }
+    }
+
+    // As `value_in`, but a text, a list or an object is moved, not held twice as it is read.
+    pub(crate) fn taken(
+        &self,
+        cell: Cell,
+        definition: &Value,
+        column: Option<usize>,
+    ) -> Result<Value, String> {
+        match (cell, kind_of(definition)) {
+            (Cell::Json(value), "array") if value.is_array() => Ok(*value),
+            (Cell::Json(value), "object") if value.is_object() => Ok(*value),
+            (Cell::Text(text), kind) if !CONVERTED.contains(&kind) => Ok(Value::String(text)),
+            (cell, _) => self.value_in(&cell, definition, column),
         }
     }
 
@@ -289,11 +315,11 @@ impl Convert {
         }
     }
 
-    pub(crate) fn fits(&self, kind: &str, cells: &[&Cell], header: &str) -> bool {
+    pub(crate) fn fits(&self, kind: &str, cells: &[&Cell], column: usize) -> bool {
         let definition = serde_json::json!({ "type": kind });
         cells
             .iter()
-            .all(|cell| self.value_in(cell, &definition, Some(header)).is_ok())
+            .all(|cell| self.value_in(cell, &definition, Some(column)).is_ok())
     }
 
     fn date(&self, cell: &Cell, layout: Option<&Layout>) -> Result<Value, String> {
@@ -311,7 +337,7 @@ impl Convert {
                     Some(layout) => {
                         let local = layout
                             .read(source)
-                            .map_err(|why| format!("\"{source}\" {why}."))?;
+                            .map_err(|why| format!("\"{}\" {why}.", shown(source)))?;
                         if layout.has_time && local.wall() % 86_400 != 0 {
                             return Err(format!(
                                 "\"{source}\" holds a time of day, and the column holds a date only. Use a date and time column, or remove the time."
@@ -327,7 +353,8 @@ impl Convert {
                         Ok(Value::String(source.into()))
                     }
                     None => Err(format!(
-                        "\"{source}\" is not a date written as YYYY-MM-DD. To read another layout, name its date format, such as DD/MM/YYYY or MM/DD/YYYY."
+                        "\"{}\" is not a date written as YYYY-MM-DD. To read another layout, name its date format, such as DD/MM/YYYY or MM/DD/YYYY.",
+                        shown(source)
                     )),
                 }
             }
@@ -335,8 +362,8 @@ impl Convert {
         }
     }
 
-    pub(crate) fn occurred_at(&self, cell: &Cell, header: Option<&str>) -> Result<String, String> {
-        let layout = header.and_then(|header| self.columns.get(header));
+    pub(crate) fn occurred_at(&self, cell: &Cell, column: usize) -> Result<String, String> {
+        let layout = self.columns.get(&column);
         if let (Cell::Text(source), None) = (cell, layout) {
             let source = source.trim();
             if marfa_rules::validation::of_kind("date", &Value::String(source.into())) {
@@ -357,8 +384,8 @@ impl Convert {
         time::stored_ms(source)
             .map(time::written)
             .map_err(|unread| match unread {
-                time::Fault::Range => format!("\"{source}\" is outside the years 0000 to 9999 in UTC."),
-                time::Fault::Form => format!("\"{source}\" is not a date and time written as YYYY-MM-DDTHH:MM:SS with an offset such as Z or +01:00. To read another layout, name its date format."),
+                time::Fault::Range => format!("\"{}\" is outside the years 0000 to 9999 in UTC.", shown(source)),
+                time::Fault::Form => format!("\"{}\" is not a date and time written as YYYY-MM-DDTHH:MM:SS with an offset such as Z or +01:00. To read another layout, name its date format.", shown(source)),
             })
     }
 
@@ -381,15 +408,15 @@ impl Convert {
                     return Ok(Value::String(source.into()));
                 }
                 let local = match layout {
-                    Some(layout) => layout.read(source).map_err(|why| format!("\"{source}\" {why}.")),
+                    Some(layout) => layout.read(source).map_err(|why| format!("\"{}\" {why}.", shown(source))),
                     None => iso_local(source).ok_or_else(|| {
-                        format!("\"{source}\" is not a date and time written as YYYY-MM-DDTHH:MM:SS with an offset such as Z or +01:00. To read another layout, name its date format.")
+                        format!("\"{}\" is not a date and time written as YYYY-MM-DDTHH:MM:SS with an offset such as Z or +01:00. To read another layout, name its date format.", shown(source))
                     }),
                 }?;
                 if self.zone.is_none() {
-                    return Err(need_zone(&format!("\"{source}\"")));
+                    return Err(need_zone(&format!("\"{}\"", shown(source))));
                 }
-                self.instant(local.wall(), source)
+                self.instant(local.wall(), &shown(source))
             }
             other => Err(not_a(other, "a date and time")),
         }
@@ -519,7 +546,7 @@ fn not_a(cell: &Cell, wanted: &str) -> String {
         Cell::Integer(_) | Cell::Float(_) => "a number",
         Cell::Bool(_) => "a true or false",
         Cell::Date(_) => "a date",
-        Cell::Json(Value::Array(_)) => "a list",
+        Cell::Json(value) if value.is_array() => "a list",
         Cell::Json(_) => "an object",
         Cell::Error(_) => "an error",
         Cell::UnsavedFormula(_) => "a formula",
@@ -577,12 +604,14 @@ fn whole(source: &str) -> Result<i128, String> {
         || !fraction.bytes().all(|byte| byte == b'0')
     {
         return Err(format!(
-            "\"{source}\" is not a whole number written with digits only."
+            "\"{}\" is not a whole number written with digits only.",
+            shown(source)
         ));
     }
     if leading_zero(digits) {
         return Err(format!(
-            "\"{source}\" starts with a zero that a number would drop. Keep it as text in a string column."
+            "\"{}\" starts with a zero that a number would drop. Keep it as text in a string column.",
+            shown(source)
         ));
     }
     let magnitude: i128 = units.parse().map_err(|_| too_big(source))?;
@@ -591,7 +620,8 @@ fn whole(source: &str) -> Result<i128, String> {
 
 fn too_big(source: &str) -> String {
     format!(
-        "{source} is beyond 9007199254740991, the most a whole number keeps exactly. Keep it as text in a string column."
+        "{} is beyond 9007199254740991, the most a whole number keeps exactly. Keep it as text in a string column.",
+        shown(source)
     )
 }
 
@@ -621,7 +651,8 @@ fn integer(cell: &Cell) -> Result<Value, String> {
 fn float_text(source: &str) -> Result<Value, String> {
     let bad = || {
         format!(
-            "\"{source}\" is not a number. Write digits, an optional minus sign, a decimal point and an optional exponent, with no thousands separators."
+            "\"{}\" is not a number. Write digits, an optional minus sign, a decimal point and an optional exponent, with no thousands separators.",
+            shown(source)
         )
     };
     let body = source.strip_prefix('-').unwrap_or(source);
@@ -642,7 +673,8 @@ fn float_text(source: &str) -> Result<Value, String> {
     }
     if leading_zero(units) {
         return Err(format!(
-            "\"{source}\" starts with a zero that a number would drop. Keep it as text in a string column."
+            "\"{}\" starts with a zero that a number would drop. Keep it as text in a string column.",
+            shown(source)
         ));
     }
     if fraction.is_none() && exponent.is_none() {
@@ -650,7 +682,7 @@ fn float_text(source: &str) -> Result<Value, String> {
     }
     let value: f64 = source.parse().map_err(|_| bad())?;
     if !value.is_finite() {
-        return Err(format!("\"{source}\" is too large for a number."));
+        return Err(format!("\"{}\" is too large for a number.", shown(source)));
     }
     Number::from_f64(value).map(Value::Number).ok_or_else(bad)
 }
@@ -674,7 +706,7 @@ fn boolean(cell: &Cell) -> Result<Value, String> {
             "false" => Ok(Value::Bool(false)),
             _ => Err(format!(
                 "\"{}\" is not true or false. Write true or false.",
-                source.trim()
+                shown(source.trim())
             )),
         },
         other => Err(not_a(other, "true or false")),
@@ -690,7 +722,7 @@ pub(crate) fn json_text(source: &str) -> Result<Value, String> {
 
 fn nested(cell: &Cell, wanted: &str, shape: fn(&Value) -> bool) -> Result<Value, String> {
     let value = match cell {
-        Cell::Json(value) => value.clone(),
+        Cell::Json(value) => (**value).clone(),
         Cell::Text(source) => json_text(source.trim())?,
         other => return Err(not_a(other, wanted)),
     };
@@ -704,17 +736,10 @@ fn nested(cell: &Cell, wanted: &str, shape: fn(&Value) -> bool) -> Result<Value,
 mod tests {
     use super::*;
 
-    const DATES: &str = "dates";
+    const DATES: usize = 0;
 
     fn convert(format: Option<&str>, zone: Option<&str>) -> Convert {
-        Convert::new(&Formats {
-            column_date_formats: format
-                .map(|format| (DATES.to_string(), format.to_string()))
-                .into_iter()
-                .collect(),
-            time_zone: zone.map(Into::into),
-        })
-        .expect("a valid format")
+        Convert::new(format.map(|format| (DATES, format)), zone).expect("a valid format")
     }
 
     fn in_dates(convert: &Convert, cell: &Cell, definition: &Value) -> Result<Value, String> {
@@ -811,14 +836,7 @@ mod tests {
     #[test]
     fn a_bad_format_is_refused() {
         for format in ["YY-MM-DD", "DD/MM", "YYYY-MM-DD YYYY"] {
-            assert!(
-                Convert::new(&Formats {
-                    column_date_formats: [(DATES.to_string(), format.to_string())].into(),
-                    ..Formats::default()
-                })
-                .is_err(),
-                "{format}"
-            );
+            assert!(Convert::new([(DATES, format)], None).is_err(), "{format}");
         }
     }
 
