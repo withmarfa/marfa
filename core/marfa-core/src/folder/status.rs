@@ -543,12 +543,17 @@ impl Folder {
                 },
             });
         }
+        let refused = super::conflicts::refused_save(&*self.core.conn()?, bound)?;
         // The person can settle a conflict whatever else keeps the latest save back.
         let over = |entry: FileStatus| match (&conflict, &entry.reason) {
             (Some(said), Some(reason)) => {
                 let said = format!("{said}. Another change of the file is held too: {reason}");
                 entry.because(super::CONFLICT, said)
             }
+            (None, Some(reason)) if refused.as_ref() == Some(reason) => FileStatus {
+                reason: Some(self.refused_said(&bound.path, reason)),
+                ..entry
+            },
             _ => entry,
         };
         if let Some(held) = &bound.held {

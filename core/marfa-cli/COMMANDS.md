@@ -5645,11 +5645,11 @@ List the files in conflict, and choose the text each one takes.
 
 A file is in conflict when its item changed somewhere else too and Marfa can't keep both texts, as where the item's type requires its link. The item keeps the other text and the file keeps yours, and no change of the file is sent over the other text, until you choose.
 
-With `--use-item`, each named file takes its item's text, as the server holds it now. Marfa first keeps the file's own text under a name that starts with `.marfa-kept-`. `folders kept` lists it, and it stays until you delete it with `folders kept --discard`.
+With `--use-item`, each named file takes its item's text, as the server holds it now. Marfa first keeps the file's own text under a name that starts with `.marfa-kept-`. `folders kept` lists it, and it stays until you delete it with `folders kept --discard`. `--use-item` also takes the path of a file in no conflict whose latest save was refused.
 
-With `--use-file`, each named file's text replaces its item's. Only what you changed is sent, and the item's versions keep the text it replaces. If the item changes again before the text arrives, the file is in conflict again.
+With `--use-file`, each named file's text replaces its item's. Only what you changed is sent. Where Marfa can't tell which version you edited, it sends everything the file shows. If the item changed after you listed the file, your text replaces that change too, and the item's versions keep it.
 
-No other file changes. A file that can't be settled is left as it is, and the command says why. A watch holding the directory lets it go while this runs.
+No other file changes. The command says why a file isn't settled, and exits 3 if one isn't or if a later push still has to finish one. A watch holding the directory lets it go while this runs.
 
 ```text
 marfa folders conflicts [OPTIONS] <DIR>

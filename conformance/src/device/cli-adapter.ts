@@ -1503,6 +1503,7 @@ export interface ConflictedFile {
 export interface ConflictsSettled {
   settled: Array<{ path: string; kept?: string; waits?: string }>;
   not_settled: Array<{ path: string; reason: string }>;
+  exit: number;
 }
 
 export interface FolderLeft {

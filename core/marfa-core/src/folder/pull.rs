@@ -477,7 +477,7 @@ impl Folder {
     }
 
     // Writes the item to the file it is bound at, and to no other. Answers what a later pull does instead, where it can't.
-    pub(super) fn write_alone(&self, item_id: &str) -> Result<Option<String>> {
+    pub(super) fn write_alone(&self, item_id: &str, online: bool) -> Result<Option<String>> {
         let _log = self.core.long_log()?;
         if crate::store::restored::stream_unchecked(&*self.core.conn()?)? {
             return Err(CoreError::StreamIncomplete {
@@ -502,7 +502,9 @@ impl Folder {
         let (catalog, edge_types) = self.edge_catalog()?;
         let mut report = PullReport::default();
         let work = [(item, false)];
-        self.hold_edge_ends(&work, &edge_types, &catalog, false, &mut report.limited)?;
+        if online {
+            self.hold_edge_ends(&work, &edge_types, &catalog, false, &mut report.limited)?;
+        }
         let names = Names::load(&*self.core.conn()?, &catalog, &BoundFiles)?;
         let context = crate::reach::Context::capture(&*self.core.conn()?)?;
         let entry = Placing {

@@ -260,7 +260,9 @@ fn own_changes(
     let proven = record.is_some_and(|record| record.at(file_line).is_some());
     let behind = match standing {
         Standing::Current(_) => !proven && file_line != Some(held.version),
-        Standing::Waiting | Standing::Apart(_) => !proven,
+        Standing::Waiting | Standing::Apart(_) => {
+            !proven && !record.is_some_and(|record| record.asks(file_line))
+        }
         Standing::Behind(_) | Standing::Lineless(_) | Standing::Unproven(_) => true,
     };
     let unproven = || match record {
@@ -2235,6 +2237,36 @@ mod tests {
         assert!(older.flag.is_some_and(|flag| {
             flag.contains("this file is older than the item in Marfa. Make the changes in Marfa.")
         }),);
+    }
+
+    // folder-sync/conflict-use-file: a tier asked for again goes out at a line no record proves, and a tag still does not leave.
+    #[test]
+    fn a_tier_asked_for_again_is_sent_at_a_line_unproven() {
+        let conn = crate::store::open_in_memory().unwrap();
+        let held = tagged_item(&["theirs"]);
+        let saved = fields::Lines {
+            tier: Some(crate::model::Tier::Feed),
+            ..tagged(&[])
+        };
+        let send = |record: Option<shown::TagRecord>| {
+            own_changes(
+                &saved,
+                &Standing::Apart(base(1, "f1")),
+                &held,
+                record.as_ref(),
+                Some(1),
+                (&BTreeSet::new(), false),
+            )
+            .changes
+        };
+        assert!(send(None).is_empty());
+        shown::ask_again(&conn, &held, Some(1), |field| field == "tier").unwrap();
+        let sent = send(shown::shown(&conn, &held.id).unwrap().unwrap().tags);
+        assert_eq!(sent.tier, Some(crate::model::Tier::Feed));
+        assert!(
+            sent.removed.is_empty(),
+            "the other writer's tag was removed"
+        );
     }
 
     // folder-files/unproven-copy-tags-kept: a buffer naming a copy's original only adds, even at a line the copy's snapshot proves.

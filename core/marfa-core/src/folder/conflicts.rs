@@ -5,12 +5,11 @@ use marfa_rules::body::Typed;
 use rusqlite::Connection;
 use serde::Serialize;
 
-use super::bases::{Apart, Bases, Generation, InCopy, Since, print_at};
-use super::edge_types::EdgeTypes;
+use super::bases::{Apart, Bases, Generation, How, InCopy, Mapped, Since, print_at};
 use super::lines::{self, EdgeWork, Part};
 use super::{
-    BoundFiles, Catalog, CoreError, Edit, Flagged, Folder, ItemState, Map, Resolver, ScanReport,
-    Scanned, Unsure, Value, basing, bytes_of, embeds, fields, joined, landing, state, title_of,
+    BoundFiles, Catalog, CoreError, Flagged, Folder, Hold, ItemState, Map, Resolver, ScanReport,
+    Unsure, Value, basing, bytes_of, embeds, fields, joined, landing, shown, state, title_of,
     watch,
 };
 use crate::Result;
@@ -80,12 +79,14 @@ pub struct ConflictSettled {
     pub waits: Option<String>,
 }
 
+#[derive(Clone)]
 struct Conflicted {
     path: String,
     // The item the file is bound to: its own, or the conflicted copy the server refused to make.
     bound_to: String,
     item: String,
-    why: String,
+    // None for a file in no conflict, as one whose latest save was refused.
+    why: Option<String>,
 }
 
 // Why a waiting write keeps the person's text from its item until they choose.
@@ -120,11 +121,34 @@ fn ancestor(row: &QueuedWrite) -> Option<(i64, Map<String, Value>)> {
     Some((ancestor["version"].as_i64()?, held.clone()))
 }
 
-// Takes the edits that carry the text in conflict out of the queue and out of the file's binding, each read in the transaction that replaces it. Answers the binding, now the item's own where the file was bound to a copy the server refused, the edits, oldest first, and the fields they change.
-fn let_go(
-    tx: &Connection,
-    file: &Conflicted,
-) -> Result<(state::Bound, Vec<QueuedWrite>, BTreeSet<String>)> {
+// Why the latest save of a file whose item the server holds was refused, by the server or by this device.
+pub(super) fn refused_save(conn: &Connection, bound: &state::Bound) -> Result<Option<String>> {
+    let held = bound.held.as_ref().map(Hold::shown);
+    let held = held.filter(|(flag, _)| *flag == "refused");
+    let edit = |refused: &&state::Refused| {
+        refused.change == state::Change::Edit && !super::held_by_removal(refused)
+    };
+    let refused = || bound.writes.refused.iter().rev().find(edit);
+    let why = held.map(|(_, why)| why);
+    let Some(why) = why.or_else(|| Some(refused()?.reason.clone())) else {
+        return Ok(None);
+    };
+    let item = basing::server_item(conn, &bound.item_id)?;
+    Ok(item.filter(|item| item.version > 0).map(|_| why))
+}
+
+struct LetGo {
+    // The item's own, where the file was bound to a copy the server refused.
+    bound: state::Bound,
+    edits: Vec<QueuedWrite>,
+    // The fields the edits change. None where no version is known to be the one the text was edited from.
+    fields: Option<BTreeSet<String>>,
+    // Another file here that is the item's, which a pull wrote once this one had left its path.
+    beside: Option<String>,
+}
+
+// Takes the edits that hold the file's text back out of the queue and out of the file's binding, each read in the transaction that replaces it.
+fn let_go(tx: &Connection, file: &Conflicted) -> Result<LetGo> {
     let mut bound = state::bound_at(tx, &file.path)?
         .filter(|bound| bound.item_id == file.bound_to)
         .ok_or_else(|| CoreError::Invalid("the file changed meanwhile; try again".into()))?;
@@ -135,8 +159,12 @@ fn let_go(
     rows.sort_by_key(|row| (stands_off(row).is_none(), row.seq));
     rows.dedup_by_key(|row| row.seq);
     let refused_copy = file.bound_to != file.item;
+    let every = refused_copy || file.why.is_none();
     let held_at = rows.iter().filter_map(ancestor).collect();
-    let mut fields = BTreeSet::new();
+    // What a refused save changed is in no edit.
+    let shows = bound.bases.latest().map(|latest| latest.apart.iter());
+    let owed = shows.into_iter().flatten().filter(|(_, apart)| apart.owed);
+    let mut fields: BTreeSet<String> = owed.map(|(field, _)| field.clone()).collect();
     let mut edits = Vec::new();
     for row in rows {
         let held = stands_off(&row).is_some();
@@ -147,7 +175,7 @@ fn let_go(
             continue;
         }
         let asked = basing::asked(tx, &row, &held_at)?;
-        if held || refused_copy || asked.iter().any(|field| fields.contains(field)) {
+        if held || every || asked.iter().any(|field| fields.contains(field)) {
             fields.extend(asked);
             edits.push(row);
         }
@@ -170,11 +198,13 @@ fn let_go(
         bound.writes.queued.retain(|queued| queued.id != row.id);
     }
     crate::row_writes::flush(tx)?;
+    let fields = (!refused_copy && !bound.unproven()).then_some(fields);
+    let mut beside = None;
     if refused_copy {
+        beside = state::bound_to_item(tx, &file.item)?.map(|own| own.path);
         Folder::unbind_item_at(tx, &file.path, &file.bound_to)?;
         bound = state::Bound {
             item_id: file.item.clone(),
-            held: None,
             written_hash: None,
             links: Vec::new(),
             embeds: Vec::new(),
@@ -185,15 +215,39 @@ fn let_go(
             ..bound
         };
     }
-    Ok((bound, edits, fields))
+    bound.held = None;
+    let refused = |refused: &state::Refused| refused.change != state::Change::Edit;
+    bound.writes.refused.retain(refused);
+    Ok(LetGo {
+        bound,
+        edits,
+        fields,
+        beside,
+    })
 }
 
 impl Folder {
+    fn settles(&self, text: &str, path: &str) -> String {
+        let (dir, path) = (self.root.to_string_lossy(), watch::shell_word(path));
+        let dir = watch::shell_word(&dir);
+        format!("`marfa folders conflicts {dir} --use-{text}={path}`")
+    }
+
     pub(super) fn in_conflict_said(&self, path: &str, why: &str) -> String {
         let dir = watch::shell_word(&self.root.to_string_lossy());
-        let path = watch::shell_word(path);
         format!(
-            "{why}. The item keeps the other text, and this file holds yours. To take the item's text, run `marfa folders conflicts {dir} --use-item {path}`; Marfa keeps yours, and `marfa folders kept {dir}` lists it. To replace the item's text with yours, run `marfa folders conflicts {dir} --use-file {path}`"
+            "{why}. The item keeps the other text, and this file holds yours. To take the item's text, run {}; Marfa keeps yours, and `marfa folders kept {dir}` lists it. To replace the item's text with yours, run {}",
+            self.settles("item", path),
+            self.settles("file", path),
+        )
+    }
+
+    // What the person can do about a save that was refused.
+    pub(super) fn refused_said(&self, path: &str, why: &str) -> String {
+        format!(
+            "{}. Correct the file and push it again, or take the item's text with {}, which keeps yours",
+            why.trim_end_matches('.'),
+            self.settles("item", path),
         )
     }
 
@@ -404,7 +458,7 @@ impl Folder {
                     path: bound.path.clone(),
                     item: original.unwrap_or_else(|| bound.item_id.clone()),
                     bound_to: bound.item_id,
-                    why,
+                    why: Some(why),
                 };
                 files.insert(bound.path, file);
             }
@@ -424,29 +478,35 @@ impl Folder {
     }
 
     pub(super) fn conflict_flags(&self) -> Result<Vec<Flagged>> {
-        let flagged = |file: Conflicted| Flagged {
-            reason: self.in_conflict_said(&file.path, &file.why),
+        let flagged = |file: ConflictedFile| Flagged {
             path: file.path,
             flag: CONFLICT,
+            reason: file.reason,
             item: Some(file.item),
             over_limit: false,
         };
-        Ok(self.conflicted()?.into_iter().map(flagged).collect())
+        Ok(self.conflicts()?.into_iter().map(flagged).collect())
+    }
+
+    fn conflicts(&self) -> Result<Vec<ConflictedFile>> {
+        let listed = |file: Conflicted| {
+            Some(ConflictedFile {
+                reason: self.in_conflict_said(&file.path, &file.why?),
+                path: file.path,
+                item: file.item,
+            })
+        };
+        Ok(self.conflicted()?.into_iter().filter_map(listed).collect())
     }
 
     /// The files of the folder at `root` in conflict, in path order, read without asking a watch for the folder.
     pub fn conflicts_of(root: impl AsRef<Path>) -> Result<Vec<ConflictedFile>> {
         let folder = Folder::reading(root.as_ref())?;
         folder.refuse_if_gone()?;
-        let listed = |file: Conflicted| ConflictedFile {
-            reason: folder.in_conflict_said(&file.path, &file.why),
-            path: file.path,
-            item: file.item,
-        };
-        Ok(folder.conflicted()?.into_iter().map(listed).collect())
+        folder.conflicts()
     }
 
-    /// Settles each file in conflict that `paths` name, as `held_named` reads them, with the text the person chose, and changes no other file. A file that can't be settled keeps its edits, and is said.
+    /// Settles each file in conflict that `paths` name, as `held_named` reads them, with the text the person chose, and changes no other file. The item's text also settles a file that a path names itself and whose latest save was refused. A file that can't be settled is said.
     pub fn settle_conflicts(
         &self,
         paths: &[String],
@@ -454,62 +514,89 @@ impl Folder {
     ) -> Result<ConflictsSettled> {
         self.refuse_if_gone()?;
         self.refuse_while_stopped()?;
+        // By the paths the person was shown, before a scan finds what moved.
+        let known = self.conflicted()?;
+        let known = paths.iter().map(|name| self.named(name, text, &known));
+        let known = known.collect::<Result<Vec<_>>>()?;
+        self.scan_for_moves()?;
+        let unread = self.exchange()?;
         let mut done = ConflictsSettled::default();
-        // Before anything is sent: judging a held file lets go of one that is not where it was.
-        let files = self.conflicts_named(paths, &mut done.not_settled)?;
-        // What waits is sent, as a push does: an edit sent before can't be withdrawn until it has its answer.
-        let unread = match self.drain().and_then(|_| self.catch_up()) {
-            Ok(_) | Err(CoreError::NoServer) => None,
-            Err(error) if error.is_environmental() => Some(error),
-            Err(error) => return Err(error),
-        };
-        for file in files {
-            let path = file.path.clone();
-            let settled = match text {
-                ConflictText::Item => self.take_items_text(&file, unread.as_ref()),
-                ConflictText::File => self.send_files_text(file),
-            };
-            match settled {
-                Ok(settled) => done.settled.push(settled),
-                Err(CoreError::Invalid(why)) => done.not_settled.push(Unsure::why(path, why)),
-                Err(error) => {
-                    let why = error.to_string();
-                    done.not_settled.push(Unsure::why(path, why));
-                }
+        let mut chosen = BTreeMap::new();
+        let conflicted = self.conflicted()?;
+        for (name, mut files) in paths.iter().zip(known) {
+            if files.is_empty() {
+                files = self.named(name, text, &conflicted)?;
             }
+            if files.is_empty() {
+                let none = "nothing there is in conflict";
+                done.not_settled.push(Unsure::why(name, none));
+            }
+            for file in files {
+                let file = self.as_now(file, &conflicted)?;
+                chosen.insert(file.path.clone(), file);
+            }
+        }
+        let files = chosen.into_values().collect();
+        match text {
+            ConflictText::Item => self.take_items_text(files, unread.as_deref(), &mut done),
+            ConflictText::File => self.send_files_text(files, unread, &mut done)?,
         }
         Ok(done)
     }
 
-    // The files in conflict that `paths` name. One that is not where it was is looked for by a scan, which writes no file and lets no item go.
-    fn conflicts_named(
+    fn named(
         &self,
-        paths: &[String],
-        not_settled: &mut Vec<Unsure>,
+        name: &str,
+        text: ConflictText,
+        conflicted: &[Conflicted],
     ) -> Result<Vec<Conflicted>> {
-        let held = |name: &str, file: &Conflicted| super::held::names_held(name, &file.path);
-        let named = |files: &[Conflicted]| -> BTreeSet<String> {
-            let named = |file: &&Conflicted| paths.iter().any(|name| held(name, file));
-            let files = files.iter().filter(named);
-            files.map(|file| file.bound_to.clone()).collect()
-        };
-        let mut files = self.conflicted()?;
-        let mut items = named(&files);
-        let mut unknown = paths.to_vec();
-        unknown.retain(|name| !files.iter().any(|file| held(name, file)));
-        let moved = |file: &Conflicted| {
-            items.contains(&file.bound_to) && !self.exists(self.root.join(&file.path))
-        };
-        if !unknown.is_empty() || files.iter().any(moved) {
-            self.scan_for_moves()?;
-            files = self.conflicted()?;
-            items.extend(named(&files));
-            unknown.retain(|name| !files.iter().any(|file| held(name, file)));
-            let not = |name| Unsure::why(name, "it isn't in conflict");
-            not_settled.extend(unknown.into_iter().map(not));
+        let named = |file: &&Conflicted| super::held::names_held(name, &file.path);
+        let mut files: Vec<Conflicted> = conflicted.iter().filter(named).cloned().collect();
+        if files.is_empty() && text == ConflictText::Item {
+            let conn = self.core.conn()?;
+            if let Some(bound) = state::bound_at(&conn, name)?
+                && refused_save(&conn, &bound)?.is_some()
+            {
+                files.push(Conflicted {
+                    path: bound.path,
+                    bound_to: bound.item_id.clone(),
+                    item: bound.item_id,
+                    why: None,
+                });
+            }
         }
-        files.retain(|file| items.contains(&file.bound_to));
         Ok(files)
+    }
+
+    // The file where it is now, in conflict or not.
+    fn as_now(&self, file: Conflicted, conflicted: &[Conflicted]) -> Result<Conflicted> {
+        let same = conflicted.iter().filter(|now| now.item == file.item);
+        if let Some(now) = same.min_by_key(|now| now.bound_to != file.bound_to) {
+            return Ok(now.clone());
+        }
+        let bound = state::bound_to_item(&*self.core.conn()?, &file.item)?;
+        Ok(Conflicted {
+            path: bound.map_or(file.path, |bound| bound.path),
+            bound_to: file.item.clone(),
+            why: None,
+            ..file
+        })
+    }
+
+    // Sends what waits and reads what the server holds since, as a push does: an edit sent before can't be withdrawn until it has its answer. Answers why it couldn't, where the server couldn't be reached.
+    fn exchange(&self) -> Result<Option<String>> {
+        let exchanged = self.drain().and_then(|drained| {
+            if drained.report.unavailable.is_none() {
+                self.catch_up()?;
+            }
+            Ok(drained.report.unavailable)
+        });
+        match exchanged {
+            Err(error) if error.is_environmental() || matches!(error, CoreError::NoServer) => {
+                Ok(Some(error.to_string()))
+            }
+            exchanged => exchanged,
+        }
     }
 
     fn missing(&self, path: &str) -> CoreError {
@@ -521,19 +608,53 @@ impl Folder {
 
     fn take_items_text(
         &self,
-        file: &Conflicted,
-        unread: Option<&CoreError>,
-    ) -> Result<ConflictSettled> {
-        let path = self.root.join(&file.path);
+        files: Vec<Conflicted>,
+        unread: Option<&str>,
+        done: &mut ConflictsSettled,
+    ) {
+        for file in files {
+            let (kept, beside) = match self.keep_text(&file) {
+                Ok(kept) => kept,
+                Err(error) => {
+                    done.leave(file.path, error);
+                    continue;
+                }
+            };
+            landing::crash_if_named(&self.root.join(&file.path), "crash-after-edits-let-go");
+            let written = match beside {
+                Some(_) => Ok(None),
+                None => self.write_alone(&file.item, unread.is_none()),
+            };
+            let waits = written.unwrap_or_else(|error| {
+                Some(format!("the next push writes the item's text ({error})"))
+            });
+            let stale = |why| {
+                format!(
+                    "the server can't be reached, so this is the text last read from it, and the next push brings any later one ({why})"
+                )
+            };
+            done.settled.push(ConflictSettled {
+                path: beside.unwrap_or(file.path),
+                kept: Some(kept),
+                waits: waits.or_else(|| unread.map(stale)),
+            });
+        }
+    }
+
+    // Withdraws the edits that hold the file's text back, and keeps that text where the person can take it back. Takes the file away where the item has another here, whose path it answers too.
+    fn keep_text(&self, file: &Conflicted) -> Result<(String, Option<String>)> {
         let (_, edge_types) = &self.edge_catalog()?;
         let Some(now) = self.read_now(&file.path, edge_types)? else {
             return Err(self.missing(&file.path));
         };
-        // On disk and listed before the edits go: a stop between leaves one text too many, never none.
-        let kept = self.keep_text(&file.path, now.source.as_deref().unwrap_or_default())?;
-        landing::crash_if_named(&path, "crash-after-text-kept");
-        self.core.queueing(|tx| {
-            let (mut bound, ..) = let_go(tx, file)?;
+        let (dir, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
+        let failed = |error: std::io::Error| CoreError::Io(error.to_string());
+        let place = self.place_dir(dir).map_err(failed)?;
+        let at = landing::identity(&place.metadata().map_err(failed)?);
+        let settled = self.core.queueing(|tx| {
+            let LetGo {
+                mut bound, beside, ..
+            } = let_go(tx, file)?;
             // The kept text frees the file: the folder can write over these bytes or remove them as its own.
             bound.written_hash = Some(now.hash.clone());
             bound.content_hash.clone_from(&now.hash);
@@ -542,92 +663,110 @@ impl Folder {
             bound.presentation = bound
                 .presentation
                 .and_then(|_| now.unreadable.is_none().then(shown));
-            bound.held = None;
             bound.writes.misread = false;
-            bound
-                .writes
-                .refused
-                .retain(|refused| refused.change != state::Change::Edit);
-            state::bind(tx, &bound)
-        })?;
-        landing::crash_if_named(&path, "crash-after-edits-let-go");
-        let waits = self.write_alone(&file.item).unwrap_or_else(|error| {
-            Some(format!("the next push writes the item's text ({error})"))
-        });
-        let stale = |error| {
-            format!(
-                "the server can't be reached, so this is the text last read from it, and the next push brings any later one ({error})"
-            )
-        };
-        Ok(ConflictSettled {
-            path: file.path.clone(),
-            kept: Some(kept),
-            waits: waits.or_else(|| unread.map(stale)),
-        })
-    }
-
-    fn keep_text(&self, path: &str, bytes: &[u8]) -> Result<String> {
-        let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
-        let kept = self.place_dir(dir).and_then(|place| {
-            let at = landing::identity(&place.metadata()?);
-            Ok(state::Retained {
+            if beside.is_none() {
+                state::bind(tx, &bound)?;
+            }
+            // On disk before the edits are gone, and only once nothing can refuse to let them go: a stop here leaves one text too many, never none.
+            let bytes = now.source.as_deref().unwrap_or_default();
+            let kept = state::Retained {
                 dir: dir.into(),
                 dir_at: at,
                 aside: dir.into(),
                 aside_at: at,
-                retained: landing::keep_text(&place, name, bytes)?,
+                retained: landing::keep_text(&place, name, bytes).map_err(failed)?,
                 base: None,
-            })
-        });
-        let kept = kept.map_err(|error| CoreError::Io(error.to_string()))?;
-        state::set_retained(&*self.core.conn()?, &kept)?;
-        Ok(joined(dir, &kept.retained.kept))
-    }
-
-    // Again where a save the file held by then, or a change made elsewhere meanwhile, put it in conflict anew.
-    fn send_files_text(&self, mut file: Conflicted) -> Result<ConflictSettled> {
-        for _ in 0..3 {
-            let sent = self.queue_files_text(&file)?;
-            landing::crash_if_named(&self.root.join(&file.path), "crash-after-text-queued");
-            let failed = match self.drain() {
-                Ok(drained) => drained.report.unavailable,
-                Err(error) => Some(error.to_string()),
             };
-            let mut files = self.conflicted()?.into_iter();
-            if let Some(again) = files.find(|again| again.path == file.path) {
-                file = again;
-                continue;
-            }
-            let rows = crate::store::queued_writes_named(&*self.core.conn()?, &sent)?;
-            if let Some(row) = rows
-                .iter()
-                .find(|row| row.verdict == Some(Verdict::Refused))
-            {
-                let why = row.reason.as_deref().unwrap_or_default();
-                return Err(CoreError::Invalid(format!(
-                    "the server refused its text ({why})"
-                )));
-            }
-            let unsent = |row: &QueuedWrite| {
-                matches!(row.verdict, None | Some(Verdict::Blocked | Verdict::Dead))
-            };
-            let why = failed.map(|why| format!(" ({why})")).unwrap_or_default();
-            return Ok(ConflictSettled {
-                path: file.path,
-                kept: None,
-                waits: rows
-                    .iter()
-                    .any(unsent)
-                    .then(|| format!("the next push sends its text{why}")),
-            });
+            state::set_retained(tx, &kept)?;
+            landing::crash_if_named(&now.path, "crash-after-text-kept");
+            Ok((joined(dir, &kept.retained.kept), beside))
+        })?;
+        if settled.1.is_some() {
+            let kept = |found: &[u8]| state::hash(found) == now.hash;
+            let removed = self.remove_file(&*self.core.conn()?, &now.path, kept);
+            removed.and_then(|_| self.flush_landed()).map_err(failed)?;
+            self.settle_retained()?;
         }
-        Err(CoreError::Invalid(
-            "its item changed again each time Marfa sent the text; try again".into(),
-        ))
+        Ok(settled)
     }
 
-    // Queues what the file holds of the fields in conflict on the item as it is now, in the transaction that withdraws the edits it stands for. Answers the edits queued.
-    fn queue_files_text(&self, file: &Conflicted) -> Result<Vec<String>> {
+    // Again where a change made elsewhere meanwhile, or a save the file held by then, put a file in conflict anew.
+    fn send_files_text(
+        &self,
+        mut files: Vec<Conflicted>,
+        mut unread: Option<String>,
+        done: &mut ConflictsSettled,
+    ) -> Result<()> {
+        for more in [true, true, false] {
+            let mut chosen = Vec::new();
+            for file in files {
+                match file.why.as_ref().map(|_| self.stand_on_newest(&file)) {
+                    Some(Err(error)) => done.leave(file.path, error),
+                    _ => chosen.push(file),
+                }
+            }
+            files = Vec::new();
+            if chosen.is_empty() {
+                break;
+            }
+            self.scan_for_moves()?;
+            if unread.is_none() {
+                unread = self
+                    .exchange()
+                    .unwrap_or_else(|error| Some(error.to_string()));
+            }
+            let conflicted = self.conflicted()?;
+            for file in chosen {
+                let file = self.as_now(file, &conflicted)?;
+                if more && file.why.is_some() {
+                    files.push(file);
+                    continue;
+                }
+                match self.sent(&file, unread.as_deref()) {
+                    Ok(waits) => done.settled.push(ConflictSettled {
+                        path: file.path,
+                        kept: None,
+                        waits,
+                    }),
+                    Err(error) => done.leave(file.path, error),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // What a later push still does for the text the person chose, or why it isn't on its way.
+    fn sent(&self, file: &Conflicted, unread: Option<&str>) -> Result<Option<String>> {
+        if file.why.is_some() {
+            return Err(CoreError::Invalid(
+                "its item changed again each time Marfa sent the text; try again".into(),
+            ));
+        }
+        let conn = self.core.conn()?;
+        let bound = state::bound_at(&conn, &file.path)?
+            .filter(|bound| bound.item_id == file.item)
+            .ok_or_else(|| self.missing(&file.path))?;
+        if let Some(why) = refused_save(&conn, &bound)? {
+            let why = format!(
+                "its text was refused: {}",
+                self.refused_said(&file.path, &why)
+            );
+            return Err(CoreError::Invalid(why));
+        }
+        if let Some(held) = bound.held.as_ref().filter(|held| held.unproven()) {
+            return Err(CoreError::Invalid(held.shown().1));
+        }
+        let edits = |row: &QueuedWrite| row.kind == WriteKind::UpdateItem;
+        let waits = bound.untaken()
+            || crate::store::waiting_writes_for_item(&conn, &file.item)?
+                .iter()
+                .any(edits);
+        let why = unread.map(|why| format!(" ({why})")).unwrap_or_default();
+        Ok(waits.then(|| format!("the next push sends its text{why}")))
+    }
+
+    // Withdraws the edits that hold the file's text back, and records the item as it is now as what the file showed of each field in conflict, so the next scan sends the file's text as an edit of that version.
+    fn stand_on_newest(&self, file: &Conflicted) -> Result<()> {
         let (catalog, edge_types) = &self.edge_catalog()?;
         let Some(now) = self.read_now(&file.path, edge_types)? else {
             return Err(self.missing(&file.path));
@@ -635,12 +774,20 @@ impl Folder {
         if let Some(why) = &now.unreadable {
             return Err(CoreError::Invalid(why.clone()));
         }
-        if file.bound_to == file.item {
-            self.take_in(&now, &file.item, catalog, edge_types)?;
-        }
         let document = now.document();
-        let sent = self.core.queueing(|tx| {
-            let (mut bound, rows, mut fields) = let_go(tx, file)?;
+        self.core.queueing(|tx| {
+            let LetGo {
+                mut bound,
+                edits,
+                fields,
+                beside,
+            } = let_go(tx, file)?;
+            if let Some(own) = beside {
+                let item = self.settles("item", &file.path);
+                return Err(CoreError::Invalid(format!(
+                    "its item has the file {own} here too; put your text in that one, then run {item} for this one"
+                )));
+            }
             let item = basing::server_item(tx, &file.item)?
                 .filter(|item| item.state != ItemState::Trashed)
                 .ok_or_else(|| {
@@ -649,152 +796,74 @@ impl Folder {
                     )
                 })?;
             let print = print_at(tx, &item.id, item.version)?;
+            let shows = || -> BTreeSet<String> {
+                if bytes_of(&item, catalog).is_some() {
+                    return BTreeSet::new();
+                }
+                let front = fields::read(&document.front, edge_types).unwrap_or_default();
+                let mut fields: BTreeSet<_> =
+                    front.properties.into_iter().map(|(field, _)| field).collect();
+                fields.insert(fields::body_field(catalog, &item.r#type).into());
+                fields
+            };
+            let bases = &mut bound.bases;
+            let mapped = match now.line {
+                Some(line) => bases.for_line(line),
+                None => bases.for_no_line(),
+            };
+            let (read, fields) = match (mapped, fields) {
+                (Mapped::Waiting, Some(fields)) => (None, fields),
+                (Mapped::Identified(read), Some(fields)) => (Some(read.clone()), fields),
+                (Mapped::Unknown, _) | (_, None) => {
+                    bases.held.clear();
+                    bases.twice.clear();
+                    let read = Generation::written(item.version, print.clone(), now.line);
+                    (Some(read), shows())
+                }
+            };
+            // The version the buffer was read from, as the latest: a scan judges the fields owed with that one.
+            if let Some(read) = read {
+                let read = Generation {
+                    how: How::Written,
+                    read_back: true,
+                    on: None,
+                    ..read
+                };
+                bases.add_written(read, Since::Nothing);
+            }
             let newest = Apart {
                 version: item.version,
-                fingerprint: print.clone(),
+                fingerprint: print,
                 held: None,
                 owed: true,
                 copy: None,
             };
-            let bytes = bytes_of(&item, catalog).is_some();
-            let mut shows: Map<String, Value>;
-            if bytes {
-                let sent = |row: &QueuedWrite| row.body["properties"].as_object().cloned();
-                shows = rows.iter().filter_map(sent).flatten().collect();
-            } else {
-                shows = fields::read(&document.front, edge_types)
-                    .unwrap_or_default()
-                    .properties;
-                let body = fields::body_field(catalog, &item.r#type);
-                shows.insert(body.into(), document.body.clone().into());
+            bases.owe(fields.into_iter().map(|field| (field, newest.clone())).collect());
+            if bytes_of(&item, catalog).is_none() {
                 bound
                     .presentation
                     .get_or_insert_with(|| document.presentation());
             }
-            if let Some(title) = &bound.writes.deferred_title
-                && shows.get(&title.field) == Some(&title.shown)
-            {
-                shows.remove(&title.field);
-            }
-            if file.bound_to != file.item || bound.unproven() {
-                // No version is known to be the one the text was edited from.
-                fields = shows.keys().cloned().collect();
-                let read = Generation::written(item.version, print.clone(), now.line);
-                bound.bases.add_written(read, Since::Nothing);
-                bound.held = None;
-                bound.content_hash = state::UNTAKEN.into();
-            }
-            let owed = |field| (field, newest.clone());
-            bound.bases.owe(fields.into_iter().map(owed).collect());
-            let save = basing::Save {
-                bound: &bound,
-                path: &file.path,
-                item: &item,
-                now: &shows,
-                line: now.line,
-                retitled: None,
+            bound.content_hash = state::UNTAKEN.into();
+            let asks = |key: &str| {
+                edits
+                    .iter()
+                    .any(|edit| edit.kind == WriteKind::UpdateItem && edit.body[key].is_string())
             };
-            let edited = || rows.iter().filter(|row| row.kind == WriteKind::UpdateItem);
-            let own = |key: &str| edited().rev().find_map(|row| row.body[key].as_str());
-            let mut beside = Edit {
-                r#type: own("type").map(str::to_string),
-                tier: crate::model::Tier::parse_wire(own("tier"))?,
-                occurred_at: own("occurred_at").map(str::to_string),
-                ..Edit::default()
-            };
-            let changed = basing::changed(tx, &save, (catalog, edge_types))?.filter(|_| !bytes);
-            let mut left = BTreeMap::new();
-            let mut edits = match changed {
-                Some(changed) => {
-                    left.clone_from(&changed.left);
-                    let moves = ["type", "tier", "occurred_at"].map(own) != [None; 3];
-                    changed.edits(&item, print.as_deref(), moves)
-                }
-                None => vec![basing::Edited {
-                    base: (item.version, print),
-                    copy: None,
-                    properties: shows,
-                    clears: Vec::new(),
-                    read: None,
-                    apart: BTreeMap::new(),
-                }],
-            };
-            // What the file changed of a conflicted copy is an edit of its own already.
-            edits.retain(|edited| edited.copy.is_none());
-            if edits.is_empty() {
-                bound.bases.set_apart(left);
-            }
-            let uploads: Vec<String> = rows.iter().flat_map(|row| row.depends_on.clone()).collect();
-            let uploads = crate::store::queued_writes_named(tx, &uploads)?;
-            let uploads: Vec<String> = uploads.into_iter().map(|upload| upload.id).collect();
-            let withheld = crate::store::fingerprints_withheld(tx)?;
-            bound.writes.save += 1;
-            let mut sent = Vec::new();
-            for edited in edits {
-                let (version, print) = edited.base;
-                let edit = Edit {
-                    properties: edited.properties,
-                    clear_properties: edited.clears,
-                    base_version: Some(version),
-                    ..std::mem::take(&mut beside)
-                };
-                let based = crate::Based::AsRead;
-                let row =
-                    crate::write::queue_update(tx, catalog, &item.id, &edit, &uploads, based)?;
-                let print = print.as_deref().filter(|_| !withheld);
-                crate::store::set_base_fingerprint(tx, &row.id, print)?;
-                if let Some(read) = edited.read {
-                    let read = serde_json::json!({ "properties": read });
-                    crate::store::record_read(tx, &row.id, &read)?;
-                }
-                let on = bound.bases.base_of(Some(version));
-                let edit = Generation {
-                    bytes: Some(now.hash.clone()),
-                    read_back: true,
-                    apart: edited.apart,
-                    ..Generation::sent(&row.id, version, now.line, false)
-                };
-                bound.bases.add_sent(edit, on);
-                bound.writes.queued.push(state::Queued {
-                    id: row.id.clone(),
-                    save: bound.writes.save,
-                    line: Some(now.line.unwrap_or(0)),
-                    default: false,
-                });
-                sent.push(row.id);
-            }
-            state::bind(tx, &bound)?;
-            Ok(sent)
+            shown::ask_again(tx, &item, now.line, asks)?;
+            state::bind(tx, &bound)
         })?;
-        self.take_in(&now, &file.item, catalog, edge_types)?;
-        Ok(sent)
-    }
-
-    // Queues what a scan of this file alone would.
-    fn take_in(
-        &self,
-        file: &Scanned,
-        item: &str,
-        catalog: &Catalog,
-        edge_types: &EdgeTypes,
-    ) -> Result<()> {
-        let bound = state::bound_at(&*self.core.conn()?, &file.key)?;
-        if bound.as_ref().is_none_or(|bound| bound.took(&file.hash)) {
-            return Ok(());
-        }
-        // The next scan flags what it can't take.
-        let (work, flagged) = (&mut Vec::new(), &mut Vec::new());
-        self.queue_update(
-            item,
-            bound.as_ref(),
-            file,
-            None,
-            catalog,
-            edge_types,
-            work,
-            flagged,
-        )?;
-        self.queue_judged_edges(file, item, catalog, edge_types, flagged)?;
+        landing::crash_if_named(&now.path, "crash-after-edits-let-go");
         Ok(())
+    }
+}
+
+impl ConflictsSettled {
+    fn leave(&mut self, path: String, error: CoreError) {
+        let why = match error {
+            CoreError::Invalid(why) => why,
+            error => error.to_string(),
+        };
+        self.not_settled.push(Unsure::why(path, why));
     }
 }

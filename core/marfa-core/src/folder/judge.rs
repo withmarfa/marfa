@@ -323,7 +323,7 @@ impl Folder {
     }
 
     /// folder-files/unproven-adds-only: queues the edge lines and links of a file just bound by judging that its item lacks, except a line the item's record shows a pull took out, and records them on the binding.
-    pub(super) fn queue_judged_edges(
+    fn queue_judged_edges(
         &self,
         file: &Scanned,
         item_id: &str,

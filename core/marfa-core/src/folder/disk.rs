@@ -576,6 +576,7 @@ impl Folder {
     }
 
     pub(super) fn kept_report(&self, walked: &[(WalkRoute, String)]) -> Result<Vec<Flagged>> {
+        self.follow_kept_texts(walked)?;
         let mut report = self.take_kept()?;
         for flagged in self.walked_kept(walked) {
             if !report.iter().any(|kept| kept.path == flagged.path) {
@@ -583,6 +584,29 @@ impl Folder {
             }
         }
         Ok(report)
+    }
+
+    // A text the person chose to keep is where its directory was moved to.
+    fn follow_kept_texts(&self, walked: &[(WalkRoute, String)]) -> Result<()> {
+        let conn = self.core.conn()?;
+        let rows = state::retained(&conn)?.into_iter().flatten();
+        for mut row in rows.filter(|row| row.retained.lasting) {
+            let kept = &row.retained.kept;
+            let mut found = walked.iter().filter(|(_, path)| named_as(path, kept));
+            let Some((_, path)) = found.next() else {
+                continue;
+            };
+            let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+            if dir != row.dir
+                && let Ok(place) = self.place_dir(dir).and_then(|place| place.metadata())
+            {
+                let at = landing::identity(&place);
+                (row.dir, row.dir_at) = (dir.into(), at);
+                (row.aside, row.aside_at) = (dir.into(), at);
+                state::set_retained(&conn, &row)?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn walked_kept<'a>(
