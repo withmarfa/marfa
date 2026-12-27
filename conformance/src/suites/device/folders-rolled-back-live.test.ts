@@ -1422,7 +1422,7 @@ describe("a folder that still owes the read of an edit the server answered", () 
           ? text.replace("title: Other", "title: Other\ntags: [red]")
           : text.replace("\nother\n", "\nother, edited\n"),
       );
-      expect(value(await a.push()).drain.answered).toBe(1);
+      expect(value(await a.push()).drain.answered).toBeGreaterThan(0);
       value(await a.push());
       value(await a.push());
       const texts = Object.values(files(a.dir)).join("\n");

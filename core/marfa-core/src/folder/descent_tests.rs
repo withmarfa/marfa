@@ -291,6 +291,14 @@ fn a_fill_breaks_the_descent_of_what_the_log_purged_or_could_not_show() {
     .unwrap();
     let catalog = crate::catalog::load(&conn).unwrap();
     crate::store::put_server_item(&conn, &tagged, None, &catalog).unwrap();
+    let edited = [
+        "INSERT INTO beneath (subject, id, row)
+         SELECT 'item', id, json_object('updated_at', updated_at) FROM items WHERE id = ?1",
+        "UPDATE items SET updated_at = '2026-01-04T00:00:00.000Z' WHERE id = ?1",
+    ];
+    for sql in edited {
+        conn.execute(sql, [&kept]).unwrap();
+    }
     conn.execute("DELETE FROM items WHERE id = ?1", [&withheld])
         .unwrap();
     let marked = || {
