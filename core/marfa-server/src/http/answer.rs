@@ -1,12 +1,17 @@
 use std::any::Any;
-use std::sync::Arc;
+use std::future;
+use std::io;
+use std::sync::{Arc, OnceLock};
 
 use axum::body::Body;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use futures_util::{StreamExt, TryStreamExt, stream};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use super::room::Holds;
+use crate::app::answers::{ANSWER_BYTES, Sliced};
 use crate::app::refusal::{Code, Refusal};
 use crate::telemetry::Fault;
 
@@ -40,6 +45,18 @@ pub struct Endless;
 #[derive(Clone, Debug)]
 pub struct Unhandled(pub Arc<Fault>);
 
+type Reporter = Box<dyn Fn(&Refusal) + Send + Sync>;
+
+/// Left on a response sent in parts, for what the request is reported with once its head is gone.
+#[derive(Clone, Default)]
+pub struct EndedShort(Arc<OnceLock<Reporter>>);
+
+impl EndedShort {
+    pub fn report_with(&self, reporter: impl Fn(&Refusal) + Send + Sync + 'static) {
+        let _ = self.0.set(Box::new(reporter));
+    }
+}
+
 pub fn json_answer(status: StatusCode, value: &impl Serialize) -> Response {
     match marfa_rules::number::to_vec(value) {
         Ok(bytes) => {
@@ -63,6 +80,36 @@ pub fn text_answer(status: StatusCode, body: impl Into<Body>) -> Response {
         HeaderValue::from_static("application/json"),
     );
     response
+}
+
+/// Once the head is sent, a slice that cannot be read ends the connection before the answer does.
+pub fn sliced_answer(answer: Sliced) -> Response {
+    let Some(rest) = answer.rest else {
+        return text_answer(StatusCode::OK, answer.first);
+    };
+    let holds = Holds(answer.first.len().max(ANSWER_BYTES));
+    let first = stream::once(future::ready(Ok(answer.first)));
+    let ended_short = EndedShort::default();
+    let reporter = ended_short.0.clone();
+    let slices = first.chain(rest).map_err(move |refusal| {
+        if let Some(report) = reporter.get() {
+            report(&refusal);
+        }
+        io::Error::other("the answer ended short")
+    });
+    let mut response = text_answer(StatusCode::OK, Body::from_stream(slices));
+    response.extensions_mut().insert(ended_short);
+    response.extensions_mut().insert(holds);
+    response
+}
+
+pub fn fault_of(refusal: &Refusal) -> Option<Arc<Fault>> {
+    (refusal.code == Code::InternalError).then(|| {
+        refusal
+            .fault
+            .clone()
+            .unwrap_or_else(|| Arc::new(Fault::internal("an internal error with no context")))
+    })
 }
 
 fn envelope(refusal: &Refusal) -> Value {
@@ -112,11 +159,7 @@ pub fn refusal_answer(refusal: &Refusal) -> Response {
         code: refusal.code,
         message: refusal.message.to_string(),
     });
-    if refusal.code == Code::InternalError {
-        let fault = refusal
-            .fault
-            .clone()
-            .unwrap_or_else(|| Arc::new(Fault::internal("an internal error with no context")));
+    if let Some(fault) = fault_of(refusal) {
         response.extensions_mut().insert(Unhandled(fault));
     }
     response

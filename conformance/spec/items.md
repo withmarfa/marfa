@@ -216,6 +216,34 @@ If the server refuses a write to an item, then the server MUST leave every item,
 
 **Tests:** `compliance/claimed-sources.test.ts › refuses a source the key does not claim, naming it`, `compliance/field-enforcement.test.ts › device: no such field ships, and a body naming one is refused by name and stores nothing`, `correctness/dedup.test.ts › refuses a create naming an id that is not the item its natural key resolves`, `correctness/item-versioning.test.ts › refuses a retype into a type nothing registered, and moves nothing`, `compliance/links.test.ts › refuses a link on an update, in either mode and at a stale version`.
 
+### `items/properties-limit`
+
+If a write would make an item's properties longer than they are and longer, as JSON with no spaces, than the largest body the bulk write operations take, then the server MUST refuse the write with `request_too_large` and that number of bytes in `details.limit_bytes`.
+
+**Reason:** an export, a backup and a restore take no item with longer properties (`archive/restore-item-over-cap`), so an item that outgrew them could not be kept. Changes to one item add up, so the cap on a body does not hold them.
+
+**Tests:** `compliance/properties-limit.test.ts › take a write that brings them to exactly the limit, and refuse a byte more with 413 request_too_large, leaving the item as it stood`, `› are refused past the limit by %s, which leaves the item as it stood`, `› are refused past the limit for one item of a bulk action or a type move, which changes the others`, `› are refused past the limit for one record of an import, which writes the others`.
+
+### `items/properties-limit-archived`
+
+When an item's properties come to exactly what `items/properties-limit` allows, the server MUST take the item in an export and restore it from that export.
+
+**Tests:** `compliance/properties-limit.test.ts › that come to the limit are exported, and restored whole onto another instance`.
+
+### `items/properties-limit-shorter`
+
+While an item's properties are longer than `items/properties-limit` allows, the server MUST take a write that makes them shorter or leaves them as they are.
+
+**Reason:** an owner can lower `max_bulk_request_bytes` after an item was written, and must be able to correct the item.
+
+**Tests:** `compliance/properties-limit.test.ts › already past the limit are read whole, and take a write that shortens them or leaves them as they are and none that adds to them`.
+
+### `items/properties-limit-read`
+
+While an item's properties are longer than `items/properties-limit` allows, the server MUST answer the item with all of them.
+
+**Tests:** `compliance/properties-limit.test.ts › already past the limit are read whole, and take a write that shortens them or leaves them as they are and none that adds to them`.
+
 ## Creating an item
 
 ### `items/create`
@@ -3416,6 +3444,36 @@ If `PUT /items/{id}/extensions/{namespace}` is refused under `items/extension-li
 
 **Tests:** `compliance/extensions.test.ts › takes extension data of 102400 Unicode characters of compact JSON and refuses one more with 400 validation_error, leaving the namespace as it stood`.
 
+### `items/extensions-limit`
+
+If `PUT /items/{id}/extensions/{namespace}` would make the item's extensions longer than they are and longer than 16777216 bytes, as `GET /items/{id}/extensions` answers them all, then the server MUST answer `400 validation_error` with `limit_bytes` 16777216 in `details`.
+
+**Reason:** an item is answered with every namespace the reader may read, and an item can hold any number of them, so they are bounded together as well as each by `items/extension-limit`.
+
+**Tests:** `compliance/extensions.test.ts › take a write that brings them to 16 MiB, and refuse a byte more with 400 validation_error, leaving them as they stood`.
+
+### `items/extensions-limit-kept`
+
+If `PUT /items/{id}/extensions/{namespace}` is refused under `items/extensions-limit`, then the server MUST leave the item's extensions as they stood.
+
+**Tests:** `compliance/extensions.test.ts › take a write that brings them to 16 MiB, and refuse a byte more with 400 validation_error, leaving them as they stood`.
+
+### `items/extensions-limit-shorter`
+
+While an item's extensions are longer than `items/extensions-limit` allows, the server MUST take a `PUT /items/{id}/extensions/{namespace}` that makes them shorter.
+
+**Reason:** a restore keeps what an archive holds (`items/extensions-limit-restored`), and an app must be able to bring such an item back within the limit a namespace at a time.
+
+**Tests:** `compliance/extensions.test.ts › are all kept by a restore, whatever they come to, and then take a write that shortens them`.
+
+### `items/extensions-limit-restored`
+
+When an item line of an archive carries extensions that come to more than `items/extensions-limit` allows, and none that `items/extension-archive-rules` refuses, the server MUST restore the item with all of them.
+
+**Reason:** an archive is a person's own data, and a restore that refused it would leave them without all of it.
+
+**Tests:** `compliance/extensions.test.ts › are all kept by a restore, whatever they come to, and then take a write that shortens them`.
+
 ### `items/extension-answer`
 
 When the server answers a write or delete of an extension namespace, the server MUST answer under `data` every namespace on the item the key may read, each as `namespace`, `document` and `revision`, in order of namespace, and no other.
@@ -3444,7 +3502,7 @@ When an archive round trip restores an item, the server MUST restore its extensi
 
 If an item line of an archive carries an extension in `core`, `marfa` or `system`, or an extension whose data is over 102400 characters of JSON, then the server MUST answer `POST /restore` with `400 validation_error` naming the item in `details.item_id` and the namespace in `details.namespace`, and restore nothing.
 
-**Reason:** a restore holds an extension to the rules a write holds it to (`PUT /items/{id}/extensions/{namespace}`), so an archive is not a way to put in an item what no write could.
+**Reason:** a restore holds each extension to the rules a write holds it to (`PUT /items/{id}/extensions/{namespace}`), so an archive is not a way to put in a namespace what no write could.
 
 **Tests:** `compliance/restore-says.test.ts › names an archived item whose extension sits in a reserved namespace or is over 100 KB, and restores nothing of the archive`.
 

@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use marfa_rules::catalog::Naming;
 use marfa_rules::schema::{OWN_COLUMNS, OWN_ORDER};
-use marfa_rules::time;
+use marfa_rules::{number, time};
 use serde_json::{Map, Value, json};
 
 use crate::app::catalog::Catalog;
@@ -183,9 +183,9 @@ fn writer_field(field: &str, fault: &str) -> String {
     }
 }
 
-/// The size `properties` take as the bulk operations read them.
+/// The size `properties` take as they are stored, which is how a write of an item counts them.
 fn size_of(properties: &Value) -> usize {
-    serde_json::to_string(properties).map_or(usize::MAX, |text| text.len())
+    number::json(properties).len()
 }
 
 fn oversized(at: &At<'_>, cap: usize, field: &str, properties: &Value) -> Option<Box<Refused>> {
@@ -862,6 +862,18 @@ mod tests {
         let refused = item(&catalog, CAP, &over, 1).unwrap_err();
         assert_eq!(refused.refusal.code, Code::RequestTooLarge);
         assert_eq!(refused.field.as_deref(), Some("properties"));
+    }
+
+    #[test]
+    fn properties_are_as_large_as_the_text_a_write_stores() {
+        let catalog = Catalog::shipped();
+        let properties = json!({ "n": [1e20, 1e21, 1.5e-7, 2.0], "t": "é\n\u{1}" });
+        let stored = number::object(properties.as_object().unwrap()).len();
+        let row = line(note(
+            json!({ "type": "user.thing", "properties": properties }),
+        ));
+        assert!(item(&catalog, stored, &row, 1).is_ok());
+        assert!(item(&catalog, stored - 1, &row, 1).is_err());
     }
 
     #[test]

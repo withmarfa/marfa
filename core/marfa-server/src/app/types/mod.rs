@@ -6,7 +6,7 @@ pub mod write;
 pub use moving::Listed;
 pub(crate) use moving::{Guard, dry_run, finish_move, plan_digest, start_guarded};
 pub use moving::{Move, move_type};
-pub use read::{get, list, normalize};
+pub use read::{Types, get, normalize};
 use write::not_found;
 pub use write::{Merge, change, clear_icon, delete, register, replace, set_icon};
 

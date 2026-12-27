@@ -33,6 +33,7 @@ pub struct Unit<'t, 'c> {
     read_only: Arc<ArcSwap<Registry>>,
     pub cursors: Secret,
     pub links: Links,
+    pub bulk_cap: usize,
     summarised: bool,
     faults: Arc<Faults>,
 }
@@ -58,6 +59,7 @@ impl<'c> Unit<'_, 'c> {
             read_only: self.read_only.clone(),
             cursors: self.cursors.clone(),
             links: self.links.clone(),
+            bulk_cap: self.bulk_cap,
             summarised: self.summarised,
             faults: self.faults.clone(),
         }
@@ -167,6 +169,7 @@ impl App {
         let read_only = self.read_only_handle();
         let cursors = self.cursor_secret.clone();
         let links = self.item_links();
+        let bulk_cap = self.bulk_cap();
         let faults = self.faults.clone();
         let cache = self.catalog_handle();
         let write = if matches!(caller, Caller::Server) {
@@ -190,6 +193,7 @@ impl App {
                     read_only,
                     cursors,
                     links,
+                    bulk_cap,
                     summarised: false,
                     faults,
                 })?;

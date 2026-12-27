@@ -5,9 +5,8 @@ use axum::extract::State;
 use axum::http::{StatusCode, Uri};
 use marfa_rules::query::{SortDirection, SortField, list_entry, refuse_states, type_entries};
 use marfa_rules::{filter, search, time, validation};
-use serde_json::Value;
 
-use super::answer::{Answer, json_answer, text_answer};
+use super::answer::{Answer, sliced_answer, text_answer};
 use super::items::invalid_field;
 use super::query;
 use crate::app::App;
@@ -398,8 +397,7 @@ pub async fn stats(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Ans
         Some(_) => return Err(invalid_field("include", "include takes hidden.").into()),
     };
     let by = by_of(&params)?;
-    let counts = run_stats(&app, &caller, ask, by).await?;
-    Ok(json_answer(StatusCode::OK, &Value::Object(counts)))
+    Ok(sliced_answer(run_stats(&app, &caller, ask, by).await?))
 }
 
 fn query_of(params: &Params) -> Result<String> {

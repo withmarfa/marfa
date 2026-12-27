@@ -14,8 +14,9 @@ use super::access::{
     Axis, Caller, Change, Grants, OwnLevers, Permission, Standing, bind_app_key, named_by,
     reach_of, reaching,
 };
+use super::answers::Listing;
 use super::connectors;
-use super::items::reading;
+use super::items::{Reader, reading};
 use super::refusal::{Code, Refusal, Result};
 use super::unit::Unit;
 use crate::app::clock::Stamp;
@@ -868,22 +869,27 @@ pub async fn revoke(app: &App, caller: &Caller, id: String) -> Result<()> {
     .await
 }
 
-pub async fn list(app: &App, caller: &Caller) -> Result<Vec<Key>> {
-    let caller = caller.clone();
-    let at = app.clock.stamp();
-    app.db
-        .read(move |tx| {
-            let caller = caller.current(tx, &at)?;
-            caller.require_key_door()?;
-            let mut reached = Vec::new();
-            for key in all_live(tx, &at)? {
-                if caller.reaches(&reaching(tx, &key)?) {
-                    reached.push(key);
-                }
-            }
-            Ok(reached)
-        })
-        .await
+pub struct Keys;
+
+impl Listing for Keys {
+    type Named = String;
+
+    fn named(&self, read: &Reader<'_, '_>) -> Result<Vec<String>> {
+        read.caller.require_key_door()?;
+        let mut statement = read.tx.prepare(&format!(
+            "SELECT k.id FROM api_keys k WHERE {UNREVOKED} ORDER BY k.created_at, k.id"
+        ))?;
+        let ids = statement.query_map([], |row| row.get(0))?;
+        Ok(ids.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn record(&self, read: &Reader<'_, '_>, id: &String) -> Result<Option<Value>> {
+        let Some(key) = live_by_id(read.tx, id, &read.at)? else {
+            return Ok(None);
+        };
+        let reaches = read.caller.reaches(&reaching(read.tx, &key)?);
+        Ok(reaches.then(|| Value::Object(key.to_json())))
+    }
 }
 
 pub async fn current(app: &App, caller: &Caller) -> Result<Option<Map<String, Value>>> {

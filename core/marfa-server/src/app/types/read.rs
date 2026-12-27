@@ -8,24 +8,26 @@ use super::{
     CREATABLE, chain_refusal, check_id, completed, presented, schema_refusal, unreadable_refusal,
 };
 use crate::app::App;
-use crate::app::access::Caller;
+use crate::app::answers::Listing;
 use crate::app::catalog::{self, Catalog, Snapshot, provenance_json};
 use crate::app::connectors::{ReadOnly, read_only};
 use crate::app::faults::TYPE_DEFINITION;
-use crate::app::items::reading;
+use crate::app::items::Reader;
 use crate::app::refusal::{Code, Refusal, Result};
 
-pub async fn list(app: &App, caller: &Caller) -> Result<Vec<Value>> {
-    reading(app, caller, |read| {
-        Ok(read
-            .catalog
-            .types
-            .ids()
-            .into_iter()
-            .filter_map(|id| listed(&read.catalog, &read.read_only, id))
-            .collect())
-    })
-    .await
+pub struct Types;
+
+impl Listing for Types {
+    type Named = String;
+
+    fn named(&self, read: &Reader<'_, '_>) -> Result<Vec<String>> {
+        let ids = read.catalog.types.ids();
+        Ok(ids.into_iter().map(str::to_string).collect())
+    }
+
+    fn record(&self, read: &Reader<'_, '_>, id: &String) -> Result<Option<Value>> {
+        Ok(listed(&read.catalog, &read.read_only, id))
+    }
 }
 
 fn listed(catalog: &Catalog, read_only: &ReadOnly, id: &str) -> Option<Value> {

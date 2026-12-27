@@ -1434,7 +1434,7 @@ Where the limiter is on, when one credential has passed `rate_limit_requests`, t
 
 ### `keys-and-oauth/rate-limit-retry-after`
 
-When the server answers `429 rate_limited`, the server MUST carry in `Retry-After` the whole seconds, from 1 to 86400, until the latest end among the limits that are spent, rounded up.
+When the server answers `429 rate_limited` for any reason but `instance/request-bytes-refused`, the server MUST carry in `Retry-After` the whole seconds, from 1 to 86400, until the latest end among the limits that are spent, rounded up.
 
 **Reason:** The wait is a real number of seconds and not an invitation to retry at once. A request refused by one limit can meet another that is spent for longer, so a client that waits less meets a second refusal.
 

@@ -62,7 +62,7 @@ fn preview_body(app: &App, caller: &Caller, key: &Key) -> Result<Map<String, Val
         ""
     };
     let mut body = Map::new();
-    body.insert("key".into(), view(key, yours.as_deref()));
+    body.insert("key".into(), view(key.to_json(), yours.as_deref()));
     body.insert("confirm".into(), token.text.into());
     body.insert("expires_at".into(), token.expires_at.text().into());
     body.insert(

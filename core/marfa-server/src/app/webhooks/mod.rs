@@ -17,10 +17,12 @@ use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
 
 use super::access::{Caller, Maker, Owner, standing_subscriber};
+use super::answers::Listing;
 use super::catalog;
 use super::clock::Stamp;
 use super::events::fanout;
 use super::housekeeping::{self, DAY_MS};
+use super::items::Reader;
 use super::outbound::{self, Asker, Reach};
 use super::refusal::{Code, Refusal, Result};
 use super::types::missing_field;
@@ -377,17 +379,20 @@ pub fn made_by(tx: &Transaction<'_>, caller: &Caller, id: &str) -> Result<Subscr
     registered_by(tx, caller, id, &maker)
 }
 
-pub async fn list(app: &App, caller: &Caller) -> Result<Value> {
-    let reach = caller.webhook_reach()?;
-    app.db
-        .read(move |tx| {
-            let data = store::list(tx, reach.as_ref())?
-                .iter()
-                .map(|subscription| read_answer(tx, subscription))
-                .collect::<Result<Vec<_>>>()?;
-            Ok(json!({ "data": data, "next_cursor": null }))
-        })
-        .await
+pub struct Subscriptions;
+
+impl Listing for Subscriptions {
+    type Named = String;
+
+    fn named(&self, read: &Reader<'_, '_>) -> Result<Vec<String>> {
+        store::ids(read.tx, read.caller.webhook_reach()?.as_ref())
+    }
+
+    fn record(&self, read: &Reader<'_, '_>, id: &String) -> Result<Option<Value>> {
+        store::readable_by_id(read.tx, id)?
+            .map(|subscription| read_answer(read.tx, &subscription))
+            .transpose()
+    }
 }
 
 pub async fn get(app: &App, caller: &Caller, id: String) -> Result<Value> {

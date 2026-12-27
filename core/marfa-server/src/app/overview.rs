@@ -95,9 +95,7 @@ fn parent_of<'a>(catalog: &'a Catalog, id: &str) -> Option<&'a str> {
 }
 
 fn edge_types(read: &Reader<'_, '_>, truncated: &mut Map<String, Value>) -> Result<Vec<Value>> {
-    let held = edge_types::all(&read.catalog)?;
-    let mut found: Vec<(&str, &Obj, Level)> = held
-        .iter()
+    let mut found: Vec<(&str, &Obj, Level)> = edge_types::all(&read.catalog)?
         .filter_map(|edge| {
             let id = edge.get("id")?.as_str()?;
             let level = read.caller.edge_level(id);
@@ -153,7 +151,7 @@ pub async fn read(app: &App, caller: &Caller) -> Result<Value> {
         let name =
             instance::stored_name(read.tx)?.unwrap_or_else(|| instance::DEFAULT_NAME.to_string());
         let held = query::held(read, &listed)?;
-        let tags = items::readable_tags(read)?;
+        let tags = items::first_tags(read, None, TAGS)?;
         let catalog = &read.catalog;
         let mut truncated = Map::new();
         let mut body = Map::new();
@@ -212,10 +210,15 @@ pub async fn read(app: &App, caller: &Caller) -> Result<Value> {
                 body.insert("edge_types".into(), edges.into());
             }
         }
-        let tags: Vec<Value> = capped(tags, TAGS, "tags", &mut truncated)
+        let left_out = tags.left_out;
+        let tags: Vec<Value> = tags
+            .in_order()
             .into_iter()
-            .map(|(tag, count)| json!({ "tag": tag, "count": count }))
+            .map(|((count, tag), _)| json!({ "tag": tag, "count": count.0 }))
             .collect();
+        if left_out > 0 {
+            truncated.insert("tags".into(), (tags.len() + left_out).into());
+        }
         if !tags.is_empty() {
             body.insert("tags".into(), tags.into());
         }

@@ -1,14 +1,15 @@
+use std::convert;
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
 use super::{Definition, text};
 use crate::app::access::{Caller, Permission};
-use crate::app::connectors::Window;
+use crate::app::connectors::{Connectors, Window};
 use crate::app::inbound::{self, NewEndpoint};
 use crate::app::{App, connectors};
 use crate::http::mcp::results::{
-    ANSWER_BUDGET_CHARS, Outcome, Stop, fit_list, fitted_page, json_length,
+    ANSWER_BUDGET_CHARS, Outcome, Stop, fit_list, fit_listing, fitted_page, json_length,
 };
 
 pub const LIST_NAME: &str = "marfa_connectors";
@@ -89,9 +90,9 @@ pub async fn list(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>
         if arguments.contains_key("runs_limit") || arguments.contains_key("runs_cursor") {
             return Err(Stop::invalid("runs_limit and runs_cursor go with id."));
         }
-        let listed = connectors::list(app, caller).await?;
-        let data = listed["data"].as_array().cloned().unwrap_or_default();
-        let (kept, left_out) = fit_list(data, ANSWER_BUDGET_CHARS - 200);
+        let room = ANSWER_BUDGET_CHARS - 200;
+        let (kept, left_out) =
+            fit_listing(app, caller, Connectors, room, convert::identity).await?;
         let mut answer = Map::new();
         answer.insert("connectors".into(), Value::Array(kept));
         if left_out > 0 {

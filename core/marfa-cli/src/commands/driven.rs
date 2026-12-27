@@ -970,10 +970,16 @@ fn every_request_a_command_sends_is_one_the_document_publishes() {
     );
 }
 
-const PAGES_ITSELF: &[(&str, &str)] = &[(
-    "emptyTrash",
-    "`items bin empty` sends each batch's cursor back itself, until the server names none",
-)];
+const PAGES_ITSELF: &[(&str, &str)] = &[
+    (
+        "emptyTrash",
+        "`items bin empty` sends each batch's cursor back itself, until the server names none",
+    ),
+    (
+        "listTags",
+        "`tags` reads every page, which ends only by its size",
+    ),
+];
 
 #[test]
 fn every_command_for_a_paged_operation_takes_the_same_paging_options() {

@@ -74,6 +74,7 @@ pub struct Event {
     pub timezone: Option<String>,
     pub recurrence: Recurrence,
     pub original_starts_at: Option<String>,
+    pub version: i64,
 }
 
 fn text(path: &str) -> String {
@@ -101,8 +102,8 @@ pub(crate) fn events(
          CASE WHEN json_type(i.properties, '$.duration') IN ('integer', 'real') \
               THEN json_extract(i.properties, '$.duration') END, \
          COALESCE(json_type(i.properties, '$.all_day') = 'true', 0), {}, \
-         json_type(i.properties, '$.recurrence'), json_extract(i.properties, '$.recurrence'), {} \
-         FROM (",
+         json_type(i.properties, '$.recurrence'), json_extract(i.properties, '$.recurrence'), {}, \
+         i.version FROM (",
         text("$.starts_at"),
         text("$.ends_at"),
         text("$.timezone"),
@@ -134,6 +135,7 @@ pub(crate) fn events(
             timezone: row.get(7)?,
             recurrence,
             original_starts_at: row.get(10)?,
+            version: row.get(11)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

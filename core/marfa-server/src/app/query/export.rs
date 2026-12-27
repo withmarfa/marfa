@@ -3,6 +3,10 @@ use super::reach::Reach;
 use crate::app::items::Reader;
 use crate::app::refusal::Result;
 
+/// What an item `i` and its extensions take where they are stored.
+pub(super) const STORED_BYTES: &str = "length(i.properties) + coalesce((SELECT sum(length(e.data)) \
+     FROM item_extensions e WHERE e.item_seq = i.seq), 0)";
+
 pub(crate) struct Chosen {
     pub seq: i64,
     pub stored: usize,
@@ -16,10 +20,7 @@ pub(crate) fn selected(
 ) -> Result<Vec<Chosen>> {
     let reach = Reach::of(read)?;
     judge(read, ask)?;
-    let mut sql = Sql::new(
-        "SELECT i.seq, length(i.properties) + coalesce((SELECT sum(length(e.data)) \
-         FROM item_extensions e WHERE e.item_seq = i.seq), 0) FROM items i WHERE ",
-    );
+    let mut sql = Sql::new(&format!("SELECT i.seq, {STORED_BYTES} FROM items i WHERE "));
     sql.append(&selection(&reach, ask, &read.catalog, true)?);
     sql.push(" AND i.seq > ");
     sql.bind(after);

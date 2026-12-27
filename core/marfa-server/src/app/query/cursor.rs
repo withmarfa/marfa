@@ -1,10 +1,13 @@
 //! A page cursor: what it continues from, signed with what it continues, so
 //! that a cursor from another query, another key or another hand is refused.
 
+use std::io;
+
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use hmac::{Hmac, KeyInit, Mac};
 use rusqlite::types::Value;
+use serde::Serialize;
 use serde_json::{Value as Json, json};
 use sha2::Sha256;
 
@@ -24,13 +27,36 @@ pub struct Secret(pub Vec<u8>);
 /// A `Secret` keyed and fed one scope, which each `keyed` text continues from a copy.
 pub struct Scoped(Hmac<Sha256>);
 
+struct Feeding(Hmac<Sha256>);
+
+impl io::Write for Feeding {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn keyed_tag(mac: Hmac<Sha256>) -> String {
+    let mut tag = mac.finalize().into_bytes().to_vec();
+    tag.truncate(KEYED_BYTES);
+    hex::encode(tag)
+}
+
 impl Scoped {
     pub fn keyed(&self, text: &str) -> String {
         let mut mac = self.0.clone();
         mac.update(text.as_bytes());
-        let mut tag = mac.finalize().into_bytes().to_vec();
-        tag.truncate(KEYED_BYTES);
-        hex::encode(tag)
+        keyed_tag(mac)
+    }
+
+    pub fn keyed_json(&self, form: &impl Serialize) -> serde_json::Result<String> {
+        let mut feeding = Feeding(self.0.clone());
+        serde_json::to_writer(&mut feeding, form)?;
+        Ok(keyed_tag(feeding.0))
     }
 }
 

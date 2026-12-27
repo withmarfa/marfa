@@ -5,8 +5,8 @@ use serde_json::{Map, Value, json};
 use super::{Definition, item_id, text};
 use crate::app::App;
 use crate::app::access::Caller;
-use crate::app::keys::{self, Key, Mint, Update};
-use crate::http::mcp::results::{ANSWER_BUDGET_CHARS, Outcome, Stop, fit_list};
+use crate::app::keys::{self, Keys, Mint, Update};
+use crate::http::mcp::results::{ANSWER_BUDGET_CHARS, Outcome, Stop, fit_listing};
 
 pub const LIST_NAME: &str = "marfa_keys";
 pub const MANAGE_NAME: &str = "marfa_manage_key";
@@ -89,8 +89,7 @@ pub fn manage_definition() -> Definition {
     }
 }
 
-pub fn view(key: &Key, yours: Option<&str>) -> Value {
-    let mut out = key.to_json();
+pub fn view(mut out: Map<String, Value>, yours: Option<&str>) -> Value {
     out.retain(|name, value| {
         let empty = match value {
             Value::Array(list) => list.is_empty(),
@@ -99,7 +98,7 @@ pub fn view(key: &Key, yours: Option<&str>) -> Value {
         };
         !empty || name == "permissions" || name == "type_permissions"
     });
-    if yours == Some(key.id.as_str()) {
+    if yours.is_some() && out.get("id").and_then(Value::as_str) == yours {
         out.insert("yours".into(), true.into());
     }
     Value::Object(out)
@@ -111,12 +110,11 @@ pub fn own_id(caller: &Caller) -> Option<String> {
 
 pub async fn list(app: &Arc<App>, caller: &Caller) -> Outcome {
     let yours = own_id(caller);
-    let shown: Vec<Value> = keys::list(app, caller)
-        .await?
-        .iter()
-        .map(|key| view(key, yours.as_deref()))
-        .collect();
-    let (kept, left_out) = fit_list(shown, ANSWER_BUDGET_CHARS - 200);
+    let shown = move |key| match key {
+        Value::Object(key) => view(key, yours.as_deref()),
+        other => other,
+    };
+    let (kept, left_out) = fit_listing(app, caller, Keys, ANSWER_BUDGET_CHARS - 200, shown).await?;
     let mut answer = Map::new();
     answer.insert("keys".into(), Value::Array(kept));
     if left_out > 0 {
@@ -149,7 +147,7 @@ pub async fn manage(app: &Arc<App>, caller: &Caller, arguments: Map<String, Valu
         let mint = Mint::from_body(&body_of(&arguments, &names))?;
         let (key, secret) = keys::mint(app, caller, mint).await?;
         return Ok(json!({
-            "key": view(&key, yours.as_deref()),
+            "key": view(key.to_json(), yours.as_deref()),
             "secret": secret,
             "next": "Give the secret to the person now: Marfa never shows it again.",
         }));
@@ -178,5 +176,5 @@ pub async fn manage(app: &Arc<App>, caller: &Caller, arguments: Map<String, Valu
     body.insert("narrow_only".into(), true.into());
     let update = Update::from_body(&body)?;
     let key = keys::update(app, caller, id, update).await?;
-    Ok(json!({ "key": view(&key, yours.as_deref()) }))
+    Ok(json!({ "key": view(key.to_json(), yours.as_deref()) }))
 }

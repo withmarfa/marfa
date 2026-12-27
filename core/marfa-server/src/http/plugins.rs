@@ -5,23 +5,20 @@ use axum::http::{StatusCode, Uri};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::answer::{Answer, json_answer};
+use super::answer::{Answer, json_answer, sliced_answer};
 use super::body::JsonBody;
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
+use crate::app::answers::listed;
 use crate::app::connector_control;
 use crate::app::connector_hosts;
 use crate::app::mapping;
-use crate::app::plugins::{self, Outcome};
+use crate::app::plugins::{self, Outcome, Plugins};
 
 pub async fn list(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
     query::only(&uri, &[])?;
-    let data = plugins::list(&app, &caller).await?;
-    Ok(json_answer(
-        StatusCode::OK,
-        &json!({ "data": data, "next_cursor": null }),
-    ))
+    Ok(sliced_answer(listed(&app, &caller, Plugins).await?))
 }
 
 pub async fn read(
