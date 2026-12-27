@@ -780,6 +780,7 @@ fn attempt(
                 edge_types,
                 Some(&store::credential_digest(&http.authorization())),
             )?;
+            store::restored::take_filled_edges(&tx)?;
             store::meta_delete(&tx, store::META_HYDRATE_STATE)?;
             store::meta_delete(&tx, store::META_ITEMS_EXPECTED)?;
             store::meta_delete(&tx, store::META_ITEMS_LISTED)?;

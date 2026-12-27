@@ -1,7 +1,7 @@
 //! `device/restored-answer-judged` and `device/restored-answer-laid`: each write of this device the server answered, judged by itself.
 
 use super::*;
-use crate::store::restored::{Answer, Base};
+use crate::store::restored::Answer;
 
 /// Adds to `lost` what the answered writes the server lost had changed: laid, in the order it answered them, over the row the comparison puts back, or over the server's own.
 pub(super) fn judge(
@@ -12,26 +12,39 @@ pub(super) fn judge(
     restored: bool,
 ) -> Result<()> {
     let mut rows: BTreeMap<(bool, String), HashSet<String>> = BTreeMap::new();
-    let absent = {
+    let (absent, held_at) = {
         let conn = core.conn()?;
         for (subject, id, write) in store::restored::answers_judged(&conn, restored)? {
             let row = (subject == Subject::Edge, id);
             rows.entry(row).or_default().insert(write);
         }
-        store::restored::unshown_before(&conn)?
+        (
+            store::restored::unshown_before(&conn)?,
+            store::restored::held_at(&conn)?,
+        )
     };
-    for edge in &lost.edges {
-        if let LostEdge::Create(held) | LostEdge::Update { held, .. } = edge {
-            rows.entry((true, held.id.clone())).or_default();
+    // Replaced in place: a restore can have lost every row the copy holds.
+    let mut places: HashMap<(bool, String), usize> = HashMap::new();
+    for (at, item) in lost.items.iter().enumerate() {
+        if let LostItem::Create(held) | LostItem::Update { held, .. } = item {
+            places.insert((false, held.id.clone()), at);
+        }
+    }
+    for (at, edge) in lost.edges.iter().enumerate() {
+        if let Some(held) = edge.content() {
+            places.insert((true, held.id.clone()), at);
         }
     }
     for ((edge, id), judged) in rows {
+        let kept = places.get(&(edge, id.clone())).copied();
         let subject = if edge { Subject::Edge } else { Subject::Item };
         let answers = store::restored::answers_to(&*core.conn()?, subject, &id)?;
         let judged = Judged {
             writes: judged,
             restored,
             absent,
+            held_at,
+            kept,
         };
         match subject {
             Subject::Item => item(core, http, stop, lost, &id, &answers, &judged)?,
@@ -46,12 +59,25 @@ struct Judged {
     writes: HashSet<String>,
     restored: bool,
     absent: i64,
+    /// When the fill began, or before.
+    held_at: i64,
+    /// The place of the row in what is put back, where the comparison found it lost.
+    kept: Option<usize>,
 }
 
 impl Judged {
     /// The server's log, read whole, holds no event of the write.
     fn absent(&self, receipt: &Receipt) -> bool {
         self.restored || !receipt.seen && receipt.answered_at < self.absent
+    }
+
+    /// The latest version answered since the fill began, which can have read the row before it.
+    fn newest(&self, answers: &[Answer]) -> Option<i64> {
+        answers
+            .iter()
+            .filter(|answer| answer.receipt.answered_at >= self.held_at)
+            .filter_map(|answer| answer.receipt.version)
+            .max()
     }
 }
 
@@ -67,12 +93,8 @@ fn unheld(answers: &[Answer], holds: impl Fn(&Receipt, (i64, &str)) -> bool) -> 
         };
         if !leads.contains(&at) && !holds(&answer.receipt, at) {
             gone.push(answer);
-        } else if let Base::Proven {
-            version,
-            fingerprint,
-        } = &answer.receipt.base
-        {
-            leads.insert((*version, fingerprint));
+        } else {
+            leads.extend(answer.receipt.base.proven());
         }
     }
     gone.reverse();
@@ -133,11 +155,7 @@ fn item(
     answers: &[Answer],
     judged: &Judged,
 ) -> Result<()> {
-    // A write answered since the fill read its row can have left an earlier one.
-    let newest = answers
-        .iter()
-        .filter_map(|answer| answer.receipt.version)
-        .max();
+    let newest = judged.newest(answers);
     let filled = filled_item(&*core.conn()?, id)?.filter(|item| Some(item.version) >= newest);
     let server = match filled {
         Some(item) => Some(item),
@@ -183,60 +201,54 @@ fn item(
     let Some(first) = gone.first() else {
         return Ok(());
     };
-    let kept = lost.items.iter().position(|item| match item {
-        LostItem::Create(held) | LostItem::Update { held, .. } => held.id == id,
-        LostItem::Remove(_) => false,
-    });
     // An item that was in the bin when the server lost it, say, is not made again (`device/restored-kept`).
     let binned = answers.last().is_some_and(|answer| answer.receipt.removal);
-    if server.is_none() && kept.is_none() && (set_aside.is_some() || binned) {
+    if server.is_none() && judged.kept.is_none() && (set_aside.is_some() || binned) {
         return Ok(());
     }
     // What the row set aside holds is the start only where it holds content the server lost.
-    let (mut held, all) = match (kept.map(|at| lost.items.remove(at)), &server) {
-        (
-            Some(
-                LostItem::Create(held)
-                | LostItem::Update {
-                    held,
-                    content: true,
-                    ..
-                },
-            ),
-            _,
-        ) => (held, false),
-        (Some(LostItem::Update { held, .. }), Some(server)) => {
-            let Item { tags, state, .. } = held;
-            let content = server.clone();
-            (
-                Item {
-                    tags,
-                    state,
-                    ..content
-                },
-                true,
-            )
-        }
+    let (mut held, all) = match (judged.kept.map(|at| &lost.items[at]), &server) {
+        (Some(kept), _) if let Some(held) = kept.content() => (held.clone(), false),
+        (Some(LostItem::Update { held, .. }), Some(server)) => (
+            Item {
+                tags: held.tags.clone(),
+                state: held.state,
+                ..server.clone()
+            },
+            true,
+        ),
         (_, Some(server)) => (server.clone(), true),
         (_, None) if first.receipt.kind == Some(WriteKind::CreateItem) => {
-            let draft = Draft::from_payload(&first.body.to_string())?;
+            // Its type, say, is cut from the answer where a later edit names one.
+            let answer = store::restored::answer_of(&*core.conn()?, &first.receipt.write_id)?;
+            let Some((_, Some(sent))) = answer else {
+                return Ok(());
+            };
+            let draft = Draft::from_payload(&sent)?;
             (Item::from_wire(draft.wire(id), Vec::new())?, true)
         }
         _ => return Ok(()),
     };
     let (version, print, at) = (held.version, held.fingerprint(), held.updated_at.clone());
+    let mut reached = print.as_deref().map(|print| (version, print));
     let conn = core.conn()?;
     for Answer { receipt, body, .. } in &gone {
-        if receipt.kind == Some(WriteKind::UpdateItem)
-            && (all || !taken(receipt, version, print.as_deref(), &at))
-        {
-            store::lay_item_edit(&conn, &mut held, body, None, None)?;
+        if all || !taken(receipt, version, print.as_deref(), &at) {
+            // Laid on the row it was made from, a whole edit also takes away what it left out.
+            let made_here = reached.is_some() && reached == receipt.base.proven();
+            let read = made_here.then(|| serde_json::json!({ "properties": held.properties }));
+            store::lay_item_edit(&conn, &mut held, body, None, read.as_ref())?;
+            reached = receipt.content_answered().filter(|_| made_here);
         }
     }
-    lost.items.push(match server {
+    let back = match server {
         Some(server) => {
             if all {
-                lost.laid.insert(id.to_string());
+                let base = match first.receipt.base.proven() {
+                    Some((version, print)) => (version, Some(print.to_string())),
+                    None => (server.version, server.fingerprint()),
+                };
+                lost.laid.insert(id.to_string(), base);
             }
             LostItem::Update {
                 held,
@@ -245,7 +257,11 @@ fn item(
             }
         }
         None => LostItem::Create(held),
-    });
+    };
+    match judged.kept {
+        Some(at) => lost.items[at] = back,
+        None => lost.items.push(back),
+    }
     Ok(())
 }
 
@@ -260,13 +276,10 @@ fn link(
 ) -> Result<()> {
     let removed = answers.iter().rposition(|answer| answer.receipt.removal);
     let answers = &answers[removed.map_or(0, |at| at + 1)..];
-    let newest = answers
-        .iter()
-        .filter_map(|answer| answer.receipt.version)
-        .max();
-    if newest.is_none() {
+    if answers.is_empty() {
         return Ok(());
     }
+    let newest = judged.newest(answers);
     let filled = filled_edge(&*core.conn()?, id)?.filter(|edge| Some(edge.version) >= newest);
     let server = match filled {
         Some(edge) => Some(edge),
@@ -275,33 +288,25 @@ fn link(
             None => return Ok(()),
         },
     };
+    let set_aside = store::restored::held_edge(&*core.conn()?, id)?.map(|edge| edge.version);
     let gone = unheld(answers, |receipt, (version, print)| {
-        if !judged.restored && receipt.seen {
+        if !judged.writes.contains(&receipt.write_id) {
             return true;
         }
         match &server {
             Some(server) if server.fingerprint() == print => true,
             Some(server) if server.version <= version => false,
+            // The copy took a later change over it, and nothing shows the server went back to before it.
+            Some(_) if receipt.seen && set_aside > Some(version) => true,
             _ => !judged.absent(receipt),
         }
     });
     let Some(first) = gone.first() else {
         return Ok(());
     };
-    let kept = lost.edges.iter().position(|edge| match edge {
-        LostEdge::Create(held) | LostEdge::Update { held, .. } => held.id == id,
-        LostEdge::Remove(_) => false,
-    });
-    let kept = match kept.map(|at| lost.edges.remove(at)) {
-        Some(LostEdge::Create(held) | LostEdge::Update { held, .. }) => Some(held),
-        _ => None,
-    };
+    let kept = judged.kept.and_then(|at| lost.edges[at].content().cloned());
     let made_there = |server: &Edge| {
-        first.receipt.base
-            == Base::Proven {
-                version: server.version,
-                fingerprint: server.fingerprint(),
-            }
+        first.receipt.base.proven() == Some((server.version, server.fingerprint().as_str()))
     };
     // Another client's change since is newer than what the row set aside holds of others.
     let (mut held, all) = match (kept, &server) {
@@ -320,12 +325,16 @@ fn link(
             store::lay_edge_edit(&mut held, body);
         }
     }
-    lost.edges.push(match server {
+    let back = match server {
         Some(server) => LostEdge::Update {
             held,
             server: Box::new(server),
         },
         None => LostEdge::Create(held),
-    });
+    };
+    match judged.kept {
+        Some(at) => lost.edges[at] = back,
+        None => lost.edges.push(back),
+    }
     Ok(())
 }

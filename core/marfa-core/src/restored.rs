@@ -841,12 +841,35 @@ enum LostEdge {
     Remove(Edge),
 }
 
+impl LostItem {
+    fn content(&self) -> Option<&Item> {
+        match self {
+            LostItem::Create(held)
+            | LostItem::Update {
+                held,
+                content: true,
+                ..
+            } => Some(held),
+            _ => None,
+        }
+    }
+}
+
+impl LostEdge {
+    fn content(&self) -> Option<&Edge> {
+        match self {
+            LostEdge::Create(held) | LostEdge::Update { held, .. } => Some(held),
+            LostEdge::Remove(_) => None,
+        }
+    }
+}
+
 pub(crate) struct Lost {
     items: Vec<LostItem>,
     /// Items judged behind only because the history no longer holds the version the copy held.
     unproven: HashSet<String>,
-    /// Items put back as lost writes laid on what the server holds, so a release names that as their base.
-    laid: HashSet<String>,
+    /// Items put back as lost writes laid on what the server holds, with the version and fingerprint the earliest was made from.
+    laid: HashMap<String, (i64, Option<String>)>,
     edges: Vec<LostEdge>,
     uploads: Vec<(String, String)>,
     taken_items: Vec<Item>,
@@ -901,7 +924,7 @@ impl Lost {
         Self {
             items: items.into_iter().map(LostItem::Create).collect(),
             unproven: HashSet::new(),
-            laid: HashSet::new(),
+            laid: HashMap::new(),
             edges: Vec::new(),
             uploads: Vec::new(),
             taken_items: Vec::new(),
@@ -1031,6 +1054,21 @@ fn missing_tags(held: &Item, server: &Item) -> Vec<String> {
     missing.sort_unstable();
     missing.dedup();
     missing
+}
+
+/// The state of an item set aside, or the one this device gave it since where the copy had not read that back.
+fn own_state_since(conn: &Connection, held: &Item) -> Result<ItemState> {
+    if store::restored::binned_unshown(conn, &held.id)? {
+        return Ok(ItemState::Trashed);
+    }
+    let since = match held.state {
+        ItemState::Trashed => store::restored::own_state_change(conn, &held.id)?,
+        _ => None,
+    };
+    Ok(match since {
+        Some((state, at)) if later(&at, &held.updated_at) => state,
+        _ => held.state,
+    })
 }
 
 /// The state this device's own kept change gave the item, where the server lost it by time (`device/restored-own-metadata`).
@@ -1402,7 +1440,7 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
     let mut lost = Lost {
         items: Vec::new(),
         unproven: HashSet::new(),
-        laid: HashSet::new(),
+        laid: HashMap::new(),
         edges: Vec::new(),
         uploads: Vec::new(),
         taken_items: Vec::new(),
@@ -1419,13 +1457,8 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
     let mut named: HashSet<(Subject, String)> = HashSet::new();
     for mut held in held_items {
         named.insert((Subject::Item, held.id.clone()));
-        // A row set aside before the event of this device's own restore shows the item still in the bin.
-        if !folder
-            && held.state == ItemState::Trashed
-            && let Some((state, at)) = store::restored::own_state_change(&*core.conn()?, &held.id)?
-            && later(&at, &held.updated_at)
-        {
-            held.state = state;
+        if !folder {
+            held.state = own_state_since(&*core.conn()?, &held)?;
         }
         if !store::untaken_creates_for_item(&*core.conn()?, &held.id)?.is_empty() {
             continue;
@@ -1583,13 +1616,7 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
     let catalog = crate::catalog::load(&*core.conn()?)?;
     let cache = core.cache().ok();
     for item in &lost.items {
-        let (LostItem::Create(held)
-        | LostItem::Update {
-            held,
-            content: true,
-            ..
-        }) = item
-        else {
+        let Some(held) = item.content() else {
             continue;
         };
         let Some(hash) = crate::body::embed::blob_ref_of(&catalog, &held.r#type, &held.properties)
@@ -1683,6 +1710,12 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
     };
     let mut created: HashMap<String, String> = HashMap::new();
     let mut made_print: HashMap<String, Option<String>> = HashMap::new();
+    for item in lost.items.iter().filter_map(LostItem::content) {
+        store::restored::note_put_back(tx, &item.id)?;
+    }
+    for edge in lost.edges.iter().filter_map(LostEdge::content) {
+        store::restored::note_put_back(tx, &edge.id)?;
+    }
     // Before the loop, which writes into the copy the order reads.
     let (steps, order, waits) = order::of(tx, lost.items, lost.edges)?;
     let mut writes: Vec<Vec<String>> = vec![Vec::new(); steps.len()];
@@ -1703,17 +1736,12 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
                 keep_update(
                     tx,
                     catalog,
-                    held,
+                    (held, lost.laid.get(&held.id)),
                     server,
                     *content,
                     &bytes_of(held),
                     &mut kept,
                 )?;
-                for id in kept[from..].iter().filter(|_| lost.laid.contains(&held.id)) {
-                    if store::restored::recovery(tx, id)?.is_some_and(|kept| kept.copy.is_some()) {
-                        store::restored::set_phase(tx, id, store::restored::Phase::Unproven)?;
-                    }
-                }
             }
             LostRow::Item(LostItem::Remove(_)) if steps[at].back == TrashBack::Nothing => {}
             LostRow::Item(LostItem::Remove(server)) => {
@@ -1835,7 +1863,6 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             },
         )?;
     }
-    store::restored::compared(tx)?;
     store::restored::release_held_back(tx)?;
     store::forget_refused_older(tx)?;
     store::restored::forget_change_receipts(tx)
@@ -1948,14 +1975,14 @@ fn keep_create(
 fn keep_update(
     tx: &Connection,
     catalog: &Catalog,
-    held: &Item,
+    (held, laid): (&Item, Option<&(i64, Option<String>)>),
     server: &Item,
     content: bool,
     bytes: &[String],
     kept: &mut Vec<String>,
 ) -> Result<()> {
     show_item(tx, catalog, server)?;
-    let edit = Edit {
+    let mut edit = Edit {
         properties: held.properties.clone(),
         base_version: Some(server.version),
         source_id: held
@@ -1975,6 +2002,14 @@ fn keep_update(
         || edit.r#type.is_some()
         || edit.tier.is_some()
         || edit.occurred_at.is_some();
+    // Whole, it would meet each change since that base as a conflict (`device/restored-answer-base`).
+    if laid.is_some() {
+        edit.replace_properties = false;
+        edit.properties
+            .retain(|name, value| server.properties.get(name) != Some(value));
+        let lacks = |name: &&String| !held.properties.contains_key(*name);
+        edit.clear_properties = server.properties.keys().filter(lacks).cloned().collect();
+    }
     let edit = (content && changed).then_some(edit);
     let tags = missing_tags(held, server);
     match own_state_lost(tx, held, server)? {
@@ -1989,7 +2024,7 @@ fn keep_update(
                 (Some(edit), Some(restore)) => {
                     let mut after = bytes.to_vec();
                     after.push(restore.clone());
-                    Some(keep_edit(tx, held, server, edit, &after)?)
+                    Some(keep_edit(tx, (held, laid), server, edit, &after)?)
                 }
                 _ => None,
             };
@@ -1998,7 +2033,7 @@ fn keep_update(
         }
         state => {
             if let Some(edit) = &edit {
-                kept.push(keep_edit(tx, held, server, edit, bytes)?);
+                kept.push(keep_edit(tx, (held, laid), server, edit, bytes)?);
             }
             for tag in &tags {
                 kept.push(queue_tag(tx, held, tag, &[])?);
@@ -2013,25 +2048,31 @@ fn keep_update(
 
 fn keep_edit(
     tx: &Connection,
-    held: &Item,
+    (held, laid): (&Item, Option<&(i64, Option<String>)>),
     server: &Item,
     edit: &Edit,
     depends_on: &[String],
 ) -> Result<String> {
     store::hold_beneath_item(tx, &held.id)?;
+    let (version, print) = laid
+        .cloned()
+        .unwrap_or_else(|| (server.version, server.fingerprint()));
     let update = enqueue(
         tx,
         WriteKind::UpdateItem,
         held,
-        Some(server.version),
-        &edit.payload(server.version)?,
+        Some(version),
+        &edit.payload(version)?,
         depends_on,
     )?;
-    store::set_base_fingerprint(tx, &update, server.fingerprint().as_deref())?;
+    store::set_base_fingerprint(tx, &update, print.as_deref())?;
     // What the edit changes is what a later edit waits with.
     let read = serde_json::json!({ "properties": server.properties });
     store::record_read(tx, &update, &read)?;
     store::restored::keep_recovery(tx, &update, &held.id, Some(held))?;
+    if laid.is_some() {
+        store::restored::set_phase(tx, &update, store::restored::Phase::Merge)?;
+    }
     Ok(update)
 }
 

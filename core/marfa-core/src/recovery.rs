@@ -105,6 +105,21 @@ pub(crate) fn decide(
     let receipts = store::restored::item_receipts(&*core.conn()?, &copy.id)?;
     let history = history(http, stop, &copy.id, server.version)?;
     let current = server.fingerprint().map(|print| (server.version, print));
+    // `device/restored-answer-base`: only an edit laid on the server's own row leaves the other fields out.
+    if recovery.phase == Phase::Merge && !store::replaces_properties(&row.body) {
+        let print = store::base_fingerprint(&*core.conn()?, &row.id)?;
+        let base = row.base_version.zip(print);
+        let Some((_, print)) = base
+            .as_ref()
+            .filter(|base| Some(*base) == current.as_ref() || history.contains(*base))
+        else {
+            let body = copy_body(&copy, &copy.id, &recovery.copy_id)?;
+            return send(core, row, Phase::Copy, body);
+        };
+        let mut body = row.body.clone();
+        body["fingerprint"] = print.as_str().into();
+        return send(core, row, Phase::Merge, body.to_string());
+    }
     match chain_base(&receipts, current.as_ref(), &history) {
         Some(base) if Some(&base) == current.as_ref() => send(
             core,
@@ -572,11 +587,8 @@ pub(crate) fn answered(
     match (recovery.phase, answer.is_success(), answer.status, code) {
         (Phase::Unproven, false, 404, _) => Ok(Answered::Blocked),
         (Phase::Unproven, _, _, "idempotency_key_in_flight") => Ok(Answered::Ordinary),
-        (Phase::Unproven, success, ..) => {
+        (Phase::Unproven, ..) => {
             store::restored::forget_recovery(&conn, &row.id)?;
-            if success {
-                rebase_states_behind(&conn, row, &answer.body)?;
-            }
             Ok(Answered::Ordinary)
         }
         (Phase::Exact | Phase::Merge | Phase::Create, true, ..) => {
