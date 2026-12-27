@@ -402,6 +402,44 @@ fn clearing_an_answered_edit_renders_its_file_no_more() {
     assert!(rendered.iter().all(|id| *id == b), "{rendered:?}");
 }
 
+// A record can list a waiting move among the sends its file is based on.
+#[test]
+fn an_answer_to_a_write_of_an_edge_gives_a_file_no_version_of_its_note() {
+    let (dir, folder) =
+        super::test_support::answered_notes_in(serde_json::json!({ "query": {} }), &["a.md"]);
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    std::fs::rename(dir.path().join("a.md"), dir.path().join("sub/a.md")).unwrap();
+    assert_eq!(folder.scan().unwrap().renamed, 1);
+    let write = answered(&folder, Verdict::Accepted, None).remove(0);
+    assert!(write.edge_id.is_some(), "the witness: {write:?}");
+    {
+        let conn = folder.core.conn().unwrap();
+        let mut bound = state::bound_at(&conn, "sub/a.md").unwrap().unwrap();
+        let sent = bases::Generation::sent(&write.id, 1, Some(1), true);
+        bound.bases.add_sent(sent, None);
+        state::bind(&conn, &bound).unwrap();
+        conn.execute(
+            "INSERT INTO answer_receipts
+               (write_id, subject, id, version, updated_at, removal, answered_at, seen)
+             VALUES (?1, 'edge', ?2, 7, '2026-01-01T00:00:00Z', 0, ?3, 1)",
+            rusqlite::params![write.id, write.edge_id, store::now_millis()],
+        )
+        .unwrap();
+    }
+
+    folder.settle_answers().unwrap();
+
+    let bound = state::bound_at(&folder.core.conn().unwrap(), "sub/a.md")
+        .unwrap()
+        .unwrap();
+    assert_eq!(bound.bases.sent_writes(), Vec::<String>::new());
+    assert!(
+        bound.bases.held.iter().all(|known| known.version == 1),
+        "{:?}",
+        bound.bases
+    );
+}
+
 #[test]
 fn a_write_whose_read_after_its_answer_is_owed_stays() {
     let (_dir, folder, _server, _passes) = watched_notes(&["a.md"]);
