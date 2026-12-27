@@ -454,6 +454,10 @@ pub async fn install(
                 &catalog,
                 &name,
                 &bundle_objects(&bundle, "edge_types"),
+                &held
+                    .as_ref()
+                    .map(|held| bundle_objects(&held.manifest, "edge_types"))
+                    .unwrap_or_default(),
             )?;
             let before = catalog::current(&cache, unit.tx(), Snapshot::Pending)?;
             types::write::write_install(unit, &cache, &before, plan, &origin)?;

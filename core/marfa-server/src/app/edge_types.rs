@@ -459,11 +459,25 @@ pub fn require_install_names(
     Ok(())
 }
 
+fn same_as_installed(installed: &[Obj], body: &Obj) -> bool {
+    let alone = |body: &Obj| {
+        marfa_rules::plugin::judge_edge_type(body, &|_| None)
+            .ok()
+            .map(presented)
+    };
+    installed
+        .iter()
+        .find(|held| text_of(held, "id") == text_of(body, "id"))
+        .and_then(alone)
+        .is_some_and(|before| alone(body) == Some(before))
+}
+
 pub fn install(
     unit: &Unit<'_, '_>,
     catalog: &Catalog,
     plugin: &str,
     definitions: &[Obj],
+    installed: &[Obj],
 ) -> Result<()> {
     let registering = registering_plugins(unit.tx())?;
     let mut named: Vec<(String, String)> = Vec::new();
@@ -478,17 +492,20 @@ pub fn install(
                 .map(|(_, owner)| owner.clone())
                 .or_else(|| holder_of(catalog, name).filter(|owner| *owner != id))
         };
-        let built = marfa_rules::plugin::judge_edge_type(body, &taken)
+        let kept = existing.is_some() && same_as_installed(installed, body);
+        let taken: &dyn Fn(&str) -> Option<String> = if kept { &|_| None } else { &taken };
+        let built = marfa_rules::plugin::judge_edge_type(body, taken)
             .map_err(|issues| refusal_of(issues).with_detail("edge_type", id.as_str()))?;
         named.push((id.clone(), id.clone()));
         if let Some(reverse) = text_of(&built, "reverse_name") {
             named.push((reverse.to_string(), id.clone()));
         }
         match existing {
-            Some(held) if *held == built => {}
+            Some(held) if kept || *held == built => {}
             Some(held) => {
                 let mut changes = constraint_evolution_changes(held, &built);
-                let registered = registering.get(&id).is_some_and(|name| name == plugin);
+                let registrant = registering.get(&id);
+                let registered = registrant.is_some_and(|name| name == plugin);
                 if registered {
                     changes.retain(|key| *key != "description");
                 } else {
@@ -500,14 +517,16 @@ pub fn install(
                     );
                 }
                 if !changes.is_empty() {
-                    let message = if registered {
-                        format!(
+                    let message = match registrant {
+                        Some(_) if registered => format!(
                             "Edge type {id} is registered in another shape. An update may change its description and labels and widen the types its ends take, and nothing else."
-                        )
-                    } else {
-                        format!(
-                            "Edge type {id} is registered in another shape, and not by {plugin} as far as this instance records. {plugin} may only widen the types its ends take."
-                        )
+                        ),
+                        Some(other) => format!(
+                            "Edge type {id} is registered in another shape, and {other} registered it, so {plugin} may only widen the types its ends take."
+                        ),
+                        None => format!(
+                            "Edge type {id} is registered in another shape, and this instance has no record that {plugin} registered it, so {plugin} may only widen the types its ends take. To let {plugin} register it, delete the edge type with force, which keeps its edges, then install this version again."
+                        ),
                     };
                     return Err(Refusal::new(Code::Conflict, message)
                         .with_detail("edge_type", id.as_str())

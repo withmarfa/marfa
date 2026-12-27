@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use crate::catalog::Catalog;
-use crate::fit::{Fit, fit};
+use crate::fit::{Fit, fit, refused_words};
 use crate::schema::Problem;
 
 pub const TIERS: [&str; 2] = ["feed", "library"];
@@ -616,10 +616,12 @@ fn field_type(definition: &Value) -> Option<&str> {
     definition.get("type").and_then(Value::as_str)
 }
 
-/// Each enabled kind judged against the types as `catalog` holds them. `may_write` says whether
-/// the caller saving the mapping may write a type.
+/// Each enabled kind judged against the types as `catalog` holds them. A `from` that `stored`, the
+/// mapping saved before, already holds is not judged for its fit. `may_write` says whether the
+/// caller saving the mapping may write a type.
 pub fn judge(
     kinds: &Kinds,
+    stored: Option<&Kinds>,
     connector: &Connector,
     catalog: &Catalog,
     may_write: impl Fn(&str) -> bool,
@@ -631,6 +633,7 @@ pub fn judge(
             judge_entry(
                 &kind.own_type,
                 entry,
+                stored.and_then(|stored| stored.get(&kind.name)),
                 &at,
                 catalog,
                 &may_write,
@@ -682,6 +685,7 @@ fn judge_owner_items(connector: &Connector, entry: &Entry, at: &str, problems: &
 
 pub fn read_draft(
     value: &Value,
+    stored: Option<&Kinds>,
     connector: &Connector,
     kind: &Kind,
     catalog: &Catalog,
@@ -697,6 +701,7 @@ pub fn read_draft(
         judge_entry(
             &kind.own_type,
             &entry,
+            stored.and_then(|stored| stored.get(&kind.name)),
             at,
             catalog,
             &may_write,
@@ -711,9 +716,36 @@ pub fn read_draft(
     }
 }
 
+fn listed(words: &[String]) -> String {
+    const NAMED: usize = 3;
+    let named = words[..words.len().min(NAMED)].join(", ");
+    match words.len().saturating_sub(NAMED) {
+        0 => named,
+        more => format!("{named} and {more} more"),
+    }
+}
+
+fn misfit(held: &Value, definition: &Value, from: &str, to: &str) -> Option<String> {
+    let refused = refused_words(held, definition);
+    let fault = if !refused.is_empty() {
+        format!(
+            "{to} refuses words that {from} can hold: {}.",
+            listed(&refused)
+        )
+    } else if fit(held, definition) == Fit::Never {
+        format!("{to} takes no value that {from} holds.")
+    } else {
+        return None;
+    };
+    Some(format!(
+        "{fault} Choose another field or a fixed value, or leave it out."
+    ))
+}
+
 pub(crate) fn judge_entry(
     own_type: &str,
     entry: &Entry,
+    stored: Option<&Entry>,
     at: &str,
     catalog: &Catalog,
     may_write: &impl Fn(&str) -> bool,
@@ -726,6 +758,8 @@ pub(crate) fn judge_entry(
     }
     let own = catalog.resolved(own_type).unwrap_or_default();
     let fields = catalog.resolved(target).unwrap_or_default();
+    // A kind that is off was stored unjudged, so turning it on judges it whole.
+    let stored = stored.filter(|held| held.enabled && held.target_type == target);
     for (name, field) in &entry.fields {
         let path = format!("{at}/fields/{}", token(name));
         let Some(definition) = fields.get(name) else {
@@ -738,13 +772,18 @@ pub(crate) fn judge_entry(
         match field {
             Field::From(from) => {
                 let refused = match own.get(from) {
-                    None => format!("{own_type} declares no field {from}."),
-                    Some(held) if fit(held, definition) == Fit::Never => format!(
-                        "{name} of {target} takes no value that {from} of {own_type} holds. Choose another field or a fixed value, or leave it out."
+                    None => Some(format!("{own_type} declares no field {from}.")),
+                    Some(_) if stored.is_some_and(|held| held.fields.get(name) == Some(field)) => {
+                        None
+                    }
+                    Some(held) => misfit(
+                        held,
+                        definition,
+                        &format!("{from} of {own_type}"),
+                        &format!("{name} of {target}"),
                     ),
-                    Some(_) => continue,
                 };
-                problems.push(problem(&format!("{path}/from"), refused));
+                problems.extend(refused.map(|message| problem(&format!("{path}/from"), message)));
             }
             Field::Fixed(value) => {
                 let mut single = Map::new();
@@ -786,6 +825,7 @@ pub(crate) fn judge_entry(
     }
     for (name, definition) in &fields {
         let required = definition.get("required").and_then(Value::as_bool) == Some(true);
+        let path = format!("{at}/fields/{}", token(name));
         let filled = tags_field == Some(name)
             || match entry.fields.get(name) {
                 Some(Field::From(_) | Field::Fixed(_)) => true,
@@ -796,11 +836,12 @@ pub(crate) fn judge_entry(
             && !filled
             && !problems.iter().any(|held| {
                 held.path
-                    .starts_with(&format!("{at}/fields/{}", token(name)))
+                    .strip_prefix(&path)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
             })
         {
             problems.push(problem(
-                &format!("{at}/fields/{}", token(name)),
+                &path,
                 format!("{target} requires {name}; give it a field or a fixed value."),
             ));
         }
@@ -895,6 +936,13 @@ mod tests {
             paths,
             ["/kinds/ghost", "/kinds/issue/fields/a", "/kinds/issue/tier"]
         );
+    }
+
+    #[test]
+    fn a_refusal_names_three_words_then_counts_the_rest() {
+        let words = |count: usize| (0..count).map(|at| format!("w{at}")).collect::<Vec<_>>();
+        assert_eq!(listed(&words(3)), "w0, w1, w2");
+        assert_eq!(listed(&words(7)), "w0, w1, w2 and 4 more");
     }
 
     #[test]

@@ -1572,7 +1572,10 @@ describe("the words of an edge type", () => {
     expect(restored.status, JSON.stringify(restored.error)).toBe(200);
 
     for (const client of [owner, elsewhere]) {
-      for (const id of [link, owned]) {
+      for (const [id, says] of [
+        [link, `and ${maker} registered it`],
+        [owned, "delete the edge type with force"],
+      ] as const) {
         const refused = await client.installPlugin(
           both("1.1.0", [edge(id, CORRECTED)]),
         );
@@ -1581,6 +1584,7 @@ describe("the words of an edge type", () => {
           edge_type: id,
           changes: ["description", "label", "reverse_label"],
         });
+        expect(refused.error?.error.message).toContain(says);
       }
       // The witness: the plugin that registered it changes the same words.
       const taken = await client.installPlugin(
@@ -1588,6 +1592,52 @@ describe("the words of an edge type", () => {
       );
       expect(taken.status, JSON.stringify(taken.error)).toBe(200);
       expect(await edgeOn(client, link)).toMatchObject(CORRECTED);
+      // The way out the refusal names.
+      expect((await client.deleteEdgeType(owned, true)).status).toBe(200);
+      const registering = await client.installPlugin(
+        both("1.1.0", [edge(owned, CORRECTED)]),
+      );
+      expect(registering.status, JSON.stringify(registering.error)).toBe(200);
+      expect(await edgeOn(client, owned)).toMatchObject(CORRECTED);
+    }
+  });
+
+  it("takes a version that leaves its own definition of an edge type as it was, once another plugin corrected the words or widened the ends, and keeps the edge type as it stands", async () => {
+    const wider = {
+      from_type_constraints: ["core.note", "core.task", "core.event"],
+    };
+    for (const [change, changes] of [
+      ["words", CORRECTED],
+      ["ends", wider],
+    ] as const) {
+      const part = fresh();
+      const [maker, user, link] = [
+        `maker-${part}`,
+        `user-${part}`,
+        `shared-link-${part}`,
+      ];
+      for (const plugin of [maker, user]) {
+        const made = await owner.installPlugin(linking(plugin, link, "1.0.0"));
+        expect(made.status, JSON.stringify(made.error)).toBe(201);
+      }
+      const [changing, other] =
+        change === "words" ? [maker, user] : [user, maker];
+      const changed = await owner.installPlugin(
+        linking(changing, link, "1.1.0", changes),
+      );
+      expect(changed.status, JSON.stringify(changed.error)).toBe(200);
+      const stands = await edgeOn(owner, link);
+      expect(stands).toMatchObject(changes);
+
+      const updated = await owner.installPlugin(linking(other, link, "1.1.0"));
+      expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+      expect(await edgeOn(owner, link)).toEqual(stands);
+
+      // The witness: with no installed version, the same definition is judged.
+      expect((await owner.removePlugin(user)).status).toBe(200);
+      const again = await owner.installPlugin(linking(user, link, "1.2.0"));
+      expect(again.status, change).toBe(409);
+      expect(await edgeOn(owner, link)).toEqual(stands);
     }
   });
 });

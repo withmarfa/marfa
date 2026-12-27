@@ -160,17 +160,25 @@ When `POST /plugins` installs a bundle, the server MUST register each of its edg
 
 ### `plugins/install-edge-conflict`
 
-If a bundle holds an edge type that Marfa ships, one whose `id` or `reverse_name` another edge type holds as a name, or one the instance holds that differs beyond the types its ends take and the words `plugins/update-edge-words` lets the plugin change, its `description`, `label` and `reverse_label` included, then the server MUST answer `409 conflict` with `details.edge_type` naming it.
+If a bundle holds an edge type that Marfa ships, one whose `id` or `reverse_name` another edge type holds as a name, or one the instance holds that differs beyond the types its ends take and the words `plugins/update-edge-words` lets the plugin change, its `description`, `label` and `reverse_label` included, other than one `plugins/update-edge-unchanged` keeps, then the server MUST answer `409 conflict` with `details.edge_type` naming it.
 
 **Reason:** a plugin names its edge types plainly, and the plugins repository keeps those names from clashing; an edge type registered in another shape, or in other words by someone other than the plugin, is someone else's. Its cardinality, names, properties and what a deletion does decide how edges already stored are read, so no version changes them.
 
 **Tests:** `compliance/plugins.test.ts › refuses 409 conflict an edge type the instance holds in another shape`, `› refuses 409 conflict a bundle whose edge type redefines a shipped one, and 400 missing_required_field a type with no fields, as registration does`, `› refuses 409 conflict a bundle that changes the label of an edge type another source registered, and takes it with the labels as registered`, `› takes from the plugin that registered it a version that changes its description and labels, over a label the owner gave, and again once removed and installed, and refuses any other change`, `› refuses a version that changes the words of an edge type a person or another plugin registered, and keeps who registered it through an export and a restore`.
 
+### `plugins/update-edge-unchanged`
+
+When `POST /plugins` updates a plugin whose bundle defines an edge type the instance holds as the installed version of the plugin defined it, the server MUST keep the edge type as the instance holds it.
+
+**Reason:** more than one plugin may bring an edge type. Once one of them corrects its words or widens its ends, or a person does, the others hold an older definition that they did not change, and it stops none of their updates. A first install, and one after the plugin was removed, has no installed version and is judged by `plugins/install-edge-conflict`.
+
+**Tests:** `compliance/plugins.test.ts › takes a version that leaves its own definition of an edge type as it was, once another plugin corrected the words or widened the ends, and keeps the edge type as it stands`.
+
 ### `plugins/update-edge-words`
 
-When `POST /plugins` installs or updates a plugin whose bundle gives an edge type that an install of the same plugin registered another `description`, `label` or `reverse_label`, the server MUST store the bundle's in their place, whoever last changed them.
+When `POST /plugins` installs or updates a plugin whose bundle gives an edge type that an install of the same plugin registered another `description`, `label` or `reverse_label`, the server MUST store the bundle's in their place, whoever last changed them, unless `plugins/update-edge-unchanged` keeps the edge type.
 
-**Reason:** the words are the plugin's to correct, and they replace a person's as an update replaces a type's words (`plugins/update-adds`). Who registered an edge type outlives the plugin's removal, as a type's provenance does, so the plugin installed again may still correct it. An edge type deleted and registered again belongs to who registered it last.
+**Reason:** the words are the plugin's to correct, and a correction replaces a person's words as an update replaces a type's (`plugins/update-adds`). Who registered an edge type outlives the plugin's removal, as a type's provenance does, so the plugin installed again may still correct it. An edge type deleted and registered again belongs to who registered it last.
 
 **Tests:** `compliance/plugins.test.ts › takes from the plugin that registered it a version that changes its description and labels, over a label the owner gave, and again once removed and installed, and refuses any other change`, `› refuses a version that changes the words of an edge type a person or another plugin registered, and keeps who registered it through an export and a restore`.
 
@@ -1696,7 +1704,7 @@ When `PUT /plugins/{name}/connector/mapping` leaves out `fields` in an entry who
 
 When the server fills `fields` as `plugins/mapping-save-fields-fill` says, the server MUST leave out each field, other than a `status` filled from a `status`, whose definition on the kind's own type allows a value that the type, `format`, words or list entries of the target field refuse.
 
-**Reason:** one such value has the target type refuse the whole item, as an event's `confirmed` in a task's `status` does. The owner sees that a field was left out by its absence from the `fields` answered, and may name it, or another way to fill it. A length, a count or a range is left to each value, and one status maps to another through its group (`plugins/mapping-status-override`).
+**Reason:** one such value has the target type refuse the whole item, as an event's `confirmed` in a task's `status` does. The owner sees that a field was left out by its absence from the `fields` answered, and may fill it another way, or name it where `plugins/mapping-from-fit` and `plugins/mapping-from-words` allow. A length, a count or a range is left to each value, and one status maps to another through its group (`plugins/mapping-status-override`).
 
 **Tests:** `compliance/connector-mapping.test.ts › leaves out of the fields it fills one whose values the target field refuses, answers it absent, and takes an item that holds the rest`, `› refuses a mapping that names no fields where the one a required field shares a name with is left out, naming the field`.
 
@@ -1776,9 +1784,25 @@ If an entry of an enabled kind's `fields` holds a `from` naming a field the kind
 
 If an entry of an enabled kind's `fields`, other than a `status` filled from a `status`, holds a `from` naming a field whose definition allows no value, an empty list aside, that the type, `format`, words and list entries of the target field take, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>/fields/<field>/from`.
 
-**Reason:** the target type would refuse every item that holds the field. A field that fits for some of its values is the owner's choice.
+**Reason:** the target type would refuse every item that holds the field. A field of free values, such as text into an enumeration, that fits for some of them is the owner's choice.
 
-**Tests:** `compliance/connector-mapping.test.ts › refuses a from whose values the target field never takes, naming it, and takes one it takes some values of`.
+**Tests:** `compliance/connector-mapping.test.ts › refuses a from whose values the target field never takes, naming it, and takes free values it takes some of`.
+
+### `plugins/mapping-from-words`
+
+If an entry of an enabled kind's `fields`, other than a `status` filled from a `status`, holds a `from` naming a field that declares its words, as an enumeration, a `status` or a list of enumeration values does, and the target field refuses one of those words, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>/fields/<field>/from`, its `message` naming up to three of the refused words and counting the rest.
+
+**Reason:** the declared words are the ones the connector will send, so the target type would refuse items as an event's `confirmed` in a task's `status` is refused, and the owner would see nothing arrive.
+
+**Tests:** `compliance/connector-mapping.test.ts › refuses a from whose field declares a word the target field refuses, naming the words, and takes it where the target takes each`.
+
+### `plugins/mapping-from-kept`
+
+While the stored mapping holds a kind enabled, when `PUT /plugins/{name}/connector/mapping` gives that kind the same `target_type` and one of its `fields` the same `from` as stored, the server MUST NOT refuse that `from` by `plugins/mapping-from-fit` or `plugins/mapping-from-words`.
+
+**Reason:** a type that changed since, or a word an update of the plugin added, does not stop an owner from saving another choice. A kind that is off was stored unjudged (`plugins/mapping-disabled-shape`), so turning it on judges it.
+
+**Tests:** `compliance/connector-mapping.test.ts › takes a save and a preview that repeat a from the stored mapping holds, whose words the target field refuses, and refuses it once the kind is off, moved or filled from it anew`.
 
 ### `plugins/mapping-fixed-fit`
 
@@ -2500,7 +2524,7 @@ Where the installed plugin has a `connector` as `plugins/mapping-not-found` read
 
 Where the installed plugin has a `connector` as `plugins/mapping-not-found` reads it, if `POST /plugins/{name}/connector/previews` holds a `mapping` that `PUT /plugins/{name}/connector/mapping` would refuse as the entry of `kind`, then the server MUST answer `400 validation_error` with `details.errors` naming each fault as a save names it, its `path` under `/mapping` in place of `/kinds/<kind>`, and store nothing.
 
-**Tests:** `compliance/connector-control.test.ts › refuses a preview of an unknown kind, of an item outside the connector's source, and of a draft a save would refuse, naming each path`.
+**Tests:** `compliance/connector-control.test.ts › refuses a preview of an unknown kind, of an item outside the connector's source, and of a draft a save would refuse, naming each path`, `compliance/connector-mapping.test.ts › takes a save and a preview that repeat a from the stored mapping holds, whose words the target field refuses, and refuses it once the kind is off, moved or filled from it anew`.
 
 ### `plugins/preview-draft-kept`
 

@@ -20,13 +20,9 @@ pub fn fit(source: &Value, target: &Value) -> Fit {
         return Fit::Every;
     }
     if let Some(words) = words(source) {
-        let taken = words
-            .iter()
-            .filter(|word| accepts(target, &json!(word)))
-            .count();
-        return match taken {
-            0 => Fit::Never,
-            all if all == words.len() => Fit::Every,
+        return match refused_words(source, target).len() {
+            0 => Fit::Every,
+            all if all == words.len() => Fit::Never,
             _ => Fit::Some,
         };
     }
@@ -51,6 +47,26 @@ pub fn fit(source: &Value, target: &Value) -> Fit {
         _ if from == to => Fit::Every,
         _ => Fit::Never,
     }
+}
+
+/// The words `source` declares, for its value or for each entry of its list, that `target` refuses.
+pub fn refused_words(source: &Value, target: &Value) -> Vec<String> {
+    match (kind(source), kind(target)) {
+        ("status", "status") => return Vec::new(),
+        ("array", "array") => {
+            return match (element(source), element(target)) {
+                (Some(from), Some(to)) => refused_words(&from, &to),
+                _ => Vec::new(),
+            };
+        }
+        _ => {}
+    }
+    words(source)
+        .into_iter()
+        .flatten()
+        .filter(|word| !accepts(target, &json!(word)))
+        .map(str::to_string)
+        .collect()
 }
 
 fn declared(definition: &Value) -> &str {
@@ -95,12 +111,13 @@ fn accepts(definition: &Value, value: &Value) -> bool {
     }
 }
 
+fn element(list: &Value) -> Option<Value> {
+    let items = list.get("items_type").and_then(Value::as_str)?;
+    Some(json!({ "type": items, "enum_values": list.get("enum_values") }))
+}
+
 // An empty list fits every list, so a list is judged by its entries alone.
 fn entries(source: &Value, target: &Value) -> Fit {
-    let element = |list: &Value| {
-        let items = list.get("items_type").and_then(Value::as_str)?;
-        Some(json!({ "type": items, "enum_values": list.get("enum_values") }))
-    };
     let Some(to) = element(target) else {
         return Fit::Every;
     };
@@ -120,6 +137,8 @@ fn entries(source: &Value, target: &Value) -> Fit {
 
 fn entry(source: &Map<String, Value>, target: &Map<String, Value>) -> Fit {
     let required = |member: &Value| member.get("required").and_then(Value::as_bool) == Some(true);
+    // A write refuses an entry with no member, so an only member always stands.
+    let stands = |member: &Value| required(member) || source.len() == 1;
     let mut held = Fit::Every;
     let mut carries = false;
     for (name, from) in source {
@@ -134,7 +153,7 @@ fn entry(source: &Map<String, Value>, target: &Map<String, Value>) -> Fit {
         held = held.min(match source.get(name) {
             None => Fit::Never,
             Some(from) if fit(from, &target[name]) == Fit::Never => Fit::Never,
-            Some(from) if !required(from) => Fit::Some,
+            Some(from) if !stands(from) => Fit::Some,
             Some(_) => Fit::Every,
         });
     }
@@ -204,6 +223,7 @@ mod tests {
                 json!({ "name": { "type": "string", "required": true }, "mail": { "type": "string" } }),
             ),
             list(json!({ "mail": { "type": "email", "required": true } })),
+            list(json!({ "mail": { "type": "email" } })),
             list(json!({ "other": { "type": "integer" } })),
         ]
     }

@@ -17092,7 +17092,7 @@
               "string",
               "null"
             ],
-            "description": "Why the provider refused the stored sign-in when the connector asked for an access token: `invalid_grant`, `invalid_client` or `unauthorized_client`, or `null` while it has not. Marfa asks the provider again only after a new sign-in finishes or an update of the plugin clears the refusal.",
+            "description": "Why the provider refused the stored sign-in when the connector asked for an access token: `invalid_grant`, `invalid_client` or `unauthorized_client`, else `null`. Marfa asks again only after a new sign-in finishes or a plugin update clears this.",
             "example": "invalid_grant"
           },
           "refused_at": {
@@ -17387,7 +17387,7 @@
             "properties": {
               "from": {
                 "type": "string",
-                "description": "A field of the kind's own type."
+                "description": "A field of the kind's own type. A save refuses one that holds no value the target field takes, or that declares a word the target field refuses, unless the saved mapping already fills the field from it."
               }
             },
             "required": [
@@ -45637,7 +45637,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the mapping's shape is wrong, or its target type refuses it: not registered or not writable by you, a required field unfilled, an unknown field, a `from` the kind's type lacks, a `fixed` value the field refuses, a `template` on a field that isn't text, or an unknown status word. `details.errors` names each path.",
+            "description": "- `validation_error`: the mapping's shape is wrong, or its target type refuses it: not registered or not writable by you, a required field unfilled, an unknown field, a `from` the kind's type lacks or the target field refuses, a `fixed` value the field refuses, a `template` on a field that isn't text, or an unknown status word. `details.errors` names each path.",
             "content": {
               "application/json": {
                 "schema": {

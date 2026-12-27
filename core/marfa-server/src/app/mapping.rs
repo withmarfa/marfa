@@ -110,6 +110,10 @@ fn saved(tx: &Transaction<'_>, plugin: &str) -> Result<Option<Saved>> {
     .transpose()
 }
 
+pub(crate) fn saved_kinds(tx: &Transaction<'_>, plugin: &str) -> Result<Option<Kinds>> {
+    Ok(saved(tx, plugin)?.map(|held| held.kinds))
+}
+
 fn former_targets(tx: &Transaction<'_>, plugin: &str) -> Result<BTreeMap<String, Vec<String>>> {
     let mut statement = tx.prepare_cached(
         "SELECT kind, type_id FROM connector_former_targets WHERE plugin = ?1 \
@@ -428,18 +432,19 @@ pub async fn save(app: &App, caller: &Caller, name: String, body: Value) -> Resu
         let rules = &catalog.rules;
         let (version, kinds) = connector::read_body(&body, &connector, rules)
             .map_err(|problems| invalid(&problems))?;
-        let problems = connector::judge(&kinds, &connector, rules, |target| {
+        let held = saved(unit.tx(), &installed.name)?;
+        let stored = held.as_ref().map(|held| &held.kinds);
+        let problems = connector::judge(&kinds, stored, &connector, rules, |target| {
             caller.require_type(target, Level::Write).is_ok()
         });
         if !problems.is_empty() {
             return Err(invalid(&problems));
         }
-        let held = saved(unit.tx(), &installed.name)?;
         let current = held.as_ref().map_or(0, |held| held.version);
         if version != current {
             return Err(stale(current));
         }
-        let before = connector::in_force(held.as_ref().map(|held| &held.kinds), &connector, None);
+        let before = connector::in_force(stored, &connector, None);
         record_former_targets(unit.tx(), &installed.name, &connector, &before, &kinds)?;
         let next = current + 1;
         unit.tx().execute(
