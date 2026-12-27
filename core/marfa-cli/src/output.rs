@@ -868,6 +868,8 @@ fn lines(rows: &[Value], page: &serde_json::Map<String, Value>) -> Result<String
                 .is_some_and(|_| row.get("interval_seconds").is_some())
             || row.get("key").is_some_and(|_| row.get("rule").is_some())
             || row.get("tag").is_some_and(|_| row.get("count").is_some())
+            || is_plugin(row)
+            || is_agreement(row)
             || row
                 .get("source")
                 .is_some_and(|_| row.get("name_from").is_some())
@@ -1098,6 +1100,16 @@ pub(crate) fn host_sandbox_status(record: &Value) -> String {
     }
 }
 
+fn is_plugin(record: &Value) -> bool {
+    record.get("connector_host").is_some() && record.get("fingerprint").is_some()
+}
+
+fn is_agreement(record: &Value) -> bool {
+    ["item_id", "waiting", "record"]
+        .iter()
+        .all(|name| record.get(name).is_some())
+}
+
 fn record_columns(record: &Value) -> Cols {
     let owned = |name: &str| field(record, name).to_string();
     if is_edge(record) {
@@ -1118,6 +1130,34 @@ fn record_columns(record: &Value) -> Cols {
                 owned("id"),
                 owned("label"),
                 record.get("count").map(scalar_text).unwrap_or_default(),
+            ],
+        );
+    }
+    if is_plugin(record) {
+        let connector = record["connector"].is_object();
+        let host = match record["connector_host"].as_str() {
+            Some(host) => host,
+            None if connector => "none",
+            None => "",
+        };
+        return Cols::new(
+            &["name", "version", "connector", "host"],
+            vec![
+                owned("name"),
+                owned("version"),
+                if connector { "yes" } else { "no" }.to_string(),
+                host.to_string(),
+            ],
+        );
+    }
+    if is_agreement(record) {
+        let waiting = record["waiting"] == Value::Bool(true);
+        return Cols::new(
+            &["item", "waiting", "updated"],
+            vec![
+                owned("item_id"),
+                if waiting { "yes" } else { "no" }.to_string(),
+                owned("updated_at"),
             ],
         );
     }
@@ -2259,6 +2299,24 @@ pub(crate) mod tests {
             "id  source  name     last run   finished              note          host sandbox\n\
              c1  github  Issues   failed     2026-01-01T00:01:00Z  rate limited  unreported\n\
              c2  linear  Tickets  never run                                      unreported"
+        );
+    }
+
+    #[test]
+    fn an_agreement_shows_its_item_and_leaves_the_record_to_json() {
+        let text = describe(&json!({
+            "data": [
+                {"item_id": "i1", "waiting": true, "record": {"issue": 4}, "updated_at": "2026-01-01T00:00:00Z"},
+                {"item_id": "i2", "waiting": false, "record": {}, "updated_at": "2026-01-02T00:00:00Z"},
+            ],
+            "next_cursor": null,
+        }))
+        .unwrap();
+        assert_eq!(
+            text,
+            "item  waiting  updated\n\
+             i1    yes      2026-01-01T00:00:00Z\n\
+             i2    no       2026-01-02T00:00:00Z"
         );
     }
 

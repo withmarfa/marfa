@@ -1,4 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
@@ -7,7 +10,11 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
-import { connectorBundle, fresh } from "../../utils/plugin-connector.js";
+import {
+  connectorBundle,
+  fresh,
+  linkedHost,
+} from "../../utils/plugin-connector.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { Cli, requireBinary } from "./harness.js";
 
@@ -42,14 +49,93 @@ afterAll(async () => {
   await server?.stop();
 }, FRESH_SERVER_TIMEOUT_MS);
 
-function bundleFile(name: string): string {
+function bundleFile(
+  name: string,
+  fields: Record<string, unknown> = {},
+): string {
   const root = name.replaceAll("-", "");
   const file = join(
     tempFolder("marfa-connector-bundle-"),
     `${name}.plugin.json`,
   );
-  writeFileSync(file, JSON.stringify(connectorBundle(name, root, name)));
+  writeFileSync(
+    file,
+    JSON.stringify(connectorBundle(name, root, name, fields)),
+  );
   return file;
+}
+
+// A way to the server that notes each request, and can refuse an assignment.
+async function between(refuseAssignment = false): Promise<{
+  url: string;
+  sent: string[];
+  stop: () => Promise<void>;
+}> {
+  const sent: string[] = [];
+  const listener = createServer((request, response) => {
+    void (async () => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const path = request.url ?? "/";
+      sent.push(`${request.method} ${path}`);
+      if (refuseAssignment && request.method === "PUT") {
+        const served = await fetch(`${server.apiUrl}/`);
+        response.writeHead(503, {
+          "content-type": "application/json",
+          "x-marfa-contract": served.headers.get("x-marfa-contract")!,
+        });
+        response.end(
+          JSON.stringify({
+            error: { code: "unavailable", message: "Try again." },
+          }),
+        );
+        return;
+      }
+      const headers = new Headers();
+      for (const [name, held] of Object.entries(request.headers))
+        if (
+          typeof held === "string" &&
+          !["host", "connection", "content-length"].includes(name)
+        )
+          headers.set(name, held);
+      const upstream = await fetch(`${server.apiUrl}${path}`, {
+        method: request.method,
+        headers,
+        ...(chunks.length === 0 ? {} : { body: Buffer.concat(chunks) }),
+      });
+      const answer = Buffer.from(await upstream.arrayBuffer());
+      const returned: Record<string, string> = {};
+      upstream.headers.forEach((value, name) => {
+        if (
+          !["content-length", "content-encoding", "transfer-encoding"].includes(
+            name,
+          )
+        )
+          returned[name] = value;
+      });
+      response.writeHead(upstream.status, returned);
+      response.end(answer);
+    })().catch(() => response.destroy());
+  });
+  await new Promise<void>((resolve) =>
+    listener.listen(0, "127.0.0.1", resolve),
+  );
+  const { port } = listener.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${String(port)}`,
+    sent,
+    stop: async () => {
+      listener.closeAllConnections();
+      await new Promise<void>((resolve) => listener.close(() => resolve()));
+    },
+  };
+}
+
+function cells(table: string): string[][] {
+  return table
+    .trimEnd()
+    .split("\n")
+    .map((line) => line.split(/ {2,}/));
 }
 
 async function removeEveryHost(): Promise<void> {
@@ -213,5 +299,231 @@ describe("connector hosts from the terminal", () => {
     expect(removed.code, removed.stderr).toBe(0);
     expect(removed.stdout).toContain("its connector stopped");
     expect(removed.stdout).toContain(`source ${name} keeps`);
+  });
+
+  it("lists one row for each plugin, with its version, whether it has a connector and its host's name", async () => {
+    await removeEveryHost();
+    const studio = `Studio's $HOME ${fresh()}`;
+    const lines = `Two\nlines ${fresh()}`;
+    const first = await linkedHost(server, studio);
+    await linkedHost(server, lines);
+    const plain = `plain-${fresh()}`;
+    const idle = `idle-${fresh()}`;
+    const onStudio = `studio-${fresh()}`;
+    const onLines = `lines-${fresh()}`;
+    for (const args of [
+      [bundleFile(plain, { connector: undefined })],
+      [bundleFile(idle)],
+    ]) {
+      const made = await cli.run(["plugins", "install", ...args]);
+      expect(made.code, made.stderr).toBe(0);
+    }
+    const proxy = await between();
+    try {
+      const through = cli.at(proxy.url);
+      expect((await through.run(["plugins", "list"])).code).toBe(0);
+      expect(proxy.sent).toEqual(["GET /plugins"]);
+      for (const [name, host] of [
+        [onStudio, studio],
+        [onLines, lines],
+      ] as const) {
+        const made = await cli.run([
+          "plugins",
+          "install",
+          bundleFile(name),
+          "--host",
+          host,
+        ]);
+        expect(made.code, made.stderr).toBe(0);
+      }
+      proxy.sent.length = 0;
+      const listed = await through.run(["plugins", "list"]);
+      expect(listed.code, listed.stderr).toBe(0);
+      expect(proxy.sent).toEqual(["GET /plugins", "GET /connector-hosts"]);
+      expect(listed.stdout).not.toContain('{"');
+      const table = cells(listed.stdout);
+      expect(table[0]).toEqual(["name", "version", "connector", "host"]);
+      expect(table).toContainEqual([plain, "1.0.0", "no"]);
+      expect(table).toContainEqual([idle, "1.0.0", "yes", "none"]);
+      expect(table).toContainEqual([onStudio, "1.0.0", "yes", studio]);
+      expect(table).toContainEqual([
+        onLines,
+        "1.0.0",
+        "yes",
+        lines.replace("\n", "\\u{a}"),
+      ]);
+    } finally {
+      await proxy.stop();
+    }
+
+    const json = await cli.json<{
+      data: { name: string; connector: unknown; connector_host: string }[];
+    }>(["plugins", "list"]);
+    const held = json.data.find((plugin) => plugin.name === onStudio);
+    expect(held).toMatchObject({
+      connector: { source: onStudio },
+      connector_host: first.id,
+    });
+
+    const made = await new MarfaClient({
+      baseUrl: server.apiUrl,
+      controlSocket: server.controlSocket,
+    }).createKey({
+      label: "cli connector hosts reader",
+      source: `cli-connector-hosts-reader-${fresh()}`,
+      permissions: [],
+      type_permissions: { "*": "read" },
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const unable = await cli.as(made.data.key!).run(["plugins", "list"]);
+    expect(unable.code, unable.stderr).toBe(0);
+    expect(cells(unable.stdout)).toContainEqual([
+      onStudio,
+      "1.0.0",
+      "yes",
+      first.id,
+    ]);
+  });
+
+  it("names a connector's host in its state, or says that none is assigned", async () => {
+    const name = `Attic ${fresh()}`;
+    const host = await linkedHost(server, name);
+    const plugin = `stated-${fresh()}`;
+    const installed = await cli.run([
+      "plugins",
+      "install",
+      bundleFile(plugin),
+      "--host",
+      host.id,
+    ]);
+    expect(installed.code, installed.stderr).toBe(0);
+    expect(installed.stdout).toContain(`its connector runs on host ${name}`);
+    for (const command of ["status", "pause"]) {
+      const said = await cli.run(["plugins", command, plugin]);
+      expect(said.code, said.stderr).toBe(0);
+      expect(said.stdout).toContain(`; host ${name};`);
+      expect(said.stdout).not.toContain(host.id);
+    }
+    const state = await cli.json<{ host: string }>([
+      "plugins",
+      "status",
+      plugin,
+    ]);
+    expect(state.host).toBe(host.id);
+
+    const minted = await host.client.mintConnectorKey(plugin);
+    expect(minted.status, JSON.stringify(minted.error)).toBe(201);
+    const own = await cli
+      .as(minted.data.key)
+      .run(["plugins", "status", plugin]);
+    expect(own.code, own.stderr).toBe(0);
+    expect(own.stdout).toContain(`; host ${host.id};`);
+
+    expect((await cli.run(["plugins", "assign", plugin, "--none"])).code).toBe(
+      0,
+    );
+    const none = await cli.run(["plugins", "status", plugin]);
+    expect(none.code, none.stderr).toBe(0);
+    expect(none.stdout).toContain("; no host assigned;");
+  });
+
+  it("installs and updates nothing when --host names no single host", async () => {
+    const twice = `Twin ${fresh()}`;
+    const known = `Known ${fresh()}`;
+    for (const name of [twice, twice, known]) {
+      expect((await onSocket.run(["hosts", "add", name])).code).toBe(0);
+    }
+    const plugin = `checked-${fresh()}`;
+    const refusals = async (file: string) => {
+      for (const [host, said] of [
+        ["no such host", "no connector host is named no such host"],
+        [twice, `2 connector hosts are named ${twice}`],
+        [
+          "01a1fa31-0d2e-7c4a-9b51-3f2c8e6d1a07",
+          "no connector host has the ID",
+        ],
+      ] as const) {
+        const refused = await cli.refused([
+          "plugins",
+          "install",
+          file,
+          "--host",
+          host,
+        ]);
+        expect(refused.code, host).toBe(1);
+        expect(refused.envelope.error.code).toBe("invalid");
+        expect(refused.envelope.error.message).toContain(said);
+      }
+    };
+    const first = bundleFile(plugin);
+    await refusals(first);
+    expect((await owner.getPlugin(plugin)).status).toBe(404);
+    const made = await cli.run(["plugins", "install", first, "--host", known]);
+    expect(made.code, made.stderr).toBe(0);
+
+    const later = bundleFile(plugin, { version: "1.1.0" });
+    await refusals(later);
+    expect((await owner.getPlugin(plugin)).data.version).toBe("1.0.0");
+    const updated = await cli.run([
+      "plugins",
+      "install",
+      later,
+      "--host",
+      known,
+    ]);
+    expect(updated.code, updated.stderr).toBe(0);
+    expect((await owner.getPlugin(plugin)).data.version).toBe("1.1.0");
+  });
+
+  it("says the plugin is installed and how to finish when assigning it to --host fails", async () => {
+    const spaced = `Back room's $HOME ${fresh()}`;
+    const broken = `Broken\nname ${fresh()}`;
+    const first = await linkedHost(server, spaced);
+    const second = await linkedHost(server, broken);
+    const proxy = await between(true);
+    try {
+      for (const [host, word] of [
+        [spaced, `'${spaced.replace("'", "'\\''")}'`],
+        [broken, second.id],
+      ] as const) {
+        const plugin = `halfway-${fresh()}`;
+        const refused = await cli.refused([
+          "--url",
+          proxy.url,
+          "--key",
+          cli.key!,
+          "plugins",
+          "install",
+          bundleFile(plugin),
+          "--host",
+          host,
+        ]);
+        expect(refused.code, refused.envelope.error.message).toBe(3);
+        expect(refused.envelope.error.server?.status).toBe(503);
+        const finish = `marfa --url ${proxy.url} plugins assign ${plugin} --host ${word}`;
+        expect(refused.envelope.error.message).toContain(
+          `installed ${plugin}, but`,
+        );
+        expect(refused.envelope.error.message).toContain(`\`${finish}\``);
+        expect(refused.envelope.error.message).not.toContain(cli.key!);
+        expect((await owner.getPlugin(plugin)).data.connector_host).toBeNull();
+
+        // Run the printed words as a shell reads them, without the refusing way.
+        const words = execFileSync("/bin/sh", [
+          "-c",
+          `printf '%s\\0' ${finish.slice("marfa ".length)}`,
+        ])
+          .toString()
+          .split("\0")
+          .slice(0, -1);
+        const finished = await cli.run(words.slice(2));
+        expect(finished.code, finished.stderr).toBe(0);
+        expect((await owner.getPlugin(plugin)).data.connector_host).toBe(
+          host === spaced ? first.id : second.id,
+        );
+      }
+    } finally {
+      await proxy.stop();
+    }
   });
 });
