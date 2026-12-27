@@ -448,7 +448,10 @@ pub fn link(value: Option<&Value>, path: &str) -> Result<Option<String>> {
     let held = text(value, path, MAX_LINK, 1)?;
     // SQLite's `length()` stops at a NUL, and the table of purged links checks it.
     if held.contains('\0') {
-        return Err(invalid(path, format!("{path} cannot hold a NUL character.")));
+        return Err(invalid(
+            path,
+            format!("{path} cannot hold a NUL character."),
+        ));
     }
     Ok(Some(held))
 }
