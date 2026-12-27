@@ -696,6 +696,18 @@ fn waiting_writes_are_found_through_the_indexes() {
             assert!(plan.contains(&search), "{plan}");
         }
     }
+    // A folder's item is named by every link write beneath it.
+    let activity: String = conn
+        .query_row(
+            "EXPLAIN QUERY PLAN SELECT max(queued_at) FROM waiting_activity WHERE item_id = 'x'",
+            [],
+            |row| row.get(3),
+        )
+        .unwrap();
+    assert!(
+        activity.ends_with("queue_item (item_id=? AND kind=?)"),
+        "{activity}"
+    );
 }
 
 #[test]

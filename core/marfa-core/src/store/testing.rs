@@ -75,7 +75,44 @@ pub fn folder_shown_from_21(conn: &Connection, owns: &[(&str, &str)]) {
     crate::folder::shown::upgrade(conn).unwrap();
 }
 
+pub fn as_schema_32(path: &std::path::Path) {
+    Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE row_receipts DROP COLUMN whole;
+             ALTER TABLE row_receipts DROP COLUMN passed;
+             CREATE TABLE row_receipts_past (
+               item_id TEXT NOT NULL,
+               name TEXT NOT NULL,
+               id TEXT NOT NULL,
+               batch TEXT NOT NULL,
+               removal INTEGER NOT NULL,
+               answered_at INTEGER NOT NULL,
+               fingerprint TEXT,
+               ord INTEGER NOT NULL,
+               undoes TEXT,
+               PRIMARY KEY (item_id, name, id, ord)
+             ) WITHOUT ROWID;
+             CREATE INDEX row_receipts_past_answered ON row_receipts_past (answered_at);
+             CREATE TABLE held_outcomes (
+               item_id TEXT NOT NULL,
+               name TEXT NOT NULL,
+               id TEXT NOT NULL,
+               op TEXT NOT NULL CHECK (op IN ('put', 'patch', 'delete')),
+               patch TEXT,
+               fingerprint TEXT,
+               at TEXT NOT NULL,
+               PRIMARY KEY (item_id, name, id)
+             ) WITHOUT ROWID;
+             DROP INDEX queue_item;
+             CREATE INDEX queue_item ON queue (item_id);
+             PRAGMA user_version = 32;",
+        )
+        .unwrap();
+}
+
 pub fn as_schema_30(path: &std::path::Path) {
+    as_schema_32(path);
     Connection::open(path)
         .unwrap()
         .execute_batch(

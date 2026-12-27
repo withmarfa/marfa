@@ -1,6 +1,5 @@
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-
-use std::collections::HashMap;
 
 use marfa_rules::schema::OWN_TABLE;
 use serde_json::{Map, Value, json};
@@ -16,7 +15,7 @@ use crate::app::refusal::Refusal;
 use crate::app::{App, tables, types};
 use crate::http::items::check_item_id;
 use crate::http::mcp::results::{
-    ANSWER_BUDGET_CHARS, Outcome, Stop, cut_text, fit_list, json_length,
+    ANSWER_BUDGET_CHARS, Outcome, Stop, cut_text, fit_list, json_length, text_of,
 };
 
 pub const NAME: &str = "marfa_get";
@@ -169,11 +168,96 @@ fn id_of(item: &Value) -> &str {
     item.get("id").and_then(Value::as_str).unwrap_or_default()
 }
 
-fn cut_fields(items: &[Value], limit: usize) -> (Vec<Value>, Vec<Value>) {
-    let mut cut = Vec::new();
-    let fitted = items
-        .iter()
-        .map(|item| {
+/// A field too long to answer, as it was before it was cut to what an answer can use of it.
+struct Long {
+    length: usize,
+    total_chars: usize,
+    kept: usize,
+}
+
+#[derive(Default)]
+struct Shortened {
+    long: HashMap<(String, String), Long>,
+    /// Items that can't fit an answer however short their fields are cut.
+    never: HashSet<String>,
+}
+
+impl Shortened {
+    /// Cuts the fields of `item` as far as an answer of `budget` alone would have them cut, so
+    /// that what is held of each item is near what is answered of it.
+    fn shorten(&mut self, item: &mut Value, budget: usize) {
+        let id = id_of(item).to_string();
+        let Some(Value::Object(properties)) = item.get_mut("properties") else {
+            return;
+        };
+        let lengths: Vec<usize> = properties.values().map(json_length).collect();
+        let texts: Vec<bool> = properties.values().map(Value::is_string).collect();
+        // Text is cut to the limit, and any other value longer than it is left out.
+        let passes = |most: usize| {
+            let held = lengths.iter().zip(&texts).map(|(length, is_text)| {
+                let kept = *length <= most || *is_text;
+                if kept { *length.min(&most) } else { 0 }
+            });
+            held.sum::<usize>() > budget
+        };
+        if passes(MIN_FIELD_CHARS) {
+            self.never.insert(id);
+            properties.clear();
+            return;
+        }
+        let mut kept = budget;
+        while passes(kept / 2) {
+            kept /= 2;
+        }
+        for ((field, value), length) in properties.iter_mut().zip(lengths) {
+            if length <= kept {
+                continue;
+            }
+            let (left, total_chars) = match &*value {
+                Value::String(whole) => {
+                    let part = cut_text(whole, 0, kept);
+                    (Value::String(part.text), part.total_chars)
+                }
+                other => (Value::Null, text_of(other).chars().count()),
+            };
+            *value = left;
+            let long = Long {
+                length,
+                total_chars,
+                kept,
+            };
+            self.long.insert((id.clone(), field.clone()), long);
+        }
+    }
+
+    fn length(&self, id: &str, field: &str, value: &Value) -> usize {
+        self.of(id, field)
+            .map_or_else(|| json_length(value), |long| long.length)
+    }
+
+    fn of(&self, id: &str, field: &str) -> Option<&Long> {
+        self.long.get(&(id.to_string(), field.to_string()))
+    }
+
+    fn longest(&self, items: &[Value]) -> usize {
+        let lengths = items.iter().filter_map(|item| {
+            let properties = item.get("properties").and_then(Value::as_object)?;
+            let id = id_of(item);
+            properties
+                .iter()
+                .map(|(field, value)| self.length(id, field, value))
+                .max()
+        });
+        lengths.max().unwrap_or(0)
+    }
+
+    /// `None` where a field would be answered longer than it is held, which never fits.
+    fn cut(&self, items: &[Value], limit: usize) -> Option<(Vec<Value>, Vec<Value>)> {
+        if self.long.values().any(|long| long.kept < limit) {
+            return None;
+        }
+        let mut cut = Vec::new();
+        let fitted = items.iter().map(|item| {
             let mut item = item.clone();
             let id = id_of(&item).to_string();
             let Some(Value::Object(properties)) = item.get_mut("properties") else {
@@ -181,16 +265,18 @@ fn cut_fields(items: &[Value], limit: usize) -> (Vec<Value>, Vec<Value>) {
             };
             let mut kept = Map::new();
             for (field, value) in properties.iter() {
-                if json_length(value) <= limit {
+                let long = self.of(&id, field);
+                if self.length(&id, field, value) <= limit {
                     kept.insert(field.clone(), value.clone());
                 } else if let Value::String(whole) = value {
                     let part = cut_text(whole, 0, limit);
+                    let returned = part.text.chars().count();
                     cut.push(json!({
                         "id": id,
                         "field": field,
-                        "returned_chars": part.text.chars().count(),
-                        "total_chars": part.total_chars,
-                        "next_offset": part.next_offset.unwrap_or(part.total_chars),
+                        "returned_chars": returned,
+                        "total_chars": long.map_or(part.total_chars, |long| long.total_chars),
+                        "next_offset": returned,
                     }));
                     kept.insert(field.clone(), Value::String(part.text));
                 } else {
@@ -198,9 +284,8 @@ fn cut_fields(items: &[Value], limit: usize) -> (Vec<Value>, Vec<Value>) {
                         "id": id,
                         "field": field,
                         "returned_chars": 0,
-                        "total_chars": serde_json::to_string(value)
-                            .map(|text| text.chars().count())
-                            .unwrap_or(0),
+                        "total_chars": long
+                            .map_or_else(|| text_of(value).chars().count(), |long| long.total_chars),
                         "next_offset": 0,
                         "json": true,
                     }));
@@ -208,9 +293,9 @@ fn cut_fields(items: &[Value], limit: usize) -> (Vec<Value>, Vec<Value>) {
             }
             *properties = kept;
             item
-        })
-        .collect();
-    (fitted, cut)
+        });
+        Some((fitted.collect(), cut))
+    }
 }
 
 fn without_columns(item: &Value) -> Value {
@@ -225,29 +310,32 @@ fn without_columns(item: &Value) -> Value {
     item
 }
 
-fn fit_to_budget(items: Vec<Value>, not_found: &[String], budget: usize) -> Value {
+fn fit_to_budget(
+    items: Vec<Value>,
+    shortened: &Shortened,
+    not_found: &[String],
+    budget: usize,
+) -> Value {
     let fits = |answer: &Value| json_length(answer) <= budget;
+    let holds_all = shortened.never.is_empty();
     let mut answer = answer_of(&items, not_found, &NOTHING_LEFT);
-    if fits(&answer) {
+    if holds_all && shortened.long.is_empty() && fits(&answer) {
         return answer;
     }
-    let mut limit = items
-        .iter()
-        .filter_map(|item| item.get("properties").and_then(Value::as_object))
-        .flat_map(|properties| properties.values())
-        .map(json_length)
-        .max()
-        .unwrap_or(0);
+    let mut limit = shortened.longest(&items);
     let mut fitted = (items.clone(), Vec::new());
     while limit > MIN_FIELD_CHARS {
         limit = MIN_FIELD_CHARS.max(limit * 7 / 10);
-        fitted = cut_fields(&items, limit);
+        let Some(cut) = shortened.cut(&items, limit) else {
+            continue;
+        };
+        fitted = cut;
         let left = Left {
             cut: &fitted.1,
             ..NOTHING_LEFT
         };
         answer = answer_of(&fitted.0, not_found, &left);
-        if fits(&answer) {
+        if holds_all && fits(&answer) {
             return answer;
         }
     }
@@ -271,14 +359,17 @@ fn fit_to_budget(items: Vec<Value>, not_found: &[String], budget: usize) -> Valu
             columns,
         };
         answer = answer_of(&kept, not_found, &left);
-        let Some(last) = kept.pop().filter(|_| !fits(&answer)) else {
+        let holds_all = !kept
+            .iter()
+            .any(|item| shortened.never.contains(id_of(item)));
+        let Some(last) = kept.pop().filter(|_| !holds_all || !fits(&answer)) else {
             return answer;
         };
         not_returned.insert(0, id_of(&last).to_string());
     }
 }
 
-fn compact(item: &Value, tags: Vec<String>) -> Value {
+fn compact(mut item: Value) -> Value {
     let mut out = Map::new();
     for name in [
         "id",
@@ -292,12 +383,12 @@ fn compact(item: &Value, tags: Vec<String>) -> Value {
         "created_at",
         "updated_at",
         "occurred_at",
+        "tags",
     ] {
-        if let Some(value) = item.get(name) {
-            out.insert(name.into(), value.clone());
+        if let Some(value) = item.get_mut(name) {
+            out.insert(name.into(), value.take());
         }
     }
-    out.insert("tags".into(), json!(tags));
     if let Some(reading) = item.get("reading").filter(|reading| {
         matches!(
             reading.get("state").and_then(Value::as_str),
@@ -308,7 +399,8 @@ fn compact(item: &Value, tags: Vec<String>) -> Value {
     }
     out.insert(
         "properties".into(),
-        item.get("properties").cloned().unwrap_or_else(|| json!({})),
+        item.get_mut("properties")
+            .map_or_else(|| json!({}), Value::take),
     );
     if let Some(Value::Object(edges)) = item.get("edges") {
         let shown: Map<String, Value> = edges
@@ -383,8 +475,12 @@ async fn field_part(
             "Reading part of a field takes one ID and field.",
         ));
     };
-    let read =
-        parsed(&items::detail(app, caller, id.clone(), Detail::default(), Door::Read).await?)?;
+    let read = parsed(
+        &items::detail(app, caller, id.clone(), Detail::default(), Door::Read)
+            .await?
+            .whole()
+            .await?,
+    )?;
     let value = read
         .get("item")
         .and_then(|item| item.get("properties"))
@@ -425,69 +521,71 @@ async fn field_part(
     }))
 }
 
-async fn list_tables(app: &Arc<App>, caller: &Caller, shown: &mut [Value]) -> Result<(), Stop> {
-    let mut declared: HashMap<String, Map<String, Value>> = HashMap::new();
-    for item in shown.iter_mut() {
-        if item.get("state").and_then(Value::as_str) == Some("trashed") {
-            continue;
-        }
-        let type_id = item
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        if !declared.contains_key(&type_id) {
-            let schema = types::get(app, type_id.clone()).await?;
-            let tables = match schema.get("tables") {
-                Some(Value::Object(tables)) => tables.clone(),
-                _ => Map::new(),
-            };
-            declared.insert(type_id.clone(), tables);
-        }
-        let own = item
-            .get("properties")
-            .and_then(|properties| properties.get("columns"))
-            .and_then(Value::as_object)
-            .cloned();
-        let Some(tables) = declared.get(&type_id) else {
-            continue;
+type Declared = HashMap<String, Map<String, Value>>;
+
+async fn list_tables(
+    app: &Arc<App>,
+    caller: &Caller,
+    declared: &mut Declared,
+    item: &mut Value,
+) -> Result<(), Stop> {
+    if item.get("state").and_then(Value::as_str) == Some("trashed") {
+        return Ok(());
+    }
+    let type_id = item
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if !declared.contains_key(&type_id) {
+        let schema = types::get(app, type_id.clone()).await?;
+        let tables = match schema.get("tables") {
+            Some(Value::Object(tables)) => tables.clone(),
+            _ => Map::new(),
         };
-        if tables.is_empty() && own.is_none() {
-            continue;
-        }
-        let listing = parsed(&tables::list(app, caller, id_of(item).to_string()).await?)?;
-        let listed: Vec<Value> = listing
-            .get("data")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-            .iter()
-            .map(|table| {
-                let name = table
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let columns: Vec<&String> = tables
-                    .get(name)
-                    .and_then(|declared| declared.get("columns"))
-                    .and_then(Value::as_object)
-                    .or(own.as_ref().filter(|_| name == OWN_TABLE))
-                    .map(|columns| columns.keys().collect())
-                    .unwrap_or_default();
-                json!({
-                    "name": name,
-                    "label": table.get("label").cloned().unwrap_or(Value::Null),
-                    "columns": columns,
-                    "row_count": table.get("row_count").cloned().unwrap_or(Value::Null),
-                })
+        declared.insert(type_id.clone(), tables);
+    }
+    let own = item
+        .get("properties")
+        .and_then(|properties| properties.get("columns"))
+        .and_then(Value::as_object);
+    let Some(tables) = declared.get(&type_id) else {
+        return Ok(());
+    };
+    if tables.is_empty() && own.is_none() {
+        return Ok(());
+    }
+    let listing = parsed(&tables::list(app, caller, id_of(item).to_string()).await?)?;
+    let listed: Vec<Value> = listing
+        .get("data")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .map(|table| {
+            let name = table
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let columns: Vec<&String> = tables
+                .get(name)
+                .and_then(|declared| declared.get("columns"))
+                .and_then(Value::as_object)
+                .or(own.filter(|_| name == OWN_TABLE))
+                .map(|columns| columns.keys().collect())
+                .unwrap_or_default();
+            json!({
+                "name": name,
+                "label": table.get("label").cloned().unwrap_or(Value::Null),
+                "columns": columns,
+                "row_count": table.get("row_count").cloned().unwrap_or(Value::Null),
             })
-            .collect();
-        if listed.is_empty() {
-            continue;
-        }
-        if let Some(object) = item.as_object_mut() {
-            object.insert("tables".into(), Value::Array(listed));
-        }
+        })
+        .collect();
+    if !listed.is_empty()
+        && let Some(object) = item.as_object_mut()
+    {
+        object.insert("tables".into(), Value::Array(listed));
     }
     Ok(())
 }
@@ -531,43 +629,24 @@ pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>)
     let wants_edges = arguments.get("edges").and_then(Value::as_bool) == Some(true);
     let wants_link = arguments.get("file_link").and_then(Value::as_bool) == Some(true);
     let include = Many {
-        metadata: true,
+        tags: true,
         edges: wants_edges,
         reading: true,
         ..Many::default()
     };
-    let got = parsed(&items::bulk_get(app, caller, unique.clone(), include).await?)?;
-    let mut tags_of: Map<String, Value> = Map::new();
-    for metadata in got
-        .get("metadata")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-    {
-        if let (Some(id), Some(tags)) = (
-            metadata.get("item_id").and_then(Value::as_str),
-            metadata.get("tags"),
-        ) {
-            tags_of.insert(id.to_string(), tags.clone());
-        }
-    }
+    let mut declared = Declared::new();
+    let mut shortened = Shortened::default();
     let mut shown: Vec<Value> = Vec::new();
-    for item in got
-        .get("data")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-    {
-        let tags = tags_of
-            .get(id_of(item))
-            .and_then(Value::as_array)
-            .map(|tags| {
-                tags.iter()
-                    .filter_map(|tag| tag.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut compacted = compact(item, tags);
+    let mut not_found: Vec<String> = Vec::new();
+    // One at a time, since an item can be many times what the whole answer holds.
+    for id in unique {
+        let got = items::bulk_get(app, caller, vec![id.clone()], include).await?;
+        let mut got = parsed(&got.whole().await?)?;
+        let Some(item) = got.pointer_mut("/data/0").map(Value::take) else {
+            not_found.push(id);
+            continue;
+        };
+        let mut item = compact(item);
         if wants_link
             && let Some(hash) = item
                 .get("properties")
@@ -575,22 +654,23 @@ pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>)
                 .and_then(Value::as_str)
             && let Ok(hash) = Hash::parse(hash)
             && let Ok(link) = app.mint_link(caller, &hash, FILE_LINK_TTL_SECONDS).await
-            && let Some(object) = compacted.as_object_mut()
+            && let Some(object) = item.as_object_mut()
         {
             object.insert(
                 "file_link".into(),
                 json!({ "url": link.url, "ttl_seconds": link.ttl_seconds }),
             );
         }
-        shown.push(compacted);
+        list_tables(app, caller, &mut declared, &mut item).await?;
+        shortened.shorten(&mut item, ANSWER_BUDGET_CHARS);
+        shown.push(item);
     }
-    list_tables(app, caller, &mut shown).await?;
-    let not_found: Vec<String> = unique
-        .iter()
-        .filter(|id| !shown.iter().any(|item| id_of(item) == id.as_str()))
-        .cloned()
-        .collect();
-    Ok(fit_to_budget(shown, &not_found, ANSWER_BUDGET_CHARS))
+    Ok(fit_to_budget(
+        shown,
+        &shortened,
+        &not_found,
+        ANSWER_BUDGET_CHARS,
+    ))
 }
 
 #[cfg(test)]
@@ -602,10 +682,65 @@ mod tests {
             "tags": [], "properties": { "body": body } })
     }
 
+    fn fitted(mut items: Vec<Value>, not_found: &[String]) -> Value {
+        let mut shortened = Shortened::default();
+        for item in &mut items {
+            shortened.shorten(item, ANSWER_BUDGET_CHARS);
+        }
+        fit_to_budget(items, &shortened, not_found, ANSWER_BUDGET_CHARS)
+    }
+
+    #[test]
+    fn an_item_shortened_as_it_is_read_is_answered_as_one_held_whole() {
+        let mut state = 7_u64;
+        let mut below = |most: u64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (state >> 33) % most
+        };
+        let mut cut = 0;
+        for _ in 0..12 {
+            let items: Vec<Value> = (0..=below(4))
+                .map(|at| {
+                    let mut whole = item(&format!("id-{at}"), "short");
+                    for field in 0..below(6) {
+                        let length = 10_usize.pow(below(6) as u32) + below(300) as usize;
+                        let text = ["a", "\"", "\u{1}", "é", "\u{1f600}"][below(5) as usize];
+                        whole["properties"][format!("f{field}")] = match below(3) {
+                            0 => json!(vec![0; length / 2]),
+                            _ => text.repeat(length).into(),
+                        };
+                    }
+                    for field in 0..[0, 150, 300][below(3) as usize] {
+                        whole["properties"][format!("s{field}")] = "s".repeat(210).into();
+                    }
+                    whole
+                })
+                .collect();
+            let whole = &Shortened::default();
+            let expected = fit_to_budget(items.clone(), whole, &[], ANSWER_BUDGET_CHARS);
+            cut += usize::from(expected.get("cut").is_some());
+            assert_eq!(fitted(items, &[]), expected);
+        }
+        assert!(cut > 2, "the witness: {cut}");
+    }
+
+    #[test]
+    fn what_is_held_of_an_item_is_near_what_an_answer_can_use() {
+        let mut shortened = Shortened::default();
+        let mut large = item("a", &"x".repeat(1 << 20));
+        for field in 0..20 {
+            large["properties"][format!("f{field}")] = "y".repeat(100_000).into();
+        }
+        shortened.shorten(&mut large, ANSWER_BUDGET_CHARS);
+        assert!(json_length(&large) < 3 * ANSWER_BUDGET_CHARS);
+    }
+
     #[test]
     fn a_long_field_is_cut_and_named_with_where_to_read_on() {
         let items = vec![item("a", &"x".repeat(60_000))];
-        let answer = fit_to_budget(items, &[], ANSWER_BUDGET_CHARS);
+        let answer = fitted(items, &[]);
         assert!(json_length(&answer) <= ANSWER_BUDGET_CHARS);
         let cut = answer["cut"][0].clone();
         assert_eq!(cut["id"], "a");
@@ -624,7 +759,7 @@ mod tests {
         let items: Vec<Value> = (0..400)
             .map(|index| item(&format!("id-{index}"), &"y".repeat(600)))
             .collect();
-        let answer = fit_to_budget(items, &[], ANSWER_BUDGET_CHARS);
+        let answer = fitted(items, &[]);
         assert!(json_length(&answer) <= ANSWER_BUDGET_CHARS);
         let returned = answer["items"].as_array().map_or(0, Vec::len);
         let left = answer["not_returned"].as_array().map_or(0, Vec::len);
@@ -634,11 +769,7 @@ mod tests {
 
     #[test]
     fn an_answer_within_the_budget_is_left_whole() {
-        let answer = fit_to_budget(
-            vec![item("a", "short")],
-            &["b".to_string()],
-            ANSWER_BUDGET_CHARS,
-        );
+        let answer = fitted(vec![item("a", "short")], &["b".to_string()]);
         assert!(answer.get("cut").is_none());
         assert_eq!(answer["not_found"][0], "b");
     }
@@ -651,7 +782,7 @@ mod tests {
             .collect();
         let mut listed = item("a", "short");
         listed["tables"] = Value::Array(tables);
-        let answer = fit_to_budget(vec![listed, item("b", "short")], &[], ANSWER_BUDGET_CHARS);
+        let answer = fitted(vec![listed, item("b", "short")], &[]);
         assert!(json_length(&answer) <= ANSWER_BUDGET_CHARS);
         assert_eq!(answer["items"].as_array().map(Vec::len), Some(2));
         assert!(answer["items"][0]["tables"][0].get("columns").is_none());

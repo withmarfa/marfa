@@ -16,9 +16,6 @@ use crate::http::mcp::results::{Outcome, Stop};
 
 pub const NAME: &str = "marfa_update";
 
-const HISTORY_PAGES: usize = 10;
-const HISTORY_PAGE_SIZE: i64 = 200;
-
 pub fn definition() -> Definition {
     let edge = json!({
         "type": "object",
@@ -145,41 +142,6 @@ fn conflict_extra(mut stop: Stop) -> Stop {
     stop
 }
 
-async fn snapshot_at(app: &Arc<App>, caller: &Caller, id: &str, version: i64) -> Option<Value> {
-    let mut cursor: Option<String> = None;
-    for _ in 0..HISTORY_PAGES {
-        let page = items::history(
-            app,
-            caller,
-            id.to_string(),
-            HISTORY_PAGE_SIZE,
-            cursor.clone(),
-        )
-        .await
-        .ok()?;
-        let page: Value = serde_json::from_str(&page).ok()?;
-        let versions = page.get("data")?.as_array()?;
-        if let Some(found) = versions
-            .iter()
-            .find(|entry| entry.get("version").and_then(Value::as_i64) == Some(version))
-        {
-            return Some(found.clone());
-        }
-        if versions
-            .iter()
-            .any(|entry| entry.get("version").and_then(Value::as_i64) > Some(version))
-        {
-            return None;
-        }
-        cursor = page
-            .get("next_cursor")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        cursor.as_ref()?;
-    }
-    None
-}
-
 fn same_time(a: Option<&str>, b: Option<&str>) -> bool {
     if a == b {
         return true;
@@ -282,7 +244,12 @@ async fn stale_answer(
         "Read the item again with marfa_get, decide whether your change still applies, and send the version you read.",
     )
     .with("current", current.clone());
-    match snapshot_at(app, caller, id, version).await {
+    let read = items::snapshot_at(app, caller, id.to_string(), version).await;
+    let read = read
+        .ok()
+        .flatten()
+        .and_then(|text: String| parsed(&text).ok());
+    match read {
         None => stop.with(
             "note",
             format!(
@@ -334,7 +301,10 @@ pub async fn run(
 
     let read = items::detail(app, caller, id.clone(), Detail::default(), Door::Write).await;
     let current = match read {
-        Ok(text) => parsed(&text)?.get("item").cloned().unwrap_or(Value::Null),
+        Ok(answer) => parsed(&answer.whole().await?)?
+            .get("item")
+            .cloned()
+            .unwrap_or(Value::Null),
         // A read with no state refuses an item in the trash; the restore checks its version.
         Err(refusal) if refusal.code == Code::ItemNotFound && restore_only(&arguments) => {
             let Some((_, from)) = state_change else {

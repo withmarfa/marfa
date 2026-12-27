@@ -8,5 +8,5 @@ pub fn request() -> Request {
 }
 
 pub fn run(remote: &Remote, out: &Printer) -> Result<(), CliError> {
-    out.value(&remote.json(&request())?)
+    out.value(&remote.pages(&request(), true)?)
 }

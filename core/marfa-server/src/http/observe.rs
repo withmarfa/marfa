@@ -8,7 +8,9 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
 
-use super::answer::{Endless, Page, Unhandled, asks_for_html, refusal_answer};
+use super::answer::{
+    EndedShort, Endless, Page, Unhandled, asks_for_html, fault_of, refusal_answer,
+};
 use super::body::Shared;
 use super::caller_address::caller_address;
 use super::listening::Peer;
@@ -248,6 +250,35 @@ pub async fn observe(State(observed): State<Observed>, request: Request, next: N
         observed.app.report_fault(place, span, &done);
     } else {
         observed.app.telemetry.finish(span, &done);
+    }
+    if let Some(ended_short) = response.extensions().get::<EndedShort>() {
+        let route = route.map(str::to_string);
+        ended_short.report_with(move |refusal| {
+            let route = route.as_deref();
+            let error_code = refusal.code.wire();
+            log::ended_short(&request_id, &method, &logged, route, error_code);
+            let Some(fault) = fault_of(refusal) else {
+                return;
+            };
+            log::unhandled(&request_id, &method, &logged, route, &fault.message);
+            let done = Finished {
+                request_id: &request_id,
+                method: &method,
+                path: &logged,
+                route,
+                transport: transport.name(),
+                status,
+                error_code: Some(error_code),
+                fault: Some(&fault),
+                settings: &observed.app.settings.live(),
+                timestamp: &log::now(),
+            };
+            let place = Place::Request {
+                method: &method,
+                route,
+            };
+            observed.app.report_fault(place, None, &done);
+        });
     }
     response
 }

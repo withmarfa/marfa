@@ -46,6 +46,11 @@ impl Entry<'_, '_> {
         Ok(self.row.get(4)?)
     }
 
+    // SQLite answers this without reading the payload.
+    pub fn payload_bytes(&self) -> Result<usize> {
+        Ok(usize::try_from(self.row.get::<_, i64>(7)?).unwrap_or(usize::MAX))
+    }
+
     pub fn fingerprint(&self, scope: &Scoped) -> Result<String> {
         fingerprint::stored(scope, self.row)
     }
@@ -63,7 +68,7 @@ pub(super) fn scan(
     mut each: impl FnMut(&Entry<'_, '_>) -> Result<Next>,
 ) -> Result<()> {
     let mut statement = tx.prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM event_log WHERE id > ?1 ORDER BY id LIMIT ?2"
+        "SELECT {COLUMNS}, octet_length(payload) FROM event_log WHERE id > ?1 ORDER BY id LIMIT ?2"
     ))?;
     let mut rows = statement.query(params![after, limit as i64])?;
     while let Some(row) = rows.next()? {

@@ -312,6 +312,7 @@ pub struct Keys {
     zone: Zone,
     numbers: HashMap<(Option<i64>, String), i64>,
     placed: Vec<(Option<i64>, String)>,
+    bytes: usize,
 }
 
 impl Keys {
@@ -321,7 +322,13 @@ impl Keys {
             zone,
             numbers: HashMap::new(),
             placed: Vec::new(),
+            bytes: 0,
         }
+    }
+
+    /// What the keys of every group met so far come to as JSON.
+    pub fn bytes(&self) -> usize {
+        self.bytes
     }
 
     /// The number of the group a value falls in at `level`, within the outer group numbered `outer` for the inner level; the null group is a group too.
@@ -345,6 +352,7 @@ impl Keys {
             return Err(TooMany);
         }
         let number = self.placed.len() as i64;
+        self.bytes += place.1.len();
         self.placed.push(place.clone());
         self.numbers.insert(place, number);
         Ok(number)

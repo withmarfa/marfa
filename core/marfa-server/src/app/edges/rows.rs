@@ -2,10 +2,10 @@ use std::collections::HashMap;
 
 use marfa_rules::catalog;
 use marfa_rules::edges::{Graph, Link, OnDelete};
-use rusqlite::functions::FunctionFlags;
 use rusqlite::{OptionalExtension, Row, Transaction, params, params_from_iter};
 
 use super::{Edge, placement_names};
+use crate::app::answers;
 use crate::app::blobs::references;
 use crate::app::catalog::Catalog;
 use crate::app::query::{Reach, Sql};
@@ -287,103 +287,29 @@ pub(super) fn kinds_at(
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Untidy paths need component-wise counting to match the device.
-const UNTIDY: &str = "instr('/' || p || '/', '//') > 0 OR instr('/' || p || '/', '/./') > 0";
-
-pub(super) struct Tally {
-    pub name: Option<String>,
-    pub direct: i64,
-    pub deeper: i64,
-}
-
-pub(super) struct Placed {
-    pub tallies: Vec<Tally>,
-    pub tidy: i64,
-    pub untidy: Vec<String>,
-    pub unreadable: i64,
-}
-
-const ACCEPTED: &str = "marfa_accepted_folder_path";
-
-fn serve_accepted(tx: &Transaction<'_>) -> Result<()> {
-    tx.create_scalar_function(
-        ACCEPTED,
-        1,
-        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-        |context| {
-            let path: Option<String> = context.get(0)?;
-            Ok(path.is_some_and(|path| super::write::folder_path_accepted(&path)))
-        },
-    )?;
-    Ok(())
-}
-
-/// A nonempty prefix ends in `/` so it matches a complete directory name.
-pub(super) fn placed(
+pub(super) fn placements(
     tx: &Transaction<'_>,
     folder: &str,
-    prefix: &str,
     from: Option<&Reach>,
-) -> Result<Placed> {
-    serve_accepted(tx)?;
-    let mut sql = Sql::new(&format!(
-        "WITH placed(p, ok, u) AS MATERIALIZED (SELECT p, ok, ok AND ({UNTIDY}) FROM \
-         (SELECT p, {ACCEPTED}(p) AS ok FROM (SELECT CASE WHEN json_type(e.properties, '$.path') = 'text' \
-         THEN json_extract(e.properties, '$.path') END AS p \
-         FROM edges e JOIN items f ON f.id = e.from_id WHERE e.to_id = "
-    ));
+    mut each: impl FnMut(Option<&str>),
+) -> Result<()> {
+    let mut sql = Sql::new(
+        "SELECT CASE WHEN json_type(e.properties, '$.path') = 'text' \
+         THEN json_extract(e.properties, '$.path') END \
+         FROM edges e JOIN items f ON f.id = e.from_id WHERE e.to_id = ",
+    );
     sql.bind(folder.to_string());
     sql.push(" AND e.edge_type = 'in-folder' AND f.state <> 'trashed'");
     if let Some(reach) = from {
         sql.push(" AND ");
         reach.clause(&mut sql, "f", false);
     }
-    let kept = prefix.chars().count();
-    sql.push(&format!(
-        "))), cut AS (SELECT r, instr(r, '/') AS s, length(r) - length(replace(r, '/', '')) AS k \
-         FROM (SELECT substr(p, {}) AS r FROM placed WHERE ok AND NOT u",
-        kept + 1
-    ));
-    if !prefix.is_empty() {
-        sql.push(&format!(" AND substr(p, 1, {kept}) = "));
-        sql.bind(prefix.to_string());
-    }
-    sql.push(
-        ")) SELECT 0, CASE WHEN s > 0 THEN substr(r, 1, s - 1) END, \
-         SUM(k = 1), SUM(k > 1), SUM(k = 0) FROM cut \
-         GROUP BY 2 \
-         UNION ALL SELECT 1, NULL, COUNT(*), 0, 0 FROM placed WHERE ok AND NOT u \
-         UNION ALL SELECT 2, p, 0, 0, 0 FROM placed WHERE u \
-         UNION ALL SELECT 3, NULL, COUNT(*), 0, 0 FROM placed WHERE NOT ok",
-    );
     let mut statement = tx.prepare_cached(&sql.text)?;
     let mut found = statement.query(params_from_iter(&sql.values))?;
-    let mut placed = Placed {
-        tallies: Vec::new(),
-        tidy: 0,
-        untidy: Vec::new(),
-        unreadable: 0,
-    };
     while let Some(row) = found.next()? {
-        match row.get::<_, i64>(0)? {
-            0 => {
-                let name: Option<String> = row.get(1)?;
-                let direct = match name {
-                    Some(_) => row.get(2)?,
-                    None => row.get(4)?,
-                };
-                placed.tallies.push(Tally {
-                    deeper: row.get(3)?,
-                    name,
-                    direct,
-                });
-            }
-            1 => placed.tidy = row.get(2)?,
-            3 => placed.unreadable = row.get(2)?,
-            _ => placed.untidy.push(row.get(1)?),
-        }
+        each(row.get_ref(0)?.as_str_or_null().unwrap_or_default());
     }
-    Ok(placed)
+    Ok(())
 }
 
 pub(super) type Position = (String, String);
@@ -408,13 +334,15 @@ const EDGE_FROM: &str = "SELECT e.seq, e.id, e.from_id, e.to_id, e.edge_type, js
 /// The fewest edges a narrowed page walks in order before it asks the other indexes.
 const WINDOW: i64 = 1_000;
 
-/// Judged before the limit, so a page comes back short only at its end.
+/// A page of an answer that already holds `held` bytes. Each edge is judged before it is counted.
 pub(super) fn page(
     tx: &Transaction<'_>,
     page: &Page<'_>,
     from: Option<&Reach>,
     keeps: impl Fn(&str) -> bool,
-) -> Result<Vec<Edge>> {
+    held: usize,
+) -> Result<answers::Page<Edge>> {
+    let mut kept = answers::Page::beside(held, page.limit);
     let listed: Vec<String>;
     let widened: Page<'_>;
     let page = if page.catalog_types.is_empty() {
@@ -422,7 +350,7 @@ pub(super) fn page(
     } else {
         listed = with_orphans(tx, page.edge_types, page.catalog_types, &keeps)?;
         if listed.is_empty() {
-            return Ok(Vec::new());
+            return Ok(kept);
         }
         widened = Page {
             edge_types: &listed,
@@ -432,25 +360,30 @@ pub(super) fn page(
         &widened
     };
     if let Some(window) = window_of(page, from) {
-        let (kept, walked) = walk_window(tx, page, from, window, &keeps)?;
-        if kept.len() as i64 >= page.limit || walked < window {
+        let walked = walk_window(tx, page, from, window, &keeps, &mut kept)?;
+        if kept.more || walked < window {
             return Ok(kept);
         }
+        kept = answers::Page::beside(held, page.limit);
     }
     let sql = page_sql(page, from);
     let mut statement = tx.prepare_cached(&sql.text)?;
     let mut found = statement.query(params_from_iter(&sql.values))?;
-    let mut kept = Vec::new();
     while let Some(row) = found.next()? {
         let edge = edge_of(row)?;
         if keeps(&edge.edge_type) {
-            kept.push(edge);
-            if kept.len() as i64 >= page.limit {
+            if kept.is_full() {
                 break;
             }
+            keep(&mut kept, edge);
         }
     }
     Ok(kept)
+}
+
+fn keep(page: &mut answers::Page<Edge>, edge: Edge) {
+    let bytes = edge.properties.len();
+    page.push(edge, bytes);
 }
 
 fn with_orphans(
@@ -665,11 +598,11 @@ fn walk_window(
     from: Option<&Reach>,
     window: i64,
     keeps: impl Fn(&str) -> bool,
-) -> Result<(Vec<Edge>, i64)> {
+    kept: &mut answers::Page<Edge>,
+) -> Result<i64> {
     let sql = window_sql(page, from, window);
     let mut statement = tx.prepare_cached(&sql.text)?;
     let mut found = statement.query(params_from_iter(&sql.values))?;
-    let mut kept = Vec::new();
     let mut walked = 0;
     while let Some(row) = found.next()? {
         walked += 1;
@@ -678,13 +611,13 @@ fn walk_window(
         }
         let edge = edge_of(row)?;
         if keeps(&edge.edge_type) {
-            kept.push(edge);
-            if kept.len() as i64 >= page.limit {
+            if kept.is_full() {
                 break;
             }
+            keep(kept, edge);
         }
     }
-    Ok((kept, walked))
+    Ok(walked)
 }
 
 #[cfg(test)]
@@ -922,9 +855,18 @@ mod tests {
         }
     }
 
+    fn read_page(
+        tx: &Transaction<'_>,
+        asked: &Page<'_>,
+        from: Option<&Reach>,
+        keeps: impl Fn(&str) -> bool,
+    ) -> Vec<Edge> {
+        page(tx, asked, from, keeps, 0).unwrap().records
+    }
+
     fn read(held: &Held, page: &Page<'_>, from: Option<&Reach>) -> (Vec<String>, i32) {
         let tx = held.db.unchecked_transaction().unwrap();
-        let found = super::page(&tx, page, from, |_| true).unwrap();
+        let found = read_page(&tx, page, from, |_| true);
         let steps = page_statements(page, from)
             .iter()
             .map(|sql| {
@@ -1009,7 +951,7 @@ mod tests {
         let tx = held.db.unchecked_transaction().unwrap();
         let every = first_page(2 * BULK, kinds);
         let mut counts = HashMap::new();
-        for edge in super::page(&tx, &every, Some(from), |_| true).unwrap() {
+        for edge in read_page(&tx, &every, Some(from), |_| true) {
             *counts.entry(edge.edge_type).or_insert(0) += 1;
         }
         counts
@@ -1060,19 +1002,19 @@ mod tests {
             ..first_page(10, &kinds)
         };
         let tx = db.unchecked_transaction().unwrap();
-        let before = super::page(&tx, &first_page(10, &[]), None, reads).unwrap();
+        let before = read_page(&tx, &first_page(10, &[]), None, reads);
         assert_eq!(before.len(), 1, "witness: the whole page shows it");
-        let after = super::page(&tx, &narrowed, None, reads).unwrap();
+        let after = read_page(&tx, &narrowed, None, reads);
         assert_eq!(after.len(), 1, "the narrowed page drops it");
         let reach = Reach::testing(&["acme.ticket"], &[], &[]);
-        let windowed = super::page(&tx, &narrowed, Some(&reach), reads).unwrap();
+        let windowed = read_page(&tx, &narrowed, Some(&reach), reads);
         assert_eq!(windowed.len(), 1, "the narrowed window drops it");
         let none: Vec<String> = Vec::new();
         let reads_none = Page {
             catalog_types: &every,
             ..first_page(10, &none)
         };
-        let only = super::page(&tx, &reads_none, None, |_| true).unwrap();
+        let only = read_page(&tx, &reads_none, None, |_| true);
         assert_eq!(only.len(), 1, "a key reading no catalog type loses it");
         let references = vec!["references".to_string()];
         let unread = |kind: &str| kind != "acme.gone";
@@ -1380,11 +1322,12 @@ mod tests {
                         limit: limit + 1,
                     };
                     let tx = db.unchecked_transaction().unwrap();
-                    let got: Vec<Edge> = super::page(&tx, &page, reach.as_ref(), keeps).unwrap();
+                    let got: Vec<Edge> = read_page(&tx, &page, reach.as_ref(), keeps);
                     if let Some(window) = window_of(&page, reach.as_ref()) {
-                        let (w, walked) =
-                            walk_window(&tx, &page, reach.as_ref(), window, keeps).unwrap();
-                        if (w.len() as i64) < page.limit && walked >= window {
+                        let mut w = answers::Page::new(page.limit);
+                        let walked =
+                            walk_window(&tx, &page, reach.as_ref(), window, keeps, &mut w).unwrap();
+                        if !w.more && walked >= window {
                             fell_back += 1;
                         }
                     }

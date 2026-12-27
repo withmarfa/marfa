@@ -514,6 +514,11 @@ pub(crate) fn answered(
             conflicted_copy_id: None,
         },
     )?;
+    if !done {
+        // The server took nothing of it, so it waits as one never sent (`device/restored-rows-first`).
+        row_writes::spend_key(&tx, &write.id)?;
+        store::mark_unsent(&tx, &write.id)?;
+    }
     row_writes::flush(&tx)?;
     tx.commit()?;
     Ok(Some(if done {

@@ -130,17 +130,17 @@ pub fn by_key(tx: &Transaction<'_>, key_id: &str) -> Result<Option<Registration>
         .optional()?)
 }
 
+pub fn ids_newest_first(tx: &Transaction<'_>) -> Result<Vec<String>> {
+    let mut statement = tx.prepare_cached("SELECT id FROM connectors ORDER BY seq DESC")?;
+    let ids = statement.query_map([], |row| row.get(0))?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn of_source(tx: &Transaction<'_>, source: &str) -> Result<Option<Registration>> {
     Ok(tx
         .prepare_cached("SELECT * FROM connectors WHERE source = ?1")?
         .query_row([source], registration)
         .optional()?)
-}
-
-pub fn newest_first(tx: &Transaction<'_>) -> Result<Vec<Registration>> {
-    let mut statement = tx.prepare_cached("SELECT * FROM connectors ORDER BY seq DESC")?;
-    let rows = statement.query_map([], registration)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 // The agreements and the purged links are walked source by source, never row by row.

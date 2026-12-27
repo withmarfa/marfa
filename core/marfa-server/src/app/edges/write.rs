@@ -22,7 +22,7 @@ use crate::app::catalog::{self, Catalog, Snapshot as Reading};
 use crate::app::events::{self, Event};
 use crate::app::idempotency::{self, Claim, Need};
 use crate::app::instance;
-use crate::app::items::write::{Done, property_named, ruled, unknown_type};
+use crate::app::items::write::{Done, property_named, refuse_past_limit, ruled, unknown_type};
 use crate::app::items::{self, Item};
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::unit::Unit;
@@ -644,6 +644,8 @@ impl<'c> Writing<'_, '_, 'c> {
             },
         )?;
         let minted = Uuid::now_v7().to_string();
+        let text = number::object(&create.properties);
+        refuse_past_limit("edge", &text, None, self.unit.bulk_cap)?;
         let edge = rows::insert(
             self.tx(),
             &NewEdge {
@@ -651,7 +653,7 @@ impl<'c> Writing<'_, '_, 'c> {
                 from_id: &from.id,
                 to_id: &create.to_id,
                 edge_type: &create.edge_type,
-                properties: &number::object(&create.properties),
+                properties: &text,
                 at: &self.unit.at,
             },
         )?;
@@ -911,13 +913,15 @@ impl<'c> Writing<'_, '_, 'c> {
             &properties,
             Naming::default(),
         )?;
+        let text = number::object(&properties);
+        refuse_past_limit("edge", &text, Some(&edge.properties), self.unit.bulk_cap)?;
         let written = rows::advance(
             self.tx(),
             &edge,
             &Landed {
                 from_id: &stands.id,
                 to_id: &to_id,
-                properties: &number::object(&properties),
+                properties: &text,
                 at: &self.unit.at,
             },
         )?;

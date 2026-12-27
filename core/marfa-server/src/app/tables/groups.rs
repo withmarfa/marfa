@@ -1,5 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use marfa_rules::filter::sql;
 use marfa_rules::row_groups::{
@@ -14,6 +13,7 @@ use super::read::{Withholding, invalid, printed, selection, totals_of, totals_sq
 use super::{store, table_of};
 use crate::app::App;
 use crate::app::access::Caller;
+use crate::app::answers::ANSWER_BYTES;
 use crate::app::items::{self, Reader, reading};
 use crate::app::query::Sql;
 use crate::app::refusal::{Refusal, Result};
@@ -22,6 +22,15 @@ const KEY_ARGUMENTS: i32 = 5;
 
 fn refusal(refused: Refused) -> Refusal {
     invalid(&refused.field, refused.message)
+}
+
+fn past_key_bytes() -> Refusal {
+    invalid(
+        "/group",
+        "The names of these groups come to more than 4 MiB, too much to answer. Filter the rows, or \
+         group them by another column.",
+    )
+    .with_detail("limit_bytes", ANSWER_BYTES)
 }
 
 fn held(value: ValueRef<'_>) -> Held<'_> {
@@ -35,13 +44,13 @@ fn held(value: ValueRef<'_>) -> Held<'_> {
 
 struct Serving<'a, 'c> {
     tx: &'a Transaction<'c>,
-    past_limit: Arc<AtomicBool>,
+    past_limit: Arc<OnceLock<Refusal>>,
 }
 
 impl<'a, 'c> Serving<'a, 'c> {
     fn start(tx: &'a Transaction<'c>, keys: Arc<Mutex<Keys>>) -> Result<Self> {
-        let past_limit = Arc::new(AtomicBool::new(false));
-        let flag = past_limit.clone();
+        let past_limit = Arc::new(OnceLock::new());
+        let refusing = past_limit.clone();
         tx.create_scalar_function(
             KEY_FUNCTION,
             KEY_ARGUMENTS,
@@ -63,9 +72,16 @@ impl<'a, 'c> Serving<'a, 'c> {
                     held(context.get_raw(2)),
                     held(context.get_raw(3)),
                 )
-                .map_err(|_| {
-                    flag.store(true, Ordering::Relaxed);
-                    rusqlite::Error::UserFunctionError("too many groups".into())
+                .map_err(|_| refusal(row_groups::too_many_groups()))
+                .and_then(|number| {
+                    if keys.bytes() > ANSWER_BYTES {
+                        return Err(past_key_bytes());
+                    }
+                    Ok(number)
+                })
+                .map_err(|refused| {
+                    let _ = refusing.set(refused);
+                    rusqlite::Error::UserFunctionError("groups past a limit".into())
                 })
             },
         )?;
@@ -73,13 +89,8 @@ impl<'a, 'c> Serving<'a, 'c> {
     }
 
     fn counted(&self, sql: &Sql, adding: &[sql::Adding]) -> Result<Vec<Counted>> {
-        let found = match store::every_row(self.tx, sql) {
-            Err(_) if self.past_limit.load(Ordering::Relaxed) => {
-                return Err(refusal(row_groups::too_many_groups()));
-            }
-            found => found?,
-        };
-        found
+        store::every_row(self.tx, sql)
+            .map_err(|error| self.past_limit.get().cloned().unwrap_or(error))?
             .into_iter()
             .map(|row| {
                 let mut values = row.into_iter();

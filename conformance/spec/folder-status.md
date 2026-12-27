@@ -444,7 +444,15 @@ If `GET /folders/{id}/directories` names an `under` that has a leading slash, a 
 
 When `GET /folders/{id}/directories` lists directories, the server MUST list them in the byte order of their paths.
 
-**Tests:** `compliance/folder-directories.test.ts › lists the directories in the byte order of their paths`.
+**Tests:** `compliance/folder-directories.test.ts › lists the directories in the byte order of their paths`, `› lists each directory once and in order where they come to more than 4 MiB, each with its counts`.
+
+### `folder-status/directories-whole`
+
+When the directories that `GET /folders/{id}/directories` lists come to more than 4194304 bytes, the server MUST list each of them once.
+
+**Reason:** an answer larger than 4 MiB is read and sent in parts, each from the directory the one before it ended at (`errors/answer-cut-short`).
+
+**Tests:** `compliance/folder-directories.test.ts › lists each directory once and in order where they come to more than 4 MiB, each with its counts`.
 
 ### `folder-status/directories-counts`
 

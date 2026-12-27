@@ -39,9 +39,9 @@ pub(super) fn stored(scope: &Scoped, row: &Row<'_>) -> Result<String> {
         text(row, 6)?,
         text(row, 4)?,
     );
-    let form = serde_json::to_string(&form)
-        .map_err(|_| Refusal::internal("an event's fingerprint did not print"))?;
-    Ok(scope.keyed(&form))
+    scope
+        .keyed_json(&form)
+        .map_err(|_| Refusal::internal("an event's fingerprint did not print"))
 }
 
 /// `None` where the log holds no event at `id`: none was written there, or retention took it.
