@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
-import type { TransferStatus } from "../../client/types.js";
+import type { TransferImport, TransferStatus } from "../../client/types.js";
 import { controlRequest } from "../../utils/control-request.js";
 import {
   bootFreshServer,
@@ -60,7 +60,8 @@ async function readsThenFails(
     reads: { file: Buffer; saves: number };
     fails: Buffer[];
     code: string;
-    format?: "csv" | "xlsx";
+    format?: TransferImport["format"];
+    more?: Partial<TransferImport>;
   },
 ): Promise<void> {
   const format = asked.format ?? "xlsx";
@@ -74,6 +75,7 @@ async function readsThenFails(
         format === "xlsx" ? XLSX_MIME : undefined,
       ),
       format,
+      ...asked.more,
       confirm: true,
     });
     const ended = await settled(client, made.id, [phase], signal);
@@ -652,21 +654,64 @@ describe("the file a transfer reads", () => {
     });
   });
 
-  it("fails a workbook with a cell of more than 2097152 bytes with workbook_too_big and saves nothing", async ({
+  it("reads a workbook with a tag or a cell of 2097152 bytes, and fails one with a byte more with workbook_too_big and saves nothing", async ({
     signal,
   }) => {
-    const titled = (title: string): Buffer =>
+    const limit = 2_097_152;
+    const celled = (bytes: number): Buffer =>
       workbook({
         Books: [
-          ["ID", "Title"],
-          [1, title],
+          ["ID", "Title", "Long"],
+          [1, "Dune", "x".repeat(bytes)],
         ],
       });
-    await readsThenFails(signal, {
-      reads: { file: titled("Dune"), saves: 1 },
-      fails: [titled("x".repeat(2_097_153 + 8192))],
-      code: "workbook_too_big",
-    });
+    const tagged = (bytes: number): Buffer => {
+      const open = '<row x="';
+      const row = `${open}${"x".repeat(bytes - open.length - 2)}">`;
+      const cells = ["ID", "Title", "Long"].map(
+        (header) => `<c t="inlineStr"><is><t>${header}</t></is></c>`,
+      );
+      return workbook(
+        { Books: [] },
+        {
+          "xl/worksheets/sheet1.xml": `<worksheet><sheetData><row>${cells.join("")}</row>${row}<c><v>1</v></c></row></sheetData></worksheet>`,
+        },
+      );
+    };
+    for (const file of [celled, tagged])
+      await readsThenFails(signal, {
+        reads: { file: file(limit), saves: 1 },
+        fails: [file(limit + 1)],
+        code: "workbook_too_big",
+        more: { skip: ["Long"] },
+      });
+  });
+
+  it("counts the comments inside the text of a cell or a name of a workbook with the text", async ({
+    signal,
+  }) => {
+    const comments = (bytes: number) => "<!---->".repeat(Math.ceil(bytes / 7));
+    const commented = (at: "cell" | "name", bytes: number): Buffer => {
+      const title = at === "cell" ? `Dune${comments(bytes)}` : "Dune";
+      const name = at === "name" ? `A1${comments(bytes)}` : "A1";
+      return workbook(
+        {
+          Books: [
+            ["ID", "Title"],
+            [1, title],
+          ],
+        },
+        {
+          "xl/workbook.xml": `<workbook><sheets><sheet name="Books" id="rId1"/></sheets><definedNames><definedName name="n">${name}</definedName></definedNames></workbook>`,
+        },
+      );
+    };
+    for (const at of ["cell", "name"] as const)
+      await readsThenFails(signal, {
+        reads: { file: commented(at, 1000), saves: 1 },
+        fails: [commented(at, 2_097_152)],
+        code: "workbook_too_big",
+      });
   });
 
   it("fails a file whose cells hold more than 5000000 values in their JSON lists with too_many_cells and saves nothing", async ({
@@ -682,6 +727,93 @@ describe("the file a transfer reads", () => {
       fails: [listed(1_000_000)],
       code: "too_many_cells",
       format: "csv",
+    });
+  });
+
+  it("fails a JSON or JSON Lines file of more than 5000000 values with too_many_cells and saves nothing", async ({
+    signal,
+  }) => {
+    // A record of a file that reads holds two values, and no list of a record holds more than a type allows.
+    const zeros = (values: number) => "0,".repeat(values - 1) + "0";
+    const list = `[${zeros(10_000)}]`;
+    const file = (records: number): string[] =>
+      Array.from(
+        { length: records },
+        (_, at) => `{"ID":${String(at)},"Title":"T","Long":${list}}`,
+      );
+    for (const format of ["json", "jsonl"] as const) {
+      const written = (records: number): Buffer => {
+        const lines = file(records);
+        return Buffer.from(
+          format === "json" ? `[${lines.join(",")}]` : lines.join("\n"),
+        );
+      };
+      await readsThenFails(signal, {
+        reads: { file: written(2), saves: 2 },
+        fails: [written(500)],
+        code: "too_many_cells",
+        format,
+        more: { skip: ["Long"] },
+      });
+    }
+  });
+
+  it("refuses a record of more than 250000 values alone, from a cell and from a JSON file", async ({
+    signal,
+  }) => {
+    const list = `[${"0,".repeat(250_000)}0]`;
+    for (const [format, content] of [
+      ["csv", `ID,Title,Tags\n1,Dune,"${list}"\n2,Emma,\n`],
+      [
+        "json",
+        `[{"ID":"1","Title":"Dune","Tags":${list}},{"ID":"2","Title":"Emma"}]`,
+      ],
+    ] as const) {
+      const as = name("wide-record");
+      const made = await start(client, {
+        ...items(as),
+        content,
+        format,
+        confirm: true,
+      });
+      const ended = await settled(client, made.id, ["completed"], signal);
+      expect(ended.report, format).toMatchObject({ created: 1 });
+      expect(ended.report!.refused, format).toHaveLength(1);
+      expect(ended.report!.refused![0]!.reasons.join(" "), format).toContain(
+        "more than 250000 values",
+      );
+      const saved = await itemsOf(client, book, sourceOf(book, as));
+      expect(saved.map((item) => item.source_id)).toEqual(["2"]);
+    }
+  });
+
+  it("fails an import that would hold more than 1073741824 bytes in memory with too_much_text and saves nothing", async ({
+    signal,
+  }) => {
+    // Every record of this file takes room for each of its links, and no record of the file that reads does.
+    const links: string[] = [];
+    for (let at = 0; at < 12; at += 1) {
+      const id = `xfer-held-${String(at)}`;
+      const made = await client.registerEdgeType({
+        id,
+        cardinality: "many-to-many",
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      links.push(`Linked=${id}:${book}`);
+    }
+    const file = (records: number, linked: string): Buffer =>
+      Buffer.from(
+        `ID,Title,Linked\n${Array.from(
+          { length: records },
+          (_, at) => `${String(at)},T,${linked}`,
+        ).join("\n")}\n`,
+      );
+    await readsThenFails(signal, {
+      reads: { file: file(3, ""), saves: 3 },
+      fails: [file(100_000, "T")],
+      code: "too_much_text",
+      format: "csv",
+      more: { links },
     });
   });
 
@@ -746,6 +878,166 @@ describe("the file a transfer reads", () => {
         outcome: "new",
       });
     }
+  });
+
+  it("shows a long key and long values cut in the preview and the report, and saves and matches them whole", async ({
+    signal,
+  }) => {
+    const type = "user.xfer-long";
+    const registered = await client.registerType({
+      id: type,
+      fields: { title: { type: "string" }, parts: { type: "object" } },
+    });
+    expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
+    const shown = (text: string) => `${text.slice(0, 200)}…`;
+    const [key, other] = ["k", "o"].map((letter) => letter.repeat(1000)) as [
+      string,
+      string,
+    ];
+    const record = (id: string, letter: string) => ({
+      ID: id,
+      title: letter.repeat(1000),
+      parts: { all: Array.from({ length: 300 }, () => letter) },
+    });
+    const as = name("long");
+    const asked = (letter: string) => ({
+      type,
+      name: as,
+      match_key: "ID",
+      content: JSON.stringify([record(key, letter), record(other, letter)]),
+      format: "json" as const,
+    });
+    const values = (letter: string) => ({
+      title: shown(record(key, letter).title),
+      parts: shown(JSON.stringify(record(key, letter).parts)),
+    });
+
+    const first = await start(client, asked("a"));
+    const added = await settled(client, first.id, ["previewed"], signal);
+    expect(added.preview!.samples[0]).toMatchObject({
+      key: shown(key),
+      values: values("a"),
+    });
+    expect(added.preview!.records[0]!.key).toBe(shown(key));
+    await client.confirmTransfer(first.id);
+    await settled(client, first.id, ["completed"], signal);
+    const saved = await itemsOf(client, type, sourceOf(type, as));
+    const held = saved.find((item) => item.source_id === key)!;
+    const { title, parts } = record(key, "a");
+    expect(held.properties).toEqual({ title, parts });
+
+    const second = await start(client, asked("b"));
+    const changed = await settled(client, second.id, ["previewed"], signal);
+    expect(changed.preview!.counts).toMatchObject({ new: 0, changed: 2 });
+    const fields = (["title", "parts"] as const).map((field) => ({
+      field,
+      in_marfa: values("a")[field],
+      from_file: values("b")[field],
+    }));
+    expect(changed.preview!.records[0]).toMatchObject({
+      key: shown(key),
+      changes: fields,
+    });
+    const edited = await client.updateItem(held.id, {
+      version: 1,
+      properties: { title: "Edited" },
+    });
+    expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+    await client.confirmTransfer(second.id);
+    const ended = await settled(client, second.id, ["completed"], signal);
+    expect(ended.report!.updated).toBe(1);
+    expect(
+      ended.report!.changed_since_preview!.map((mark) => mark.key),
+    ).toEqual([shown(key)]);
+    const after = await itemsOf(client, type, sourceOf(type, as));
+    expect(
+      after.find((item) => item.source_id === other)!.properties.title,
+    ).toBe("b".repeat(1000));
+  });
+
+  it("ends the lists of a preview and a report where they come to 8388608 bytes, and still counts every record", async ({
+    signal,
+  }) => {
+    const limit = 8_388_608;
+    // One text that every cell shares, of characters that each take six bytes in JSON.
+    const text = "_x0001_".repeat(199);
+    const file = (headers: string[], rows: (at: number) => string[]) => {
+      const cells = (of: string[]) => `<row>${of.join("")}</row>`;
+      const header = headers.map((name) => `<c t="str"><v>${name}</v></c>`);
+      const body = Array.from({ length: 200 }, (_, at) => cells(rows(at)));
+      return workbook(
+        { Books: [] },
+        {
+          "xl/sharedStrings.xml": `<sst><si><t>${text}</t></si></sst>`,
+          "xl/worksheets/sheet1.xml": `<worksheet><sheetData>${cells(header)}${body.join("")}</sheetData></worksheet>`,
+        },
+      );
+    };
+    const long = '<c t="s"><v>0</v></c>';
+    const size = (entries: unknown) =>
+      Buffer.byteLength(JSON.stringify(entries));
+
+    // No cell is a number, so each record is refused with a reason for each column.
+    const headers = Array.from({ length: 64 }, (_, at) => `n${String(at)}`);
+    const refused = await start(client, {
+      new_table: "Numbers",
+      kinds: Object.fromEntries(headers.map((header) => [header, "number"])),
+      blob: await upload(
+        client,
+        file(headers, () => headers.map(() => long)),
+        XLSX_MIME,
+      ),
+      format: "xlsx",
+    });
+    const { preview } = await settled(
+      client,
+      refused.id,
+      ["previewed"],
+      signal,
+    );
+    const entry = size(preview!.records[0]);
+    expect(preview).toMatchObject({
+      counts: { refused: 200 },
+      records_total: 200,
+      records_listed: false,
+    });
+    expect(size(preview!.records)).toBeLessThan(limit + 200);
+    expect(size(preview!.records)).toBeGreaterThan(limit - 2 * entry);
+    await client.confirmTransfer(refused.id);
+    const { report } = await settled(client, refused.id, ["completed"], signal);
+    expect(report!.totals!.refused).toBe(200);
+    expect(size(report!.refused)).toBeLessThan(limit + 200);
+    expect(size(report!.refused)).toBeGreaterThan(limit - 2 * entry);
+
+    // Each sample holds a text for each of its fields.
+    const fields = Array.from({ length: 1600 }, (_, at) => `f${String(at)}`);
+    const type = "user.xfer-wide";
+    const registered = await client.registerType({
+      id: type,
+      fields: Object.fromEntries(
+        fields.map((field) => [field, { type: "string" as const }]),
+      ),
+    });
+    expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
+    const sampled = await start(client, {
+      type,
+      name: name("wide"),
+      match_key: "ID",
+      blob: await upload(
+        client,
+        file(["ID", ...fields], (at) => [
+          `<c><v>${String(at)}</v></c>`,
+          ...fields.map(() => long),
+        ]),
+        XLSX_MIME,
+      ),
+      format: "xlsx",
+    });
+    const wide = await settled(client, sampled.id, ["previewed"], signal);
+    await client.cancelTransfer(sampled.id);
+    expect(wide.preview!.counts.new).toBe(200);
+    expect(wide.preview!.samples).toHaveLength(4);
+    expect(size(wide.preview!.samples)).toBeLessThan(limit);
   });
 
   it("quotes the first 200 characters of a long value in a record's reasons", async ({

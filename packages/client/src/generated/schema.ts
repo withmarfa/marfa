@@ -12055,7 +12055,7 @@ export interface components {
              */
             position: string;
             /**
-             * @description The record's match key, or `null` when the import has none.
+             * @description The record's match key, or `null` when the import has none. A key of more than 200 characters is cut to its first 200 and an ellipsis.
              * @example D-1007
              */
             key: string | null;
@@ -12142,7 +12142,7 @@ export interface components {
                  */
                 date_layouts: string[];
             }[];
-            /** @description The first new records, up to 5, with their values. */
+            /** @description The first new records with their values, up to 5, and fewer where they come to more than 8 MiB of JSON. */
             samples: {
                 /**
                  * @description Where the record is in the file.
@@ -12150,16 +12150,16 @@ export interface components {
                  */
                 position: string;
                 /**
-                 * @description The record's match key, or `null`.
+                 * @description The record's match key, or `null`. A key of more than 200 characters is cut to its first 200 and an ellipsis.
                  * @example D-1001
                  */
                 key: string | null;
-                /** @description The values the new record would hold. */
+                /** @description The values the new record would hold. A text of more than 200 characters, or a list or an object of more than 200 in JSON, is given as its first 200 and an ellipsis. */
                 values: {
                     [key: string]: unknown;
                 };
             }[];
-            /** @description What would happen to each record, in the file's order, up to the first 1,000. */
+            /** @description What would happen to each record, in the file's order, up to the first 1,000, and fewer where they come to more than 8 MiB of JSON. */
             records: {
                 /**
                  * @description Where the record is in the file.
@@ -12167,7 +12167,7 @@ export interface components {
                  */
                 position: string;
                 /**
-                 * @description The record's match key, or `null`.
+                 * @description The record's match key, or `null`. A key of more than 200 characters is cut to its first 200 and an ellipsis.
                  * @example D-1001
                  */
                 key: string | null;
@@ -12183,9 +12183,9 @@ export interface components {
                      * @example amount
                      */
                     field: string;
-                    /** @description The value Marfa holds now. */
+                    /** @description The value Marfa holds now. A text of more than 200 characters, or a list or an object of more than 200 in JSON, is given as its first 200 and an ellipsis. */
                     in_marfa?: unknown;
-                    /** @description The value the file gives. */
+                    /** @description The value the file gives. A text of more than 200 characters, or a list or an object of more than 200 in JSON, is given as its first 200 and an ellipsis. */
                     from_file?: unknown;
                 }[];
                 /**
@@ -12202,7 +12202,7 @@ export interface components {
             }[];
             /** @description How many records the file holds, which `records` may list only in part. */
             records_total: number;
-            /** @description `true` if `records` lists every record, `false` if it stops at 1,000. */
+            /** @description `true` if `records` lists every record, `false` if it stops before the last one. */
             records_listed: boolean;
             /** @description How many links would change. Present when the import has links. */
             link_counts?: {
@@ -12326,7 +12326,7 @@ export interface components {
              */
             table_maybe?: string | null;
             undo?: components["schemas"]["TransferUndo"] & unknown;
-            /** @description How many records each list holds in all, which a list may show only in part. */
+            /** @description How many records each list holds in all. A list shows up to its first 1,000, and fewer where the lists come to more than 8 MiB of JSON between them. */
             totals?: {
                 /** @description How many records are in `refused`. */
                 refused: number;

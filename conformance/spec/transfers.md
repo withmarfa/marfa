@@ -216,15 +216,37 @@ If the styles, shared texts, sheets and names of an Excel file would take more t
 
 ### `transfers/workbook-text-limit`
 
-If a tag or the text of a cell in an Excel file is longer than 2097152 bytes, then the server MUST end the transfer as `failed` with the error code `workbook_too_big` and save no record.
+If a tag, the text of a cell or the text of a name in an Excel file is longer than 2097152 bytes as the file writes it, with any tags and comments inside the text, then the server MUST end the transfer as `failed` with the error code `workbook_too_big` and save no record.
 
-**Tests:** `compliance/transfers-edges.test.ts › fails a workbook with a cell of more than 2097152 bytes with workbook_too_big and saves nothing`.
+**Tests:** `compliance/transfers-edges.test.ts › reads a workbook with a tag or a cell of 2097152 bytes, and fails one with a byte more with workbook_too_big and saves nothing`, `› counts the comments inside the text of a cell or a name of a workbook with the text`.
 
 ### `transfers/json-values-limit`
 
 If the cells of a file that go to a field or a column, and the values inside the JSON lists and objects that the text of those cells holds, come to more than 5000000, then the server MUST end the transfer as `failed` with the error code `too_many_cells` and save no record.
 
 **Tests:** `compliance/transfers-edges.test.ts › fails a file whose cells hold more than 5000000 values in their JSON lists with too_many_cells and saves nothing`.
+
+### `transfers/json-file-values-limit`
+
+If the values in a JSON or JSON Lines file, counting each field of a record and each value inside its lists and objects but not the record itself, come to more than 5000000, then the server MUST end the transfer as `failed` with the error code `too_many_cells` and save no record.
+
+**Tests:** `compliance/transfers-edges.test.ts › fails a JSON or JSON Lines file of more than 5000000 values with too_many_cells and saves nothing`.
+
+### `transfers/record-values-limit`
+
+If the cells of one record that go to a field or a column, and the values inside their lists and objects, come to more than 250000, then the server MUST list that record alone as refused.
+
+**Reason:** a record is sent whole, and the server holds it a few times over while it writes it.
+
+**Tests:** `compliance/transfers-edges.test.ts › refuses a record of more than 250000 values alone, from a cell and from a JSON file`.
+
+### `transfers/memory-limit`
+
+If an import and the previews that are open would hold more than 1073741824 bytes in memory between them once the file is read, then the server MUST end the transfer as `failed` with the error code `too_much_text` and save no record.
+
+**Reason:** what an import holds can be many times its file, and a server on a small machine keeps serving while it holds a preview.
+
+**Tests:** `compliance/transfers-edges.test.ts › fails an import that would hold more than 1073741824 bytes in memory with too_much_text and saves nothing`.
 
 ### `transfers/error-message-cut`
 
@@ -299,6 +321,38 @@ When an import names a column by a header as the preview shows it cut, and one h
 **Reason:** a person picks a column from the preview, which is where an app reads the headers from.
 
 **Tests:** `compliance/transfers-edges.test.ts › shows a long header cut in the preview, and maps, skips and matches a column by the header as it is shown`.
+
+### `transfers/preview-key-cut`
+
+If a record's key is longer than 200 characters, then the server MUST show its first 200 characters and an ellipsis in the preview and in the report.
+
+**Tests:** `compliance/transfers-edges.test.ts › shows a long key and long values cut in the preview and the report, and saves and matches them whole`.
+
+### `transfers/preview-value-cut`
+
+If a text in a preview's `samples` or `changes` is longer than 200 characters, or a list or an object there is longer than 200 characters as JSON, then the server MUST show its first 200 characters and an ellipsis in its place.
+
+**Tests:** `compliance/transfers-edges.test.ts › shows a long key and long values cut in the preview and the report, and saves and matches them whole`.
+
+### `transfers/preview-cut-whole-written`
+
+When an import whose preview shows a key or a value cut is confirmed, the server MUST match by the whole key and save the whole value.
+
+**Tests:** `compliance/transfers-edges.test.ts › shows a long key and long values cut in the preview and the report, and saves and matches them whole`.
+
+### `transfers/preview-size`
+
+If the entries of a preview's `records` or `samples` would come to more than 8388608 bytes of JSON, then the server MUST end that list before the entry that passes it.
+
+**Reason:** a preview is held, stored and answered whole, each time it is read.
+
+**Tests:** `compliance/transfers-edges.test.ts › ends the lists of a preview and a report where they come to 8388608 bytes, and still counts every record`.
+
+### `transfers/report-size`
+
+If the entries of a report's lists of records would come to more than 8388608 bytes of JSON between them, then the server MUST end the lists before the entry that passes it.
+
+**Tests:** `compliance/transfers-edges.test.ts › ends the lists of a preview and a report where they come to 8388608 bytes, and still counts every record`.
 
 ### `transfers/new-table-kinds`
 
