@@ -194,29 +194,26 @@ pub(crate) struct Expected {
     pub source: String,
     pub host: String,
     pub paused: bool,
-    pub from: Option<String>,
+    pub from: Option<Stamp>,
 }
 
 pub(crate) fn expected(tx: &Transaction<'_>) -> Result<Vec<Expected>> {
     let mut statement = tx.prepare_cached(
-        "SELECT c.plugin, c.source, h.name, c.expected_from FROM plugin_connectors AS c \
+        "SELECT c.plugin, c.source, h.name, c.paused, c.expected_from FROM plugin_connectors AS c \
          JOIN connector_hosts AS h ON h.id = c.host_id ORDER BY c.plugin",
     )?;
     let rows = statement.query_map([], |row| {
-        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        let from: Option<String> = row.get(4)?;
+        Ok(Expected {
+            plugin: row.get(0)?,
+            source: row.get(1)?,
+            host: row.get(2)?,
+            paused: row.get(3)?,
+            // A time that does not read is one connector's, and must not end the check of every other.
+            from: from.and_then(|from| Stamp::read(&from).ok()),
+        })
     })?;
-    let mut found = Vec::new();
-    for row in rows {
-        let (plugin, source, host, from): (String, String, String, Option<String>) = row?;
-        found.push(Expected {
-            paused: chosen(tx, &plugin)?.paused,
-            plugin,
-            source,
-            host,
-            from,
-        });
-    }
-    Ok(found)
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub(crate) fn expect_from(tx: &Transaction<'_>, source: &str, at: &str) -> Result<()> {

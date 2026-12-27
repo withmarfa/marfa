@@ -192,20 +192,18 @@ pub fn concerns(tx: &Transaction<'_>, at: &str) -> Result<Vec<Concern>> {
     let now = Stamp::read(at)?;
     // Setting a clock right moves it back by seconds, and word that came just before then still counts.
     let ahead = now.plus_ms(BEHIND_MS)?;
-    let silent = |heard: &[Option<&str>]| -> Result<bool> {
-        let mut latest = None;
-        for at in heard.iter().flatten() {
-            let at = Stamp::read(at)?;
-            if at <= ahead {
-                latest = latest.max(Some(at));
-            }
-        }
-        Ok(latest.is_none_or(|latest| now.ms() - latest.ms() > housekeeping::DAY_MS))
+    let silent = |heard: &[Option<Stamp>]| {
+        heard
+            .iter()
+            .flatten()
+            .filter(|at| **at <= ahead)
+            .max()
+            .is_none_or(|latest| now.ms() - latest.ms() > housekeeping::DAY_MS)
     };
     let mut found = Vec::new();
     for expected in super::connector_control::expected(tx)? {
         let Some(registration) = store::of_source(tx, &expected.source)? else {
-            if !expected.paused && silent(&[expected.from.as_deref()])? {
+            if !expected.paused && silent(&[expected.from]) {
                 found.push(Concern {
                     reference: expected.plugin.clone(),
                     name: expected.plugin,
@@ -230,13 +228,14 @@ pub fn concerns(tx: &Transaction<'_>, at: &str) -> Result<Vec<Concern>> {
             reasons.push(Reason::Problems(problems));
         }
         let reported = store::last_reported_by(tx, &registration.id, ahead)?;
+        let read = |at: Option<&str>| at.map(Stamp::read).transpose();
         let heard = [
-            expected.from.as_deref(),
-            Some(registration.registered_at.as_str()),
-            registration.last_heartbeat_at.as_deref(),
-            reported.as_deref(),
+            expected.from,
+            read(Some(&registration.registered_at))?,
+            read(registration.last_heartbeat_at.as_deref())?,
+            read(reported.as_deref())?,
         ];
-        if !expected.paused && silent(&heard)? {
+        if !expected.paused && silent(&heard) {
             reasons.push(Reason::Quiet);
         }
         if !reasons.is_empty() {

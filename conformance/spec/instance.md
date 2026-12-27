@@ -72,7 +72,7 @@ While a plugin's connector is assigned to a host and is not paused, its source h
 
 ### `instance/attention-connector-unassigned`
 
-While a plugin's connector is assigned to no host, the server MUST leave the connector out of `GET /attention`.
+While a plugin's connector is assigned to no host, the server MUST NOT include an entry of kind `connector` for it in `GET /attention`.
 
 **Reason:** the owner expects a connector no host has to do nothing, and no key can report a run that would clear its last failure.
 

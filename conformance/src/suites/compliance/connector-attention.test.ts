@@ -13,6 +13,7 @@ import {
   jumpClock,
   MINUTE_MS,
 } from "../../utils/moved-clock.js";
+import { withInstanceDatabase } from "../../utils/instance-database.js";
 import { linkedHost } from "../../utils/plugin-connector.js";
 import {
   connectorOn,
@@ -342,6 +343,25 @@ it("lists a connector with no registration by its plugin, once a day has passed 
   expect(await said(held.plugin)).toEqual(unstarted);
   await assign(held, null);
   expect(await said(held.plugin)).toBeUndefined();
+});
+
+it("judges each connector when the times in another's record do not read", async () => {
+  const unread = await connectorOn(server, "Unread");
+  const reads = await connectorOn(server, "Reads");
+  for (const held of [unread, reads]) {
+    await run(held.client, held.id, "failed", "Service unavailable.");
+  }
+  const failed = { description: "The last run failed: Service unavailable." };
+  withInstanceDatabase(server.sqlitePath, (db) => {
+    db.prepare(
+      "UPDATE plugin_connectors SET run_requested_at = 'soon', expected_from = 'soon' WHERE plugin = ?",
+    ).run(unread.plugin);
+  });
+  expect(await said(reads.id)).toMatchObject(failed);
+  expect(await said(unread.id)).toMatchObject(failed);
+  // The list is the whole server's, and other reads of this record refuse.
+  const removed = await owner.removePlugin(unread.plugin);
+  expect(removed.status, JSON.stringify(removed.error)).toBe(200);
 });
 
 it("ends the error of a connector's last run as a sentence, whatever it ends with", async () => {

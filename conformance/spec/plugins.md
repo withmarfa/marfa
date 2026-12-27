@@ -1216,7 +1216,7 @@ If the server cannot read the record or the declared settings of one plugin's co
 
 **Reason:** one record that a hand edit or a fault left unreadable does not hide what else needs the owner.
 
-**Tests:** `compliance/connector-settings.test.ts › lists every other entry when the record or settings of one plugin's connector do not read, the unreadable secret of a connector that reads among them`.
+**Tests:** `compliance/connector-settings.test.ts › lists every other entry when the record or settings of one plugin's connector do not read, the unreadable secret of a connector that reads among them`, `compliance/connector-attention.test.ts › judges each connector when the times in another's record do not read`.
 
 ## A connector's sign-in
 

@@ -7098,7 +7098,7 @@ export interface components {
              * @enum {string}
              */
             kind: "health" | "job" | "connector" | "folder" | "key" | "webhook" | "backup" | "setting" | "clock" | "fault" | "file" | "unavailable";
-            /** @description A component, job, connector, plugin, folder, key or webhook ID, an unanswered check, a backup concern like `store`, a secret to set, `clock_ahead` or `clock_behind`, a fault's kind and place, like `database:POST /items/{id}`, `damaged`, or `other`. */
+            /** @description A component, job, connector, folder, key or webhook ID, a plugin's name, an unanswered check, a backup concern like `store`, a secret to set, `clock_ahead` or `clock_behind`, a fault's kind and place (`database:GET /items`), `damaged`, or `other`. */
             reference: string;
             /** @description A short name for the concern. */
             title: string;

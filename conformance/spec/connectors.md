@@ -986,7 +986,7 @@ When the connector's own key or a caller authorized by `connectors.manage` or lo
 
 ### `connectors/runs-newest-first`
 
-When the server lists runs, the server MUST list the run reported last first, in the order the server recorded them, whatever their `reported_at`.
+When the server lists runs, the server MUST list them from the one it recorded last to the one it recorded first, whatever their `reported_at`.
 
 **Reason:** a clock that ran ahead for a moment dates a run later than the runs reported after it, and the last run is what says whether the connector works.
 
@@ -1786,7 +1786,7 @@ If a key sends a request to an operation under `/connectors/{id}` that names an 
 
 If a caller sends `POST /connectors/{id}/runs` naming an ID no connector has, with a body whose declared fields fit the declaration and that names a run that finishes before it starts, names a time whose UTC year is outside 0000 to 9999, or carries a top-level field the operation does not declare, then the server MUST answer `404 connector_not_found`.
 
-**Reason:** a run is reported for the registration the key made, and the server looks for that registration before it judges what the run says, as it does under `/connectors/{id}` for a registration the key does not hold.
+**Reason:** a run is reported for the registration the key holds, and the server looks for that registration before it judges what the run says, as it does under `/connectors/{id}` for a registration the key does not hold.
 
 **Tests:** `compliance/connector-check-order.test.ts › answers another key's 403 before the checks its body meets once the key is the connector's own`, `› answers the key's 403 and the registration's 404 before a field the door does not declare`.
 
@@ -1812,7 +1812,7 @@ When `GET /connectors`, `GET /connectors/{id}`, `POST /connectors` or `GET /conn
 
 ### `connectors/problems-type-not-written`
 
-While a connector's current key does not hold write on the type of one of the connector's kinds that an enabled kind lands on, when `GET /connectors`, `GET /connectors/{id}` or `POST /connectors` returns the registration that key made, the server MUST include in `problems`, before the source's own, an entry with the key `type_not_written:` followed by the type's ID and a message that says first what the owner does to give the connector the type and then why the key does not hold it.
+While a connector's current key does not hold write on the type of one of the connector's kinds that an enabled kind lands on, when `GET /connectors`, `GET /connectors/{id}` or `POST /connectors` returns the registration that key holds, the server MUST include in `problems`, before the source's own, an entry with the key `type_not_written:` followed by the type's ID and a message that says first what the owner does to give the connector the type and then why the key does not hold it.
 
 **Reason:** the way out depends on the cause. Where the plugin did not bring the type the instance holds, or the instance does not hold the type, the plugin has to bring it. Where the plugin did bring it, a new key holds it (`plugins/host-mint-holds`), and a host mints one after the owner revokes the key. The action comes first so that the attention list, which cuts a long problem (`instance/attention-problem-cut`), keeps it. The entry is the server's own, so the source's state document does not hold it.
 

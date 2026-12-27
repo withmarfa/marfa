@@ -233,6 +233,9 @@ stays because that thing is what it checks.
   a database edited by hand moves a sealed value. It also damages one plugin
   connector's record and another's stored manifest while the server is
   stopped, because no operation stores either unreadable.
+- `compliance/connector-attention.test.ts` writes times that do not read into one
+  plugin connector's record while the server runs, because no operation stores
+  one.
 - `compliance/type-conflicts.test.ts` writes a stored type definition. Only a
   build that ships a field on a type, below which a registered type declares the
   field in another shape, holds a conflict: every door and a restore refuse one,
