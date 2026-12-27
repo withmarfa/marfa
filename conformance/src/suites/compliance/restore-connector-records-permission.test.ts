@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { v7 as uuidv7 } from "uuid";
-import type { MarfaClient } from "../../client/api.js";
+import { MarfaClient } from "../../client/api.js";
 import {
   archiveLines,
   blobHash,
@@ -92,6 +92,8 @@ function archiveWith(lines: (id: string) => unknown[]): {
         },
       ],
       [{ data, mime_type: "text/plain" }],
+      [],
+      (manifest) => ({ ...manifest, connector_purged_link_count: 0 }),
     ),
     "instance",
     () => ndjson(lines(id)),
@@ -104,6 +106,7 @@ function expectRefused(
   states: string[],
   agreements: string[],
   types: string[] = [],
+  purgedLinks: string[] = [],
 ): void {
   expect(answer.status, JSON.stringify(answer.error)).toBe(403);
   const { error } = answer.error as {
@@ -117,6 +120,7 @@ function expectRefused(
     connector_mappings: [],
     connector_states: states,
     connector_agreements: agreements,
+    connector_purged_links: purgedLinks,
     connector_types: types,
   });
 }
@@ -228,6 +232,114 @@ describe("a restore's connector state and agreements, and connectors.manage", ()
     expect(await agreedOn([item])).toEqual({ [item]: { link: "held" } });
     const kept = await connector.client.getConnectorState(connector.id);
     expect(kept.data.state).toEqual({ cursor: "held" });
+  });
+
+  it("refuses an app without connectors.manage an archive that would store a purged link, and restores one whose purged links are of items the archive carries or of ones the instance has kept", async () => {
+    const purged = uuidv7();
+    const held = (...of: ((id: string) => string)[]) =>
+      archiveWith((id) =>
+        of.map((named) => ({
+          connector_purged_link: {
+            source: connector.source,
+            item_id: named(id),
+            link: "record-1",
+            purged_at: "2026-01-02T03:04:05.678Z",
+          },
+        })),
+      );
+    const adding = held(
+      (id) => id,
+      () => purged,
+    );
+    expectRefused(
+      await (await app(BACKUPS_ONLY)).restoreArchive(adding.archive),
+      [],
+      [],
+      [],
+      [connector.source],
+    );
+    await expectNothingWritten(adding.id, adding.hash);
+    const listed = async () =>
+      (await connector.client.listPurgedLinks(connector.id)).data.data.map(
+        (row) => row.item_id,
+      );
+    expect(await listed()).toEqual([]);
+
+    const restored = await (
+      await app(WITH_CONNECTORS)
+    ).restoreArchive(adding.archive);
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    expect(await listed()).toEqual([purged]);
+    const again = held(
+      (id) => id,
+      () => purged,
+    );
+    const repeated = await (
+      await app(BACKUPS_ONLY)
+    ).restoreArchive(again.archive);
+    expect(repeated.status, JSON.stringify(repeated.error)).toBe(200);
+    expect(repeated.data).toMatchObject({
+      imported: 1,
+      connector_purged_links_added: 0,
+      connector_purged_links_skipped: 2,
+    });
+  });
+
+  it("stores no purged link of an item the archive carries, though the instance holds that item under another ID and the archive's own is not written", async () => {
+    const [source, source_id, id] = [`moved-${fresh()}`, fresh(), uuidv7()];
+    const writer = await local(server).createKey({ label: source, source });
+    expect(writer.status, JSON.stringify(writer.error)).toBe(201);
+    const held = await new MarfaClient({
+      baseUrl: server.apiUrl,
+      apiKey: writer.data.key,
+    }).createItem({
+      type: "core.note",
+      source_id,
+      properties: { title: "held under another ID" },
+    });
+    expect(held.status, JSON.stringify(held.error)).toBe(201);
+    const purgedLink = {
+      source: `planted-${fresh()}`,
+      item_id: id,
+      link: "record-1",
+      purged_at: "2026-01-02T03:04:05.678Z",
+    };
+    const archive = editLineFile(
+      itemsArchive(
+        [
+          {
+            id,
+            type: "core.note",
+            source,
+            source_id,
+            properties: { title: "archived" },
+          },
+        ],
+        [],
+        [],
+        (manifest) => ({ ...manifest, connector_purged_link_count: 0 }),
+      ),
+      "instance",
+      () => ndjson([{ connector_purged_link: purgedLink }]),
+    );
+    for (const scope of [BACKUPS_ONLY, WITH_CONNECTORS]) {
+      const restored = await (await app(scope)).restoreArchive(archive);
+      expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+      expect(restored.data).toMatchObject({
+        imported: 0,
+        duplicates: 1,
+        connector_purged_links_added: 0,
+        connector_purged_links_skipped: 1,
+      });
+      expect((await everything.getItem(id)).status).toBe(404);
+    }
+    const kept = archiveLines(
+      (await everything.exportArchive()).data,
+      "instance",
+    ).flatMap((line) =>
+      "connector_purged_link" in line ? [line.connector_purged_link] : [],
+    );
+    expect(kept).not.toContainEqual(purgedLink);
   });
 
   it("names each source once, in order, and at most 100 sources of agreements", async () => {

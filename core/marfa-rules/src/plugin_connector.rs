@@ -915,7 +915,15 @@ pub fn default_faults(
                 entry.fields = connector::identity(own_type, own_type, catalog);
             }
             if entry.enabled {
-                connector::judge_entry(own_type, &entry, &at, catalog, &may_write, &mut problems);
+                connector::judge_entry(
+                    own_type,
+                    &entry,
+                    None,
+                    &at,
+                    catalog,
+                    &may_write,
+                    &mut problems,
+                );
             }
         }
     }

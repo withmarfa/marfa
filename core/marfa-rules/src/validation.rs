@@ -406,6 +406,11 @@ pub fn of_kind(kind: &str, value: &Value) -> bool {
     matches!(field(kind, &Value::Null, value), Ok(None))
 }
 
+pub(crate) fn takes(definition: &Value, value: &Value) -> bool {
+    let kind = definition.get("type").and_then(Value::as_str);
+    kind.is_some_and(|kind| matches!(field(kind, definition, value), Ok(None)))
+}
+
 fn field(kind: &str, definition: &Value, value: &Value) -> Result<Option<Problem>, RuleError> {
     let expected = |kind| {
         Some(Problem::new(

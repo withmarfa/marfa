@@ -151,6 +151,11 @@ describe("a revoked key", () => {
         { item_ids: [row.data.item.id] },
       ],
       ["GET", "/connectors/{id}/agreements", `${base}/agreements`],
+      [
+        "GET",
+        "/connectors/{id}/agreements/purged",
+        `${base}/agreements/purged`,
+      ],
       ["POST", "/connectors/{id}/endpoints", `${base}/endpoints`, {}],
       ["GET", "/connectors/{id}/endpoints", `${base}/endpoints`],
       [
@@ -210,7 +215,7 @@ describe("a revoked key", () => {
     const successorRegistration = await next.registerConnector({
       name: `${ctx.runId} successor`,
     });
-    expect(successorRegistration.status).toBe(201);
+    expect(successorRegistration.status).toBe(200);
     stateful.push(successorRegistration.data.id);
     expect(
       (await next.getConnectorState(successorRegistration.data.id)).data.state,

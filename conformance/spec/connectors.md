@@ -1,16 +1,16 @@
 # Connectors
 
-A connector is a program outside the server that has a connector registration: it registers under the key a connector host minted for an installed plugin's connector, heartbeats, reports its runs, holds its registration so that one process at a time replaces its state or writes its agreements, and keeps what it needs to resume on the instance. The connector's own key is the key its registration was made under. An app or a script that acts with a key or through OAuth but has no registration is not a connector. A plugin's connector runs on a connector host, which mints that key, as `plugins.md` says.
+A connector is a program outside the server that has a connector registration: it registers under the key a connector host minted for an installed plugin's connector, heartbeats, reports its runs, holds its registration so that one process at a time replaces its state or writes its agreements, and keeps what it needs to resume on the instance. The connector's own key is the key its registration is under, which is the last key that registered it. An app or a script that acts with a key or through OAuth but has no registration is not a connector. A plugin's connector runs on a connector host, which mints that key, as `plugins.md` says.
 
-The source-owned inbound endpoints a current registration exposes are `inbound-webhooks.md`'s. The error envelope and the codes are `errors.md`'s, and the settings named here are `instance.md`'s.
+A connector's inbound endpoints are `inbound-webhooks.md`'s. The error envelope and the codes are `errors.md`'s, and the settings named here are `instance.md`'s.
 
 ## Registering
 
-A registration belongs to one key, and a key holds one. Only the key a connector host minted for an installed plugin's connector registers. Local authority and app tokens register nothing, and an owner's browser session reaches no door this chapter states. `POST /connectors` judges the credential, the body, then whether a connector host minted the key.
+A source has one registration, under one key at a time, and a later key for the source takes it over when it registers. Only the key a connector host minted for an installed plugin's connector registers. Local authority and app tokens register nothing, and an owner's browser session reaches no door this chapter states. `POST /connectors` judges the credential, the body, then whether a connector host minted the key.
 
 ### `connectors/register-created`
 
-When the key a connector host minted for an installed plugin's connector, holding no registration, sends `POST /connectors` with a `name`, the server MUST answer `201` with the registration's `id`, `key_id`, `source`, `name`, `description`, `registered_at`, `updated_at`, `last_heartbeat_at`, `read_only_types`, `last_run`, `hold_expires_at` and `host_sandbox` as `plugins/host-sandbox-current` gives it.
+When the key a connector host minted for an installed plugin's connector whose source has no registration sends `POST /connectors` with a `name`, the server MUST answer `201` with the registration's `id`, `key_id`, `source`, `name`, `description`, `registered_at`, `updated_at`, `last_heartbeat_at`, `read_only_types`, `last_run`, `hold_expires_at` and `host_sandbox` as `plugins/host-sandbox-current` gives it.
 
 **Tests:** `compliance/connectors.test.ts › registers the key as a connector and lists it`.
 
@@ -98,23 +98,23 @@ If the server refuses `POST /connectors`, then the server MUST NOT record a `con
 
 ### `connectors/register-repeat`
 
-When the key a connector host minted, holding a registration, sends `POST /connectors`, the server MUST answer `200` with the `id` of that registration.
+When the key a connector host minted for a source that has a registration sends `POST /connectors`, the server MUST answer `200` with the `id` of that registration.
 
-**Tests:** `compliance/connectors.test.ts › registers once per key, updating on repeat`.
+**Tests:** `compliance/connectors.test.ts › registers once per key, updating on repeat`, `compliance/connector-successor.test.ts › moves the source's one registration to the next key, with its runs and its heartbeat, renamed and without its hold`.
 
 ### `connectors/register-repeat-sets`
 
-When the key a connector host minted, holding a registration, sends `POST /connectors` with a `name` and a `description`, the server MUST replace the registration's name and description with them.
+When the key a connector host minted for a source that has a registration sends `POST /connectors` with a `name` and a `description`, the server MUST replace the registration's name and description with them.
 
-**Tests:** `compliance/connectors.test.ts › registers once per key, updating on repeat`.
+**Tests:** `compliance/connectors.test.ts › registers once per key, updating on repeat`, `compliance/connector-successor.test.ts › moves the source's one registration to the next key, with its runs and its heartbeat, renamed and without its hold`.
 
 ### `connectors/register-repeat-no-description`
 
-When the key a connector host minted, holding a registration, sends `POST /connectors` with no `description`, the server MUST clear the registration's description.
+When the key a connector host minted for a source that has a registration sends `POST /connectors` with no `description`, the server MUST clear the registration's description.
 
 **Reason:** a repeat is the new registration in full, so an omitted description is not kept from the old one.
 
-**Tests:** `compliance/connectors.test.ts › clears the description when a key registers again without one`.
+**Tests:** `compliance/connectors.test.ts › clears the description when a key registers again without one`, `compliance/connector-successor.test.ts › moves the source's one registration to the next key, with its runs and its heartbeat, renamed and without its hold`.
 
 ### `connectors/read-only-types-stored`
 
@@ -144,13 +144,13 @@ If `POST /connectors` names more than 1,000 entries in `read_only_types`, then t
 
 ### `connectors/read-only-types-repeat`
 
-When the key a connector host minted, holding a registration, sends `POST /connectors` with `read_only_types`, the server MUST replace the registration's `read_only_types` with them.
+When the key a connector host minted for a source that has a registration sends `POST /connectors` with `read_only_types`, the server MUST replace the registration's `read_only_types` with them.
 
-**Tests:** `compliance/connector-read-only.test.ts › stores the declared types, replaces them on a repeat and clears them when left out`.
+**Tests:** `compliance/connector-read-only.test.ts › stores the declared types, replaces them on a repeat and clears them when left out`, `compliance/connector-successor.test.ts › moves the source's one registration to the next key, with its runs and its heartbeat, renamed and without its hold`.
 
 ### `connectors/read-only-types-cleared`
 
-When the key a connector host minted, holding a registration, sends `POST /connectors` with no `read_only_types`, the server MUST answer the registration's `read_only_types` as `[]`.
+When the key a connector host minted for a source that has a registration sends `POST /connectors` with no `read_only_types`, the server MUST answer the registration's `read_only_types` as `[]`.
 
 **Reason:** a repeat is the new registration in full, so a connector that stops holding a type read only says so by leaving it out.
 
@@ -158,19 +158,19 @@ When the key a connector host minted, holding a registration, sends `POST /conne
 
 ### `connectors/register-repeat-registered-at`
 
-When the key a connector host minted, holding a registration, sends `POST /connectors`, the server MUST keep the registration's `registered_at`.
+When the key a connector host minted for a source that has a registration sends `POST /connectors`, the server MUST keep the registration's `registered_at`.
 
-**Tests:** `compliance/connectors.test.ts › registers once per key, updating on repeat`.
+**Tests:** `compliance/connectors.test.ts › registers once per key, updating on repeat`, `compliance/connector-successor.test.ts › moves the source's one registration to the next key, with its runs and its heartbeat, renamed and without its hold`.
 
 ### `connectors/register-repeat-updated-at`
 
-When the key a connector host minted, holding a registration, sends `POST /connectors`, the server MUST set the registration's `updated_at` to the time on its own clock at the write.
+When the key a connector host minted for a source that has a registration sends `POST /connectors`, the server MUST set the registration's `updated_at` to the time on its own clock at the write.
 
-**Tests:** `compliance/connectors.test.ts › registers once per key, updating on repeat`, `› stamps a repeat registration's updated_at with the server's clock at the write`.
+**Tests:** `compliance/connectors.test.ts › registers once per key, updating on repeat`, `› stamps a repeat registration's updated_at with the server's clock at the write`, `compliance/connector-successor.test.ts › moves the source's one registration to the next key, with its runs and its heartbeat, renamed and without its hold`.
 
 ### `connectors/register-concurrent`
 
-When one key sends `POST /connectors` twice at once and has no registration, the server MUST answer one `201` and one `200`, both with the same `id`.
+When one key sends `POST /connectors` twice at once and its source has no registration, the server MUST answer one `201` and one `200`, both with the same `id`.
 
 **Tests:** `compliance/connector-races.test.ts › answers one 201 and one 200, with one id, when a key registers twice at once`.
 
@@ -178,19 +178,47 @@ When one key sends `POST /connectors` twice at once and has no registration, the
 
 When a key registers, whether it is the first time or a repeat, the server MUST record a `connector.register` audit entry against the registration's id whose `details` carry the registration's `name` and whether the call created it as `created`.
 
-**Tests:** `compliance/connectors.test.ts › audits every registration and a removal, not a heartbeat or a run`.
+**Tests:** `compliance/connectors.test.ts › audits every registration and a removal, not a heartbeat or a run`, `compliance/connector-successor.test.ts › moves the source's one registration to the next key, with its runs and its heartbeat, renamed and without its hold`.
 
-### `connectors/register-successor`
+### `connectors/register-one-per-source`
 
-When the key a connector host minted for a plugin's connector after the host revoked its earlier key sends `POST /connectors`, the server MUST register it as a registration of its own, with an `id` and a `key_id` the revoked key's registration does not carry.
+The server MUST hold at most one registration for a source.
 
-**Reason:** a source is unique among live keys only, and a registration belongs to its key, so a successor does not take the revoked key's registration over.
+**Reason:** a connector host mints its connector a new key for each new version of its plugin, and the owner sees one connector and everything it ran, whichever key ran it.
 
-**Tests:** `compliance/connector-state.test.ts › hands the state and the agreements to the next key with the same source`.
+**Tests:** `compliance/connector-successor.test.ts › moves the source's one registration to the next key, with its runs and its heartbeat, renamed and without its hold`, `› keeps one registration as its connector moves to another host and its host is removed, and starts another once the plugin is installed again`.
+
+### `connectors/register-takes-over`
+
+When the key a connector host minted for a plugin's connector registers for a source whose registration is under another key, the server MUST answer the registration with its `key_id` as the ID of the key that registered.
+
+**Reason:** a source is unique among live keys, so the other key has ended.
+
+**Tests:** `compliance/connector-successor.test.ts › moves the source's one registration to the next key, with its runs and its heartbeat, renamed and without its hold`.
+
+### `connectors/register-takes-over-keeps`
+
+When a key takes a registration over, the server MUST keep the registration's runs and its `last_heartbeat_at`.
+
+**Tests:** `compliance/connector-successor.test.ts › moves the source's one registration to the next key, with its runs and its heartbeat, renamed and without its hold`.
+
+### `connectors/register-takes-over-hold`
+
+When a key takes a registration over, the server MUST end the hold the registration has.
+
+**Reason:** the process that took the hold has a key that ended, so it can neither renew the hold nor write under it.
+
+**Tests:** `compliance/connector-successor.test.ts › moves the source's one registration to the next key, with its runs and its heartbeat, renamed and without its hold`.
+
+### `connectors/register-takes-over-twice`
+
+When one key sends `POST /connectors` twice at once for a source whose registration is under another key, the server MUST answer both `200` with the `id` of that registration.
+
+**Tests:** `compliance/connector-successor.test.ts › answers 200 twice with the source's registration when its next key registers twice at once`.
 
 ### `connectors/register-source-binding-atomic`
 
-When a key registers a connector, the server MUST make its registration, its own source's inbound binding and the corresponding registration audit entry visible as one all-or-nothing result.
+When a key registers a connector, the server MUST make its registration, or its taking over of one, and the registration audit entry visible as one all-or-nothing result.
 
 **Tests:** `compliance/inbound-source-continuity.test.ts › survives an interrupted successor registration and a discarded committed reply on the same database`.
 
@@ -202,15 +230,9 @@ If a registration key is revoked or expired before its waiting registration oper
 
 ### `connectors/register-standing-no-write`
 
-If a registration key is revoked or expired before its waiting registration operation can write, then the server MUST preserve the prior registrations, source inbound binding and registration audit history.
+If a registration key is revoked or expired before its waiting registration operation can write, then the server MUST leave its source's registration and the registration audit history as they were.
 
 **Tests:** `compliance/inbound-source-continuity.test.ts › refuses registration when its key becomes %s while the writer is held`.
-
-### `connectors/register-successor-fresh`
-
-When a successor key registers for a source, the server MUST give it a registration with its own ID, heartbeat, runs and hold.
-
-**Tests:** `compliance/inbound-source-continuity.test.ts › survives an interrupted successor registration and a discarded committed reply on the same database`.
 
 ## Reading registrations
 
@@ -290,7 +312,7 @@ The server MUST name `connectors` among the `features` that `GET /` answers.
 
 ## Removing a registration
 
-Removing a source's current registration removes its inbound endpoints and deliveries, as `inbound-webhooks/endpoints-go-with-it` and `inbound-webhooks/deliveries-go-with-it` say. Removing an old registration after takeover preserves them.
+Removing a registration removes its inbound endpoints and deliveries, as `inbound-webhooks/endpoints-go-with-it` and `inbound-webhooks/deliveries-go-with-it` say.
 
 ### `connectors/delete-answer`
 
@@ -330,11 +352,11 @@ When a registration is removed and its key registers again, the server MUST NOT 
 
 ### `connectors/delete-keeps-state`
 
-When a registration is removed, the server MUST keep the state document and the agreements of its source.
+When a registration is removed, the server MUST keep the state document, the agreements and the purged links of its source.
 
 **Reason:** they belong to the source, which a later key can register under.
 
-**Tests:** `compliance/connector-state.test.ts › clears what a removed registration left, through a later registration of its source`.
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`, `compliance/connector-state.test.ts › clears what a removed registration left, through a later registration of its source`.
 
 ### `connectors/delete-concurrent`
 
@@ -360,9 +382,9 @@ Revoking a key removes nothing the connector registered, and nothing supervises 
 
 ### `connectors/revoked-registration-stays`
 
-When a key is revoked, the server MUST keep its registration, and answer it to a caller authorized by `connectors.manage` or local authority with the `key_id`, `source` and `last_heartbeat_at` it had.
+When a key is revoked, the server MUST keep its registration, and until another key takes it over answer it to a caller authorized by `connectors.manage` or local authority with the `key_id`, `source` and `last_heartbeat_at` it had.
 
-**Tests:** `compliance/connectors.test.ts › keeps a registration whose key was revoked, until the manager removes it`, `compliance/connector-codes.test.ts › answers 401 unauthorized to a revoked key on every door, and leaves its runs to the manager`.
+**Tests:** `compliance/connectors.test.ts › keeps a registration whose key was revoked, until the manager removes it`, `compliance/connector-codes.test.ts › answers 401 unauthorized to a revoked key on every door, and leaves its runs to the manager`, `compliance/connector-successor.test.ts › moves the source's one registration to the next key, with its runs and its heartbeat, renamed and without its hold`.
 
 ### `connectors/revoked-runs-stay`
 
@@ -374,7 +396,13 @@ When a key is revoked, the server MUST keep the runs its connector reported, and
 
 If a revoked key sends a request to any operation under `/connectors` that declares no `Content-Length` over the operation's cap, then the server MUST answer `401 unauthorized`.
 
-**Tests:** `compliance/connector-codes.test.ts › answers 401 unauthorized to a revoked key on every door, and leaves its runs to the manager`, `compliance/connectors.test.ts › keeps a registration whose key was revoked, until the manager removes it`.
+**Tests:** `compliance/connector-codes.test.ts › answers 401 unauthorized to a revoked key on every door, and leaves its runs to the manager`, `compliance/connectors.test.ts › keeps a registration whose key was revoked, until the manager removes it`, `compliance/connector-successor.test.ts › refuses the ended key every write to the registration its successor took over, and leaves what the successor has`.
+
+### `connectors/revoked-changes-nothing`
+
+If a revoked key sends a request to any operation under `/connectors`, then the server MUST leave the source's registration, its hold and its state document as they were.
+
+**Tests:** `compliance/connector-successor.test.ts › refuses the ended key every write to the registration its successor took over, and leaves what the successor has`.
 
 ### `connectors/revoked-run-not-recorded`
 
@@ -396,7 +424,7 @@ If an app token lacking `connectors.manage` sends any operation under `/connecto
 
 If an app token sends `POST /connectors/{id}/heartbeat` or `POST /connectors/{id}/runs` naming a registered connector, then the server MUST answer `403 forbidden`.
 
-**Reason:** a heartbeat and a report of a run are made under the key a registration was made under, and a token is not a key.
+**Reason:** a heartbeat and a report of a run are made under the key a registration is under, and a token is not a key.
 
 **Tests:** `compliance/connector-session-token.test.ts › refuses an app's session token 403 on every door that admits the connector's key`.
 
@@ -424,7 +452,7 @@ A plugin's connector reads its settings, its secrets opened, from its own regist
 
 ### `connectors/settings-read`
 
-When the key a connector host minted for a plugin's connector, and under which the registration was made, sends `GET /connectors/{id}/settings`, the server MUST answer `200` with `plugin`, `settings` holding an entry for each setting the connector declares, in the order it declares them, with its `name`, `kind`, `secret`, `required`, `multiline`, `value`, `set` and `unreadable`, and `missing` as `plugins/settings-missing` says, where `multiline` is as `plugins/settings-list` says.
+When the key a connector host minted for a plugin's connector, and which the registration is under, sends `GET /connectors/{id}/settings`, the server MUST answer `200` with `plugin`, `settings` holding an entry for each setting the connector declares, in the order it declares them, with its `name`, `kind`, `secret`, `required`, `multiline`, `value`, `set` and `unreadable`, and `missing` as `plugins/settings-missing` says, where `multiline` is as `plugins/settings-list` says.
 
 **Tests:** `compliance/connector-settings.test.ts › answers every setting with its secret opened to the connector's own key alone, 403 to the owner, an app and another connector's key, and 401 to the host's key`, `compliance/connector-settings.test.ts › answers multiline true for a text setting that declares it and false for every other, on both settings doors, and stores a value with line breaks as written`.
 
@@ -458,7 +486,7 @@ If the server cannot open the value stored for a secret setting when it answers 
 
 ### `connectors/settings-other-refused`
 
-If a caller that is not the key the registration was made under, such as another connector's key, a key holding `connectors.manage`, an app token or the private socket, sends `GET /connectors/{id}/settings` naming a registered connector, then the server MUST answer `403 forbidden`.
+If a caller that is not the key the registration is under, such as another connector's key, a key holding `connectors.manage`, an app token or the private socket, sends `GET /connectors/{id}/settings` naming a registered connector, then the server MUST answer `403 forbidden`.
 
 **Tests:** `compliance/connector-settings.test.ts › answers every setting with its secret opened to the connector's own key alone, 403 to the owner, an app and another connector's key, and 401 to the host's key`.
 
@@ -468,15 +496,9 @@ If a caller sends `GET /connectors/{id}/settings` naming an ID no connector has,
 
 **Tests:** `compliance/connector-settings.test.ts › answers every setting with its secret opened to the connector's own key alone, 403 to the owner, an app and another connector's key, and 401 to the host's key`.
 
-### `connectors/settings-no-plugin`
-
-If the key a registration was made under sends `GET /connectors/{id}/settings`, and that key is not the key a connector host minted for a plugin's connector that the plugin still holds, then the server MUST answer `404 connector_not_found`.
-
-**Tests:** `compliance/connector-settings.test.ts › answers every setting with its secret opened to the connector's own key alone, 403 to the owner, an app and another connector's key, and 401 to the host's key`.
-
 ### `connectors/settings-standing-rechecked`
 
-If the key a registration was made under is revoked before its waiting `GET /connectors/{id}/settings` reads the settings, then the server MUST answer `401 unauthorized`.
+If the key a registration is under is revoked before its waiting `GET /connectors/{id}/settings` reads the settings, then the server MUST answer `401 unauthorized`.
 
 **Reason:** a key a fresh mint, a move to another host or the plugin's removal revoked while the request waited holds no secret any longer.
 
@@ -516,7 +538,7 @@ A plugin's connector whose section declares `sign_in` gets a short-lived access 
 
 ### `connectors/access-token-answer`
 
-When the key a connector host minted for a plugin's connector, and under which the registration was made, sends `POST /connectors/{id}/access-token`, and the owner has signed in, the server MUST answer `200` with `access_token`, `expires_at` at least five minutes after the answer, and `scopes` holding the scopes the provider reported.
+When the key a connector host minted for a plugin's connector, and which the registration is under, sends `POST /connectors/{id}/access-token`, and the owner has signed in, the server MUST answer `200` with `access_token`, `expires_at` at least five minutes after the answer, and `scopes` holding the scopes the provider reported.
 
 **Reason:** the connector calls the provider with the access token, and the refresh token stays on the instance.
 
@@ -620,7 +642,7 @@ If the server answers a refresh as `connectors/access-token-changed-answer` says
 
 ### `connectors/access-token-ended-answer`
 
-If the key the registration was made under is revoked, or its plugin is removed, after the server sent a refresh and before the provider answered it, then the server MUST answer `401 unauthorized`, whatever the provider answered.
+If the key the registration is under is revoked, or its plugin is removed, after the server sent a refresh and before the provider answered it, then the server MUST answer `401 unauthorized`, whatever the provider answered.
 
 **Reason:** the access decision is made on the state the answer commits, so a connector that was stopped while its refresh was in flight is not handed a token, and is not told what the provider said.
 
@@ -642,7 +664,7 @@ If the server answers a refresh as `connectors/access-token-ended-answer` or `co
 
 ### `connectors/access-token-ended-refused-marked`
 
-If the provider refuses a refresh as `connectors/access-token-refused` says, and the key the registration was made under is revoked before the provider answered, and the plugin's sign-in has not changed since the server sent the refresh, then the server MUST mark the sign-in as refused as `connectors/access-token-refused-status` says.
+If the provider refuses a refresh as `connectors/access-token-refused` says, and the key the registration is under is revoked before the provider answered, and the plugin's sign-in has not changed since the server sent the refresh, then the server MUST mark the sign-in as refused as `connectors/access-token-refused-status` says.
 
 **Reason:** the refusal is a fact about the sign-in, whoever asked, and the owner must learn of it.
 
@@ -674,7 +696,7 @@ If the connector sends `POST /connectors/{id}/access-token` and a setting `clien
 
 ### `connectors/access-token-other-refused`
 
-If a caller that is not the key the registration was made under, such as another connector's key, a key holding `connectors.manage`, an app token or the private socket, sends `POST /connectors/{id}/access-token` naming a registered connector, then the server MUST answer `403 forbidden` and send the provider nothing.
+If a caller that is not the key the registration is under, such as another connector's key, a key holding `connectors.manage`, an app token or the private socket, sends `POST /connectors/{id}/access-token` naming a registered connector, then the server MUST answer `403 forbidden` and send the provider nothing.
 
 **Reason:** the owner, an app and a connector host's key are not trusted with a credential the owner gave one connector.
 
@@ -692,17 +714,9 @@ If a caller sends `POST /connectors/{id}/access-token` naming an ID no connector
 
 **Tests:** `compliance/connector-access-token.test.ts › answers 403 forbidden to the owner, an app, the private socket and another connector's key, 401 to the host's key, 404 to an ID no connector has, and asks the provider nothing for them`.
 
-### `connectors/access-token-plugin-key`
-
-If a registration's own key is one no connector host minted and sends `POST /connectors/{id}/access-token`, then the server MUST answer `404 connector_not_found`.
-
-**Reason:** a plugin's sign-in belongs to the plugin's connector, and only a key a connector host minted for it speaks for the connector.
-
-**Tests:** `compliance/connector-older-registration.test.ts › answers 404 connector_not_found at the access token door, where a registration a host-minted key made answers 409 for want of a sign-in`.
-
 ### `connectors/access-token-revoked-key`
 
-If the key a registration was made under is revoked, then the server MUST answer its `POST /connectors/{id}/access-token` `401 unauthorized` and send the provider nothing.
+If the key a registration is under is revoked, then the server MUST answer its `POST /connectors/{id}/access-token` `401 unauthorized` and send the provider nothing.
 
 **Tests:** `compliance/connector-access-token.test.ts › refuses a key that is revoked, drops what a removed plugin held, and gives a plugin installed again under its name no token until its owner signs in`.
 
@@ -716,7 +730,7 @@ When the provider answers a refresh with the `error` `invalid_grant`, `invalid_c
 
 ### `connectors/access-token-refused-status`
 
-When the provider refuses a sign-in as `connectors/access-token-refused` says, the server MUST answer `refused_reason` and `refused_at` of `GET /plugins/{name}/connector/sign-in` as the word and the time of the refusal until a new sign-in finishes.
+When the provider refuses a sign-in as `connectors/access-token-refused` says, the server MUST answer `refused_reason` and `refused_at` of `GET /plugins/{name}/connector/sign-in` as the word and the time of the refusal until a new sign-in finishes or an update of the plugin clears it (`plugins/update-clears-refusal`).
 
 **Tests:** `compliance/connector-access-token.test.ts › marks the sign-in as needing the owner when the provider answers invalid_grant, invalid_client or unauthorized_client, on its status and on the attention list, and asks the provider no more until a new sign-in finishes`.
 
@@ -972,9 +986,11 @@ When the connector's own key or a caller authorized by `connectors.manage` or lo
 
 ### `connectors/runs-newest-first`
 
-When the server lists runs, the server MUST list them newest first by `reported_at`.
+When the server lists runs, the server MUST list them from the one it recorded last to the one it recorded first, whatever their `reported_at`.
 
-**Tests:** `compliance/connectors.test.ts › lists runs newest first and names the last on the registration`.
+**Reason:** a clock that ran ahead for a moment dates a run later than the runs reported after it, and the last run is what says whether the connector works.
+
+**Tests:** `compliance/connectors.test.ts › lists runs newest first and names the last on the registration`, `compliance/connector-attention.test.ts › keeps, lists and judges a connector's runs in the order it reported them, though a clock that ran ahead dated some later`.
 
 ### `connectors/runs-limit-default`
 
@@ -1004,15 +1020,15 @@ If `GET /connectors/{id}/runs` names a query key the operation does not declare,
 
 ### `connectors/runs-capped-drop-earliest`
 
-When a registration has 100 runs and a run is reported, the server MUST drop the run reported earliest.
+When a registration has 100 runs and a run is reported, the server MUST drop the run reported first, in the order of `connectors/runs-newest-first`.
 
-**Tests:** `compliance/connectors.test.ts › keeps the last hundred runs`.
+**Tests:** `compliance/connectors.test.ts › keeps the last hundred runs`, `compliance/connector-attention.test.ts › keeps, lists and judges a connector's runs in the order it reported them, though a clock that ran ahead dated some later`.
 
 ### `connectors/last-run`
 
-When the server answers a registration, the server MUST give `last_run` as the newest run in the order of `connectors/runs-newest-first`.
+When the server answers a registration, the server MUST give `last_run` as the run reported last, in the order of `connectors/runs-newest-first`.
 
-**Tests:** `compliance/connectors.test.ts › lists runs newest first and names the last on the registration`.
+**Tests:** `compliance/connectors.test.ts › lists runs newest first and names the last on the registration`, `compliance/connector-attention.test.ts › keeps, lists and judges a connector's runs in the order it reported them, though a clock that ran ahead dated some later`.
 
 ## The hold
 
@@ -1260,9 +1276,9 @@ If the server refuses `PUT /connectors/{id}/state`, then the server MUST leave t
 
 ### `connectors/state-own-key-only`
 
-If a caller other than the connector's own key, including an app token or a key holding `connectors.manage`, sends `GET /connectors/{id}/state`, `PUT /connectors/{id}/state`, `POST /connectors/{id}/agreements`, `POST /connectors/{id}/agreements/lookup` or `GET /connectors/{id}/agreements`, then the server MUST answer `403 forbidden`.
+If a caller other than the connector's own key, including an app token or a key holding `connectors.manage`, sends `GET /connectors/{id}/state`, `PUT /connectors/{id}/state`, `POST /connectors/{id}/agreements`, `POST /connectors/{id}/agreements/lookup`, `GET /connectors/{id}/agreements` or `GET /connectors/{id}/agreements/purged`, then the server MUST answer `403 forbidden`.
 
-**Tests:** `compliance/connector-state.test.ts › keeps state and agreements to the connector's own key`, `compliance/connector-direct-authority.test.ts › refuses private socket 403 on every own-key read and write`.
+**Tests:** `compliance/connector-state.test.ts › keeps state and agreements to the connector's own key`, `compliance/connector-purged-links.test.ts › answers a purged link to its own connector's key alone, and lets no other connector clear it`, `compliance/connector-direct-authority.test.ts › refuses private socket 403 on every own-key read and write`.
 
 ### `connectors/state-other-keeps`
 
@@ -1272,25 +1288,25 @@ If the server refuses a key that is not the connector's own on an operation that
 
 ## Whose state it is
 
-A source is the label a key is minted under. Two registrations of one source, one after the other, share a state document and agreements.
+A source is the label a key is minted under. The keys that register for one source, one after the other, share a state document, agreements and purged links.
 
 ### `connectors/source-successor`
 
-When a key minted under a source registers after the key that kept state under that source was revoked, the server MUST give it the same state document and the same agreements, whether or not the revoked key's registration still stands.
+When a key minted under a source registers after the key that kept state under that source was revoked, the server MUST give it the same state document, the same agreements and the same purged links, whether it takes the revoked key's registration over or that registration was removed.
 
-**Tests:** `compliance/connector-state.test.ts › hands the state and the agreements to the next key with the same source`, `› clears what a removed registration left, through a later registration of its source`.
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`, `compliance/connector-state.test.ts › hands the state and the agreements to the next key with the same source`, `› clears what a removed registration left, through a later registration of its source`.
 
 ### `connectors/source-reads-apart`
 
-When a connector of one source reads its state document or its agreements, the server MUST NOT answer what a connector of another source kept.
+When a connector of one source reads its state document, its agreements or its purged links, the server MUST NOT answer what a connector of another source kept.
 
-**Tests:** `compliance/connector-state.test.ts › keeps each source's state and agreements apart`.
+**Tests:** `compliance/connector-purged-links.test.ts › answers a purged link to its own connector's key alone, and lets no other connector clear it`, `compliance/connector-state.test.ts › keeps each source's state and agreements apart`.
 
 ### `connectors/source-writes-apart`
 
-When a connector of one source writes or clears its state document or its agreements, the server MUST NOT change what a connector of another source kept.
+When a connector of one source writes or clears its state document, its agreements or its purged links, the server MUST NOT change what a connector of another source kept.
 
-**Tests:** `compliance/connector-state.test.ts › keeps each source's state and agreements apart`.
+**Tests:** `compliance/connector-purged-links.test.ts › answers a purged link to its own connector's key alone, and lets no other connector clear it`, `compliance/connector-state.test.ts › keeps each source's state and agreements apart`.
 
 ### `connectors/source-records-apart`
 
@@ -1320,6 +1336,12 @@ When the connector's own key or a caller authorized by `connectors.manage` or lo
 
 **Tests:** `compliance/connector-state.test.ts › clears the state and the agreements for the own key or the manager, and audits it`.
 
+### `connectors/clear-purged-links`
+
+When the connector's own key or a caller authorized by `connectors.manage` or local authority clears a registration's state, the server MUST remove every purged link of the source.
+
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`.
+
 ### `connectors/clear-unfenced`
 
 When the connector's own key or a caller authorized by `connectors.manage` or local authority clears a registration's state while a process holds a live hold, the server MUST clear it.
@@ -1330,7 +1352,7 @@ When the connector's own key or a caller authorized by `connectors.manage` or lo
 
 ### `connectors/clear-manage-or-local-whole-source`
 
-When a caller authorized by `connectors.manage` or local authority clears through any registration of a source, a registration whose key was revoked included, the server MUST remove the whole store of that source, a successor's live state among it.
+When a caller authorized by `connectors.manage` or local authority clears a registration's state, the server MUST remove the whole store of its source, whichever key wrote it.
 
 **Tests:** `compliance/connector-state.test.ts › hands the state and the agreements to the next key with the same source`.
 
@@ -1362,9 +1384,9 @@ When the server clears a source's state, the server MUST record a `connector_sta
 
 ### `connectors/clear-audit-details`
 
-When the server records a `connector_state.delete` audit entry, the server MUST carry the `source`, whether a state document went as `state`, and the number of agreements removed as `agreements` in its `details`.
+When the server records a `connector_state.delete` audit entry, the server MUST carry the `source`, whether a state document went as `state`, the number of agreements removed as `agreements` and the number of purged links removed as `purged_links` in its `details`.
 
-**Tests:** `compliance/connector-state.test.ts › clears the state and the agreements for the own key or the manager, and audits it`, `› goes with a purged item`.
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`, `compliance/connector-state.test.ts › clears the state and the agreements for the own key or the manager, and audits it`, `› goes with a purged item`.
 
 ## A vendor entry a purge left a tombstone for
 
@@ -1380,7 +1402,7 @@ When a key sends `POST /items` for an item that holds a link or natural key a to
 
 ## Writing agreements
 
-An agreement is a connector's record of what it and its vendor last agreed about one item, one for each item and source. Writing one announces nothing and leaves the item alone.
+An agreement is a connector's record of what it and its vendor last agreed about one item, one for each item and source. Beside the `record`, which the server never reads inside, it can hold a `link`: the ID of the item's record at the service, which is all the server keeps of the agreement once the item is purged. Writing one announces nothing and leaves the item alone.
 
 ### `connectors/agreements-written`
 
@@ -1390,9 +1412,9 @@ When the connector's own key sends `POST /connectors/{id}/agreements` with a `pr
 
 ### `connectors/agreements-set`
 
-When `POST /connectors/{id}/agreements` names an item in `set` with its `waiting` and its `record`, the server MUST replace that item's agreement with them.
+When `POST /connectors/{id}/agreements` names an item in `set` with its `waiting`, its `record` and, where it holds one, its `link`, the server MUST replace that item's agreement with them, holding no link where `set` leaves `link` out or names `null`.
 
-**Tests:** `compliance/connector-state.test.ts › writes and clears agreements, skipping an id it cannot hold`.
+**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`, `› takes a link of 1 to 16384 characters, or none, and refuses any other and one that holds a NUL, writing nothing`, `compliance/connector-state.test.ts › writes and clears agreements, skipping an id it cannot hold`.
 
 ### `connectors/agreements-clear`
 
@@ -1402,7 +1424,7 @@ When `POST /connectors/{id}/agreements` names an item in `clear`, the server MUS
 
 ### `connectors/agreements-skip-absent`
 
-If an id in `set` or `clear` names no stored item, then the server MUST name it in `skipped`, the ids from `set` before those from `clear`, each in the order named, and not refuse the batch.
+If an id in `set` names no stored item, or an id in `clear` names neither a stored item nor one whose purged link the server keeps for the source, then the server MUST name it in `skipped`, the ids from `set` before those from `clear`, each in the order named, and not refuse the batch.
 
 **Tests:** `compliance/connector-state.test.ts › writes and clears agreements, skipping an id it cannot hold`, `› refuses a batch over its caps and writes nothing`, `› lists skipped set ids before skipped clear ids, whatever order the body names them`.
 
@@ -1453,6 +1475,12 @@ When an entry of `set` names a `record` of exactly 16 KiB serialized, the server
 If an entry of `set` names a `record` that is not a JSON object, then the server MUST answer `400 validation_error`.
 
 **Tests:** `compliance/connector-state.test.ts › refuses a batch over its caps and writes nothing`.
+
+### `connectors/agreements-link-bounds`
+
+If an entry of `set` names a `link` that is neither `null` nor a string of 1 to 16384 characters with no U+0000 among them, then the server MUST answer `400 validation_error`.
+
+**Tests:** `compliance/connector-purged-links.test.ts › takes a link of 1 to 16384 characters, or none, and refuses any other and one that holds a NUL, writing nothing`.
 
 ### `connectors/agreements-waiting-boolean`
 
@@ -1542,11 +1570,11 @@ When an item is trashed, the server MUST keep its agreement.
 
 ### `connectors/agreements-purge-removes`
 
-When an item is purged, the server MUST remove its agreement.
+When an item is purged, the server MUST remove its agreement, with its `waiting` and its `record`.
 
-**Reason:** the reads leave out an item that is gone, so only the count of a later clear shows it.
+**Reason:** a record is the connector's own and can hold what the item held, so nothing of it outlives the item. The `link` alone stays, as a purged link (`connectors/purged-link-kept`).
 
-**Tests:** `compliance/connector-state.test.ts › goes with a purged item`.
+**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`, `compliance/connector-state.test.ts › goes with a purged item`.
 
 ## Reading agreements
 
@@ -1564,9 +1592,9 @@ When `POST /connectors/{id}/agreements/lookup` names an item more than once, the
 
 ### `connectors/lookup-fields`
 
-When the server answers an agreement, the server MUST give its `item_id`, `waiting`, `record` and `updated_at`.
+When the server answers an agreement, the server MUST give its `item_id`, `waiting`, `record`, `link` and `updated_at`, with `link` `null` where it holds none.
 
-**Tests:** `compliance/connector-state.test.ts › writes and clears agreements, skipping an id it cannot hold`.
+**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`, `compliance/connector-state.test.ts › writes and clears agreements, skipping an id it cannot hold`.
 
 ### `connectors/lookup-no-cursor`
 
@@ -1665,6 +1693,102 @@ When a page of agreements holds agreements for items the key does not read, the 
 When a key reads an item again that it could not read for a time, whether by its type map or by its plugin's mapping, the server MUST answer the agreement it kept for that item.
 
 **Tests:** `compliance/connector-state.test.ts › leaves an item the key no longer reads out of its reads and its clears`, `compliance/connector-reach.test.ts › skips its own items of the mapped type once the kind is off, keeps their agreements, and answers them again once it is back`, `› sets, looks up, lists and clears the agreement of its own item on the former target type while a rewrite is open, keeps it through its move, skips it once the request is cleared, and answers it again once the kind is mapped back`.
+
+## Purged links
+
+A purged link is the `link` of an agreement whose item was purged, kept for the connector's source until the connector clears it. It proves which record at the service the connector had agreed for the item. It asks for nothing: `item.purged` says that an item was purged and carries the marks of a trash by the server or by a cascade (`items/purge-announced`), and which purges a connector carries to its service is the connector's own choice. An item removed with an app's data, and a view that is deleted, can go without having been in the bin, and its event then says `active` or `archived` and carries no such mark. The event doesn't say that the connector's own key put the item in the bin, and another item can stand for the same record by the time the connector reads the link, so a connector checks both before it deletes the record.
+
+### `connectors/purged-link-kept`
+
+Where the agreement's source is that of an installed plugin's connector, whether or not that connector is paused, has a connector host or holds a registration, when an item whose agreement holds a `link` is purged, by a request for it or for an item it is a part of, by a bulk `purge`, by `marfa_purge`, by `POST /trash/empty`, by the removal of an app's data (`keys-and-oauth/app-data-remove`, `keys-and-oauth/grant-revoke-remove-data`), by the deletion of a view or by the `trash-purge` job, the server MUST keep a purged link for that source, holding only the `item_id`, the `link` and, as `purged_at`, the time of the purge.
+
+**Reason:** the connector deletes the record at its service only where it had agreed the item under that record's ID, and the item's own properties, which a person can edit, do not prove it.
+
+**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`, `› keeps the link by every way an owner purges: one item, a part with its host, a bulk action, the purge tool and the whole bin`, `› keeps the link of an item purged while it stands, with an app's data, with the data of an app that is ended and by a view's delete, and announces each the connector still reads as active`, `› keeps the link while the connector is paused, assigned to no host or has no registration`, `compliance/housekeeping-connector-data.test.ts › keeps a source's state document and the agreements of its items through every job, and removes an agreement with its purged item, whose link stays`.
+
+### `connectors/purged-link-none`
+
+When an item is purged whose agreement holds no `link`, the server MUST NOT keep a purged link for the agreement's source.
+
+**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`.
+
+### `connectors/purged-link-uninstalled`
+
+If an item is purged whose agreement's source is that of no installed plugin's connector, then the server MUST NOT keep a purged link for that source.
+
+**Reason:** a removed plugin's agreements stay with its source (`plugins/remove-connector-keeps`). No connector can read or clear a link kept for one, every archive would carry it, and the plugin installed again could delete a record at its service by it. A purged link kept before the removal stays.
+
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`.
+
+### `connectors/purged-link-own-purge`
+
+When a plugin's connector key purges an item, the server MUST NOT keep a purged link for the key's own source.
+
+**Reason:** a connector purges what its service withdrew, and `item.purged` does not say who purged. A link kept for such a purge could be taken for one a person made, and the connector would then delete a record that nobody deleted.
+
+**Tests:** `compliance/connector-purged-links.test.ts › keeps no link for the connector whose own key purges the item, and keeps another connector's`.
+
+### `connectors/purged-link-item-back`
+
+When an item is created or restored under the ID of a purged link, the server MUST remove every purged link of that ID.
+
+**Reason:** the item stands again, so a connector that carried the earlier purge would delete the record of an item its owner has.
+
+**Tests:** `compliance/connector-purged-links.test.ts › drops the purged link once an item of that ID is created again, whose own purge keeps only what is agreed since`, `› restores one only where the instance holds neither the item nor a purged link of its own, and drops one for an item the archive brings back`.
+
+### `connectors/purged-link-lookup`
+
+When `POST /connectors/{id}/agreements/lookup` names an item whose purged link the server keeps for the connector's source and no restore brought, the server MUST answer it in `purged`, beside `data`, with its `item_id`, `link` and `purged_at`, once and in the order the item was first named.
+
+**Reason:** a connector reads that an item was purged in the log and asks for it by its ID. A list of its own keeps a purged link from being taken for an agreement.
+
+**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`.
+
+### `connectors/purged-link-lookup-restored`
+
+The server MUST NOT answer in `POST /connectors/{id}/agreements/lookup` a purged link that a restore brought.
+
+**Reason:** its item was purged on the instance that wrote the archive, or here before the archive was made, and restoring an archive asks for no delete at any service. The listing still names it (`connectors/purged-link-list`), so the connector can say that the service may hold the record, and clear it.
+
+**Tests:** `compliance/connector-purged-links.test.ts › carries them, and restores them into another instance marked and out of the lookup, with no purge in its log`, `› restores one only where the instance holds neither the item nor a purged link of its own, and drops one for an item the archive brings back`.
+
+### `connectors/purged-link-list`
+
+When the connector's own key sends `GET /connectors/{id}/agreements/purged`, the server MUST list the purged links of the connector's source, the one purged longest ago first, each with its `item_id`, `link`, `purged_at` and, as `restored_at`, the time a restore stored it or `null` where no restore did.
+
+**Reason:** a connector whose log no longer reaches a purge never reads its event, and finds and clears what it left here.
+
+**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`, `› lists purged links a page at a time, the one purged longest ago first`, `› carries them, and restores them into another instance marked and out of the lookup, with no purge in its log`.
+
+### `connectors/purged-link-limit-default`
+
+When `GET /connectors/{id}/agreements/purged` names no `limit`, the server MUST list at most 50 purged links.
+
+**Tests:** `compliance/connector-purged-links.test.ts › lists purged links a page at a time, the one purged longest ago first`.
+
+### `connectors/purged-link-limit-bounds`
+
+If `GET /connectors/{id}/agreements/purged` names a `limit` that is not a whole number of 1 to 200, then the server MUST answer `400 validation_error` naming `limit`.
+
+**Tests:** `compliance/page-limits.test.ts › $door refuses a limit of 0, a negative and a non-number, naming limit`, `› $door takes its largest page and refuses a limit past it or a fraction`.
+
+### `connectors/purged-link-paged`
+
+When a `limit` cuts the list of purged links short, the server MUST answer a `next_cursor` that reaches the rest.
+
+**Tests:** `compliance/connector-purged-links.test.ts › lists purged links a page at a time, the one purged longest ago first`.
+
+### `connectors/purged-link-undeclared-key`
+
+If `GET /connectors/{id}/agreements/purged` names a query key the operation does not declare, then the server MUST answer `400 validation_error` with the key in `details.unknown_parameters`.
+
+**Tests:** `compliance/connector-purged-links.test.ts › lists purged links a page at a time, the one purged longest ago first`.
+
+### `connectors/purged-link-clear`
+
+When `POST /connectors/{id}/agreements` names in `clear` an item whose purged link the server keeps for the connector's source, the server MUST remove the purged link and count it in `cleared`.
+
+**Tests:** `compliance/connector-purged-links.test.ts › clears a purged link by its item's ID, counts it, and skips the ID once it is gone`, `› carries them, and restores them into another instance marked and out of the lookup, with no purge in its log`.
 
 ## The fence
 
@@ -1770,7 +1894,7 @@ If a key sends a request to an operation under `/connectors/{id}` that names an 
 
 If a caller sends `POST /connectors/{id}/runs` naming an ID no connector has, with a body whose declared fields fit the declaration and that names a run that finishes before it starts, names a time whose UTC year is outside 0000 to 9999, or carries a top-level field the operation does not declare, then the server MUST answer `404 connector_not_found`.
 
-**Reason:** a run is reported for the registration the key made, and the server looks for that registration before it judges what the run says, as it does under `/connectors/{id}` for a registration the key does not hold.
+**Reason:** a run is reported for the registration the key holds, and the server looks for that registration before it judges what the run says, as it does under `/connectors/{id}` for a registration the key does not hold.
 
 **Tests:** `compliance/connector-check-order.test.ts › answers another key's 403 before the checks its body meets once the key is the connector's own`, `› answers the key's 403 and the registration's 404 before a field the door does not declare`.
 
@@ -1796,7 +1920,7 @@ When `GET /connectors`, `GET /connectors/{id}`, `POST /connectors` or `GET /conn
 
 ### `connectors/problems-type-not-written`
 
-While a connector's current key does not hold write on the type of one of the connector's kinds that an enabled kind lands on, when `GET /connectors`, `GET /connectors/{id}` or `POST /connectors` returns the registration that key made, the server MUST include in `problems`, before the source's own, an entry with the key `type_not_written:` followed by the type's ID and a message that says first what the owner does to give the connector the type and then why the key does not hold it.
+While a connector's current key does not hold write on the type of one of the connector's kinds that an enabled kind lands on, when `GET /connectors`, `GET /connectors/{id}` or `POST /connectors` returns the registration that key holds, the server MUST include in `problems`, before the source's own, an entry with the key `type_not_written:` followed by the type's ID and a message that says first what the owner does to give the connector the type and then why the key does not hold it.
 
 **Reason:** the way out depends on the cause. Where the plugin did not bring the type the instance holds, or the instance does not hold the type, the plugin has to bring it. Where the plugin did bring it, a new key holds it (`plugins/host-mint-holds`), and a host mints one after the owner revokes the key. The action comes first so that the attention list, which cuts a long problem (`instance/attention-problem-cut`), keeps it. The entry is the server's own, so the source's state document does not hold it.
 

@@ -963,6 +963,7 @@ fn announce_held(
 
 pub(super) fn purge(unit: &Unit<'_, '_>, item: &Item) -> Result<()> {
     let metadata = metadata_text(unit.tx(), item, |_| true)?;
+    crate::app::connectors::keep_purged_links(unit, &item.id)?;
     rows::purge(unit.tx(), item, &unit.at)?;
     announce_held(unit, "item.purged", item, &metadata)
 }
@@ -3192,12 +3193,9 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     fn settle(&self, type_id: &str, keys: &Keys, settled_at: &str) -> Result<Done> {
         check_keys(&self.catalog, type_id, Some(keys))?;
         // A tombstone is settled under the key's own source, so only that source takes the mapping.
-        let under = match keys {
-            Keys::Natural { source, .. } => {
-                Some(source.as_str()).filter(|source| *source == self.caller().own_source())
-            }
-            Keys::Links(_) => None,
-        };
+        let under = keys
+            .source()
+            .filter(|source| *source == self.caller().own_source());
         self.gate().type_gate_under(type_id, under)?;
         let tx = self.unit.tx();
         match keys {

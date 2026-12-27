@@ -1006,7 +1006,7 @@ describe("a refresh that outlasts what it answers", () => {
       const registered = await replacement.client.registerConnector({
         name: connector.name,
       });
-      expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+      expect(registered.status, JSON.stringify(registered.error)).toBe(200);
       // The witness: the answer carried a token that is not the one stored before it.
       expect(rotated).not.toBe(connector.refresh);
 
@@ -1132,7 +1132,7 @@ describe("a refresh that outlasts what it answers", () => {
       const registered = await replacement.client.registerConnector({
         name: connector.name,
       });
-      expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+      expect(registered.status, JSON.stringify(registered.error)).toBe(200);
       const next = await replacement.client.getConnectorAccessToken(
         registered.data.id,
       );
@@ -1382,6 +1382,7 @@ describe("what is never shown", () => {
 function newerVersion(
   connector: Pick<Connector, "name">,
   signInSection: Record<string, unknown> | null,
+  version = "1.1.0",
 ): Record<string, unknown> {
   const type = `${connector.name.replaceAll("-", "")}.entry`;
   const extra: Record<string, unknown> = { settings: SETTINGS };
@@ -1392,7 +1393,7 @@ function newerVersion(
       type.replace(".entry", ""),
       connector.name,
     ),
-    version: "1.1.0",
+    version,
     connector: connectorSection(type, connector.name, extra),
   };
 }
@@ -1584,6 +1585,61 @@ describe("a sign-in's secrets", () => {
     const after = await ownSettings(connector);
     expect(after.of("client_secret")).toMatchObject(UNSET);
     expect(after.of("refresh_token")).toMatchObject(UNSET);
+  });
+
+  it("clears the provider's refusal when a newer version drops the grant, keeps it while the sign-in stays declared, and marks nothing for a refusal that arrives after the update", async () => {
+    const concerned = async (name: string) =>
+      (await attentionOf(server)).filter(
+        (concern) => concern.reference === `${name}/connector/sign-in`,
+      );
+    for (const [prefix, signInSection, late] of [
+      ["refused-undeclared", null, false],
+      ["refused-moved", { ...SIGN_IN, token_setting: "spare" }, false],
+      ["late-undeclared", null, true],
+      ["late-moved", { ...SIGN_IN, token_setting: "spare" }, true],
+    ] as const) {
+      const connector = await signedIn(prefix);
+      const from = provider.asked.length;
+      let release = () => {};
+      const until = new Promise<void>((done) => (release = done));
+      refresh = () => ({
+        status: 400,
+        body: { error: "invalid_grant" },
+        ...(late ? { until } : {}),
+      });
+      try {
+        const asking = connector.client.getConnectorAccessToken(connector.id);
+        await expect.poll(() => refreshesFrom(from).length).toBe(1);
+        if (!late) {
+          expect((await asking).status).toBe(409);
+          const same = await owner.installPlugin(
+            newerVersion(connector, SIGN_IN, "1.0.5"),
+          );
+          expect(same.status, JSON.stringify(same.error)).toBe(200);
+          // The witness: a version that keeps the sign-in keeps its refusal.
+          expect((await statusOf(connector.name)).refused_reason).toBe(
+            "invalid_grant",
+          );
+          expect(await concerned(connector.name)).toHaveLength(1);
+        }
+        const updated = await ownerOf(server).installPlugin(
+          newerVersion(connector, signInSection),
+        );
+        expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+        release();
+        await asking;
+        expect(await concerned(connector.name), prefix).toEqual([]);
+        if (signInSection !== null) {
+          expect(await statusOf(connector.name), prefix).toMatchObject({
+            refused_reason: null,
+            refused_at: null,
+          });
+        }
+      } finally {
+        release();
+        restore();
+      }
+    }
   });
 
   it("answers the sign-in as none once the refresh token is cleared, where it was signed in", async () => {

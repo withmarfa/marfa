@@ -154,6 +154,11 @@ describe("a cursor", () => {
         path: `/connectors/${ABSENT}/agreements?limit=1`,
         key: () => server.managementKey,
       },
+      {
+        name: "purged links",
+        path: `/connectors/${ABSENT}/agreements/purged?limit=1`,
+        key: () => server.managementKey,
+      },
     ];
     const taken: string[] = [];
     for (const listing of taking) {

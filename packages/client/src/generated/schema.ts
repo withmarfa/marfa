@@ -1048,7 +1048,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a plugin
-         * @description Removes a plugin's install record. Its types and edge types stay, with their items, edges and provenance. A plugin with a connector loses its key and registrations; its source keeps its state and agreements.
+         * @description Removes a plugin's install record. Its types and edge types stay, with their items, edges and provenance. A plugin with a connector loses its key and registration; its source keeps its state, agreements and purged links.
          */
         delete: operations["removePlugin"];
         options?: never;
@@ -2135,7 +2135,7 @@ export interface paths {
         put?: never;
         /**
          * Register a connector
-         * @description Registers the key a connector host minted for a plugin's connector and returns it. Repeating it replaces its name, description and `read_only_types` and keeps its ID. A later key for the plugin inherits its source's inbound endpoints and deliveries.
+         * @description Registers the key a connector host minted for a plugin's connector and returns it. A connector has one registration: registering again, even with a later key, replaces its name, description and `read_only_types` and keeps its ID, runs and endpoints.
          */
         post: operations["registerConnector"];
         delete?: never;
@@ -2160,7 +2160,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a connector
-         * @description Deletes the connector, its runs and hold, and its inbound endpoints with every delivery they stored. Its state document and agreements stay with its source, for a later key with the same source.
+         * @description Deletes the connector, its runs and hold, and its inbound endpoints with every delivery they stored. Its state document, agreements and purged links stay with its source, for a later key with the same source.
          */
         delete: operations["deleteConnector"];
         options?: never;
@@ -2296,7 +2296,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a connector's state
-         * @description Deletes the state document, current problems and every agreement of the connector's source, which every registration of that source reads. No hold is needed.
+         * @description Deletes the state document, current problems, every agreement and every purged link of the connector's source, which its next key would otherwise read. No hold is needed.
          */
         delete: operations["deleteConnectorState"];
         options?: never;
@@ -2339,9 +2339,29 @@ export interface paths {
         put?: never;
         /**
          * Look up connector agreements
-         * @description Looks up the agreements of the named items and returns those that exist, each item once, in the order you first named it. An item you can't read is left out.
+         * @description Looks up the agreements of the named items, and the purged links of those this instance purged. Each item comes once, in the order you first named it. An item you can't read is left out.
          */
         post: operations["lookupConnectorAgreements"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connectors/{id}/agreements/purged": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List purged links
+         * @description Returns the links kept from the agreements of the source's purged items, those a restore brought included, the one purged longest ago first.
+         */
+        get: operations["listPurgedLinks"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6744,18 +6764,18 @@ export interface components {
              */
             id: string;
             /**
-             * @description The ID of the API key the connector registered under.
+             * @description The ID of the API key the connector last registered with. It changes when a later key for the plugin registers.
              * @example 01a1011c-6264-7f44-88f4-78dde6c478dc
              */
             key_id: string;
-            /** @description The source of that key. The connector's state document and agreements belong to this source. */
+            /** @description The source of that key. The connector's state document, agreements and purged links belong to this source. */
             source: string;
             /** @description The connector's name. */
             name: string;
             /** @description What the connector does; `null` if none was given. */
             description: string | null;
             /**
-             * @description When the connector first registered.
+             * @description When the connector first registered. A later key keeps it.
              * @example 2026-10-03T09:30:00.000Z
              */
             registered_at: string;
@@ -6845,7 +6865,7 @@ export interface components {
         };
         /** @description One page of a connector's runs. */
         ConnectorRunPage: {
-            /** @description The runs, newest reported first. */
+            /** @description The runs, last reported first. */
             data: components["schemas"]["ConnectorRun"][];
             /** @description Pass as `cursor` for the next page; `null` on the last. A page can be short, or empty, with a cursor still to follow, so a walk stops on `null` and never on a short page. */
             next_cursor: string | null;
@@ -6858,7 +6878,7 @@ export interface components {
              */
             id: string;
             /**
-             * @description The ID of the current connector registration for the endpoint's source.
+             * @description The ID of the registration of the endpoint's connector.
              * @example 01a1011d-cf52-76e6-a56e-b54cda26b54a
              */
             connector_id: string;
@@ -7032,6 +7052,11 @@ export interface components {
                 [key: string]: unknown;
             };
             /**
+             * @description The ID of the item's record at the service, as the connector wrote it. Marfa keeps it if the item is purged. `null` when the connector wrote none.
+             * @example record-1042
+             */
+            link: string | null;
+            /**
              * @description When the agreement was last written.
              * @example 2026-10-05T14:12:08.000Z
              */
@@ -7042,6 +7067,54 @@ export interface components {
             /** @description The agreements, the one written longest ago first. */
             data: components["schemas"]["ConnectorAgreement"][];
             /** @description Pass as `cursor` for the next page; `null` on the last. A page can be short, or empty, with a cursor still to follow, so a walk stops on `null` and never on a short page. */
+            next_cursor: string | null;
+        };
+        /** @description A purged link is the `link` of an agreement whose item was purged. It says which record the connector had agreed, not that the record is to be deleted. */
+        PurgedLink: {
+            /**
+             * @description The ID of the item that was purged.
+             * @example 01a1012c-0b4e-7d95-9c27-5a8e1f3b6d40
+             */
+            item_id: string;
+            /**
+             * @description The `link` the item's agreement held when the item was purged.
+             * @example record-1041
+             */
+            link: string;
+            /**
+             * @description When the item was purged, in UTC.
+             * @example 2026-10-05T14:12:08.000Z
+             */
+            purged_at: string;
+        };
+        /** @description A purged link as a listing gives it, with whether this instance purged the item. */
+        ListedPurgedLink: {
+            /**
+             * @description The ID of the item that was purged.
+             * @example 01a1012c-0b4e-7d95-9c27-5a8e1f3b6d40
+             */
+            item_id: string;
+            /**
+             * @description The `link` the item's agreement held when the item was purged.
+             * @example record-1041
+             */
+            link: string;
+            /**
+             * @description When the item was purged, in UTC.
+             * @example 2026-10-05T14:12:08.000Z
+             */
+            purged_at: string;
+            /**
+             * @description When a restore brought the purged link, or `null` when this instance purged the item. Delete nothing at the service for a restored one: nobody asked this instance to.
+             * @example null
+             */
+            restored_at: string | null;
+        };
+        /** @description One page of a connector's purged links. */
+        PurgedLinkPage: {
+            /** @description The purged links, the one purged longest ago first. */
+            data: components["schemas"]["ListedPurgedLink"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last. */
             next_cursor: string | null;
         };
         /** @description One page of active folders. */
@@ -7094,11 +7167,11 @@ export interface components {
          */
         AttentionConcern: {
             /**
-             * @description health: degraded or down; job: run failed; connector: failing or quiet; folder: sync issues; key: expiring; webhook: failing; backup: needs a look; setting: secret to set; clock: ahead or behind; fault: recent; file: damaged; unavailable: no answer.
+             * @description health: degraded or down; job: run failed; connector: failing or silent; folder: sync issues; key: expiring; webhook: failing; backup: needs a look; setting: secret to set; clock: ahead or behind; fault: recent; file: damaged; unavailable: no answer.
              * @enum {string}
              */
             kind: "health" | "job" | "connector" | "folder" | "key" | "webhook" | "backup" | "setting" | "clock" | "fault" | "file" | "unavailable";
-            /** @description A component, job, connector, folder, key or webhook ID, an unanswered check, a backup concern, like `store`, a secret to set, `clock_ahead` or `clock_behind`, a fault's kind and place, such as `database:POST /items/{id}`, `damaged`, or `other`. */
+            /** @description A component, job, connector, folder, key or webhook ID, a plugin's name, an unanswered check, a backup concern like `store`, a secret to set, `clock_ahead` or `clock_behind`, a fault's kind and place (`database:GET /items`), `damaged`, or `other`. */
             reference: string;
             /** @description A short name for the concern. */
             title: string;
@@ -10420,7 +10493,7 @@ export interface components {
                      * @example 01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18
                      */
                     key_id: string | null;
-                    /** @description The IDs of the connector registrations under the source that Marfa deleted. */
+                    /** @description The ID of the connector's registration Marfa deleted. Empty if it had none. */
                     registrations: string[];
                 } | null;
             };
@@ -10438,6 +10511,8 @@ export interface components {
                     state: boolean;
                     /** @description How many agreements the source keeps. */
                     agreements: number;
+                    /** @description How many purged links the source keeps. */
+                    purged_links: number;
                 } | null;
             };
         };
@@ -10902,7 +10977,7 @@ export interface components {
                 /** @description The connector section of the installed bundle. */
                 connector: components["schemas"]["PluginConnector"];
                 /**
-                 * @description The ID of the registration the connector's current key made, or `null`.
+                 * @description The ID of the registration, once the connector's current key has registered. `null` before that.
                  * @example 01a1fa32-7c10-7a55-a0e4-1b8d3f6c2e90
                  */
                 registration_id: string | null;
@@ -11155,7 +11230,7 @@ export interface components {
              */
             ended_at: string | null;
             /**
-             * @description Why the provider refused the stored sign-in when the connector asked for an access token: `invalid_grant`, `invalid_client` or `unauthorized_client`, or `null` while it has not. Marfa asks the provider again only after a new sign-in finishes.
+             * @description Why the provider refused the stored sign-in when the connector asked for an access token: `invalid_grant`, `invalid_client` or `unauthorized_client`, else `null`. Marfa asks again only after a new sign-in finishes or a plugin update clears this.
              * @example invalid_grant
              */
             refused_reason: string | null;
@@ -11270,7 +11345,7 @@ export interface components {
         };
         /** @description Where a field of the target type gets its value: exactly one of `from`, `fixed` or `template`. */
         ConnectorMappingField: {
-            /** @description A field of the kind's own type. */
+            /** @description A field of the kind's own type. A save refuses one that holds no value the target field takes, or that declares a word the target field refuses, unless the saved mapping already fills the field from it. */
             from: string;
         } | {
             /** @description A value the target field takes. */
@@ -11279,7 +11354,7 @@ export interface components {
             /** @description Jinja text the connector renders. Fills only a field of type `string`. */
             template: string;
         };
-        /** @description What one kind of the connector brings. An answer holds every member; a member a save leaves out takes its default, except when `target_type` is not the kind's own type: `fields` left out are the fields both types declare, each `{ "from": <field> }`, and `status_overrides` left out are none. Choosing another place for tags or turning a choice off never removes a tag already on an item. */
+        /** @description What one kind of the connector brings. An answer holds every member; a member a save leaves out takes its default, except when `target_type` is not the kind's own type: `fields` left out are the fields both types declare, each `{ "from": <field> }`, without those that can hold a value whose type, format or words the target field refuses, and `status_overrides` left out are none. Choosing another place for tags or turning a choice off never removes a tag already on an item. */
         ConnectorMappingKind: {
             /** @description Whether the kind comes in. Until a mapping is saved, it is the plugin's default for the kind, and `true` where the plugin gives none. */
             enabled?: boolean;
@@ -11462,7 +11537,7 @@ export interface components {
              */
             host: string | null;
             /**
-             * @description The ID of the registration the connector's current key made, or `null`.
+             * @description The ID of the registration, once the connector's current key has registered. `null` before that.
              * @example 01a1fa32-7c10-7a55-a0e4-1b8d3f6c2e90
              */
             registration: string | null;
@@ -12055,7 +12130,7 @@ export interface components {
              */
             position: string;
             /**
-             * @description The record's match key, or `null` when the import has none.
+             * @description The record's match key, or `null` when the import has none. A key of more than 200 characters is cut to its first 200 and an ellipsis.
              * @example D-1007
              */
             key: string | null;
@@ -12096,7 +12171,7 @@ export interface components {
             /** @description Where each header of the file goes. */
             columns: {
                 /**
-                 * @description A header of the file.
+                 * @description A header of the file. A header of more than 200 characters is cut to its first 200 and an ellipsis, and an import can name the column by either.
                  * @example Amount
                  */
                 header: string;
@@ -12124,7 +12199,7 @@ export interface components {
             /** @description Columns where the file's dates are ambiguous. Name a layout in `date_formats` to settle each. */
             column_hints: {
                 /**
-                 * @description A header of the file.
+                 * @description A header of the file. A header of more than 200 characters is cut to its first 200 and an ellipsis, and an import can name the column by either.
                  * @example Closed
                  */
                 header: string;
@@ -12142,7 +12217,7 @@ export interface components {
                  */
                 date_layouts: string[];
             }[];
-            /** @description The first new records, up to 5, with their values. */
+            /** @description The first new records with their values, up to 5, and fewer where they come to more than 8 MiB of JSON. */
             samples: {
                 /**
                  * @description Where the record is in the file.
@@ -12150,16 +12225,16 @@ export interface components {
                  */
                 position: string;
                 /**
-                 * @description The record's match key, or `null`.
+                 * @description The record's match key, or `null`. A key of more than 200 characters is cut to its first 200 and an ellipsis.
                  * @example D-1001
                  */
                 key: string | null;
-                /** @description The values the new record would hold. */
+                /** @description The values the new record would hold. A text of more than 200 characters, or a list or an object of more than 200 in JSON, is given as its first 200 and an ellipsis. */
                 values: {
                     [key: string]: unknown;
                 };
             }[];
-            /** @description What would happen to each record, in the file's order, up to the first 1,000. */
+            /** @description What would happen to each record, in the file's order, up to the first 1,000, and fewer where they come to more than 8 MiB of JSON. */
             records: {
                 /**
                  * @description Where the record is in the file.
@@ -12167,7 +12242,7 @@ export interface components {
                  */
                 position: string;
                 /**
-                 * @description The record's match key, or `null`.
+                 * @description The record's match key, or `null`. A key of more than 200 characters is cut to its first 200 and an ellipsis.
                  * @example D-1001
                  */
                 key: string | null;
@@ -12183,9 +12258,9 @@ export interface components {
                      * @example amount
                      */
                     field: string;
-                    /** @description The value Marfa holds now. */
+                    /** @description The value Marfa holds now. A text of more than 200 characters, or a list or an object of more than 200 in JSON, is given as its first 200 and an ellipsis. */
                     in_marfa?: unknown;
-                    /** @description The value the file gives. */
+                    /** @description The value the file gives. A text of more than 200 characters, or a list or an object of more than 200 in JSON, is given as its first 200 and an ellipsis. */
                     from_file?: unknown;
                 }[];
                 /**
@@ -12202,7 +12277,7 @@ export interface components {
             }[];
             /** @description How many records the file holds, which `records` may list only in part. */
             records_total: number;
-            /** @description `true` if `records` lists every record, `false` if it stops at 1,000. */
+            /** @description `true` if `records` lists every record, `false` if it stops before the last one. */
             records_listed: boolean;
             /** @description How many links would change. Present when the import has links. */
             link_counts?: {
@@ -12326,7 +12401,7 @@ export interface components {
              */
             table_maybe?: string | null;
             undo?: components["schemas"]["TransferUndo"] & unknown;
-            /** @description How many records each list holds in all, which a list may show only in part. */
+            /** @description How many records each list holds in all. A list shows up to its first 1,000, and fewer where the lists come to more than 8 MiB of JSON between them. */
             totals?: {
                 /** @description How many records are in `refused`. */
                 refused: number;
@@ -12348,7 +12423,7 @@ export interface components {
              */
             code: string;
             /**
-             * @description Why the transfer failed, for a person to read. Absent when `withheld` is `true`, because it can quote the file or the records it shows.
+             * @description Why the transfer failed, for a person to read. A message of more than 4,000 characters is cut to its first 4,000 and an ellipsis. Absent when `withheld` is `true`, because it can quote the file or the records it shows.
              * @example The workbook has several sheets. Name one.
              */
             message?: string;
@@ -15685,7 +15760,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Returns the items found and the tombstones purges left for the keys named. A key that an item holds again has no tombstone. You get no tombstones if you can read only subtypes of `type`. */
+            /** @description Returns the items found and the tombstones purges left for the keys named. A key that an item holds again has no tombstone. You get no tombstones if you can read only subtypes of `type`. A connector that reaches `type` only through its mapping gets only the tombstones under its own `source`, and none by `links`. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -27071,7 +27146,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConnectorMapping"];
                 };
             };
-            /** @description - `validation_error`: the mapping's shape is wrong, or its target type refuses it: not registered or not writable by you, a required field unfilled, an unknown field, a `from` the kind's type lacks, a `fixed` value the field refuses, a `template` on a field that isn't text, or an unknown status word. `details.errors` names each path. */
+            /** @description - `validation_error`: the mapping's shape is wrong, or its target type refuses it: not registered or not writable by you, a required field unfilled, an unknown field, a `from` the kind's type lacks or the target field refuses, a `fixed` value the field refuses, a `template` on a field that isn't text, or an unknown status word. `details.errors` names each path. */
             400: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -39414,7 +39489,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Returns the existing connector with its name, description and `read_only_types` replaced. Its `id` and `registered_at` don't change. */
+            /** @description Returns the existing connector with its name, description and `read_only_types` replaced. Its `id`, `registered_at`, runs, endpoints and deliveries stay. If an earlier key held it, `key_id` is now yours and that key's hold is gone. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -40923,7 +40998,7 @@ export interface operations {
                     "application/json": components["schemas"]["ForbiddenRefusal"];
                 };
             };
-            /** @description - `connector_not_found`: no connector has this ID, or its key isn't one a connector host minted for a plugin's connector. */
+            /** @description - `connector_not_found`: no connector has this ID. */
             404: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -41067,7 +41142,7 @@ export interface operations {
                     "application/json": components["schemas"]["ForbiddenRefusal"];
                 };
             };
-            /** @description - `connector_not_found`: no connector has this ID, or its key isn't one a connector host minted for a plugin's connector. */
+            /** @description - `connector_not_found`: no connector has this ID. */
             404: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -41720,6 +41795,7 @@ export interface operations {
                      *           "record": {
                      *             "remote_version": 3
                      *           },
+                     *           "link": "record-1042",
                      *           "updated_at": "2026-10-03T10:06:20.766Z"
                      *         }
                      *       ],
@@ -41872,8 +41948,13 @@ export interface operations {
                         record: {
                             [key: string]: unknown;
                         };
+                        /**
+                         * @description The ID of the item's record at the service. It can't hold a NUL character. If the item is purged, Marfa keeps it for the connector until you clear it. Leave it out, or send `null`, to keep nothing.
+                         * @example record-1042
+                         */
+                        link?: string | null;
                     }[];
-                    /** @description The IDs of items whose agreements to remove. Leave it out to remove none. */
+                    /** @description The IDs of items whose agreements to remove, or of purged items whose purged links to remove. Leave it out to remove none. */
                     clear?: string[];
                 };
             };
@@ -41899,9 +41980,9 @@ export interface operations {
                     "application/json": {
                         /** @description How many agreements Marfa wrote. */
                         written: number;
-                        /** @description How many agreements Marfa removed. */
+                        /** @description How many agreements and purged links Marfa removed. */
                         cleared: number;
-                        /** @description The IDs Marfa skipped, in the order named, `set` first. An ID is skipped if no stored item has it or it names an item you can't read. A trashed item counts as stored. */
+                        /** @description The IDs Marfa skipped, in the order named, `set` first. An ID is skipped if no stored item has it or it names an item you can't read. A trashed item counts as stored, and so does a purged link in `clear`. */
                         skipped: string[];
                     };
                 };
@@ -42079,7 +42160,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Returns the agreements. */
+            /** @description Returns the agreements and the purged links. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -42096,7 +42177,15 @@ export interface operations {
                      *           "record": {
                      *             "remote_version": 3
                      *           },
+                     *           "link": "record-1042",
                      *           "updated_at": "2026-10-03T10:06:20.766Z"
+                     *         }
+                     *       ],
+                     *       "purged": [
+                     *         {
+                     *           "item_id": "01a1012c-0b4e-7d95-9c27-5a8e1f3b6d40",
+                     *           "link": "record-1041",
+                     *           "purged_at": "2026-10-05T14:12:08.000Z"
                      *         }
                      *       ]
                      *     }
@@ -42104,6 +42193,8 @@ export interface operations {
                     "application/json": {
                         /** @description The agreements found. This list never pages. */
                         data: components["schemas"]["ConnectorAgreement"][];
+                        /** @description The purged links of the named items. An item this instance purged is here if its agreement held a `link` and you haven't cleared it. A purge by the connector's own key, or while its plugin isn't installed, keeps none. */
+                        purged: components["schemas"]["PurgedLink"][];
                     };
                 };
             };
@@ -42204,6 +42295,159 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RequestTooLargeRefusal"];
+                };
+            };
+            /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
+            429: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitedRefusal"];
+                };
+            };
+            /** @description `internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write. */
+            500: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalErrorRefusal"];
+                };
+            };
+            /** @description `write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again. While a restore runs, `details.reason` is `restore_running`. */
+            503: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteContentionRefusal"];
+                };
+            };
+            /** @description `insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again. */
+            507: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsufficientStorageRefusal"];
+                };
+            };
+        };
+    };
+    listPurgedLinks: {
+        parameters: {
+            query?: {
+                /** @description The maximum number of results to return. */
+                limit?: number;
+                /** @description The `next_cursor` from the previous page. Leave it out to get the first page. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The ID of the connector. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Returns a page of purged links. */
+            200: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "item_id": "01a1012c-0b4e-7d95-9c27-5a8e1f3b6d40",
+                     *           "link": "record-1041",
+                     *           "purged_at": "2026-10-05T14:12:08.000Z",
+                     *           "restored_at": null
+                     *         }
+                     *       ],
+                     *       "next_cursor": null
+                     *     }
+                     */
+                    "application/json": components["schemas"]["PurgedLinkPage"];
+                };
+            };
+            /** @description - `validation_error`: a query parameter is unknown or invalid, or `cursor` is malformed or came from another listing. */
+            400: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorRefusal"];
+                };
+            };
+            /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
+            401: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthorizedRefusal"];
+                };
+            };
+            /** @description - `forbidden`: your credential isn't the connector's own key. Management permission does not authorize connector activity. */
+            403: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForbiddenRefusal"];
+                };
+            };
+            /** @description - `connector_not_found`: no connector has this ID. */
+            404: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorNotFoundRefusal"];
+                };
+            };
+            /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
+            412: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
             /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
@@ -53061,6 +53305,8 @@ export interface operations {
                      *       "connector_states_skipped": 0,
                      *       "connector_agreements_added": 0,
                      *       "connector_agreements_skipped": 0,
+                     *       "connector_purged_links_added": 0,
+                     *       "connector_purged_links_skipped": 0,
                      *       "app_vendors_added": 0,
                      *       "app_vendors_skipped": 0,
                      *       "rows_imported": 0,
@@ -53180,6 +53426,10 @@ export interface operations {
                         connector_agreements_added: number;
                         /** @description How many connector agreements Marfa skipped because the instance holds no such item or already holds an agreement for it. */
                         connector_agreements_skipped: number;
+                        /** @description How many purged links Marfa stored, for connectors to read and clear. */
+                        connector_purged_links_added: number;
+                        /** @description How many purged links Marfa skipped because the archive or the instance holds the item, or the instance already holds a purged link for it. */
+                        connector_purged_links_skipped: number;
                         /** @description How many vendor bindings Marfa stored, each giving an `app.<vendor>` namespace to the app that holds it. */
                         app_vendors_added: number;
                         /** @description How many vendor bindings Marfa skipped: the namespace was already held here, or an app's sign-in or a key an app made sent the restore. */
@@ -53900,6 +54150,8 @@ export interface operations {
                      *       "connector_states_skipped": 0,
                      *       "connector_agreements_added": 0,
                      *       "connector_agreements_skipped": 0,
+                     *       "connector_purged_links_added": 0,
+                     *       "connector_purged_links_skipped": 0,
                      *       "app_vendors_added": 0,
                      *       "app_vendors_skipped": 0,
                      *       "rows_imported": 0,
@@ -54013,6 +54265,10 @@ export interface operations {
                         connector_agreements_added: number;
                         /** @description How many connector agreements Marfa skipped because the instance holds no such item or already holds an agreement for it. */
                         connector_agreements_skipped: number;
+                        /** @description How many purged links Marfa stored, for connectors to read and clear. */
+                        connector_purged_links_added: number;
+                        /** @description How many purged links Marfa skipped because the archive or the instance holds the item, or the instance already holds a purged link for it. */
+                        connector_purged_links_skipped: number;
                         /** @description How many vendor bindings Marfa stored, each giving an `app.<vendor>` namespace to the app that holds it. */
                         app_vendors_added: number;
                         /** @description How many vendor bindings Marfa skipped: the namespace was already held here, or an app's sign-in or a key an app made sent the restore. */

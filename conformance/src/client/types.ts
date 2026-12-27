@@ -475,7 +475,14 @@ export interface ConnectorAgreementRow {
   item_id: string;
   waiting: boolean;
   record: Record<string, unknown>;
+  link: string | null;
   updated_at: string;
+}
+
+export interface PurgedLinkRow {
+  item_id: string;
+  link: string;
+  purged_at: string;
 }
 
 export interface ConnectorAgreementsInput {
@@ -484,6 +491,7 @@ export interface ConnectorAgreementsInput {
     item_id: string;
     waiting: boolean;
     record: Record<string, unknown>;
+    link?: string | null;
   }[];
   clear?: string[];
 }
@@ -977,6 +985,8 @@ export interface RestoreArchiveResponse {
   connector_states_skipped: number;
   connector_agreements_added: number;
   connector_agreements_skipped: number;
+  connector_purged_links_added: number;
+  connector_purged_links_skipped: number;
   app_vendors_added: number;
   app_vendors_skipped: number;
   rows_imported: number;
