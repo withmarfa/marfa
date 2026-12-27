@@ -6,6 +6,7 @@ use marfa_rules::number;
 use marfa_rules::rows::MAX_OPERATIONS;
 use marfa_rules::schema::{OWN_COLUMNS, OWN_TABLE, OWN_TABLE_TYPE};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 
 use crate::error::Refusal;
@@ -50,6 +51,8 @@ pub struct Request {
     pub delay_secs: u64,
     // The most values its answer may hold in JSON, where the answer can be asked for in smaller parts.
     pub most_values: Option<usize>,
+    // The one property an item keeps in the outline of an answer over that.
+    pub outline_keeps: Option<String>,
 }
 
 impl Request {
@@ -71,6 +74,7 @@ impl Request {
             idempotency_key: None,
             delay_secs: 0,
             most_values: None,
+            outline_keeps: None,
         }
     }
 
@@ -98,6 +102,7 @@ impl Request {
             idempotency_key: key,
             delay_secs: 0,
             most_values: None,
+            outline_keeps: None,
         }
     }
 }
@@ -118,27 +123,38 @@ pub enum Answer {
     Lost,
 }
 
-// Which items an answer to a read holds and where the next one starts, with none of what the items hold.
-pub fn outline(answer: &[u8]) -> Option<Value> {
+// Which items an answer to a read holds and where the next one starts, with none of what the items hold but the property named.
+pub fn outline(answer: &[u8], keeps: Option<&str>) -> Option<Value> {
     #[derive(Deserialize, Serialize)]
-    struct Outline {
-        data: Vec<Entry>,
+    struct Outline<'a> {
+        #[serde(borrow)]
+        data: Vec<Entry<'a>>,
         next_cursor: Option<String>,
     }
     // An item, or what holds it beside its metadata.
     #[derive(Deserialize, Serialize)]
-    struct Entry {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        item: Option<Box<Entry>>,
+    struct Entry<'a> {
+        #[serde(borrow, skip_serializing_if = "Option::is_none")]
+        item: Option<Box<Entry<'a>>>,
+        #[serde(borrow, skip_serializing_if = "Option::is_none")]
+        properties: Option<HashMap<String, &'a RawValue>>,
         id: Option<String>,
         r#type: Option<String>,
         state: Option<String>,
         version: Option<u64>,
         source_id: Option<String>,
     }
-    serde_json::from_slice::<Outline>(answer)
-        .and_then(serde_json::to_value)
-        .ok()
+    let mut outline = serde_json::from_slice::<Outline>(answer).ok()?;
+    for entry in &mut outline.data {
+        let item = match &mut entry.item {
+            Some(item) => item,
+            None => entry,
+        };
+        if let Some(properties) = &mut item.properties {
+            properties.retain(|name, _| Some(name.as_str()) == keeps);
+        }
+    }
+    serde_json::to_value(outline).ok()
 }
 
 #[cfg(test)]
@@ -571,6 +587,13 @@ impl Reader {
             }
         };
         request.most_values = Some(PAGE_VALUES);
+        if let Source::Ask {
+            by: LinkBy::Field { name, .. },
+            ..
+        } = &self.source
+        {
+            request.outline_keeps = Some(name.clone());
+        }
         self.last = Some(Box::new(request.clone()));
         Some(request)
     }
@@ -711,14 +734,6 @@ impl Reader {
                             let key = named(keys, text(entry, "source_id")?);
                             self.found
                                 .push((key, candidate(entry, text(entry, "state")?)?));
-                        }
-                        // A read of one name finds only what holds it.
-                        Ask::Filter { names, .. } if outlined => {
-                            let state = text(entry, "state")?;
-                            for (asked, _) in names {
-                                self.found
-                                    .push((asked.clone(), candidate(entry, state.clone())?));
-                            }
                         }
                         Ask::Filter { names, .. } => {
                             let LinkBy::Field { name, definition } = by else {
@@ -1038,14 +1053,14 @@ fn noted(message: &str) -> Arc<str> {
 
 // Why records and links were not written, each reason held once.
 #[derive(Default)]
-struct Failures {
+pub(crate) struct Failures {
     held: HashSet<Arc<str>>,
     bytes: usize,
 }
 
 impl Failures {
     // Which failures a report lists is known only at its end, so none goes without its reason. Past what the lists have room for, a long one is cut shorter.
-    fn note(&mut self, message: &str) -> Arc<str> {
+    pub(crate) fn note(&mut self, message: &str) -> Arc<str> {
         let most = if self.bytes > LISTED_BYTES {
             SHOWN
         } else {

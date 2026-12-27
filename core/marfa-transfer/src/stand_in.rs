@@ -199,7 +199,7 @@ fn selects(filter: &FilterExpression, item: &Item) -> bool {
         };
         item.properties
             .get(name)
-            .is_some_and(|held| holds(held, &wanted, false))
+            .is_some_and(|held| holds(held, &wanted, true))
     })
 }
 
@@ -315,7 +315,7 @@ impl Server {
             let bytes = serde_json::to_vec(body).unwrap();
             if values_in(&bytes) > most {
                 return Answer::TooLarge {
-                    outline: outline(&bytes),
+                    outline: outline(&bytes, request.outline_keeps.as_deref()),
                 };
             }
         }

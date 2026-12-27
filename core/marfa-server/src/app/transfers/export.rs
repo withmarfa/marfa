@@ -498,6 +498,7 @@ async fn items(
                     idempotency_key: None,
                     delay_secs: 0,
                     most_values: None,
+                    outline_keeps: None,
                 };
                 let held = read_json(acting, asked).await?;
                 let metadata = held.get("metadata").and_then(Value::as_array);

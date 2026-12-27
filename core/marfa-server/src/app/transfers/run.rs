@@ -678,6 +678,7 @@ pub(super) fn get(path: String, query: Vec<(String, String)>) -> Request {
         idempotency_key: None,
         delay_secs: 0,
         most_values: None,
+        outline_keeps: None,
     }
 }
 

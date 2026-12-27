@@ -644,6 +644,51 @@ fn a_link_reaches_an_item_too_large_to_read_by_a_field_a_title_or_a_source_id() 
 }
 
 #[test]
+fn an_item_too_large_to_read_is_linked_only_where_its_field_holds_the_text() {
+    let by = LinkBy::Field {
+        name: "domain".into(),
+        definition: json!({ "type": "string" }),
+    };
+    let mut server = Server::new();
+    let ids = companies(&mut server, &["Acme"]);
+    server.most_values = Some(60);
+    let large = server.items.get_mut(&ids[0]).unwrap();
+    large
+        .properties
+        .insert("domain".into(), json!("2026-05-05T00:00:00Z"));
+    large.properties.insert("track".into(), json!(vec![0; 100]));
+    let text = "id,Title,Company\n1,Ada,2026-05-05T01:00:00+01:00\n";
+    let report = import(&mut server, text, linking(company(by, false)), 0);
+    assert_eq!(report.refused.len(), 1, "{report:?}");
+    assert_eq!(server.links().len(), 0);
+}
+
+#[test]
+fn an_items_edges_are_counted_alike_however_many_pages_they_come_in() {
+    let held = |page: usize| {
+        let mut server = Server::new();
+        companies(&mut server, &["Acme", "Globex"]);
+        import(&mut server, TWO, titled(false), 0);
+        let ada = contact(&server, "1");
+        for at in 0..4 {
+            server.link(&format!("more-{at}"), WORKS_AT, &ada, "elsewhere", None);
+        }
+        server.page = page;
+        server.requests.clear();
+        let plan = plan(TWO, contacts(), titled(false)).unwrap();
+        let mut machine = Machine::with_ids(plan, false, Box::new(Counter(100)));
+        drive(&mut machine, &mut server);
+        let followed = server
+            .requests
+            .iter()
+            .any(|request| request.path.ends_with("/edges"));
+        assert_eq!(followed, page < 5);
+        machine.held()
+    };
+    assert_eq!(held(1), held(10));
+}
+
+#[test]
 fn an_item_with_more_edges_than_can_be_read_refuses_its_own_record() {
     let mut server = Server::new();
     companies(&mut server, &["Acme", "Globex"]);

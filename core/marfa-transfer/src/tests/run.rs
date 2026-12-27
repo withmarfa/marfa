@@ -3,7 +3,9 @@ use serde_json::{Value, json};
 
 use super::server::{Fault, Item, Row, Server};
 use super::*;
+use crate::import::LISTED_BYTES;
 use crate::run::MAX_ROW_BATCH_BYTES;
+use crate::sheet::{NOTE, SHOWN};
 use crate::{Method, Report};
 
 fn id(n: u64) -> String {
@@ -904,6 +906,7 @@ fn an_entry_skipped_is_not_reported_unknown_with_the_written_ones() {
         idempotency_key: None,
         delay_secs: 0,
         most_values: None,
+        outline_keeps: None,
     };
     let crate::Answer::Reply { body, .. } = server.handle(&request) else {
         panic!("no answer");
@@ -2251,4 +2254,15 @@ fn a_table_column_named_as_an_items_own_field_is_compared_as_a_column() {
     assert_eq!(report.changed_since_preview[0].key.as_deref(), Some("Fino"));
     let tags = |at: usize| server.rows[&rows_key()][at].values["tags"].clone();
     assert_eq!((tags(0), tags(1)), (json!(["c"]), json!(["b"])));
+}
+
+#[test]
+fn a_long_reason_is_cut_shorter_once_the_reasons_held_fill_the_lists() {
+    let mut failures = crate::run::Failures::default();
+    let reason = |at: usize| format!("{at:->NOTE$}");
+    let fitting = LISTED_BYTES / NOTE + 1;
+    for at in 0..fitting {
+        assert_eq!(failures.note(&reason(at)).chars().count(), NOTE);
+    }
+    assert_eq!(failures.note(&reason(fitting)).chars().count(), SHOWN + 1);
 }

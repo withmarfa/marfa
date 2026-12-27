@@ -256,7 +256,7 @@ While Marfa holds an item under the import's name that no record of the file mat
 
 ### `transfers/large-item-refused`
 
-If the item that a record of the file matches holds more than 2000000 values with its tags and links, then the server MUST list that record alone as refused.
+If Marfa's answer that holds the item a record of the file matches, with its tags and, where the import links, the first page of its edges of each type, comes to more than 2000000 values, then the server MUST list that record alone as refused.
 
 **Reason:** a record is compared with the whole item, and what an import holds has a limit.
 
@@ -534,7 +534,7 @@ If every record of the file already holds what Marfa holds, then the server MUST
 
 ### `transfers/rerun-counted`
 
-If every record of the file already holds what Marfa holds, and neither `transfers/memory-limit` nor `transfers/large-item-refused` applies, then the server MUST count each record as `unchanged`.
+If every record of the file already holds what Marfa holds, and none of `transfers/memory-limit`, `transfers/record-values-limit` and `transfers/large-item-refused` applies, then the server MUST count each record as `unchanged`.
 
 **Tests:** `cli/rows-transfer.test.ts › imports the same file again and changes nothing`, `cli/items-transfer.test.ts › imports books under a key and a name twice, and the second time changes nothing`.
 

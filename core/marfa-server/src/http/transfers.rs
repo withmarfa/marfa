@@ -437,6 +437,7 @@ impl Door for Internal {
     fn send(&self, caller: Caller, asked: Asked) -> Replying<'_> {
         Box::pin(async move {
             let most_values = asked.most_values;
+            let keeps = asked.outline_keeps.clone();
             let Some(request) = request_of(asked, caller) else {
                 return Answer::Lost;
             };
@@ -454,7 +455,7 @@ impl Door for Internal {
             };
             if most_values.is_some_and(|most| values_in(&bytes) > most) {
                 return Answer::TooLarge {
-                    outline: outline(&bytes),
+                    outline: outline(&bytes, keeps.as_deref()),
                 };
             }
             let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
