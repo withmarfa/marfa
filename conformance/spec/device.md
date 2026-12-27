@@ -8142,7 +8142,7 @@ While a `write_rows` write is waiting, a device MUST answer a read of a table it
 
 **Reason:** an app shows the person their edit at once, whether or not the server can be reached.
 
-**Tests:** `device/table-writes-live.test.ts › queues a write to a table it holds whole and answers it from the copy at once, before any drain`, `› lays a waiting write back over each rows.changed it applies beneath it`.
+**Tests:** `device/table-writes-live.test.ts › queues a write to a table it holds whole and answers it from the copy at once, before any drain`, `› lays a waiting write back over each rows.changed it applies beneath it`, `› shows a write queued once the answered ones are cleared over the row they left`.
 
 ### `device/table-write-updated-at`
 

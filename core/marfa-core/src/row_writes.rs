@@ -468,10 +468,12 @@ pub(crate) fn write(
         &payload,
         read.as_ref(),
     )?;
-    let seq: i64 =
-        tx.query_row_cached("SELECT seq FROM queue WHERE id = ?1", [&queued.id], |row| {
-            row.get(0)
-        })?;
+    // A cleared queue gives a `seq` again, while a write it held can still lie on the row under its own.
+    let seq: i64 = tx.query_row_cached(
+        "UPDATE queue SET seq = queued_seq WHERE id = ?1 RETURNING seq",
+        [&queued.id],
+        |row| row.get(0),
+    )?;
     let ids = record_laid(&tx, &queued.id, seq, item, table, &ops, &queued.queued_at)?;
     if laid {
         for id in &ids {
