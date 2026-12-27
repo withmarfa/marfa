@@ -99,7 +99,7 @@ async function connector(label: string): Promise<Connector> {
 async function takeOver(old: Connector, label: string): Promise<Connector> {
   const next = await old.held.remint();
   const registered = await next.client.registerConnector({ name: label });
-  expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+  expect(registered.status, JSON.stringify(registered.error)).toBe(200);
   return {
     client: next.client,
     id: registered.data.id,
@@ -177,13 +177,14 @@ async function agree(
   itemId: string,
   waiting: boolean,
   record: Record<string, unknown> = { etag: "one" },
+  link: string | null = null,
 ): Promise<void> {
   const process = "mcp-connector-acts";
   const held = await owner.client.takeConnectorHold(owner.id, process);
   expect(held.status, JSON.stringify(held.error)).toBe(200);
   const written = await owner.client.writeConnectorAgreements(owner.id, {
     process,
-    set: [{ item_id: itemId, waiting, record }],
+    set: [{ item_id: itemId, waiting, record, link }],
   });
   expect(written.status, JSON.stringify(written.error)).toBe(200);
   expect(written.data.written).toBe(1);
@@ -235,7 +236,6 @@ describe("marfa_delete_connector deletes a registration", () => {
       name: "previewed",
       source: owner.source,
     });
-    expect(shown.current).toBe(true);
     const goesWith = shown.goes_with as Record<string, unknown>;
     expect((goesWith.endpoints as { id: string }[]).map((e) => e.id)).toEqual([
       made.id,
@@ -243,7 +243,11 @@ describe("marfa_delete_connector deletes a registration", () => {
     expect(goesWith.unhandled_deliveries).toBe(1);
     expect(goesWith.handled_deliveries).toBe(1);
     expect(goesWith.runs).toBe(1);
-    expect(shown.stays).toEqual({ state: true, agreements: 1 });
+    expect(shown.stays).toEqual({
+      state: true,
+      agreements: 1,
+      purged_links: 0,
+    });
     expect(typeof shown.confirm).toBe("string");
 
     expect(await stands(owner.id)).toBe(true);
@@ -470,19 +474,15 @@ describe("marfa_delete_connector deletes a registration", () => {
     expect(await stands(owner.id)).toBe(true);
   });
 
-  it("refuses a confirmation once another registration took the source since the preview, and keeps the source's endpoints and deliveries when the old registration goes", async () => {
+  it("refuses a confirmation once another key took the registration over since the preview", async () => {
     const old = await connector("taken-over");
     const made = await endpoint(old);
-    const waiting = await delivered(made.path);
     const shown = await preview(DELETE, { id: old.id });
-    expect(shown.current).toBe(true);
 
-    const successor = await takeOver(old, "successor");
+    const successor = await takeOver(old, "taken-over");
+    expect(successor.id).toBe(old.id);
     const refused = await stale(DELETE, { id: old.id, confirm: shown.confirm });
-    expect(refused.current).toBe(false);
-    expect(
-      (refused.goes_with as Record<string, unknown>).endpoints,
-    ).toBeUndefined();
+    expect(refused.connector).toMatchObject({ key_id: successor.keyId });
     expect(await stands(old.id)).toBe(true);
 
     const done = await preview(DELETE, {
@@ -490,12 +490,7 @@ describe("marfa_delete_connector deletes a registration", () => {
       confirm: refused.confirm,
     });
     expect(done.deleted).toBe(true);
-    expect(await stands(old.id)).toBe(false);
-    const listed = await successor.client.listInboundEndpoints(successor.id);
-    expect(listed.data.data.map((row) => row.id)).toEqual([made.id]);
-    const pending = await successor.client.listInboundDeliveries(successor.id);
-    expect(pending.data.data.map((row) => row.id)).toEqual([waiting]);
-    expect((await deliver(made.path)).status).toBe(202);
+    expect((await deliver(made.path)).status).toBe(404);
   });
 
   it("refuses a confirmation when the connector is gone, without saying it was not found", async () => {
@@ -557,6 +552,56 @@ describe("marfa_delete_connector clears a connector's state", () => {
     expect(typeof held.confirm).toBe("string");
   });
 
+  it("counts purged links in both previews, gives a confirmation for a source that keeps nothing else, refuses it once a purged link was cleared, and clears the rest", async () => {
+    const owner = await connector("purged-links");
+    const process = "mcp-connector-acts";
+    const held = await owner.client.takeConnectorHold(owner.id, process);
+    expect(held.status, JSON.stringify(held.error)).toBe(200);
+    const items = [await note(), await note()];
+    const written = await owner.client.writeConnectorAgreements(owner.id, {
+      process,
+      set: items.map((item_id) => ({
+        item_id,
+        waiting: false,
+        record: {},
+        link: `record of ${item_id}`,
+      })),
+    });
+    expect(written.data.written, JSON.stringify(written.error)).toBe(2);
+    const working = new MarfaClient({
+      baseUrl: server.apiUrl,
+      apiKey: server.workingKey,
+    });
+    for (const id of items) {
+      expect((await working.deleteItem(id)).status).toBe(200);
+      expect((await working.purgeItem(id)).status).toBe(200);
+    }
+    const kept = { state: false, agreements: 0, purged_links: 2 };
+    expect((await preview(DELETE, { id: owner.id })).stays).toEqual(kept);
+    const shown = await preview(DELETE, { id: owner.id, part: "state" });
+    expect(shown).toMatchObject(kept);
+
+    const cleared = await owner.client.writeConnectorAgreements(owner.id, {
+      process,
+      clear: [items[0]!],
+    });
+    expect(cleared.data.cleared).toBe(1);
+    const again = await stale(DELETE, {
+      id: owner.id,
+      part: "state",
+      confirm: shown.confirm,
+    });
+    expect(again).toMatchObject({ ...kept, purged_links: 1 });
+    const done = await preview(DELETE, {
+      id: owner.id,
+      part: "state",
+      confirm: again.confirm,
+    });
+    expect(done).toMatchObject({ cleared: true, agreements: 0 });
+    const left = await owner.client.listPurgedLinks(owner.id);
+    expect(left.data.data).toEqual([]);
+  });
+
   it("refuses a confirmation once the state or an agreement changed since the preview", async () => {
     const owner = await connector("state-between");
     const item = await note();
@@ -581,10 +626,17 @@ describe("marfa_delete_connector clears a connector's state", () => {
     expect(waiting.waiting).toBe(1);
 
     await agree(owner, item, true, { etag: "two" });
-    await stale(DELETE, {
+    const record = await stale(DELETE, {
       id: owner.id,
       part: "state",
       confirm: waiting.confirm,
+    });
+
+    await agree(owner, item, true, { etag: "two" }, "record-1");
+    await stale(DELETE, {
+      id: owner.id,
+      part: "state",
+      confirm: record.confirm,
     });
     expect((await owner.client.getConnectorState(owner.id)).data.state).toEqual(
       { cursor: "e" },
@@ -641,20 +693,26 @@ describe("marfa_retire_endpoint retires an endpoint", () => {
     expect(refused.confirm).toBeUndefined();
   });
 
-  it("refuses a confirmation once the connector no longer holds the endpoint's source", async () => {
+  it("retires the endpoint on a confirmation from before another key took its registration over", async () => {
     const old = await connector("retire-taken-over");
     const made = await endpoint(old);
-    const shown = await preview(RETIRE, { id: old.id, endpoint_id: made.id });
+    const args = { id: old.id, endpoint_id: made.id };
+    const shown = await preview(RETIRE, args);
     const successor = await takeOver(old, "retire-successor");
-    const refused = await stale(RETIRE, {
-      id: old.id,
-      endpoint_id: made.id,
-      confirm: shown.confirm,
-    });
-    expect(refused.confirm).toBeUndefined();
+    const done = await preview(RETIRE, { ...args, confirm: shown.confirm });
+    expect(done.retired).toBe(true);
     const listed = await successor.client.listInboundEndpoints(successor.id);
-    expect(listed.data.data[0]?.retired_at).toBeNull();
-    expect((await deliver(made.path)).status).toBe(202);
+    expect(listed.data.data[0]?.retired_at).not.toBeNull();
+  });
+
+  it("refuses a confirmation once the endpoint went with its deleted registration", async () => {
+    const owner = await connector("retire-deleted");
+    const made = await endpoint(owner);
+    const args = { id: owner.id, endpoint_id: made.id };
+    const shown = await preview(RETIRE, args);
+    expect((await manager().deleteConnector(owner.id)).status).toBe(200);
+    const refused = await stale(RETIRE, { ...args, confirm: shown.confirm });
+    expect(refused.confirm).toBeUndefined();
   });
 });
 

@@ -27,6 +27,7 @@ impl From<marfa_core::FileCache> for FileCache {
             budget: cache.budget,
             held: cache.held,
             held_unreadable: cache.held_unreadable,
+            removable: cache.removable,
             volume_unreadable: cache.volume_unreadable,
             backup_mark_failure: cache.backup_mark_failure,
             attachments: cache.attachments.map(Into::into),

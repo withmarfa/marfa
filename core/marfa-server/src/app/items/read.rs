@@ -1326,7 +1326,6 @@ pub async fn lookup(
             judge_type(read, &type_id)?;
         }
         check_links(&read.catalog, &type_id, keys)?;
-        let readable = read.caller.may_read_type(&type_id);
         let found = read.found_by(&type_id, &selector)?;
         read.hydrating();
         let mut data = Vec::with_capacity(found.len());
@@ -1351,10 +1350,11 @@ pub async fn lookup(
                 row.answered(&read.read_only, &read.caller, &read.links)?
             });
         }
-        let tombstones = match keys.filter(|_| readable) {
-            Some(keys) => rows::tombstones(read.tx, &type_id, keys)?,
-            None => Vec::new(),
-        };
+        let tombstones =
+            match keys.filter(|keys| read.caller.may_read_tombstones(&type_id, keys.source())) {
+                Some(keys) => rows::tombstones(read.tx, &type_id, keys)?,
+                None => Vec::new(),
+            };
         Ok(format!(
             "{{\"data\":[{}],\"tombstones\":{}}}",
             data.join(","),

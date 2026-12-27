@@ -266,7 +266,7 @@ describe("the inbound rate window across a successor key", () => {
 
     const successor = (await keys(source)).client;
     expect((await successor.registerConnector({ name: source })).status).toBe(
-      201,
+      200,
     );
 
     idOf(await send(server.apiUrl, made.data.path, "x"));

@@ -1,73 +1,36 @@
-use std::collections::BTreeMap;
-use std::io::{Cursor, Read};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::ControlFlow;
+use std::sync::Arc;
 
-use calamine::{DataRef, Reader, SheetType, Xlsx, XlsxError};
-use zip::ZipArchive;
-use zip::result::ZipError;
+use calamine::{
+    DataRef, Reader, SheetType, Xlsx, XlsxError, XlsxFormulaMetadata, expand_shared_formula,
+};
+use quick_xml::events::Event;
 
 use crate::error::Refusal;
-use crate::read::{Budget, Limits, MAX_HEADERS, ReadOptions};
-use crate::sheet::{Cell, DateSystem, Position, Record, Serial, Sheet, check_headers, is_blank};
+use crate::read::package::{Gated, Package, attribute};
+use crate::read::{Budget, MAX_HEADERS, ReadOptions, filled, hashed};
+use crate::sheet::{
+    Cell, DateSystem, Position, Record, SHOWN, Serial, Sheet, check_headers, is_blank, listed,
+    shown,
+};
 
-fn from_zip(error: ZipError, bytes: &[u8]) -> Refusal {
-    match error {
-        ZipError::UnsupportedArchive(reason) if reason == ZipError::PASSWORD_REQUIRED => {
-            Refusal::Encrypted
-        }
-        ZipError::InvalidPassword => Refusal::Encrypted,
-        _ if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) => Refusal::Malformed(
-            "The file is an older Excel format or a protected workbook. Save it as .xlsx without a password."
-                .into(),
-        ),
-        other => Refusal::Malformed(format!(
-            "The file is not a workbook Marfa can read ({other}). Save it as .xlsx or CSV."
-        )),
-    }
-}
+const MAX_ROWS: u32 = 1_048_576;
+const UNKNOWN_FORMULA: &str = "…";
 
-fn check_package(bytes: &[u8], limits: &Limits) -> Result<(), Refusal> {
-    let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|error| from_zip(error, bytes))?;
-    if zip.len() > limits.max_parts {
-        return Err(Refusal::WorkbookTooManyParts {
-            limit: limits.max_parts,
-        });
-    }
-    let too_big = Refusal::WorkbookTooBig {
-        limit: limits.max_inflated_bytes,
-    };
-    match zip.decompressed_size() {
-        Some(total) if total > u128::from(limits.max_inflated_bytes) => Err(too_big),
-        Some(_) => Ok(()),
-        // Parts that state no size are counted by inflating them.
-        None => {
-            let mut left = limits.max_inflated_bytes;
-            for index in 0..zip.len() {
-                let part = zip
-                    .by_index(index)
-                    .map_err(|error| from_zip(error, bytes))?;
-                let counted = std::io::copy(&mut part.take(left + 1), &mut std::io::sink())
-                    .map_err(|error| Refusal::Malformed(error.to_string()))?;
-                if counted > left {
-                    return Err(too_big);
-                }
-                left -= counted;
-            }
-            Ok(())
-        }
-    }
-}
+type Book<'a> = Xlsx<Gated<'a>>;
 
-fn open<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Xlsx<Cursor<&'a [u8]>>, Refusal> {
-    check_package(bytes, limits)?;
-    Xlsx::new(Cursor::new(bytes)).map_err(|error| match error {
+fn open<'a>(package: &Package<'a>) -> Result<Book<'a>, Refusal> {
+    Xlsx::new(package.reader()).map_err(|error| match error {
         XlsxError::Password => Refusal::Encrypted,
         other => Refusal::Malformed(format!(
-            "The workbook could not be read ({other}). Save it again as .xlsx or CSV."
+            "The workbook could not be read ({}). Save it again as .xlsx or CSV.",
+            shown(&other.to_string())
         )),
     })
 }
 
-fn worksheets(book: &Xlsx<Cursor<&[u8]>>) -> Vec<String> {
+fn worksheets(book: &Book<'_>) -> Vec<String> {
     book.sheets_metadata()
         .iter()
         .filter(|sheet| sheet.typ == SheetType::WorkSheet)
@@ -88,7 +51,7 @@ fn cell_of(value: &DataRef<'_>, system: DateSystem) -> Cell {
             duration: date.is_duration(),
         }),
         DataRef::DateTimeIso(text) | DataRef::DurationIso(text) => Cell::Text(text.clone()),
-        DataRef::Error(error) => Cell::Error(format!("the error {error}")),
+        DataRef::Error(error) => Cell::Error(shown(&format!("the error {error}"))),
         DataRef::Empty => Cell::Empty,
     }
 }
@@ -104,9 +67,219 @@ fn header_text(cell: &Cell, row: u64, column: usize) -> Result<String, Refusal> 
     }
 }
 
+#[derive(Clone, Copy)]
+struct Range {
+    start: (u32, u32),
+    end: (u32, u32),
+}
+
+fn corner(text: &str) -> Option<(u32, u32)> {
+    let split = text.find(|c: char| !c.is_ascii_alphabetic())?;
+    let (letters, digits) = text.split_at(split);
+    let row: u32 = digits.parse().ok()?;
+    let column = letters.bytes().try_fold(0_usize, |column, letter| {
+        let column = column * 26 + usize::from(letter.to_ascii_uppercase() - b'A') + 1;
+        (column <= MAX_HEADERS).then_some(column)
+    })?;
+    ((1..=MAX_ROWS).contains(&row) && column > 0).then(|| (row - 1, column as u32 - 1))
+}
+
+fn range_of(text: &str) -> Option<Range> {
+    let (a, b) = text.split_once(':').unwrap_or((text, text));
+    let (a, b) = (corner(a)?, corner(b)?);
+    Some(Range {
+        start: (a.0.min(b.0), a.1.min(b.1)),
+        end: (a.0.max(b.0), a.1.max(b.1)),
+    })
+}
+
+// The array formulas of a sheet that reach past their own cell, in the order they start.
+struct Arrays {
+    ranges: Vec<Range>,
+    begun: usize,
+    // For each column, the row after the last one a formula begun so far covers, and where that formula starts.
+    covered: Vec<(u32, (u32, u32))>,
+    work: usize,
+    limit: usize,
+}
+
+impl Arrays {
+    // calamine's formula metadata leaves out that a formula is an array and which cells it covers.
+    fn of_sheet(
+        package: &mut Package<'_>,
+        part: usize,
+        budget: &mut Budget,
+    ) -> Result<Arrays, Refusal> {
+        let most = budget.bytes / filled::<Range>();
+        let mut ranges = Vec::new();
+        let mut outcome = Ok(());
+        package.walk(part, "c", budget, |event, in_cell| {
+            match event {
+                Event::End(tag) if !in_cell && tag.local_name().as_ref() == "sheetData" => {
+                    return ControlFlow::Break(());
+                }
+                Event::Start(tag)
+                    if tag.local_name().as_ref() == "f"
+                        && attribute(tag, "t").as_deref() == Some("array") =>
+                {
+                    match attribute(tag, "ref").map(|cells| range_of(&cells)) {
+                        Some(Some(range)) if range.start != range.end => ranges.push(range),
+                        Some(None) => {
+                            outcome = Err(Refusal::Malformed(
+                                "An array formula in the sheet names cells that do not exist. Save the workbook again, or as CSV.".into(),
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            if outcome.is_ok() && ranges.len() as u64 <= most {
+                ControlFlow::Continue(())
+            } else {
+                ControlFlow::Break(())
+            }
+        })?;
+        outcome?;
+        budget.memory(ranges.len() as u64 * filled::<Range>())?;
+        ranges.sort_by_key(|range| range.start);
+        let limit = budget.limits.max_cells;
+        Ok(Arrays {
+            ranges,
+            begun: 0,
+            covered: Vec::new(),
+            work: limit,
+            limit,
+        })
+    }
+
+    fn spend(&mut self, range: Range) -> Result<(), Refusal> {
+        self.work = self
+            .work
+            .checked_sub((range.end.1 - range.start.1) as usize + 1)
+            .ok_or(Refusal::TooManyArrayCells { limit: self.limit })?;
+        Ok(())
+    }
+
+    // The first cell of an array formula that covers this one.
+    fn covering(&mut self, row: u32, column: u32) -> Result<Option<(u32, u32)>, Refusal> {
+        while let Some(&range) = self.ranges.get(self.begun)
+            && range.start.0 <= row
+        {
+            self.spend(range)?;
+            self.covered.resize(MAX_HEADERS, (0, (0, 0)));
+            for covered in &mut self.covered[range.start.1 as usize..=range.end.1 as usize] {
+                *covered = (*covered).max((range.end.0 + 1, range.start));
+            }
+            self.begun += 1;
+        }
+        Ok(self
+            .covered
+            .get(column as usize)
+            .filter(|(until, _)| *until > row)
+            .map(|(_, start)| *start))
+    }
+
+    // openpyxl saves no results, and writes an array formula's first cell alone. XlsxWriter does the same with `constant_memory`, and gives that cell a result.
+    fn fill(
+        &mut self,
+        rows: &mut Rows,
+        saved_blank: &HashSet<(u32, u32)>,
+        budget: &mut Budget,
+    ) -> Result<usize, Refusal> {
+        self.work = self.limit;
+        let unknown = Cell::UnsavedFormula(UNKNOWN_FORMULA.into());
+        let mut filled = 0;
+        for at in 0..self.ranges.len() {
+            let range = self.ranges[at];
+            let columns = range.start.1..=range.end.1;
+            let mut alone = true;
+            for (row, cells) in rows.range(range.start.0..=range.end.0) {
+                self.spend(range)?;
+                alone = alone
+                    && columns.clone().all(|column| {
+                        (*row, column) == range.start
+                            || !cells.contains_key(&column)
+                                && !saved_blank.contains(&(*row, column))
+                    });
+            }
+            let first = rows
+                .get(&range.start.0)
+                .and_then(|row| row.get(&range.start.1));
+            let unsaved = match first {
+                Some(first @ Cell::UnsavedFormula(_)) => first.clone(),
+                _ if alone => unknown.clone(),
+                _ => continue,
+            };
+            for (row, cells) in rows.range_mut(range.start.0..=range.end.0) {
+                for column in columns.clone() {
+                    let place = (*row, column);
+                    if place != range.start
+                        && !cells.contains_key(&column)
+                        && !saved_blank.contains(&place)
+                    {
+                        budget.cells(1)?;
+                        filled += 1;
+                        cells.insert(column, unsaved.clone());
+                    }
+                }
+            }
+        }
+        Ok(filled)
+    }
+}
+
+type Rows = BTreeMap<u32, BTreeMap<u32, Cell>>;
+
+// The start of a formula, with no reference cut in two: its other cells move each reference, and would move half of one to the wrong cell.
+fn whole_references(formula: &str) -> String {
+    let in_reference = |c: char| c.is_ascii_alphanumeric() || "\\._$:".contains(c);
+    match formula.char_indices().nth(SHOWN) {
+        Some((end, next)) if in_reference(next) || next == '(' => {
+            format!("{}…", formula[..end].trim_end_matches(in_reference))
+        }
+        _ => shown(formula),
+    }
+}
+
+// The start of each shared formula's text, which its other cells repeat by number.
+#[derive(Default)]
+struct SharedFormulas(HashMap<usize, ((u32, u32), String)>);
+
+impl SharedFormulas {
+    fn keep(&mut self, formula: &XlsxFormulaMetadata, budget: &mut Budget) -> Result<(), Refusal> {
+        if let XlsxFormulaMetadata::Shared {
+            shared_index,
+            range: Some(range),
+            formula,
+        } = formula
+        {
+            let formula = whole_references(formula);
+            budget.memory(hashed::<(usize, ((u32, u32), String))>() + formula.len() as u64)?;
+            self.0.insert(*shared_index, (range.start, formula));
+        }
+        Ok(())
+    }
+
+    fn text(&self, formula: &XlsxFormulaMetadata, at: (u32, u32)) -> String {
+        match formula {
+            XlsxFormulaMetadata::Normal { formula }
+            | XlsxFormulaMetadata::Shared { formula, .. } => shown(formula),
+            XlsxFormulaMetadata::SharedDerived { shared_index } => self
+                .0
+                .get(shared_index)
+                .and_then(|(start, formula)| expand_shared_formula(formula, *start, at).ok())
+                .map_or_else(|| UNKNOWN_FORMULA.into(), |formula| shown(&formula)),
+            _ => UNKNOWN_FORMULA.into(),
+        }
+    }
+}
+
 pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal> {
     let limits = &options.limits;
-    let mut book = open(bytes, limits)?;
+    let mut budget = Budget::new(options);
+    let mut package = Package::check(bytes, &budget)?;
+    let mut book = open(&package)?;
     let names = worksheets(&book);
     let name = match (&options.sheet, names.as_slice()) {
         (Some(wanted), _) => names
@@ -115,13 +288,13 @@ pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal
             .cloned()
             .ok_or_else(|| Refusal::NoSuchSheet {
                 name: wanted.clone(),
-                names: quoted(&names),
+                names: listed(&names),
             })?,
         (None, []) => return Err(Refusal::NoSheets),
         (None, [only]) => only.clone(),
         (None, _) => {
             return Err(Refusal::SheetNeeded {
-                names: quoted(&names),
+                names: listed(&names),
             });
         }
     };
@@ -130,33 +303,69 @@ pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal
     } else {
         DateSystem::Year1900
     };
-    let mut rows: BTreeMap<u32, BTreeMap<u32, Cell>> = BTreeMap::new();
-    let mut budget = Budget::new(limits);
+    let mut rows = Rows::new();
     let mut held = 0_usize;
     {
         let malformed = |error: XlsxError| match error {
             XlsxError::ColumnNumberOverflow => Refusal::TooManyColumns { limit: MAX_HEADERS },
             error => Refusal::Malformed(format!(
-                "The sheet \"{name}\" could not be read ({error}). Save the workbook again, or as CSV."
+                "The sheet \"{}\" could not be read ({}). Save the workbook again, or as CSV.",
+                shown(&name),
+                shown(&error.to_string())
             )),
         };
+        // The first try is kept from the sheet's part, which says which part that is.
+        let kept_out = book.worksheet_cells_reader(&name).err();
+        let Some(part) = package.asked_for() else {
+            return Err(kept_out.map_or(Refusal::ReaderFault, malformed));
+        };
+        let mut arrays = Arrays::of_sheet(&mut package, part, &mut budget)?;
         let mut reader = book.worksheet_cells_reader(&name).map_err(malformed)?;
-        while let Some(found) = reader.next_cell_with_formula().map_err(malformed)? {
+        let mut shared = SharedFormulas::default();
+        let mut saved_blank = HashSet::new();
+        let unknown: Arc<str> = UNKNOWN_FORMULA.into();
+        while let Some(found) = reader
+            .next_cell_with_formula_metadata()
+            .map_err(malformed)?
+        {
+            budget.running()?;
             let (row, column) = found.pos;
             if column as usize >= MAX_HEADERS {
                 return Err(Refusal::TooManyColumns { limit: MAX_HEADERS });
             }
-            let cell = match (&found.formula, cell_of(&found.value, system)) {
-                (Some(formula), Cell::Empty) => Cell::UnsavedFormula(formula.clone()),
-                (_, cell) => cell,
-            };
-            if is_blank(&cell) {
-                continue;
+            if let Some(formula) = &found.formula {
+                shared.keep(formula, &mut budget)?;
             }
+            let mut cell = match (&found.value, &found.formula) {
+                (DataRef::Empty, Some(formula)) => {
+                    Cell::UnsavedFormula(shared.text(formula, found.pos).into())
+                }
+                (value, _) => cell_of(value, system),
+            };
+            match &cell {
+                Cell::Text(text) | Cell::Error(text) => budget.text(text.len())?,
+                Cell::UnsavedFormula(formula) => budget.text(formula.len())?,
+                _ => {}
+            }
+            let array = if is_blank(&cell) {
+                match arrays.covering(row, column)? {
+                    None => continue,
+                    covering => covering,
+                }
+            } else {
+                None
+            };
             budget.cells(1)?;
             held += 1;
-            if let Cell::Text(text) = &cell {
-                budget.text(text.len())?;
+            if let Some(start) = array {
+                if cell != Cell::Empty {
+                    saved_blank.insert(found.pos);
+                    continue;
+                }
+                cell = match rows.get(&start.0).and_then(|row| row.get(&start.1)) {
+                    Some(first @ Cell::UnsavedFormula(_)) => first.clone(),
+                    _ => Cell::UnsavedFormula(unknown.clone()),
+                };
             }
             rows.entry(row).or_default().insert(column, cell);
             if rows.len() > limits.max_records + 1 {
@@ -165,7 +374,9 @@ pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal
                 });
             }
         }
+        held += arrays.fill(&mut rows, &saved_blank, &mut budget)?;
     }
+    drop(book);
     let Some((&header_row, header_cells)) = rows.iter().next() else {
         return Err(Refusal::NoHeader);
     };
@@ -212,12 +423,4 @@ pub(super) fn read(bytes: &[u8], options: &ReadOptions) -> Result<Sheet, Refusal
         headers,
         records,
     })
-}
-
-fn quoted(names: &[String]) -> String {
-    names
-        .iter()
-        .map(|name| format!("\"{name}\""))
-        .collect::<Vec<_>>()
-        .join(", ")
 }

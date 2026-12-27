@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
 use crate::app::clock::{Stamp, Unread, readable};
@@ -165,35 +163,15 @@ fn signature(row: &Row<'_>) -> rusqlite::Result<Option<Signature>> {
 }
 
 pub fn bind(tx: &Transaction<'_>, source: &str, connector_id: &str) -> Result<()> {
-    tx.prepare_cached(
-        "INSERT INTO inbound_sources (source, connector_id) VALUES (?1, ?2) \
-         ON CONFLICT (source) DO UPDATE SET connector_id = ?2",
-    )?
-    .execute(params![source, connector_id])?;
+    tx.prepare_cached("INSERT INTO inbound_sources (source, connector_id) VALUES (?1, ?2)")?
+        .execute(params![source, connector_id])?;
     Ok(())
 }
 
-pub fn kept_for(tx: &Transaction<'_>, source: &str) -> Result<bool> {
-    Ok(tx
-        .prepare_cached(
-            "SELECT 1 FROM inbound_sources WHERE source = ?1 \
-             UNION ALL SELECT 1 FROM inbound_endpoints WHERE source = ?1 LIMIT 1",
-        )?
-        .exists([source])?)
-}
-
-pub fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
-    let mut statement = tx.prepare_cached(
-        "SELECT source FROM inbound_sources UNION SELECT source FROM inbound_endpoints",
-    )?;
+pub fn sources(tx: &Transaction<'_>) -> Result<Vec<String>> {
+    let mut statement = tx.prepare_cached("SELECT source FROM inbound_sources ORDER BY source")?;
     let rows = statement.query_map([], |row| row.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
-pub fn holds(tx: &Transaction<'_>, source: &str, connector_id: &str) -> Result<bool> {
-    Ok(tx
-        .prepare_cached("SELECT 1 FROM inbound_sources WHERE source = ?1 AND connector_id = ?2")?
-        .exists(params![source, connector_id])?)
 }
 
 pub struct Bound {
@@ -209,8 +187,7 @@ pub fn bound(tx: &Transaction<'_>, token_hash: &str) -> Result<Option<Bound>> {
             "SELECT e.id, e.source, e.duplicate_header, \
              (k.id IS NULL OR k.revoked_at IS NOT NULL) AS revoked, k.expires_at \
              FROM inbound_endpoints e \
-             JOIN inbound_sources s ON s.source = e.source \
-             JOIN connectors c ON c.id = s.connector_id \
+             JOIN connectors c ON c.source = e.source \
              LEFT JOIN api_keys k ON k.id = c.key_id \
              WHERE e.token_hash = ?1 AND e.retired_at IS NULL",
         )?

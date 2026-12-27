@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use rusqlite::{Connection, OptionalExtension, Params, ToSql, params, params_from_iter};
 use serde_json::Value;
 
-use super::{earlier, hold_outcomes, mark, undos};
+use super::{earlier, mark, undos};
 use crate::model::{QueuedWrite, WriteKind};
 use crate::reach::Readable;
 use crate::row_writes::{self, Op, RowText};
@@ -252,6 +252,14 @@ pub(crate) fn let_go_item(conn: &Connection, item: &str) -> Result<()> {
 
 /// Moves the rows to those compared, over any a page of the restored server can have brought, and marks every table a kept answer names, since a final patch or delete leaves no row.
 pub(crate) fn promote(conn: &Connection) -> Result<()> {
+    // An undo that removed the row and left it set aside may be a restored server's, so the row outlasts the removal.
+    conn.execute(
+        "DELETE FROM row_receipts
+          WHERE removal = 1 AND undoes IS NOT NULL AND EXISTS (SELECT 1 FROM aside_rows a
+            WHERE a.item_id = row_receipts.item_id AND a.name = row_receipts.name
+              AND a.id = row_receipts.id)",
+        [],
+    )?;
     let shown = shown_floor(store::now_millis());
     let named: Vec<(String, String)> = conn
         .prepare(&format!(
@@ -265,7 +273,6 @@ pub(crate) fn promote(conn: &Connection) -> Result<()> {
     for (item, table) in named {
         if store::untaken_creates_for_item(conn, &item)?.is_empty() {
             mark(conn, &item, &table, true)?;
-            hold_outcomes(conn, &item, &table, false)?;
         }
     }
     conn.execute(
@@ -277,14 +284,6 @@ pub(crate) fn promote(conn: &Connection) -> Result<()> {
             answered("a", 1)
         ),
         [shown],
-    )?;
-    // An undo that removed the row and left it set aside may be a restored server's, so the row outlasts the removal.
-    conn.execute(
-        "UPDATE held_outcomes SET op = 'put', patch = NULL
-          WHERE op = 'delete' AND EXISTS (SELECT 1 FROM aside_rows a
-            WHERE a.item_id = held_outcomes.item_id AND a.name = held_outcomes.name
-              AND a.id = held_outcomes.id)",
-        [],
     )?;
     forget(conn)
 }

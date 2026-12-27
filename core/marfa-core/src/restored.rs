@@ -18,6 +18,10 @@ use crate::wire::{EventPayload, WireEdge, WireItemWithMetadata};
 use crate::{Core, Result};
 use marfa_rules::catalog::Catalog;
 
+mod order;
+
+use order::LostRow;
+
 pub(crate) struct Opening {
     cursor: u64,
     /// The event fingerprint of the event at the cursor, which the server compares (`device/resume-names-fingerprint`).
@@ -742,25 +746,32 @@ fn item_against(
     stop: &AtomicBool,
     held: &Item,
     server: Option<&Item>,
+    own: &[Receipt],
 ) -> Result<Option<Against>> {
     let Some(server) = server else {
         return Ok(Some(Against::Gone));
     };
-    let Some(print) = held.fingerprint() else {
+    // Version 0 is the create as it was sent, shown until the item is read back; the server holds it as it answered.
+    let answered = own.iter().rev().find_map(Receipt::content_answered);
+    let (held_version, print) = match answered.filter(|_| held.version == 0) {
+        Some((version, print)) => (version, Some(print.to_string())),
+        None => (held.version, held.fingerprint()),
+    };
+    let Some(print) = print else {
         return Ok(Some(by_time(
             (held.version, &held.updated_at),
             (server.version, &server.updated_at),
             same_item_fields(held, server),
         )));
     };
-    if server.version == held.version && server.fingerprint().as_deref() == Some(print.as_str()) {
+    if server.version == held_version && server.fingerprint().as_deref() == Some(print.as_str()) {
         return Ok(Some(Against::Same));
     }
     // The history holds only versions the item has left.
-    if server.version <= held.version {
+    if server.version <= held_version {
         return Ok(Some(Against::Behind));
     }
-    let asked = [(held.version, print.as_str())];
+    let asked = [(held_version, print.as_str())];
     Ok(
         heard(history_holds(http, stop, &held.id, &asked))?.map(|holds| match holds[0] {
             Some(true) => Against::Later,
@@ -1410,7 +1421,8 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
             unheard(Subject::Item, &held.id)?;
             continue;
         };
-        let against = item_against(http, stop, &held, server.as_ref())?;
+        let own = store::restored::item_receipts(&*core.conn()?, &held.id)?;
+        let against = item_against(http, stop, &held, server.as_ref(), &own)?;
         let Some(against) = against.or(folder.then_some(Against::Unheld)) else {
             unheard(Subject::Item, &held.id)?;
             continue;
@@ -1481,7 +1493,8 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
                     unheard(Subject::Item, &id)?;
                     continue;
                 };
-                let Some(against) = item_against(http, stop, &held, server.as_ref())? else {
+                let own = store::restored::item_receipts(&*core.conn()?, &id)?;
+                let Some(against) = item_against(http, stop, &held, server.as_ref(), &own)? else {
                     unheard(Subject::Item, &id)?;
                     continue;
                 };
@@ -1601,14 +1614,9 @@ fn removal_waits(conn: &Connection, id: &str, kind: WriteKind) -> Result<bool> {
             .collect(),
         _ => store::waiting_writes_for_item(conn, id)?,
     };
-    Ok(waiting.iter().any(|row| {
-        row.kind == kind
-            || (kind == WriteKind::DeleteItem
-                && (row.kind == WriteKind::TrashNamedItem
-                    || (row.kind == WriteKind::TransitionItem
-                        && row.body.get("state").and_then(serde_json::Value::as_str)
-                            == Some(ItemState::Trashed.as_str()))))
-    }))
+    Ok(waiting
+        .iter()
+        .any(|row| row.kind == kind || (kind == WriteKind::DeleteItem && row.trashes())))
 }
 
 /// A folder's store queues nothing to put back (`folder-setup/restored-stops`): it takes what the server holds of rows the fill refused as older, and lets the rest go.
@@ -1659,37 +1667,23 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
     };
     let mut created: HashMap<String, String> = HashMap::new();
     let mut made_print: HashMap<String, Option<String>> = HashMap::new();
-    // Before the loop, which writes into the copy these read.
-    let mut trashes: HashMap<String, (TrashBack, Vec<Item>)> = HashMap::new();
-    for item in &lost.items {
-        if let LostItem::Remove(server) = item {
-            let back = store::restored::trash_back(tx, &server.id)?;
-            let mut named = Vec::new();
-            if let TrashBack::Named(ids) = &back {
-                for held in store::items_by_ids(tx, ids)? {
-                    let held = store::beneath_item(tx, &held.id)?.unwrap_or(held);
-                    if held.state != ItemState::Trashed
-                        && !removal_waits(tx, &held.id, WriteKind::DeleteItem)?
-                    {
-                        named.push(held);
-                    }
-                }
-            }
-            trashes.insert(server.id.clone(), (back, named));
-        }
-    }
-    for item in &lost.items {
-        match item {
-            LostItem::Create(held) => {
+    // Before the loop, which writes into the copy the order reads.
+    let (steps, order, waits) = order::of(tx, lost.items, lost.edges)?;
+    let mut writes: Vec<Vec<String>> = vec![Vec::new(); steps.len()];
+    let mut edge_created: HashMap<String, String> = HashMap::new();
+    for at in order {
+        let from = kept.len();
+        match &steps[at].row {
+            LostRow::Item(LostItem::Create(held)) => {
                 let create = keep_create(tx, catalog, held, &bytes_of(held), &mut kept)?;
                 created.insert(held.id.clone(), create);
                 made_print.insert(held.id.clone(), held.fingerprint());
             }
-            LostItem::Update {
+            LostRow::Item(LostItem::Update {
                 held,
                 server,
                 content,
-            } => {
+            }) => {
                 keep_update(
                     tx,
                     catalog,
@@ -1700,42 +1694,37 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
                     &mut kept,
                 )?;
             }
-            LostItem::Remove(server) => {
-                let (back, named) = trashes
-                    .remove(&server.id)
-                    .unwrap_or((TrashBack::Whole, Vec::new()));
-                if back == TrashBack::Nothing {
-                    continue;
-                }
+            LostRow::Item(LostItem::Remove(_)) if steps[at].back == TrashBack::Nothing => {}
+            LostRow::Item(LostItem::Remove(server)) => {
                 show_item(tx, catalog, server)?;
-                let alone = back != TrashBack::Whole;
+                let alone = steps[at].back != TrashBack::Whole;
                 kept.extend(queue_state(tx, server, ItemState::Trashed, alone)?);
-                for held in &named {
+                for held in &steps[at].named {
                     kept.extend(queue_state(tx, held, ItemState::Trashed, true)?);
                 }
             }
-        }
-    }
-    let mut edge_created: HashMap<String, String> = HashMap::new();
-    for edge in &lost.edges {
-        match edge {
-            LostEdge::Create(held) => {
+            LostRow::Edge(LostEdge::Create(held)) => {
                 let create = keep_edge_create(tx, held)?;
                 edge_created.insert(held.id.clone(), create.clone());
                 made_print.insert(held.id.clone(), Some(held.fingerprint()));
                 kept.push(create);
             }
-            LostEdge::Update { held, server } => {
+            LostRow::Edge(LostEdge::Update { held, server }) => {
                 if let Some(id) = keep_edge_update(tx, held, server)? {
                     kept.push(id);
                 }
             }
-            LostEdge::Remove(server) => {
+            LostRow::Edge(LostEdge::Remove(server)) => {
                 show_edge(tx, server)?;
                 let delete = crate::edge_writes::queue_edge_delete(tx, server, &[])?.id;
                 store::set_base(tx, &delete, server.version, Some(&server.fingerprint()))?;
                 kept.push(delete);
             }
+        }
+        writes[at] = kept[from..].to_vec();
+        let ahead: Vec<&String> = waits[at].iter().flat_map(|at| &writes[*at]).collect();
+        for write in writes[at].iter().filter(|_| !ahead.is_empty()) {
+            store::restored::go_after(tx, write, &ahead)?;
         }
     }
     // A write waiting on a row the server no longer holds is sent only once the create that puts the row back is answered.
@@ -1890,7 +1879,7 @@ fn keep_create(
         tags: Vec::new(),
         tier: held.tier,
         state: (held.state == ItemState::Archived).then_some(ItemState::Archived),
-        source: Some(held.source.clone()),
+        source: store::restored::source_named(tx, held)?,
         source_id: held.source_id.clone(),
         occurred_at: Some(held.occurred_at.clone()),
         capture_latitude: held.capture_latitude,

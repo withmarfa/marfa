@@ -36,7 +36,13 @@ beforeAll(async () => {
     await mint(
       server,
       "control-owner",
-      ["schema.write", "connectors.manage", "backups.manage", "audit.read"],
+      [
+        "schema.write",
+        "connectors.manage",
+        "backups.manage",
+        "audit.read",
+        "items.purge",
+      ],
       { "*": "write" },
     )
   ).client;
@@ -406,7 +412,7 @@ describe("pausing and running a connector", () => {
     }
   });
 
-  it("lists every source a connector holds in code-point order: another connector's, a claimed one, and one a state document, an agreement or an inbound endpoint keeps", async () => {
+  it("lists every source a connector holds in code-point order: another connector's, a claimed one, and one a state document, an agreement, a purged link or an inbound endpoint keeps", async () => {
     const registered = async (plugin: ConnectorPlugin) => {
       const { client } = await connectorKey(server, plugin);
       const made = await client.registerConnector({ name: "Tracker" });
@@ -461,6 +467,19 @@ describe("pausing and running a connector", () => {
     expect(agreement.status, JSON.stringify(agreement.error)).toBe(200);
     await removed(agreed);
 
+    const linked = await installed(owner);
+    const linking = await registered(linked);
+    const purging = (await issue(linking.client, linked)).id as string;
+    const link = await linking.client.writeConnectorAgreements(linking.id, {
+      process: linking.process,
+      set: [{ item_id: purging, waiting: false, record: {}, link: "record-1" }],
+    });
+    expect(link.data?.written, JSON.stringify(link.error)).toBe(1);
+    expect((await owner.deleteItem(purging)).status).toBe(200);
+    const purged = await owner.purgeItem(purging);
+    expect(purged.status, JSON.stringify(purged.error)).toBe(200);
+    await removed(linked);
+
     const hooked = await installed(owner);
     const hooking = await registered(hooked);
     const endpoint = await hooking.client.createInboundEndpoint(hooking.id);
@@ -480,6 +499,7 @@ describe("pausing and running a connector", () => {
         claimed,
         stated.source,
         agreed.source,
+        linked.source,
         hooked.source,
       ]),
     );

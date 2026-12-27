@@ -100,7 +100,7 @@ pub enum StateCommand {
         #[command(flatten)]
         body: BodySource,
     },
-    /// Remove the state document, current problems and every agreement. The connector's own
+    /// Remove the state document, current problems, every agreement and every purged link. The connector's own
     /// key, or `connectors.manage`.
     Delete {
         /// The connector id.
@@ -136,6 +136,14 @@ pub enum AgreementsCommand {
         /// others.
         #[arg(long)]
         waiting: Option<bool>,
+        #[command(flatten)]
+        page: PageArgs,
+    },
+    /// The links kept from the agreements of purged items, the one purged longest ago first.
+    /// Clear one with `write`, naming its item in `clear`.
+    Purged {
+        /// The connector id.
+        id: String,
         #[command(flatten)]
         page: PageArgs,
     },
@@ -402,6 +410,12 @@ pub fn agreements_list_request(id: &str, waiting: Option<bool>, page: &PageArgs)
         .query_opt("cursor", page.cursor.clone())
 }
 
+pub fn purged_links_request(id: &str, page: &PageArgs) -> Request {
+    Request::get(&["connectors", id, "agreements", "purged"])
+        .query_opt("limit", page.limit.map(|limit| limit.to_string()))
+        .query_opt("cursor", page.cursor.clone())
+}
+
 fn state(command: StateCommand, remote: &Remote, out: &Printer) -> Result<(), CliError> {
     let sentence = match &command {
         StateCommand::Put { id, .. } => Some(format!("wrote the state of connector {id}")),
@@ -426,7 +440,10 @@ fn state(command: StateCommand, remote: &Remote, out: &Printer) -> Result<(), Cl
 }
 
 fn agreements(command: AgreementsCommand, remote: &Remote, out: &Printer) -> Result<(), CliError> {
-    let all = matches!(&command, AgreementsCommand::List { page, .. } if page.all);
+    let all = matches!(
+        &command,
+        AgreementsCommand::List { page, .. } | AgreementsCommand::Purged { page, .. } if page.all
+    );
     let request = match command {
         AgreementsCommand::Write { id, process, body } => {
             agreements_write_request(&id, &process, body.read()?)?
@@ -435,6 +452,7 @@ fn agreements(command: AgreementsCommand, remote: &Remote, out: &Printer) -> Res
         AgreementsCommand::List { id, waiting, page } => {
             agreements_list_request(&id, waiting, &page)
         }
+        AgreementsCommand::Purged { id, page } => purged_links_request(&id, &page),
     };
     out.value(&remote.pages(&request, all)?)
 }

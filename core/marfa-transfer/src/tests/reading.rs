@@ -1,6 +1,9 @@
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
 use serde_json::json;
 
-use super::workbook::{X, workbook, workbook_sharing, zeros};
+use super::workbook::{X, package, parts_of, workbook, workbook_sharing, zeros};
 use crate::Refusal;
 use crate::read::{Format, Limits, ReadOptions, read};
 use crate::sheet::{Cell, DateSystem, Position, Sheet};
@@ -126,9 +129,12 @@ fn json_keeps_nested_values_and_first_seen_order() {
     assert_eq!(sheet.headers, ["name", "tags", "cask", "size"]);
     assert_eq!(
         sheet.records[0].cells[1],
-        Cell::Json(json!(["dry", "pale"]))
+        Cell::Json(Box::new(json!(["dry", "pale"])))
     );
-    assert_eq!(sheet.records[0].cells[2], Cell::Json(json!({"year": 1998})));
+    assert_eq!(
+        sheet.records[0].cells[2],
+        Cell::Json(Box::new(json!({"year": 1998})))
+    );
     assert_eq!(sheet.records[1].cells[3], Cell::Integer(3));
     assert_eq!(sheet.records[1].cells[1], Cell::Empty);
     assert_eq!(sheet.records[1].position, Position::Record(2));
@@ -248,7 +254,7 @@ fn workbook_formulas_errors_and_blank_rows() {
     let sheet = open(&bytes, Format::Xlsx).unwrap();
     let first = &sheet.records[0].cells;
     assert_eq!(first[1], Cell::Float(2.0));
-    assert!(matches!(&first[2], Cell::UnsavedFormula(f) if f == "B2/0"));
+    assert!(matches!(&first[2], Cell::UnsavedFormula(f) if &**f == "B2/0"));
     assert!(matches!(&first[3], Cell::Error(e) if e.contains("#DIV/0!")));
     assert_eq!(sheet.records[1].position, Position::Row(4));
     assert_eq!(sheet.records[1].cells[3], Cell::Bool(true));
@@ -437,4 +443,361 @@ fn a_file_with_more_columns_than_a_sheet_holds_is_refused_in_every_format() {
     )
     .unwrap();
     assert_eq!(wide.headers.len(), MAX_HEADERS);
+}
+
+fn raw(xml: &str) -> X {
+    X::Raw(xml.into())
+}
+
+fn sheet_of(rows: Vec<Vec<X>>) -> Vec<u8> {
+    workbook(&[("Sums", rows)], false)
+}
+
+fn unsaved(cell: &Cell) -> &str {
+    match cell {
+        Cell::UnsavedFormula(formula) => formula,
+        other => panic!("not an unsaved formula: {other:?}"),
+    }
+}
+
+#[test]
+fn an_array_formula_with_saved_results_reads_as_its_results() {
+    // As Excel writes them: a result in every cell of the range, an empty text among them.
+    let sheet = open(
+        &sheet_of(vec![
+            vec![X::T("name"), X::T("double"), X::T("note")],
+            vec![
+                X::T("a"),
+                raw(r#"<c r="@"><f t="array" ref="B2:B4">D2:D4*2</f><v>2</v></c>"#),
+                raw(r#"<c r="@" t="str"><f t="array" ref="C2:C4">IF(D2:D4&gt;1,"big","")</f><v></v></c>"#),
+            ],
+            vec![
+                X::T("b"),
+                X::N(4.0),
+                raw(r#"<c r="@" t="str"><v></v></c>"#),
+            ],
+            vec![X::T("c"), X::N(6.0), raw(r#"<c r="@" t="str"><v>big</v></c>"#)],
+        ]),
+        Format::Xlsx,
+    )
+    .unwrap();
+    let column = |at: usize| -> Vec<Cell> {
+        sheet
+            .records
+            .iter()
+            .map(|record| record.cells[at].clone())
+            .collect()
+    };
+    assert_eq!(column(1), [2.0, 4.0, 6.0].map(Cell::Float));
+    assert_eq!(column(2), [Cell::Empty, Cell::Empty, text("big")]);
+}
+
+#[test]
+fn every_cell_of_an_array_formula_with_no_saved_result_is_an_unsaved_formula() {
+    let first = r#"<c r="@"><f t="array" ref="B2:C3">D2:E3*2</f><v/></c>"#;
+    // The cells after the first are left out, as openpyxl writes them, or written empty.
+    for rest in ["", r#"<c r="@"/>"#, r#"<c r="@" s="1"><v></v></c>"#] {
+        let bytes = sheet_of(vec![
+            vec![X::T("name"), X::T("one"), X::T("two")],
+            vec![X::T("a"), raw(first), raw(rest)],
+            vec![X::T("b"), raw(rest), raw(rest)],
+            vec![X::T("c"), raw(rest), raw(rest)],
+        ]);
+        let sheet = open(&bytes, Format::Xlsx).unwrap();
+        for record in &sheet.records[..2] {
+            for cell in &record.cells[1..] {
+                assert_eq!(unsaved(cell), "D2:E3*2", "{rest}");
+            }
+        }
+        assert_eq!(sheet.records[2].cells[1..], [Cell::Empty, Cell::Empty]);
+    }
+}
+
+#[test]
+fn a_cell_with_no_result_inside_an_array_formula_that_has_one_is_an_unsaved_formula() {
+    let bytes = sheet_of(vec![
+        vec![X::T("name"), X::T("double")],
+        vec![
+            X::T("a"),
+            raw(r#"<c r="@"><f t="array" ref="B2:B3">D2:D3*2</f><v>2</v></c>"#),
+        ],
+        vec![X::Blank, raw(r#"<c r="@"/>"#)],
+    ]);
+    let sheet = open(&bytes, Format::Xlsx).unwrap();
+    assert_eq!(sheet.records[0].cells[1], Cell::Float(2.0));
+    unsaved(&sheet.records[1].cells[1]);
+}
+
+#[test]
+fn an_array_formula_whose_first_cell_alone_has_a_result_is_unsaved_in_the_others() {
+    // As XlsxWriter writes it with `constant_memory`: a result in the first cell, and no other cell.
+    let first = r#"<c r="@"><f t="array" ref="B2:C3">D2:E3*2</f><v>0</v></c>"#;
+    let read = |second: X, below: X| {
+        let bytes = sheet_of(vec![
+            vec![X::T("name"), X::T("one"), X::T("two")],
+            vec![X::T("a"), raw(first), second],
+            vec![X::T("b"), below],
+        ]);
+        let sheet = open(&bytes, Format::Xlsx).unwrap();
+        [
+            &sheet.records[0].cells[2],
+            &sheet.records[1].cells[1],
+            &sheet.records[1].cells[2],
+        ]
+        .map(Clone::clone)
+    };
+    for cell in &read(X::Blank, X::Blank) {
+        unsaved(cell);
+    }
+    // One more result, or an empty text for one, shows that the file saves them and leaves out blanks.
+    assert_eq!(
+        read(X::Blank, X::N(4.0)),
+        [Cell::Empty, Cell::Float(4.0), Cell::Empty]
+    );
+    let [second, below, _] = read(raw(r#"<c r="@" t="str"><v></v></c>"#), X::Blank);
+    assert_eq!([second, below], [Cell::Empty, Cell::Empty]);
+}
+
+#[test]
+fn a_shared_formula_reads_as_its_results_or_as_each_cells_own_formula() {
+    let rows = |result: &str| {
+        sheet_of(vec![
+            vec![X::T("name"), X::T("double")],
+            vec![
+                X::T("a"),
+                raw(&format!(
+                    r#"<c r="@"><f t="shared" ref="B2:B4" si="0">D2*2</f>{result}</c>"#
+                )),
+            ],
+            vec![
+                X::T("b"),
+                raw(&format!(r#"<c r="@"><f t="shared" si="0"/>{result}</c>"#)),
+            ],
+            vec![X::T("c"), raw(r#"<c r="@"><f t="shared" si="7"/></c>"#)],
+        ])
+    };
+    let saved = open(&rows("<v>8</v>"), Format::Xlsx).unwrap();
+    assert_eq!(saved.records[0].cells[1], Cell::Float(8.0));
+    assert_eq!(saved.records[1].cells[1], Cell::Float(8.0));
+    let lost = open(&rows(""), Format::Xlsx).unwrap();
+    assert_eq!(unsaved(&lost.records[0].cells[1]), "D2*2");
+    assert_eq!(unsaved(&lost.records[1].cells[1]), "D3*2");
+    unsaved(&lost.records[2].cells[1]);
+}
+
+#[test]
+fn only_the_start_of_a_long_formula_is_kept_and_no_character_is_split() {
+    let long = "é".repeat(5000);
+    let bytes = sheet_of(vec![
+        vec![X::T("sum")],
+        vec![raw(&format!(r#"<c r="@"><f>{long}</f></c>"#))],
+    ]);
+    let sheet = open(&bytes, Format::Xlsx).unwrap();
+    assert_eq!(
+        unsaved(&sheet.records[0].cells[0]),
+        format!("{}…", "é".repeat(200))
+    );
+}
+
+#[test]
+fn a_long_shared_formula_is_cut_before_a_reference_that_its_other_cells_would_move() {
+    let shown = |tail: &str| {
+        let long = format!("{}{tail}", "1+".repeat(98));
+        let bytes = sheet_of(vec![
+            vec![X::T("sum")],
+            vec![raw(&format!(
+                r#"<c r="@"><f t="shared" ref="A2:A3" si="0">{long}</f></c>"#
+            ))],
+            vec![raw(r#"<c r="@"><f t="shared" si="0"/></c>"#)],
+        ]);
+        let sheet = open(&bytes, Format::Xlsx).unwrap();
+        let cell = unsaved(&sheet.records[1].cells[0]);
+        cell.trim_start_matches("1+").to_string()
+    };
+    assert_eq!(shown("AB1234+1"), "…");
+    assert_eq!(shown("LOG1(2)"), "…");
+    assert_eq!(shown("A1+2+3"), "A2+2…");
+}
+
+#[test]
+fn array_formulas_that_cover_too_many_cells_between_them_are_refused() {
+    for result in ["", "<v>1</v>"] {
+        let covering = |formulas: usize| {
+            let first = format!(r#"<c r="@"><f t="array" ref="A2:A11">D2:D11</f>{result}</c>"#);
+            let mut rows = vec![vec![X::T("sum")], vec![raw(&first.repeat(formulas))]];
+            rows.extend((0..9).map(|_| vec![X::Blank, X::T("b")]));
+            sheet_of(rows)
+        };
+        assert!(read(&covering(10), Format::Xlsx, &tight(100, 1 << 20)).is_ok());
+        assert_eq!(
+            read(&covering(11), Format::Xlsx, &tight(100, 1 << 20)).unwrap_err(),
+            Refusal::TooManyArrayCells { limit: 100 },
+            "{result}"
+        );
+    }
+}
+
+#[test]
+fn a_workbook_whose_parts_are_not_where_calamine_reads_them_once_is_refused() {
+    let root = r#"<Relationships><Relationship Type="x/relationships/officeDocument" Target="/XL/work&#98;ook.xml"/></Relationships>"#;
+    let named = |target: &str| {
+        let parts = [
+            ("_rels/.rels", root.to_string()),
+            (
+                "xl/WORKBOOK.xml",
+                r#"<workbook><sheets><sheet name="S" id="a"/></sheets></workbook>"#.to_string(),
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                format!(
+                    r#"<Relationships><Relationship Id="a" Type="x/worksheet" Target="{target}"/></Relationships>"#
+                ),
+            ),
+            (
+                "xl/styles.xml",
+                r#"<styleSheet><sheetData><row><c><v>1</v></c></row></sheetData></styleSheet>"#
+                    .to_string(),
+            ),
+            (
+                "xl/sheet.xml",
+                r#"<worksheet><sheetData><row><c><v>1</v></c></row></sheetData></worksheet>"#
+                    .to_string(),
+            ),
+        ];
+        open(
+            &package(&parts.map(|(name, body)| (name.to_string(), body))),
+            Format::Xlsx,
+        )
+    };
+    assert_eq!(named("sheet.xml").unwrap().headers, ["1"]);
+    // A sheet in the part of the styles was counted as styles.
+    assert_eq!(named("styles.xml").unwrap_err(), Refusal::ReaderFault);
+    assert_eq!(named("none.xml").unwrap_err().code(), "malformed_file");
+}
+
+#[test]
+fn many_array_formulas_over_many_blank_cells_read_in_time_that_grows_with_the_file() {
+    let arrays = r#"<c r="@"><f t="array" ref="A2:A1048576">x</f><v>1</v></c>"#.repeat(40_000);
+    let blanks = r#"<c r="B3"/>"#.repeat(200_000);
+    let bytes = sheet_of(vec![
+        vec![X::T("sum")],
+        vec![raw(&arrays)],
+        vec![raw(&blanks)],
+    ]);
+    let started = std::time::Instant::now();
+    assert!(open(&bytes, Format::Xlsx).is_ok());
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}
+
+#[test]
+fn a_read_told_to_stop_ends_before_the_end_of_the_file_in_every_format() {
+    let book = sheet_of(vec![vec![X::T("a")], vec![X::T("b")]]);
+    for (format, bytes) in [
+        (Format::Csv, &b"a\nb\n"[..]),
+        (Format::Tsv, b"a\nb\n"),
+        (Format::Json, br#"[{"a":"b"}]"#),
+        (Format::JsonLines, br#"{"a":"b"}"#),
+        (Format::Xlsx, &book),
+    ] {
+        assert!(open(bytes, format).is_ok(), "{format:?}");
+        let stopped = ReadOptions {
+            stop: Arc::new(AtomicBool::new(true)),
+            ..ReadOptions::default()
+        };
+        assert_eq!(
+            read(bytes, format, &stopped).unwrap_err(),
+            Refusal::Stopped,
+            "{format:?}"
+        );
+    }
+}
+
+#[test]
+fn the_values_of_a_json_text_are_counted_outside_its_strings() {
+    use crate::read::values_in;
+    for (text, values) in [
+        ("1", 1),
+        ("[1,2]", 3),
+        (r#"{"a":[1,{"b":2}],"c":3}"#, 6),
+        (r#"["a,b","c\",[d","e\\",1]"#, 5),
+        ("[]", 1),
+        ("{ }", 1),
+        (r#"{"a":[],"b":[ ],"c":{},"d":[[],[]]}"#, 7),
+    ] {
+        assert_eq!(values_in(text.as_bytes()), values, "{text}");
+    }
+}
+
+#[test]
+fn a_text_is_measured_as_json_writes_it() {
+    let text: String = (0..0x100).filter_map(char::from_u32).collect();
+    let quotes = 2;
+    assert_eq!(
+        crate::sheet::written(&text) + quotes,
+        serde_json::to_vec(&text).unwrap().len()
+    );
+}
+
+#[test]
+fn a_workbook_with_the_other_parts_excel_writes_reads_as_its_cells() {
+    let mut parts = parts_of(
+        &[(
+            "Cellar",
+            vec![
+                vec![X::T("name"), X::T("opened")],
+                vec![X::T("Rioja"), X::D(45000.0)],
+            ],
+        )],
+        false,
+        &[],
+    );
+    let relations = |links: &str| {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{links}</Relationships>"#
+        )
+    };
+    let link = |id: usize, kind: &str, target: &str| {
+        format!(
+            r#"<Relationship Id="rId{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}"/>"#
+        )
+    };
+    for (name, body) in &mut parts {
+        let more = match name.as_str() {
+            "_rels/.rels" => {
+                link(2, "metadata/core-properties", "docProps/core.xml")
+                    + &link(3, "extended-properties", "docProps/app.xml")
+            }
+            "xl/_rels/workbook.xml.rels" => {
+                link(97, "theme", "theme/theme1.xml") + &link(96, "calcChain", "calcChain.xml")
+            }
+            _ => continue,
+        };
+        *body = body.replace("</Relationships>", &format!("{more}</Relationships>"));
+    }
+    parts.extend(
+        [
+            ("xl/theme/theme1.xml", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Office"><a:themeElements><a:clrScheme name="Office"><a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1></a:clrScheme></a:themeElements></a:theme>"#.into()),
+            ("docProps/core.xml", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>A person</dc:creator></cp:coreProperties>"#.to_string()),
+            ("docProps/app.xml", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>Microsoft Excel</Application><TitlesOfParts><vt:vector size="1" baseType="lpstr"><vt:lpstr>Cellar</vt:lpstr></vt:vector></TitlesOfParts></Properties>"#.into()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", relations(&[
+                link(1, "drawing", "../drawings/drawing1.xml"),
+                link(2, "vmlDrawing", "../drawings/vmlDrawing1.vml"),
+                link(3, "comments", "../comments1.xml"),
+                link(4, "printerSettings", "../printerSettings/printerSettings1.bin"),
+            ].concat())),
+            ("xl/comments1.xml", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>A person</author></authors><commentList><comment ref="A2" authorId="0"><text><r><t>Not a cell</t></r></text></comment></commentList></comments>"#.into()),
+            ("xl/drawings/vmlDrawing1.vml", r#"<xml xmlns:v="urn:schemas-microsoft-com:vml"><v:shape id="_x0000_s1025" type="_x0000_t202"/></xml>"#.into()),
+            ("xl/drawings/drawing1.xml", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><xdr:twoCellAnchor/></xdr:wsDr>"#.into()),
+            ("xl/drawings/_rels/drawing1.xml.rels", relations(&link(1, "image", "../media/image1.png"))),
+            ("xl/media/image1.png", "\u{89}PNG".into()),
+            ("xl/printerSettings/printerSettings1.bin", "\0\u{1}\u{2}".into()),
+            ("xl/calcChain.xml", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><calcChain xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><c r="B2" i="1"/></calcChain>"#.into()),
+        ]
+        .map(|(name, body)| (name.to_string(), body)),
+    );
+    let sheet = open(&package(&parts), Format::Xlsx).unwrap();
+    assert_eq!(sheet.headers, ["name", "opened"]);
+    assert_eq!(sheet.records.len(), 1);
+    assert_eq!(sheet.records[0].cells[0], text("Rioja"));
+    assert!(matches!(sheet.records[0].cells[1], Cell::Date(_)));
 }

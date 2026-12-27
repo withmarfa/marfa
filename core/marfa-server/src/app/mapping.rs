@@ -377,7 +377,6 @@ fn reach_of(
 pub(crate) fn connector_sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
     let mut held = connector_hosts::sources(tx)?;
     held.extend(super::connectors::sources(tx)?);
-    held.extend(super::inbound::sources(tx)?);
     Ok(held)
 }
 
