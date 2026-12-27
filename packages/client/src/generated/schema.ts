@@ -13347,7 +13347,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts, or the item's properties would come to more than `max_bulk_request_bytes`. `details.limit_bytes` then holds that limit. */
+            /** @description `request_too_large`: the request body is larger than this instance accepts. */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -14087,7 +14087,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts, or the item's properties would come to more than `max_bulk_request_bytes`. `details.limit_bytes` then holds that limit. */
+            /** @description `request_too_large`: the request body is larger than this instance accepts. */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -17289,7 +17289,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts, or the item's properties would come to more than `max_bulk_request_bytes`. `details.limit_bytes` then holds that limit. */
+            /** @description `request_too_large`: the request body is larger than this instance accepts. */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -36946,7 +36946,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts, or the item's properties would come to more than `max_bulk_request_bytes`. `details.limit_bytes` then holds that limit. */
+            /** @description `request_too_large`: the request body is larger than this instance accepts. */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -37230,7 +37230,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts, or the item's properties would come to more than `max_bulk_request_bytes`. `details.limit_bytes` then holds that limit. */
+            /** @description `request_too_large`: the request body is larger than this instance accepts. */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -38413,7 +38413,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts, or the item's properties would come to more than `max_bulk_request_bytes`. `details.limit_bytes` then holds that limit. */
+            /** @description `request_too_large`: the request body is larger than this instance accepts. */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -39252,7 +39252,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts, or the item's properties would come to more than `max_bulk_request_bytes`. `details.limit_bytes` then holds that limit. */
+            /** @description `request_too_large`: the request body is larger than this instance accepts. */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
