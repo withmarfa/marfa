@@ -144,7 +144,7 @@ impl Folder {
             let Some((mut descent, asked)) = self.descent_held(&item_id)? else {
                 continue;
             };
-            // A row the fill kept only for its pin shows nothing of the server.
+            // A row the fill kept and did not bring shows nothing of the server.
             if asked.is_empty()
                 && descent == Descent::Proven
                 && mark.is_some()
