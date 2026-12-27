@@ -1224,7 +1224,7 @@ When the history a device reads under `folder-setup/restored-descent-asked` hold
 
 ### `folder-setup/restored-descent-silent`
 
-If the history a device reads under `folder-setup/restored-descent-asked` does not hold the version the file was last known as, or its read is refused as `device/expire-write-unreadable` gives, and no row shows under `folder-setup/restored-descent-witnessed` that the server kept that version, then a device MUST hold the file as `folder-files/unproven-held` gives.
+If the history a device reads under `folder-setup/restored-descent-asked` does not hold the version the file was last known as, or its read is refused as `device/expire-write-unreadable` gives, and no other file shows under `folder-setup/restored-descent-witnessed` that the server kept that version, then a device MUST hold the file as `folder-files/unproven-held` gives.
 
 **Reason:** the version thinner removes a version from a server that kept it and from a restored one alike (`folder-setup/restored-history-silent`), so the device compares the file's text with the item, its history and its conflicted copies, and keeps it as a conflicted copy where nothing matches. For an item in the bin the server answers the first 50 versions alone (`versions/include-first-page`, `versions/history-missing`), so a later one is not shown.
 
@@ -1232,9 +1232,9 @@ If the history a device reads under `folder-setup/restored-descent-asked` does n
 
 ### `folder-setup/restored-descent-witnessed`
 
-Where a server's log aged past the last event a folder's copy took, and the server still holds, with the same version, fingerprint and `updated_at`, a row of a file of the folder that the log had given the copy and that the server had written at or after the version another file was last known as, a device MUST take a history that does not hold that version as thinned, and go on with the pull.
+Where a server's log aged past the last event a folder's copy took, and the server still holds a file's item with the same version, fingerprint and `updated_at` that the log had given the copy, written at or after the version another file was last known as, a device MUST take a history that does not hold that other version as thinned, and go on with the pull.
 
-**Reason:** a server put back from a backup loses everything after one point, so one that still holds a row was not put back to before anything it wrote earlier, and a device away for longer than the server keeps every version meets thinned histories each time. The fingerprint proves that the row is the same one, and the server's own times only order two of its own rows: no time decides whose text is kept. A row the device read after an answer, ahead of the log, can come from a server already put back, so it shows nothing. A purge that the device read, or an item that the hydration did not bring, keeps the file under `folder-setup/restored-descent-silent`, since an archive that the owner restores changes one item and leaves the others.
+**Reason:** a server put back from a backup loses everything after one point, so one that still holds an item as it was did not lose what it wrote before that, and a device away for longer than the server keeps every version meets thinned histories each time. The fingerprint proves that the item is the same, and the server's own times only order two of its own versions: no time decides whose text is kept. An item the device read after an answer, ahead of the log, can come from a server already put back, so it shows nothing. A purge that the device read, or an item that the hydration did not bring, keeps the file under `folder-setup/restored-descent-silent`, since an archive that the owner restores changes one item and leaves the others.
 
 **Tests:** `device/folders-rolled-back-live.test.ts › takes another client's edit of a note whose history was thinned while the log aged only where a note the server wrote %s than the text in the file stands as it was`.
 
