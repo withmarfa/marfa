@@ -13,10 +13,11 @@ use marfa_rules::{names, time, validation};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use super::answer::{Answer, Stopped, json_answer, refusal_body, text_answer};
+use super::answer::{Answer, Stopped, json_answer, refusal_body, sliced_answer, text_answer};
 use super::body::{Bag, JsonBody, ReadBody, only_declared};
 use super::listing::{Params, states_of};
 use super::query;
+use super::trash::named_in;
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::base::Base;
@@ -808,7 +809,7 @@ pub async fn read(
     let states = params.one("state")?.map(states_of).transpose()?;
     check_item_id(&id)?;
     let answer = items::detail(&app, &caller, id, include, Door::Get(states)).await?;
-    Ok(text_answer(StatusCode::OK, answer))
+    Ok(sliced_answer(answer))
 }
 
 fn limit_of(uri: &Uri) -> Result<i64> {
@@ -908,7 +909,7 @@ pub async fn bulk_get(
     let ids = ids_of(&sent)?;
     let include = many_of(&sent)?;
     let answer = items::bulk_get(&app, &caller, ids, include).await?;
-    Ok(text_answer(StatusCode::OK, answer))
+    Ok(sliced_answer(answer))
 }
 
 fn distinct(ids: Vec<String>) -> Vec<String> {
@@ -1018,7 +1019,7 @@ pub async fn titles(
         .into());
     }
     let answer = items::titles(&app, &caller, wanted).await?;
-    Ok(text_answer(StatusCode::OK, answer))
+    Ok(sliced_answer(answer))
 }
 
 pub async fn holders(
@@ -1052,7 +1053,7 @@ pub async fn holders(
         })
         .collect::<Result<Vec<_>>>()?;
     let answer = items::holders(&app, &caller, hashes).await?;
-    Ok(text_answer(StatusCode::OK, answer))
+    Ok(sliced_answer(answer))
 }
 
 pub async fn addresses(
@@ -1166,7 +1167,7 @@ pub async fn addresses(
         hidden,
     };
     let answer = items::find_by_address(&app, &caller, query, false).await?;
-    Ok(text_answer(StatusCode::OK, answer))
+    Ok(sliced_answer(answer))
 }
 
 pub async fn set_tags(
@@ -1350,8 +1351,8 @@ pub async fn clear_extension(
 }
 
 pub async fn tags(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
-    query::only(&uri, &[])?;
-    let answer = items::tag_counts(&app, &caller).await?;
+    query::only(&uri, &["cursor"])?;
+    let answer = items::tag_counts(&app, &caller, named_in(&uri, "cursor")?).await?;
     Ok(text_answer(StatusCode::OK, answer))
 }
 

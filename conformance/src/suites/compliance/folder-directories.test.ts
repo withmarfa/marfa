@@ -298,6 +298,45 @@ describe("GET /folders/{id}/directories", () => {
     ]);
   });
 
+  it("lists each directory once and in order where they come to more than 4 MiB, each with its counts", async () => {
+    const dir = await folder();
+    // Some 3,600 bytes each, 5 MB together, and two files in each: one direct, one deeper.
+    const names = Array.from(
+      { length: 1_400 },
+      (_, at) =>
+        `${String(at * 7919).padStart(8, "0")}-${"\u{1F600}".repeat(900)}`,
+    );
+    const paths = names.flatMap((name, at) => [
+      at % 3 === 0 ? `./top//${name}/a.md` : `top/${name}/a.md`,
+      `top/${name}/deeper/b.md`,
+    ]);
+    for (let from = 0; from < paths.length; from += 200) {
+      const part = paths.slice(from, from + 200);
+      const items = part.map(() => ({
+        type: "core.note",
+        properties: { body: "Placed" },
+      }));
+      const made = await call("POST", "/items/bulk", { items });
+      expect(made.status, await made.clone().text()).toBe(200);
+      const { results } = (await made.json()) as { results: { id: string }[] };
+      const edges = part.map((path, at) => ({
+        from_id: results[at]!.id,
+        to_id: dir,
+        edge_type: "in-folder",
+        properties: { path },
+      }));
+      const placed = await call("POST", "/edges/bulk", { edges });
+      expect(placed.status, await placed.clone().text()).toBe(200);
+    }
+    const listed = await tree(dir, "?under=top");
+    expect(listed.total_files).toBe(paths.length);
+    expect(listed.direct_files).toBe(0);
+    expect(rows(listed)).toEqual(
+      [...names].sort().map((name) => [`top/${name}`, 1, 2, true]),
+    );
+    expect(rows(await tree(dir))).toEqual([["top", 0, paths.length, true]]);
+  }, 120_000);
+
   it("answers 200 and no directories for a path that holds no placed file", async () => {
     const dir = await folder();
     await placeAll(dir, SAMPLE);

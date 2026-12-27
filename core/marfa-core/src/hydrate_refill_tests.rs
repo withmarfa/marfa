@@ -349,7 +349,7 @@ fn a_refill_on_disk_carries_on_in_place_after_the_process_ends_part_way() {
 }
 
 #[test]
-fn a_refill_keeps_a_pinned_row_and_a_row_a_waiting_write_names_that_the_walk_left_out() {
+fn a_refill_keeps_a_row_a_waiting_write_names_and_holds_none_for_a_pin_the_server_left_out() {
     let server = Scripted::start();
     let core = aged_out(&server);
     core.add_tag("gone", "mine").unwrap();
@@ -360,11 +360,12 @@ fn a_refill_keeps_a_pinned_row_and_a_row_a_waiting_write_names_that_the_walk_lef
     hydrate(&core).unwrap();
 
     let (_, held) = listed(&core).unwrap();
-    assert_eq!(ids(&held), ["gone", "kept", "pinned"]);
+    assert_eq!(ids(&held), ["gone", "kept"]);
+    assert_eq!(core.status().unwrap().pinned, ["pinned"]);
     assert_eq!(core.get("gone").unwrap().unwrap().tags, ["mine"]);
     assert!(
         !held.iter().any(|(id, _)| id == "changed"),
-        "the witness: a row neither pinned nor written to that the walk left out stayed"
+        "the witness: a row no write waits on that the walk left out stayed"
     );
 }
 
@@ -655,6 +656,7 @@ fn a_refill_keeps_the_rows_a_waiting_edge_write_names_as_either_end() {
             &[
                 row("moved-to", 1, &[]),
                 row("aimed-at", 1, &[]),
+                row("pinned-since", 1, &[]),
                 row("idle", 1, &[]),
             ],
         );
@@ -668,15 +670,17 @@ fn a_refill_keeps_the_rows_a_waiting_edge_write_names_as_either_end() {
         )
         .unwrap()
         .unwrap();
-        aimed = Some(
+        let link = |to: &str| {
             core.create_edge(&crate::EdgeDraft {
                 from_id: "kept".into(),
-                to_id: "aimed-at".into(),
+                to_id: to.into(),
                 edge_type: "core.related".into(),
                 ..Default::default()
             })
-            .unwrap(),
-        );
+            .unwrap()
+        };
+        aimed = Some(link("aimed-at"));
+        link("pinned-since");
     });
     let aimed = aimed.unwrap();
     server.on("/items", refill_pages());
@@ -704,7 +708,25 @@ fn a_refill_keeps_the_rows_a_waiting_edge_write_names_as_either_end() {
         .unwrap();
     assert_eq!(moved.from_id, "moved-to");
     assert!(edge_held(&core, aimed.edge_id.as_deref().unwrap()));
-    assert_eq!(core.queue().unwrap().len(), 2);
+    let queued = core.queue().unwrap();
+    assert_eq!(queued.len(), 3);
+
+    // An event brings one and the person pins another before the writes are answered.
+    let conn = core.conn().unwrap();
+    crate::reach::set_listed(&conn, "aimed-at", true).unwrap();
+    store::pin(&conn, "pinned-since").unwrap();
+    for write in &queued {
+        let refused = store::Answered {
+            verdict: crate::Verdict::Refused,
+            reason: None,
+            answer: None,
+            conflicted_copy_id: None,
+        };
+        store::record_verdict(&conn, &write.id, &refused).unwrap();
+    }
+    assert!(store::item_held(&conn, "aimed-at").unwrap());
+    assert!(store::item_held(&conn, "pinned-since").unwrap());
+    assert!(!store::item_held(&conn, "moved-to").unwrap());
 }
 
 #[test]
@@ -2476,23 +2498,15 @@ fn history_of_changed(versions: &[(i64, &str, &str)]) -> Answer {
     ))
 }
 
+fn holding_mine(core: &Core, receipt: impl FnOnce(&Core, String)) {
+    let mut mine = row("changed", 1, &[]);
+    mine["item"]["properties"]["title"] = "mine".into();
+    put(core, &[mine]);
+    receipt(core, held_print(core));
+}
+
 fn refill_after_aged_cursor(server: &Scripted, receipt: impl FnOnce(&Core, String)) -> Arc<Core> {
-    let core = aged_out_after(server, copy(server), |core| {
-        let mut mine = row("changed", 1, &[])["item"].clone();
-        mine["properties"]["title"] = "mine".into();
-        let conn = core.conn().unwrap();
-        let catalog = crate::catalog::load(&conn).unwrap();
-        store::put_server_item(
-            &conn,
-            &serde_json::from_value(mine).unwrap(),
-            Some(&[]),
-            &catalog,
-        )
-        .unwrap();
-        drop(conn);
-        let print = held_print(core);
-        receipt(core, print);
-    });
+    let core = aged_out_after(server, copy(server), |core| holding_mine(core, receipt));
     server.on("/items", refill_pages());
     server.on("/items/bulk-get", vec![pinned_row()]);
     server.on("/events", vec![head("60"), replay(vec![], "60")]);
@@ -2527,6 +2541,34 @@ fn an_aged_cursor_keeps_a_confirmed_edit_the_restored_server_lost_and_thinned() 
         core.get("changed").unwrap().unwrap().properties["title"],
         "mine",
         "the copy shows the person's edit"
+    );
+}
+
+#[test]
+fn a_current_copy_filled_again_past_an_aged_cursor_keeps_a_confirmed_edit_the_server_lost() {
+    let server = Scripted::start();
+    let core = copy(&server);
+    crate::stop_tests::holding_a_catalog(&core);
+    holding_mine(&core, |core, print| answered_seen(core, &print));
+    server.on("/items", refill_pages());
+    server.on("/items/changed/versions", vec![history_of_changed(&[])]);
+    let too_old = vec![scripted::copy_marker("stream_cursor", "60"), TOO_OLD.into()];
+    server.on(
+        "/events",
+        vec![
+            head("60"),
+            scripted::stream(too_old, Then::End),
+            replay(vec![], "60"),
+        ],
+    );
+
+    assert!(core.refill(&crate::NEVER_STOPPED).unwrap().in_place);
+
+    let kept = kept_for(&core, "changed");
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(
+        kept[0].blocked_reason(),
+        Some(crate::BlockedReason::ServerRestored)
     );
 }
 

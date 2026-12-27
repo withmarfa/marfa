@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
 use super::fingerprint;
@@ -24,6 +24,7 @@ use crate::app::faults::{
 use crate::app::items::{Reader, reading_under};
 use crate::app::query::Secret;
 use crate::app::refusal::{Code, Refusal, Result};
+use crate::app::room::{Held, SMALL_BYTES, leaving};
 use crate::db::io_refusal;
 
 pub const PING: Duration = Duration::from_secs(30);
@@ -121,6 +122,7 @@ pub fn open(
         stopping: app.stopping(),
         commits: app.db.commits(),
         app,
+        holder: caller.credential_handle(),
         caller,
         filter: opening.filter,
         resume: opening.resume,
@@ -134,6 +136,8 @@ pub fn open(
         live: false,
         sent: None,
         torn: false,
+        room: None,
+        own: Arc::new(Semaphore::new(1)),
         last_output: Instant::now(),
         checked: Instant::now(),
         expiry: None,
@@ -146,6 +150,7 @@ pub fn open(
 struct Run {
     app: Arc<App>,
     caller: crate::app::access::Caller,
+    holder: String,
     filter: Filter,
     resume: Option<i64>,
     markers: Markers,
@@ -163,10 +168,24 @@ struct Run {
     sent: Option<i64>,
     /// Part of a frame was handed over and the rest was not, so nothing may follow it.
     torn: bool,
+    // For the next page, which begins with an event that needs it.
+    room: Option<PageRoom>,
+    // The one page in flight that found no room among the credential's streams.
+    own: Arc<Semaphore>,
     last_output: Instant,
     checked: Instant,
     expiry: Option<Instant>,
     viewer: Viewer,
+}
+
+struct PageRoom {
+    bytes: usize,
+    held: PageHeld,
+}
+
+enum PageHeld {
+    Shared(Held),
+    Own { _place: OwnedSemaphorePermit },
 }
 
 enum Tail {
@@ -185,6 +204,9 @@ struct Page {
     position: i64,
     fingerprint: Option<String>,
     more: bool,
+    bytes: usize,
+    // The size of the event the next page begins with, where that is more than this one may hold.
+    wants: Option<usize>,
     oldest: Option<i64>,
     gap: bool,
     damaged: Option<i64>,
@@ -197,6 +219,7 @@ fn read_page(
     marked: bool,
     filter: &Filter,
     after: i64,
+    most: usize,
     replay: Option<&Faults>,
 ) -> Result<Page> {
     let bounds = page::bounds(read.tx)?;
@@ -224,13 +247,17 @@ fn read_page(
     };
     let scope = fingerprint::scope(secret)?;
     let mut scanned = 0;
-    let mut bytes = 0;
     page::scan(read.tx, after, PAGE_ROWS, |entry| {
         scanned += 1;
         let Some(kind) = judge.wants(&entry.head()) else {
             page.position = entry.id;
             return Ok(Next::Continue);
         };
+        let size = entry.payload_bytes()?;
+        if page.bytes.saturating_add(size) > most {
+            page.wants = page.frames.is_empty().then_some(size);
+            return Ok(Next::Stop);
+        }
         let mut payload = entry.payload()?;
         if let Some(faults) = replay {
             let (invalid, untyped) = (
@@ -243,16 +270,12 @@ fn read_page(
                 payload = without_item_type(payload);
             }
         }
-        match judge.render(&entry.head(), kind, &payload, || entry.fingerprint(&scope))? {
+        match judge.render(&entry.head(), kind, payload, || entry.fingerprint(&scope))? {
             Verdict::Send(text) => {
-                bytes += text.len();
+                page.bytes += text.len();
                 page.frames.push((entry.id, text));
                 page.position = entry.id;
-                Ok(if bytes >= PAGE_BYTES {
-                    Next::Stop
-                } else {
-                    Next::Continue
-                })
+                Ok(Next::Continue)
             }
             Verdict::Withhold => {
                 page.position = entry.id;
@@ -492,8 +515,21 @@ impl Run {
         let secret = self.app.cursor_secret.clone();
         let marked = self.markers.fingerprinted() && !self.live;
         let demand = self.copy.as_ref().and_then(Copying::demand);
+        let room = match self.room.take() {
+            Some(room) => room,
+            None => self.page_room().await?,
+        };
+        let most = room.bytes;
         let read = reading_under(&self.app, &self.caller, demand, move |read| {
-            read_page(read, &secret, marked, &filter, after, replay.as_deref())
+            read_page(
+                read,
+                &secret,
+                marked,
+                &filter,
+                after,
+                most,
+                replay.as_deref(),
+            )
         })
         .await;
         let mut page = match read {
@@ -504,7 +540,12 @@ impl Run {
         if page.gap {
             return Err(self.too_old(page.oldest.unwrap_or(after)));
         }
-        self.send_frames(std::mem::take(&mut page.frames)).await?;
+        let mut held = room.held;
+        if let PageHeld::Shared(held) = &mut held {
+            held.resize(page.bytes);
+        }
+        self.send_frames(std::mem::take(&mut page.frames), held)
+            .await?;
         self.position = page.position;
         self.fingerprint = page.fingerprint.take();
         if let Some(id) = page.damaged {
@@ -514,7 +555,72 @@ impl Run {
             );
             return Err(self.too_old(page.oldest.unwrap_or(id)));
         }
+        if let Some(bytes) = page.wants {
+            let (app, holder) = (self.app.clone(), self.holder.clone());
+            let held = self.waited(app.streams.wait(&holder, bytes)).await?;
+            self.room = Some(PageRoom {
+                bytes,
+                held: PageHeld::Shared(held),
+            });
+        }
         Ok(page)
+    }
+
+    // A page of small events never waits for another stream. While the others leave it no room, it
+    // is short, and follows the short one before it once that is taken.
+    async fn page_room(&mut self) -> std::result::Result<PageRoom, Ending> {
+        if let Some(held) = self.app.streams.take(&self.holder, PAGE_BYTES) {
+            return Ok(PageRoom {
+                bytes: PAGE_BYTES,
+                held: PageHeld::Shared(held),
+            });
+        }
+        let own = self.own.clone().acquire_owned();
+        let place = self.waited(async { own.await.ok() }).await?;
+        Ok(PageRoom {
+            bytes: SMALL_BYTES,
+            held: PageHeld::Own { _place: place },
+        })
+    }
+
+    // Only between two frames, since a heartbeat can go out meanwhile.
+    async fn waited<T>(
+        &mut self,
+        waiting: impl Future<Output = Option<T>>,
+    ) -> std::result::Result<T, Ending> {
+        tokio::pin!(waiting);
+        let mut stopping = self.stopping.clone();
+        let mut commits = self.commits.clone();
+        loop {
+            let ping = self.last_output + PING;
+            let pings = tokio::select! {
+                biased;
+                _ = stopping.wait_for(|stopping| *stopping) => {
+                    return Err(self.incomplete("server_stopping"));
+                }
+                _ = self.frames.closed() => return Err(Ending::Gone),
+                done = &mut waiting => return done.ok_or(Ending::Gone),
+                changed = commits.changed() => {
+                    if changed.is_err() {
+                        return Err(Ending::Gone);
+                    }
+                    false
+                }
+                () = sleep_until(self.recheck_at()) => false,
+                () = sleep_until(ping) => true,
+            };
+            if pings {
+                self.send(":ping\n\n".to_string()).await?;
+            } else {
+                self.recheck().await?;
+            }
+        }
+    }
+
+    fn recheck_at(&self) -> Instant {
+        let heartbeat = self.checked + PING;
+        self.expiry
+            .map_or(heartbeat, |expiry| expiry.min(heartbeat))
     }
 
     fn credential_read(&mut self, expires_at: Option<&str>) {
@@ -583,30 +689,32 @@ impl Run {
     }
 
     async fn send(&mut self, text: String) -> std::result::Result<(), Ending> {
-        self.hand(text.into_bytes(), Tail::Whole(None)).await
+        self.hand(Bytes::from(text), Tail::Whole(None)).await
     }
 
-    async fn send_frames(&mut self, frames: Vec<(i64, String)>) -> std::result::Result<(), Ending> {
+    async fn send_frames(
+        &mut self,
+        frames: Vec<(i64, String)>,
+        held: PageHeld,
+    ) -> std::result::Result<(), Ending> {
+        let held = Arc::new(held);
         for (piece, tail) in pieces(frames) {
-            self.hand(piece, tail).await?;
+            self.hand(leaving(piece, held.clone()), tail).await?;
         }
         Ok(())
     }
 
     /// A stop, a commit, a heartbeat and the credential's expiry come before the send.
-    async fn hand(&mut self, piece: Vec<u8>, tail: Tail) -> std::result::Result<(), Ending> {
+    async fn hand(&mut self, piece: Bytes, tail: Tail) -> std::result::Result<(), Ending> {
         let mut stopping = self.stopping.clone();
         // A clone, so the live loop still sees a commit made while this waits.
         let mut commits = self.commits.clone();
         let frames = self.frames.clone();
         // No limit here: the connection ends one whose client takes nothing (`http/patience.rs`).
-        let handing = frames.send(Bytes::from(piece));
+        let handing = frames.send(piece);
         tokio::pin!(handing);
         let handed = loop {
-            let heartbeat = self.checked + PING;
-            let recheck = self
-                .expiry
-                .map_or(heartbeat, |expiry| expiry.min(heartbeat));
+            let recheck = self.recheck_at();
             let stopped = tokio::select! {
                 biased;
                 _ = stopping.wait_for(|stopping| *stopping) => true,
@@ -678,27 +786,24 @@ impl Run {
     }
 }
 
-/// Keep frame boundaries unless a frame exceeds `PIECE_BYTES`.
-fn pieces(frames: Vec<(i64, String)>) -> Vec<(Vec<u8>, Tail)> {
+/// Keep frame boundaries unless a frame exceeds `PIECE_BYTES`, which is cut where it is held.
+fn pieces(frames: Vec<(i64, String)>) -> Vec<(Bytes, Tail)> {
     let mut out = Vec::new();
     let mut piece: Vec<u8> = Vec::new();
     let mut last = None;
     for (id, text) in frames {
         if !piece.is_empty() && piece.len() + text.len() > PIECE_BYTES {
-            out.push((std::mem::take(&mut piece), Tail::Whole(last.take())));
+            out.push((std::mem::take(&mut piece).into(), Tail::Whole(last.take())));
         }
-        let mut rest = text.as_bytes();
-        while piece.len() + rest.len() > PIECE_BYTES {
-            let (head, tail) = rest.split_at(PIECE_BYTES - piece.len());
-            piece.extend_from_slice(head);
-            out.push((std::mem::take(&mut piece), Tail::Cut));
-            rest = tail;
+        let mut rest = Bytes::from(text);
+        while rest.len() > PIECE_BYTES {
+            out.push((rest.split_to(PIECE_BYTES), Tail::Cut));
         }
-        piece.extend_from_slice(rest);
+        piece.extend_from_slice(&rest);
         last = Some(id);
     }
     if !piece.is_empty() {
-        out.push((piece, Tail::Whole(last)));
+        out.push((piece.into(), Tail::Whole(last)));
     }
     out
 }
@@ -770,7 +875,7 @@ mod tests {
         let whole: String = page.iter().map(|(_, text)| text.as_str()).collect();
         let cut = pieces(page);
         assert!(cut.iter().all(|(piece, _)| piece.len() <= PIECE_BYTES));
-        let joined: Vec<u8> = cut.iter().flat_map(|(piece, _)| piece.clone()).collect();
+        let joined: Vec<u8> = cut.iter().flat_map(|(piece, _)| piece.to_vec()).collect();
         assert_eq!(joined, whole.as_bytes());
         let ends: Vec<_> = cut
             .iter()
@@ -868,6 +973,7 @@ mod tests {
             commits: app.db.commits(),
             app,
             caller: Caller::local(),
+            holder: "local".to_string(),
             filter: Filter {
                 types: Vec::new(),
                 edges: true,
@@ -887,6 +993,8 @@ mod tests {
             live: false,
             sent: None,
             torn: false,
+            room: None,
+            own: Arc::new(Semaphore::new(1)),
             last_output: Instant::now(),
             checked: Instant::now(),
             expiry: None,
@@ -918,7 +1026,7 @@ mod tests {
         let (_dir, mut run, mut feed) = copy_run().await;
         run.commits.borrow_and_update();
         assert_eq!(feed.recv().await.as_deref(), Some(&b"held"[..]));
-        run.hand(b"piece".to_vec(), Tail::Whole(Some(7)))
+        run.hand(Bytes::from_static(b"piece"), Tail::Whole(Some(7)))
             .await
             .unwrap_or_else(|_| panic!("the piece was not handed over"));
         assert_eq!(feed.recv().await.as_deref(), Some(&b"piece"[..]));
@@ -932,7 +1040,10 @@ mod tests {
         move_reach(&run).await;
         // Nothing has polled the hand-over yet, so the commit and the room are ready together.
         assert_eq!(feed.recv().await.as_deref(), Some(&b"held"[..]));
-        let closing = closed_by(run.hand(b"piece".to_vec(), Tail::Whole(Some(7))).await);
+        let closing = closed_by(
+            run.hand(Bytes::from_static(b"piece"), Tail::Whole(Some(7)))
+                .await,
+        );
         assert!(closing.contains("reach_changed"), "{closing}");
         assert!(
             feed.try_recv().is_err(),

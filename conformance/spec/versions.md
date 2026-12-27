@@ -244,7 +244,7 @@ If `GET /items/{id}/versions` names a `cursor` that is malformed or that another
 
 ### `versions/include-first-page`
 
-When a credential sends `GET /items/{id}` with `include=versions`, the server MUST carry the first 50 snapshots of the item that the credential may read in `versions`, as a page with `data` and `next_cursor`.
+When a credential sends `GET /items/{id}` with `include=versions`, the server MUST carry in `versions` the page of snapshots that `GET /items/{id}/versions` answers for a `limit` of 50.
 
 **Tests:** `compliance/version-reach.test.ts › carries the first 50 snapshots on the item read and lets the listing continue from its next_cursor`, `compliance/envelope.test.ts › carries an item's hydrated history as a page`.
 
@@ -272,7 +272,7 @@ When a credential sends `GET /items/{id}` with `include=versions`, the server MU
 
 ### `versions/reach-page-filled`
 
-When snapshots are left out of a page of `GET /items/{id}/versions`, the server MUST fill the page with the snapshots after them, up to the `limit`.
+When snapshots are left out of a page of `GET /items/{id}/versions`, the server MUST fill the page with the snapshots after them, up to the `limit` or to where `search-and-filters/page-ends-by-size` ends it.
 
 **Tests:** `compliance/version-reach.test.ts › pages the history and fills a page past what the key may not read`.
 

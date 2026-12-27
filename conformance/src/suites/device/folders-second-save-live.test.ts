@@ -82,6 +82,7 @@ async function followed(
     front = true,
     titleBy = "keep_both_copies",
     extraBy = "keep_both_copies",
+    titleMax = 500,
     defaults = {},
   } = {},
 ): Promise<Followed> {
@@ -92,7 +93,7 @@ async function followed(
     id: type,
     fields: {
       url: { type: "string", required: linked },
-      title: { type: "string" },
+      title: { type: "string", max_length: titleMax },
       body: { type: "string" },
       notes: { type: "string" },
       extra: { type: "string" },
@@ -586,6 +587,65 @@ describe("a later save, after what came between it and the one before", () => {
       await f.push(false);
       expect(await f.item()).toMatchObject({ body: "mine\n", notes: "first" });
       expect(f.text()).toMatch(/mine\n$/);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "queues the edit of a save that the device refuses in part once, however often the file is read",
+    async () => {
+      const f = await followed("later-refused-reread", { linked: true });
+      const [link = ""] = /^url: .*\n/m.exec(f.text()) ?? [];
+      await f.theirs({
+        body: "their text\n",
+        url: `https://${fresh("other")}.example`,
+      });
+      f.save(["notes: as read", "notes: first"]);
+      await f.push();
+      refuseEdits();
+      f.save(
+        ["notes: first", "notes: second"],
+        ["one\n", "mine\n"],
+        [link, ""],
+      );
+      await f.push();
+      const queued = await edits(f);
+      // The witness: the save queued one edit, and the device refused the other.
+      expect(queued).toHaveLength(1);
+      expect(value(await f.folder.status()).files[0]?.flag).toBe("refused");
+      await f.push();
+      await f.push();
+      expect(await edits(f)).toEqual(queued);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "sends a corrected name while the device still refuses another part of the save",
+    async () => {
+      const f = await followed("later-refused-name", {
+        linked: true,
+        titleMax: 9,
+      });
+      const [link = ""] = /^url: .*\n/m.exec(f.text()) ?? [];
+      await f.theirs({
+        body: "their text\n",
+        url: `https://${fresh("other")}.example`,
+      });
+      f.save(["notes: as read", "notes: first"]);
+      await f.push();
+      f.save(["one\n", "mine\n"], [link, ""]);
+      f.rename("A name too long.md");
+      await f.push();
+      expect(await f.item()).toMatchObject({ title: "Note" });
+
+      f.rename("Next.md");
+      await f.push();
+      expect(await f.item()).toMatchObject({
+        title: "Next",
+        body: "their text\n",
+      });
+      expect(value(await f.folder.status()).files[0]?.flag).toBe("refused");
     },
     TIMEOUT,
   );

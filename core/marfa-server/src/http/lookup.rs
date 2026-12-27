@@ -2,11 +2,11 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{StatusCode, Uri};
+use axum::http::Uri;
 use marfa_rules::{time, validation};
 use serde_json::{Map, Value};
 
-use super::answer::{Answer, text_answer};
+use super::answer::{Answer, sliced_answer};
 use super::body::JsonBody;
 use super::items::{finished, invalid_field, member, missing_member, text_of};
 use super::query;
@@ -128,7 +128,7 @@ pub async fn lookup(
     let selector = selector_of(&sent, true)?;
     let edges = edges_asked(&sent)?;
     let answer = items::lookup(&app, &caller, type_id, selector, edges).await?;
-    Ok(text_answer(StatusCode::OK, answer))
+    Ok(sliced_answer(answer))
 }
 
 pub async fn settle(

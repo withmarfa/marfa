@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{StatusCode, Uri};
+use axum::http::Uri;
 use marfa_rules::query::{list_entry, type_entries};
 use marfa_rules::time;
 
-use super::answer::{Answer, text_answer};
+use super::answer::{Answer, sliced_answer};
 use super::items::invalid_field;
 use super::listing::Params;
 use crate::app::App;
@@ -63,6 +63,6 @@ fn window_of(params: &Params) -> Result<Window> {
 pub async fn list(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
     let params = Params::read(&uri, &["from", "to", "type"], false)?;
     let window = window_of(&params)?;
-    let body = occurrences::read(&app, &caller, window).await?;
-    Ok(text_answer(StatusCode::OK, body))
+    let answer = occurrences::read(&app, &caller, window).await?;
+    Ok(sliced_answer(answer))
 }

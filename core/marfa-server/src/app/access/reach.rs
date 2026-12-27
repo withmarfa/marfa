@@ -22,7 +22,7 @@ pub fn changed() -> Refusal {
 
 impl Caller {
     /// Write levels and profile permissions do not change working-copy read authority.
-    fn read_authority(&self) -> Result<Value> {
+    pub(crate) fn read_authority(&self) -> Result<Value> {
         let grants = self.whole_set();
         Ok(json!({
             "types": Axis::Type.read_form(grants.map(Axis::Type)),

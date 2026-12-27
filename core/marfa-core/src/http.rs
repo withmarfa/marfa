@@ -1304,6 +1304,23 @@ impl Http {
         self.get_json_checked(&["items", id, "tables", table, "rows"], params, before)
     }
 
+    /// A page of a table's change log, newest first, asked of no reach. `None` where the server holds no such table, or its item is in the bin.
+    pub(crate) fn table_batches(
+        &self,
+        id: &str,
+        table: &str,
+        params: &[(&str, &str)],
+    ) -> Result<Option<serde_json::Value>, CoreError> {
+        let plain = Self {
+            reach: None,
+            ..self.clone()
+        };
+        match plain.get_json(&["items", id, "tables", table, "batches"], params) {
+            Err(CoreError::NotFound { .. }) => Ok(None),
+            page => page.map(Some),
+        }
+    }
+
     pub(crate) fn table_row(
         &self,
         id: &str,
@@ -1476,12 +1493,23 @@ impl Http {
             .collect::<Vec<_>>()
             .join(" OR ");
         let limit = u32::try_from(ids.len()).expect("a bin read names few ids");
-        Ok(self
-            .bin_page(None, Some(&filter), None, limit)?
-            .data
-            .into_iter()
-            .filter(|row| row.item.state == "trashed" && ids.contains(&row.item.id.as_str()))
-            .collect())
+        let mut found = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            let page = self.bin_page(None, Some(&filter), cursor.as_deref(), limit)?;
+            found.extend(
+                page.data.into_iter().filter(|row| {
+                    row.item.state == "trashed" && ids.contains(&row.item.id.as_str())
+                }),
+            );
+            match page.next_cursor {
+                // A server handing back a cursor it gave before would loop.
+                Some(next) if !seen.insert(next.clone()) => return Err(crate::reach::invalid()),
+                Some(next) => cursor = Some(next),
+                None => return Ok(found),
+            }
+        }
     }
 
     pub fn item_edges_page(
@@ -3180,6 +3208,39 @@ mod tests {
                 assert!(server.seen("/next").is_empty());
             }
         }
+    }
+
+    #[test]
+    fn a_bin_read_follows_every_page_and_refuses_a_cursor_it_was_given_before() {
+        let binned = |id: &str| {
+            let mut row = crate::hydrate_refill_tests::row(id, 1, &[]);
+            row["item"]["state"] = "trashed".into();
+            row
+        };
+        let page = |id: &str, next: Option<&str>| {
+            crate::scripted::json(
+                200,
+                &serde_json::json!({ "data": [binned(id)], "next_cursor": next }).to_string(),
+            )
+        };
+        let server = crate::scripted::Scripted::start();
+        let http = Http::new(&server.url(), "marfa_k1_key").unwrap();
+        server.on("/items", vec![page("a", Some("next")), page("b", None)]);
+        let found = http.trashed_items(&["a", "b"]).unwrap();
+        let ids: Vec<&str> = found.iter().map(|row| row.item.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        let queries: Vec<String> = server.seen("/items").into_iter().map(|s| s.query).collect();
+        assert_eq!(queries.len(), 2);
+        assert_eq!(queries[1], format!("{}&cursor=next", queries[0]));
+
+        server.on(
+            "/items",
+            vec![page("a", Some("again")), page("b", Some("again"))],
+        );
+        assert!(matches!(
+            http.trashed_items(&["a", "b"]),
+            Err(CoreError::CopyExpired { .. })
+        ));
     }
 
     #[test]

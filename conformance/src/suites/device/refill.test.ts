@@ -813,6 +813,83 @@ describe("a refill's sweep", () => {
       "the sweep took the edge the person made their new item with",
     ).toEqual([aimed]);
   });
+
+  it("lets go of an item it kept only for a link once the link's last write is answered or withdrawn", async () => {
+    const [withdrawn, refused, carried] = [uuidv7(), uuidv7(), uuidv7()];
+    const rows: Rows = {
+      "core.note": [
+        { item: { id: "from" } },
+        { item: { id: withdrawn } },
+        { item: { id: refused } },
+        { item: { id: carried } },
+      ],
+    };
+    const { h } = await agedOut("refill-lets-go-of-ends", rows, {
+      before: async (whole) => {
+        for (const target of [withdrawn, refused, refused]) {
+          const linked = await whole.device.createEdge({
+            source: "from",
+            target,
+            type: "core.related",
+          });
+          expect(linked.ok, JSON.stringify(linked)).toBe(true);
+        }
+        const made = await whole.device.create({
+          type: "core.note",
+          properties: { title: "new" },
+          edges: { "core.related": [carried] },
+        });
+        expect(made.ok, JSON.stringify(made)).toBe(true);
+      },
+    });
+    rows["core.note"] = [{ item: { id: "from" } }];
+    const refilled = await h.device.hydrate(["core.note"], "library");
+    expect(refilled.ok && refilled.value.in_place).toBe(true);
+    const drained = async (): Promise<[string[], boolean[]]> => {
+      expect((await h.device.drain()).ok).toBe(true);
+      const queued = await h.device.queue();
+      expect(queued.ok, JSON.stringify(queued)).toBe(true);
+      const held = [];
+      for (const id of ["from", withdrawn, refused, carried])
+        held.push((await h.device.get(id)).ok);
+      return [
+        queued.ok ? queued.value.map((write) => String(write.verdict)) : [],
+        held,
+      ];
+    };
+    const queued = await h.device.queue();
+    const [toWithdrawn, , , create] = queued.ok ? queued.value : [];
+    const gone = refusal(404, "item_not_found", "No such item");
+    const row = wireItem({
+      id: create?.item_id ?? "",
+      properties: { title: "new" },
+    });
+    scriptWrites(h.server, {
+      edges: [answers.keyReused(), gone, answers.serverFault(), gone],
+      create: [answers.created(row)],
+      read: [
+        (request) =>
+          request.pathname.endsWith(create?.item_id ?? "-")
+            ? answers.updated(row)
+            : gone,
+      ],
+    });
+    h.server.copyAnswer("GET", /^\/edges\/[^/]+$/, gone);
+    h.server.copyAnswer(
+      "GET",
+      `/items/${row.id as string}/edges`,
+      edgesPage([]),
+    );
+    expect(await drained(), "a write that waits kept no item").toEqual([
+      ["blocked", "refused", "null", "null"],
+      [true, true, true, true],
+    ]);
+    expect((await h.device.withdraw(toWithdrawn?.id ?? "")).ok).toBe(true);
+    expect(await drained()).toEqual([
+      ["refused", "refused", "accepted"],
+      [true, false, false, false],
+    ]);
+  });
 });
 
 describe("a stale copy before its refill reads a page", () => {
@@ -1489,7 +1566,9 @@ describe("a restore while the copy is not whole", () => {
 });
 
 describe("a fill asked to happen only in place", () => {
-  async function kept(h: Harness): Promise<unknown> {
+  async function kept(
+    h: Harness,
+  ): Promise<{ queue: unknown; files: unknown } & Record<string, unknown>> {
     const status = await h.device.status();
     // The default budget follows the volume's free bytes, which other processes change between the two reads.
     if (status.ok && status.value.file_cache.setting === "default") {
@@ -1849,5 +1928,324 @@ describe("a fill asked to happen only in place", () => {
     const replaced = await h.device.hydrate(["core.note"], "library");
     expect(replaced.ok, JSON.stringify(replaced)).toBe(true);
     expect(replaced.ok && replaced.value.in_place).toBe(false);
+  });
+
+  /** A current copy of `a`, `b` and `gone`, holding a write in each state a drain leaves one in and a file. */
+  async function currentWithWrites(
+    label: string,
+    options: {
+      dropping?: () => boolean;
+      reach?: () => string;
+      instance?: () => string;
+    } = {},
+  ): Promise<{
+    h: Harness;
+    head: { now: string };
+    refuse: { head?: Answer; types?: Answer; log?: () => Answer };
+    rows: Rows;
+  }> {
+    harness = await startHarness(label);
+    const h = harness;
+    const head = { now: "10" };
+    const refuse: { head?: Answer; types?: Answer; log?: () => Answer } = {};
+    const rows: Rows = {
+      "core.note": [
+        { item: { id: "a", properties: { title: "server", body: "a" } } },
+        { item: { id: "b" } },
+        { item: { id: "gone" } },
+      ],
+    };
+    const instance = options.instance ?? (() => SCRIPTED_INSTANCE);
+    h.server.copyAnswer("GET", "/", () =>
+      answers.root(Number(BUILT_FOR), instance()),
+    );
+    scriptHydration(h.server, {
+      head: () => head.now,
+      catalog: () => refuse.types ?? typeCatalog(),
+      items: rows,
+      pageSize: 1,
+      drop: () => options.dropping?.() ?? false,
+      instance,
+    });
+    const named = (answer: Answer): Answer =>
+      answer.kind !== "sse"
+        ? answer
+        : {
+            ...answer,
+            frames: answer.frames.map((frame) =>
+              frame.event === "stream_cursor" || frame.event === "stream_live"
+                ? {
+                    ...frame,
+                    data: {
+                      ...(frame.data as Record<string, unknown>),
+                      instance_id: instance(),
+                      reach: options.reach?.() ?? SCRIPTED_REACH,
+                    },
+                  }
+                : frame,
+            ),
+          };
+    h.server.copyAnswer("GET", "/events", (request) => {
+      if (request.headers["last-event-id"] === undefined)
+        return refuse.head ?? named(copyHeadRead(head.now));
+      return refuse.log?.() ?? named(copyReplay(head.now, []));
+    });
+    scriptWrites(h.server, {
+      update: [refusal(422, "validation_error", "not a title")],
+      create: [answers.unauthorized()],
+      read: [
+        (request) => {
+          const id = request.pathname.split("/").at(-1) ?? "";
+          const row = [...rows["core.note"]!, ...(rows.unlisted ?? [])].find(
+            ({ item }) => item.id === id,
+          );
+          return row
+            ? answers.updated(wireItem(row.item))
+            : refusal(404, "not_found", "No such item");
+        },
+      ],
+    });
+    expect((await h.device.hydrate(["core.note"], "library")).ok).toBe(true);
+    const write = async (
+      asked: Promise<{ ok: boolean; refusal?: unknown }>,
+    ): Promise<void> => {
+      const queued = await asked;
+      expect(queued.ok, JSON.stringify(queued)).toBe(true);
+    };
+    await write(
+      h.device.update("b", { version: 1, properties: { title: "refused" } }),
+    );
+    await write(
+      h.device.create({
+        type: "core.note",
+        properties: { title: "parked", body: "parked" },
+      }),
+    );
+    expect((await h.device.drain()).ok).toBe(true);
+    await write(
+      h.device.update("a", { version: 1, properties: { title: "mine" } }),
+    );
+    await write(h.device.attach("b", fileOf("kept.bin", "kept bytes")));
+    const queued = await h.device.queue();
+    expect(
+      queued.ok &&
+        queued.value.map((row) => [row.kind, row.verdict, row.reason]),
+      "the queue does not hold a write in each state, so nothing below shows each kept",
+    ).toEqual([
+      ["update_item", "refused", expect.any(String)],
+      ["create_item", "blocked", "credential_refused"],
+      ["update_item", null, null],
+      ["upload_blob", null, null],
+      ["create_item", null, null],
+      ["create_edge", null, null],
+    ]);
+    expect(await hydration(h)).toBe("complete");
+    return { h, head, refuse, rows };
+  }
+
+  it("fills a current copy again in place, keeping a write in every state, its files and its pins", async () => {
+    const { h, rows } = await currentWithWrites("refill-current");
+    rows["core.note"]!.push({ item: { id: "added" } });
+    expect((await h.device.pin("gone")).ok).toBe(true);
+    // Another client moves the pinned item to the feed, which the slice leaves out.
+    rows.unlisted = [{ item: { id: "gone", tier: "feed" } }];
+    const before = await kept(h);
+    rows["core.note"] = rows["core.note"]!.filter(
+      ({ item }) => item.id !== "gone",
+    );
+    rows["core.note"]![0] = {
+      item: {
+        id: "a",
+        version: 2,
+        properties: { title: "server", body: "newer" },
+      },
+    };
+    const sent = h.server.requests.length;
+
+    const filled = await h.device.refill();
+    expect(filled.ok, JSON.stringify(filled)).toBe(true);
+    if (!filled.ok) return;
+    expect(
+      [filled.value.in_place, filled.value.types, filled.value.tier],
+      "the refill did not fill the slice the copy holds in place",
+    ).toEqual([true, ["core.note"], "library"]);
+    const after = await kept(h);
+    expect(after.queue, "a refill changed the queue").toEqual(before.queue);
+    expect(after.files, "a refill lost the bytes of a waiting upload").toEqual(
+      before.files,
+    );
+    expect(await hydration(h)).toBe("complete");
+    expect((await ids(h)).ids).toEqual(
+      expect.arrayContaining(["a", "added", "b", "gone"]),
+    );
+    const shown = await h.device.get("a");
+    expect(shown.ok && shown.value.properties).toMatchObject({
+      title: "mine",
+      body: "newer",
+    });
+    expect(
+      h.server.requests
+        .slice(sent)
+        .filter((request) => request.method !== "GET")
+        .map((request) => `${request.method} ${request.pathname}`)
+        .filter((asked) => !asked.endsWith("/items/bulk-get")),
+      "a refill sent something",
+    ).toEqual([]);
+
+    // The witness: with its pin gone, the next refill sweeps the item the server no longer lists.
+    expect((await h.device.unpin("gone")).ok).toBe(true);
+    expect((await h.device.refill()).ok).toBe(true);
+    expect((await ids(h)).ids).not.toContain("gone");
+  });
+
+  it("leaves a current copy as it was where the server cannot be reached or refuses it", async () => {
+    let reach = SCRIPTED_REACH;
+    let instance = SCRIPTED_INSTANCE;
+    const { h, head, refuse } = await currentWithWrites("refill-refused", {
+      reach: () => reach,
+      instance: () => instance,
+    });
+    const before = await kept(h);
+    const unchanged = async (why: string, code: string): Promise<void> => {
+      const refused = await h.device.refill();
+      expect(
+        refused.ok ? "filled" : refused.refusal.code,
+        `${why}: ${JSON.stringify(refused)}`,
+      ).toBe(code);
+      if (code === "copy_expired")
+        expect(refused.ok ? "" : refused.refusal.raw).toContain(why);
+      expect(
+        await kept(h),
+        `${why}: a refused refill changed the copy, its state, its queue or its files`,
+      ).toEqual(before);
+    };
+    refuse.head = { kind: "drop" };
+    await unchanged("no head", "network");
+    refuse.head = refusal(401, "unauthorized", "Invalid or missing credential");
+    await unchanged("credential_ended", "copy_expired");
+    delete refuse.head;
+    refuse.types = refusal(503, "unavailable", "busy");
+    await unchanged("no catalog", "server");
+    refuse.types = refusal(409, "reach_changed", "the reach has changed");
+    await unchanged("reach_changed", "copy_expired");
+    delete refuse.types;
+    refuse.log = () => refusal(503, "unavailable", "busy");
+    await unchanged("no log", "server");
+    refuse.log = () => refusal(409, "log_went_back", "another event is there");
+    await unchanged("head_past_log", "copy_expired");
+    // The reach changes once the head has been read under the old one.
+    refuse.log = () => {
+      reach = "b".repeat(64);
+      return refusal(409, "reach_changed", "the reach has changed");
+    };
+    await unchanged("reach_changed", "copy_expired");
+    delete refuse.log;
+    reach = SCRIPTED_REACH;
+    head.now = "2";
+    await unchanged("head_past_log", "copy_expired");
+    head.now = "10";
+    reach = "b".repeat(64);
+    await unchanged("reach_changed", "copy_expired");
+    reach = SCRIPTED_REACH;
+    instance = "01900000-0000-7000-8000-00000000bbbb";
+    await unchanged("instance_changed", "copy_expired");
+
+    // The witness: once the server answers as the copy knows it, the same call fills.
+    instance = SCRIPTED_INSTANCE;
+    const filled = await h.device.refill();
+    expect(filled.ok, JSON.stringify(filled)).toBe(true);
+  });
+
+  it("answers stale once a refill of a current copy is cut short, and the next fill carries on in place", async () => {
+    let pages = Infinity;
+    const { h } = await currentWithWrites("refill-cut", {
+      dropping: () => (pages -= 1) < 0,
+    });
+    const held = await ids(h);
+    const queued = await h.device.queue();
+    for (const next of [
+      () => h.device.refill(),
+      () => h.device.hydrate(["core.note"], "library"),
+    ]) {
+      pages = 1;
+      const cut = await h.device.refill();
+      expect(
+        cut.ok,
+        "the refill was not cut, so nothing below is about one that was",
+      ).toBe(false);
+      expect(await hydration(h)).toBe("stale");
+      expect(await ids(h)).toEqual({ ids: held.ids, completeness: "stale" });
+      expect(await h.device.queue()).toEqual(queued);
+
+      pages = Infinity;
+      const carried = await next();
+      expect(carried.ok, JSON.stringify(carried)).toBe(true);
+      expect(
+        carried.ok && [carried.value.resumed, carried.value.in_place],
+      ).toEqual([true, true]);
+      expect(await ids(h)).toEqual(held);
+      expect(await h.device.queue()).toEqual(queued);
+    }
+  });
+
+  it("refuses to fill again a copy that holds no whole slice, asking the server nothing", async () => {
+    harness = await startHarness("refill-no-slice");
+    const h = harness;
+    const drop = { now: true };
+    const refuse: { head?: Answer } = {};
+    scriptHydration(h.server, {
+      head: "10",
+      items: { "core.note": [{ item: { id: "a" } }, { item: { id: "b" } }] },
+      pageSize: 1,
+      drop: (offset) => drop.now && offset === 1,
+    });
+    h.server.copyAnswer(
+      "GET",
+      "/events",
+      () => refuse.head ?? copyHeadRead("10"),
+    );
+    const refused = async (state: string, code: string): Promise<void> => {
+      const asked = h.server.requests.length;
+      expect(await hydration(h)).toBe(state);
+      const answer = await h.device.refill();
+      expect(answer.ok ? "filled" : answer.refusal.code, state).toBe(code);
+      expect(await hydration(h)).toBe(state);
+      expect(h.server.requests.length, `${state}: the server was asked`).toBe(
+        asked,
+      );
+    };
+    expect((await h.device.status()).ok).toBe(true);
+    await refused("never", "no_cursor");
+    expect((await h.device.hydrate(["core.note"], "library")).ok).toBe(false);
+    await refused("in_progress", "hydration_incomplete");
+    refuse.head = refusal(401, "unauthorized", "Invalid or missing credential");
+    expect((await h.device.hydrate(["core.note"], "library")).ok).toBe(false);
+    await refused("expired", "copy_expired");
+
+    // The witness: once a hydration has made the copy whole, the same call fills it.
+    delete refuse.head;
+    drop.now = false;
+    expect((await h.device.hydrate(["core.note"], "library")).ok).toBe(true);
+    expect((await h.device.refill()).ok).toBe(true);
+  });
+
+  it("registers no declared type where it fills a copy again", async () => {
+    const { h } = await currentWithWrites("refill-declares");
+    const registered: string[] = [];
+    h.server.answer("POST", "/types", (request) => {
+      const sent = JSON.parse(request.body) as { id: string };
+      registered.push(sent.id);
+      return { kind: "json", status: 201, body: sent };
+    });
+    const declared = await h.device.declareTypes([
+      { id: "app.dish.entry", fields: { title: { type: "string" } } },
+    ]);
+    expect(declared.ok, JSON.stringify(declared)).toBe(true);
+    expect((await h.device.refill()).ok).toBe(true);
+    expect(registered).toEqual([]);
+
+    // The witness: a hydration registers it.
+    expect((await h.device.hydrate(["core.note"], "library")).ok).toBe(true);
+    expect(registered).toEqual(["app.dish.entry"]);
   });
 });

@@ -1113,3 +1113,53 @@ it(
   },
   TIMEOUT,
 );
+
+it(
+  "lets go of an item and a link another client removed once the edits a refill kept them for are refused, with no restore",
+  async () => {
+    const w = await world("refilled-gone");
+    const [from, to, gone] = [
+      await note(w.client(), "from"),
+      await note(w.client(), "to"),
+      await note(w.client(), "gone"),
+    ];
+    const linked = await w.client().createEdge({
+      from_id: from.id,
+      to_id: to.id,
+      edge_type: "references",
+      properties: { weight: 1 },
+    });
+    expect(linked.ok, JSON.stringify(linked.error)).toBe(true);
+    const edge = linked.data.edge.id;
+    value(await w.device.catchUp());
+    await edit(w, gone.id, "mine");
+    value(
+      await w.device.updateEdge(edge, {
+        properties: { weight: 2 },
+        version: 1,
+      }),
+    );
+    await purgedThere(w, gone.id);
+    expect((await w.client().deleteEdge(edge)).ok).toBe(true);
+
+    expect(value(await w.device.refill()).in_place).toBe(true);
+    // The witness: the refill kept both for the edits that wait.
+    expect(value(await w.device.get(gone.id)).properties.title).toBe("mine");
+    value(await w.device.edge(edge));
+
+    const drained = value(await w.device.drain());
+    expect(drained.verdicts.map((one) => [one.verdict, one.reason])).toEqual([
+      ["refused", "item_not_found"],
+      ["refused", "edge_not_found"],
+    ]);
+    const caught = await w.device.catchUp();
+    expect(caught.ok, JSON.stringify(caught)).toBe(true);
+    expect((await w.device.get(gone.id)).ok).toBe(false);
+    expect((await w.device.edge(edge)).ok).toBe(false);
+    expect((await queue(w.device)).map((write) => write.verdict)).toEqual([
+      "refused",
+      "refused",
+    ]);
+  },
+  TIMEOUT,
+);

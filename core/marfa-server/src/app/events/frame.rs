@@ -108,15 +108,19 @@ impl Judge<'_> {
         &self,
         entry: &Head<'_>,
         kind: Kind,
-        payload: &str,
+        payload: String,
         fingerprint: impl FnOnce() -> Result<String>,
     ) -> Result<Verdict> {
-        Ok(match self.judged(entry, kind, payload)? {
+        let bytes = payload.len();
+        let judged = self.judged(entry, kind, &payload)?;
+        // A payload can be large, and the frame is built beside what was read of it.
+        drop(payload);
+        Ok(match judged {
             Judged::Shown(mut data) => {
                 data.insert("event_fingerprint".into(), fingerprint()?.into());
-                match marfa_rules::number::to_vec(&Value::Object(data)) {
-                    Ok(json) => Verdict::Send(event_text(entry.id, entry.event_type, &json)),
-                    Err(_) => Verdict::Unreadable,
+                match event_text(entry, &Value::Object(data), bytes) {
+                    Some(text) => Verdict::Send(text),
+                    None => Verdict::Unreadable,
                 }
             }
             Judged::Withheld => Verdict::Withhold,
@@ -270,11 +274,15 @@ fn before_properties(
     out
 }
 
-fn event_text(id: i64, event_type: &str, json: &[u8]) -> String {
-    format!(
-        "id: {id}\nevent: {event_type}\ndata: {}\n\n",
-        String::from_utf8_lossy(json)
-    )
+const FRAME_ADDS_BYTES: usize = 1024;
+
+fn event_text(entry: &Head<'_>, data: &Value, bytes: usize) -> Option<String> {
+    let mut text = Vec::with_capacity(bytes + FRAME_ADDS_BYTES);
+    let head = format!("id: {}\nevent: {}\ndata: ", entry.id, entry.event_type);
+    text.extend_from_slice(head.as_bytes());
+    marfa_rules::number::write(data, &mut text).ok()?;
+    text.extend_from_slice(b"\n\n");
+    String::from_utf8(text).ok()
 }
 
 /// A frame that names where the stream stands and has no `id:`, so a client never resumes from it.

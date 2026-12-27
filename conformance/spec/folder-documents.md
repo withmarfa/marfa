@@ -1452,6 +1452,14 @@ When a file that shows a field otherwise than its item holds it is saved from th
 
 **Tests:** `device/folders-placement.test.ts › sends only what changed since an edit merged over another machine's change`, `device/folders-second-save-live.test.ts › makes no copy where the only other edit is one of its own that is stuck`, `› sends with the next save what of a held edit met no other change`, `› keeps a new name and what another writer added, once the save that carried the name met the person's own earlier one`, `› carries again what the device refused of the save before it, once the required link is back in the file`, `› carries again what the device refused of a save made while the save before it waited for the server`.
 
+### `folder-documents/version-held-reread`
+
+When a device reads a file again with its bytes unchanged and its own checks refuse part of what it would send of them, a device MUST NOT queue an edit of an item's fields from that reading unless the file has a new name to send.
+
+**Reason:** a file held for such a refusal is read at every pass of a watch. An edit queued at each of those readings would fill the queue while the server gives no answer, and would send again, at every pass, an edit that the server had refused.
+
+**Tests:** `device/folders-second-save-live.test.ts › queues the edit of a save that the device refuses in part once, however often the file is read`, `› sends a corrected name while the device still refuses another part of the save`.
+
 ### `folder-documents/version-merged-unproven`
 
 If an edit from a file is answered `conflicted`, or lands at a version more than one past the version it was based on, and the device has no record of the fields the file shows otherwise than the item, then a device MUST hold the file as `folder-files/unproven-held` holds a file whose base is unproven.

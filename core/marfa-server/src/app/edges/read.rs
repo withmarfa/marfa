@@ -1,5 +1,5 @@
-//! An edge opens by its from item and its edge type alone, judged before the limit, so a page
-//! comes back short only at its end and a cursor covers nothing hidden.
+//! An edge opens by its from item and its edge type alone, judged before it is counted, so a page
+//! is never short for an edge left out and a cursor covers nothing hidden.
 
 use std::collections::HashMap;
 
@@ -132,16 +132,12 @@ fn page_of(
     let wider = Page {
         edge_types: &kinds,
         catalog_types: &catalog,
-        limit: asked.limit + 1,
         ..*asked
     };
     let from = from_reach(tx, caller, &read.catalog)?;
-    let mut found = rows::page(tx, &wider, from.as_ref(), |edge_type| {
-        caller.may_read_edge_type(edge_type)
-    })?;
-    let more = found.len() as i64 > asked.limit;
-    found.truncate(asked.limit as usize);
-    let cursor = match found.last().filter(|_| more) {
+    let reads = |edge_type: &str| caller.may_read_edge_type(edge_type);
+    let found = rows::page(tx, &wider, from.as_ref(), reads, 0)?;
+    let cursor = match found.records.last().filter(|_| found.more) {
         Some(edge) => {
             let at = if asked.by_change {
                 &edge.updated_at
@@ -154,6 +150,7 @@ fn page_of(
     };
     read.hydrating();
     let printed = found
+        .records
         .iter()
         .map(Edge::answered)
         .collect::<Result<Vec<_>>>()?;
@@ -299,12 +296,13 @@ pub(crate) fn hydrate(
         }
         (Reach::Outbound, None) => false,
     };
+    let mut held = 0;
     for edge_type in kinds {
         if !opens(&edge_type) {
             continue;
         }
         let only = [edge_type];
-        let wider = Page {
+        let first = Page {
             from,
             to,
             edge_types: &only,
@@ -313,20 +311,20 @@ pub(crate) fn hydrate(
             updated_before: None,
             after: None,
             by_change: false,
-            limit: BLOCK_CAP + 1,
+            limit: BLOCK_CAP,
         };
-        let mut found = rows::page(tx, &wider, reached.as_ref(), |_| true)?;
-        let more = found.len() as i64 > BLOCK_CAP;
-        found.truncate(BLOCK_CAP as usize);
+        let block = rows::page(tx, &first, reached.as_ref(), |_| true, held)?;
+        held = block.bytes();
+        let found = &block.records;
         if found.is_empty() {
             continue;
         }
-        let cursor = match found.last().filter(|_| more) {
+        let cursor = match found.last().filter(|_| block.more) {
             Some(edge) => Some(secret.issue_at(scope_of(reach), &edge.created_at, &edge.id)?),
             None => None,
         };
         let mut data = Vec::with_capacity(found.len());
-        for edge in &found {
+        for edge in found {
             data.push(edge.answered()?);
             let far = match reach {
                 Reach::Outbound => &edge.to_id,

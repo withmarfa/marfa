@@ -572,7 +572,13 @@ async fn one(
     }
     let judged = judge(read, &mime, plan);
     let refunded = matches!(judged.fate, Fate::Untried | Fate::Unreached);
-    let count = store(app, plan, seq, &hash, &offered, judged).await?;
+    let count = match store(app, plan, seq, &hash, &offered, judged).await {
+        Err(refusal) if refusal.code == Code::RequestTooLarge => {
+            let fate = Fate::Skip(Why::OverLimit(Cap::Fixed));
+            settle(app, plan, seq, &hash, &offered, fate).await?
+        }
+        count => count?,
+    };
     Ok(if refunded {
         Step::Refunded
     } else {
@@ -681,7 +687,7 @@ mod tests {
         (id, Hash::parse(&hash).unwrap())
     }
 
-    async fn properties(app: &App, id: &str) -> Value {
+    async fn properties(app: &Arc<App>, id: &str) -> Value {
         let found = items::detail(
             app,
             &Caller::local(),
@@ -691,7 +697,7 @@ mod tests {
         )
         .await
         .unwrap();
-        serde_json::from_str::<Value>(&found).unwrap()["item"]["properties"].clone()
+        serde_json::from_str::<Value>(&found.first).unwrap()["item"]["properties"].clone()
     }
 
     async fn began(app: &Arc<App>, seq: i64, hash: &Hash) -> Offered {
@@ -850,7 +856,7 @@ mod tests {
         let found = items::detail(&app, &Caller::local(), id, include, Door::Read)
             .await
             .unwrap();
-        let found: Value = serde_json::from_str(&found).unwrap();
+        let found: Value = serde_json::from_str(&found.first).unwrap();
         assert_eq!(found["reading"], json!({ "state": "read" }));
     }
 

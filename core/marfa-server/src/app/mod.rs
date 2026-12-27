@@ -2,6 +2,7 @@
 
 pub mod access;
 pub mod addresses;
+pub mod answers;
 pub mod archive;
 pub mod attention;
 pub mod audit;
@@ -51,6 +52,7 @@ pub mod query;
 pub mod refusal;
 mod reindex;
 pub mod restore_running;
+pub mod room;
 pub mod sign_in_check;
 pub mod sources;
 pub mod stored;
@@ -135,6 +137,11 @@ pub struct App {
     pub viewers: events::Viewers,
     pub attention: attention::Order,
     pub inbound: inbound::InFlight,
+    pub bodies: room::Rooms,
+    pub values: room::Rooms,
+    pub answers: room::Rooms,
+    pub write_answers: room::Rooms,
+    pub streams: room::Rooms,
     pub access_tokens: connector_access_token::AccessTokens,
     pub updates: updates::Updates,
     pub cloud: cloud::Cloud,
@@ -289,6 +296,11 @@ impl App {
             viewers: events::Viewers::default(),
             attention: attention::Order::default(),
             inbound: inbound::InFlight::default(),
+            bodies: room::Rooms::default(),
+            values: room::Rooms::default(),
+            answers: room::Rooms::default(),
+            write_answers: room::Rooms::default(),
+            streams: room::Rooms::default(),
             access_tokens: connector_access_token::AccessTokens::default(),
             updates: updates::Updates::new(&start.database),
             stop: watch::channel(false).0,

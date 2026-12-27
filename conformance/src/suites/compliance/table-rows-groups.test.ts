@@ -870,4 +870,60 @@ describe("totals by group", () => {
       ).toMatchObject({ field: "group" });
     },
   );
+
+  it(
+    "refuses groups whose keys come to more than 4 MiB together across both groupings, naming group, and answers what the filter narrows them to",
+    { timeout: 120_000 },
+    async () => {
+      const { item } = await budget({
+        n: { type: "integer" },
+        category: { type: "string" },
+        payer: { type: "string" },
+      });
+      const text = (at: number, bytes: number) => {
+        const start = `${String(at)}é`;
+        return start + "k".repeat(bytes - 2 - Buffer.byteLength(start));
+      };
+      // As JSON, quotes included, the keys below 100 come to exactly 4 MiB: each payer that
+      // both categories hold is answered in both.
+      const [books, food] = [text(0, 1_000), text(1, 1_000)];
+      const shared = Array.from({ length: 34 }, (_, at) =>
+        text(10 + at, 60_000),
+      );
+      const own = [text(50, 56_152), text(51, 56_152)];
+      const rows = [
+        ...[...shared, shared[0]!].map((payer) => ({ category: books, payer })),
+        ...[...shared, ...own].map((payer) => ({ category: food, payer })),
+      ].map((row, n) => ({ n, ...row }));
+      rows.push({ n: 100, category: food, payer: "past" });
+      for (const row of rows) await put(item, [row]);
+      const both = {
+        group: [{ by: "values.category" }, { by: "values.payer" }],
+      };
+      const res = await client.rowGroups(item, "spend", both);
+      expect(res.status).toBe(400);
+      expect(res.error?.error).toMatchObject({
+        code: "validation_error",
+        details: { field: "group", limit_bytes: 4 * 1024 * 1024 },
+      });
+      await expectMatchesSchema(
+        "POST",
+        "/items/{id}/tables/{table}/groups",
+        400,
+        res.error,
+      );
+
+      const within = await grouped(item, {
+        ...both,
+        filter: "values.n lt 100",
+      });
+      expect(keys(within.groups)).toEqual([books, food]);
+      expect(within.groups.map((group) => counts(group.groups!))).toEqual([
+        Object.fromEntries(
+          shared.map((payer, at) => [payer, at === 0 ? 2 : 1]),
+        ),
+        Object.fromEntries([...shared, ...own].map((payer) => [payer, 1])),
+      ]);
+    },
+  );
 });
