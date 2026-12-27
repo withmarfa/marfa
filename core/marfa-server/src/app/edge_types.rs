@@ -218,17 +218,7 @@ pub async fn register(app: &App, caller: &Caller, body: Obj) -> Result<(bool, Va
             }
             let built = edge_type_from_request(&body, &taken, Judging::Register).map_err(refusal_of)?;
             require_stored_taken(unit.tx(), caller, &id, &built)?;
-            unit.tx().execute(
-                "INSERT INTO edge_types (id, reverse_name, created_by, definition, created_at, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-                params![
-                    id,
-                    text_of(&built, "reverse_name"),
-                    caller.actor().to_string(),
-                    Value::Object(built.clone()).to_string(),
-                    unit.at,
-                ],
-            )?;
+            insert(unit, &id, &built, None)?;
             catalog::raise(unit.tx())?;
             instance::raise_reach(unit.tx())?;
             unit.audit("edge_type", &id, None)?;
@@ -239,14 +229,37 @@ pub async fn register(app: &App, caller: &Caller, body: Obj) -> Result<(bool, Va
     Ok((outcome.0, presented(outcome.1)))
 }
 
+fn insert(unit: &Unit<'_, '_>, id: &str, built: &Obj, plugin: Option<&str>) -> Result<()> {
+    unit.tx().execute(
+        "INSERT INTO edge_types (id, reverse_name, created_by, plugin_name, definition, created_at, \
+         updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+        params![
+            id,
+            text_of(built, "reverse_name"),
+            unit.caller.actor().to_string(),
+            plugin,
+            Value::Object(built.clone()).to_string(),
+            unit.at,
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn registering_plugins(tx: &Transaction<'_>) -> Result<HashMap<String, String>> {
+    let mut statement =
+        tx.prepare("SELECT id, plugin_name FROM edge_types WHERE plugin_name IS NOT NULL")?;
+    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
+}
+
 fn takes(edge: &Obj) -> Option<End> {
     OnDelete::of(text_of(edge, "cascade_on_delete")).takes()
 }
 
-pub fn taking_gained(catalog: &Catalog, archived: &[Obj]) -> HashSet<String> {
+pub fn taking_gained(catalog: &Catalog, archived: &[Archived]) -> HashSet<String> {
     let archived: HashMap<&str, Option<End>> = archived
         .iter()
-        .filter_map(|edge| Some((text_of(edge, "id")?, takes(edge))))
+        .filter_map(|edge| Some((text_of(&edge.definition, "id")?, takes(&edge.definition))))
         .collect();
     catalog
         .edge_types
@@ -324,8 +337,13 @@ pub async fn delete(app: &App, caller: &Caller, id: String, force: bool) -> Resu
     Ok(())
 }
 
+pub struct Archived {
+    pub definition: Obj,
+    pub plugin: Option<String>,
+}
+
 pub struct Restoring {
-    fresh: Vec<Obj>,
+    fresh: Vec<Archived>,
     pub skipped: usize,
     pub kept: Vec<String>,
     pub refused: usize,
@@ -333,19 +351,21 @@ pub struct Restoring {
 
 impl Restoring {
     pub fn require_stored_taken(&self, tx: &Transaction<'_>, caller: &Caller) -> Result<()> {
-        self.fresh.iter().try_for_each(|built| {
-            let id = text_of(built, "id").unwrap_or_default();
-            require_stored_taken(tx, caller, id, built)
-                .map_err(|refused| refused.with_detail("edge_type", id))
-        })
+        self.fresh
+            .iter()
+            .try_for_each(|Archived { definition, .. }| {
+                let id = text_of(definition, "id").unwrap_or_default();
+                require_stored_taken(tx, caller, id, definition)
+                    .map_err(|refused| refused.with_detail("edge_type", id))
+            })
     }
 
     /// Leaves out each edge type `require_stored_taken` would refuse.
     pub fn leave_out_refused(&mut self, tx: &Transaction<'_>, caller: &Caller) -> Result<()> {
-        for built in std::mem::take(&mut self.fresh) {
-            let id = text_of(&built, "id").unwrap_or_default();
-            match require_stored_taken(tx, caller, id, &built) {
-                Ok(()) => self.fresh.push(built),
+        for edge in std::mem::take(&mut self.fresh) {
+            let id = text_of(&edge.definition, "id").unwrap_or_default();
+            match require_stored_taken(tx, caller, id, &edge.definition) {
+                Ok(()) => self.fresh.push(edge),
                 Err(refused) if refused.code == Code::TypeNotPermitted => self.refused += 1,
                 Err(refused) => return Err(refused),
             }
@@ -358,11 +378,14 @@ impl Restoring {
     }
 
     pub fn rows(&self) -> Vec<Obj> {
-        self.fresh.clone()
+        self.fresh
+            .iter()
+            .map(|edge| edge.definition.clone())
+            .collect()
     }
 }
 
-pub fn plan_restored(catalog: &Catalog, archived: &[Obj]) -> Result<Restoring> {
+pub fn plan_restored(catalog: &Catalog, archived: &[Archived]) -> Result<Restoring> {
     let mut plan = Restoring {
         fresh: Vec::new(),
         skipped: 0,
@@ -371,8 +394,8 @@ pub fn plan_restored(catalog: &Catalog, archived: &[Obj]) -> Result<Restoring> {
     };
     let mut taken: HashSet<String> = all(catalog)?.iter().flat_map(names_of).collect();
     taken.extend(catalog.unread_edge_names.iter().cloned());
-    for body in archived {
-        let body = read_edge_keys(body);
+    for Archived { definition, plugin } in archived {
+        let body = read_edge_keys(definition);
         let names = names_of(&body);
         let id = text_of(&body, "id").unwrap_or_default();
         if edge_id(id)
@@ -388,8 +411,10 @@ pub fn plan_restored(catalog: &Catalog, archived: &[Obj]) -> Result<Restoring> {
             }
             continue;
         }
-        plan.fresh
-            .push(restored_edge_type(&body).map_err(refusal_of)?);
+        plan.fresh.push(Archived {
+            definition: restored_edge_type(&body).map_err(refusal_of)?,
+            plugin: plugin.clone(),
+        });
         taken.extend(names);
     }
     Ok(plan)
@@ -408,19 +433,9 @@ pub fn write_restored(unit: &Unit<'_, '_>, plan: Restoring) -> Result<()> {
     if plan.fresh.is_empty() {
         return Ok(());
     }
-    for built in plan.fresh {
-        let id = text_of(&built, "id").unwrap_or_default().to_string();
-        unit.tx().execute(
-            "INSERT INTO edge_types (id, reverse_name, created_by, definition, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-            params![
-                id,
-                text_of(&built, "reverse_name"),
-                unit.caller.actor().to_string(),
-                Value::Object(built.clone()).to_string(),
-                unit.at,
-            ],
-        )?;
+    for Archived { definition, plugin } in plan.fresh {
+        let id = text_of(&definition, "id").unwrap_or_default().to_string();
+        insert(unit, &id, &definition, plugin.as_deref())?;
         unit.audit("edge_type", &id, None)?;
     }
     catalog::raise(unit.tx())?;
@@ -444,8 +459,13 @@ pub fn require_install_names(
     Ok(())
 }
 
-/// A plugin may only widen an edge type the instance holds; its names and labels stay.
-pub fn install(unit: &Unit<'_, '_>, catalog: &Catalog, definitions: &[Obj]) -> Result<()> {
+pub fn install(
+    unit: &Unit<'_, '_>,
+    catalog: &Catalog,
+    plugin: &str,
+    definitions: &[Obj],
+) -> Result<()> {
+    let registering = registering_plugins(unit.tx())?;
     let mut named: Vec<(String, String)> = Vec::new();
     let mut changed = false;
     for body in definitions {
@@ -468,20 +488,30 @@ pub fn install(unit: &Unit<'_, '_>, catalog: &Catalog, definitions: &[Obj]) -> R
             Some(held) if *held == built => {}
             Some(held) => {
                 let mut changes = constraint_evolution_changes(held, &built);
-                for key in ["label", "reverse_label"] {
-                    if presented(held.clone()).get(key) != presented(built.clone()).get(key) {
-                        changes.push(key);
-                    }
+                let registered = registering.get(&id).is_some_and(|name| name == plugin);
+                if registered {
+                    changes.retain(|key| *key != "description");
+                } else {
+                    let (held, built) = (presented(held.clone()), presented(built.clone()));
+                    changes.extend(
+                        ["label", "reverse_label"]
+                            .into_iter()
+                            .filter(|key| held.get(key) != built.get(key)),
+                    );
                 }
                 if !changes.is_empty() {
-                    return Err(Refusal::new(
-                        Code::Conflict,
+                    let message = if registered {
                         format!(
-                            "Edge type {id} is registered in another shape. A plugin may only widen the types its ends take."
-                        ),
-                    )
-                    .with_detail("edge_type", id.as_str())
-                    .with_detail("changes", changes));
+                            "Edge type {id} is registered in another shape. An update may change its description and labels and widen the types its ends take, and nothing else."
+                        )
+                    } else {
+                        format!(
+                            "Edge type {id} is registered in another shape, and not by {plugin} as far as this instance records. {plugin} may only widen the types its ends take."
+                        )
+                    };
+                    return Err(Refusal::new(Code::Conflict, message)
+                        .with_detail("edge_type", id.as_str())
+                        .with_detail("changes", changes));
                 }
                 unit.tx().execute(
                     "UPDATE edge_types SET reverse_name = ?2, definition = ?3, updated_at = ?4 WHERE id = ?1",
@@ -493,17 +523,7 @@ pub fn install(unit: &Unit<'_, '_>, catalog: &Catalog, definitions: &[Obj]) -> R
             None => {
                 require_stored_taken(unit.tx(), &unit.caller, &id, &built)
                     .map_err(|refused| refused.with_detail("edge_type", id.as_str()))?;
-                unit.tx().execute(
-                    "INSERT INTO edge_types (id, reverse_name, created_by, definition, created_at, updated_at) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-                    params![
-                        id,
-                        text_of(&built, "reverse_name"),
-                        unit.caller.actor().to_string(),
-                        Value::Object(built.clone()).to_string(),
-                        unit.at,
-                    ],
-                )?;
+                insert(unit, &id, &built, Some(plugin))?;
                 unit.audit_also("edge_type.register", "edge_type", &id, None)?;
                 changed = true;
             }

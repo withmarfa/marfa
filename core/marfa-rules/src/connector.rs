@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use crate::catalog::Catalog;
+use crate::fit::{Fit, fit};
 use crate::schema::Problem;
 
 pub const TIERS: [&str; 2] = ["feed", "library"];
@@ -271,13 +272,16 @@ pub(crate) fn identity(
     catalog
         .resolved(target_type)
         .unwrap_or_default()
-        .keys()
-        .filter(|name| own.contains_key(*name))
-        .map(|name| (name.clone(), Field::From(name.clone())))
+        .iter()
+        .filter(|(name, taking)| {
+            own.get(*name)
+                .is_some_and(|held| fit(held, taking) == Fit::Every)
+        })
+        .map(|(name, _)| (name.clone(), Field::From(name.clone())))
         .collect()
 }
 
-/// What a kind holds where no mapping names it. Fields it does not name are those both types declare, which only `catalog` knows; without one they are left empty.
+/// What a kind holds where no mapping names it. Fields it does not name are those both types declare alike enough to fill, which only `catalog` knows; without one they are left empty.
 pub fn default_entry(kind: &Kind, catalog: Option<&Catalog>) -> Entry {
     let mut entry = kind.default.clone();
     entry.tags = kind.tags.then_some(Tags::Marfa);
@@ -433,8 +437,8 @@ fn field_of(value: &Value) -> Option<Field> {
 }
 
 /// A saved entry over its default. On a new target, the default's `fields` and
-/// `status_overrides` were made for the kind's own type: left out, they are the fields both
-/// types declare and no overrides.
+/// `status_overrides` were made for the kind's own type: left out, they are the fields
+/// `identity` fills and no overrides.
 fn read_named(
     value: &Value,
     default: Entry,
@@ -732,10 +736,16 @@ pub(crate) fn judge_entry(
             continue;
         };
         match field {
-            Field::From(from) if !own.contains_key(from) => problems.push(problem(
-                &format!("{path}/from"),
-                format!("{own_type} declares no field {from}."),
-            )),
+            Field::From(from) => {
+                let refused = match own.get(from) {
+                    None => format!("{own_type} declares no field {from}."),
+                    Some(held) if fit(held, definition) == Fit::Never => format!(
+                        "{name} of {target} takes no value that {from} of {own_type} holds. Choose another field or a fixed value, or leave it out."
+                    ),
+                    Some(_) => continue,
+                };
+                problems.push(problem(&format!("{path}/from"), refused));
+            }
             Field::Fixed(value) => {
                 let mut single = Map::new();
                 single.insert(name.clone(), value.clone());

@@ -17490,7 +17490,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "What one kind of the connector brings. An answer holds every member; a member a save leaves out takes its default, except when `target_type` is not the kind's own type: `fields` left out are the fields both types declare, each `{ \"from\": <field> }`, and `status_overrides` left out are none. Choosing another place for tags or turning a choice off never removes a tag already on an item."
+        "description": "What one kind of the connector brings. An answer holds every member; a member a save leaves out takes its default, except when `target_type` is not the kind's own type: `fields` left out are the fields both types declare, each `{ \"from\": <field> }`, without those whose values the target field can refuse, and `status_overrides` left out are none. Choosing another place for tags or turning a choice off never removes a tag already on an item."
       },
       "ConnectorMapping": {
         "type": "object",

@@ -716,7 +716,7 @@ When the provider answers a refresh with the `error` `invalid_grant`, `invalid_c
 
 ### `connectors/access-token-refused-status`
 
-When the provider refuses a sign-in as `connectors/access-token-refused` says, the server MUST answer `refused_reason` and `refused_at` of `GET /plugins/{name}/connector/sign-in` as the word and the time of the refusal until a new sign-in finishes.
+When the provider refuses a sign-in as `connectors/access-token-refused` says, the server MUST answer `refused_reason` and `refused_at` of `GET /plugins/{name}/connector/sign-in` as the word and the time of the refusal until a new sign-in finishes or an update of the plugin clears it (`plugins/update-clears-refusal`).
 
 **Tests:** `compliance/connector-access-token.test.ts › marks the sign-in as needing the owner when the provider answers invalid_grant, invalid_client or unauthorized_client, on its status and on the attention list, and asks the provider no more until a new sign-in finishes`.
 

@@ -11279,7 +11279,7 @@ export interface components {
             /** @description Jinja text the connector renders. Fills only a field of type `string`. */
             template: string;
         };
-        /** @description What one kind of the connector brings. An answer holds every member; a member a save leaves out takes its default, except when `target_type` is not the kind's own type: `fields` left out are the fields both types declare, each `{ "from": <field> }`, and `status_overrides` left out are none. Choosing another place for tags or turning a choice off never removes a tag already on an item. */
+        /** @description What one kind of the connector brings. An answer holds every member; a member a save leaves out takes its default, except when `target_type` is not the kind's own type: `fields` left out are the fields both types declare, each `{ "from": <field> }`, without those whose values the target field can refuse, and `status_overrides` left out are none. Choosing another place for tags or turning a choice off never removes a tag already on an item. */
         ConnectorMappingKind: {
             /** @description Whether the kind comes in. Until a mapping is saved, it is the plugin's default for the kind, and `true` where the plugin gives none. */
             enabled?: boolean;
