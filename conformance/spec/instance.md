@@ -2512,7 +2512,7 @@ The public listener reads most request bodies whole before it answers. `POST /bl
 
 ### `instance/body-deadline`
 
-If the public listener reads a request body whole, other than one sent to `POST /blobs`, `POST /restore`, `PUT /profile/avatar` or an inbound endpoint, and the body has not arrived whole 180 seconds after the request's head, or after the end of its wait where `instance/request-bytes-wait` had it wait, then the server MUST answer `408 request_timeout`.
+If the public listener reads a request body whole, other than one sent to `POST /blobs`, `POST /restore`, `PUT /profile/avatar` or an inbound endpoint, and the body has not arrived whole 180 seconds after the request's head, or after the end of its wait where `instance/request-bytes-wait` had it wait before any of its body was read, then the server MUST answer `408 request_timeout`.
 
 **Reason:** a body at the 16 MiB default of `max_bulk_request_bytes` takes about 134 seconds over a 1 Mbit/s link, and 180 seconds allows for that while a client that stops sending cannot hold the memory its body takes. The deadline does not move with the settings: an owner who raises `max_bulk_request_bytes` or `max_request_bytes` above about 21 MiB gets bodies that cannot arrive in time over a 1 Mbit/s link, and the descriptions of both settings say so.
 
@@ -2536,17 +2536,19 @@ If a request to `POST /owner`, `POST /setup/exchange`, `POST /setup/claim`, `POS
 
 ### `instance/request-bytes-wait`
 
-When a request's body would take the bodies of its credential's unanswered requests past 67108864 bytes together, and enough of the earlier ones are answered or end within 180 seconds, the server MUST answer the request as it answers one sent then.
+When a request's body would take the bodies of its credential's other requests past 67108864 bytes together, and enough of those are finished with within 20 seconds, the server MUST answer the request as it answers one sent then.
 
-**Reason:** the server holds a body in memory until it answers, so the bodies of one credential's requests are bounded together. A client that sends a few large bodies at once sees one answered later and not a refusal. A body counts at its declared length, or at its operation's cap where it declares none, and an app's sign-ins count as one credential.
+**Reason:** the server holds a body in memory until its request is finished, so the bodies of one credential's requests are bounded together. A client that sends a few large bodies at once sees one answered later and not a refusal. An app's sign-ins count as one credential.
 
 **Tests:** `compliance/request-bytes.test.ts › wait past 64 MiB for the earlier ones to be answered, with all of their time still to arrive, while another credential is answered`.
 
 ### `instance/request-bytes-refused`
 
-If a request has waited 180 seconds under `instance/request-bytes-wait` and its body would still take its credential's past 67108864 bytes, then the server MUST answer `429 rate_limited` with a `Retry-After` of 5, before it reads the body.
+If a request has waited 20 seconds for room for its body or its answer, then the server MUST answer `429 rate_limited` with a `Retry-After` of 5 and do nothing of what the request asks.
 
-**Tests:** `compliance/request-bytes.test.ts › are refused 429 rate_limited with Retry-After once they have waited as long as a body may take`.
+**Reason:** 20 seconds is less than a device waits for an answer, so a device learns that nothing was written, where a longer wait would leave it not knowing. A request that waits for both waits 20 seconds in all.
+
+**Tests:** `compliance/request-bytes.test.ts › are refused 429 rate_limited with Retry-After when they have waited too long for room`, `compliance/answer-bytes.test.ts › have the next large read refused 429 rate_limited with Retry-After when it has waited too long`, `› to writes have the next write refused when they have waited too long, and it does nothing`.
 
 ### `instance/request-bytes-own`
 
@@ -2554,15 +2556,39 @@ While a request of one credential waits under `instance/request-bytes-wait`, the
 
 **Tests:** `compliance/request-bytes.test.ts › wait past 64 MiB for the earlier ones to be answered, with all of their time still to arrive, while another credential is answered`.
 
+### `instance/request-bytes-small`
+
+While a request of a credential waits under `instance/request-bytes-wait`, the server MUST read a body of that credential's of 65536 bytes or fewer without a wait.
+
+**Reason:** all of an app's devices share one credential, so a short save on one would otherwise wait behind a large one on another. A body this small does not count toward the 67108864 bytes either.
+
+**Tests:** `compliance/request-bytes.test.ts › do not count or wait when they are 64 KiB or less, declared or not`.
+
+### `instance/request-bytes-undeclared`
+
+When a body that declares no length passes 65536 bytes, the server MUST count it toward its credential's 67108864 bytes at all that its operation takes.
+
+**Reason:** the server cannot know how much is still to come. A body counted as it grew could hold a part of the room while it waited for the rest, and two such bodies would wait for each other.
+
+**Tests:** `compliance/request-bytes.test.ts › count from their first 64 KiB when they declare no length, at all their operation takes`.
+
 ### `instance/request-bytes-returned`
 
-When a request ends, whether it was answered, was refused or broke off, the server MUST stop counting its body toward its credential's 67108864 bytes.
+When a request breaks off before its body is whole, is refused or is answered, the server MUST stop counting its body toward its credential's 67108864 bytes.
 
 **Tests:** `compliance/request-bytes.test.ts › give their bytes back when a request breaks off or is refused`.
 
+### `instance/request-bytes-queued`
+
+While a write waits its turn behind other writes, the server MUST count its body toward its credential's 67108864 bytes, though the client has closed the connection.
+
+**Reason:** the write is still to run and holds its body until it has.
+
+**Tests:** `compliance/request-bytes.test.ts › keep their bytes while the write they ask for is still to run, though their clients have left`.
+
 ### `instance/request-bytes-alone`
 
-When a body within its operation's cap is larger than 67108864 bytes, and its credential has no other request with a body unanswered, the server MUST read it.
+When a body within its operation's cap is larger than 67108864 bytes, and no other body of its credential's counts toward them, the server MUST read it.
 
 **Reason:** an owner can raise `max_request_bytes` past what one credential may have at once.
 
@@ -2575,6 +2601,22 @@ While a request of a credential waits under `instance/request-bytes-wait`, the s
 **Reason:** the server writes an upload to disk as it arrives, so it holds none of it in memory.
 
 **Tests:** `compliance/request-bytes.test.ts › leave a blob upload of the same credential to be taken at once`.
+
+### `instance/request-values-cap`
+
+If a JSON body holds more than 4194304 values, counting each object and list as one and no name, then the server MUST answer `413 request_too_large`.
+
+**Reason:** a value takes many times the memory it was sent in once it is read. A body within the 16 MiB default of `max_bulk_request_bytes` holds more only where its values take under four bytes each, as a list of one-digit numbers does.
+
+**Tests:** `compliance/request-bytes.test.ts › are refused 413 request_too_large when one holds more than 4194304 values`.
+
+### `instance/request-values-wait`
+
+When a request's JSON body of more than 65536 bytes would take the bodies of its credential's other requests past 4194304 values together, counted as `instance/request-values-cap` counts them, and enough of those are finished with within 20 seconds, the server MUST answer the request as it answers one sent then.
+
+**Reason:** the values of several bodies take as much memory together as those of one. `instance/request-bytes-refused` says what a longer wait comes to.
+
+**Tests:** `compliance/request-bytes.test.ts › wait for the earlier ones to be answered when they would hold more than 4194304 values together`.
 
 ### `instance/body-deadline-closes`
 
@@ -2627,6 +2669,52 @@ If a `GET`, `HEAD`, `DELETE` or `OPTIONS` request carries a body, then the serve
 If a `POST`, `PUT` or `PATCH` request with a body is sent to a path where no operation takes its method, then the server MUST answer `404 not_found` before it reads the body.
 
 **Tests:** `compliance/public-body.test.ts › is answered 404 not_found before the body when no operation at the path takes the method`.
+
+## Answers a credential has yet to read
+
+The server holds an answer in memory until its last byte is written to the connection, so the answers of one credential are bounded together: those to its reads, and apart from them those to its writes and its calls to `/mcp`. An answer the server sends in parts takes only what it holds at once, and what it reads from disk as it sends it takes none.
+
+### `instance/answer-bytes-wait`
+
+When the answer to a read of more than 65536 bytes would take the answers to its credential's reads that are yet to be read past 67108864 bytes together, and enough of those are read or end within 20 seconds, the server MUST answer the read as it answers one sent then.
+
+**Reason:** a client that opens many large answers and reads none would otherwise have the server hold them all. One that reads as it asks sees some answered a moment later. `instance/request-bytes-refused` says what a longer wait comes to.
+
+**Tests:** `compliance/answer-bytes.test.ts › have the next one wait past 64 MiB until they are read, while another credential is answered`.
+
+### `instance/answer-bytes-write`
+
+When the answers to a credential's writes and its calls to `/mcp` that are yet to be read leave less than 8388608 of their 67108864 bytes, the server MUST wait for that much before it does what the credential's next one asks.
+
+**Reason:** what a write did cannot be undone, so the server makes sure of room for the answer first, and it cannot know then how large the answer is.
+
+**Tests:** `compliance/answer-bytes.test.ts › to writes have the next write refused when they have waited too long, and it does nothing`.
+
+### `instance/answer-bytes-own`
+
+While a request of one credential waits under `instance/answer-bytes-wait`, the server MUST answer another credential's requests.
+
+**Tests:** `compliance/answer-bytes.test.ts › have the next one wait past 64 MiB until they are read, while another credential is answered`.
+
+### `instance/answer-bytes-returned`
+
+When the connection an answer is sent on ends, the server MUST stop counting the answer toward its credential's 67108864 bytes.
+
+**Tests:** `compliance/answer-bytes.test.ts › stop counting when their connection ends`.
+
+### `instance/answer-bytes-small`
+
+While a read of a credential waits under `instance/answer-bytes-wait`, the server MUST answer that credential's writes, its reads whose answers are 65536 bytes or fewer, and its `GET /events`, `GET /export` and `GET /blobs/{hash}`, without a wait.
+
+**Reason:** all of an app's devices share one credential, so a save on one would otherwise wait behind what another is slow to read.
+
+**Tests:** `compliance/answer-bytes.test.ts › leave a save, a small answer, a blob, an export and an event stream to be answered at once`.
+
+### `instance/answer-bytes-alone`
+
+When an answer is larger than 67108864 bytes, and its credential has no other answer to read, the server MUST send it whole.
+
+**Tests:** `compliance/answer-bytes.test.ts › are sent whole when one alone is larger than 64 MiB`.
 
 ## The root in a browser
 

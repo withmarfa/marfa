@@ -80,6 +80,7 @@ export const SHARD_SECONDS: Readonly<Record<string, number>> = {
   "src/suites/compliance/page-limits.test.ts": 30,
   "src/suites/compliance/public-body.test.ts": 20,
   "src/suites/compliance/remote-claim.test.ts": 40,
+  "src/suites/compliance/request-bytes.test.ts": 25,
   "src/suites/compliance/restore-cascade-marks.test.ts": 20,
   "src/suites/compliance/restore-concurrent.test.ts": 20,
   "src/suites/compliance/restore-faults.test.ts": 40,

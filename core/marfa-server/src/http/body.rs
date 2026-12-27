@@ -20,12 +20,13 @@ use super::answer::{Stopped, refusal_answer};
 use super::caller::{forget, holder, presents};
 use super::doors::{Asks, Credentials};
 use super::observe::RequestContext;
+use super::room::{BodyRoom, HeldBody};
 use crate::app::App;
-use crate::app::bodies::Held;
 use crate::app::items::write::ruled;
 use crate::app::oauth::client::MAX_REGISTRATION_BYTES;
 use crate::app::oauth::resource::MCP_PATHS;
 use crate::app::refusal::{Code, Refusal};
+use crate::app::room::{ROOM_BYTES, carrying};
 use crate::listener::Transport;
 use crate::settings::registry::MAX_REQUEST_BYTES;
 
@@ -120,14 +121,11 @@ pub const CONTROL_BODY_DEADLINE: Duration = Duration::from_secs(30);
 #[error("the body did not arrive in time")]
 struct Late;
 
-/// How long a request may wait for room, and then its body for the rest of itself.
-#[derive(Clone, Copy)]
-struct Within(Duration);
-
 struct Due {
     body: Body,
     within: Duration,
-    // Started by the first wait for a frame, so a request that waited for room keeps all of it.
+    // Started by the first wait for a frame, so a request that waits for room before it keeps all
+    // of its time.
     until: Option<Pin<Box<tokio::time::Sleep>>>,
     late: Arc<AtomicBool>,
 }
@@ -182,12 +180,7 @@ fn due(body: Body, within: Duration, late: Arc<AtomicBool>) -> Body {
     })
 }
 
-pub async fn due_within(
-    State(within): State<Duration>,
-    mut request: Request,
-    next: Next,
-) -> Response {
-    request.extensions_mut().insert(Within(within));
+pub async fn due_within(State(within): State<Duration>, request: Request, next: Next) -> Response {
     if super::profile::reads_own_body(&request) {
         return next.run(request).await;
     }
@@ -291,26 +284,11 @@ fn is_json(content_type: &str) -> bool {
             .is_some_and(|subtype| subtype.ends_with("+json") && subtype.len() > "+json".len())
 }
 
-fn declared_length(headers: &HeaderMap) -> Option<usize> {
+pub(super) fn declared_length(headers: &HeaderMap) -> Option<usize> {
     headers
         .get(header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse().ok())
-}
-
-/// Holds the bytes a body can take among those its credential has in memory, until dropped. A
-/// request of the server's own has its body in memory already, so it waits for nothing.
-pub async fn room_for(
-    app: &App,
-    parts: &Parts,
-    holder: Option<String>,
-    limit: usize,
-) -> Result<Option<Held>, Refusal> {
-    let (Some(Within(within)), Some(holder)) = (parts.extensions.get::<Within>(), holder) else {
-        return Ok(None);
-    };
-    let bytes = declared_length(&parts.headers).map_or(limit, |declared| declared.min(limit));
-    app.bodies.hold(&holder, bytes, *within).await.map(Some)
 }
 
 fn too_large(limit: usize) -> Refusal {
@@ -354,14 +332,22 @@ async fn whole_or_prefix(
     body: &mut Body,
     limit: usize,
     keep: usize,
-    declared_over: bool,
+    declared: Option<usize>,
+    room: &mut BodyRoom<'_>,
 ) -> Result<Result<Bytes, Bytes>, Stopped> {
+    let declared_over = declared > Some(limit);
     let keep = keep.min(limit);
-    let mut bytes = Vec::new();
+    let expected = if declared_over {
+        keep
+    } else {
+        declared.unwrap_or(0)
+    };
+    let mut bytes = Vec::with_capacity(expected.min(ROOM_BYTES));
     while let Some(frame) = body.frame().await {
         let Ok(data) = frame.map_err(|error| unread(&error))?.into_data() else {
             continue;
         };
+        room.reach(bytes.len() + data.len()).await?;
         bytes.extend_from_slice(&data);
         if bytes.len() > limit || (declared_over && bytes.len() >= keep) {
             bytes.truncate(keep);
@@ -448,18 +434,24 @@ impl JsonBody {
         Ok(fields)
     }
 
-    pub async fn read_or_prefix(self, keep: usize) -> Result<Arrival, Stopped> {
+    pub async fn read_or_prefix(
+        self,
+        keep: usize,
+        room: &mut BodyRoom<'_>,
+    ) -> Result<Arrival, Stopped> {
         let declared = self.declares_json();
         let limit = self.limit;
-        let over = declared_length(&self.headers) > Some(limit);
+        let length = declared_length(&self.headers);
         let mut body = self.body;
-        Ok(match whole_or_prefix(&mut body, limit, keep, over).await? {
-            Ok(bytes) => Arrival::Whole(ReadBody { declared, bytes }),
-            Err(prefix) => {
-                Shared::new(body).finish();
-                Arrival::Past { limit, prefix }
-            }
-        })
+        Ok(
+            match whole_or_prefix(&mut body, limit, keep, length, room).await? {
+                Ok(bytes) => Arrival::Whole(ReadBody { declared, bytes }),
+                Err(prefix) => {
+                    Shared::new(body).finish();
+                    Arrival::Past { limit, prefix }
+                }
+            },
+        )
     }
 
     pub async fn read(self) -> Result<ReadBody, Stopped> {
@@ -637,7 +629,7 @@ fn takes_body(method: &Method) -> bool {
 }
 
 /// A door that streams its body, or judges the origin and the credential before it reads one.
-fn reads_its_own_body(request: &Request) -> bool {
+pub(super) fn reads_its_own_body(request: &Request) -> bool {
     super::profile::reads_own_body(request) || MCP_PATHS.contains(&request.uri().path())
 }
 
@@ -650,7 +642,7 @@ pub async fn checked(State(checking): State<Checking>, request: Request, next: N
     {
         return next.run(request).await;
     }
-    let (mut parts, body) = request.into_parts();
+    let (mut parts, mut body) = request.into_parts();
     let door = parts
         .extensions
         .get::<MatchedPath>()
@@ -677,12 +669,8 @@ pub async fn checked(State(checking): State<Checking>, request: Request, next: N
     if over {
         return next.run(Request::from_parts(parts, body)).await;
     }
-    let _held = match room_for(app, &parts, holder(&parts), limit).await {
-        Ok(held) => held,
-        Err(refusal) => return refusal_answer(&refusal),
-    };
-    let bytes = match buffered(body, limit).await {
-        Ok(bytes) => bytes,
+    let (bytes, held) = match read_whole(app, &mut parts, &mut body, limit).await {
+        Ok(read) => read,
         Err(stopped) => return stopped.into_response(),
     };
     forget(&mut parts);
@@ -692,8 +680,25 @@ pub async fn checked(State(checking): State<Checking>, request: Request, next: N
     if let Err(refusal) = scanned(&bytes) {
         return refusal_answer(&refusal);
     }
-    next.run(Request::from_parts(parts, Body::from(bytes)))
-        .await
+    let request = Request::from_parts(parts, Body::from(bytes));
+    carrying(held, next.run(request)).await
+}
+
+async fn read_whole(
+    app: &App,
+    parts: &mut Parts,
+    body: &mut Body,
+    limit: usize,
+) -> Result<(Bytes, HeldBody), Stopped> {
+    let (declared, holder) = (declared_length(&parts.headers), holder(parts));
+    let mut room = BodyRoom::of(app, parts, holder, limit).await?;
+    match whole_or_prefix(body, limit, 0, declared, &mut room).await? {
+        Ok(bytes) => {
+            let held = room.of_json(&bytes).await?;
+            Ok((bytes, held))
+        }
+        Err(_) => Err(too_large(limit).into()),
+    }
 }
 
 fn scanned(bytes: &[u8]) -> Result<(), Refusal> {
@@ -921,54 +926,6 @@ mod presented_tests {
             answer(&instance, held(&unknown)).await,
             Some(StatusCode::UNAUTHORIZED)
         );
-    }
-
-    #[tokio::test]
-    async fn every_door_that_holds_a_body_waits_for_its_credentials_room_and_an_upload_does_not() {
-        let instance = start().await;
-        let asked = json!({
-            "label": "writer",
-            "source": "writer",
-            "type_permissions": { "core.note": "write" },
-            "profile_permissions": { "avatar": "write" },
-        });
-        let minted = request(&Method::POST, "/keys", None, Body::from(asked.to_string()));
-        let minted = instance.control.clone().oneshot(minted).await.unwrap();
-        let minted = axum::body::to_bytes(minted.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let minted: Value = serde_json::from_slice(&minted).unwrap();
-        let (id, key) = (&minted["id"], minted["key"].as_str().unwrap());
-        let sent = |method: Method, path: &'static str| {
-            answer(
-                &instance,
-                request(&method, path, Some(key), Body::from("{}")),
-            )
-        };
-        let doors = [
-            (Method::POST, "/items"),
-            (Method::POST, "/items/bulk-get"),
-            (Method::POST, "/mcp"),
-            (Method::PUT, "/profile/avatar"),
-        ];
-        let all = crate::app::bodies::HELD_BYTES as usize;
-        let held = instance
-            .app
-            .bodies
-            .hold(id.as_str().unwrap(), all, PROMPT)
-            .await
-            .unwrap();
-        for (method, path) in doors.clone() {
-            assert_eq!(sent(method, path).await, None, "{path}");
-        }
-        assert_eq!(
-            sent(Method::POST, "/blobs").await,
-            Some(StatusCode::CREATED)
-        );
-        drop(held);
-        for (method, path) in doors {
-            assert!(sent(method, path).await.is_some(), "{path}");
-        }
     }
 
     #[tokio::test]

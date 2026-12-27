@@ -54,6 +54,7 @@ mod plugins;
 mod profile;
 mod query;
 mod restore;
+mod room;
 mod root;
 mod sources;
 mod tables;
@@ -71,11 +72,11 @@ mod webhooks;
 
 use std::sync::Arc;
 
-use axum::Router;
 use axum::extract::Request;
 use axum::http::{HeaderMap, HeaderValue, Method, header};
 use axum::middleware::{self, Next, from_fn, from_fn_with_state};
 use axum::response::Response;
+use axum::{Extension, Router};
 use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::app::App;
@@ -542,6 +543,7 @@ fn finished(routes: Routes, app: Arc<App>, listener: Declaration) -> Router {
     let router = routes
         .into_router()
         .method_not_allowed_fallback(unmatched)
+        .route_layer(from_fn_with_state(app.clone(), room::answered))
         .route_layer(from_fn_with_state(checking, body::checked))
         .route_layer(from_fn_with_state(gate, hosts_gate::kept))
         .route_layer(from_fn_with_state(app.clone(), conditional::judged))
@@ -608,13 +610,15 @@ fn public_doors(app: Arc<App>) -> Routes {
 }
 
 pub fn public_on(app: Arc<App>, listener: Declaration) -> Router {
-    let deadline = app.settings.start.tuning.body_deadline;
+    let tuning = &app.settings.start.tuning;
+    let (deadline, wait) = (tuning.body_deadline, room::CanWait(tuning.room_wait));
     let routes = public_doors(app.clone());
     let pages = cors::Pages {
         app: app.clone(),
         served: Arc::new(cors::Served::of(&routes)),
     };
     finished(routes, app.clone(), listener)
+        .layer(Extension(wait))
         .layer(from_fn_with_state(deadline, body::due_within))
         .layer(from_fn_with_state(pages, cors::pages))
 }
@@ -660,7 +664,9 @@ fn control_doors(app: &Arc<App>) -> Routes {
 }
 
 pub fn control(app: Arc<App>) -> Router {
+    let wait = room::CanWait(app.settings.start.tuning.room_wait);
     finished(control_doors(&app), app, Declaration::control())
+        .layer(Extension(wait))
         .layer(middleware::from_fn(no_store))
         .layer(from_fn_with_state(
             body::CONTROL_BODY_DEADLINE,
