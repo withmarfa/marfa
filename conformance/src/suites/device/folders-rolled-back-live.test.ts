@@ -1306,6 +1306,7 @@ describe("a folder that still owes the read of an edit the server answered", () 
     },
   );
 
+  // The clock moves on and the log loses events, which a second run could not undo.
   it(
     "leaves a file until the server answers for its history, and then takes another client's edit, where the log aged and the server was not put back",
     { retry: 0, timeout: TIMEOUT },
@@ -1365,6 +1366,7 @@ describe("a folder that still owes the read of an edit the server answered", () 
     return cursor!;
   }
 
+  // The clock moves on and the log loses events, which a second run could not undo.
   // A note written before the text is the witness that only a later one shows what the server kept.
   it.for(["later", "earlier"])(
     "takes another client's edit of a note whose history was thinned while the log aged only where a note the server wrote %s than the text in the file stands as it was",
@@ -1399,6 +1401,7 @@ describe("a folder that still owes the read of an edit the server answered", () 
     },
   );
 
+  // The clock moves on and the log loses events, which a second run could not undo.
   it.for(["tags", "edits"])(
     "keeps the text in a file as a conflicted copy, where the folder first %s another note on a server put back to before that text, whose log aged and whose history was thinned",
     { retry: 0, timeout: TIMEOUT },
@@ -1431,6 +1434,7 @@ describe("a folder that still owes the read of an edit the server answered", () 
     },
   );
 
+  // The clock moves on and the log loses events, which a second run could not undo.
   it(
     "removes the file of a note another client edited and moved to the bin while the log aged, and makes no copy of it",
     { retry: 0, timeout: TIMEOUT },
@@ -1450,6 +1454,7 @@ describe("a folder that still owes the read of an edit the server answered", () 
     },
   );
 
+  // The clock moves on and the log loses events, which a second run could not undo.
   it(
     "stops at the pull that takes a note back, where the log aged past its purge and the owner then restored an archive from before the text in the file, and keeps the text",
     { retry: 0, timeout: TIMEOUT },
