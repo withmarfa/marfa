@@ -387,7 +387,9 @@ describe("connectors from the terminal", () => {
       "first",
       "--body",
       JSON.stringify({
-        set: [{ item_id: note.item.id, waiting: true, record: { etag: "e1" } }],
+        set: [
+          { item_id: note.item.id, waiting: true, record: { etag: "tag-one" } },
+        ],
       }),
     ]);
     expect(written).toEqual({ written: 1, cleared: 0, skipped: [] });
@@ -410,6 +412,20 @@ describe("connectors from the terminal", () => {
       "10",
     ]);
     expect(waiting.data.map((row) => row.item_id)).toEqual([note.item.id]);
+    const plain = await connector.run([
+      "connectors",
+      "agreements",
+      "list",
+      registered.id,
+    ]);
+    expect(plain.code, plain.stderr).toBe(0);
+    expect(plain.stdout.split("\n")[0]!.split(/ {2,}/)).toEqual([
+      "item",
+      "waiting",
+      "updated",
+    ]);
+    expect(plain.stdout).toContain(note.item.id);
+    expect(plain.stdout).not.toContain("tag-one");
 
     await connector.json([
       "connectors",

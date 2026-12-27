@@ -238,6 +238,26 @@ fn same_command(args: &[OsString]) -> String {
     kept.join(" ")
 }
 
+// So a command printed to run next reaches the same server. `--key` is left out.
+pub(crate) fn server_words(args: impl IntoIterator<Item = OsString>) -> String {
+    let mut kept = String::new();
+    let mut words = args.into_iter().skip(1);
+    while let Some(word) = words.next() {
+        let word = word.to_string_lossy();
+        let (flag, joined) = match word.split_once('=') {
+            Some((flag, value)) => (flag, Some(value.to_string())),
+            None => (word.as_ref(), None),
+        };
+        if matches!(flag, "--url" | "--profile" | "--socket")
+            && let Some(value) =
+                joined.or_else(|| words.next().map(|next| next.to_string_lossy().into_owned()))
+        {
+            kept.push_str(&format!(" {flag} {}", shell_word(&value)));
+        }
+    }
+    kept
+}
+
 pub(crate) fn shell_word(word: &str) -> String {
     let plain = !word.is_empty()
         && word

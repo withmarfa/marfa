@@ -4449,6 +4449,70 @@ describe("an answer the device applies keeps what it has not had answered", () =
     ).toEqual(["/items", `/items/${LANDED}/tags`]);
   });
 
+  it("moves the copy onto the item a create landed on at the next drain, though a catch-up brought that item and nothing else waits, and asks nothing after", async () => {
+    const LANDED = "01a00000-0000-7000-8000-0000000000f6";
+    const theirs = {
+      id: LANDED,
+      version: 1,
+      type: "core.note",
+      tier: "library" as const,
+      properties: { title: "theirs", body: "theirs" },
+      occurred_at: "2026-01-01T00:00:00.000Z",
+      source: "notes",
+      source_id: "caught.md",
+    };
+    const landed = wireItem(theirs);
+    for (const [answer, verdict] of [
+      [answers.upserted(landed), "accepted"],
+      [answers.ancestorUnavailable(theirs, 0), "refused"],
+    ] as const) {
+      harness = await startHarness(`queue-landed-nothing-waits-${verdict}`);
+      const { device, server } = harness;
+      scriptHydration(server, { head: "10", items: held() });
+      expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
+      // The hydration's head read answers once more, then `stream` does.
+      let stream: Answer = copyHeadRead("10");
+      server.copyAnswer("GET", "/events", () => stream);
+      expect((await device.catchUp()).ok).toBe(true);
+      const created = await device.create({
+        type: "core.note",
+        properties: { title: "mine" },
+        source: "notes",
+        sourceId: "caught.md",
+      });
+      if (!created.ok) throw new Error(JSON.stringify(created));
+      const local = created.value.item_id ?? "";
+      let readable = false;
+      scriptWrites(server, {
+        create: [answer],
+        read: [
+          () => (readable ? answers.updated(landed) : answers.serverFault()),
+        ],
+      });
+      expect((await device.drain()).ok).toBe(true);
+      const { edges: _edges, ...row } = landed;
+      stream = copyReplay("11", [copyItemEvent("11", "item.created", row)]);
+      expect((await device.catchUp()).ok).toBe(true);
+      // The witness: the copy holds one item twice until the answer is applied.
+      expect((await device.get(LANDED)).ok, verdict).toBe(true);
+      expect((await device.get(local)).ok, verdict).toBe(true);
+
+      readable = true;
+      expect((await device.drain()).ok).toBe(true);
+      expect((await device.get(local)).ok, verdict).toBe(false);
+      expect((await device.get(LANDED)).ok, verdict).toBe(true);
+      expect(
+        (await queueOf(device)).map((write) => [write.verdict, write.item_id]),
+      ).toEqual([[verdict, LANDED]]);
+
+      const asked = server.requests.length;
+      expect((await device.drain()).ok).toBe(true);
+      expect(server.requests.slice(asked), verdict).toEqual([]);
+      await harness.stop();
+      harness = undefined;
+    }
+  });
+
   it("sends a create carrying a natural key without the id it minted, and holds the item the answer names", async () => {
     harness = await hydratedHarness("queue-keyed-create-id", { items: held() });
     const { device, server } = harness;

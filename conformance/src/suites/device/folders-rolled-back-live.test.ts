@@ -1194,6 +1194,67 @@ describe("a folder whose server did not go back", () => {
     },
     TIMEOUT,
   );
+
+  const waiting: [string, (dir: string, turn: number) => void][] = [
+    [
+      "move",
+      (dir, turn) => {
+        const from = turn === 1 ? "Note.md" : `${String(turn - 1)}/Note.md`;
+        mkdirSync(join(dir, String(turn)));
+        renameSync(join(dir, from), join(dir, String(turn), "Note.md"));
+      },
+    ],
+    [
+      "change of form",
+      (dir) => {
+        const path = join(dir, "Note.md");
+        const [, first, rest] =
+          /^---\n(.*\n)([^]*)$/.exec(readFileSync(path, "utf8")) ?? [];
+        writeFileSync(path, `---\n${rest!.replace("---\n", `${first!}---\n`)}`);
+      },
+    ],
+  ];
+  it.each(waiting)(
+    "goes on where a pull writes another client's edit over a note whose %s waits to be sent",
+    async (_waits, change) => {
+      const w = await world("not-rolled-back-waiting-edge");
+      const { a } = await followed(w, "not-rolled-back-waiting-edge");
+      const id = idOf(a);
+      const image = await w.original.image();
+      // So the edge that places the note is at a later version than the note.
+      for (const turn of [1, 2]) {
+        change(a.dir, turn);
+        value(await a.push());
+      }
+      change(a.dir, 3);
+      w.answerInstead((method, path) =>
+        method === "PATCH" && path.startsWith("/edges/")
+          ? OUT_OF_REACH
+          : undefined,
+      );
+      value(await a.push());
+      expect(
+        value(await a.device().queue()).map((row) => [row.kind, row.verdict]),
+        "the witness: the write to the edge waits",
+      ).toEqual([["update_edge", null]]);
+      await editedElsewhere(w, id, 1);
+      value(await a.pullCatchingUp());
+      w.answerInstead(() => undefined);
+      const [[path, text]] = Object.entries(files(a.dir)) as [[string, string]];
+      expect(text).toContain("theirs 0");
+
+      value(await a.push());
+      value(await a.pullCatchingUp());
+      expect(value(await a.status()).files).toEqual([
+        expect.objectContaining({ path, item_id: id, status: "in_step" }),
+      ]);
+      expect(files(a.dir)).toEqual({ [path]: text });
+      // The witness: the same folder stops once its server goes back.
+      await w.restore(image);
+      stopped(await a.push());
+    },
+    TIMEOUT,
+  );
 });
 
 describe("a folder whose server holds another writer's later change", () => {

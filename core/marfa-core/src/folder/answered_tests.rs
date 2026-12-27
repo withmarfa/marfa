@@ -299,6 +299,21 @@ fn an_answer_recorded_before_the_folder_read_it_stays_until_the_file_records_it(
 }
 
 #[test]
+fn a_pull_writes_over_no_edit_whose_refusal_a_stopped_run_did_not_record() {
+    for (verdict, keeps) in [(Verdict::Refused, true), (Verdict::Accepted, false)] {
+        let (dir, folder, _server, _passes) = watched_notes(&["a.md"]);
+        edited(dir.path(), &folder, "a.md", "mine");
+        assert_eq!(answered(&folder, verdict, None).len(), 1);
+        super::test_support::changed_elsewhere(&folder, &item_of(&folder, "a.md"), "theirs\n");
+
+        folder.pull().unwrap();
+        let text = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
+        assert_eq!(text.contains("mine"), keeps, "{verdict:?}: {text}");
+        assert_eq!(refused_in_status(&folder, "a.md"), keeps, "{verdict:?}");
+    }
+}
+
+#[test]
 fn a_drain_cut_short_by_a_rate_limit_records_its_answers_before_they_leave_the_queue() {
     let (dir, folder, server, _passes) = watched_notes(&["a.md", "b.md"]);
     tagged(dir.path(), &folder, "a.md", "kept");
@@ -362,14 +377,24 @@ fn clearing_an_answered_edit_renders_its_file_no_more() {
     let (a, b) = (item_of(&folder, "a.md"), item_of(&folder, "b.md"));
     edited(dir.path(), &folder, "a.md", "edited");
     let edit = answered(&folder, Verdict::Accepted, None);
-    let owed = format!("receipt_pending/{}", edit[0].id);
-    store::meta_set(&folder.core.conn().unwrap(), &owed, "refused").unwrap();
+    // An answer stays while a write that waits depends on it.
+    let conn = folder.core.conn().unwrap();
+    conn.execute(
+        "INSERT INTO queue (id, kind, idempotency_key, payload, verdict, queued_at, depends_on)
+         VALUES ('waits', 'delete_extension', 'waits', '{}', 'dead', '2026-01-01T00:00:00Z', json_array(?1))",
+        [&edit[0].id],
+    )
+    .unwrap();
+    drop(conn);
     passes.run(&folder, false).unwrap();
     assert!(
         queue(&folder).iter().any(|row| row.id == edit[0].id),
         "the witness: the answer is in the queue"
     );
-    store::meta_delete(&folder.core.conn().unwrap(), &owed).unwrap();
+    let conn = folder.core.conn().unwrap();
+    conn.execute("DELETE FROM queue WHERE id = 'waits'", [])
+        .unwrap();
+    drop(conn);
     super::test_support::rendered();
 
     edited(dir.path(), &folder, "b.md", "edited too");
@@ -385,6 +410,44 @@ fn clearing_an_answered_edit_renders_its_file_no_more() {
         "a.md was rendered again: {rendered:?}"
     );
     assert!(rendered.iter().all(|id| *id == b), "{rendered:?}");
+}
+
+// A record can list a waiting move among the sends its file is based on.
+#[test]
+fn an_answer_to_a_write_of_an_edge_gives_a_file_no_version_of_its_note() {
+    let (dir, folder) =
+        super::test_support::answered_notes_in(serde_json::json!({ "query": {} }), &["a.md"]);
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    std::fs::rename(dir.path().join("a.md"), dir.path().join("sub/a.md")).unwrap();
+    assert_eq!(folder.scan().unwrap().renamed, 1);
+    let write = answered(&folder, Verdict::Accepted, None).remove(0);
+    assert!(write.edge_id.is_some(), "the witness: {write:?}");
+    {
+        let conn = folder.core.conn().unwrap();
+        let mut bound = state::bound_at(&conn, "sub/a.md").unwrap().unwrap();
+        let sent = bases::Generation::sent(&write.id, 1, Some(1), true);
+        bound.bases.add_sent(sent, None);
+        state::bind(&conn, &bound).unwrap();
+        conn.execute(
+            "INSERT INTO answer_receipts
+               (write_id, subject, id, version, updated_at, removal, answered_at, seen)
+             VALUES (?1, 'edge', ?2, 7, '2026-01-01T00:00:00Z', 0, ?3, 1)",
+            rusqlite::params![write.id, write.edge_id, store::now_millis()],
+        )
+        .unwrap();
+    }
+
+    folder.settle_answers().unwrap();
+
+    let bound = state::bound_at(&folder.core.conn().unwrap(), "sub/a.md")
+        .unwrap()
+        .unwrap();
+    assert_eq!(bound.bases.sent_writes(), Vec::<String>::new());
+    assert!(
+        bound.bases.held.iter().all(|known| known.version == 1),
+        "{:?}",
+        bound.bases
+    );
 }
 
 #[test]

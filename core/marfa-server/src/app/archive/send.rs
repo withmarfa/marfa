@@ -2,7 +2,6 @@
 
 use std::io;
 use std::sync::Arc;
-use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -43,23 +42,15 @@ struct Out<'a> {
     caller: &'a Caller,
     sender: &'a Sender,
     mtime: u64,
-    idle: Duration,
 }
 
-pub async fn archive(
-    app: Arc<App>,
-    caller: Caller,
-    prepared: Prepared,
-    sender: Sender,
-    idle: Duration,
-) {
+pub async fn archive(app: Arc<App>, caller: Caller, prepared: Prepared, sender: Sender) {
     let mtime = u64::try_from(prepared.created_at.ms().div_euclid(1000)).unwrap_or(0);
     let out = Out {
         app: &app,
         caller: &caller,
         sender: &sender,
         mtime,
-        idle,
     };
     match out.whole(&prepared).await {
         Ok(()) => sender.finish(),
@@ -71,10 +62,7 @@ pub async fn archive(
 
 impl Out<'_> {
     async fn emit(&self, bytes: Bytes) -> Result<(), Stop> {
-        match tokio::time::timeout(self.idle, self.sender.chunks.send(bytes)).await {
-            Ok(Ok(())) => Ok(()),
-            _ => Err(Stop::Gone),
-        }
+        self.sender.chunks.send(bytes).await.map_err(|_| Stop::Gone)
     }
 
     async fn header(&self, name: &str, size: u64) -> Result<(), Stop> {

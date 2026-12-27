@@ -1453,6 +1453,11 @@ pub struct RowConflict {
 }
 
 impl QueuedWrite {
+    // A write of one of the item's edges names the item too, but its answer gives a version of the edge.
+    pub(crate) fn writes_item(&self) -> bool {
+        self.kind.edit() == Some(WriteKind::UpdateItem)
+    }
+
     pub fn subject_id(&self) -> Option<&str> {
         match self.kind.subject()? {
             Subject::Item => self.item_id.as_deref(),

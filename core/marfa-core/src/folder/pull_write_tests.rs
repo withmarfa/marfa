@@ -767,3 +767,56 @@ fn a_departed_file_that_holds_a_change_the_server_never_took_stays_until_it_is_d
         }
     }
 }
+
+#[test]
+fn a_pull_over_waiting_writes_takes_only_an_edit_of_the_note_as_its_files_base() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Queue {
+        Move,
+        Edit,
+    }
+    for order in [
+        &[Queue::Move][..],
+        &[Queue::Move, Queue::Edit],
+        &[Queue::Edit, Queue::Move],
+    ] {
+        let (dir, folder) =
+            super::test_support::answered_notes_in(serde_json::json!({ "query": {} }), &["a.md"]);
+        let item_id = super::test_support::id_at(&folder, "a.md");
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        let mut edit = None;
+        for write in order {
+            match write {
+                Queue::Move => {
+                    std::fs::rename(dir.path().join("a.md"), dir.path().join("sub/a.md")).unwrap();
+                    assert_eq!(folder.scan().unwrap().renamed, 1);
+                }
+                Queue::Edit => {
+                    let properties = serde_json::from_str(r#"{"place":"here"}"#).unwrap();
+                    let asked = crate::model::Edit {
+                        properties,
+                        base_version: Some(1),
+                        ..Default::default()
+                    };
+                    edit = Some(folder.core.update_item(&item_id, &asked).unwrap().id);
+                }
+            }
+        }
+        changed_elsewhere(&folder, &item_id, "theirs\n");
+
+        let pulled = folder.pull().unwrap();
+        assert!(
+            read(dir.path(), "sub/a.md").unwrap().contains("theirs"),
+            "{order:?}: {pulled:?}"
+        );
+        let bound = state::bound_at(&folder.core.conn().unwrap(), "sub/a.md")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            bound.bases.sent_writes(),
+            Vec::from_iter(edit),
+            "{order:?}: {:?}",
+            bound.bases
+        );
+    }
+}

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { byteDifference } from "../../utils/bytes.js";
 import { bootFreshServer, type FreshServer } from "../../utils/fresh-server.js";
 import { clientsFor, DISK_ONLY } from "../../utils/own-blob-server.js";
+import { askRaw, endedUnread } from "../../utils/raw-response.js";
 
 let server: FreshServer;
 let hash: string;
@@ -11,7 +12,7 @@ const bytes = Buffer.alloc(8 * 1024 * 1024, 42);
 beforeAll(async () => {
   server = await bootFreshServer("blob-read-lifetime", {
     ...DISK_ONLY,
-    MARFA_TEST_TUNING: "blob_read_idle_ms=500",
+    MARFA_TEST_TUNING: "response_idle_ms=500",
   });
   const { working } = clientsFor(server);
   const upload = await working.uploadBlob(bytes, "application/octet-stream");
@@ -58,33 +59,17 @@ describe("blob download lifetime", () => {
     await healthy();
   });
 
-  it("ends a download that stops reading before the body finishes", async () => {
-    const received = await new Promise<number>((resolve, reject) => {
-      let count = 0;
-      const request = get(
-        `${server.apiUrl}/blobs/${hash}`,
-        {
-          headers: { Authorization: `Bearer ${server.workingKey}` },
-        },
-        (response) => {
-          expect(response.statusCode).toBe(200);
-          response.pause();
-          response.on("data", (chunk: Buffer) => {
-            count += chunk.length;
-          });
-          response.once("aborted", () => resolve(count));
-          response.once("end", () =>
-            reject(new Error("idle download finished")),
-          );
-          response.once("error", () => {});
-          // Resume only after the server's idle lifetime has elapsed, to
-          // observe its socket closure rather than close the client ourselves.
-          setTimeout(() => response.resume(), 2_000);
-        },
-      );
-      request.once("error", reject);
-    });
-    expect(received).toBeLessThan(bytes.length);
+  it("ends a download whose client takes no more of it", async ({ signal }) => {
+    const socket = await askRaw(
+      server.apiUrl,
+      `/blobs/${hash}`,
+      server.workingKey,
+    );
+    try {
+      await endedUnread(socket, signal);
+    } finally {
+      socket.destroy();
+    }
     await healthy();
   });
 });

@@ -10,11 +10,14 @@ use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use http_body::Frame;
 use marfa_server::app::App;
-use marfa_server::http::{control, public};
+use marfa_server::http::listening::Tcp;
+use marfa_server::http::{Patience, control, public, serve};
 use marfa_server::settings::{Environment, Settings};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tower::ServiceExt;
 
 struct Instance {
@@ -306,20 +309,19 @@ async fn two_uploads_of_the_same_bytes_at_once_both_answer_201_and_keep_one_file
 
 #[tokio::test]
 async fn a_reader_that_stalls_is_cut_off_and_one_that_leaves_changes_nothing() {
-    let instance = Instance::with(&[("MARFA_TEST_TUNING", "blob_read_idle_ms=200")]).await;
+    let instance = Instance::start().await;
     let bytes = vec![3u8; 16 * 1024 * 1024];
     let hash = hash_of(&bytes);
     assert_eq!(instance.put(&bytes).await.status, StatusCode::CREATED);
 
-    let response = instance
-        .control
-        .clone()
-        .oneshot(get(Method::GET, &format!("/blobs/{hash}"), None))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    tokio::time::sleep(Duration::from_millis(800)).await;
-    assert!(to_bytes(response.into_body(), usize::MAX).await.is_err());
+    let ask = format!("GET /blobs/{hash} HTTP/1.1\r\nHost: x\r\n\r\n");
+    let limit = Duration::from_millis(200);
+    let mut stalled = asked_over_a_socket(&instance.control, &ask, limit).await;
+    tokio::time::sleep(limit * 4).await;
+    let mut taken = Vec::new();
+    let _ = stalled.read_to_end(&mut taken).await;
+    assert!(taken.starts_with(b"HTTP/1.1 200 "));
+    assert!(taken.len() < bytes.len());
 
     let left = instance
         .control
@@ -329,6 +331,29 @@ async fn a_reader_that_stalls_is_cut_off_and_one_that_leaves_changes_nothing() {
         .unwrap();
     drop(left);
     assert_eq!(instance.fetch(&hash).await.bytes, bytes);
+}
+
+#[tokio::test]
+async fn a_blob_read_a_little_at_a_time_for_longer_than_a_reader_may_stall_arrives_whole() {
+    let instance = Instance::start().await;
+    let bytes = vec![3u8; 16 * 1024 * 1024];
+    let hash = hash_of(&bytes);
+    assert_eq!(instance.put(&bytes).await.status, StatusCode::CREATED);
+
+    let ask = format!("GET /blobs/{hash} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    let limit = Duration::from_secs(1);
+    let mut slow = asked_over_a_socket(&instance.control, &ask, limit).await;
+    let (mut taken, mut piece) = (Vec::new(), vec![0; 64 * 1024]);
+    let began = std::time::Instant::now();
+    while began.elapsed() < limit * 4 {
+        let count = slow.read(&mut piece).await.unwrap();
+        assert_ne!(count, 0, "cut off after {:?}", began.elapsed());
+        taken.extend_from_slice(&piece[..count]);
+        tokio::time::sleep(limit / 10).await;
+    }
+    assert!(taken.len() < bytes.len() / 2, "the reader was not slow");
+    slow.read_to_end(&mut taken).await.unwrap();
+    assert!(taken.ends_with(&bytes));
 }
 
 #[tokio::test]
@@ -590,19 +615,29 @@ async fn a_reserve_of_zero_takes_an_upload_a_volume_smaller_than_the_default_res
     assert_eq!(instance.files().len(), 1);
 }
 
-async fn over_a_socket(public: &Router, request: &str, then_wait: Duration) -> (String, bool) {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+async fn asked_over_a_socket(router: &Router, request: &str, unread: Duration) -> TcpStream {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    tokio::spawn(marfa_server::http::serve(
-        marfa_server::http::listening::Tcp::new(listener, "test"),
-        public.clone(),
+    tokio::spawn(serve(
+        Tcp::new(listener, "test"),
+        router.clone(),
         std::future::pending(),
-        Duration::from_secs(30),
+        Patience {
+            unread,
+            ..Patience::PUBLIC
+        },
         None,
     ));
-    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    let socket = TcpSocket::new_v4().unwrap();
+    // Small, so the server sees each read of a slow reader soon after it.
+    socket.set_recv_buffer_size(64 * 1024).unwrap();
+    let mut stream = socket.connect(address).await.unwrap();
     stream.write_all(request.as_bytes()).await.unwrap();
+    stream
+}
+
+async fn over_a_socket(public: &Router, request: &str, then_wait: Duration) -> (String, bool) {
+    let mut stream = asked_over_a_socket(public, request, Patience::PUBLIC.unread).await;
     let mut seen = Vec::new();
     let mut buffer = [0u8; 4096];
     let closed = loop {

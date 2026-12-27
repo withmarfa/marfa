@@ -386,9 +386,8 @@ impl App {
         self.audit_export(caller, "archive").await?;
         let (sender, body) = channel(QUEUED);
         let (app, caller) = (self.clone(), caller.clone());
-        let idle = self.blob_read_idle();
         tokio::spawn(provenance::carried(async move {
-            send::archive(app, caller, prepared, sender, idle).await
+            send::archive(app, caller, prepared, sender).await
         }));
         Ok((body, created))
     }

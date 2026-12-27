@@ -394,7 +394,24 @@ fn prove(
     }))
 }
 
+async fn challenge_stands(app: &Arc<App>, token: Option<String>) -> Result<bool> {
+    let now_app = app.clone();
+    app.db
+        .read(move |tx| {
+            let now = now_app.clock.instant();
+            now_app
+                .challenges
+                .stands(tx, token.as_deref(), Purpose::Prove, now)
+        })
+        .await
+}
+
 pub async fn sign_in(app: Arc<App>, assertion: Assertion, visit: Visit) -> Result<Opened> {
+    Party::now(&app)?;
+    // The write judges it again: another answer can take the challenge first.
+    if !challenge_stands(&app, assertion.token.clone()).await? {
+        return Err(challenge_spent());
+    }
     let salt = app.settings.start.key_salt.clone();
     let now_app = app.clone();
     app.db

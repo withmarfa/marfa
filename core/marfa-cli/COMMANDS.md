@@ -1753,7 +1753,7 @@ marfa plugins [OPTIONS] <COMMAND>
 
 ### marfa plugins install
 
-Install a plugin by name from the latest plugins release, from a bundle file, or from a source folder. A plugin from a release installs only once GitHub's proof holds that the plugins repository's release workflow built the release's `plugins.json` and the plugin's bundle. Requires `schema.write` and write access to each type and each forward and reverse edge name. A bundle with a connector also requires `connectors.manage`, and `--host` assigns the connector to a connector host. A newer version may only add to its types and keeps its connector's source; one that changes its connector's code or sign-in also requires a sign-in from the last fifteen minutes, or the private local command (`--socket`).
+Install a plugin by name from the latest plugins release, from a bundle file, or from a source folder. A plugin from a release installs only once GitHub's proof holds that the plugins repository's release workflow built the release's `plugins.json` and the plugin's bundle. Requires `schema.write` and write access to each type and each forward and reverse edge name. A bundle with a connector also requires `connectors.manage`, and `--host` assigns the connector to a connector host, which is looked up before anything is installed. A newer version may only add to its types and keeps its connector's source; one that changes its connector's code or sign-in also requires a sign-in from the last fifteen minutes, or the private local command (`--socket`).
 
 ```text
 marfa plugins install [OPTIONS] <NAME_OR_PATH>
@@ -1770,7 +1770,7 @@ marfa plugins install [OPTIONS] <NAME_OR_PATH>
 
 ### marfa plugins list
 
-Every installed plugin.
+Every installed plugin: its name, version, whether it has a connector, and the host it is assigned to. A host is named by its ID where the credential cannot read hosts, which takes `connectors.manage`. `--json` carries each plugin in full.
 
 ```text
 marfa plugins list [OPTIONS]
@@ -3808,7 +3808,7 @@ marfa connectors agreements write [OPTIONS] --process <PROCESS> <ID>
 
 ### marfa connectors agreements lookup
 
-The agreements of the items named, each once, in the order first named.
+The agreements of the items named, each once, in the order first named. `--json` carries each record.
 
 ```text
 marfa connectors agreements lookup [OPTIONS] <ID> <ITEMS>...
@@ -3821,7 +3821,7 @@ marfa connectors agreements lookup [OPTIONS] <ID> <ITEMS>...
 
 ### marfa connectors agreements list
 
-The agreements, the one written longest ago first.
+The agreements, the one written longest ago first. `--json` carries each record.
 
 ```text
 marfa connectors agreements list [OPTIONS] <ID>

@@ -98,6 +98,14 @@ When a passkey authentication challenge has already been consumed by an accepted
 
 **Tests:** `compliance/passkeys.test.ts › refuses wrong credentials and keeps password attempts independent`, `compliance/passkeys.test.ts › signs in on an unanswered challenge however many others are asked for, and only once`.
 
+### `authentication/passkey-no-live-challenge`
+
+If `POST /auth/passkeys/sign-in` receives an assertion whose challenge is missing, unreadable, ended or already answered, then the server MUST refuse it without waiting for the store's write lock.
+
+**Reason:** Only an answer to a live challenge has something to record, so only that answer waits its turn to write.
+
+**Tests:** `compliance/passkeys.test.ts › refuses an assertion with no live challenge while writes wait for the lock, as one on a live challenge does`.
+
 ### `authentication/passkey-challenge-kept`
 
 While a passkey challenge is unanswered and has not expired, the server MUST accept a valid assertion on it, however many challenges other callers have asked for since.
