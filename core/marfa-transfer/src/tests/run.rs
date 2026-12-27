@@ -873,8 +873,8 @@ fn an_import_that_stops_still_reads_the_versions_of_the_items_it_changed() {
     let text: String = std::iter::once("ISBN,Title\n".to_string())
         .chain((0..5001).map(|n| format!("{n},New\n")))
         .collect();
-    // Two pages are read, then the first page is written and the second refused.
-    server.faults.insert(4, Fault::Status(403, "forbidden"));
+    // Twelve pages are read, then the first page is written and the second refused.
+    server.faults.insert(14, Fault::Status(403, "forbidden"));
     let report = run(plan(&text, books(), shelf()).unwrap(), &mut server, 0);
     accounted(&report, 5001);
     assert!(report.stopped.is_some(), "{:?}", report.stopped);
@@ -2120,6 +2120,80 @@ fn a_read_asks_for_less_until_each_answer_fits() {
     assert_eq!(asked(&server).last().unwrap(), "limit=1");
     assert_eq!((report.not_attempted, server.posts().len()), (1, 0));
     assert!(report.stopped.unwrap().contains("too large to read"));
+}
+
+#[test]
+fn an_item_too_large_to_compare_refuses_its_own_record_and_no_other_item_stops_an_import() {
+    for by_id in [false, true] {
+        let mut server = Server::new();
+        server.most_values = Some(60);
+        for (isbn, title) in [
+            ("000", "Ada"),
+            ("111", "Dune"),
+            ("222", "Emma"),
+            ("333", "Ulysses"),
+        ] {
+            shelved(&mut server, isbn, title, &[], "active");
+        }
+        // One the file names, and one it does not.
+        for isbn in ["000", "222"] {
+            let large = book(&server, isbn).id.clone();
+            let track = json!(vec![0; 100]);
+            let item = server.items.get_mut(&large).unwrap();
+            item.properties.insert("track".into(), track);
+        }
+        let named = |isbn: &str| {
+            if by_id {
+                book(&server, isbn).id.clone()
+            } else {
+                isbn.to_string()
+            }
+        };
+        let (header, options) = if by_id {
+            let options = Options {
+                key: None,
+                match_id: Some("ID".into()),
+                ..shelf()
+            };
+            ("ID", options)
+        } else {
+            ("ISBN", shelf())
+        };
+        let key = named("222");
+        let text = format!(
+            "{header},Title\n{},Dune II\n{key},Emma II\n{},Ulysses II\n",
+            named("111"),
+            named("333")
+        );
+        let report = run(plan(&text, books(), options).unwrap(), &mut server, 0);
+        assert_eq!(report.stopped, None);
+        assert_eq!((report.updated, report.refused.len()), (2, 1), "{report:?}");
+        assert_eq!(
+            report.refused[0].reasons[0].to_string(),
+            format!(
+                "The item that Marfa holds under the key \"{key}\" is too large to compare with the file, so an import leaves it as it is."
+            )
+        );
+        let title = |isbn: &str| book(&server, isbn).properties["title"].clone();
+        assert_eq!(
+            (title("111"), title("222"), title("333")),
+            (json!("Dune II"), json!("Emma"), json!("Ulysses II"))
+        );
+    }
+}
+
+#[test]
+fn an_item_too_large_to_compare_that_is_in_the_bin_is_refused_as_such() {
+    let mut server = Server::new();
+    server.most_values = Some(60);
+    shelved(&mut server, "111", "Dune", &[], "trashed");
+    let large = book(&server, "111").id.clone();
+    let item = server.items.get_mut(&large).unwrap();
+    item.properties.insert("track".into(), json!(vec![0; 100]));
+    let text = "ISBN,Title\n111,Dune II\n";
+    let report = run(plan(text, books(), shelf()).unwrap(), &mut server, 0);
+    let reason = report.refused[0].reasons[0].to_string();
+    assert!(reason.contains("is in the bin"), "{reason}");
 }
 
 #[test]

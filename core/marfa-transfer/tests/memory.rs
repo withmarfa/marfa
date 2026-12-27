@@ -66,7 +66,7 @@ const fn most(opened: usize, cells: usize, in_json: usize, text: usize) -> usize
 // The buffers calamine copies a tag or a text between, at its longest.
 const BUFFERS: usize = 34 * MIB;
 const _: () = assert!(OPENED + CELLS * CELL + TEXT + BUFFERS < 1300 * MIB);
-const _: () = assert!(MAX_KEPT_BYTES as usize + REASONS < 1300 * MIB);
+const _: () = assert!(MAX_KEPT_BYTES as usize + REASONS < 2100 * MIB);
 
 type Asked = (Target, Options);
 
@@ -727,8 +727,10 @@ fn nothing(_: &Request) -> Value {
     json!([])
 }
 
-// Runs an import against a Marfa that answers each read with this data, up to its preview or its end.
-fn run(machine: &mut Machine, data: fn(&Request) -> Value) -> Report {
+// What Marfa answers each read with.
+type Marfa = dyn Fn(&Request) -> Value;
+
+fn run(machine: &mut Machine, data: &Marfa) -> Report {
     let mut step = machine.start();
     loop {
         match step {
@@ -748,31 +750,79 @@ fn run(machine: &mut Machine, data: fn(&Request) -> Value) -> Report {
 #[test]
 fn an_import_counts_no_less_than_it_holds() {
     const ROWS: usize = 3_000;
+    // Every item of the file as Marfa holds it, each with a note of its own and what is given beside it.
+    fn holding(request: &Request, note: &Value, edges: &Value) -> Value {
+        if request.path != "/items" {
+            return json!([]);
+        }
+        let item = |row: usize| {
+            json!({
+                "id": format!("01900000-0000-7000-8000-{row:012x}"), "type": "test.note",
+                "source_id": row.to_string(), "state": "active", "version": 1,
+                "occurred_at": "2026-10-03T09:30:00.000Z",
+                "properties": { "note": note, "other": note }, "edges": edges,
+            })
+        };
+        (0..ROWS)
+            .map(|row| json!({ "item": item(row), "metadata": { "tags": ["one", "two"] } }))
+            .collect()
+    }
     let list = |item: &str, count: usize| format!("[{}]", vec![item; count].join(","));
     let note = |value: String| move |row: usize| format!(r#"{{"id":"{row}","note":{value}}}"#);
     let (texts, wide) = ("t".repeat(300), "w".repeat(20));
+    let edge = json!({
+        "id": "01900000-0000-7000-8000-000000000001", "to_id": "01900000-0000-7000-8000-000000000002",
+        "edge_type": "e0", "version": 1, "properties": { "import_source": "import:test.note/notes" },
+    });
+    let edges = json!({ "e0": { "data": vec![edge; 40], "next_cursor": null } });
+    let held = |note: Value, edges: Value| -> Box<Marfa> {
+        Box::new(move |request| holding(request, &note, &edges))
+    };
     type Record = Box<dyn Fn(usize) -> String>;
-    let cases: Vec<(&str, &str, Record, usize)> = vec![
-        ("numbers", "number", Box::new(note("1".into())), 0),
-        ("texts", "string", Box::new(note(format!("\"{texts}\""))), 0),
-        ("short texts", "string", Box::new(note("\"a\"".into())), 0),
+    type Case<'a> = (&'a str, &'a str, Record, Vec<Link>, Box<Marfa>);
+    let none = || -> Box<Marfa> { Box::new(nothing) };
+    let cases: Vec<Case> = vec![
+        (
+            "numbers",
+            "number",
+            Box::new(note("1".into())),
+            links(0, ""),
+            none(),
+        ),
+        (
+            "texts",
+            "string",
+            Box::new(note(format!("\"{texts}\""))),
+            links(0, ""),
+            none(),
+        ),
+        (
+            "short texts",
+            "string",
+            Box::new(note("\"a\"".into())),
+            links(0, ""),
+            none(),
+        ),
         (
             "numbers in a list",
             "array",
             Box::new(note(list("1", 60))),
-            0,
+            links(0, ""),
+            none(),
         ),
         (
             "objects",
             "array",
             Box::new(note(list(r#"{"a":1}"#, 40))),
-            0,
+            links(0, ""),
+            none(),
         ),
         (
             "objects of several fields",
             "array",
             Box::new(note(list(r#"{"a":1,"b":2,"c":3,"d":4,"e":5}"#, 9))),
-            0,
+            links(0, ""),
+            none(),
         ),
         (
             "tags",
@@ -781,7 +831,8 @@ fn an_import_counts_no_less_than_it_holds() {
                 let tags: Vec<String> = (0..30).map(|tag| format!("\"tag {tag}\"")).collect();
                 format!(r#"{{"id":"{row}","note":"a","tags":[{}]}}"#, tags.join(","))
             }),
-            0,
+            links(0, ""),
+            none(),
         ),
         (
             "keys",
@@ -790,37 +841,114 @@ fn an_import_counts_no_less_than_it_holds() {
                 let texts = texts.clone();
                 move |row| format!(r#"{{"id":"{row}{texts}","note":"a"}}"#)
             }),
-            0,
+            links(0, ""),
+            none(),
         ),
-        ("links", "string", Box::new(note(format!("\"{wide}\""))), 5),
+        (
+            "links",
+            "string",
+            Box::new(note(format!("\"{wide}\""))),
+            links(5, "note"),
+            none(),
+        ),
         (
             "links of blanks",
             "string",
             Box::new(note("null".into())),
-            5,
+            links(5, "note"),
+            none(),
+        ),
+        (
+            "texts that Marfa holds",
+            "string",
+            Box::new(note("\"b\"".into())),
+            links(0, ""),
+            held(json!(texts), json!({})),
+        ),
+        (
+            "objects that Marfa holds",
+            "array",
+            Box::new(note("[1]".into())),
+            links(0, ""),
+            held(json!(vec![json!({ "a": 1, "b": 2 }); 20]), json!({})),
+        ),
+        (
+            "edges that Marfa holds",
+            "string",
+            Box::new(|row| format!(r#"{{"id":"{row}","note":"b","other":null}}"#)),
+            links(1, "other"),
+            held(json!("a"), edges),
         ),
     ];
-    for (case, kind, record, count) in cases {
+    for (case, kind, record, links, marfa) in cases {
         let records: Vec<String> = (0..ROWS).map(record).collect();
         let file = format!("[{}]", records.join(","));
         let (target, options) = items(kind);
         let options = Options {
             key: Some("id".into()),
-            links: links(count, "note"),
+            links,
             map: [("note".to_string(), "note".to_string())].into(),
             ..options
         };
         let before = LIVE.load(Relaxed);
         let (import, _) = imported(file.as_bytes(), Format::Json, (target, options));
         let mut machine = Machine::new(import.unwrap(), false);
-        let report = run(&mut machine, nothing);
+        let report = run(&mut machine, &*marfa);
         let held = LIVE.load(Relaxed) - before;
         let counted = machine.held() as usize;
         assert!(report.preview.is_some(), "{case}");
         assert!(
-            held < counted + REASONS,
+            held <= counted,
             "{case}: {held} bytes, counted as {counted}"
         );
+    }
+}
+
+#[test]
+fn a_file_at_the_cell_limit_has_room_to_be_imported_again_with_every_value_changed() {
+    // The count grows with the records, so a part of them stands for all.
+    const PART: usize = 50;
+    const COLUMNS: usize = 50;
+    const ROWS: usize = CELLS / COLUMNS / PART;
+    let names: Vec<String> = (0..COLUMNS).map(|at| format!("column_{at}")).collect();
+    // A text of 40 characters in every cell comes near the most text a file may hold.
+    let text = |fill: &str| json!(fill.repeat(40));
+    for (case, kind, file, marfa) in [
+        ("numbers", "number", json!(1), json!(2)),
+        ("texts", "string", text("a"), text("b")),
+    ] {
+        let of = |value: &Value| -> Map<String, Value> {
+            let pair = |name: &String| (name.clone(), value.clone());
+            names.iter().map(pair).collect()
+        };
+        let target = Target::Items {
+            type_id: "test.note".into(),
+            fields: of(&json!({ "type": kind })),
+        };
+        let options = Options {
+            name: "notes".into(),
+            key: Some("id".into()),
+            ..Options::default()
+        };
+        let records: Vec<Value> = (0..ROWS)
+            .map(|row| {
+                let mut record = of(&file);
+                record.insert("id".into(), json!(row.to_string()));
+                Value::Object(record)
+            })
+            .collect();
+        let bytes = serde_json::to_vec(&records).unwrap();
+        let (import, _) = imported(&bytes, Format::Json, (target, options));
+        let mut machine = Machine::new(import.unwrap(), false);
+        let properties = of(&marfa);
+        let held = move |_: &Request| -> Value {
+            let item = |row: usize| json!({ "id": format!("item {row}"), "source_id": row.to_string(), "properties": properties });
+            (0..ROWS).map(item).collect()
+        };
+        let report = run(&mut machine, &held);
+        assert_eq!(report.stopped, None, "{case}");
+        let whole = machine.held() * PART as u64;
+        assert!(whole < MAX_KEPT_BYTES, "{case}: {} MiB", whole >> 20);
     }
 }
 
@@ -858,20 +986,14 @@ fn the_items_that_links_find_are_counted_as_they_are_held() {
         links: links(5, "id"),
         ..options
     };
+    let before = LIVE.load(Relaxed);
     let (import, _) = imported(file.as_bytes(), Format::Json, (target, options));
-    let import = import.unwrap();
-    let mut machine = Machine::new(import, false);
-    let file = machine.held() as usize;
-    let (report, held) = peak(|| run(&mut machine, several));
-    assert!(report.preview.is_some());
+    let mut machine = Machine::new(import.unwrap(), false);
+    let report = run(&mut machine, &several);
+    let held = LIVE.load(Relaxed) - before;
     let counted = machine.held() as usize;
-    // The file's own part was held before, and one answer to a read is held beside what is kept.
-    const ANSWER: usize = 8 * MIB;
-    assert!(
-        held < counted - file + REASONS + ANSWER,
-        "{held} bytes, counted as {}",
-        counted - file
-    );
+    assert!(report.preview.is_some());
+    assert!(held <= counted, "{held} bytes, counted as {counted}");
 }
 
 #[test]
@@ -889,8 +1011,8 @@ fn a_json_file_is_counted_before_it_is_read_and_each_record_as_it_is() {
     assert_eq!(answer.unwrap_err().code(), "too_many_cells");
     assert!(held < MIB, "{held} bytes");
 
-    // A record past its own room is refused alone.
-    let objects = vec![r#"{"a":1}"#; 500_000].join(",");
+    // A record that holds more than one may is read, and refused alone.
+    let objects = vec![r#"{"a":1}"#; 2_400_000].join(",");
     let file = format!(r#"[{{"id":"1","note":[{objects}]}},{{"id":"2","note":[1]}}]"#);
     let (target, options) = items("array");
     let options = Options {
@@ -899,7 +1021,7 @@ fn a_json_file_is_counted_before_it_is_read_and_each_record_as_it_is() {
     };
     let (import, held) = imported(file.as_bytes(), Format::Json, (target, options));
     let mut machine = Machine::new(import.unwrap(), false);
-    let preview = run(&mut machine, nothing).preview.unwrap();
+    let preview = run(&mut machine, &nothing).preview.unwrap();
     let shown = marfa_transfer::json::preview_json(
         &preview,
         &marfa_transfer::json::Plan {
@@ -915,8 +1037,8 @@ fn a_json_file_is_counted_before_it_is_read_and_each_record_as_it_is() {
         .pointer("/records/0/reasons/0")
         .and_then(Value::as_str);
     assert!(
-        reason.unwrap().contains("more than 250000 values"),
+        reason.unwrap().contains("at most 1000000 values"),
         "{reason:?}"
     );
-    assert!(held < 160 * MIB, "{held} bytes");
+    assert!(held < 850 * MIB, "{held} bytes");
 }

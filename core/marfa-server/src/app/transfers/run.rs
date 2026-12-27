@@ -726,7 +726,7 @@ fn read_answer(answer: Answer) -> std::result::Result<Value, Failure> {
                 ),
             ))
         }
-        Answer::TooLarge => Err(Failure::new(
+        Answer::TooLarge { .. } => Err(Failure::new(
             READ_FAILED,
             "Marfa's answer to a read the transfer needs is too large.",
         )),

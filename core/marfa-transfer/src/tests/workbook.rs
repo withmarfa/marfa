@@ -66,6 +66,14 @@ pub fn workbook_sharing(
     date1904: bool,
     shared: &[String],
 ) -> Vec<u8> {
+    package(&parts_of(sheets, date1904, shared))
+}
+
+pub fn parts_of(
+    sheets: &[(&str, Vec<Vec<X>>)],
+    date1904: bool,
+    shared: &[String],
+) -> Vec<(String, String)> {
     let mut parts = Vec::new();
     let mut part = |name: &str, body: String| parts.push((name.to_string(), body));
     let overrides: String = (1..=sheets.len())
@@ -128,7 +136,7 @@ pub fn workbook_sharing(
             sheet_xml(rows),
         );
     }
-    package(&parts)
+    parts
 }
 
 pub fn package(parts: &[(String, String)]) -> Vec<u8> {

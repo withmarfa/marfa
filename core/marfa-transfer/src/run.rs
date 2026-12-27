@@ -5,17 +5,20 @@ use std::sync::Arc;
 use marfa_rules::number;
 use marfa_rules::rows::MAX_OPERATIONS;
 use marfa_rules::schema::{OWN_COLUMNS, OWN_TABLE, OWN_TABLE_TYPE};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::error::Refusal;
-use crate::import::{Class, Existing, Field, Held, Import, Key, LISTED, Preview, Reason, Reasons};
+use crate::import::{
+    Class, Existing, Field, Held, Import, Key, LISTED, LISTED_BYTES, Preview, Reason, Reasons,
+};
 use crate::link::{
     self, Ask, Candidate, Found, HeldEdge, LINK_MARK, LinkAction, LinkBy, LinkChange, Name,
     Resolved, held_edge,
 };
 use crate::read::MAX_RECORD_VALUES;
 use crate::room;
-use crate::sheet::{NOTE, Position, cut};
+use crate::sheet::{NOTE, Position, SHOWN, cut};
 use crate::target::Target;
 
 // The most bytes a batch of row operations is sent in, under the 1 MiB the server's body limit allows.
@@ -108,9 +111,34 @@ pub enum Answer {
         // The bytes of the body as it was sent.
         bytes: usize,
     },
-    // The answer to a read is over what its request or the server allows.
-    TooLarge,
+    // The answer to a read is over what its request or the server allows, and comes as its outline where it could be read.
+    TooLarge {
+        outline: Option<Value>,
+    },
     Lost,
+}
+
+// Which items an answer to a read holds and where the next one starts, with none of what the items hold.
+pub fn outline(answer: &[u8]) -> Option<Value> {
+    #[derive(Deserialize, Serialize)]
+    struct Outline {
+        data: Vec<Entry>,
+        next_cursor: Option<String>,
+    }
+    // An item, or what holds it beside its metadata.
+    #[derive(Deserialize, Serialize)]
+    struct Entry {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        item: Option<Box<Entry>>,
+        id: Option<String>,
+        r#type: Option<String>,
+        state: Option<String>,
+        version: Option<u64>,
+        source_id: Option<String>,
+    }
+    serde_json::from_slice::<Outline>(answer)
+        .and_then(serde_json::to_value)
+        .ok()
 }
 
 #[cfg(test)]
@@ -331,8 +359,11 @@ const FIRST_PAGE: usize = 100;
 const PAGE_BYTES: usize = 8 * 1024 * 1024;
 const PAGE_VALUES: usize = 2 * MAX_RECORD_VALUES;
 
+// A page that is written holds no more values than this, but for a record that has more and goes alone.
+const WRITTEN_VALUES: usize = 250_000;
+
 impl Source {
-    // The most one answer takes, and none where its request names what it reads.
+    // The most one answer takes, and none where it cannot be asked for in parts.
     fn most(&self) -> Option<usize> {
         match self {
             Source::Rows { .. } => Some(1000),
@@ -342,7 +373,14 @@ impl Source {
                 ..
             } => Some(500),
             Source::Get { .. } => Some(100),
-            Source::Ask { .. } => None,
+            Source::Ask {
+                ask: Ask::Keys(keys),
+                ..
+            } => Some(keys.len()),
+            Source::Ask {
+                ask: Ask::Titles(_),
+                ..
+            } => None,
         }
     }
 }
@@ -379,11 +417,18 @@ struct Reader {
 
 impl Reader {
     fn new(source: Source) -> Reader {
+        let page = match &source {
+            Source::Ask {
+                ask: Ask::Keys(keys),
+                ..
+            } => keys.len(),
+            _ => FIRST_PAGE,
+        };
         Reader {
             source,
             cursor: None,
             at: 0,
-            page: FIRST_PAGE,
+            page,
             held: Vec::new(),
             edges: None,
             found: Vec::new(),
@@ -510,7 +555,12 @@ impl Reader {
                             LinkBy::Source { source } => source.as_str(),
                             _ => "",
                         };
-                        let keys: Vec<&str> = keys.iter().map(|key| &**key).collect();
+                        let keys: Vec<&str> = keys
+                            .iter()
+                            .skip(self.at)
+                            .take(self.page)
+                            .map(|key| &**key)
+                            .collect();
                         Request::post(
                             "/items/lookup".into(),
                             json!({ "type": type_id, "source": source, "source_ids": keys }),
@@ -525,8 +575,11 @@ impl Reader {
         Some(request)
     }
 
-    fn keep(&mut self, mut item: Value, metadata: Option<&Value>) -> Option<()> {
-        let held = held_item(&mut item, metadata, &self.edge_types)?;
+    fn keep(&mut self, mut item: Value, metadata: Option<&Value>, too_large: bool) -> Option<()> {
+        let held = Held {
+            too_large,
+            ..held_item(&mut item, metadata, &self.edge_types)?
+        };
         let rest = self
             .edge_types
             .iter()
@@ -542,7 +595,8 @@ impl Reader {
         Some(())
     }
 
-    fn take(&mut self, mut body: Value, bytes: usize) -> Result<(), String> {
+    // An outline of an answer says which items it holds, and not what they hold.
+    fn take(&mut self, mut body: Value, bytes: usize, outlined: bool) -> Result<(), String> {
         let unreadable = || "Marfa's answer to a read was not what the API describes.".to_string();
         let Some(Value::Array(data)) = body.get_mut("data").map(Value::take) else {
             return Err(unreadable());
@@ -583,6 +637,7 @@ impl Reader {
                         state: None,
                         occurred_at: None,
                         edges: Vec::new(),
+                        too_large: false,
                     };
                     self.held.push((held, Vec::new()));
                 }
@@ -593,7 +648,7 @@ impl Reader {
                 for mut entry in data {
                     let item = entry.get_mut("item").map(Value::take);
                     let metadata = entry.get("metadata").cloned();
-                    self.keep(item.unwrap_or(entry), metadata.as_ref())
+                    self.keep(item.unwrap_or(entry), metadata.as_ref(), outlined)
                         .ok_or_else(unreadable)?;
                 }
                 self.cursor = next;
@@ -607,7 +662,7 @@ impl Reader {
                         all.iter()
                             .find(|entry| entry.get("item_id") == item.get("id"))
                     });
-                    self.keep(item, tags).ok_or_else(unreadable)?;
+                    self.keep(item, tags, outlined).ok_or_else(unreadable)?;
                 }
                 self.at += asked;
                 self.listed = self.at >= all;
@@ -657,6 +712,14 @@ impl Reader {
                             self.found
                                 .push((key, candidate(entry, text(entry, "state")?)?));
                         }
+                        // A read of one name finds only what holds it.
+                        Ask::Filter { names, .. } if outlined => {
+                            let state = text(entry, "state")?;
+                            for (asked, _) in names {
+                                self.found
+                                    .push((asked.clone(), candidate(entry, state.clone())?));
+                            }
+                        }
                         Ask::Filter { names, .. } => {
                             let LinkBy::Field { name, definition } = by else {
                                 return Err(unreadable());
@@ -679,7 +742,11 @@ impl Reader {
                     }
                 }
                 self.cursor = next;
-                self.listed = self.cursor.is_none();
+                self.at += asked;
+                self.listed = match ask {
+                    Ask::Keys(keys) => self.at >= keys.len(),
+                    _ => self.cursor.is_none(),
+                };
             }
         }
         Ok(())
@@ -732,6 +799,7 @@ fn held_item(item: &mut Value, metadata: Option<&Value>, edge_types: &[Arc<str>]
                 .collect(),
             None => Vec::new(),
         },
+        too_large: false,
     })
 }
 
@@ -968,13 +1036,30 @@ fn noted(message: &str) -> Arc<str> {
     cut(message, NOTE).into()
 }
 
-// Why a record or a link was not written. A report shows the first of them, and the rest say no more than that.
-fn failed(so_far: &mut usize, message: &str) -> Arc<str> {
-    *so_far += 1;
-    if *so_far > 2 * LISTED {
-        return "Marfa refused it.".into();
+// Why records and links were not written, each reason held once.
+#[derive(Default)]
+struct Failures {
+    held: HashSet<Arc<str>>,
+    bytes: usize,
+}
+
+impl Failures {
+    // Which failures a report lists is known only at its end, so none goes without its reason. Past what the lists have room for, a long one is cut shorter.
+    fn note(&mut self, message: &str) -> Arc<str> {
+        let most = if self.bytes > LISTED_BYTES {
+            SHOWN
+        } else {
+            NOTE
+        };
+        let text = cut(message, most);
+        if let Some(held) = self.held.get(text.as_str()) {
+            return held.clone();
+        }
+        self.bytes += text.len();
+        let made: Arc<str> = text.into();
+        self.held.insert(made.clone());
+        made
     }
-    noted(message)
 }
 
 fn too_long(asked: u64) -> String {
@@ -997,6 +1082,8 @@ pub struct Machine {
     resolved: Resolved,
     // The names that the link being looked up has still to ask for.
     asking: VecDeque<Name>,
+    // How many of the first of them are asked for alone.
+    apart: usize,
     links: Vec<LinkOp>,
     removals_read: bool,
     planned: bool,
@@ -1005,8 +1092,7 @@ pub struct Machine {
     maybe_table: Option<String>,
     stopped: Option<String>,
     code: Option<&'static str>,
-    failed_records: usize,
-    failed_links: usize,
+    failures: Failures,
     row_batches: Vec<String>,
     made: Vec<Option<Arc<str>>>,
     after: Vec<Option<u64>>,
@@ -1031,6 +1117,7 @@ impl Machine {
             pending: Pending::Idle,
             resolved: Vec::new(),
             asking: VecDeque::new(),
+            apart: 0,
             links: Vec::new(),
             removals_read: false,
             planned: false,
@@ -1039,8 +1126,7 @@ impl Machine {
             maybe_table: None,
             stopped: None,
             code: None,
-            failed_records: 0,
-            failed_links: 0,
+            failures: Failures::default(),
             row_batches: Vec::new(),
             made: vec![None; count],
             after: vec![None; count],
@@ -1190,7 +1276,9 @@ impl Machine {
         }
         let at = self.resolved.len() - 1;
         let link = &self.import.links[at];
-        let Some(ask) = link::next_ask(link, &mut self.asking) else {
+        let alone = self.apart > 0;
+        self.apart = self.apart.saturating_sub(1);
+        let Some(ask) = link::next_ask(link, &mut self.asking, alone) else {
             return self.ask_next(existing);
         };
         let source = Source::Ask {
@@ -1349,35 +1437,17 @@ impl Machine {
         self.plan(Existing::default())
     }
 
-    fn read(&mut self, answer: Answer, mut reader: Reader, mut then: ReadFor) -> Step {
-        let bytes = match &answer {
-            Answer::Reply { bytes, .. } => *bytes,
-            Answer::TooLarge if reader.shrink() => return self.read_next(reader, then),
-            Answer::TooLarge => {
-                return self.stop_reading(
-                    "Marfa holds an item or a row this import would match that is too large to read, so nothing was compared.".into(),
-                    then,
-                );
-            }
+    fn read(&mut self, answer: Answer, mut reader: Reader, then: ReadFor) -> Step {
+        let bytes = match answer {
+            Answer::Reply { bytes, .. } => bytes,
+            Answer::TooLarge { outline } => return self.read_less(outline, reader, then),
             Answer::Lost => 0,
         };
         match verdict(answer, reader.tries) {
-            Verdict::Ok(body) => {
-                if let Err(message) = reader.take(body, bytes) {
-                    return self.stop_reading(message, then);
-                }
-                if let Err(refusal) = self.absorb(&mut reader, &mut then) {
-                    if matches!(refusal, Refusal::TooMuchKept { .. }) {
-                        self.code = Some(refusal.code());
-                    }
-                    return self.stop_reading(refusal.to_string(), then);
-                }
-                if reader.is_done() {
-                    return self.read_done(then);
-                }
-                reader.tries = 0;
-                self.read_next(reader, then)
-            }
+            Verdict::Ok(body) => match reader.take(body, bytes, false) {
+                Ok(()) => self.read_on(reader, then),
+                Err(message) => self.stop_reading(message, then),
+            },
             Verdict::Refused { message, .. } => self.stop_reading(message, then),
             Verdict::Later(asked) => self.stop_reading(too_long(asked), then),
             Verdict::Again(wait) if reader.tries < MAX_TRIES => self.read_again(reader, then, wait),
@@ -1386,6 +1456,63 @@ impl Machine {
                 "Marfa could not be read, so nothing is known about what it holds.".into(),
                 then,
             ),
+        }
+    }
+
+    // Takes what an answer held, and asks for the next.
+    fn read_on(&mut self, mut reader: Reader, mut then: ReadFor) -> Step {
+        if let Err(refusal) = self.absorb(&mut reader, &mut then) {
+            if matches!(refusal, Refusal::TooMuchKept { .. }) {
+                self.code = Some(refusal.code());
+            }
+            return self.stop_reading(refusal.to_string(), then);
+        }
+        if reader.is_done() {
+            return self.read_done(then);
+        }
+        reader.tries = 0;
+        self.read_next(reader, then)
+    }
+
+    // An answer was too large. Fewer items are asked for at once, and one that is too large alone is known by its outline.
+    fn read_less(&mut self, outline: Option<Value>, mut reader: Reader, mut then: ReadFor) -> Step {
+        if reader.shrink() {
+            return self.read_next(reader, then);
+        }
+        if reader.listed {
+            if let (ReadFor::Plan(existing), Some(Follow { key, .. })) =
+                (&mut then, reader.follow.pop_front())
+            {
+                existing.pass_over(&key);
+                reader.follow.retain(|follow| follow.key != key);
+            }
+            return self.read_on(reader, then);
+        }
+        if let Source::Ask {
+            link,
+            ask: Ask::Filter { names, .. },
+            ..
+        } = &reader.source
+            && names.len() > 1
+        {
+            // An outline does not say which of several names finds its item.
+            self.apart = names.len();
+            for (text, value) in names.iter().rev() {
+                self.resolved[*link].remove(text);
+                self.asking.push_front(Name::asked(text, value));
+            }
+            reader.listed = true;
+            return self.read_on(reader, then);
+        }
+        // A row has no key that an outline could give.
+        let outline = outline.filter(|_| !matches!(reader.source, Source::Rows { .. }));
+        let taken = match outline {
+            Some(body) => reader.take(body, PAGE_BYTES, true),
+            None => Err("Marfa holds an item or a row this import would match that is too large to read, so nothing was compared.".into()),
+        };
+        match taken {
+            Ok(()) => self.read_on(reader, then),
+            Err(message) => self.stop_reading(message, then),
         }
     }
 
@@ -1678,7 +1805,7 @@ impl Machine {
             let held = send.values;
             let full = indices.len() == most
                 || bytes + size > bytes_most
-                || values + held > MAX_RECORD_VALUES;
+                || values + held > WRITTEN_VALUES;
             if !indices.is_empty() && full {
                 batches.push(Batch {
                     indices: std::mem::take(&mut indices),
@@ -1980,10 +2107,10 @@ impl Machine {
                         unknown.push(*at);
                         Linked::Waiting
                     } else {
-                        Linked::Failed(failed(
-                            &mut self.failed_links,
-                            &message_of(error, "Marfa refused the link."),
-                        ))
+                        Linked::Failed(
+                            self.failures
+                                .note(&message_of(error, "Marfa refused the link.")),
+                        )
                     }
                 }
             };
@@ -2035,7 +2162,7 @@ impl Machine {
             Sent::Refused {
                 status, message, ..
             } => {
-                self.links[at].state = Linked::Failed(failed(&mut self.failed_links, &message));
+                self.links[at].state = Linked::Failed(self.failures.note(&message));
                 if matches!(status, 401 | 403) {
                     return self.stop(format!("Marfa refused the import: {message}"));
                 }
@@ -2112,7 +2239,7 @@ impl Machine {
         }
         match at {
             Some(index) if rows && (status == 400 || status == 404 || status == 409) => {
-                self.fates[index] = Fate::Failed(failed(&mut self.failed_records, &message));
+                self.fates[index] = Fate::Failed(self.failures.note(&message));
                 let rest: Vec<usize> = batch
                     .indices
                     .into_iter()
@@ -2212,10 +2339,9 @@ impl Machine {
                     "created" => Fate::Created,
                     "replaced" | "patched" => Fate::Updated,
                     "unchanged" => Fate::Unchanged,
-                    other => Fate::Failed(failed(
-                        &mut self.failed_records,
-                        &format!("Marfa answered \"{other}\"."),
-                    )),
+                    other => {
+                        Fate::Failed(self.failures.note(&format!("Marfa answered \"{other}\".")))
+                    }
                 }
             } else {
                 match outcome {
@@ -2223,14 +2349,13 @@ impl Machine {
                     "updated" => Fate::Updated,
                     "skipped" => match result.get("reason").and_then(Value::as_str) {
                         Some("unchanged") => Fate::Unchanged,
-                        Some("trashed") => Fate::Failed(failed(
-                            &mut self.failed_records,
-                            "The item is in the trash.",
-                        )),
-                        other => Fate::Failed(failed(
-                            &mut self.failed_records,
-                            &format!("Skipped: {}.", other.unwrap_or("no reason given")),
-                        )),
+                        Some("trashed") => {
+                            Fate::Failed(self.failures.note("The item is in the trash."))
+                        }
+                        other => Fate::Failed(
+                            self.failures
+                                .note(&format!("Skipped: {}.", other.unwrap_or("no reason given"))),
+                        ),
                     },
                     _ => {
                         let error = result.get("error");
@@ -2241,10 +2366,10 @@ impl Machine {
                         } else if let Some(note) = self.changed_since(*index, code, error) {
                             Fate::Changed(note)
                         } else {
-                            Fate::Failed(failed(
-                                &mut self.failed_records,
-                                &message_of(error, "Marfa refused the item."),
-                            ))
+                            Fate::Failed(
+                                self.failures
+                                    .note(&message_of(error, "Marfa refused the item.")),
+                            )
                         }
                     }
                 }

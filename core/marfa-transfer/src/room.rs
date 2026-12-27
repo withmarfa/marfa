@@ -7,7 +7,7 @@ use crate::import::Prepared;
 use crate::link::HeldEdge;
 
 // The most an import holds once its file is read, together with the previews that are open.
-pub const MAX_KEPT_BYTES: u64 = 1024 * 1024 * 1024;
+pub const MAX_KEPT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 // A record, its place in every list of a run, and what the report says of it.
 pub(crate) const RECORD: u64 = 512 + size_of::<Prepared>() as u64;

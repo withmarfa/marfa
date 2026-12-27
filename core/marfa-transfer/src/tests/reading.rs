@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicBool;
 
 use serde_json::json;
 
-use super::workbook::{X, package, workbook, workbook_sharing, zeros};
+use super::workbook::{X, package, parts_of, workbook, workbook_sharing, zeros};
 use crate::Refusal;
 use crate::read::{Format, Limits, ReadOptions, read};
 use crate::sheet::{Cell, DateSystem, Position, Sheet};
@@ -720,7 +720,84 @@ fn the_values_of_a_json_text_are_counted_outside_its_strings() {
         ("[1,2]", 3),
         (r#"{"a":[1,{"b":2}],"c":3}"#, 6),
         (r#"["a,b","c\",[d","e\\",1]"#, 5),
+        ("[]", 1),
+        ("{ }", 1),
+        (r#"{"a":[],"b":[ ],"c":{},"d":[[],[]]}"#, 7),
     ] {
         assert_eq!(values_in(text.as_bytes()), values, "{text}");
     }
+}
+
+#[test]
+fn a_text_is_measured_as_json_writes_it() {
+    let text: String = (0..0x100).filter_map(char::from_u32).collect();
+    let quotes = 2;
+    assert_eq!(
+        crate::sheet::written(&text) + quotes,
+        serde_json::to_vec(&text).unwrap().len()
+    );
+}
+
+#[test]
+fn a_workbook_with_the_other_parts_excel_writes_reads_as_its_cells() {
+    let mut parts = parts_of(
+        &[(
+            "Cellar",
+            vec![
+                vec![X::T("name"), X::T("opened")],
+                vec![X::T("Rioja"), X::D(45000.0)],
+            ],
+        )],
+        false,
+        &[],
+    );
+    let relations = |links: &str| {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{links}</Relationships>"#
+        )
+    };
+    let link = |id: usize, kind: &str, target: &str| {
+        format!(
+            r#"<Relationship Id="rId{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}"/>"#
+        )
+    };
+    for (name, body) in &mut parts {
+        let more = match name.as_str() {
+            "_rels/.rels" => {
+                link(2, "metadata/core-properties", "docProps/core.xml")
+                    + &link(3, "extended-properties", "docProps/app.xml")
+            }
+            "xl/_rels/workbook.xml.rels" => {
+                link(97, "theme", "theme/theme1.xml") + &link(96, "calcChain", "calcChain.xml")
+            }
+            _ => continue,
+        };
+        *body = body.replace("</Relationships>", &format!("{more}</Relationships>"));
+    }
+    parts.extend(
+        [
+            ("xl/theme/theme1.xml", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Office"><a:themeElements><a:clrScheme name="Office"><a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1></a:clrScheme></a:themeElements></a:theme>"#.into()),
+            ("docProps/core.xml", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>A person</dc:creator></cp:coreProperties>"#.to_string()),
+            ("docProps/app.xml", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>Microsoft Excel</Application><TitlesOfParts><vt:vector size="1" baseType="lpstr"><vt:lpstr>Cellar</vt:lpstr></vt:vector></TitlesOfParts></Properties>"#.into()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", relations(&[
+                link(1, "drawing", "../drawings/drawing1.xml"),
+                link(2, "vmlDrawing", "../drawings/vmlDrawing1.vml"),
+                link(3, "comments", "../comments1.xml"),
+                link(4, "printerSettings", "../printerSettings/printerSettings1.bin"),
+            ].concat())),
+            ("xl/comments1.xml", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>A person</author></authors><commentList><comment ref="A2" authorId="0"><text><r><t>Not a cell</t></r></text></comment></commentList></comments>"#.into()),
+            ("xl/drawings/vmlDrawing1.vml", r#"<xml xmlns:v="urn:schemas-microsoft-com:vml"><v:shape id="_x0000_s1025" type="_x0000_t202"/></xml>"#.into()),
+            ("xl/drawings/drawing1.xml", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><xdr:twoCellAnchor/></xdr:wsDr>"#.into()),
+            ("xl/drawings/_rels/drawing1.xml.rels", relations(&link(1, "image", "../media/image1.png"))),
+            ("xl/media/image1.png", "\u{89}PNG".into()),
+            ("xl/printerSettings/printerSettings1.bin", "\0\u{1}\u{2}".into()),
+            ("xl/calcChain.xml", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><calcChain xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><c r="B2" i="1"/></calcChain>"#.into()),
+        ]
+        .map(|(name, body)| (name.to_string(), body)),
+    );
+    let sheet = open(&package(&parts), Format::Xlsx).unwrap();
+    assert_eq!(sheet.headers, ["name", "opened"]);
+    assert_eq!(sheet.records.len(), 1);
+    assert_eq!(sheet.records[0].cells[0], text("Rioja"));
+    assert!(matches!(sheet.records[0].cells[1], Cell::Date(_)));
 }

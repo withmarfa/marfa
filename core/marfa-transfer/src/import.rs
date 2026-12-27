@@ -224,11 +224,6 @@ impl Values {
         self.0.iter().map(|(name, value)| (&**name, value))
     }
 
-    pub(crate) fn get(&self, name: &str) -> Option<&Value> {
-        self.iter()
-            .find_map(|(held, value)| (held == name).then_some(value))
-    }
-
     pub(crate) fn at(&self, at: u32) -> (&str, &Value) {
         let (name, value) = &self.0[at as usize];
         (name, value)
@@ -273,6 +268,14 @@ impl std::ops::Index<&str> for Values {
     }
 }
 
+#[cfg(test)]
+impl Values {
+    pub(crate) fn get(&self, name: &str) -> Option<&Value> {
+        self.iter()
+            .find_map(|(held, value)| (held == name).then_some(value))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Prepared {
     pub(crate) position: Position,
@@ -296,6 +299,8 @@ pub(crate) struct Held {
     pub(crate) state: Option<String>,
     pub(crate) occurred_at: Option<String>,
     pub(crate) edges: Vec<HeldEdge>,
+    // Whether an answer that holds it whole is too large to read, so that its values and its edges are not known.
+    pub(crate) too_large: bool,
 }
 
 // A field that a record would change, by its place among the record's values where it is one of them.
@@ -391,8 +396,20 @@ impl Existing {
             .and_then(|matches| Arc::get_mut(&mut matches.first))
         {
             held.edges.extend(edges);
+            held.edges.shrink_to_fit();
         }
         Ok(())
+    }
+
+    // The edges of the item that this key finds are too many to read.
+    pub(crate) fn pass_over(&mut self, key: &str) {
+        if let Some(held) = self
+            .by_key
+            .get_mut(key)
+            .and_then(|matches| Arc::get_mut(&mut matches.first))
+        {
+            held.too_large = true;
+        }
     }
 
     // The ids of items that the file names and no item read so far has.
@@ -432,8 +449,8 @@ impl Prepared {
             },
             Field::Tags => Change {
                 field: TAGS.into(),
-                current: held.tags.clone().into(),
-                file: self.tags.clone().into(),
+                current: shown_value(&held.tags.clone().into()),
+                file: shown_value(&self.tags.clone().into()),
             },
         }
     }
@@ -483,12 +500,6 @@ impl Texts {
         self.held.push(made.clone());
         made
     }
-}
-
-fn too_many_values() -> String {
-    format!(
-        "holds, with the rest of its record, more than {MAX_RECORD_VALUES} values in lists and objects. Fix the cell, or clear it."
-    )
 }
 
 #[derive(Debug)]
@@ -909,7 +920,7 @@ impl Import {
         key_text(value)
     }
 
-    // Leaves an item or a row only what a record can change of it. An item whose fields are cleared is written whole.
+    // Leaves an item or a row only what a record can change of it, in the room that takes. An item whose fields are cleared is written whole.
     fn trim(&self, held: &mut Held) {
         let whole = self.clear && matches!(self.target, Target::Items { .. });
         if !whole {
@@ -920,6 +931,8 @@ impl Import {
             .into_iter()
             .map(|(name, value)| (name, room::fitted(value)))
             .collect();
+        held.tags.shrink_to_fit();
+        held.edges.shrink_to_fit();
     }
 
     // A record as it is written, why it is refused, and what it holds.
@@ -935,15 +948,35 @@ impl Import {
             cells,
             overflow,
         } = record;
-        // The cells are let go as their values are made, so what else reads one comes first.
+        let mut count = 0;
+        for (cell, at) in cells.iter().zip(&self.routes) {
+            let Some(at) = at.filter(|_| !is_blank(cell)) else {
+                continue;
+            };
+            // The values of a JSON file are counted as it is read.
+            let read = match cell {
+                Cell::Text(text) if self.slots[at].takes_json() => values_in(text.as_bytes()),
+                _ => 1,
+            };
+            *room = room
+                .checked_sub(read)
+                .ok_or(Refusal::TooManyValues { limit: MAX_CELLS })?;
+            count += match cell {
+                Cell::Json(value) => room::count(value),
+                _ => read,
+            };
+        }
+        let too_many = count > MAX_RECORD_VALUES;
+        // The cells are let go as their values are made, so what else reads one comes first. A refused record keeps its key, which another may repeat.
         let mut texts = Texts::default();
-        let source_key = match self.key {
-            Some(Key::Source { header }) => Some(
-                self.source_key(header, &cells[header])
-                    .map(|key| key.map(|key| texts.shared(key))),
-            ),
-            _ => None,
-        };
+        let read_key = match self.key {
+            Some(Key::Source { header }) => self.source_key(header, &cells[header]),
+            Some(Key::Column { slot, header }) => {
+                self.column_key(slot, header, &cells[header], convert)
+            }
+            Some(Key::Id { .. }) | None => Ok(None),
+        }
+        .map(|key| key.map(|key| texts.shared(key)));
         let named: Vec<Result<Named, String>> = (0..self.links.len())
             .map(|at| self.named(at, &cells[self.link_headers[at]], convert, &mut texts))
             .collect();
@@ -969,7 +1002,6 @@ impl Import {
             ),
         };
         let mut bytes = 0;
-        let mut listed = 0;
         for (index, cell) in cells.into_iter().enumerate() {
             let Some(at) = self.routes[index] else {
                 continue;
@@ -992,19 +1024,7 @@ impl Import {
                 refuse(header, &slot.name, &why);
                 continue;
             }
-            let held = match &cell {
-                Cell::Text(text) if slot.takes_json() => values_in(text.as_bytes()),
-                _ => 1,
-            };
-            *room = room
-                .checked_sub(held)
-                .ok_or(Refusal::TooManyValues { limit: MAX_CELLS })?;
-            listed += match &cell {
-                Cell::Json(value) => room::count(value),
-                _ => held,
-            };
-            if listed > MAX_RECORD_VALUES {
-                refuse(header, &slot.name, &too_many_values());
+            if too_many && slot.role != Role::Id {
                 continue;
             }
             match slot.role {
@@ -1033,13 +1053,20 @@ impl Import {
                 Role::Value => match convert.taken(cell, &slot.definition, Some(index)) {
                     Ok(value) => {
                         bytes += least_bytes(&value);
-                        if bytes <= most_bytes {
-                            values.0.push((self.names[at].clone(), value));
-                        }
+                        values.0.push((self.names[at].clone(), value));
                     }
                     Err(why) => refuse(header, &slot.name, &why),
                 },
             }
+        }
+        if too_many {
+            reasons.push(Reason::new(
+                None,
+                None,
+                &format!(
+                    "The record is too large for one row of an import, which takes at most {MAX_RECORD_VALUES} values, counting each one in its lists and objects."
+                ),
+            ));
         }
         if overflow > 0 {
             reasons.push(Reason::new(
@@ -1052,14 +1079,13 @@ impl Import {
             ));
         }
         values.0.shrink_to_fit();
-        if bytes > most_bytes {
-            values = Values::default();
-            reasons.push(Reason::new(None, None, &too_large));
-        } else if reasons.is_empty() {
+        if reasons.is_empty() {
             let rows = !matches!(self.target, Target::Items { .. });
             values.judged(false, |whole| {
                 self.judge_whole(fields, whole, false, &mut reasons);
-                if rows && number::to_vec(whole).is_ok_and(|bytes| bytes.len() > MAX_ROW_BYTES) {
+                if bytes > most_bytes
+                    || rows && number::to_vec(whole).is_ok_and(|bytes| bytes.len() > MAX_ROW_BYTES)
+                {
                     reasons.push(Reason::new(None, None, &too_large));
                 }
             });
@@ -1067,10 +1093,7 @@ impl Import {
         let key = self.key.and_then(|key| {
             let read = match key {
                 Key::Id { .. } => Ok(id.clone()),
-                Key::Source { .. } => source_key.unwrap_or(Ok(None)),
-                Key::Column { slot, .. } => self
-                    .column_key(slot, &values)
-                    .map(|key| key.map(|key| texts.shared(key))),
+                Key::Source { .. } | Key::Column { .. } => read_key,
             };
             let why = match read {
                 Ok(None) if reasons.is_empty() => {
@@ -1101,6 +1124,10 @@ impl Import {
             .iter()
             .filter(|named| !matches!(named, Named::Absent))
             .count();
+        // Nothing of a refused record is written or shown but its key.
+        if !reasons.is_empty() {
+            values = Values::default();
+        }
         let prepared = Prepared {
             position,
             key,
@@ -1130,20 +1157,25 @@ impl Import {
         }
     }
 
-    fn column_key(&self, slot: usize, values: &Values) -> Result<Option<String>, String> {
-        let held = values.get(&self.slots[slot].name);
-        let Some(value) = held.filter(|value| !value.is_null()) else {
-            return Ok(None);
+    fn column_key(
+        &self,
+        slot: usize,
+        header: usize,
+        cell: &Cell,
+        convert: &Convert,
+    ) -> Result<Option<String>, String> {
+        let definition = &self.slots[slot].definition;
+        // A cell that its column does not take is refused where its value is made.
+        let value = match convert.value_in(cell, definition, Some(header)) {
+            Ok(value) if !is_blank(cell) => value,
+            _ => return Ok(None),
         };
-        let raw = key_text(value);
-        let kind = self.slots[slot]
-            .definition
-            .get("type")
-            .and_then(Value::as_str);
+        let raw = key_text(&value);
+        let kind = definition.get("type").and_then(Value::as_str);
         if raw != raw.trim() && matches!(kind, Some("string" | "url" | "email") | None) {
             return Err(padded(&raw));
         }
-        Ok(Some(self.key_of(slot, value)))
+        Ok(Some(self.key_of(slot, &value)))
     }
 
     fn key_reason(&self, key: Key, why: &str) -> Reason {
@@ -1459,6 +1491,16 @@ impl Import {
         }
         if let Some(why) = self.other_id(record, &held.id) {
             return refused(Reason::new(self.id_header(), Some(ID), &why));
+        }
+        if held.too_large {
+            return refused(Reason::new(
+                None,
+                None,
+                &format!(
+                    "The item that Marfa holds under the key \"{}\" is too large to compare with the file, so an import leaves it as it is.",
+                    shown(record.key.as_deref().unwrap_or_default())
+                ),
+            ));
         }
         let changes = self.changes(record, held);
         if changes.is_empty() {

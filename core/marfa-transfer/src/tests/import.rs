@@ -3,6 +3,8 @@ use serde_json::json;
 use super::workbook::{X, workbook};
 use super::*;
 use crate::import::{Key, LISTED, Outcome};
+use crate::read::MAX_RECORD_VALUES;
+use crate::run::MAX_ITEM_PAGE_BYTES;
 use crate::sheet::Position;
 use crate::{Formats, MAX_KEPT_BYTES};
 
@@ -295,6 +297,147 @@ fn blank_repeated_and_doubled_keys_are_refused() {
 
     let blank = plan("Name,Vintage\n,2019\n", cellar(), keyed("name")).unwrap();
     assert!(blank.records[0].reasons[0].message.contains("blank"));
+}
+
+#[test]
+fn a_refused_record_keeps_its_key_whatever_refuses_it() {
+    const ID: &str = "01900000-0000-7000-8000-000000000001";
+    // The first record of each file is refused for itself, and the second names the same row or item.
+    let too_many = format!("[{}0]", "0,".repeat(MAX_RECORD_VALUES));
+    let quoted = |list: &str| format!("\"{}\"", list.replace('"', "\"\""));
+    let long = "n".repeat(70_000);
+    let huge = "n".repeat(MAX_ITEM_PAGE_BYTES + 1);
+    let columns = json!({
+        "name": { "type": "string" }, "opened": { "type": "datetime" }, "note": { "type": "string" },
+        "price": { "type": "number" }, "list": { "type": "array" }, "sizes": { "type": "array" },
+    });
+    let columns = columns.as_object().unwrap();
+    let rows = || Target::Rows {
+        item: CELLAR.into(),
+        table: "wines".into(),
+        columns: columns.clone(),
+    };
+    let items = || Target::Items {
+        type_id: "wine".into(),
+        fields: columns.clone(),
+    };
+    let csv_of = |header: &str, first: &str, second: &str| {
+        format!("{header}\n{first}\n{second}\n").into_bytes()
+    };
+    type Case = (String, Format, Vec<u8>, Target, Options);
+    let mut cases: Vec<Case> = Vec::new();
+    for (key, header, of) in [
+        ("a column", "Name", "Cava"),
+        ("a time", "Opened", "2026-10-03T09:30:00Z"),
+        ("a list", "Sizes", "\"[1,2]\""),
+        ("an id", "ID", ID),
+        ("a source id", "Name", "Cava"),
+    ] {
+        let target = || {
+            if key == "a source id" {
+                items()
+            } else {
+                rows()
+            }
+        };
+        let options = || match key {
+            "an id" => match_options("ID"),
+            _ => keyed(header),
+        };
+        let most = if key == "a source id" { &huge } else { &long };
+        let list = quoted(&too_many);
+        for (path, column, refused, taken) in [
+            ("too large", "Note", most.as_str(), "second"),
+            ("too many values", "List", &list, "[1]"),
+            ("a refused cell", "Price", "x", "2"),
+        ] {
+            // Its key comes before and after what refuses it.
+            for (names, first, second) in [
+                (
+                    format!("{header},{column}"),
+                    format!("{of},{refused}"),
+                    format!("{of},{taken}"),
+                ),
+                (
+                    format!("{column},{header}"),
+                    format!("{refused},{of}"),
+                    format!("{taken},{of}"),
+                ),
+            ] {
+                let file = csv_of(&names, &first, &second);
+                let case = format!("{key}, {path}, {names}");
+                cases.push((case, Format::Csv, file, target(), options()));
+            }
+        }
+    }
+    let json = format!(r#"[{{"list":{too_many},"sizes":[1,2]}},{{"list":[1],"sizes":[1,2]}}]"#);
+    cases.push((
+        "a list in a JSON file".into(),
+        Format::Json,
+        json.into_bytes(),
+        rows(),
+        keyed("sizes"),
+    ));
+    for (case, format, file, target, options) in cases {
+        let held = json!({
+            "name": "Cava", "opened": "2026-10-03T09:30:00.000Z", "sizes": [1, 2], "note": "first",
+        });
+        let held = held.as_object().unwrap();
+        let mut server = Server::new();
+        server.rows.insert(
+            rows_key(),
+            vec![server::Row {
+                id: ID.into(),
+                values: held.clone(),
+            }],
+        );
+        let source = (Some("import:wine/cellar"), Some("Cava"));
+        server.items.insert(
+            ID.into(),
+            server::Item::new(ID, "wine", source.0, source.1, held.clone(), Vec::new(), 1),
+        );
+        let sheet = read(&file, format, &ReadOptions::default()).unwrap();
+        let report = run(Import::new(sheet, target, options).unwrap(), &mut server, 0);
+        assert_eq!(report.refused.len(), 2, "{case}: {report:?}");
+        for refused in report.refused.iter() {
+            let last = refused.reasons.last().unwrap().to_string();
+            assert!(last.contains("appears in 2 records"), "{case}: {last}");
+        }
+        assert!(server.posts().is_empty(), "{case}");
+        assert_eq!(&server.rows[&rows_key()][0].values, held, "{case}");
+        assert_eq!(&server.items[ID].properties, held, "{case}");
+    }
+}
+
+#[test]
+fn a_record_of_too_many_values_is_refused_once_and_says_it_is_too_large() {
+    let fields = json!({ "title": { "type": "string" }, "track": { "type": "array", "max_items": 2_000_000 } });
+    let target = || Target::Items {
+        type_id: "book".into(),
+        fields: fields.as_object().cloned().unwrap(),
+    };
+    // The list itself and the title are two more, and the key and a skipped column are none.
+    let record = |points: usize| {
+        let track = vec!["0"; points].join(",");
+        format!(r#"{{"isbn":"1","track":[{track}],"title":"a","skipped":[{track}]}}"#)
+    };
+    let options = || Options {
+        skip: vec!["skipped".into()],
+        ..shelf_options("isbn")
+    };
+    let reasons = |points: usize| {
+        let file = format!("[{}]", record(points));
+        let sheet = read(file.as_bytes(), Format::Json, &ReadOptions::default()).unwrap();
+        let import = Import::new(sheet, target(), options()).unwrap();
+        import.records[0].reasons.clone()
+    };
+    assert_eq!(*reasons(MAX_RECORD_VALUES - 2), []);
+    let refused = reasons(MAX_RECORD_VALUES - 1);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!(
+        refused[0].to_string(),
+        "The record is too large for one row of an import, which takes at most 1000000 values, counting each one in its lists and objects."
+    );
 }
 
 fn shelf_books() -> Target {
@@ -1199,4 +1342,31 @@ fn as_many_names_as_a_request_holds_find_their_headers_in_linear_time() {
         started.elapsed()
     );
     assert_eq!(kinds(&import), [pair(&headers[kept], "integer")]);
+}
+
+#[test]
+fn a_long_list_of_tags_is_shown_by_its_start() {
+    let mut server = Server::new();
+    let tags: Vec<String> = (0..60).map(|at| format!("tag {at}")).collect();
+    let id = "01900000-0000-7000-8000-000000000001";
+    let title = json!({ "title": "Dune" }).as_object().unwrap().clone();
+    let source = Some("import:book/shelf");
+    server.items.insert(
+        id.into(),
+        server::Item::new(id, "book", source, Some("1"), title, tags.clone(), 1),
+    );
+    let text = format!("ISBN,Title,Tags\n1,Dune,\"{},more\"\n", tags.join(","));
+    let preview = preview(
+        plan(&text, shelf_books(), shelf_options("isbn")).unwrap(),
+        &mut server,
+    );
+    let Outcome::Changed(changes) = &preview.records[0].outcome else {
+        panic!("{:?}", preview.records[0])
+    };
+    let start = r#"["tag 0","tag 1","tag 2","#;
+    for shown in [&changes[0].current, &changes[0].file] {
+        let shown = shown.as_str().unwrap();
+        assert!(shown.starts_with(start) && shown.ends_with('…'), "{shown}");
+        assert_eq!(shown.chars().count(), 201);
+    }
 }

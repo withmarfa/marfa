@@ -104,7 +104,6 @@ impl<R: BufRead> BufRead for Bounded<R> {
 
 pub(super) fn attribute<'a>(tag: &'a BytesStart<'_>, name: &str) -> Option<Cow<'a, str>> {
     let mut all = tag.attributes();
-    // Checking for a repeated name takes time that grows with the square of their count.
     all.with_checks(false);
     all.flatten()
         .find(|attribute| attribute.key.as_ref() == name)

@@ -4,8 +4,9 @@ use serde_json::{Map, Value, json};
 
 use super::server::{Fault, Item, Server};
 use super::*;
+use crate::import::LISTED;
 use crate::link::{LinkAction, LinkBy};
-use crate::{Link, Method, Registry, Report, link_specs, resolve_links};
+use crate::{Answer, Link, Method, Registry, Report, Step, link_specs, resolve_links};
 
 const MARK: &str = "import:contact/crm";
 const WORKS_AT: &str = "works-at";
@@ -601,4 +602,133 @@ fn a_name_too_long_to_look_up_refuses_its_record_alone() {
         assert_eq!((preview.counts.new, preview.counts.refused), (1, 1));
         assert!(refusals(&preview)[0].contains(why), "{preview:?}");
     }
+}
+
+#[test]
+fn a_link_reaches_an_item_too_large_to_read_by_a_field_a_title_or_a_source_id() {
+    let field = LinkBy::Field {
+        name: "domain".into(),
+        definition: json!({ "type": "string" }),
+    };
+    let source = LinkBy::Source {
+        source: "import:company/list".into(),
+    };
+    for (by, names) in [
+        (field, ["acme.example", "globex.example", "initech.example"]),
+        (LinkBy::Title, ["Acme", "Globex", "Initech"]),
+        (source, ["K0", "K1", "K2"]),
+    ] {
+        let mut server = Server::new();
+        let ids = companies(&mut server, &["Acme", "Globex", "Initech"]);
+        server.most_values = Some(60);
+        let large = server.items.get_mut(&ids[1]).unwrap();
+        large.properties.insert("track".into(), json!(vec![0; 100]));
+        let text = format!(
+            "id,Title,Company\n1,Ada,{}\n2,Grace,{}\n3,Mary,{}\n4,Jean,{}\n",
+            names[0], names[1], names[2], names[1]
+        );
+        let options = linking(company(by.clone(), false));
+        let report = import(&mut server, &text, options, 0);
+        assert!(report.complete(), "{by:?}: {report:?}");
+        for (key, company) in [("1", 0), ("2", 1), ("3", 2), ("4", 1)] {
+            let from = contact(&server, key);
+            assert!(
+                server
+                    .links()
+                    .contains(&(&from, WORKS_AT, ids[company].as_str())),
+                "{by:?}: {key}"
+            );
+        }
+        assert_eq!(server.links().len(), 4, "{by:?}");
+    }
+}
+
+#[test]
+fn an_item_with_more_edges_than_can_be_read_refuses_its_own_record() {
+    let mut server = Server::new();
+    companies(&mut server, &["Acme", "Globex"]);
+    import(&mut server, TWO, titled(false), 0);
+    let ada = contact(&server, "1");
+    for at in 0..4 {
+        server.link(&format!("more-{at}"), WORKS_AT, &ada, "elsewhere", None);
+    }
+    let text = "id,Title,Company\n1,Ada,Globex\n2,Grace,Globex\n";
+    // The first answer has a page of the item's edges, and the next is of the rest.
+    let next = server.requests.len() + 2;
+    server.faults.insert(next, Fault::TooLarge);
+    let report = import(&mut server, text, titled(false), 100);
+    assert_eq!(
+        server.requests[next - 1].path,
+        format!("/items/{ada}/edges")
+    );
+    assert_eq!((report.updated, report.refused.len()), (1, 1), "{report:?}");
+    let reason = report.refused[0].reasons[0].to_string();
+    assert!(
+        reason.contains("under the key \"1\" is too large to compare"),
+        "{reason}"
+    );
+}
+
+#[test]
+fn a_listed_failure_gives_its_reason_however_many_failed_before_it() {
+    const FAILED: usize = 2 * LISTED + 1;
+    let mut server = Server::new();
+    let ids = companies(&mut server, &["Acme", "Globex"]);
+    let records = |first: &str| {
+        let rest: String = (1..=FAILED).map(|at| format!("{at},A,Acme\n")).collect();
+        format!("id,Title,Company\n0,A,{first}\n{rest}")
+    };
+    // Its first record has a link to take away, which is done after every other record's link has failed.
+    import(
+        &mut server,
+        "id,Title,Company\n0,A,Acme\n",
+        titled(false),
+        0,
+    );
+    let clearing = || Options {
+        clear: true,
+        ..titled(false)
+    };
+    let mut machine = Machine::with_ids(
+        plan(&records(""), contacts(), clearing()).unwrap(),
+        true,
+        Box::new(Counter(100)),
+    );
+    let mut step = machine.start();
+    let report = loop {
+        match step {
+            Step::Done(report) => break *report,
+            Step::Send(request) => {
+                if request.path == "/edges/bulk" {
+                    server.items.remove(&ids[0]);
+                }
+                let removal = request.method == Method::Delete;
+                step = machine.feed(if removal {
+                    refusal("The removal was refused.")
+                } else {
+                    server.handle(&request)
+                });
+            }
+        }
+    };
+    assert_eq!(
+        (report.failed.len(), report.links_not_written.len()),
+        (1, FAILED)
+    );
+    assert_eq!(
+        &*report.failed[0].note,
+        "link works-at: The removal was refused."
+    );
+    assert!(
+        report.links_not_written[LISTED - 1]
+            .note
+            .contains("item_not_found")
+    );
+}
+
+fn refusal(message: &str) -> Answer {
+    Answer::reply(
+        400,
+        json!({ "error": { "code": "validation_error", "message": message } }),
+    )
 }

@@ -8,7 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderValue, Method, Request, StatusCode, Uri, header};
 use axum::response::Response;
 use marfa_transfer::read::{Format, values_in};
-use marfa_transfer::{Answer, Method as Verb, Request as Asked};
+use marfa_transfer::{Answer, Method as Verb, Request as Asked, outline};
 use serde_json::{Map, Value};
 use tower::ServiceExt;
 
@@ -449,11 +449,13 @@ impl Door for Internal {
                 .and_then(|value| value.trim().parse::<u64>().ok());
             let bytes = match axum::body::to_bytes(response.into_body(), REPLY_LIMIT).await {
                 Ok(bytes) => bytes,
-                Err(error) if is_over(&error) => return Answer::TooLarge,
+                Err(error) if is_over(&error) => return Answer::TooLarge { outline: None },
                 Err(_) => return Answer::Lost,
             };
             if most_values.is_some_and(|most| values_in(&bytes) > most) {
-                return Answer::TooLarge;
+                return Answer::TooLarge {
+                    outline: outline(&bytes),
+                };
             }
             let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
             Answer::Reply {

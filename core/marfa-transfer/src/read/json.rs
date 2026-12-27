@@ -1,169 +1,89 @@
-use std::cell::{Cell as Counter, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 
-use serde::de::{
-    self, DeserializeSeed, Deserializer as _, IgnoredAny, MapAccess, SeqAccess, Visitor,
-};
+use serde::Deserialize;
+use serde::de::{self, Deserializer as _, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 
 use crate::error::Refusal;
-use crate::read::{Budget, MAX_HEADERS, MAX_RECORD_VALUES, ReadOptions};
+use crate::read::{Budget, MAX_HEADERS, ReadOptions};
 use crate::sheet::{Cell, Position, Record, Sheet, check_headers, shown};
 
-// What one record of a file may still hold in its lists and objects, and the fields that did not fit.
-struct Room {
-    left: Counter<usize>,
-    passed: Counter<bool>,
-    over: RefCell<HashSet<String>>,
-}
+// A JSON value that refuses an object naming a key twice, which a plain parse would settle by keeping the last.
+struct Strict(Value);
 
-impl Room {
-    fn new(values: usize) -> Room {
-        Room {
-            left: Counter::new(values),
-            passed: Counter::new(false),
-            over: RefCell::default(),
-        }
-    }
-}
-
-// Reads a JSON value, and refuses an object naming a key twice, which a plain parse would settle by keeping the last. Past its room it reads on and keeps nothing more.
-#[derive(Clone, Copy)]
-struct Strict<'a> {
-    room: &'a Room,
-    // Whether the value is a whole record, whose own fields are held to the columns a file may have.
-    record: bool,
-}
-
-impl Strict<'_> {
-    // Takes room for one more value, which is given back where there is none.
-    fn takes(self) -> bool {
-        let left = self.room.left.get().checked_sub(1);
-        self.room.left.set(left.unwrap_or(0));
-        left.is_some()
-    }
-
-    fn give_back(self) {
-        self.room.left.set(self.room.left.get() + 1);
-    }
-}
-
-impl<'de> DeserializeSeed<'de> for Strict<'_> {
-    type Value = Value;
-
-    fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
-        deserializer.deserialize_any(self)
-    }
-}
-
-impl<'de> Visitor<'de> for Strict<'_> {
-    type Value = Value;
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a JSON value")
-    }
-    fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
-        Ok(Value::Bool(v))
-    }
-    fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
-        Ok(Value::Number(v.into()))
-    }
-    fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
-        Ok(Value::Number(v.into()))
-    }
-    fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
-        Ok(Number::from_f64(v).map_or(Value::Null, Value::Number))
-    }
-    fn visit_str<E>(self, v: &str) -> Result<Value, E> {
-        Ok(Value::String(v.to_string()))
-    }
-    fn visit_string<E>(self, v: String) -> Result<Value, E> {
-        Ok(Value::String(v))
-    }
-    fn visit_unit<E>(self) -> Result<Value, E> {
-        Ok(Value::Null)
-    }
-    fn visit_none<E>(self) -> Result<Value, E> {
-        Ok(Value::Null)
-    }
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
-        let within = Strict {
-            record: false,
-            ..self
-        };
-        let mut items = Vec::new();
-        while self.takes() {
-            let Some(item) = seq.next_element_seed(within)? else {
-                self.give_back();
-                items.shrink_to_fit();
-                return Ok(Value::Array(items));
-            };
-            items.push(item);
-        }
-        while seq.next_element::<IgnoredAny>()?.is_some() {
-            self.room.passed.set(true);
-        }
-        Ok(Value::Array(items))
-    }
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
-        let within = Strict {
-            record: false,
-            ..self
-        };
-        let mut object = Map::new();
-        while if self.record {
-            object.len() <= MAX_HEADERS
-        } else {
-            self.takes()
-        } {
-            let Some(key) = map.next_key::<String>()? else {
-                if !self.record {
-                    self.give_back();
+impl<'de> Deserialize<'de> for Strict {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Reader;
+        impl<'de> Visitor<'de> for Reader {
+            type Value = Strict;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON value")
+            }
+            fn visit_bool<E>(self, v: bool) -> Result<Strict, E> {
+                Ok(Strict(Value::Bool(v)))
+            }
+            fn visit_i64<E>(self, v: i64) -> Result<Strict, E> {
+                Ok(Strict(Value::Number(v.into())))
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<Strict, E> {
+                Ok(Strict(Value::Number(v.into())))
+            }
+            fn visit_f64<E>(self, v: f64) -> Result<Strict, E> {
+                Ok(Strict(
+                    Number::from_f64(v).map_or(Value::Null, Value::Number),
+                ))
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Strict, E> {
+                Ok(Strict(Value::String(v.to_string())))
+            }
+            fn visit_string<E>(self, v: String) -> Result<Strict, E> {
+                Ok(Strict(Value::String(v)))
+            }
+            fn visit_unit<E>(self) -> Result<Strict, E> {
+                Ok(Strict(Value::Null))
+            }
+            fn visit_none<E>(self) -> Result<Strict, E> {
+                Ok(Strict(Value::Null))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Strict, A::Error> {
+                let mut items = Vec::new();
+                while let Some(Strict(item)) = seq.next_element()? {
+                    items.push(item);
                 }
-                break;
-            };
-            if object.contains_key(&key) {
-                return Err(de::Error::custom(format!(
-                    "the key \"{}\" appears twice in one object",
-                    shown(&key)
-                )));
+                items.shrink_to_fit();
+                Ok(Strict(Value::Array(items)))
             }
-            let value = map.next_value_seed(within)?;
-            if self.record && self.room.passed.replace(false) {
-                self.room.over.borrow_mut().insert(key.clone());
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Strict, A::Error> {
+                let mut object = Map::new();
+                while let Some((key, Strict(value))) = map.next_entry::<String, Strict>()? {
+                    if object.contains_key(&key) {
+                        return Err(de::Error::custom(format!(
+                            "the key \"{}\" appears twice in one object",
+                            shown(&key)
+                        )));
+                    }
+                    object.insert(key, value);
+                }
+                // A map made whole has no room to spare, where one that grew has up to twice what it needs.
+                Ok(Strict(Value::Object(object.into_iter().collect())))
             }
-            object.insert(key, value);
         }
-        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {
-            self.room.passed.set(true);
-        }
-        // A map made whole has no room to spare, where one that grew has up to twice what it needs.
-        Ok(Value::Object(object.into_iter().collect()))
+        deserializer.deserialize_any(Reader)
     }
-}
-
-fn parse(text: &str, seed: Strict<'_>) -> Result<Value, String> {
-    let mut reader = serde_json::Deserializer::from_str(text);
-    seed.deserialize(&mut reader)
-        .and_then(|value| reader.end().map(|()| value))
-        .map_err(|error| error.to_string())
 }
 
 pub(crate) fn parse_json(text: &str) -> Result<Value, String> {
-    let room = Room::new(usize::MAX);
-    parse(
-        text,
-        Strict {
-            room: &room,
-            record: false,
-        },
-    )
+    serde_json::from_str(text)
+        .map(|Strict(value)| value)
+        .map_err(|error| error.to_string())
 }
 
-// How many values a JSON text holds, at least one: each but the outermost follows a bracket or a comma.
+// How many values a JSON text holds, at least one: each but the outermost follows a comma, or a bracket that the next byte does not close.
 pub fn values_in(text: &[u8]) -> usize {
     let mut quoted = false;
     let mut escaped = false;
+    let mut opened = false;
     1 + text
         .iter()
         .filter(|byte| {
@@ -172,8 +92,12 @@ pub fn values_in(text: &[u8]) -> usize {
                 escaped = !escaped && **byte == b'\\';
                 return false;
             }
+            if byte.is_ascii_whitespace() {
+                return false;
+            }
+            let first = std::mem::replace(&mut opened, matches!(byte, b'[' | b'{'));
             quoted = **byte == b'"';
-            matches!(byte, b'[' | b'{' | b',')
+            **byte == b',' || first && !matches!(byte, b']' | b'}')
         })
         .count()
 }
@@ -224,7 +148,7 @@ impl<'a> Rows<'a> {
     }
 
     // Past a limit a record is only counted, so the refusal waits for the whole file to read as it always did and the memory held stays within the limit.
-    fn push(&mut self, position: Position, object: Map<String, Value>, over: &HashSet<String>) {
+    fn push(&mut self, position: Position, object: Map<String, Value>) {
         self.count += 1;
         if self.count > self.options.limits.max_records || self.too_wide {
             self.rows = Vec::new();
@@ -232,13 +156,6 @@ impl<'a> Rows<'a> {
         }
         let mut row = Vec::with_capacity(object.len());
         for (key, value) in object {
-            let cell = if over.contains(&key) {
-                Cell::Error(format!(
-                    "more than {MAX_RECORD_VALUES} values in lists and objects, with the rest of its record"
-                ))
-            } else {
-                cell(value)
-            };
             let at = match self.columns.get(&key) {
                 Some(at) => *at,
                 None if self.headers.len() == MAX_HEADERS => {
@@ -253,7 +170,7 @@ impl<'a> Rows<'a> {
                     at
                 }
             };
-            row.push((at, cell));
+            row.push((at, cell(value)));
         }
         self.rows.push((position, row));
     }
@@ -323,21 +240,13 @@ impl<'de> Visitor<'de> for Entries<'_, '_> {
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
         let mut index = 0_u64;
-        loop {
-            let room = Room::new(MAX_RECORD_VALUES);
-            let seed = Strict {
-                room: &room,
-                record: true,
-            };
-            let Some(entry) = seq.next_element_seed(seed)? else {
-                break;
-            };
+        while let Some(Strict(entry)) = seq.next_element()? {
             self.0.budget.running().map_err(de::Error::custom)?;
             index += 1;
             let position = Position::Record(index);
             match entry {
                 Value::Object(object) if self.0.not_an_object.is_none() => {
-                    self.0.push(position, object, &room.over.borrow());
+                    self.0.push(position, object);
                 }
                 Value::Object(_) => {}
                 _ => self.0.not_an_object(position),
@@ -350,26 +259,24 @@ impl<'de> Visitor<'de> for Entries<'_, '_> {
 pub(super) fn read_array(text: &str, options: &ReadOptions) -> Result<Sheet, Refusal> {
     let malformed =
         |error: String| Refusal::Malformed(format!("The file is not valid JSON: {error}."));
+    // Counted before it is read, with the list and as many records as a file may have.
+    let counted = values_in(text.as_bytes()) - 1;
+    let limits = &options.limits;
+    let too_many = counted > limits.max_cells.saturating_add(limits.max_records);
     if !text.trim_start().starts_with('[') {
-        let room = Room::new(MAX_RECORD_VALUES);
-        let seed = Strict {
-            room: &room,
-            record: false,
-        };
-        parse(text, seed).map_err(malformed)?;
+        if !too_many {
+            parse_json(text).map_err(malformed)?;
+        }
         return Err(Refusal::NotRecords(
             "This file holds one value that is not a list. Wrap the objects in [ ].".into(),
         ));
     }
-    let mut rows = Rows::new(options);
-    // Counted before it is read, with the list and as many records as a file may have.
-    let counted = values_in(text.as_bytes()) - 1;
-    let limits = &options.limits;
-    if counted > limits.max_cells.saturating_add(limits.max_records) {
+    if too_many {
         return Err(Refusal::TooManyValues {
             limit: limits.max_cells,
         });
     }
+    let mut rows = Rows::new(options);
     let mut reader = serde_json::Deserializer::from_str(text);
     let read = reader
         .deserialize_seq(Entries(&mut rows))
@@ -394,13 +301,8 @@ pub(super) fn read_lines(text: &str, options: &ReadOptions) -> Result<Sheet, Ref
         let position = Position::Line(index as u64 + 1);
         counted += values_in(line.as_bytes());
         rows.check_values(counted.saturating_sub(1))?;
-        let room = Room::new(MAX_RECORD_VALUES);
-        let seed = Strict {
-            room: &room,
-            record: true,
-        };
-        match parse(line, seed).map_err(|error| Refusal::at(position, error))? {
-            Value::Object(object) => rows.push(position, object, &room.over.borrow()),
+        match parse_json(line).map_err(|error| Refusal::at(position, error))? {
+            Value::Object(object) => rows.push(position, object),
             _ => {
                 return Err(Refusal::NotRecords(format!(
                     "The {position} is not an object."

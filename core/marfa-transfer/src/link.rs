@@ -215,6 +215,14 @@ fn filter_of(field: &str, values: &[(Arc<str>, Value)]) -> Option<String> {
 }
 
 impl Name {
+    // A name as `of` gave it.
+    pub(crate) fn asked(text: &Arc<str>, value: &Value) -> Name {
+        Name {
+            text: text.clone(),
+            value: (!value.is_string()).then(|| Box::new(value.clone())),
+        }
+    }
+
     fn of(&self) -> (Arc<str>, Value) {
         let value = match &self.value {
             Some(value) => (**value).clone(),
@@ -238,8 +246,8 @@ impl Name {
     }
 }
 
-// The next names to look up, as many as one request takes.
-pub(crate) fn next_ask(link: &Link, names: &mut VecDeque<Name>) -> Option<Ask> {
+// The next names to look up, as many as one request takes, or the next one alone.
+pub(crate) fn next_ask(link: &Link, names: &mut VecDeque<Name>, alone: bool) -> Option<Ask> {
     names.front()?;
     let mut fitting = |most: usize| {
         let mut bytes = 0;
@@ -260,14 +268,14 @@ pub(crate) fn next_ask(link: &Link, names: &mut VecDeque<Name>) -> Option<Ask> {
         LinkBy::Title => Some(Ask::Titles(fitting(MAX_TITLE_NAMES))),
         LinkBy::Source { .. } => Some(Ask::Keys(fitting(MAX_LOOKUP_KEYS))),
         LinkBy::Field { name: field, .. } => {
+            let most = if alone { 1 } else { MAX_FILTER_CONDITIONS };
             let mut held = Vec::new();
             let mut filter = String::new();
             while let Some(name) = names.front() {
                 held.push(name.of());
                 let wider = filter_of(field, &held).filter(|wider| {
                     held.len() == 1
-                        || held.len() <= MAX_FILTER_CONDITIONS
-                            && wider.chars().count() <= MAX_FILTER_CHARS
+                        || held.len() <= most && wider.chars().count() <= MAX_FILTER_CHARS
                 });
                 let Some(wider) = wider else {
                     held.pop();

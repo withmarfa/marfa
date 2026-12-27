@@ -6,7 +6,8 @@ use marfa_rules::rows::MAX_OPERATIONS;
 use serde_json::{Map, Value, json};
 
 use crate::link::{LINK_MARK, holds};
-use crate::run::{Answer, IdSource, Machine, Method, Report, Request, Step};
+use crate::read::values_in;
+use crate::run::{Answer, IdSource, Machine, Method, Report, Request, Step, outline};
 
 #[derive(Clone)]
 pub struct Row {
@@ -117,6 +118,8 @@ pub struct Server {
     pub requests: Vec<Request>,
     pub faults: HashMap<usize, Fault>,
     pub page: usize,
+    // The most values an answer to a read holds, in place of what its request allows.
+    pub most_values: Option<usize>,
     pub always_unknown: bool,
     unknown: Option<bool>,
     replays: HashMap<String, Value>,
@@ -274,7 +277,7 @@ impl Server {
         self.requests.push(request.clone());
         match self.faults.remove(&self.requests.len()) {
             Some(Fault::LoseBefore) => return Answer::Lost,
-            Some(Fault::TooLarge) => return Answer::TooLarge,
+            Some(Fault::TooLarge) => return Answer::TooLarge { outline: None },
             Some(Fault::LandLate) => {
                 self.late.push(request.clone());
                 return Answer::Lost;
@@ -305,7 +308,18 @@ impl Server {
             }
             None => {}
         }
-        self.route(request)
+        let answer = self.route(request);
+        if let (Some(most), Answer::Reply { body, .. }) = (self.most_values, &answer)
+            && request.reads()
+        {
+            let bytes = serde_json::to_vec(body).unwrap();
+            if values_in(&bytes) > most {
+                return Answer::TooLarge {
+                    outline: outline(&bytes),
+                };
+            }
+        }
+        answer
     }
 
     fn route(&mut self, request: &Request) -> Answer {
@@ -880,7 +894,10 @@ impl Server {
             .filter(|item| filter.as_ref().is_none_or(|filter| selects(filter, item)))
             .collect();
         let from: usize = query(request, "cursor").map_or(0, |cursor| cursor.parse().unwrap());
-        let end = (from + self.page).min(all.len());
+        let size = query(request, "limit")
+            .map_or(self.page, |limit| limit.parse().unwrap())
+            .min(self.page);
+        let end = (from + size).min(all.len());
         let include = |wanted: &str| {
             query(request, "include").is_some_and(|include| include.contains(wanted))
         };

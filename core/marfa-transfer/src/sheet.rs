@@ -100,7 +100,7 @@ pub(crate) fn fitted(mut text: String) -> String {
 pub(crate) fn written(text: &str) -> usize {
     text.bytes()
         .map(|byte| match byte {
-            b'"' | b'\\' => 2,
+            b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2,
             0..0x20 => 6,
             _ => 1,
         })
