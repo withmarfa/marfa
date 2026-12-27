@@ -234,19 +234,39 @@ If the values in a JSON or JSON Lines file, counting each field of a record and 
 
 ### `transfers/record-values-limit`
 
-If the cells of one record that go to a field or a column, and the values inside their lists and objects, come to more than 250000, then the server MUST list that record alone as refused.
+If the cells of one record that go to a field or a column, and the values inside their lists and objects, come to more than 1000000, then the server MUST list that record alone as refused.
 
 **Reason:** a record is sent whole, and the server holds it a few times over while it writes it.
 
-**Tests:** `compliance/transfers-edges.test.ts › refuses a record of more than 250000 values alone, from a cell and from a JSON file`.
+**Tests:** `compliance/transfers-edges.test.ts › saves a record of 1000000 values, and refuses one of a value more alone, from a cell and from a JSON file`.
 
 ### `transfers/memory-limit`
 
-If an import and the previews that are open would hold more than 1073741824 bytes in memory between them once the file is read, then the server MUST end the transfer as `failed` with the error code `too_much_text` and save no record.
+If an import and the previews that are open would hold more than 2147483648 bytes in memory between them once the file is read, with what Marfa holds of the records it names, then the server MUST end the transfer as `failed` with the error code `too_much_text` and save no record.
 
 **Reason:** what an import holds can be many times its file, and a server on a small machine keeps serving while it holds a preview.
 
-**Tests:** `compliance/transfers-edges.test.ts › fails an import that would hold more than 1073741824 bytes in memory with too_much_text and saves nothing`.
+**Tests:** `compliance/transfers-edges.test.ts › fails an import that would hold more than 2147483648 bytes in memory with too_much_text and saves nothing`.
+
+### `transfers/large-item-unnamed`
+
+While Marfa holds an item under the import's name that no record of the file matches, the server MUST import the file whatever the size of that item.
+
+**Tests:** `compliance/transfers-edges.test.ts › refuses only the record of an item too large to compare, names its key, and imports past one that no record names`.
+
+### `transfers/large-item-refused`
+
+If the item that a record of the file matches holds more than 2000000 values with its tags and links, then the server MUST list that record alone as refused.
+
+**Reason:** a record is compared with the whole item, and what an import holds has a limit.
+
+**Tests:** `compliance/transfers-edges.test.ts › refuses only the record of an item too large to compare, names its key, and imports past one that no record names`.
+
+### `transfers/large-item-reason`
+
+When the server refuses a record because the item it matches is too large to compare, the server MUST name the record's key in the reason.
+
+**Tests:** `compliance/transfers-edges.test.ts › refuses only the record of an item too large to compare, names its key, and imports past one that no record names`.
 
 ### `transfers/error-message-cut`
 
@@ -452,7 +472,7 @@ If two records of the file hold the same key, then the server MUST list each of 
 
 **Reason:** the file does not say which of the two the person means.
 
-**Tests:** `cli/rows-transfer.test.ts › refuses every record whose key repeats in the file, and saves nothing for them`, `cli/items-transfer.test.ts › refuses a name that cannot be a source, and each record whose key repeats in the file`.
+**Tests:** `cli/rows-transfer.test.ts › refuses every record whose key repeats in the file, and saves nothing for them`, `cli/items-transfer.test.ts › refuses a name that cannot be a source, and each record whose key repeats in the file`, `compliance/transfers-edges.test.ts › refuses both records of a key that one of them holds beside too many values or a value too large, and leaves what Marfa holds`.
 
 ### `transfers/key-repeats-named`
 
@@ -514,7 +534,7 @@ If every record of the file already holds what Marfa holds, then the server MUST
 
 ### `transfers/rerun-counted`
 
-If every record of the file already holds what Marfa holds, then the server MUST count each record as `unchanged`.
+If every record of the file already holds what Marfa holds, and neither `transfers/memory-limit` nor `transfers/large-item-refused` applies, then the server MUST count each record as `unchanged`.
 
 **Tests:** `cli/rows-transfer.test.ts › imports the same file again and changes nothing`, `cli/items-transfer.test.ts › imports books under a key and a name twice, and the second time changes nothing`.
 

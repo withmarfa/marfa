@@ -53,6 +53,16 @@ afterAll(async () => {
   await server.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
+async function trackType(): Promise<string> {
+  const id = `user.${name("xfer-track")}`;
+  const made = await client.registerType({
+    id,
+    fields: { title: { type: "string" }, track: { type: "object" } },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  return id;
+}
+
 // Confirms a file that reads and finds its items, so that finding none of a file that fails means something.
 async function readsThenFails(
   signal: AbortSignal,
@@ -756,43 +766,208 @@ describe("the file a transfer reads", () => {
         more: { skip: ["Long"] },
       });
     }
+
+    // An empty list or object is one value, so this file holds half of what its brackets and commas come to.
+    const empty = `[${"[],{},".repeat(4_999)}[],{}]`;
+    const as = name("empty-lists");
+    const made = await start(client, {
+      ...items(as),
+      blob: await upload(
+        client,
+        `[${Array.from(
+          { length: 300 },
+          (_, at) => `{"ID":${String(at)},"Title":"T","Long":${empty}}`,
+        ).join(",")}]`,
+      ),
+      format: "json",
+      skip: ["Long"],
+      confirm: true,
+    });
+    const ended = await settled(client, made.id, ["completed"], signal);
+    expect(ended.report).toMatchObject({ created: 300, complete: true });
   });
 
-  it("refuses a record of more than 250000 values alone, from a cell and from a JSON file", async ({
+  it("saves a record of 1000000 values, and refuses one of a value more alone, from a cell and from a JSON file", async ({
     signal,
   }) => {
-    const list = `[${"0,".repeat(250_000)}0]`;
+    const type = await trackType();
+    // The object, its list and the title are three of the record's values.
+    const record = (values: number) => ({
+      track: { points: Array.from({ length: values - 3 }, () => 0) },
+    });
+    const quoted = (value: unknown) =>
+      `"${JSON.stringify(value).replaceAll('"', '""')}"`;
+    const records = [record(1_000_000), record(1_000_001), { track: {} }];
     for (const [format, content] of [
-      ["csv", `ID,Title,Tags\n1,Dune,"${list}"\n2,Emma,\n`],
+      [
+        "csv",
+        `ID,Title,Track\n${records.map(({ track }, at) => `${String(at)},T,${quoted(track)}`).join("\n")}\n`,
+      ],
       [
         "json",
-        `[{"ID":"1","Title":"Dune","Tags":${list}},{"ID":"2","Title":"Emma"}]`,
+        JSON.stringify(
+          records.map(({ track }, at) => ({
+            ID: String(at),
+            Title: "T",
+            Track: track,
+          })),
+        ),
       ],
     ] as const) {
       const as = name("wide-record");
       const made = await start(client, {
-        ...items(as),
-        content,
+        type,
+        name: as,
+        match_key: "ID",
+        blob: await upload(client, content),
         format,
         confirm: true,
       });
       const ended = await settled(client, made.id, ["completed"], signal);
-      expect(ended.report, format).toMatchObject({ created: 1 });
+      expect(ended.report, format).toMatchObject({ created: 2 });
       expect(ended.report!.refused, format).toHaveLength(1);
-      expect(ended.report!.refused![0]!.reasons.join(" "), format).toContain(
-        "more than 250000 values",
-      );
-      const saved = await itemsOf(client, book, sourceOf(book, as));
-      expect(saved.map((item) => item.source_id)).toEqual(["2"]);
+      expect(ended.report!.refused![0]!.reasons, format).toEqual([
+        expect.stringContaining("at most 1000000 values"),
+      ]);
+      const saved = await itemsOf(client, type, sourceOf(type, as));
+      expect(saved.map((item) => item.source_id).sort()).toEqual(["0", "2"]);
+      const [largest] = saved.filter((item) => item.source_id === "0");
+      expect(largest!.properties.track).toEqual(records[0]!.track);
     }
   });
 
-  it("fails an import that would hold more than 1073741824 bytes in memory with too_much_text and saves nothing", async ({
+  it("refuses both records of a key that one of them holds beside too many values or a value too large, and leaves what Marfa holds", async ({
+    signal,
+  }) => {
+    const type = await trackType();
+    const as = name("kept-key");
+    const table = await client.createItem({
+      type: "core.table",
+      properties: {
+        title: "Wines",
+        columns: { name: { type: "string" }, note: { type: "string" } },
+      },
+    });
+    expect(table.ok, JSON.stringify(table.error)).toBe(true);
+    const rows = {
+      item: table.data.item.id,
+      table: "table",
+      match_key: "name",
+    };
+    const books = { type, name: as, match_key: "ID" };
+    const run = async (target: Partial<TransferImport>, records: unknown[]) => {
+      const made = await start(client, {
+        ...target,
+        blob: await upload(client, JSON.stringify(records)),
+        format: "json",
+        confirm: true,
+      });
+      return (await settled(client, made.id, ["completed"], signal)).report!;
+    };
+    const many = { points: Array.from({ length: 1_000_001 }, () => 0) };
+    for (const [target, first, second] of [
+      [
+        rows,
+        { note: "n".repeat(70_000), name: "Rioja" },
+        { note: "second", name: "Rioja" },
+      ],
+      [
+        books,
+        { Track: many, Title: "first", ID: "1" },
+        { Title: "second", ID: "1" },
+      ],
+    ] as const) {
+      const held = { ...second, [target === rows ? "note" : "Title"]: "held" };
+      expect(await run(target, [held])).toMatchObject({ created: 1 });
+      expect(
+        await run(target, [
+          { ...second, [target === rows ? "name" : "ID"]: "other" },
+        ]),
+      ).toMatchObject({ created: 1 });
+      const report = await run(target, [first, second]);
+      expect(report).toMatchObject({
+        created: 0,
+        updated: 0,
+        totals: { refused: 2 },
+      });
+      for (const refused of report.refused!)
+        expect(refused.reasons.at(-1)).toContain("appears in 2 records");
+    }
+    const read = await client.listRows(rows.item, rows.table);
+    expect(read.data.data.map((row) => row.values.note).sort()).toEqual([
+      "held",
+      "second",
+    ]);
+    const saved = await itemsOf(client, type, sourceOf(type, as));
+    expect(saved.map((item) => item.properties.title).sort()).toEqual([
+      "held",
+      "second",
+    ]);
+  });
+
+  it("refuses only the record of an item too large to compare, names its key, and imports past one that no record names", async ({
+    signal,
+  }) => {
+    const type = await trackType();
+    const as = name("large-held");
+    const points = Array.from({ length: 2_000_001 }, () => 0);
+    for (const [key, properties] of [
+      ["unnamed", { title: "Old", track: { points } }],
+      ["small", { title: "Old" }],
+      ["large", { title: "Old", track: { points } }],
+      ["last", { title: "Old" }],
+    ] as const) {
+      const made = await client.bulkItems({
+        items: [
+          { type, source: sourceOf(type, as), source_id: key, properties },
+        ],
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+    }
+    const titles = async () =>
+      Object.fromEntries(
+        (await itemsOf(client, type, sourceOf(type, as))).map((item) => [
+          item.source_id,
+          item.properties.title,
+        ]),
+      );
+    const run = async (keys: string[]) => {
+      const made = await start(client, {
+        type,
+        name: as,
+        match_key: "ID",
+        content: `ID,Title\n${keys.map((key) => `${key},New`).join("\n")}\n`,
+        format: "csv",
+        confirm: true,
+      });
+      return (await settled(client, made.id, ["completed"], signal)).report!;
+    };
+    expect(await run(["small"])).toMatchObject({ updated: 1, complete: true });
+    const report = await run(["small", "large", "last", "added"]);
+    expect(report).toMatchObject({
+      created: 1,
+      updated: 1,
+      unchanged: 1,
+      totals: { refused: 1 },
+    });
+    expect(report.refused![0]!.reasons).toEqual([
+      expect.stringMatching(/"large" is too large to compare/),
+    ]);
+    expect(await titles()).toEqual({
+      unnamed: "Old",
+      small: "New",
+      large: "Old",
+      last: "New",
+      added: "New",
+    });
+  });
+
+  it("fails an import that would hold more than 2147483648 bytes in memory with too_much_text and saves nothing", async ({
     signal,
   }) => {
     // Every record of this file takes room for each of its links, and no record of the file that reads does.
     const links: string[] = [];
-    for (let at = 0; at < 12; at += 1) {
+    for (let at = 0; at < 24; at += 1) {
       const id = `xfer-held-${String(at)}`;
       const made = await client.registerEdgeType({
         id,
@@ -898,6 +1073,10 @@ describe("the file a transfer reads", () => {
       ID: id,
       title: letter.repeat(1000),
       parts: { all: Array.from({ length: 300 }, () => letter) },
+      tags: Array.from(
+        { length: 50 },
+        (_, at) => `${letter} ${String(at).padStart(2, "0")}`,
+      ),
     });
     const as = name("long");
     const asked = (letter: string) => ({
@@ -929,11 +1108,16 @@ describe("the file a transfer reads", () => {
     const second = await start(client, asked("b"));
     const changed = await settled(client, second.id, ["previewed"], signal);
     expect(changed.preview!.counts).toMatchObject({ new: 0, changed: 2 });
-    const fields = (["title", "parts"] as const).map((field) => ({
-      field,
-      in_marfa: values("a")[field],
-      from_file: values("b")[field],
-    }));
+    const tags = (letter: string) =>
+      shown(JSON.stringify(record(key, letter).tags));
+    const fields = [
+      ...(["title", "parts"] as const).map((field) => ({
+        field,
+        in_marfa: values("a")[field],
+        from_file: values("b")[field],
+      })),
+      { field: "tags", in_marfa: tags("a"), from_file: tags("b") },
+    ];
     expect(changed.preview!.records[0]).toMatchObject({
       key: shown(key),
       changes: fields,
