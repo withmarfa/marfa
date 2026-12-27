@@ -10,7 +10,7 @@ use super::test_support::{
 };
 use super::*;
 use crate::scripted::{
-    Answer, Scripted, Then, certified, copy_marker, json as answered, refusal, stream,
+    Answer, Scripted, Then, certified, copy_marker, json as answered, refusal, stream, types,
 };
 
 struct Broken {
