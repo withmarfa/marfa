@@ -4,7 +4,6 @@ use std::io;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use tokio::sync::mpsc;
 
 use super::{Body, EDGE_PAGE, Sender, channel, page, reads_row};
 use crate::app::App;
@@ -126,13 +125,6 @@ impl App {
     }
 }
 
-async fn room<'a>(app: &App, sender: &'a Sender) -> Option<mpsc::Permit<'a, Bytes>> {
-    match tokio::time::timeout(app.blob_read_idle(), sender.chunks.reserve()).await {
-        Ok(Ok(permit)) => Some(permit),
-        _ => None,
-    }
-}
-
 const NARROWED: &str = "the export's credential no longer reads what it sends";
 
 /// `Err(None)` where the client left, and `Err(Some(_))` where the export was cut short.
@@ -148,7 +140,7 @@ async fn send(
     let mut page = Some(first);
     let mut after = 0;
     loop {
-        let permit = room(app, sender).await.ok_or(None)?;
+        let permit = sender.chunks.reserve().await.map_err(|_| None)?;
         let read = match page.take() {
             Some(first) => first,
             None => {
@@ -172,7 +164,7 @@ async fn send(
     let exported = Arc::new(exported);
     let mut after = 0;
     loop {
-        let permit = room(app, sender).await.ok_or(None)?;
+        let permit = sender.chunks.reserve().await.map_err(|_| None)?;
         app.faults.hold(HOLD_EXPORT_CHECK, None).await;
         let read = edge_page(app, admitted, exported.clone(), after)
             .await
