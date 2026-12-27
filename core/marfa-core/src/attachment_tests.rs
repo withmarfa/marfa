@@ -397,15 +397,22 @@ fn removing_fetched_files_keeps_what_the_device_needs_and_leaves_the_budget() {
         &format!(".partial-{}", hex(&arriving)),
         b"bytes still",
     );
-    let fetching = core.cache().unwrap().stage(&arriving).unwrap();
+    let fetching = (
+        core.cache().unwrap().reading(&arriving).unwrap(),
+        core.cache().unwrap().stage(&arriving).unwrap(),
+    );
     let stopped = left_in_cache(
         dir.path(),
         &format!(".partial-{}", hex(&blob::name_of(b"a fetch that stopped"))),
         b"a fetch",
     );
 
+    let removable = || core.file_cache().unwrap().removable;
+    let told = removable();
     let taken = core.remove_fetched_files().unwrap();
     assert_eq!(taken, 21 + 7, "the removal took the wrong bytes");
+    assert_eq!(told, Some(taken), "the report told other bytes");
+    assert_eq!(removable(), Some(0));
     assert!(!core.blob_held(&fetched).unwrap());
     assert!(!stopped.exists(), "a partial file no fetch holds was kept");
     assert!(
@@ -440,6 +447,7 @@ fn removing_fetched_files_keeps_what_the_device_needs_and_leaves_the_budget() {
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+    assert_eq!(removable(), Some(29 + 11));
     assert_eq!(core.remove_fetched_files().unwrap(), 29 + 11);
     assert!(!core.blob_held(&read).unwrap());
     assert!(!held_partial.exists());

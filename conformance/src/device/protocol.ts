@@ -146,6 +146,7 @@ export interface FileCache {
   budget: number | null;
   held: number | null;
   held_unreadable: string | null;
+  removable: number | null;
   volume_unreadable: boolean;
   backup_mark_failure: string | null;
   attachments: Attachments | null;
@@ -512,6 +513,7 @@ export interface DeviceUnderTest {
     tier: SliceTier,
     options?: { edgeTypes?: string[]; inPlaceOnly?: boolean },
   ): Promise<Outcome<HydrateReport>>;
+  refill(): Promise<Outcome<HydrateReport>>;
   pin(id: string): Promise<Outcome<PinReport>>;
   unpin(id: string): Promise<Outcome<PinReport>>;
   catchUp(): Promise<Outcome<CatchUpReport>>;

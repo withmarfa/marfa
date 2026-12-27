@@ -45,6 +45,8 @@ fn fetched_files_are_removed_keeping_an_unsent_upload_and_the_budget() {
         .unwrap();
     let unsent = core.queue().unwrap();
 
+    let removable = core.file_cache().unwrap().removable;
+    assert_eq!(removable, Some(bytes.len() as u64));
     assert_eq!(core.remove_fetched_files().unwrap(), bytes.len() as u64);
     assert!(!blobs.join(hex).exists());
     assert_eq!(core.queue().unwrap().len(), unsent.len());
