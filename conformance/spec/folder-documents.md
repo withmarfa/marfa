@@ -1052,15 +1052,15 @@ When a device writes a document whose `type` line is empty and whose item carrie
 
 ### `folder-documents/refused-edit-kept`
 
-When the server refuses a document edit, tag change, or state change, a device MUST preserve the person's file.
+When the server refuses a document edit, new bytes of a file item, a tag change, or a state change, a device MUST preserve the person's file.
 
-**Tests:** `device/folders-frontmatter.test.ts › flags a refused retype and keeps the file`.
+**Tests:** `device/folders-frontmatter.test.ts › flags a refused retype and keeps the file`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`.
 
 ### `folder-documents/refused-edit-report`
 
-When a document write is refused, a device MUST flag the held file `refused` with the server's code and message.
+When a document write, or a file item's upload or the update that names its new bytes, is refused, a device MUST flag the held file `refused` with the server's code and message.
 
-**Tests:** `device/folders-frontmatter.test.ts › flags a refused retype and keeps the file`.
+**Tests:** `device/folders-frontmatter.test.ts › flags a refused retype and keeps the file`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`.
 
 ### `folder-documents/refused-edit-follow`
 
@@ -1070,9 +1070,9 @@ When a held file is renamed, reformatted, or changed without replacing its refus
 
 ### `folder-documents/refused-edit-no-repeat`
 
-While a refused document remains unchanged, a device MUST NOT send the same change again.
+While a document or a file item's file that holds a refused change remains unchanged, a device MUST NOT send the same change again.
 
-**Tests:** `device/folders-frontmatter.test.ts › flags a refused retype and keeps the file`.
+**Tests:** `device/folders-frontmatter.test.ts › flags a refused retype and keeps the file`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`.
 
 ### `folder-documents/refused-state-binding`
 
@@ -1084,7 +1084,7 @@ While an item is in the bin and its file holds a refused state change, a device 
 
 When a later save lands an edit replacing a refused edit, a device MUST release the file's refusal hold.
 
-**Tests:** `device/folders-frontmatter.test.ts › lets a file go once a later save lands after a refused one`.
+**Tests:** `device/folders-frontmatter.test.ts › lets a file go once a later save lands after a refused one`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`.
 
 ### `folder-documents/refused-tag-mended`
 
@@ -1490,7 +1490,7 @@ If the server answers an edit from a file `409 ancestor_unavailable`, then a dev
 
 **Reason:** a thinned version, a restore and a second server on a copy of the data all answer the same, and sending the edit again on the copy's version would overwrite content the file was never made from.
 
-**Tests:** `device/folders-placement.test.ts › keeps a file as a conflicted copy once the server no longer holds the version its edit names`, `device/folders-open-writer.test.ts › holds what a program wrote to a .txt note it set aside whose version the server no longer holds, and keeps it as a copy rather than send it on another version`.
+**Tests:** `device/folders-placement.test.ts › keeps a file as a conflicted copy once the server no longer holds the version its edit names`, `device/folders-refused-bytes-live.test.ts › keeps a picture's new bytes as a conflicted copy once the server no longer holds the version they were saved over`, `device/folders-open-writer.test.ts › holds what a program wrote to a .txt note it set aside whose version the server no longer holds, and keeps it as a copy rather than send it on another version`.
 
 ### `folder-documents/fingerprints-withheld-version-only`
 

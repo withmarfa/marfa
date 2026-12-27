@@ -84,6 +84,12 @@ impl Writes {
             .find(|entry| matches!(entry.change, Change::State(_)))
     }
 
+    pub fn refused_edit(&self) -> bool {
+        self.refused
+            .iter()
+            .any(|entry| entry.change == Change::Edit)
+    }
+
     pub fn placement_refused(&self) -> bool {
         self.refused
             .iter()
@@ -265,6 +271,11 @@ pub enum Change {
 }
 
 impl Change {
+    /// Whether the file's bytes show the change.
+    pub fn shown(&self) -> bool {
+        !matches!(self, Change::InitialPlacement | Change::DefaultEdge { .. })
+    }
+
     pub fn supersedes(&self, refused: &Change) -> bool {
         match (self, refused) {
             (Change::Edit, Change::Edit)

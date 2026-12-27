@@ -1694,7 +1694,16 @@ impl Folder {
                 }),
                 ..Kept::default()
             };
-            kept.writes.save += i64::from(changed);
+            // An edit of the name or the permission alone carries no bytes, so its answer settles none.
+            if changed && let Some(queued) = queued {
+                kept.writes.save += 1;
+                kept.writes.queued.push(state::Queued {
+                    id: queued.id.clone(),
+                    save: kept.writes.save,
+                    line: None,
+                    default: false,
+                });
+            }
             Self::bind_in(tx, file, &held.id, Default::default(), Vec::new(), kept)
         };
         if changed {

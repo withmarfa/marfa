@@ -1319,7 +1319,6 @@ impl Folder {
         };
         let ours = bound.as_ref().is_some_and(|bound| bound.path == want);
         if let Some(bound) = &bound
-            && bytes_of(item, catalog).is_none()
             && self.deleted_as_agreed(
                 item,
                 bound,
@@ -1594,6 +1593,8 @@ impl Folder {
             .unwrap_or_default();
         writes.deferred_title = None;
         writes.misread = false;
+        // A file with a refused change is written only once it is gone, and shows none of it then.
+        writes.refused.retain(|refused| !refused.change.shown());
         let mut edit_line = bound.as_ref().and_then(|bound| bound.edit_line);
         if carries_frontmatter(Path::new(&want)) && !waiting.is_empty() {
             let mut lifted = false;
@@ -2675,8 +2676,8 @@ impl Folder {
             return Ok(true);
         }
         match bytes_of(item, basis.0) {
-            Some(blob) => Ok(bound.agreed_blob(blob) != Some(true)),
-            None => Ok(!self.deleted_as_agreed(item, bound, basis)?),
+            Some(blob) if bound.agreed_blob(blob) == Some(true) => Ok(false),
+            _ => Ok(!self.deleted_as_agreed(item, bound, basis)?),
         }
     }
 
@@ -2690,6 +2691,12 @@ impl Folder {
             || !journaled_for(&*self.core.conn()?, &bound.path, &item.id)?
         {
             return Ok(false);
+        }
+        if bytes_of(item, catalog).is_some() {
+            let known = bound.bases.last_known().map(|known| known.version);
+            return Ok(bound.writes.refused_edit()
+                && known == Some(item.version)
+                && !self.another_write_waits(item, bound)?);
         }
         let line = match carries_frontmatter(Path::new(&bound.path)) {
             true => match bound
