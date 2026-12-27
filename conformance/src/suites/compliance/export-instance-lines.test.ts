@@ -48,6 +48,7 @@ interface InstanceLine {
     item_id: string;
     waiting: boolean;
     record: Record<string, unknown>;
+    link: string | null;
   };
   webhook?: unknown;
 }
@@ -120,6 +121,7 @@ describe("the instance lines of an archive", () => {
       item_id: note.data.item.id,
       waiting: false,
       record: { etag: "e1" },
+      link: null,
     });
     // The witness for the webhook's absence: the instance holds one.
     expect(lines.filter((line) => line.webhook !== undefined)).toEqual([]);

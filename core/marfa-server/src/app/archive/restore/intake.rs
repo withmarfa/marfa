@@ -21,9 +21,10 @@ use crate::app::blobs::references::listing;
 use crate::app::blobs::restore::{Arriving, Named, Sealed, Spool};
 use crate::app::blobs::{Hash, Scratch, no_working_file};
 use crate::app::catalog::{Catalog, Origin};
+use crate::app::clock::Stamp;
 use crate::app::items::restored::restored_source;
 use crate::app::refusal::{Code, Refusal, Result};
-use crate::app::{edge_types, plugins, sources, stored, types};
+use crate::app::{connectors, edge_types, plugins, sources, stored, types};
 
 fn invalid(message: impl Into<String>) -> Refusal {
     Refusal::validation(message.into())
@@ -42,6 +43,24 @@ pub(super) fn bits(id: &str) -> Option<u128> {
         .ok()
         .filter(|held| held.hyphenated().to_string() == id)
         .map(|held| held.as_u128())
+}
+
+/// The source and the purged link an instance line holds, where it holds one.
+pub(super) fn purged_link(line: &Value) -> Option<(String, connectors::PurgedLink)> {
+    let body = line.get("connector_purged_link")?;
+    let text = |key: &str| {
+        body.get(key)
+            .and_then(Value::as_str)
+            .filter(|held| !held.is_empty())
+            .map(str::to_string)
+    };
+    let held = connectors::PurgedLink {
+        item_id: text("item_id").filter(|id| bits(id).is_some())?,
+        link: connectors::link(body.get("link"), "link").ok()??,
+        purged_at: Stamp::parsed(&text("purged_at")?)?.text(),
+        restored_at: None,
+    };
+    Some((text("source")?, held))
 }
 
 fn hyphenated(bits: u128) -> String {
@@ -288,7 +307,7 @@ struct Rows {
     connector_setting_names: HashSet<(String, String)>,
 }
 
-const KINDS: [(&str, &str); 12] = [
+const KINDS: [(&str, &str); 13] = [
     ("type", "type_count"),
     ("edge_type", "edge_type_count"),
     ("type_icon", "type_icon_count"),
@@ -301,11 +320,15 @@ const KINDS: [(&str, &str); 12] = [
     ("app_vendor", "app_vendor_count"),
     ("connector_setting", "connector_setting_count"),
     ("connector_mapping", "connector_mapping_count"),
+    ("connector_purged_link", "connector_purged_link_count"),
 ];
 
 const SINCE_VERSION_2: [&str; 2] = ["plugin", "app_vendor"];
 
 const SINCE_VERSION_3: [&str; 2] = ["connector_setting", "connector_mapping"];
+
+/// Added within a version, so an archive whose manifest leaves out its count holds none.
+const UNCOUNTED_IS_NONE: [&str; 1] = ["connector_purged_link"];
 
 const PROVENANCE: &str = "provenance";
 
@@ -815,11 +838,21 @@ impl Rows {
                 let held = body.get("source").is_some_and(Value::is_string)
                     && body.get("item_id").is_some_and(Value::is_string)
                     && body.get("waiting").is_some_and(Value::is_boolean)
-                    && body.get("record").is_some_and(Value::is_object);
+                    && body.get("record").is_some_and(Value::is_object)
+                    && connectors::link(body.get("link"), "link").is_ok();
                 if !held {
                     return Err(invalid(format!(
-                        "Line {row} of {INSTANCE} holds a connector agreement without a source, item_id, waiting and record."
+                        "Line {row} of {INSTANCE} holds a connector agreement without a source, item_id, waiting and record, or with a link no agreement can hold."
                     )));
+                }
+            }
+            "connector_purged_link" => {
+                if purged_link(line).is_none() {
+                    return Err(invalid(format!(
+                        "Line {row} of {INSTANCE} holds a connector's purged link without a source, item_id, link and purged_at."
+                    ))
+                    .with_detail("entry", INSTANCE)
+                    .with_detail("line", row));
                 }
             }
             other => {
@@ -1540,6 +1573,9 @@ fn manifest_fields(held: &Map<String, Value>, version: u64) -> Result<Manifest> 
         if (version == 1 && SINCE_VERSION_2.contains(kind))
             || (version < 3 && SINCE_VERSION_3.contains(kind))
         {
+            continue;
+        }
+        if UNCOUNTED_IS_NONE.contains(kind) && !held.contains_key(*count) {
             continue;
         }
         match held.get(*count).and_then(Value::as_u64) {

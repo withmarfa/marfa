@@ -166,6 +166,12 @@ describe("an app's session token on the connector doors", () => {
         template: "/connectors/{id}/agreements",
       },
       {
+        label: "list purged links",
+        method: "GET",
+        path: `/connectors/${id}/agreements/purged`,
+        template: "/connectors/{id}/agreements/purged",
+      },
+      {
         label: "make an endpoint",
         method: "POST",
         path: `/connectors/${id}/endpoints`,

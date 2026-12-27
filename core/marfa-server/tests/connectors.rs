@@ -16,6 +16,7 @@ mod hosted_key;
 
 const ORIGIN: &str = "http://127.0.0.1:8600";
 const PROCESS: &str = "worker";
+const PURGED: &str = "01a10124-377f-7d3d-94ed-389b233f360b";
 
 struct Reply {
     status: StatusCode,
@@ -138,6 +139,13 @@ impl Instance {
             agreement,
         )
         .await;
+        self.db()
+            .execute(
+                "INSERT INTO connector_purged_links (item_id, source, link, purged_at) \
+                 VALUES (?1, (SELECT source FROM connectors), 'record-1', ?2)",
+                [PURGED, "2026-01-01T00:00:00.000Z"],
+            )
+            .unwrap();
         self.landed(
             &connector,
             Method::POST,
@@ -248,6 +256,20 @@ fn doors(c: &Connector) -> Vec<(&'static str, &'static str, Method, String, Opti
             Method::POST,
             "/connectors/{id}/agreements/lookup".into(),
             Some(lookup),
+        ),
+        (
+            "connector_purged_links",
+            "purged_at",
+            Method::GET,
+            "/connectors/{id}/agreements/purged".into(),
+            None,
+        ),
+        (
+            "connector_purged_links",
+            "purged_at",
+            Method::POST,
+            "/connectors/{id}/agreements/lookup".into(),
+            Some(json!({ "item_ids": [PURGED] })),
         ),
         (
             "connector_holds",

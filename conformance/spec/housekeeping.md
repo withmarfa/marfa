@@ -537,11 +537,11 @@ If the stored value of a setting that decides what a housekeeping job deletes is
 
 ### `housekeeping/connector-state-kept`
 
-The server MUST NOT remove a connector's state document, or the agreement of an item that stands, in any housekeeping job.
+The server MUST NOT remove a connector's state document, the agreement of an item that stands, or a purged link, in any housekeeping job.
 
-**Reason:** a connector's state is how it knows where it stopped, so a job that aged it out would send the connector over everything again. It stays until the connector or an owner clears it (`connectors/clear-state`). An agreement goes with its item when `trash-purge` purges it (`connectors/agreements-purge-removes`), which is how the fixture shows that the jobs ran and delete what they are set to.
+**Reason:** a connector's state is how it knows where it stopped, so a job that aged it out would send the connector over everything again. It stays until the connector or an owner clears it (`connectors/clear-state`). An agreement goes with its item when `trash-purge` purges it (`connectors/agreements-purge-removes`), which is how the fixture shows that the jobs ran and delete what they are set to, and its link stays (`connectors/purged-link-kept`).
 
-**Tests:** `compliance/housekeeping-connector-data.test.ts › keeps a source's state document and the agreements of its items through every job, and removes an agreement with its purged item`.
+**Tests:** `compliance/housekeeping-connector-data.test.ts › keeps a source's state document and the agreements of its items through every job, and removes an agreement with its purged item, whose link stays`.
 
 ## Version thinning
 

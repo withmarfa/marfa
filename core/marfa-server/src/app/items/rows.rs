@@ -426,6 +426,7 @@ pub(super) fn insert(tx: &Transaction<'_>, row: &NewRow<'_>) -> Result<Item> {
         row.read_only_reason,
     ])?;
     clear_tombstones(tx, row.type_id, row.link, row.source, row.source_id)?;
+    crate::app::connectors::drop_purged_links(tx, row.id)?;
     stored(tx, row.id)
 }
 
@@ -1371,6 +1372,7 @@ pub(super) fn insert_restored(
         kept.retained_from,
     ])?;
     clear_tombstones(tx, row.type_id, row.link, row.source, row.source_id)?;
+    crate::app::connectors::drop_purged_links(tx, row.id)?;
     stored(tx, row.id)
 }
 
