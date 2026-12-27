@@ -924,9 +924,13 @@ impl Folder {
             _ => None,
         };
         // A save nothing takes leaves what it changed to the next one.
-        let owing = bound.zip(changed.as_ref()).map(|(bound, changed)| {
+        let mut owed = changed
+            .as_ref()
+            .map(basing::Changed::owed)
+            .unwrap_or_default();
+        let owing = bound.filter(|_| changed.is_some()).map(|bound| {
             let mut bound = bound.clone();
-            bound.bases.owe(changed.owed());
+            bound.bases.owe(owed.clone());
             bound
         });
         let changed = changed.filter(|changed| changed.apart);
@@ -1142,6 +1146,7 @@ impl Folder {
                             for (generation, on) in sent.drain(..) {
                                 kept.bases.add_sent(generation, on);
                             }
+                            kept.bases.owe(std::mem::take(&mut owed));
                             kept.bases.owe(std::mem::take(&mut in_copies));
                             kept
                         });
@@ -1158,6 +1163,9 @@ impl Folder {
                     other => other?.id,
                 };
                 tx.execute_batch("RELEASE folder_edit")?;
+                owed.retain(|field, _| {
+                    !edit.properties.contains_key(field) && !edit.clear_properties.contains(field)
+                });
                 // folder-documents/version-record-base: an update names its base's fingerprint.
                 if base_version > 0
                     && (withheld || base_print.is_some() || standing.base().is_some())
