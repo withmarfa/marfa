@@ -1533,10 +1533,11 @@ pub async fn lookup(
             }
             slice.record(seen.len() - 1, &answered(read, &row, edges)?);
         }
-        let tombstones = match keys.filter(|_| read.caller.may_read_type(&type_id)) {
-            Some(keys) => rows::tombstones(read.tx, &type_id, keys)?,
-            None => Vec::new(),
-        };
+        let tombstones =
+            match keys.filter(|keys| read.caller.may_read_tombstones(&type_id, keys.source())) {
+                Some(keys) => rows::tombstones(read.tx, &type_id, keys)?,
+                None => Vec::new(),
+            };
         slice
             .text
             .push_str(&format!("],\"tombstones\":{}}}", json!(tombstones)));

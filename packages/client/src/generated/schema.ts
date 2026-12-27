@@ -15685,7 +15685,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Returns the items found and the tombstones purges left for the keys named. A key that an item holds again has no tombstone. You get no tombstones if you can read only subtypes of `type`. */
+            /** @description Returns the items found and the tombstones purges left for the keys named. A key that an item holds again has no tombstone. You get no tombstones if you can read only subtypes of `type`. A connector that reaches `type` only through its mapping gets only the tombstones under its own `source`, and none by `links`. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];

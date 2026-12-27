@@ -1942,7 +1942,7 @@ The server MUST leave out of the items of `POST /items/lookup` an item whose typ
 
 ### `search-and-filters/lookup-tombstones`
 
-When `POST /items/lookup` names links or natural keys, the server MUST answer under `tombstones` what purges left under `type` for those keys, in the order named.
+When `POST /items/lookup` names links or natural keys and the credential's type map reads `type`, the server MUST answer under `tombstones` what purges left under `type` for those keys, in the order named.
 
 **Reason:** `items/tombstone` states what a purge leaves, and `items/tombstone-own-type` that a tombstone is answered only under the type it was recorded under.
 
@@ -1950,11 +1950,11 @@ When `POST /items/lookup` names links or natural keys, the server MUST answer un
 
 ### `search-and-filters/lookup-tombstones-subtype`
 
-When `POST /items/lookup` answers a credential that may read a type under `type` and not `type` itself, the server MUST answer `tombstones` as an empty list.
+When `POST /items/lookup` answers a credential whose type map reads a type under `type` and not `type` itself, the server MUST answer `tombstones` as an empty list, other than as `plugins/reach-tombstones-lookup` and `plugins/reach-former-tombstones` answer a connector's key its own.
 
-**Reason:** the tombstones record what purges left under `type`, so they are answered only to a credential that may read `type` itself.
+**Reason:** the tombstones record what purges left under `type`, so reading a type under it opens none of them.
 
-**Tests:** `compliance/unreadable-type-filter.test.ts › answers no tombstones to a key that reads only a type under the one named`.
+**Tests:** `compliance/unreadable-type-filter.test.ts › answers no tombstones to a key that reads only a type under the one named`, `compliance/connector-reach.test.ts › looks up the tombstones of its own purged items of the mapped type by source and natural key, and none by link or under another source`.
 
 ### `search-and-filters/lookup-source-filter`
 

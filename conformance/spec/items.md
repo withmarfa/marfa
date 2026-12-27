@@ -3820,7 +3820,7 @@ When the server answers `POST /items/tombstones`, the server MUST answer under `
 
 If a key that may not write the `type` sends `POST /items/tombstones`, other than as `plugins/reach-tombstones-own` lets it, then the server MUST answer `403 type_not_permitted`.
 
-**Tests:** `compliance/links.test.ts › refuses to move a tombstone to a key that may only read the type`, `compliance/connector-reach.test.ts › settles the tombstones of its own purged items of the mapped type by source and natural key, and none by link or under another source`.
+**Tests:** `compliance/links.test.ts › refuses to move a tombstone to a key that may only read the type`, `compliance/connector-reach.test.ts › settles the tombstones of its own purged items of the mapped type by source and natural key, and none by link or under another source`, `› looks up the tombstones of its own purged items of the former target type while a rewrite is open, never another source's, and settles none`.
 
 ### `items/tombstone-settle-source`
 
