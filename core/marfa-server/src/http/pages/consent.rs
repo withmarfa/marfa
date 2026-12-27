@@ -1,5 +1,6 @@
 use askama::Template;
 
+use super::mark::MarkShown;
 use super::{Needs, Page, document, render_body};
 use super::{messages, words};
 use crate::app::access::{Level, Permission};
@@ -364,7 +365,7 @@ struct ConsentBody<'a> {
     heading: &'static str,
     heading_name: &'a str,
     heading_after: &'static str,
-    app_bracket: String,
+    mark: MarkShown,
     app_line: Option<String>,
     vendors_line: Option<String>,
     holders_line: &'static str,
@@ -502,7 +503,7 @@ pub fn consent(view: &Consent) -> Result<Page> {
         heading,
         heading_name,
         heading_after,
-        app_bracket: words::app_bracket(&offer.app),
+        mark: MarkShown::explained(&offer.app.mark),
         app_line: words::app_line(&offer.app),
         vendors_line: words::vendors_line(&offer.reach.vendors),
         holders_line: words::HOLDERS_LINE,

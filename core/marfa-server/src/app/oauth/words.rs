@@ -1,4 +1,5 @@
 use crate::app::access::{Level, Permission};
+use crate::app::oauth::naming::{Mark, SendsBack};
 use crate::app::oauth::offer::{AdminLevel, AppShown, HolderShown, LevelRow, Reach};
 
 pub fn level(level: Level) -> &'static str {
@@ -52,20 +53,26 @@ pub fn counts_when(control: &str, choice: &str) -> String {
     )
 }
 
-pub fn app_bracket(app: &AppShown) -> String {
-    match app.destinations.first() {
-        Some(host) => format!("(unverified, {host})"),
-        None => "(unverified)".to_string(),
+pub const NOT_REVIEWED: &str =
+    "The app’s name comes from this website. Marfa hasn’t reviewed the app.";
+
+pub fn mark(mark: &Mark) -> String {
+    match mark {
+        Mark::Verified { website } => format!("Verified website: {website}"),
+        Mark::Unverified { .. } => "Unverified: any app can use this name.".to_string(),
+    }
+}
+
+pub fn sends_back(sends_back: &SendsBack) -> String {
+    match sends_back {
+        SendsBack::Website(website) => format!("It sends you back to {website}."),
+        SendsBack::ThisDevice => "It sends you back to an app on this device.".to_string(),
     }
 }
 
 pub fn app_line(app: &AppShown) -> Option<String> {
     let mut sentences = Vec::new();
-    if app.destinations.len() > 1 {
-        let hosts: Vec<&str> = app.destinations.iter().map(String::as_str).collect();
-        sentences.push(format!("It sends you back to {}.", and_list(&hosts)));
-    }
-    if let Some(host) = &app.document_host {
+    if let (Mark::Unverified { .. }, Some(host)) = (&app.mark, &app.document_host) {
         sentences.push(format!("Its details come from {host}."));
     }
     if !app.web_origins.is_empty() {

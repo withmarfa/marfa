@@ -612,7 +612,7 @@ describe("the pages a person reads at sign-in", () => {
     expect(signInUrl.pathname).toBe("/auth/sign-in");
     const named = visibleText(await (await fetch(signInUrl)).text());
     expect(named).toContain("Conformance Notes");
-    expect(named).toContain("(unverified");
+    expect(named).toContain("Unverified: any app can use this name.");
 
     const edited = new URL(signInUrl);
     edited.searchParams.set("scope", "core.note:write");

@@ -1,5 +1,6 @@
-{% import "partials/parts.html" as parts %}{% if let Some(app) = app %}{% call parts::head_with("Claim this Marfa") %}Enter the setup code to become its owner. Then <bdi>{{ app.name }}</bdi> ({{ unverified }}) can connect.{% endcall %}{% else if connecting %}{% call parts::head("Claim this Marfa", "Enter the setup code to become its owner. Then the app can connect.") %}{% endcall %}{% else %}{% call parts::head("Claim this Marfa", "Enter the setup code to become its owner.") %}{% endcall %}{% endif %}
-<p class="note" role="status" data-handoff-working data-message="Checking your setup link."></p>
+{% import "partials/parts.html" as parts %}{% if let Some(app) = app %}{% call parts::head_with("Claim this Marfa") %}Enter the setup code to become its owner. Then <bdi>{{ app.name }}</bdi> can connect.{% endcall %}{% else if connecting %}{% call parts::head("Claim this Marfa", "Enter the setup code to become its owner. Then the app can connect.") %}{% endcall %}{% else %}{% call parts::head("Claim this Marfa", "Enter the setup code to become its owner.") %}{% endcall %}{% endif %}
+{% if let Some(mark) = mark %}{% call parts::app_mark(mark) %}{% endcall %}
+{% endif %}<p class="note" role="status" data-handoff-working data-message="Checking your setup link."></p>
 <form method="post" action="/setup/exchange" novalidate>
 <input type="hidden" name="return_to" value="{{ return_to }}">
 <div class="fields">

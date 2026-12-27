@@ -215,6 +215,16 @@ pub fn document_fresh_until(tx: &Connection, id: &str) -> Result<Option<Stamp>> 
         .optional()?)
 }
 
+pub fn document_fetched_at(tx: &Connection, id: &str) -> Result<Option<Stamp>> {
+    Ok(tx
+        .query_row(
+            "SELECT fetched_at FROM oauth_client_documents WHERE client_id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 pub fn note_document(tx: &Connection, id: &str, now: Stamp, fresh_until: Stamp) -> Result<()> {
     tx.execute(
         "INSERT INTO oauth_client_documents (client_id, fetched_at, fresh_until) \

@@ -16,6 +16,7 @@ use crate::app::auth::passkeys;
 use crate::app::auth::return_to::{HOME, encoded, kept};
 use crate::app::oauth::authorize::app_named;
 use crate::app::oauth::device::CHECK_PATH;
+use crate::app::oauth::naming::AppNamed;
 use crate::app::oauth::redirect::shown_destination;
 use crate::app::oauth::reprompt::Prompt;
 use crate::app::oauth::signed_link::{self, Verified};
@@ -23,7 +24,7 @@ use crate::app::refusal::{Code, Refusal, Result};
 use crate::http::answer::{Answer, Page as RefusalMark, asks_for_html, refusal_answer};
 use crate::http::caller::browser_owner;
 use crate::http::pages::{
-    self, AskingApp, AuthError, AuthErrorCode, DeviceEntry, DeviceProblem, Notice, RecoverPassword,
+    self, AuthError, AuthErrorCode, DeviceEntry, DeviceProblem, Notice, RecoverPassword,
     RecoveryCode, SetupCode, SetupCodeProblem, SetupDetails, SetupFieldErrors, SignIn,
     SignInProblem, SignedIn, Wait,
 };
@@ -55,16 +56,16 @@ fn authorization(app: &App, link: &str) -> Option<Verified> {
     signed_link::verify(link, now, &app.settings.start.auth_secret).ok()
 }
 
-async fn asking_app(app: &App, sent: Option<&Verified>) -> Result<Option<AskingApp>> {
-    let Some(link) = sent else {
-        return Ok(None);
+async fn asking_app(app: &App, sent: Option<&Verified>) -> Result<Option<AppNamed>> {
+    let off_the_loopback = |link: &&Verified| {
+        link.get("redirect_uri")
+            .and_then(shown_destination)
+            .is_some()
     };
-    let Some(host) = link.get("redirect_uri").and_then(shown_destination) else {
-        return Ok(None);
-    };
-    Ok(app_named(app, link)
-        .await?
-        .map(|name| AskingApp { name, host }))
+    match sent.filter(off_the_loopback) {
+        Some(link) => app_named(app, link).await,
+        None => Ok(None),
+    }
 }
 
 fn return_to_in(app: &App, pairs: &[(String, String)]) -> String {
@@ -118,19 +119,15 @@ async fn sign_in_page(app: &Arc<App>, parts: &Parts, recovered: Option<u64>) -> 
             return Ok(pages::signed_in(&view)?.into_response());
         }
     }
-    let (app_name, app_address) = match &sent {
-        Some(link) => (
-            app_named(app, link).await?,
-            link.get("redirect_uri").and_then(shown_destination),
-        ),
-        None => (None, None),
+    let named = match &sent {
+        Some(link) => app_named(app, link).await?,
+        None => None,
     };
     let view = SignIn {
         username: shown(field("username")),
         return_to,
         authorization: sent.map(|_| link),
-        app: app_name,
-        app_address,
+        app: named,
         recovered: recovered.is_some(),
         passkeys: recovered.unwrap_or(0),
         problem: SignInProblem::from_query(

@@ -7,6 +7,7 @@ use super::client::GrantType;
 use super::clients::{self, Asking, ceiling_lacks, destinations_digest, judge, registries_in};
 use super::grant::{self, CONSENT_SOURCE, GRANT_CREATED, GRANT_WRITE};
 use super::metadata_document;
+use super::naming::{AppNamed, Mark};
 use super::offer::{self, Decision, Offer, Post, Request};
 use super::pkce;
 use super::redirect::{Destination, is_registered};
@@ -512,12 +513,21 @@ impl Linked {
     }
 }
 
-pub async fn app_named(app: &App, link: &Verified) -> Result<Option<String>> {
-    let Some(client_id) = link.get("client_id").map(str::to_string) else {
+pub async fn app_named(app: &App, link: &Verified) -> Result<Option<AppNamed>> {
+    let Some(linked) = Linked::of(link) else {
         return Ok(None);
     };
+    let now = app.clock.instant();
     app.db
-        .read(move |tx| Ok(store::client(tx, &client_id)?.map(|client| client.name())))
+        .read(move |tx| {
+            let Some(client) = store::client(tx, &linked.client_id)? else {
+                return Ok(None);
+            };
+            Ok(Some(AppNamed {
+                name: client.name(),
+                mark: Mark::of(tx, &client, &linked.redirect_uri, now)?,
+            }))
+        })
         .await
 }
 
@@ -571,8 +581,11 @@ pub async fn screen(app: &Arc<App>, query: &str, owner: Option<&Caller>) -> Resu
                 reach: &reach,
                 new_destination: store::approves_new_destination(tx, &client, &owner_id)?,
             };
+            let mark = Mark::of(tx, &client, &linked.redirect_uri, now)?;
             Ok(Screen::Offered(Box::new(
-                offer::build(&client, &request).named(tx, &catalog)?,
+                offer::build(&client, &request)
+                    .marked(mark)
+                    .named(tx, &catalog)?,
             )))
         })
         .await
@@ -653,7 +666,10 @@ pub async fn decide(
             }
             Decision::Changed => {
                 store::note_offered(unit.tx(), &client.id, unit.instant)?;
-                let offer = offer::build(&client, &request).named(unit.tx(), &catalog)?;
+                let mark = Mark::of(unit.tx(), &client, &linked.redirect_uri, unit.instant)?;
+                let offer = offer::build(&client, &request)
+                    .marked(mark)
+                    .named(unit.tx(), &catalog)?;
                 return Ok(Decided::Changed(Box::new(offer)));
             }
         };
