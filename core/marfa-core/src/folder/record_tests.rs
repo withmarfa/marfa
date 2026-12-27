@@ -151,6 +151,17 @@ fn an_upgraded_note_with_its_create_unanswered_is_seeded_waiting() {
 }
 
 #[test]
+fn an_upgraded_note_whose_tag_waits_is_seeded_with_no_edit_waiting() {
+    let (dir, folder, _) = pulled_note();
+    edit(dir.path(), "a.md", "title:", "tags: [mine]\ntitle:");
+    folder.scan().unwrap();
+    assert_eq!(bound(&folder, "a.md").writes.queued.len(), 1);
+    unseeded(&folder);
+    folder.seed_unseeded().unwrap();
+    assert_eq!(bound(&folder, "a.md").bases.sent_writes(), [""; 0]);
+}
+
+#[test]
 fn an_upgraded_text_file_is_seeded_where_the_copy_renders_its_bytes() {
     let (_dir, folder) = answered_notes_in(serde_json::json!({ "query": {} }), &["a.txt"]);
     let item_id = bound(&folder, "a.txt").item_id;
