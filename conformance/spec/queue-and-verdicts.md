@@ -3584,7 +3584,7 @@ While its copy is expired and not stale, when a caller restores an item its copy
 
 When a caller restores an item the copy does not hold, a device MUST NOT enter the item on the restore alone.
 
-**Reason:** an item entered before the answer would be one the copy holds no read of, and a refusal would leave nothing to put it back to. The item enters as any item does, by the read after the answer or its `item.restored` event where the slice or a pin takes it.
+**Reason:** an item entered before the answer would be one the copy holds no read of, and a refusal would leave nothing to put it back to. The item enters by its `item.restored` event where the slice or a pin takes it, and not by the read after the answer (`device/read-back-not-held`).
 
 **Tests:** `device/bin-live.test.ts › restores an item read from the bin that the copy does not hold`, `device/refill.test.ts › queues a restore of an item it does not hold part way through a first fill, sending it once the copy is whole`, `› queues a restore of an item it does not hold while the copy is stale, sending it once the copy is whole`.
 
