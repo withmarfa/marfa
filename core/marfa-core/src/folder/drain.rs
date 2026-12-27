@@ -253,9 +253,12 @@ fn answer_sent(
     (write, row): (&str, Option<&crate::model::QueuedWrite>),
     types: (&Catalog, &EdgeTypes),
 ) -> Result<()> {
+    // The answer to a write of an edge gives the edge's version, never one of the note the file shows.
     let answered = match crate::store::restored::answer_of(conn, write)? {
-        Some((receipt, body)) => receipt.version.map(|version| (receipt, body, version)),
-        None => None,
+        Some((receipt, body)) if receipt.subject == crate::model::Subject::Item => {
+            receipt.version.map(|version| (receipt, body, version))
+        }
+        _ => None,
     };
     let Some((receipt, body, version)) = answered else {
         bound.bases.remove_sent(write);
