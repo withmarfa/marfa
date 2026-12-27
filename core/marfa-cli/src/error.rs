@@ -23,6 +23,14 @@ pub enum CliError {
     #[error("{error}")]
     SecretRefused { error: Box<CliError> },
     #[error(
+        "installed {plugin}, but assigning its connector to a host failed; finish with `{finish}`. The assignment failed: {error}"
+    )]
+    InstalledUnassigned {
+        plugin: String,
+        finish: String,
+        error: Box<CliError>,
+    },
+    #[error(
         "the server's check for new releases is off: turn it on with `marfa config set update_check_enabled true`"
     )]
     ReleaseCheckOff { error: Box<CliError> },
@@ -356,6 +364,7 @@ macro_rules! own_codes {
                     CliError::CatchUp { error, .. }
                 | CliError::BinPartlyEmptied { error, .. }
                 | CliError::SecretRefused { error }
+                | CliError::InstalledUnassigned { error, .. }
                 | CliError::ReleaseCheckOff { error }
                 | CliError::ReleaseCheckRunning { error } => error.code(),
                     CliError::Refused { status, .. } => refused_code(*status),
@@ -450,6 +459,7 @@ impl CliError {
             },
             CliError::CatchUp { error, .. }
             | CliError::BinPartlyEmptied { error, .. }
+            | CliError::InstalledUnassigned { error, .. }
             | CliError::ReleaseCheckOff { error } => error.exit(),
             CliError::Core(core) => match core {
                 CoreError::RenewalFailed(cause) => CliError::from(*cause.clone()).exit(),
@@ -546,6 +556,7 @@ impl CliError {
             CliError::CatchUp { error, .. }
             | CliError::BinPartlyEmptied { error, .. }
             | CliError::SecretRefused { error }
+            | CliError::InstalledUnassigned { error, .. }
             | CliError::ReleaseCheckOff { error }
             | CliError::ReleaseCheckRunning { error } => error.server(),
             CliError::Core(core) => core.answer(),
@@ -580,7 +591,8 @@ impl CliError {
         match self {
             CliError::CatchUp { error, .. }
             | CliError::BinPartlyEmptied { error, .. }
-            | CliError::SecretRefused { error } => error.local(),
+            | CliError::SecretRefused { error }
+            | CliError::InstalledUnassigned { error, .. } => error.local(),
             CliError::Core(core) => core.local(),
             _ => None,
         }
@@ -590,7 +602,8 @@ impl CliError {
         match self {
             CliError::CatchUp { error, .. }
             | CliError::BinPartlyEmptied { error, .. }
-            | CliError::SecretRefused { error } => error.retry_after_seconds(),
+            | CliError::SecretRefused { error }
+            | CliError::InstalledUnassigned { error, .. } => error.retry_after_seconds(),
             CliError::Core(CoreError::RateLimited {
                 retry_after_seconds,
                 ..

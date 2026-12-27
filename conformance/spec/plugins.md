@@ -1924,7 +1924,7 @@ While a plugin's connector key holds no write on a type in its type map, when th
 
 **Reason:** a mapping onto a type that also holds the owner's items opens none of them to the connector unless the owner chose it. Each door answers as it does for a type the key cannot reach, so the connector learns nothing of the owner's items, except that one holds a link it tries to write (`items/link-taken`).
 
-**Tests:** `compliance/connector-reach.test.ts › answers an owner's item of the target type as one the key cannot reach on every door, where the same call on its own item succeeds`, `› refuses it a link an item it cannot read holds, on every door that writes one, without naming that item`, `› mints a connector key holding write on the edge types its connector names, own and shipped, which writes both from its own item and no other`, `› refuses to move the owner's item of its own type into the target type, an item into a type outside its reach, and its own item once the kind is off`, `› writes, reads, lists and clears the agreements of its own items of the mapped type, and skips the owner's`, `› lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`.
+**Tests:** `compliance/connector-reach.test.ts › answers an owner's item of the target type as one the key cannot reach on every door, where the same call on its own item succeeds`, `› refuses it a link an item it cannot read holds, on every door that writes one, without naming that item`, `› mints a connector key holding write on the edge types its connector names, own and shipped, which writes both from its own item and no other`, `› refuses to move the owner's item of its own type into the target type, an item into a type outside its reach, and its own item once the kind is off`, `› writes, reads, lists and clears the agreements of its own items of the mapped type, and skips the owner's`, `› lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`, `› sets, looks up, lists and clears the agreement of its own item on the former target type while a rewrite is open, keeps it through its move, skips it once the request is cleared, and answers it again once the kind is mapped back`.
 
 ### `plugins/reach-create-own-source`
 
@@ -2014,11 +2014,11 @@ When a saved mapping turns a kind off or moves it to another `target_type`, the 
 
 ### `plugins/reach-committed`
 
-When a plugin's connector key writes an item, or writes or clears an agreement through `POST /connectors/{id}/agreements`, the server MUST decide the key's reach on the mapping as it stands in the write that commits it.
+When a plugin's connector key writes an item, or writes or clears an agreement through `POST /connectors/{id}/agreements`, the server MUST decide the key's reach on the mapping and its rewrite requests as they stand in the write that commits it.
 
-**Reason:** a mapping saved while a write waits on the writer decides that write.
+**Reason:** a mapping saved, or a rewrite request cleared, while a write waits on the writer decides that write.
 
-**Tests:** `compliance/connector-reach.test.ts › decides a write held on the writer by the mapping saved while it waited`, `› decides an agreement held on the writer by the mapping saved while it waited`.
+**Tests:** `compliance/connector-reach.test.ts › decides a write held on the writer by the mapping saved while it waited`, `› decides an agreement held on the writer by the mapping saved while it waited`, `› decides an agreement on the former target type held on the writer by the rewrite request cleared while it waited`.
 
 ### `plugins/reach-not-in-map`
 
@@ -2030,9 +2030,17 @@ When the server answers a plugin's connector key, the server MUST answer its `ty
 
 While a rewrite request the connector has not cleared names an enabled kind, when the plugin's connector key reads an item of a type that kind was mapped onto before (`plugins/mapping-former-target`) whose `source` is its own, on a door that `plugins/reach-read-own` or `plugins/reach-list-own` names, the server MUST answer it as `plugins/reach-read-own` and `plugins/reach-list-own` answer an item of a mapped target type.
 
-**Reason:** the connector finds its items where the kind was mapped before so that it can move them onto the kind's target. The owner's items of the type, and another source's, stay out of reach (`plugins/reach-target-other-source`), and so do the agreements of its own items there (`connectors/agreements-skip-unreadable`), which it keeps only on a type it writes.
+**Reason:** the connector finds its items where the kind was mapped before so that it can move them onto the kind's target. The owner's items of the type, and another source's, stay out of reach (`plugins/reach-target-other-source`).
 
 **Tests:** `compliance/connector-reach.test.ts › lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`.
+
+### `plugins/reach-former-agreements`
+
+While a rewrite request the connector has not cleared names an enabled kind, when the plugin's connector key sends `POST /connectors/{id}/agreements`, `POST /connectors/{id}/agreements/lookup` or `GET /connectors/{id}/agreements` and an id it names or an agreement it reads is for an item of a type that kind was mapped onto before whose `source` is its own, the server MUST answer that item as `plugins/reach-agreements-own` answers an item of a mapped target type.
+
+**Reason:** an agreement is the connector's own record, and it tells the connector how an item stands with its service, so that an item both sides agree on moves with the rest. The connector also sets and clears one there, because the owner can trash or restore an item that waits, and the connector carries that to its service. The items themselves stay as `plugins/reach-former-other-write` leaves them.
+
+**Tests:** `compliance/connector-reach.test.ts › sets, looks up, lists and clears the agreement of its own item on the former target type while a rewrite is open, keeps it through its move, skips it once the request is cleared, and answers it again once the kind is mapped back`, `› decides an agreement on the former target type held on the writer by the rewrite request cleared while it waited`, `compliance/connector-reach-owner.test.ts › opens none of the owner's items on a former target type to an open rewrite, their agreements included, though the choice was on there and is on for another kind`.
 
 ### `plugins/reach-former-move`
 
@@ -2056,7 +2064,7 @@ When the connector clears the last rewrite request naming a kind (`plugins/rewri
 
 **Reason:** a cleared request says the move is done, so the reach it opened ends with it.
 
-**Tests:** `compliance/connector-reach.test.ts › lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`.
+**Tests:** `compliance/connector-reach.test.ts › lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`, `› sets, looks up, lists and clears the agreement of its own item on the former target type while a rewrite is open, keeps it through its move, skips it once the request is cleared, and answers it again once the kind is mapped back`.
 
 ### `plugins/reach-owner-source`
 
@@ -2086,7 +2094,7 @@ While a plugin's connector key's mapping holds an enabled kind with `owner_items
 
 When a saved mapping turns `owner_items` off, or turns off or moves the kind that held it, the server MUST answer every later read and write of the plugin's connector key to one of the owner's items of that type as it does where `owner_items` was never turned on, unless another enabled kind of that mapping holds it on that type.
 
-**Tests:** `compliance/connector-reach-owner.test.ts › ends the reach at once when the choice is turned off, and when the owner moves the item to another type`.
+**Tests:** `compliance/connector-reach-owner.test.ts › ends the reach at once when the choice is turned off, and when the owner moves the item to another type`, `› opens none of the owner's items on a former target type to an open rewrite, their agreements included, though the choice was on there and is on for another kind`.
 
 ### `plugins/reach-owner-per-plugin`
 

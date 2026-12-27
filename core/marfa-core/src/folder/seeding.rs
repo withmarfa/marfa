@@ -92,7 +92,7 @@ impl Folder {
             let Some(row) = crate::store::queued_write(&conn, &queued.id)? else {
                 continue;
             };
-            if !matches!(row.verdict, None | Some(Verdict::Blocked)) {
+            if !row.writes_item() || !matches!(row.verdict, None | Some(Verdict::Blocked)) {
                 continue;
             }
             live = true;
