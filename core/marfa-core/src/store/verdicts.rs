@@ -633,6 +633,9 @@ pub fn release_tracking_instance_changes(
             ],
         )?;
     }
+    if refused_by_dependency {
+        crate::folder::state::wait_on_released(conn, id)?;
+    }
     let rows = kind.parse::<WriteKind>()?.rows();
     // `device/restored-release-fresh-key`: the server keeps the refusal under the key.
     if verdict == Some(Verdict::Blocked)

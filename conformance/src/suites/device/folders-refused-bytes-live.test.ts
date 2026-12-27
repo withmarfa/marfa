@@ -69,6 +69,25 @@ const refusal = (status: number, code: string) => ({
   body: { error: { code, message: "Not taken." } },
 });
 
+/** An answer the device cannot read, the fifth of which sets a write aside as dead. */
+const unreadable = { status: 200, body: { hello: "portal" } };
+
+/** Pushes until the write of `kind` is dead, then releases it. */
+async function releaseOnceDead(folder: CliFolder, kind: string) {
+  const dead = async () =>
+    value(await folder.device().queue()).find(
+      (row) => row.kind === kind && row.verdict === "dead",
+    );
+  for (let pushes = 0; pushes < 6 && !(await dead()); pushes++) {
+    value(await folder.push());
+  }
+  const write = await dead();
+  expect(write, `the witness: the ${kind} is dead`).toBeDefined();
+  return async () => {
+    value(await folder.device().text(["release", write!.id]));
+  };
+}
+
 describe("a folder whose server refuses a picture's new bytes", () => {
   it.each([
     // Scripted: no real answer is known that refuses a changed file's upload for good.
@@ -171,6 +190,91 @@ describe("a folder whose server refuses a picture's new bytes", () => {
       expect(shown()).toBe("later");
       expect(await status()).toMatchObject({ status: "in_step" });
       expect((await status())?.flag).toBeUndefined();
+    },
+    TIMEOUT,
+  );
+
+  it.each([{ answer: "takes" }, { answer: "refuses" }])(
+    "settles a picture by the answer the server gives once its dead upload is released, which $answer the change",
+    async ({ answer }) => {
+      const { w, folder, save, shown, status, changeElsewhere } =
+        await pictureIn("folder-released-bytes");
+      save("mine");
+      w.answerInstead((method, asked) =>
+        method === "POST" && asked === "/blobs" ? unreadable : undefined,
+      );
+      const release = await releaseOnceDead(folder, "upload_blob");
+      expect((await status())?.flag, "the witness").toBe("refused");
+      w.answerInstead((method) =>
+        answer === "refuses" && method === "PATCH"
+          ? refusal(422, "validation_error")
+          : undefined,
+      );
+      await release();
+      value(await folder.push());
+      w.answerInstead(() => undefined);
+
+      if (answer === "refuses") {
+        expect(await status()).toMatchObject({
+          status: "held",
+          flag: "refused",
+          reason: expect.stringContaining("validation_error: ") as string,
+        });
+        return;
+      }
+      expect((await status())?.flag).toBeUndefined();
+      await changeElsewhere("last");
+      value(await folder.push());
+      expect(shown()).toBe("last");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "settles a note by the answers once its dead create and the edit behind it are released",
+    async () => {
+      const w = await world("folder-released-note");
+      const made = await w.client().createFolder({
+        title: "released-note",
+        query: { types: ["core.note"] },
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      const base = tempFolder("marfa-released-note-");
+      const folder = new CliFolder(join(base, "Home"), {
+        binary: requireBinary(),
+        url: w.url,
+        key: w.original.workingKey,
+        registry: join(base, "folders.json"),
+      });
+      value(await folder.add(made.data.item.id));
+      const path = join(folder.dir, "Note.md");
+      const status = async () =>
+        value(await folder.status()).files.find(
+          (file) => file.path === "Note.md",
+        );
+      w.answerInstead((method, asked) =>
+        method === "POST" && asked === "/items" ? unreadable : undefined,
+      );
+      writeFileSync(path, "one\n");
+      value(await folder.push());
+      writeFileSync(path, `${readFileSync(path, "utf8")}mine\n`);
+      const release = await releaseOnceDead(folder, "create_item");
+      expect((await status())?.flag, "the witness").toBe("refused");
+      w.answerInstead(() => undefined);
+      await release();
+      value(await folder.push());
+
+      expect((await status())?.flag).toBeUndefined();
+      const id = (await status())!.item_id!;
+      const held = (await w.client().getItem(id)).data!.item;
+      expect(held.properties.body).toContain("mine");
+      const edited = await w.client().updateItem(id, {
+        properties: { body: "theirs\n" },
+        version: held.version,
+      });
+      expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+      value(await folder.push());
+      expect(readFileSync(path, "utf8")).toContain("theirs");
     },
     TIMEOUT,
   );

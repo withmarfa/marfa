@@ -1465,6 +1465,29 @@ pub(crate) fn let_go_of_refused(conn: &Connection, write: &str) -> Result<(), Co
     Ok(())
 }
 
+/// Has each file that holds the refusal of `write`, which was never sent, wait for its answer again. Call in the transaction that releases it.
+pub(crate) fn wait_on_released(conn: &Connection, write: &str) -> Result<(), CoreError> {
+    for mut record in records_refused(conn)? {
+        let writes = &mut record.bound.writes;
+        let Some(at) = writes
+            .refused
+            .iter()
+            .position(|refused| refused.write.as_deref() == Some(write))
+        else {
+            continue;
+        };
+        let refused = writes.refused.remove(at);
+        writes.queued.push(Queued {
+            id: write.into(),
+            save: refused.save,
+            line: None,
+            default: matches!(refused.change, Change::DefaultEdge { .. }),
+        });
+        record.keep_writes(conn)?;
+    }
+    Ok(())
+}
+
 pub fn bound_to_lost_items(conn: &Connection) -> Result<Vec<String>, CoreError> {
     let mut statement = conn.prepare(
         "SELECT path FROM folder_files WHERE item_id NOT IN (SELECT id FROM items) ORDER BY path",
