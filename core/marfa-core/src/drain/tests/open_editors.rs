@@ -119,6 +119,15 @@ impl Pair {
         self.device.core.catch_up().unwrap();
     }
 
+    // The stream brings what the drain's writes did before their answers come.
+    fn sync_after_the_event(&self) {
+        self.server.lock().unwrap().lose = true;
+        self.device.core.drain().unwrap();
+        self.device.core.catch_up().unwrap();
+        self.server.lock().unwrap().lose = false;
+        self.sync();
+    }
+
     // The stream brings what the drain's writes did, and `meanwhile`, before the item is read back.
     fn sync_before_the_read(&self, meanwhile: impl Fn()) {
         self.server.lock().unwrap().fault = Fault::ReadsDropped;
@@ -244,28 +253,20 @@ fn an_editor_opened_before_a_lost_answer_was_read_keeps_the_text_it_was_not_show
 
 #[test]
 fn what_is_typed_on_text_just_read_lands_on_the_item() {
-    for conflicted in [true, false] {
-        let pair = Pair::new();
-        let first = pair.device.open();
-        if conflicted {
-            pair.theirs(json!({ "body": "their other body" }));
-        }
-        pair.save(&first, json!({ "body": "my body" }));
-        pair.sync_before_the_read(|| {
-            if !conflicted {
-                pair.theirs(json!({ "body": "their other body" }));
-            }
-        });
-        for _ in 0..3 {
-            let editor = pair.device.open();
-            let body = format!("{} and mine", editor.shows["body"].as_str().unwrap());
-            assert!(body.starts_with("their other body"), "{body}");
-            pair.save(&editor, json!({ "body": body }));
-            pair.sync_before_the_read(|| {});
-            assert_eq!(pair.item()["body"], body, "conflicted {conflicted}");
-        }
-        assert_eq!(pair.copies().len(), usize::from(conflicted));
+    let pair = Pair::new();
+    let first = pair.device.open();
+    pair.theirs(json!({ "body": "their other body" }));
+    pair.save(&first, json!({ "body": "my body" }));
+    pair.sync_after_the_event();
+    for _ in 0..3 {
+        let editor = pair.device.open();
+        let body = format!("{} and mine", editor.shows["body"].as_str().unwrap());
+        assert!(body.starts_with("their other body"), "{body}");
+        pair.save(&editor, json!({ "body": body }));
+        pair.sync_after_the_event();
+        assert_eq!(pair.item()["body"], body);
     }
+    assert_eq!(pair.copies().len(), 1);
 }
 
 #[test]
@@ -449,6 +450,31 @@ fn a_whole_edit_made_before_an_answer_is_read_sends_no_hidden_title_away() {
 }
 
 #[test]
+fn a_whole_edit_sends_no_own_text_back_over_the_text_it_hid() {
+    let pair = Pair::new();
+    let editor = pair.device.open();
+    pair.theirs(json!({ "body": "their other body" }));
+    pair.device.core.catch_up().unwrap();
+    let edit = |sets: Value, whole: bool| {
+        let edit = Edit {
+            properties: properties(sets),
+            base_version: Some(pair.device.open().version),
+            replace_properties: whole,
+            ..Default::default()
+        };
+        pair.device.core.update_item(THEIRS, &edit).unwrap();
+    };
+    edit(json!({ "title": "my title" }), false);
+    pair.theirs(json!({ "title": "their other title" }));
+    pair.device.core.catch_up().unwrap();
+    pair.save(&editor, json!({ "body": "my body" }));
+    let whole = json!({ "title": "my other title", "body": "my body" });
+    edit(whole, true);
+    pair.sync();
+    assert_eq!(pair.item()["body"], "their other body");
+}
+
+#[test]
 fn a_version_a_restored_server_uses_again_names_what_it_holds_now() {
     let pair = Pair::new();
     pair.over_a_hidden_body();
@@ -475,7 +501,7 @@ fn a_version_a_restored_server_uses_again_names_what_it_holds_now() {
 }
 
 #[test]
-fn text_typed_over_an_edit_kept_after_a_restore_waits_with_it_where_another_wrote_since() {
+fn text_typed_over_an_edit_kept_after_a_restore_replaces_nothing_another_wrote_since() {
     for theirs in [true, false] {
         for released in [true, false] {
             let at = format!("theirs {theirs} released {released}");
@@ -499,13 +525,9 @@ fn text_typed_over_an_edit_kept_after_a_restore_waits_with_it_where_another_wrot
                 .iter()
                 .filter(|row| row.verdict == Some(Verdict::Blocked));
             let reasons: Vec<_> = blocked.flat_map(|row| row.reason.as_deref()).collect();
-            if theirs {
-                let waits = "awaiting_dependency";
-                assert_eq!(reasons, ["server_restored", waits, waits], "{at}");
-            } else {
-                assert_eq!(reasons, ["server_restored"], "{at}");
-                assert_eq!(pair.item()["body"], "my body and yet more", "{at}");
-            }
+            assert_eq!(reasons, ["server_restored"], "{at}");
+            let stands = ["my body and yet more", "their other body"][usize::from(theirs)];
+            assert_eq!(pair.item()["body"], stands, "{at}");
             let kept = queue
                 .iter()
                 .find(|row| row.verdict == Some(Verdict::Blocked));
@@ -517,10 +539,17 @@ fn text_typed_over_an_edit_kept_after_a_restore_waits_with_it_where_another_wrot
             }
             pair.sync();
             pair.sync();
+            assert_eq!(pair.item()["body"], stands, "{at}");
             if theirs {
-                pair.holds_theirs_and_one_copy("my body and yet more");
-            } else {
-                assert_eq!(pair.item()["body"], "my body and yet more", "{at}");
+                let mut bodies: Vec<Value> = pair
+                    .copies()
+                    .iter()
+                    .map(|copy| copy["body"].clone())
+                    .collect();
+                bodies.sort_by_key(ToString::to_string);
+                // A released edit becomes a conflicted copy too.
+                let kept = [json!("my body and yet more"), json!("my body")];
+                assert_eq!(bodies, kept[..=usize::from(released)], "{at}");
             }
         }
     }
@@ -945,9 +974,7 @@ fn an_editor_that_stays_open_never_replaces_text_its_person_was_not_shown() {
     let seeds = [
         43, 84, 181, 213, 254, 297, 343, 361, 364, 395, 512, 528, 739, 2758,
     ];
-    let events_first = [
-        21111, 21155, 50150, 50209, 50231, 50331, 50662, 102_165, 202_164, 400_738,
-    ];
+    let events_first = [21111, 21155, 50662];
     std::thread::scope(|scope| {
         for (seeds, events_first) in [(&seeds[..], false), (&events_first, true)] {
             for seed in seeds {

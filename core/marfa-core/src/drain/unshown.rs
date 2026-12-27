@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::settle::{follow_copy, sent_value};
 use crate::Result;
-use crate::model::{BlockedReason, Edit, Item, ItemState, QueuedWrite, WriteKind};
+use crate::model::{Edit, Item, ItemState, QueuedWrite, WriteKind};
 use crate::store;
 use crate::wire::WireItem;
 
@@ -387,52 +387,6 @@ pub(crate) fn typed_over(
         waited: copy.is_none() && named <= 0,
         copy,
     }))
-}
-
-// `queue-and-verdicts/restored-edit-holds`
-pub(super) fn waits_with_kept(conn: &Connection, edit: &QueuedWrite) -> Result<bool> {
-    let (WriteKind::UpdateItem, Some(item)) = (edit.kind, edit.item_id.as_deref()) else {
-        return Ok(false);
-    };
-    if !store::restored::edit_kept(conn, item)? {
-        return Ok(false);
-    }
-    let beneath = store::beneath_item(conn, item)?;
-    // Each property a kept edit still changes, at the value it was made on.
-    let mut kept = Properties::new();
-    let mut held: Vec<String> = Vec::new();
-    for row in store::waiting_writes_for_item(conn, item)? {
-        if row.kind != WriteKind::UpdateItem {
-            continue;
-        }
-        if row.blocked_reason() == Some(BlockedReason::ServerRestored) {
-            let read: Value = store::read_of(conn, &row.id)?
-                .map(|read| serde_json::from_str(&read))
-                .transpose()?
-                .unwrap_or_default();
-            let read = read["properties"].as_object().cloned().unwrap_or_default();
-            let (sets, clears) = store::open_changes(conn, &row, &read)?;
-            for key in sets.keys().chain(&clears) {
-                kept.insert(key.clone(), read.get(key).cloned().unwrap_or_default());
-            }
-            continue;
-        }
-        // An edit with no recorded read names the version it was read at, so the server judges it.
-        let changes = changes(conn, &row.id)?.unwrap_or_default();
-        let waits = changes.iter().any(|Change { key, was, .. }| {
-            let now = beneath.as_ref().and_then(|held| held.properties.get(key));
-            let now = now.unwrap_or(&Value::Null);
-            let kept = kept.get(key);
-            held.contains(key) || kept.is_some_and(|on| !same(now, on) && !same(now, was))
-        });
-        if row.id == edit.id {
-            return Ok(waits);
-        }
-        if waits {
-            held.extend(changes.into_iter().map(|change| change.key));
-        }
-    }
-    Ok(false)
 }
 
 fn waiting_text(

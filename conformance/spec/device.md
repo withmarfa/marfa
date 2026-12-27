@@ -1266,11 +1266,11 @@ When an event carries the version and the `updated_at` of the item the copy hold
 
 ### `device/catch-up-own-conflict`
 
-Where a store follows no folder, while an edit of an item that a device sent is unanswered, when an `item.updated` event gives the item at a later version and otherwise as the copy holds it beneath the edit, a device MUST NOT show the item at that version until the edit is answered.
+Where a store follows no folder, while an edit of an item that a device sent is unanswered, when an `item.updated` event gives the item at a later version and otherwise as the copy holds it beneath the edit, a device MUST NOT take that version from the event.
 
 **Reason:** the server answers an edit in conflict by raising the item's version and leaving its content alone, and the event can come before the answer. Taken then, that version would show the edit's text, and show the item without it once the answer came, and a save that names it could not be told to go on from either.
 
-**Tests:** `device/open-editor-live.test.ts › lands what is typed on text just read, where the event of a write came before its answer or before the device read its item back`.
+**Tests:** `device/open-editor-live.test.ts › lands what is typed on text just read, where the event of a write came before its answer`.
 
 ### `device/server-item-order`
 

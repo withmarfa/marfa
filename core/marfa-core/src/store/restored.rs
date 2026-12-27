@@ -3680,16 +3680,6 @@ pub(crate) fn behind_refused_copy(conn: &Connection, row: &QueuedWrite) -> Resul
     )?)
 }
 
-pub(crate) fn edit_kept(conn: &Connection, item: &str) -> Result<bool, CoreError> {
-    Ok(conn.query_row_cached(
-        "SELECT EXISTS (SELECT 1 FROM queue
-                         WHERE item_id = ?1 AND kind = 'update_item' AND verdict = 'blocked'
-                           AND reason = ?2)",
-        params![item, BlockedReason::ServerRestored.as_str()],
-        |row| row.get(0),
-    )?)
-}
-
 pub(crate) fn set_phase(conn: &Connection, write_id: &str, phase: Phase) -> Result<(), CoreError> {
     if phase == Phase::Copy
         && !waits_as_copy(conn, write_id)?

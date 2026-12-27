@@ -163,53 +163,41 @@ it("sends a save from an editor that showed this device's own text over another 
   }
 }, 60_000);
 
-it("lands what is typed on text just read, where the event of a write came before its answer or before the device read its item back", async () => {
-  let missing: "answer" | "read" | undefined;
+it("lands what is typed on text just read, where the event of a write came before its answer", async () => {
+  let lose = false;
   const proxy = await createProxy(
     apiUrl,
     () => "pass",
-    () => (missing === "answer" ? "lose" : "pass"),
-    () => (missing === "read" ? "drop" : "pass"),
+    () => (lose ? "lose" : "pass"),
   );
   proxies.push(proxy);
-  for (const [conflicted, late] of [
-    [true, "answer"],
-    [true, "read"],
-    [false, "read"],
-  ] as const) {
-    const at = `conflicted ${String(conflicted)}, late ${late}`;
-    const open = await opened(proxy.url);
-    const { device, id } = open;
-    const sent = async (meanwhile?: () => Promise<void>) => {
-      missing = late;
-      expect(value(await device.drain()).unavailable, at).not.toBeNull();
-      await meanwhile?.();
-      missing = undefined;
-      value(await device.catchUp());
-    };
-    const other = () => theirs(id, { body: "theirs" });
-    if (conflicted) await other();
-    await save(open, { body: "mine" });
-    await sent(conflicted ? undefined : other);
-    if (late === "answer") {
-      const shown = value(await device.get(id));
-      expect(shown.properties.body).toBe("mine");
-      expect(shown.version).toBe((await served(id)).version - 1);
-    }
-    await drained(device);
+  const open = await opened(proxy.url);
+  const { device, id } = open;
+  const sent = async () => {
+    lose = true;
+    expect(value(await device.drain()).unavailable).not.toBeNull();
+    lose = false;
+    value(await device.catchUp());
+  };
+  await theirs(id, { body: "theirs" });
+  await save(open, { body: "mine" });
+  await sent();
+  const shown = value(await device.get(id));
+  expect(shown.properties.body).toBe("mine");
+  expect(shown.version).toBe((await served(id)).version - 1);
+  await drained(device);
 
-    let body = "theirs";
-    for (let nth = 1; nth <= 3; nth += 1) {
-      const { version, properties } = value(await device.get(id));
-      expect(properties.body, at).toBe(body);
-      body = `${body} and mine`;
-      await save({ ...open, version }, { body });
-      await sent();
-      await drained(device);
-      expect((await served(id)).properties.body, at).toBe(body);
-    }
-    expect(await copies(device), at).toHaveLength(conflicted ? 1 : 0);
+  let body = "theirs";
+  for (let nth = 1; nth <= 3; nth += 1) {
+    const { version, properties } = value(await device.get(id));
+    expect(properties.body).toBe(body);
+    body = `${body} and mine`;
+    await save({ ...open, version }, { body });
+    await sent();
+    await drained(device);
+    expect((await served(id)).properties.body).toBe(body);
   }
+  expect(await copies(device)).toHaveLength(1);
 }, 60_000);
 
 it("keeps a save in a new conflicted copy once the one that kept its text is in the bin or purged", async () => {

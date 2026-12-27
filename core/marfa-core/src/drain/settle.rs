@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
 
 use super::address::Shape;
@@ -30,8 +29,6 @@ pub(super) struct AnsweredAt<'a> {
     /// The fingerprint of `version`, as the answer gave it.
     pub(super) print: Option<String>,
     pub(super) landed: Option<Landed>,
-    // `typed_on_the_server`
-    pub(super) fresh: HashSet<String>,
 }
 
 // A create landed by its natural key on an item it may not have made.
@@ -120,9 +117,7 @@ pub(super) fn move_edits_behind(
                     };
                 if onto {
                     version
-                } else if !at.fresh.contains(&id)
-                    && let Some(back) = back_to(conn, row, &id, base)?
-                {
+                } else if let Some(back) = back_to(conn, row, &id, base)? {
                     back
                 } else {
                     continue;
@@ -362,47 +357,12 @@ pub(super) fn move_edits_back(conn: &rusqlite::Connection, row: &QueuedWrite) ->
         return Ok(());
     }
     let print = store::base_fingerprint(conn, &row.id)?;
-    let fresh = typed_on_the_server(conn, row, subject)?;
     for (id, base) in store::edits_behind(conn, row, subject)? {
-        if !fresh.contains(&id)
-            && let Some(back) = back_to(conn, row, &id, base)?
-        {
+        if let Some(back) = back_to(conn, row, &id, base)? {
             store::move_edit_printed(conn, &id, back, None, print.as_deref())?;
         }
     }
     Ok(())
-}
-
-// The edits behind `row`, once answered, that were typed on the server's item: the stream can bring that before the answer is taken. Call before any edit goes to the conflicted copy, which notes where it was shown.
-fn typed_on_the_server(
-    conn: &rusqlite::Connection,
-    row: &QueuedWrite,
-    subject: &str,
-) -> Result<HashSet<String>> {
-    let mut typed = HashSet::new();
-    let answered = store::queued_write(conn, &row.id)?.is_some_and(|row| !store::waits(&row));
-    if !answered
-        || row.kind != WriteKind::UpdateItem
-        || store::refused_when_moved(conn, &row.id)?
-        || store::restored::in_folder(conn)?
-    {
-        return Ok(typed);
-    }
-    let mut over: Vec<store::ShownOver> = Vec::new();
-    for (id, base) in store::edits_behind(conn, row, subject)? {
-        let Some((base, edit)) = base.zip(store::queued_write(conn, &id)?) else {
-            continue;
-        };
-        if Some(base) <= row.base_version
-            || over.iter().any(|own| own.at(base))
-            || !store::own_text_at(conn, subject, base)?.is_empty()
-        {
-            over.extend(store::shown_over(conn, &edit)?);
-        } else {
-            typed.insert(id);
-        }
-    }
-    Ok(typed)
 }
 
 /// An edit sharing a property with `row` took that value from `row`, not
@@ -808,7 +768,6 @@ pub(super) fn settle_success(
                                 made,
                                 print: Some(parsed.edge.fingerprint()),
                                 landed: None,
-                                fresh: HashSet::new(),
                             },
                         )?;
                         store::move_edge_deletes_behind(tx, row, &parsed.edge)?;
@@ -924,7 +883,6 @@ pub(super) fn land_item_answer(
         take_answered_edges(conn, &parsed.item)?;
         create_edges::owe(conn, row, &parsed.item)?;
     }
-    let fresh = typed_on_the_server(conn, row, &parsed.item.id)?;
     if verdict == Verdict::Conflicted && row.kind == WriteKind::UpdateItem {
         move_edits_to_copy(conn, row, parsed)?;
     }
@@ -940,7 +898,6 @@ pub(super) fn land_item_answer(
             made,
             print: parsed.item.fingerprint(),
             landed,
-            fresh,
         },
     )?;
     if matches!(verdict, Verdict::Accepted | Verdict::Merged) {

@@ -112,6 +112,9 @@ fn noted(conn: &Connection, item: &str) -> Result<Vec<OwnText>, CoreError> {
 }
 
 fn keep(conn: &Connection, item: &str, noted: &[OwnText]) -> Result<(), CoreError> {
+    if noted.is_empty() {
+        return Ok(());
+    }
     let noted = serde_json::to_string(noted)?;
     meta_set(conn, &format!("{OWN_TEXT}{item}"), &noted)
 }

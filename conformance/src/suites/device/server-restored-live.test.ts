@@ -233,7 +233,7 @@ describe("a server restored behind work this device sent it", () => {
   );
 
   it(
-    "holds what is typed over a restored edit's text until the person decides on that edit where another writer changed the text since, and sends it otherwise",
+    "keeps what is typed over a restored edit's text in a conflicted copy where another writer changed the text since, and sends it to the item otherwise",
     async () => {
       const w = await world("restored-typed-over");
       const ids: string[] = [];
@@ -260,8 +260,8 @@ describe("a server restored behind work this device sent it", () => {
       await w.restore(image);
       expect(expired(await w.device.catchUp())).toBe("copy_expired");
       value(await w.device.hydrate(["core.note"], "library"));
-      const kept = await queue(w.device);
-      expect(kept.map((row) => row.reason)).toEqual(
+      const blocked = await queue(w.device);
+      expect(blocked.map((row) => row.reason)).toEqual(
         ids.map(() => "server_restored"),
       );
       const alone = ids[2] ?? "";
@@ -288,9 +288,7 @@ describe("a server restored behind work this device sent it", () => {
         );
         expect(writes.map((row) => [row.verdict, row.reason])).toEqual([
           ["blocked", "server_restored"],
-          id === alone
-            ? ["accepted", null]
-            : ["blocked", "awaiting_dependency"],
+          [id === alone ? "accepted" : "conflicted", null],
           ["accepted", null],
           ["accepted", null],
         ]);
@@ -301,7 +299,7 @@ describe("a server restored behind work this device sent it", () => {
       }
 
       const [released, withdrawn] = changed.map(
-        (id) => kept.find((row) => row.item_id === id)?.id ?? "",
+        (id) => blocked.find((row) => row.item_id === id)?.id ?? "",
       );
       value(await w.device.release({ id: released ?? "" }));
       value(await w.device.withdraw(withdrawn ?? ""));
@@ -314,11 +312,13 @@ describe("a server restored behind work this device sent it", () => {
       const copies = (await queue(w.device))
         .map((row) => row.conflicted_copy_id)
         .filter((id) => typeof id === "string");
-      expect(copies).toHaveLength(changed.length);
+      const kept = [];
       for (const id of copies) {
         const copy = await w.client().getItem(id);
-        expect(copy.data.item.properties.body).toBe("mine and more");
+        kept.push(copy.data.item.properties.body);
       }
+      // The released edit becomes a conflicted copy too.
+      expect(kept.sort()).toEqual(["mine", "mine and more", "mine and more"]);
     },
     TIMEOUT,
   );
