@@ -449,7 +449,16 @@ pub async fn install(
                 || items::thinning::instance_policy(unit.tx(), &seeds),
                 &unit.at,
             )?;
-            edge_types::install(unit, &catalog, &bundle_objects(&bundle, "edge_types"))?;
+            edge_types::install(
+                unit,
+                &catalog,
+                &name,
+                &bundle_objects(&bundle, "edge_types"),
+                &held
+                    .as_ref()
+                    .map(|held| bundle_objects(&held.manifest, "edge_types"))
+                    .unwrap_or_default(),
+            )?;
             let before = catalog::current(&cache, unit.tx(), Snapshot::Pending)?;
             types::write::write_install(unit, &cache, &before, plan, &origin)?;
             let after = catalog::current(&cache, unit.tx(), Snapshot::Pending)?;

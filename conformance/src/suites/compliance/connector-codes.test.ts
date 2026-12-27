@@ -210,7 +210,7 @@ describe("a revoked key", () => {
     const successorRegistration = await next.registerConnector({
       name: `${ctx.runId} successor`,
     });
-    expect(successorRegistration.status).toBe(201);
+    expect(successorRegistration.status).toBe(200);
     stateful.push(successorRegistration.data.id);
     expect(
       (await next.getConnectorState(successorRegistration.data.id)).data.state,

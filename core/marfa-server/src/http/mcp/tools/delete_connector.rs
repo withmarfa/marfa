@@ -18,8 +18,7 @@ const ROOM: usize = ANSWER_BUDGET_CHARS - 4_000;
 
 const DELETE_NEXT: &str = "Nothing has been deleted. Deleting cannot be undone. Show the person what would be deleted and ask them; only if they agree, call marfa_delete_connector again with this id and confirm.";
 const COUNTED: &str = "Runs and handled deliveries are counted as they stand now. A running connector adds more, and the confirmation does not cover them: deleting removes every run and handled delivery there is when it happens.";
-const KEPT_CURRENT: &str = "The source's state and agreements outlive the registration, so a connector that registers again for this source picks them up. Clear them with part \"state\".";
-const KEPT_OLD: &str = "This is not the source's current registration, so it holds none of the source's inbound endpoints or deliveries, and they stay. The source's state and agreements stay too.";
+const KEPT: &str = "The source's state and agreements outlive the registration, so a connector that registers again for this source picks them up. Clear them with part \"state\".";
 const DELETED_NEXT: &str = "Deleted. The registration and its runs are gone, with everything the preview listed under goes_with.";
 const DELETE_REPEATED: &str =
     "This confirmation already deleted this connector. This call changed nothing.";
@@ -41,7 +40,7 @@ pub fn definition() -> Definition {
     Definition {
         name: NAME,
         title: "Delete a connector or clear its state",
-        description: "Use to delete a connector's registration, with its runs and, for the source's current registration, its inbound endpoints and deliveries. With part \"state\", clears the source's state, problems and agreements instead, so the connector starts over. The first call only previews; show the person and ask. Only if they agree, call again with the same id and part and confirm. A confirmation works once, for this credential only. This cannot be undone.",
+        description: "Use to delete a connector's registration, with its runs, its inbound endpoints and their deliveries. With part \"state\", clears the source's state, problems and agreements instead, so the connector starts over. The first call only previews; show the person and ask. Only if they agree, call again with the same id and part and confirm. A confirmation works once, for this credential only. This cannot be undone.",
         input: json!({
             "type": "object",
             "properties": {
@@ -68,8 +67,6 @@ pub fn definition() -> Definition {
                     "read_only_types_left_out": { "type": "integer",
                         "description": "Declared types beyond what the answer holds." },
                 } },
-                "current": { "type": "boolean",
-                    "description": "Whether this is the source's current registration, which holds its inbound endpoints." },
                 "goes_with": { "type": "object", "properties": {
                     "endpoints": { "type": "array", "items": { "type": "object" } },
                     "endpoints_left_out": { "type": "integer" },
@@ -118,20 +115,17 @@ fn deletion_body(
     let room = ROOM.saturating_sub(json_length(&summary));
     let mut body = Map::new();
     body.insert("connector".into(), summary);
-    body.insert("current".into(), deletion.held.is_some().into());
+    body.insert("kept".into(), KEPT.into());
+    let held = deletion.held;
+    let (unhandled, handled) = (held.unhandled(), held.handled);
+    let (endpoints, left_out) = fit_list(held.endpoints, room);
     let mut goes_with = Map::new();
-    if let Some(held) = deletion.held {
-        let (endpoints, left_out) = fit_list(held.endpoints.clone(), room);
-        goes_with.insert("endpoints".into(), Value::Array(endpoints));
-        if left_out > 0 {
-            goes_with.insert("endpoints_left_out".into(), left_out.into());
-        }
-        goes_with.insert("unhandled_deliveries".into(), held.unhandled().into());
-        goes_with.insert("handled_deliveries".into(), held.handled.into());
-        body.insert("kept".into(), KEPT_CURRENT.into());
-    } else {
-        body.insert("kept".into(), KEPT_OLD.into());
+    goes_with.insert("endpoints".into(), Value::Array(endpoints));
+    if left_out > 0 {
+        goes_with.insert("endpoints_left_out".into(), left_out.into());
     }
+    goes_with.insert("unhandled_deliveries".into(), unhandled.into());
+    goes_with.insert("handled_deliveries".into(), handled.into());
     goes_with.insert("runs".into(), deletion.runs.into());
     body.insert("goes_with".into(), Value::Object(goes_with));
     body.insert(

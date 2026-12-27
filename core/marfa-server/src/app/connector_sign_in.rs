@@ -516,6 +516,12 @@ pub(super) fn mark_refused(tx: &Transaction<'_>, plugin: &str, word: &str, at: &
     Ok(())
 }
 
+pub(super) fn clear_refusal(tx: &Transaction<'_>, plugin: &str) -> Result<()> {
+    tx.prepare_cached("DELETE FROM connector_sign_in_refusals WHERE plugin = ?1")?
+        .execute([plugin])?;
+    Ok(())
+}
+
 pub(crate) async fn refused(app: &App) -> Result<Vec<(String, String)>> {
     app.db
         .read(|tx| {
@@ -907,10 +913,7 @@ pub async fn callback(
             match &stored {
                 Ok(()) => {
                     end(tx, &id, None, &unit.at)?;
-                    tx.execute(
-                        "DELETE FROM connector_sign_in_refusals WHERE plugin = ?1",
-                        [&plugin],
-                    )?;
+                    clear_refusal(tx, &plugin)?;
                     unit.audit_also(SIGNED_IN, "plugin", &plugin, None)?;
                 }
                 Err(failure) => record_failure(unit, &id, &plugin, failure)?,
