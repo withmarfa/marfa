@@ -18,8 +18,9 @@ use marfa_rules::sign_in::OWNER_SCOPES;
 use crate::cleartext;
 use crate::credentials::{self, Kept};
 use crate::error::CliError;
-use crate::remote::Remote;
+use crate::held_signals::HeldSignals;
 use crate::remote::request::Request;
+use crate::remote::{Remote, renewal};
 
 pub const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
@@ -406,7 +407,10 @@ fn refresh_locked(origin: &str, refused: Option<&str>) -> Result<Kept, CliError>
     // refresh token spent with no new pair, so the root is checked first.
     Remote::public_at(origin)?.hold_root()?;
     cleartext::guard(&token_endpoint);
-    let door = Remote::public_at(&token_endpoint)?;
+    let (door, sent) = renewal::door(&token_endpoint)?;
+    // The server spends the kept refresh token when it answers, so a signal
+    // waits until what it answered is kept.
+    let _signals = HeldSignals::hold();
     let answer = door.json(&Request::post(&[]).public().reading().form(&[
         ("grant_type", "refresh_token"),
         ("refresh_token", &refresh_token),
@@ -423,6 +427,11 @@ fn refresh_locked(origin: &str, refused: Option<&str>) -> Result<Kept, CliError>
         {
             credentials::drop(origin)?;
             return Err(signed_out(origin));
+        }
+        Err(CliError::Core(CoreError::Network(reason))) if sent.get() => {
+            return Err(CliError::Core(CoreError::Network(format!(
+                "{reason}. The server may already have renewed the sign-in, so your sign-in may have ended: if the next command says you are signed out, run marfa login"
+            ))));
         }
         Err(error) => return Err(error),
     };

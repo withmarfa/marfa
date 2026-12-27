@@ -66,6 +66,12 @@ fn credential_process_child() {
             assert!(!is_stale(&refreshed));
             assert_ne!(refreshed.bearer(), "marfa_at_old");
         }
+        "refresh-until-2" | "refresh-until-15" | "refresh-until-1" => {
+            let signal = operation.rsplit('-').next().unwrap().parse().unwrap();
+            signal_this_thread_when_asked(signal);
+            let _ = refresh(&origin, None);
+            panic!("the renewal outlived the signal");
+        }
         "refused" => {
             assert_eq!(
                 refresh(&origin, Some("marfa_at_old")).unwrap().bearer(),
@@ -128,6 +134,21 @@ fn credential_process_child() {
         }
         other => panic!("unknown fixture operation: {other}"),
     }
+}
+
+// A signal sent to the process goes to any thread, and only one that reaches the thread in the read can fail that read with `EINTR`.
+fn signal_this_thread_when_asked(signal: libc::c_int) {
+    let folder = PathBuf::from(std::env::var_os("MARFA_TEST_CREDENTIAL_STORE").unwrap());
+    // SAFETY: `pthread_self` takes no arguments and cannot fail.
+    let reading = unsafe { libc::pthread_self() };
+    std::thread::spawn(move || {
+        while !folder.join("send").exists() {
+            sleep(Duration::from_millis(5));
+        }
+        // SAFETY: the thread runs until the signal ends the process.
+        assert_eq!(unsafe { libc::pthread_kill(reading, signal) }, 0);
+        std::fs::write(folder.join("sent"), "").unwrap();
+    });
 }
 
 struct Process(Option<Child>);
@@ -390,6 +411,34 @@ fn refresh_processes_with_different_environments_rotate_once() {
         assert!(
             matches!(server.requests.try_recv(), Err(mpsc::TryRecvError::Empty)),
             "token rotated more than once"
+        );
+        fixture.spawn("present", "read").finish();
+    }
+}
+
+#[test]
+fn a_signal_during_a_renewal_ends_the_process_only_once_the_new_pair_is_kept() {
+    use std::os::unix::process::ExitStatusExt;
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        let server = Server::new("/token");
+        let fixture = Fixture::new(&server.origin);
+        let mut refresh = fixture.spawn(&format!("refresh-until-{signal}"), "one");
+        server.entered("/token");
+        let store = fixture.folder.join("store");
+        std::fs::write(store.join("send"), "").unwrap();
+        let started = Instant::now();
+        while !store.join("sent").exists() {
+            assert!(started.elapsed() < BUDGET, "signal {signal} was not held");
+            sleep(Duration::from_millis(5));
+        }
+        server.release();
+        let output = refresh.0.take().unwrap().wait_with_output().unwrap();
+        assert_eq!(
+            output.status.signal(),
+            Some(signal),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
         fixture.spawn("present", "read").finish();
     }

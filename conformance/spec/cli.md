@@ -748,6 +748,30 @@ While another process changes the credential kept for a server, as a refresh, `l
 
 **Tests:** `device/credential-locks.test.ts › keeps a key only once another process has finished changing the kept credential`, `› keeps a sign-in's token only once another process has finished changing the kept credential`.
 
+### `cli/credential-refresh-signal`
+
+If a `SIGINT`, `SIGTERM` or `SIGHUP` that would end the CLI arrives after the CLI sent a kept sign-in's refresh token and before it kept what the server answers, then the CLI MUST keep the new tokens before it ends by that signal.
+
+**Reason:** the server spends the refresh token when it answers, so a CLI that ended there would leave a spent token, and the next command that sent it would end the sign-in (`keys-and-oauth/refresh-replay-chain`).
+
+**Tests:** `cli/renewal-signals.test.ts › keeps the renewed sign-in before it ends by SIGINT, SIGTERM or SIGHUP, so the next command works and no refresh token is replayed`.
+
+### `cli/credential-refresh-second-signal`
+
+While the CLI holds a signal back under `cli/credential-refresh-signal`, if another `SIGINT`, `SIGTERM` or `SIGHUP` arrives a tenth of a second or more after the first, then the CLI MUST end at once by the later signal.
+
+**Reason:** a person is not held to a server that is slow to answer. A terminal, a shell or a program that starts the CLI can deliver one request to stop twice within moments, which is not a second request.
+
+**Tests:** `cli/renewal-signals.test.ts › ends at once on a second signal while the server has not answered the renewal`.
+
+### `cli/credential-refresh-cut`
+
+If the connection for the refresh of a kept sign-in fails, then the CLI MUST say that the sign-in may have ended and name `marfa login` when it had begun to send the refresh, and only then.
+
+**Reason:** once the refresh was sent, the server may have spent the refresh token without the CLI reading the new one. A connection that was never made spent nothing.
+
+**Tests:** `cli/renewal-signals.test.ts › says the sign-in may have ended and names marfa login when the connection fails after the renewal was sent, and not when none was made`.
+
 ### `cli/credential-refresh-then-logout`
 
 If `logout` runs while another process refreshes the kept sign-in for the same server, then the CLI MUST revoke the refresh token that the refresh keeps.
@@ -2755,6 +2779,16 @@ When `config settings` prints without `--json`, the CLI MUST list each setting t
 **Reason:** the listing holds no value for these settings, and an owner reads from it whether the environment sets one, such as `MARFA_KEY_SALT`.
 
 **Tests:** `cli/owner-commands.test.ts › lists in plain output every setting only the environment sets, and whether it is set`.
+
+## The owner's passkeys
+
+### `cli/passkey-add-link`
+
+If the server answers `marfa owner passkeys add` with anything but one `http` or `https` address free of white space, control characters and bidirectional formatting characters, then the CLI MUST refuse it `invalid`, showing it with its control and bidirectional formatting characters escaped, and open nothing.
+
+**Reason:** the system's opener also starts programs, opens files and mounts shares, and what it is handed comes from the server. The host is not checked, because the owner signs in at the instance's configured address (`authentication/passkey-add-url`), which can differ from the one the CLI was given.
+
+**Tests:** `cli/passkey-link.test.ts › opens only an http or https address for a passkey, on any host, and refuses anything else with the address escaped`.
 
 ## Checking for a new release
 
