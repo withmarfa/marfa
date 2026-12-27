@@ -119,6 +119,8 @@ pub(crate) fn put_server_edge(conn: &Connection, edge: &WireEdge) -> Result<bool
     settle_read_back(conn, Subject::Edge, &edge.id)?;
     if refilling(conn)? {
         meta_set(conn, &edge_brought(&edge.id), "true")?;
+    } else {
+        super::reach::edge_brought_since_sweep(conn, &edge.id)?;
     }
     if holds_later(
         conn,

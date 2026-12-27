@@ -389,36 +389,39 @@ fn keep_for_refill(conn: &Connection, refill: &store::Refill) -> Result<()> {
 
 /// Has every item the copy holds read again, keeping them, its queue and its files meanwhile.
 pub(crate) fn owe_refill(conn: &Connection) -> Result<()> {
-    if !store::hydrated(conn)? {
+    let Some(refill) = refill_of_current(conn)? else {
         // The resume point stays so the log is still read from its head.
         if store::meta_get(conn, store::META_HYDRATE_RESUME)?.is_some() {
             store::meta_set(conn, store::META_HYDRATE_FROM_START, "1")?;
         }
         return Ok(());
+    };
+    // `device/schema-upgrade-refill-compares`.
+    let anchor = store::restored::anchor(conn)?;
+    expire(conn)?;
+    if let Some((id, print)) = anchor {
+        store::restored::set_anchor(conn, &id.to_string(), &print)?;
+    }
+    keep_for_refill(conn, &refill)
+}
+
+pub(crate) fn refill_of_current(conn: &Connection) -> Result<Option<store::Refill>> {
+    if !store::hydrated(conn)? {
+        return Ok(None);
     }
     let (Some(instance), Some(reach), Some(cursor)) = (
         store::meta_get(conn, store::META_INSTANCE_ID)?,
         store::meta_get(conn, FENCE)?,
         store::meta_get(conn, store::META_EVENT_CURSOR)?,
     ) else {
-        return Ok(());
+        return Ok(None);
     };
-    // `device/schema-upgrade-refill-compares`.
-    let fingerprint = store::cursor_fingerprint(conn)?;
-    let anchor = store::restored::anchor(conn)?;
-    expire(conn)?;
-    if let Some((id, print)) = anchor {
-        store::restored::set_anchor(conn, &id.to_string(), &print)?;
-    }
-    keep_for_refill(
-        conn,
-        &store::Refill {
-            instance,
-            reach,
-            cursor,
-            fingerprint,
-        },
-    )
+    Ok(Some(store::Refill {
+        instance,
+        reach,
+        cursor,
+        fingerprint: store::cursor_fingerprint(conn)?,
+    }))
 }
 
 const BUILT_UNDER: &str = "reach_built_under";

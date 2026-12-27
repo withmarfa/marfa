@@ -517,7 +517,7 @@ impl Cache {
         let mut locks = Vec::new();
         for entry in found {
             let name = entry.path.file_name().unwrap_or_default().to_string_lossy();
-            let mut protected = kept.contains(name.as_ref()) || reading.contains_key(name.as_ref());
+            let mut protected = stays(kept, &reading, &name);
             if entry.partial && !protected {
                 match self.lock_partial(&entry.path) {
                     Some(lock) => locks.push(lock),

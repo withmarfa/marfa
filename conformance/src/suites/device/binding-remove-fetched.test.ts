@@ -31,6 +31,7 @@ interface Budget {
 interface Cache {
   setting: Budget;
   held?: number;
+  removable?: number;
 }
 
 const ATTACHED = Buffer.from("the bytes of a file attached to a note");
@@ -129,6 +130,29 @@ describe("removing fetched files", () => {
     expect((await cacheOf(device)).setting).toEqual({ kind: "keep_all" });
   });
 
+  it("reports beforehand the bytes a removal takes, counting no attachment and no waiting upload", async () => {
+    const { device } = await holdingThree("remove-fetched-reported");
+    const partial = Buffer.from("the part of a file a fetch left");
+    writeFileSync(
+      join(
+        `${device.store}.blobs`,
+        `.partial-${hashOf(partial).slice("sha256:".length)}`,
+      ),
+      partial,
+    );
+    const told = await cacheOf(device);
+    expect(told.held).toBe(
+      ATTACHED.length + FETCHED.length + UNSENT.length + partial.length,
+    );
+    expect(told.removable).toBe(FETCHED.length + partial.length);
+
+    const removed = await device.call<number>("removeFetchedFiles");
+    expect(removed.ok && removed.value, JSON.stringify(removed)).toBe(
+      told.removable,
+    );
+    expect((await cacheOf(device)).removable).toBe(0);
+  });
+
   it("leaves the budget and the store sound when the handle closes as it runs", async () => {
     const { server, device } = await holdingThree("remove-fetched-close");
 
@@ -168,6 +192,10 @@ describe("removing fetched files", () => {
     chmodSync(folder, 0o000);
     let removed;
     try {
+      expect(
+        (await cacheOf(device)).removable,
+        "a cache that could not be read was reported as one with nothing to remove",
+      ).toBeUndefined();
       removed = await device.call<number>("removeFetchedFiles");
     } finally {
       chmodSync(folder, 0o755);

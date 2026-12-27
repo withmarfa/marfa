@@ -672,7 +672,10 @@ pub(crate) fn server_gave(
         .query_row(params![id], |_| Ok(()))
         .optional()?
         .is_some();
-    if removing || super::marks::removal_marked(conn, subject, id)? {
+    if removing
+        || super::marks::removal_marked(conn, subject, id)?
+        || super::reach::left_by_a_sweep(conn, subject, id)?
+    {
         return Ok(false);
     }
     let beneath = match subject {
