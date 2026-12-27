@@ -1367,6 +1367,20 @@ pub(crate) fn answer_of(
     Ok(Some((receipt, body)))
 }
 
+pub(crate) fn copy_answered(
+    conn: &Connection,
+    write_id: &str,
+) -> Result<Option<String>, CoreError> {
+    Ok(conn
+        .query_row_cached(
+            "SELECT conflicted_copy_id FROM answer_receipts WHERE write_id = ?1",
+            [write_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
 /// This device's kept answered writes to an item, earliest first, shown by an event or not.
 pub(crate) fn item_receipts(conn: &Connection, id: &str) -> Result<Vec<Receipt>, CoreError> {
     receipts_where(
@@ -2098,6 +2112,7 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<(), CoreError> {
     crate::restored_rows::hold_copy(conn)?;
     super::meta_delete(conn, META_CHECKING)?;
     forget_events_taken(conn)?;
+    super::forget_own_text(conn)?;
     super::meta_set(conn, META_RESTORE_FOUND, "true")
 }
 
@@ -3916,6 +3931,12 @@ pub(crate) fn behind_refused_copy(conn: &Connection, row: &QueuedWrite) -> Resul
 }
 
 pub(crate) fn set_phase(conn: &Connection, write_id: &str, phase: Phase) -> Result<(), CoreError> {
+    if phase == Phase::Copy
+        && !waits_as_copy(conn, write_id)?
+        && let Some(write) = super::queue::queued_write(conn, write_id)?
+    {
+        super::own_text::note_own_text(conn, &write, None)?;
+    }
     conn.prepare_cached("UPDATE recoveries SET phase = ?2 WHERE write_id = ?1")?
         .execute(params![write_id, phase.as_str()])?;
     Ok(())

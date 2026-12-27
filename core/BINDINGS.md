@@ -159,7 +159,23 @@ Name the version the item was read at in every edit, one of 0 or less included:
 
 An edit that names the negative version is taken as made on the text the copy shows. Once the conflicted copy is made, or a catch-up moves the server's item, the item shows another version, and an edit that still names the earlier one is refused `Invalid`: read the item again (`queue-and-verdicts/waiting-copy-late-save`).
 
-`update_item_as_read` takes that edit instead, and keeps it as a conflicted copy of its own, so an editor that still holds the negative version it opened the item at can save. The same holds for an edit read at 0 once the core has kept another edit of the item as a conflicted copy (`queue-and-verdicts/waiting-copy-late-save-kept`). An edit with `exact` set is refused `version_conflict`.
+### Save from an editor that stays open
+
+`update_item_as_read` lets an editor that stays open save on the version its text comes from, after the copy has moved past it. The server merges the edit against that version, so another writer's change since is kept.
+
+Name the version the editor opened the item at until the item itself takes one of its saves (`accepted` or `merged`). From then on, name the version in the answer to that save, once the editor shows what a merge brought in. A save that still names the earlier version conflicts with the editor's own last save, even where nobody else wrote, and what the person types from then on goes to a conflicted copy.
+
+The core also remembers each version it showed with this copy's own text over another writer's, across restarts and hydrations, until the item is purged, the copy is built from another instance or the core finds that the server was restored. A save at such a version leaves the other writer's text on the item:
+
+- **A conflicted copy holds the text the editor showed:** the whole save goes to that conflicted copy, and so does each save after it, so an editor makes one conflicted copy, not one for each save (`queue-and-verdicts/own-text-copy`). The queued write names the conflicted copy as its item, so compare its item ID with the one you saved to tell the person where their text is. An edit that replaces the item's properties, or changes more than properties, becomes a conflicted copy of its own.
+- **No conflicted copy keeps that text,** because the server refused it, the person withdrew it, or the conflicted copy is in the bin or purged: the save is based on the version the text was typed on, so the server makes a conflicted copy where another writer changed the same property (`queue-and-verdicts/own-text-base`).
+- **The save names a negative version the item no longer shows, or 0 once the core has kept an edit of the item as a conflicted copy:** where no conflicted copy is known to hold the text, the save becomes one (`queue-and-verdicts/waiting-copy-late-save-kept`).
+
+If the copy showed the item at one version both with this copy's text and, later, without it, the core can't tell which of the two the editor showed. A save at that version becomes a conflicted copy where another writer changed the same property.
+
+The core can't tell two windows apart if both name one version of an item. After a conflict, the save of one goes over the text of the other on the conflicted copy, and the conflicted copy's history keeps the earlier text. To keep them apart, have each window save to the item and version that its last save returned.
+
+A property sent back as the copy showed it is no change, so a save of a whole form puts none of this copy's text over another writer's (`queue-and-verdicts/waiting-copy-unchanged`). An edit with `exact` set is refused `version_conflict` instead.
 
 ## Release a write only for the reason it is blocked
 
@@ -213,7 +229,7 @@ When a write is refused and the read after it finds no item or edge the server o
 
 A folder's copy does none of what follows: the folder stops, and every call on it ends `CopyExpired` with the reason `server_restored` until `remove` takes its state away and the directory is added again (`folder-setup/restored-stops`). A folder's watch ends the same way.
 
-The next `hydrate` clears the copy and fills it from the server, as for any expired copy, and then compares what the copy held with what the server now holds. For each item, tag set, edge, removal and file the copy held that the server lacks or holds at an earlier point, it queues a write that puts it back, blocked `server_restored`. Nothing is sent until the person releases those writes; a released write keeps its idempotency key, because it was never sent. Withdraw one to drop it. A queued write for an item the server lost, and a write the server refused because it had lost the item or edge, waits on the kept create and is never sent before it. A refused write queued before the create waits one drain for it.
+The next `hydrate` clears the copy and fills it from the server, as for any expired copy, and then compares what the copy held with what the server now holds. For each item, tag set, edge, removal and file the copy held that the server lacks or holds at an earlier point, it queues a write that puts it back, blocked `server_restored`. Nothing is sent until the person releases those writes; a released write keeps its idempotency key, because it was never sent. Withdraw one to drop it. An edit queued later goes at once. Where it changes a property that a kept edit of the same item also changes, and another writer changed that property since the restore, it goes on the version the kept edit names, so the server keeps the other writer's text on the item and makes a conflicted copy (`queue-and-verdicts/own-text-base`). A queued write for an item the server lost, and a write the server refused because it had lost the item or edge, waits on the kept create and is never sent before it. A refused write queued before the create waits one drain for it.
 
 The kept writes stand in the queue in the order the server first answered them, with a trash behind every write that names an item it takes along (`device/restored-kept-order`). They can be released all at once, or one at a time in any order. One released ahead of a write it needs first, such as a trash of a folder ahead of the move of a note out of it, shows as waiting and goes once that write is answered or withdrawn (`device/restored-kept-waits`). Until then the person can withdraw it (`device/restored-kept-waits-withdrawn`). A link that no order of moves can put back, such as one of two that took each other's place, goes back as its removal and a create under a new ID (`device/restored-link-made-again`).
 
