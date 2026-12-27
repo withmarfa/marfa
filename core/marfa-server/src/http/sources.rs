@@ -2,9 +2,8 @@ use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::http::{StatusCode, Uri};
-use serde_json::json;
 
-use super::answer::{Answer, json_answer};
+use super::answer::{Answer, json_answer, sliced_answer};
 use super::body::JsonBody;
 use super::query;
 use crate::app::App;
@@ -13,11 +12,7 @@ use crate::app::sources::{self, Change, FIELDS};
 
 pub async fn list(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
     query::only(&uri, &[])?;
-    let data = sources::list(&app, &caller).await?;
-    Ok(json_answer(
-        StatusCode::OK,
-        &json!({ "data": data, "next_cursor": null }),
-    ))
+    Ok(sliced_answer(sources::list(&app, &caller).await?))
 }
 
 pub async fn read(

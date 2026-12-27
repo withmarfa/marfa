@@ -186,6 +186,17 @@ pub fn unhandled(request_id: &str, method: &str, path: &str, route: Option<&str>
     tracing::error!(request_id, method, path, route, error, "Unhandled error");
 }
 
+pub fn ended_short(request_id: &str, method: &str, path: &str, route: Option<&str>, code: &str) {
+    tracing::warn!(
+        request_id,
+        method,
+        path,
+        route,
+        code,
+        "An answer ended short"
+    );
+}
+
 /// A current-thread runtime's tasks share this thread's log capture.
 #[cfg(test)]
 pub(crate) struct Capture {

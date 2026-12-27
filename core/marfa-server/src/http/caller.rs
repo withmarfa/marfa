@@ -266,6 +266,29 @@ pub fn refused(parts: &Parts) -> Refusal {
     }
 }
 
+/// The credential `presents` found, as `Caller::credential_handle` names it.
+pub fn holder(parts: &Parts) -> Option<String> {
+    if let Some(Identified(Ok(Some(caller)))) = parts.extensions.get::<Identified>() {
+        return Some(caller.credential_handle());
+    }
+    match parts.extensions.get::<Named>() {
+        Some(Named(Some(session))) => Some(format!("owner:{}", session.id)),
+        _ => None,
+    }
+}
+
+/// As `holder`, finding the credential where nothing has asked for it yet.
+pub async fn find_holder(parts: &mut Parts, app: &Arc<App>) -> Option<String> {
+    if holder(parts).is_none() {
+        let _ = identify(parts, app).await;
+        if matches!(presented(&parts.headers), Presented::Nothing) && !on_socket(&parts.extensions)
+        {
+            let _ = names_session(parts, app).await;
+        }
+    }
+    holder(parts)
+}
+
 /// Drops what was read of the caller, so the next read is of the state now.
 pub fn forget(parts: &mut Parts) {
     if parts.extensions.get::<Vouched>().is_some() {

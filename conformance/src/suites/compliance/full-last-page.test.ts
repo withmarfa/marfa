@@ -516,15 +516,16 @@ const seeds: Record<string, (signal: AbortSignal) => Promise<Read>> = {
 };
 
 describe("a full last page answers a null cursor", () => {
-  it("covers every door that takes a cursor", async () => {
-    // Derived from the document, so a door that starts taking a cursor
+  it("covers every door that takes a cursor and a limit", async () => {
+    // Derived from the document, so a door that starts taking them
     // without a seed here turns this red.
     const document = await servedDocument();
     const cursorDoors = pageDoors(document).filter((door) => {
       const path = door.slice("GET ".length);
-      return (document.paths[path]?.get?.parameters ?? []).some(
-        (parameter) => parameter.in === "query" && parameter.name === "cursor",
-      );
+      const taken = (document.paths[path]?.get?.parameters ?? [])
+        .filter((parameter) => parameter.in === "query")
+        .map((parameter) => parameter.name);
+      return ["cursor", "limit"].every((name) => taken.includes(name));
     });
     expect(cursorDoors).toHaveLength(20);
     expect(Object.keys(seeds).sort()).toEqual(cursorDoors.sort());

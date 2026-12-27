@@ -10,6 +10,7 @@ use super::reach::Reach;
 use super::views::{ask_of, held, order_of, unlistable};
 use crate::app::App;
 use crate::app::access::{Caller, Level};
+use crate::app::answers::ANSWER_BYTES;
 use crate::app::catalog::Catalog;
 use crate::app::items::{self, Reader, reading};
 use crate::app::refusal::{Refusal, Result};
@@ -175,16 +176,32 @@ fn groups(read: &Reader<'_, '_>, id: &str, zone: &Zone) -> Result<String> {
     let mut tally = Tally::new(setting);
     let mut statement = read.tx.prepare(&sql.text)?;
     let mut rows = statement.query(rusqlite::params_from_iter(&sql.values))?;
+    let mut keys_bytes = 0;
     while let Some(row) = rows.next()? {
-        let text: String = row.get(0)?;
+        let mut text: String = row.get(0)?;
         let mut key: Json = serde_json::from_str(&text)
             .map_err(|_| Refusal::internal("a group key is not JSON"))?;
         if let Some(bucket) = date {
             key = group::date_key(&key, bucket, zone);
+            text = key.to_string();
         }
+        let held = tally.len();
         tally
             .add(key, 1)
             .ok_or_else(|| Refusal::internal("a group count passed its range"))?;
+        if tally.len() > held {
+            keys_bytes += text.len();
+        }
+        if keys_bytes > ANSWER_BYTES {
+            return Err(bound(
+                "/group/by",
+                &format!(
+                    "The names of view {id}'s groups come to more than 4 MiB, too much to answer. \
+                     Filter the view, or group it by another property."
+                ),
+            )
+            .with_detail("limit_bytes", ANSWER_BYTES));
+        }
         if tally.len() > MAX_GROUPS {
             return Err(bound(
                 "/group/by",

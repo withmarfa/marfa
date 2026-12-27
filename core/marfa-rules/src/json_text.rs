@@ -2,12 +2,11 @@ use serde::de::IgnoredAny;
 
 const MAX_DEPTH: usize = 64;
 
-/// Whether `bytes` nests deeper than the limit; brackets inside strings do not count.
-pub fn too_deep(bytes: &[u8]) -> bool {
-    let mut depth = 0usize;
+// A string is seen as its opening quote alone.
+fn outside_strings(bytes: &[u8]) -> impl Iterator<Item = u8> {
     let mut in_string = false;
     let mut escaped = false;
-    for byte in bytes {
+    bytes.iter().copied().filter(move |byte| {
         if in_string {
             match byte {
                 _ if escaped => escaped = false,
@@ -15,21 +14,41 @@ pub fn too_deep(bytes: &[u8]) -> bool {
                 b'"' => in_string = false,
                 _ => {}
             }
-            continue;
+            return false;
         }
+        in_string = *byte == b'"';
+        true
+    })
+}
+
+/// Whether `bytes` nests deeper than the limit; brackets inside strings do not count.
+pub fn too_deep(bytes: &[u8]) -> bool {
+    let mut depth = 0usize;
+    outside_strings(bytes).any(|byte| {
         match byte {
-            b'"' => in_string = true,
-            b'{' | b'[' => {
-                depth += 1;
-                if depth > MAX_DEPTH {
-                    return true;
-                }
-            }
+            b'{' | b'[' => depth += 1,
             b'}' | b']' => depth = depth.saturating_sub(1),
             _ => {}
         }
+        depth > MAX_DEPTH
+    })
+}
+
+/// How many values JSON `bytes` holds, each list and object among them. A name is none.
+pub fn values(bytes: &[u8]) -> usize {
+    let mut values = 1;
+    let mut opened = false;
+    for byte in outside_strings(bytes) {
+        match byte {
+            b' ' | b'\t' | b'\n' | b'\r' => continue,
+            b',' => values += 1,
+            b'}' | b']' => {}
+            _ if opened => values += 1,
+            _ => {}
+        }
+        opened = matches!(byte, b'{' | b'[');
     }
-    false
+    values
 }
 
 fn decoded(bytes: &[u8], mut at: usize) -> (String, bool, usize) {
@@ -153,6 +172,19 @@ mod tests {
         assert!(!too_deep(quoted.as_bytes()));
         let escaped = format!("[\"\\\"{}\"]", "[".repeat(100));
         assert!(!too_deep(escaped.as_bytes()));
+    }
+
+    #[test]
+    fn values_are_counted_outside_strings_only() {
+        for (text, held) in [
+            ("1", 1),
+            ("[]", 1),
+            ("[[1]]", 3),
+            (r#"{"a":[1, 2],"b":{ },"c":["x"]}"#, 7),
+            (r#"[",[{\",[{", "" ]"#, 3),
+        ] {
+            assert_eq!(values(text.as_bytes()), held, "{text}");
+        }
     }
 
     #[test]

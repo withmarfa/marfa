@@ -6,10 +6,12 @@ use serde_json::{Value as Json, json};
 
 use super::compile::{Ask, Sql, judge, selection};
 use super::cursor::{Position, Secret, refused};
+use super::export::STORED_BYTES;
 use super::order::{Order, Sort, alias};
 use super::reach::Reach;
 use crate::app::App;
 use crate::app::access::Caller;
+use crate::app::answers::Page;
 use crate::app::catalog::Catalog;
 use crate::app::items::{self, Many, Reader, reading};
 use crate::app::refusal::Result;
@@ -465,6 +467,23 @@ fn seek_of(
         .transpose()
 }
 
+/// The hits a page answers, chosen by what their items take where they are stored, so that no
+/// excerpt is made for a hit the page leaves to the next.
+fn fitting(read: &Reader<'_, '_>, ranked: Vec<Hit>, limit: i64) -> Result<Page<Hit>> {
+    let mut sizes = read.tx.prepare_cached(&format!(
+        "SELECT {STORED_BYTES} FROM items i WHERE i.seq = ?1"
+    ))?;
+    let mut page = Page::new(limit);
+    for hit in ranked {
+        if page.is_full() {
+            break;
+        }
+        let stored: i64 = sizes.query_row([hit.seq], |row| row.get(0))?;
+        page.push(hit, usize::try_from(stored).unwrap_or(0));
+    }
+    Ok(page)
+}
+
 fn page(read: &Reader<'_, '_>, secret: &Secret, search: &Search) -> Result<String> {
     let reach = Reach::of(read)?;
     judge(read, &search.ask)?;
@@ -516,10 +535,9 @@ fn page(read: &Reader<'_, '_>, secret: &Secret, search: &Search) -> Result<Strin
         Some(_) => best_rank(read, &reach, &search.ask, &expression, &ranking)?,
         None => None,
     };
-    let more = ranked.len() as i64 > search.limit;
-    let next = offset + search.limit;
-    let shown = &ranked[..ranked.len().min(search.limit as usize)];
-    let seqs: Vec<i64> = shown.iter().map(|hit| hit.seq).collect();
+    let page = fitting(read, ranked, search.limit)?;
+    let shown = page.records;
+    let next = offset + shown.len() as i64;
     let own: Vec<i64> = shown
         .iter()
         .filter(|hit| hit.row.is_none())
@@ -532,10 +550,8 @@ fn page(read: &Reader<'_, '_>, secret: &Secret, search: &Search) -> Result<Strin
         ..Many::default()
     };
     let mut data = Vec::with_capacity(shown.len());
-    for ((item, metadata), hit) in items::listed_rows(read, &seqs, &include)?
-        .into_iter()
-        .zip(shown)
-    {
+    for hit in &shown {
+        let (item, metadata) = items::listed_row(read, hit.seq, &include)?;
         let score = Json::from(relevance(hit.rank, top)).to_string();
         let tail = match &hit.row {
             Some(row) => row_fields(read, &expression, row)?,
@@ -546,7 +562,7 @@ fn page(read: &Reader<'_, '_>, secret: &Secret, search: &Search) -> Result<Strin
             metadata.unwrap_or_else(|| "null".to_string())
         ));
     }
-    let next_cursor = match shown.last().filter(|_| more && next < DEPTH) {
+    let next_cursor = match shown.last().filter(|_| page.more && next < DEPTH) {
         None => "null".to_string(),
         Some(last) if keyed => {
             let (hit, table, row) = match &last.row {

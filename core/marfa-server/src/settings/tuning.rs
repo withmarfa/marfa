@@ -15,6 +15,7 @@ pub struct Tuning {
     pub write_wait: Duration,
     pub upload_idle: Duration,
     pub body_deadline: Duration,
+    pub room_wait: Duration,
     // How long a store may send nothing of a blob or a backup the server reads from it.
     pub blob_read_idle: Duration,
     pub response_idle: Duration,
@@ -39,6 +40,8 @@ impl Default for Tuning {
             upload_idle: Duration::from_secs(60),
             // A 16 MiB body takes about 134 seconds at 1 Mbit/s.
             body_deadline: Duration::from_secs(180),
+            // Inside the 30 seconds a device waits for an answer, so that it learns nothing was done.
+            room_wait: Duration::from_secs(20),
             blob_read_idle: Duration::from_secs(30),
             response_idle: RESPONSE_IDLE,
             inbound_idle: Duration::from_secs(30),
@@ -91,6 +94,7 @@ impl Tuning {
                 "write_wait_ms" => tuning.write_wait = millis,
                 "upload_idle_ms" => tuning.upload_idle = millis,
                 "body_deadline_ms" => tuning.body_deadline = millis,
+                "room_wait_ms" => tuning.room_wait = millis,
                 "blob_read_idle_ms" => tuning.blob_read_idle = millis,
                 "response_idle_ms" => tuning.response_idle = millis,
                 "inbound_idle_ms" => tuning.inbound_idle = millis,

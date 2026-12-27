@@ -9,6 +9,7 @@ import { controlRequest } from "../../utils/control-request.js";
 import type { SseEvent } from "../../utils/sse.js";
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import { tuning } from "../../utils/tuning.js";
+import { askUnread, readAnswer } from "../../utils/unread-answer.js";
 import { pollUntil } from "../../utils/wait.js";
 import {
   expectSignedBy,
@@ -97,6 +98,13 @@ async function failNote(): Promise<void> {
   }
 }
 
+async function logLines(): Promise<Record<string, unknown>[]> {
+  return (await server.output())
+    .split("\n")
+    .filter((line) => line.startsWith("{"))
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
 const attentionTo = (events: SseEvent[], reference: string) =>
   events.filter(
     (event) =>
@@ -150,6 +158,58 @@ it(
   },
 );
 
+it("lists a fault met once an answer has begun, and logs it with its request's ID and route", async ({
+  signal,
+}) => {
+  const large = 950_000;
+  const ids: string[] = [];
+  for (let at = 0; at < 20; at++) {
+    const made = await fetch(`${server.apiUrl}/items`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${writer}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        type: "core.note",
+        properties: { body: "a".repeat(large) },
+      }),
+    });
+    expect(made.status).toBe(201);
+    ids.push(((await made.json()) as { item: { id: string } }).item.id);
+  }
+  const path = "/items/bulk-get";
+  const answer = await askUnread(server.apiUrl, "POST", path, writer, { ids });
+  expect(answer.statusCode).toBe(200);
+  answer.pause();
+  await server.setFault("refuse:read");
+  try {
+    const { text, whole } = await readAnswer(answer);
+    expect(whole).toBe(false);
+    expect(text.length).toBeLessThan(ids.length * large);
+  } finally {
+    await server.clearFault("refuse:read");
+  }
+  const reference = `database:POST ${path}`;
+  expect(await faults()).toContainEqual({
+    kind: "fault",
+    reference,
+    title: expect.stringMatching(/ in POST \/items\/bulk-get, /),
+    description: DESCRIPTION,
+  });
+  const logged = await pollUntil(
+    "the log line of the fault",
+    async () =>
+      (await logLines()).find(
+        (line) =>
+          line.message === "Unhandled error" &&
+          line.request_id === answer.headers["x-request-id"],
+      ),
+    signal,
+  );
+  expect(logged).toMatchObject({ level: "error", method: "POST", route: path });
+}, 60_000);
+
 async function subscribe(
   receiver: Receiver,
   label: string,
@@ -197,14 +257,10 @@ async function sentFromMemory(
   return pollUntil(
     `the log line for ${reference} sent from memory`,
     async () =>
-      (await server.output())
-        .split("\n")
-        .filter((line) => line.startsWith("{"))
-        .map((line) => JSON.parse(line) as Record<string, unknown>)
-        .find(
-          (line) =>
-            line.message === SENT_FROM_MEMORY && line.reference === reference,
-        ),
+      (await logLines()).find(
+        (line) =>
+          line.message === SENT_FROM_MEMORY && line.reference === reference,
+      ),
     signal,
   );
 }
