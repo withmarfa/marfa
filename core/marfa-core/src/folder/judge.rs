@@ -11,7 +11,7 @@ use super::{
     carries_frontmatter, document, executable, fields, identity, is_document,
     local_admission_refusal, shown, state,
 };
-use crate::model::{QueuedWrite, Verdict, WriteKind};
+use crate::model::{QueuedWrite, Verdict};
 use crate::wire::WireSnapshot;
 
 // folder-files/unproven-copy-moved
@@ -236,9 +236,7 @@ impl Folder {
             {
                 return Ok(false);
             }
-            waiting.iter().any(|write| {
-                write.kind == WriteKind::CreateItem && super::conflicts::stands_off(write).is_some()
-            })
+            waiting.iter().any(super::conflicts::refused_copy)
         };
         // The server's item, not one a blocked write of this file still shows over it.
         let beneath = crate::store::beneath_item(&*self.core.conn()?, &bound.item_id)?;

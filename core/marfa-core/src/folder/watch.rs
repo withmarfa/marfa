@@ -3478,7 +3478,6 @@ mod backoff_tests {
                     changed: None,
                     since: landing::seconds(crate::clock::system_time()),
                     writers: None,
-                    lasting: false,
                 },
                 base: None,
             },

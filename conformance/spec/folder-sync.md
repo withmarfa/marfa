@@ -1166,7 +1166,7 @@ While the latest save of a file whose item the server holds is refused, by the s
 
 When a person takes the item's text for a file in conflict, or for a file they name by its own path whose latest save was refused, with `folders conflicts --use-item` or through a binding, a device MUST withdraw the edits that hold the file's text back and write to the file the item as the server holds it, or as the copy holds it where the server cannot be reached.
 
-**Tests:** `device/folders-second-save-live.test.ts › settles with the text the person chose, by the command the push gives, and changes no other file: the %s's, with a watch running: %s`, `› settles a file whose conflicted copy the server refused: %s`, `› says what the person can do where the %s refuses the file's text, and then takes the item's`, `› is listed and settled through a binding: %s`.
+**Tests:** `device/folders-second-save-live.test.ts › settles with the text the person chose, by the command the push gives, and changes no other file: the %s's, with a watch running: %s`, `› settles a file whose conflicted copy the server refused: %s`, `› says what the person can do where the %s refuses the file's text, and then takes the item's`, `› is listed and settled through a binding: %s`, `› settles a file once another app has added a type: %s`.
 
 ### `folder-sync/conflict-use-item-kept`
 
@@ -1182,7 +1182,7 @@ When a person takes the file's text for a file in conflict, with `folders confli
 
 **Reason:** the person chose their text over the other writer's, which stays in the item's versions. A field only the other writer changed is not the person's to put back. Until the edit is queued the text is only in the file, beside a record of the version it is an edit of.
 
-**Tests:** `device/folders-second-save-live.test.ts › settles with the text the person chose, by the command the push gives, and changes no other file: the %s's, with a watch running: %s`, `› keeps the person's text where a settle stops, and settles when it is run again: the %s's, at %s`, `› sends a save made since the last push with the file's text, where it met the other writer's change too`, `› sends the tier the person changed with the text`, `› is listed and settled through a binding: %s`.
+**Tests:** `device/folders-second-save-live.test.ts › settles with the text the person chose, by the command the push gives, and changes no other file: the %s's, with a watch running: %s`, `› keeps the person's text where a settle stops, and settles when it is run again: the %s's, at %s`, `› sends a save made since the last push with the file's text, where it met the other writer's change too`, `› sends the tier the person changed with the text`, `› is listed and settled through a binding: %s`, `› settles a file once another app has added a type: %s`.
 
 ### `folder-sync/conflict-use-file-unknown`
 
@@ -1220,7 +1220,7 @@ If a person names a path to settle that is in no conflict, holds no file a devic
 
 When `folders conflicts` leaves a file it was told to settle unsettled, or leaves a step of it to a later push, the CLI MUST exit with status 3.
 
-**Tests:** `device/folders-second-save-live.test.ts › settles a file moved since the last push by the path it had, and lets go of nothing for one that is gone: %s`, `› says what the person can do where the %s refuses the file's text, and then takes the item's`, `› sends the text on the item's newer version where another writer changes it %s times as it is sent: settled %s`.
+**Tests:** `device/folders-second-save-live.test.ts › settles a file moved since the last push by the path it had, and lets go of nothing for one that is gone: %s`, `› says what the person can do where the %s refuses the file's text, and then takes the item's`, `› sends the text on the item's newer version where another writer changes it %s times as it is sent: settled %s`, `› says that the file stays where its item was purged after the server refused its conflicted copy`.
 
 ### `folder-sync/conflict-copied-flag`
 

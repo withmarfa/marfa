@@ -211,7 +211,7 @@ impl landing::Ledger for Rows<'_> {
     }
 }
 
-fn named_as(path: &str, name: &str) -> bool {
+pub(super) fn named_as(path: &str, name: &str) -> bool {
     Path::new(path).file_name() == Some(std::ffi::OsStr::new(name))
 }
 
@@ -590,7 +590,7 @@ impl Folder {
     fn follow_kept_texts(&self, walked: &[(WalkRoute, String)]) -> Result<()> {
         let conn = self.core.conn()?;
         let rows = state::retained(&conn)?.into_iter().flatten();
-        for mut row in rows.filter(|row| row.retained.lasting) {
+        for mut row in rows.filter(|row| row.retained.chosen()) {
             let kept = &row.retained.kept;
             let mut found = walked.iter().filter(|(_, path)| named_as(path, kept));
             let Some((_, path)) = found.next() else {
@@ -645,7 +645,7 @@ impl Folder {
                     } else {
                         retained::retained_reason(&from, retained)
                     };
-                    (path, (!retained.lasting).then_some(reason))
+                    (path, (!retained.chosen()).then_some(reason))
                 }
                 Err(row) => {
                     let path = joined(&row.aside, &row.kept);

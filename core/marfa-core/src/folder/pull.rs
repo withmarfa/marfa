@@ -487,16 +487,25 @@ impl Folder {
         }
         self.refuse_while_unread()?;
         let settings = self.settings()?;
-        let (item, bound) = {
+        let (item, bound, left) = {
             let conn = self.core.conn()?;
             let item = crate::store::item_by_id(&conn, item_id)?;
-            (item, state::bound_to_item(&conn, item_id)?)
+            // As `departing` reads it: a pull leaves the file of an item it can't tell went.
+            let left =
+                !crate::store::item_held(&conn, item_id)? && !crate::store::purged(&conn, item_id)?;
+            (item, state::bound_to_item(&conn, item_id)?, left)
         };
         let item = item.filter(|item| settings.holds_state(item.state));
         let (Some(item), Some(bound)) = (item, bound) else {
-            return Ok(Some(
-                "its item is in the bin or no longer in the folder, so the next push takes the file away".into(),
-            ));
+            let said = match left {
+                true => {
+                    "its item is gone, so the file still holds its own text; delete the file, or change it and push to make a new item of it"
+                }
+                false => {
+                    "its item is in the bin or no longer in the folder, so the next push takes the file away"
+                }
+            };
+            return Ok(Some(said.into()));
         };
         self.writers.fresh();
         let (catalog, edge_types) = self.edge_catalog()?;

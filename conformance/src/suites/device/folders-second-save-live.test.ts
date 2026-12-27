@@ -900,19 +900,27 @@ describe("a file in conflict that no copy can settle", () => {
     TIMEOUT,
   );
 
+  /** A file saved from a buffer that shows no version the device knows, whose conflicted copy the server refused. */
+  async function uncopied(
+    label: string,
+  ): Promise<{ f: Followed; first: string; path: string }> {
+    const f = await followed(label, { linked: true });
+    const first = f.text();
+    f.save(["one\n", "one\ntwo\n"]);
+    await f.push(false);
+    const second = f.text();
+    const path = join(f.folder.dir, "Note.md");
+    writeFileSync(path, first.replace("one\n", "their text\n"));
+    await f.push();
+    writeFileSync(path, `${second}mine\n`);
+    await f.push(false);
+    return { f, first, path };
+  }
+
   it.each(choices)(
     "settles a file whose conflicted copy the server refused: %s",
     async (text) => {
-      const f = await followed(`refused-copy-${text}`, { linked: true });
-      const first = f.text();
-      f.save(["one\n", "one\ntwo\n"]);
-      await f.push(false);
-      const second = f.text();
-      const path = join(f.folder.dir, "Note.md");
-      writeFileSync(path, first.replace("one\n", "their text\n"));
-      await f.push();
-      writeFileSync(path, `${second}mine\n`);
-      await f.push(false);
+      const { f, first, path } = await uncopied(`refused-copy-${text}`);
       const said = await f.push(false);
       const [file] = value(await f.folder.status()).files;
       expect(file).toMatchObject({ path: "Note.md", flag: "conflict" });
@@ -932,6 +940,56 @@ describe("a file in conflict that no copy can settle", () => {
       await settledAs(f, text, "older text, and mine\n");
       const notes = text === "item" ? "theirs" : "as read";
       expect(await f.item()).toMatchObject({ notes });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "asks no more for a conflicted copy the server refused once its file is deleted, and writes the item's file again",
+    async () => {
+      const { f, path } = await uncopied("refused-copy-deleted");
+      const [file] = value(await f.folder.status()).files;
+      expect(file, "the witness").toMatchObject({ flag: "conflict" });
+      unlinkSync(path);
+      await f.push(false);
+      expect(f.text()).toMatch(/their text\n$/);
+      expect(await f.item()).toMatchObject({ body: "their text\n" });
+      const waits = (await queue(f.folder.device())).filter(
+        ({ verdict }) => verdict !== "accepted" && verdict !== "merged",
+      );
+      expect(waits).toEqual([]);
+      expect(value(await f.folder.conflicts()).conflicts).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "says that the file stays where its item was purged after the server refused its conflicted copy",
+    async () => {
+      const { f } = await uncopied("refused-copy-purged");
+      const client = w.client();
+      expect((await client.deleteItem(f.id)).ok).toBe(true);
+      expect((await client.purgeItem(f.id)).ok).toBe(true);
+      const done = value(await f.folder.settleConflicts("item", "Note.md"));
+      expect(done.exit).toBe(3);
+      expect(done.settled[0]?.waits).toContain("still holds its own text");
+      await f.push(false);
+      expect(f.text()).toMatch(/mine\n$/);
+      expect(kept(f)).toEqual(["one\ntwo\nmine\n"]);
+    },
+    TIMEOUT,
+  );
+
+  it.each(choices)(
+    "settles a file once another app has added a type: %s",
+    async (text) => {
+      const f = await inConflict(`type-added-${text}`);
+      const type = { id: `user.${fresh("added")}`, fields: {} };
+      const added = await w.client().registerType(type as never);
+      expect(added.ok, JSON.stringify(added.error)).toBe(true);
+      const done = value(await f.folder.settleConflicts(text, "Note.md"));
+      expect(done).toMatchObject({ not_settled: [], exit: 0 });
+      await settledAs(f, text);
     },
     TIMEOUT,
   );

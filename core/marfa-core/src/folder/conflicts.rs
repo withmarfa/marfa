@@ -113,6 +113,11 @@ pub(super) fn stands_off(row: &QueuedWrite) -> Option<String> {
     }
 }
 
+/// Whether `row` asked for a conflicted copy that the server refused to make.
+pub(super) fn refused_copy(row: &QueuedWrite) -> bool {
+    row.kind == WriteKind::CreateItem && stands_off(row).is_some()
+}
+
 // What the item held at the version a refused edit names, as the refusal says.
 fn ancestor(row: &QueuedWrite) -> Option<(i64, Map<String, Value>)> {
     let refusal: Value = serde_json::from_str(row.answer.as_deref()?).ok()?;
@@ -513,6 +518,7 @@ impl Folder {
     ) -> Result<ConflictsSettled> {
         self.refuse_if_gone()?;
         self.refuse_while_stopped()?;
+        self.resume()?;
         // By the paths the person was shown, before a scan finds what moved.
         let known = self.conflicted()?;
         let known = paths.iter().map(|name| self.named(name, text, &known));
@@ -583,7 +589,7 @@ impl Folder {
 
     // An edit sent before can't be withdrawn until it has its answer. Answers why the server couldn't be reached.
     fn exchange(&self) -> Result<Option<String>> {
-        let exchanged = self.drain().and_then(|drained| {
+        let exchanged = self.drain_rebuilding(&mut None).and_then(|drained| {
             if drained.report.unavailable.is_none() {
                 self.catch_up()?;
             }
@@ -600,7 +606,7 @@ impl Folder {
     fn missing(&self, path: &str) -> CoreError {
         let dir = watch::shell_word(&self.root.to_string_lossy());
         CoreError::Invalid(format!(
-            "no file is at {path}, and Marfa can't tell where it went, so it keeps your change; put the file back, or run `marfa folders push {dir}` first"
+            "no file is at {path}, and Marfa can't tell where it went, so it keeps your change; put the file back, or run `marfa folders push {dir}`. If you deleted it, `marfa folders held {dir}` settles it once its deletion is on hold"
         ))
     }
 
