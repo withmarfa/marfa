@@ -708,7 +708,7 @@ When `POST /restore` stores a purged link, the server MUST give it the time of t
 
 If a `connector_purged_link` line of an archive holds no `source`, an `item_id` that is not a UUID in lowercase hyphenated form, a `link` no agreement can hold (`connectors/agreements-link-bounds`) or a `purged_at` that is not a time in the form the server writes, then the server MUST answer `POST /restore` with `400 validation_error` with `details.entry` `instance.ndjson.gz` and `details.line` the line's number, and restore nothing of the archive.
 
-**Tests:** `compliance/connector-purged-links.test.ts › refuses a line that lacks a field, or that the manifest does not count, and restores nothing`.
+**Tests:** `compliance/connector-purged-links.test.ts › refuses a line that lacks a field, holds a link no agreement can hold, or that the manifest does not count, and restores nothing`.
 
 ### `archive/restore-purged-links-uncounted`
 
@@ -716,7 +716,7 @@ When the `manifest.json` of an archive holds no `connector_purged_link_count`, t
 
 **Reason:** the count and the line were added within archive version 6 (`archive/archive-version-additions`), so an archive written before holds neither, and one that holds a line its manifest does not count was changed after the export (`archive/restore-line-counts`).
 
-**Tests:** `compliance/connector-purged-links.test.ts › refuses a line that lacks a field, or that the manifest does not count, and restores nothing`, `compliance/restore-release-archive.test.ts › restores everything the manifest of a version 4 archive from v0.0.104 counts, whatever version this build writes`.
+**Tests:** `compliance/connector-purged-links.test.ts › refuses a line that lacks a field, holds a link no agreement can hold, or that the manifest does not count, and restores nothing`, `compliance/restore-release-archive.test.ts › restores everything the manifest of a version 4 archive from v0.0.104 counts, whatever version this build writes`.
 
 ### `archive/restore-purged-links-permission`
 

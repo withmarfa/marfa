@@ -33,12 +33,15 @@ fn purged_link(row: &Row<'_>) -> rusqlite::Result<PurgedLink> {
     })
 }
 
-// The agreements go with the item's row, so this runs before the row is deleted.
+// The agreements go with the item's row, so this runs before the row is deleted. A link the table
+// refused would leave the item unpurgeable, so `request::link` admits none.
 pub fn keep(tx: &Transaction<'_>, item_id: &str, purged_by: Option<&str>, at: &str) -> Result<()> {
     tx.prepare_cached(
         "INSERT OR REPLACE INTO connector_purged_links (item_id, source, link, purged_at) \
          SELECT item_id, source, link, ?3 FROM connector_agreements \
-         WHERE item_id = ?1 AND link IS NOT NULL AND source IS NOT ?2",
+         WHERE item_id = ?1 AND link IS NOT NULL AND source IS NOT ?2 \
+         AND EXISTS (SELECT 1 FROM plugin_connectors p \
+         WHERE p.source = connector_agreements.source)",
     )?
     .execute(params![item_id, purged_by, at])?;
     Ok(())

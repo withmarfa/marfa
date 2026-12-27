@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { v7 as uuidv7 } from "uuid";
 import type { MarfaClient } from "../../client/api.js";
+import type { MarfaItem } from "../../client/types.js";
 import {
   archiveLines,
   archiveManifest,
@@ -26,7 +27,17 @@ import {
   connectorOn,
   type RegisteredConnector,
 } from "../../utils/registered-connector.js";
-import { collectUntil, withStream } from "../../utils/stream.js";
+import {
+  connect,
+  issuerOrigin,
+  registerApp,
+  signIn,
+} from "../../utils/signed-in.js";
+import {
+  collectUntil,
+  withStream,
+  withStreamAtCursor,
+} from "../../utils/stream.js";
 import { pollUntil } from "../../utils/wait.js";
 
 // A server of its own, since a test empties the whole bin and another restores an archive.
@@ -65,9 +76,10 @@ async function connector(
   label: string,
   source?: string,
   on = server,
+  types: Record<string, "read" | "write"> = { "core.note": "write" },
 ): Promise<Connector> {
   const held = await connectorOn(on, label, {
-    keyChanges: { type_permissions: { "core.note": "write" } },
+    keyChanges: { type_permissions: types },
     ...(source !== undefined && { source }),
   });
   return take(held, held.client, held.id);
@@ -103,11 +115,27 @@ async function agree(
   expect(written.data.written).toBe(Object.keys(links).length);
 }
 
+/** An app's vendor that no earlier try of a test used. */
+const vendor = () => `app.v${randomUUID().replaceAll("-", "")}`;
+
 async function purge(id: string, by = owner): Promise<void> {
   const binned = await by.deleteItem(id);
   expect(binned.status, JSON.stringify(binned.error)).toBe(200);
   const purged = await by.purgeItem(id);
   expect(purged.status, JSON.stringify(purged.error)).toBe(200);
+}
+
+/** The connector its plugin's next key registers, once its host has it again. */
+async function successor(mine: Connector): Promise<Connector> {
+  const assigned = await owner.assignConnector(
+    mine.held.plugin,
+    mine.held.hostId,
+  );
+  expect(assigned.status, JSON.stringify(assigned.error)).toBe(200);
+  const { client } = await mine.held.remint();
+  const registered = await client.registerConnector({ name: "again" });
+  expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+  return { ...mine, client, id: registered.data.id };
 }
 
 async function looked(mine: Connector, ids: string[]) {
@@ -259,6 +287,119 @@ describe("what a purge leaves of an agreement", () => {
     expect(await links(mine, ids)).toEqual(expected);
   });
 
+  it("keeps the link of an item purged while it stands, announced as active: with an app's data, with the data of an app that is ended and by a view's delete", async ({
+    signal,
+  }) => {
+    const { local } = clientsFor(server);
+    const [owners, given] = [vendor(), vendor()];
+    const mine = await connector("standing", undefined, server, {
+      "*": "read",
+      [`${owners}.*`]: "read",
+      [`${given}.*`]: "read",
+    });
+    const setting = async (under: string) => {
+      const type = `${under}.setting`;
+      const registered = await owner.registerType({
+        id: type,
+        version: 1,
+        fields: { title: { type: "string" } },
+      } as never);
+      expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+      const made = await owner.createItem({
+        type,
+        properties: { title: "kept" },
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      return made.data.item.id;
+    };
+    const [data, ended] = [await setting(owners), await setting(given)];
+    const viewed = await owner.createView({
+      title: "Notes",
+      query: { types: ["core.note"] },
+    });
+    expect(viewed.status, JSON.stringify(viewed.error)).toBe(201);
+    const view = viewed.data.item.id;
+    const binned = await note();
+    const expected = Object.fromEntries(
+      [data, ended, view, binned].map((id) => [id, `link of ${id}`]),
+    );
+    await agree(mine, expected);
+
+    // A connector's key reaches no vendor an app holds, so it agrees the item before the app does.
+    const origin = await issuerOrigin(server);
+    const scope = "content:write";
+    const app = await registerApp(server, scope);
+    await connect(server, origin, await signIn(server, origin), app, scope);
+    const moved = await local.rawRequest(`/app-vendors/${given}`, {
+      method: "PUT",
+      body: { client_id: app.clientId },
+    });
+    expect(moved.status, JSON.stringify(moved.error)).toBe(200);
+    const grants = await local.rawRequest<{
+      data: { id: string; client_id: string }[];
+    }>("/grants");
+    const grant = grants.data.data.find(
+      ({ client_id }) => client_id === app.clientId,
+    )!;
+
+    const { events } = await withStreamAtCursor(
+      server.apiUrl,
+      mine.held.key,
+      { signal },
+      async (stream) => {
+        for (const path of [
+          `/app-vendors/${owners}/data`,
+          `/grants/${grant.id}?remove_data=true`,
+        ]) {
+          const gone = await local.rawRequest(path, { method: "DELETE" });
+          expect(gone.status, JSON.stringify([path, gone.error])).toBe(200);
+        }
+        expect((await owner.deleteView(view)).status).toBe(200);
+        // The witness: an item purged from the bin is announced as trashed.
+        await purge(binned);
+        return collectUntil(
+          stream,
+          (seen) =>
+            seen.some(
+              ({ event, data }) =>
+                event === "item.purged" &&
+                (data as { item: MarfaItem }).item.id === binned,
+            ),
+          "the purge from the bin",
+          signal,
+        );
+      },
+    );
+    expect(
+      Object.fromEntries(
+        events
+          .filter(({ event }) => event === "item.purged")
+          .map(({ data }) => (data as { item: MarfaItem }).item)
+          .map(({ id, state }) => [id, state]),
+      ),
+    ).toEqual({ [data]: "active", [view]: "active", [binned]: "trashed" });
+    expect((await owner.getItem(ended)).status).toBe(404);
+    expect(await links(mine, Object.keys(expected))).toEqual(expected);
+  });
+
+  it("keeps the link while the connector is paused, assigned to no host or has no registration", async () => {
+    const mine = await connector("idle");
+    const ids = [await note(), await note(), await note()];
+    const [paused, unassigned, unregistered] = ids as [string, string, string];
+    const expected = Object.fromEntries(ids.map((id) => [id, `link of ${id}`]));
+    await agree(mine, expected);
+    const pausing = await owner.controlConnector(mine.held.plugin, "pause");
+    expect(pausing.status, JSON.stringify(pausing.error)).toBe(200);
+    await purge(paused);
+    const removed = await owner.assignConnector(mine.held.plugin, null);
+    expect(removed.status, JSON.stringify(removed.error)).toBe(200);
+    await purge(unassigned);
+    const dropped = await owner.deleteConnector(mine.id);
+    expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
+    await purge(unregistered);
+    expect(await links(await successor(mine), ids)).toEqual(expected);
+  });
+
   it("keeps no link for the connector whose own key purges the item, and keeps another connector's", async () => {
     const mine = await connector("purges");
     const other = await connector("reads-too");
@@ -394,7 +535,7 @@ describe("reading and clearing purged links", () => {
     expect(whole.data.next_cursor).toBeNull();
   });
 
-  it("takes a link of 1 to 16384 characters, or none, and refuses any other, writing nothing", async () => {
+  it("takes a link of 1 to 16384 characters, or none, and refuses any other and one that holds a NUL, writing nothing", async () => {
     const mine = await connector("bounds");
     const ids = [await note(), await note(), await note()];
     const [longest, shortest, none] = ids as [string, string, string];
@@ -406,7 +547,15 @@ describe("reading and clearing purged links", () => {
       );
     const kept = { [longest]: long, [shortest]: "x", [none]: null };
     expect(await held()).toEqual(kept);
-    for (const link of ["", "x".repeat(LINK_CAP + 1), 7, {}]) {
+    for (const link of [
+      "",
+      "x".repeat(LINK_CAP + 1),
+      7,
+      {},
+      "\u0000abc",
+      "a\u0000bc",
+      "abc\u0000",
+    ]) {
       const refused = await mine.client.writeConnectorAgreements(mine.id, {
         process: mine.process,
         set: [
@@ -426,11 +575,11 @@ describe("reading and clearing purged links", () => {
     expect(await held()).toEqual(kept);
   });
 
-  it("keeps purged links through the plugin's removal for the source's next key, and removes them with the source's state", async () => {
+  it("keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state", async () => {
     const mine = await connector("removed");
-    const [first, second] = [await note(), await note()];
-    await agree(mine, { [first]: "record-1", [second]: "record-2" });
-    await purge(first);
+    const [before, during] = [await note(), await note()];
+    await agree(mine, { [before]: "record-1", [during]: "record-2" });
+    await purge(before);
 
     const removed = await owner.removePlugin(mine.held.plugin);
     expect(removed.status, JSON.stringify(removed.error)).toBe(200);
@@ -440,22 +589,14 @@ describe("reading and clearing purged links", () => {
       agreements: 1,
       purged_links: 1,
     });
-    await purge(second);
+    await purge(during);
     const again = await owner.installPlugin(mine.held.bundle);
     expect(again.status, JSON.stringify(again.error)).toBe(201);
-    const assigned = await owner.assignConnector(
-      mine.held.plugin,
-      mine.held.hostId,
-    );
-    expect(assigned.status, JSON.stringify(assigned.error)).toBe(200);
-    const { client } = await mine.held.remint();
-    const registered = await client.registerConnector({ name: "again" });
-    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-    const next = { ...mine, client, id: registered.data.id };
-    expect(await links(next, [first, second])).toEqual({
-      [first]: "record-1",
-      [second]: "record-2",
+    const next = await successor(mine);
+    expect(await links(next, [before, during])).toEqual({
+      [before]: "record-1",
     });
+    expect((await listed(next)).map((row) => row.item_id)).toEqual([before]);
 
     const cleared = await owner.deleteConnectorState(next.id);
     expect(cleared.status, JSON.stringify(cleared.error)).toBe(200);
@@ -469,7 +610,7 @@ describe("reading and clearing purged links", () => {
         source: mine.held.source,
         state: false,
         agreements: 0,
-        purged_links: 2,
+        purged_links: 1,
       },
     ]);
   });
@@ -630,7 +771,7 @@ describe("purged links in an archive", () => {
     });
   });
 
-  it("refuses a line that lacks a field, or that the manifest does not count, and restores nothing", async () => {
+  it("refuses a line that lacks a field, holds a link no agreement can hold, or that the manifest does not count, and restores nothing", async () => {
     const id = uuidv7();
     const whole = {
       source: "damaged",
@@ -639,23 +780,35 @@ describe("purged links in an archive", () => {
       purged_at: "2026-01-02T03:04:05.678Z",
     };
     const { local } = clientsFor(server);
-    for (const [body, counted] of [
-      [{ ...whole, source: "" }, true],
-      [{ ...whole, item_id: "not an id" }, true],
-      [{ ...whole, link: "" }, true],
-      [{ ...whole, purged_at: "yesterday" }, true],
-      [whole, false],
+    const agreement = {
+      source: "damaged",
+      item_id: id,
+      waiting: false,
+      record: {},
+      link: "record-1",
+    };
+    for (const [line, counted] of [
+      [{ connector_purged_link: { ...whole, source: "" } }, true],
+      [{ connector_purged_link: { ...whole, item_id: "not an id" } }, true],
+      [{ connector_purged_link: { ...whole, link: "" } }, true],
+      [{ connector_purged_link: { ...whole, link: "\u0000abc" } }, true],
+      [{ connector_purged_link: { ...whole, purged_at: "yesterday" } }, true],
+      [{ connector_purged_link: whole }, false],
+      [{ connector_agreement: { ...agreement, link: "\u0000abc" } }, true],
     ] as const) {
       const refused = await local.restoreArchive(
-        archiveOf(id, [{ connector_purged_link: body }], counted),
+        archiveOf(id, [line], counted),
       );
-      expect(refused.status, JSON.stringify([body, counted])).toBe(400);
+      expect(refused.status, JSON.stringify([line, counted])).toBe(400);
       expect(refused.error?.error.code).toBe("validation_error");
       expect((await owner.getItem(id)).status).toBe(404);
     }
-    // The witness: the same archive with its line whole restores.
+    // The witness: the same archive with its lines whole restores.
     const taken = await local.restoreArchive(
-      archiveOf(id, [{ connector_purged_link: whole }]),
+      archiveOf(id, [
+        { connector_purged_link: whole },
+        { connector_agreement: agreement },
+      ]),
     );
     expect(taken.status, JSON.stringify(taken.error)).toBe(200);
   });

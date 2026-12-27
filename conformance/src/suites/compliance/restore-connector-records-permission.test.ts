@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { v7 as uuidv7 } from "uuid";
-import type { MarfaClient } from "../../client/api.js";
+import { MarfaClient } from "../../client/api.js";
 import {
   archiveLines,
   blobHash,
@@ -283,6 +283,63 @@ describe("a restore's connector state and agreements, and connectors.manage", ()
       connector_purged_links_added: 0,
       connector_purged_links_skipped: 2,
     });
+  });
+
+  it("stores no purged link of an item the archive carries, though the instance holds that item under another ID and the archive's own is not written", async () => {
+    const [source, source_id, id] = [`moved-${fresh()}`, fresh(), uuidv7()];
+    const writer = await local(server).createKey({ label: source, source });
+    expect(writer.status, JSON.stringify(writer.error)).toBe(201);
+    const held = await new MarfaClient({
+      baseUrl: server.apiUrl,
+      apiKey: writer.data.key,
+    }).createItem({
+      type: "core.note",
+      source_id,
+      properties: { title: "held under another ID" },
+    });
+    expect(held.status, JSON.stringify(held.error)).toBe(201);
+    const purgedLink = {
+      source: `planted-${fresh()}`,
+      item_id: id,
+      link: "record-1",
+      purged_at: "2026-01-02T03:04:05.678Z",
+    };
+    const archive = editLineFile(
+      itemsArchive(
+        [
+          {
+            id,
+            type: "core.note",
+            source,
+            source_id,
+            properties: { title: "archived" },
+          },
+        ],
+        [],
+        [],
+        (manifest) => ({ ...manifest, connector_purged_link_count: 0 }),
+      ),
+      "instance",
+      () => ndjson([{ connector_purged_link: purgedLink }]),
+    );
+    for (const scope of [BACKUPS_ONLY, WITH_CONNECTORS]) {
+      const restored = await (await app(scope)).restoreArchive(archive);
+      expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+      expect(restored.data).toMatchObject({
+        imported: 0,
+        duplicates: 1,
+        connector_purged_links_added: 0,
+        connector_purged_links_skipped: 1,
+      });
+      expect((await everything.getItem(id)).status).toBe(404);
+    }
+    const kept = archiveLines(
+      (await everything.exportArchive()).data,
+      "instance",
+    ).flatMap((line) =>
+      "connector_purged_link" in line ? [line.connector_purged_link] : [],
+    );
+    expect(kept).not.toContainEqual(purgedLink);
   });
 
   it("names each source once, in order, and at most 100 sources of agreements", async () => {

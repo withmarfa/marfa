@@ -141,16 +141,27 @@ fn agreements(tx: &Transaction<'_>, archive: &Archive) -> Result<Vec<String>> {
     Ok(sources.into_iter().collect())
 }
 
+// The permission check asks this before the archive's items are written and the write asks it
+// after, and an archived item the instance holds under another ID is not written: only the
+// archive's own IDs give both the same answer.
+pub(super) fn stores_purged_link(
+    tx: &Transaction<'_>,
+    archive: &Archive,
+    source: &str,
+    item_id: &str,
+) -> Result<bool> {
+    Ok(!archive.item_ids.contains(item_id)
+        && items::type_of(tx, item_id)?.is_none()
+        && !connectors::holds_purged_link(tx, source, item_id)?)
+}
+
 fn purged_links(tx: &Transaction<'_>, archive: &Archive) -> Result<Vec<String>> {
     let mut sources = BTreeSet::new();
     for line in lines(&archive.spools[LineFile::Instance.slot()]) {
         let Some((source, held)) = purged_link(&line?) else {
             continue;
         };
-        if sources.contains(&source)
-            || archive.item_ids.contains(&held.item_id)
-            || !connectors::would_restore_purged_link(tx, &source, &held.item_id)?
-        {
+        if sources.contains(&source) || !stores_purged_link(tx, archive, &source, &held.item_id)? {
             continue;
         }
         sources.insert(source);

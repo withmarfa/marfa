@@ -442,10 +442,15 @@ fn set_row(row: &Value, index: usize) -> Result<Set> {
 }
 
 pub fn link(value: Option<&Value>, path: &str) -> Result<Option<String>> {
-    value
-        .filter(|value| !value.is_null())
-        .map(|value| text(value, path, MAX_LINK, 1))
-        .transpose()
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    let held = text(value, path, MAX_LINK, 1)?;
+    // SQLite's `length()` stops at a NUL, and the table of purged links checks it.
+    if held.contains('\0') {
+        return Err(invalid(path, format!("{path} must hold no NUL character.")));
+    }
+    Ok(Some(held))
 }
 
 pub struct Lookup {

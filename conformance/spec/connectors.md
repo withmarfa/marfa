@@ -356,7 +356,7 @@ When a registration is removed, the server MUST keep the state document, the agr
 
 **Reason:** they belong to the source, which a later key can register under.
 
-**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, and removes them with the source's state`, `compliance/connector-state.test.ts › clears what a removed registration left, through a later registration of its source`.
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`, `compliance/connector-state.test.ts › clears what a removed registration left, through a later registration of its source`.
 
 ### `connectors/delete-concurrent`
 
@@ -1294,7 +1294,7 @@ A source is the label a key is minted under. The keys that register for one sour
 
 When a key minted under a source registers after the key that kept state under that source was revoked, the server MUST give it the same state document, the same agreements and the same purged links, whether it takes the revoked key's registration over or that registration was removed.
 
-**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, and removes them with the source's state`, `compliance/connector-state.test.ts › hands the state and the agreements to the next key with the same source`, `› clears what a removed registration left, through a later registration of its source`.
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`, `compliance/connector-state.test.ts › hands the state and the agreements to the next key with the same source`, `› clears what a removed registration left, through a later registration of its source`.
 
 ### `connectors/source-reads-apart`
 
@@ -1340,7 +1340,7 @@ When the connector's own key or a caller authorized by `connectors.manage` or lo
 
 When the connector's own key or a caller authorized by `connectors.manage` or local authority clears a registration's state, the server MUST remove every purged link of the source.
 
-**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, and removes them with the source's state`.
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`.
 
 ### `connectors/clear-unfenced`
 
@@ -1386,7 +1386,7 @@ When the server clears a source's state, the server MUST record a `connector_sta
 
 When the server records a `connector_state.delete` audit entry, the server MUST carry the `source`, whether a state document went as `state`, the number of agreements removed as `agreements` and the number of purged links removed as `purged_links` in its `details`.
 
-**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, and removes them with the source's state`, `compliance/connector-state.test.ts › clears the state and the agreements for the own key or the manager, and audits it`, `› goes with a purged item`.
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`, `compliance/connector-state.test.ts › clears the state and the agreements for the own key or the manager, and audits it`, `› goes with a purged item`.
 
 ## A vendor entry a purge left a tombstone for
 
@@ -1414,7 +1414,7 @@ When the connector's own key sends `POST /connectors/{id}/agreements` with a `pr
 
 When `POST /connectors/{id}/agreements` names an item in `set` with its `waiting`, its `record` and, where it holds one, its `link`, the server MUST replace that item's agreement with them, holding no link where `set` leaves `link` out or names `null`.
 
-**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`, `› takes a link of 1 to 16384 characters, or none, and refuses any other, writing nothing`, `compliance/connector-state.test.ts › writes and clears agreements, skipping an id it cannot hold`.
+**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`, `› takes a link of 1 to 16384 characters, or none, and refuses any other and one that holds a NUL, writing nothing`, `compliance/connector-state.test.ts › writes and clears agreements, skipping an id it cannot hold`.
 
 ### `connectors/agreements-clear`
 
@@ -1480,7 +1480,7 @@ If an entry of `set` names a `record` that is not a JSON object, then the server
 
 If an entry of `set` names a `link` that is neither `null` nor a string of 1 to 16384 characters, then the server MUST answer `400 validation_error`.
 
-**Tests:** `compliance/connector-purged-links.test.ts › takes a link of 1 to 16384 characters, or none, and refuses any other, writing nothing`.
+**Tests:** `compliance/connector-purged-links.test.ts › takes a link of 1 to 16384 characters, or none, and refuses any other and one that holds a NUL, writing nothing`.
 
 ### `connectors/agreements-waiting-boolean`
 

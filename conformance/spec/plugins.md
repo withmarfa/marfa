@@ -628,7 +628,7 @@ When the server removes a plugin with a connector, the server MUST keep the stat
 
 **Reason:** they belong to the source, as `connectors/delete-keeps-state` keeps them, so the plugin installed again takes them up.
 
-**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, and removes them with the source's state`, `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`.
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`, `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`.
 
 ### `plugins/remove-connector-answer`
 
@@ -636,7 +636,7 @@ When the server removes a plugin with a connector, the server MUST answer `remov
 
 **Reason:** an app's removal sheet shows what goes and what stays.
 
-**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, and removes them with the source's state`, `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`.
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`, `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`.
 
 ### `plugins/remove-no-connector`
 
@@ -2346,7 +2346,7 @@ When a caller holding `connectors.manage`, or the plugin's connector key, sends 
 
 **Reason:** a connector checks one door each run, and an app draws the connector's page from the same answer.
 
-**Tests:** `compliance/connector-control.test.ts › stores a pause, a resume and a run request, answering each on the connector's door and to its host`, `› answers the interval in force, the plugin's default and the owner's choice, and gives the host the interval in force`, `› lists every source a connector holds in code-point order: another connector's, a claimed one, and one a state document, an agreement or an inbound endpoint keeps`.
+**Tests:** `compliance/connector-control.test.ts › stores a pause, a resume and a run request, answering each on the connector's door and to its host`, `› answers the interval in force, the plugin's default and the owner's choice, and gives the host the interval in force`, `› lists every source a connector holds in code-point order: another connector's, a claimed one, and one a state document, an agreement, a purged link or an inbound endpoint keeps`.
 
 ### `plugins/control-read-permission`
 

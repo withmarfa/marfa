@@ -884,13 +884,12 @@ pub fn restore_agreement(
     Ok(true)
 }
 
-pub fn would_restore_purged_link(
+pub fn holds_purged_link(
     tx: &rusqlite::Transaction<'_>,
     source: &str,
     item_id: &str,
 ) -> super::refusal::Result<bool> {
-    Ok(super::items::type_of(tx, item_id)?.is_none()
-        && purged_links::of(tx, source, item_id)?.is_none())
+    Ok(purged_links::of(tx, source, item_id)?.is_some())
 }
 
 pub fn restore_purged_link(
@@ -899,8 +898,7 @@ pub fn restore_purged_link(
     held: &PurgedLink,
     at: &str,
 ) -> super::refusal::Result<bool> {
-    Ok(super::items::type_of(tx, &held.item_id)?.is_none()
-        && purged_links::restore(tx, source, held, at)?)
+    purged_links::restore(tx, source, held, at)
 }
 
 #[cfg(test)]

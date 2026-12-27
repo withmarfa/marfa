@@ -9,6 +9,7 @@ use arc_swap::ArcSwap;
 use flate2::read::MultiGzDecoder;
 use serde_json::{Value, json};
 
+use super::connected::stores_purged_link;
 use super::intake::{Ids, LINE_FILES, LineFile, Received, Registrations, bits, purged_link};
 use super::{Confirmed, checks, judge};
 use crate::app::access::{Permission, types_without_writer};
@@ -610,7 +611,9 @@ impl Commit {
             let Some((source, held)) = purged_link(&line?) else {
                 continue;
             };
-            if connectors::restore_purged_link(unit.tx(), &source, &held, &unit.at)? {
+            if stores_purged_link(unit.tx(), &self.archive, &source, &held.item_id)?
+                && connectors::restore_purged_link(unit.tx(), &source, &held, &unit.at)?
+            {
                 purged_links.added += 1;
             } else {
                 purged_links.skip("already_set");
