@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { MarfaClient } from "../client/api.js";
-import type { TestContext, TrackedResource } from "../client/types.js";
+import type {
+  ApiResponse,
+  TestContext,
+  TrackedResource,
+} from "../client/types.js";
 
 export function requireApiUrl(): string {
   const url = process.env.MARFA_API_URL;
@@ -269,6 +273,7 @@ async function deleteAll(
 ): Promise<CleanupOutcome> {
   let failed = 0;
   let firstStatus: number | undefined;
+  let firstError: string | undefined;
   for (let i = 0; i < ids.length; i += CLEANUP_CONCURRENCY) {
     const batch = ids.slice(i, i + CLEANUP_CONCURRENCY);
     await Promise.all(
@@ -285,11 +290,12 @@ async function deleteAll(
             );
             answer = await del(id);
           }
-          const res = answer as { ok?: boolean; status?: number } | undefined;
+          const res = answer as Partial<ApiResponse<unknown>> | undefined;
           // A 404 is the goal state of a deletion: tests remove their own fixtures mid-run.
           if (res && res.ok === false && res.status !== 404) {
             failed += 1;
             firstStatus ??= res.status;
+            firstError ??= res.error?.error.message;
           }
         } catch (err) {
           failed += 1;
@@ -306,7 +312,7 @@ async function deleteAll(
       `${kind} cleanup failed for ${String(failed)}/${String(ids.length)} id(s)` +
         (firstStatus === undefined
           ? ""
-          : ` (first status ${String(firstStatus)})`) +
+          : ` (first status ${String(firstStatus)}: ${firstError ?? "no message"})`) +
         ". Fixtures are still on the target.",
     );
   }

@@ -134,6 +134,26 @@ export interface ItemExtension {
   revision: string;
 }
 
+/** `fetch` says only that it failed. What failed is in its causes, one for each address the name has. */
+function causes(err: unknown, depth = 0): string {
+  if (!(err instanceof Error)) return String(err);
+  const code = (err as { code?: unknown }).code;
+  const own =
+    typeof code === "string" ? `${err.message} (${code})` : err.message;
+  const under: unknown[] =
+    err instanceof AggregateError
+      ? err.errors
+      : err.cause === undefined
+        ? []
+        : [err.cause];
+  if (under.length === 0 || depth > 5) return own;
+  return `${own}: ${under.map((cause) => causes(cause, depth + 1)).join("; ")}`;
+}
+
+const unanswered = (err: unknown): ErrorResponse => ({
+  error: { code: "NETWORK_ERROR", message: causes(err) },
+});
+
 function readRevisionQuery(readRevision: string | undefined): string {
   return readRevision === undefined
     ? ""
@@ -1005,12 +1025,7 @@ export class MarfaClient {
         data: new Uint8Array(0),
         headers: new Headers(),
         ok: false,
-        error: {
-          error: {
-            code: "NETWORK_ERROR",
-            message: err instanceof Error ? err.message : String(err),
-          },
-        },
+        error: unanswered(err),
       };
     }
   }
@@ -2049,12 +2064,7 @@ export class MarfaClient {
         data: {},
         headers: new Headers(),
         ok: false,
-        error: {
-          error: {
-            code: "NETWORK_ERROR",
-            message: err instanceof Error ? err.message : String(err),
-          },
-        },
+        error: unanswered(err),
       };
     }
   }
@@ -2142,12 +2152,7 @@ export class MarfaClient {
         data: undefined as T,
         headers: new Headers(),
         ok: false,
-        error: {
-          error: {
-            code: "NETWORK_ERROR",
-            message: err instanceof Error ? err.message : String(err),
-          },
-        },
+        error: unanswered(err),
       };
     }
   }
@@ -2196,12 +2201,7 @@ export class MarfaClient {
         data: new ArrayBuffer(0),
         headers: new Headers(),
         ok: false,
-        error: {
-          error: {
-            code: "NETWORK_ERROR",
-            message: err instanceof Error ? err.message : String(err),
-          },
-        },
+        error: unanswered(err),
       };
     }
   }
@@ -2244,12 +2244,7 @@ export class MarfaClient {
         data: "",
         headers: new Headers(),
         ok: false,
-        error: {
-          error: {
-            code: "NETWORK_ERROR",
-            message: err instanceof Error ? err.message : String(err),
-          },
-        },
+        error: unanswered(err),
       };
     }
   }
@@ -2287,12 +2282,7 @@ export class MarfaClient {
         data: undefined as T,
         headers: new Headers(),
         ok: false,
-        error: {
-          error: {
-            code: "NETWORK_ERROR",
-            message: err instanceof Error ? err.message : String(err),
-          },
-        },
+        error: unanswered(err),
       };
     }
   }
