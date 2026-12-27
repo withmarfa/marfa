@@ -201,6 +201,24 @@ it("lets the item go where its slice does not take the new type, and brings it b
   expect(await listingPages()).toBe(before);
 });
 
+it("brings an item in with its edges though it went to the bin before the device read them", async () => {
+  const [id, target] = [await note("binned since"), await note("its target")];
+  const edge = await linked(id, target);
+  await retyped(id, "core.task");
+  const device = await hydrated("retype-binned", ["core.note"]);
+  expect(await drawnTo(device, target)).toEqual([]);
+
+  await retyped(id, "core.note");
+  expect((await elsewhere.deleteItem(id)).status).toBe(200);
+  value(await device.catchUp());
+  expect(
+    value(await device.list({ allStates: true })).find(
+      (item) => item.id === id,
+    ),
+  ).toMatchObject({ state: "trashed", type: "core.note" });
+  expect(await drawnTo(device, target)).toEqual([edge]);
+});
+
 it("brings an item its own write returned to the slice back by the event, with its edges", async () => {
   const [id, target] = [await note("returned here"), await note("linked to")];
   const edge = await linked(id, target);

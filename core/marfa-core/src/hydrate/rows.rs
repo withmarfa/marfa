@@ -14,7 +14,15 @@ pub(crate) fn read_with_edges(
     http: &Http,
     id: &str,
 ) -> Result<Option<(WireItemWithMetadata, Vec<WireEdge>)>> {
-    Ok(read_with_edges_answered(http, id)?.row())
+    if let Some(read) = read_with_edges_answered(http, id)?.row() {
+        return Ok(Some(read));
+    }
+    // A read by id answers an item in the bin as one that is gone (`items/get-missing`).
+    let Some(row) = http.trashed_item_with_edges(id)? else {
+        return Ok(None);
+    };
+    let edges = drawn_edges(http, &crate::NEVER_STOPPED, &row, &[])?;
+    Ok(Some((row, edges)))
 }
 
 pub(crate) fn read_with_edges_answered(

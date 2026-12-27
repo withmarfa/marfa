@@ -190,6 +190,13 @@ fn delayed_after(removal: Removal, marked: bool) -> (bool, bool) {
         vec![certified(scripted::refusal(404, "item_not_found"))],
     );
     server.on(
+        "/items",
+        vec![certified(scripted::json(
+            200,
+            r#"{"data":[],"next_cursor":null}"#,
+        ))],
+    );
+    server.on(
         "/events",
         vec![replay(&[
             (
@@ -890,6 +897,13 @@ fn older_event_after_a_second_refused_removal(removal: Removal, marked: bool) ->
     server.on(
         "/items/gone",
         vec![certified(scripted::refusal(404, "item_not_found"))],
+    );
+    server.on(
+        "/items",
+        vec![certified(scripted::json(
+            200,
+            r#"{"data":[],"next_cursor":null}"#,
+        ))],
     );
     server.on(
         "/events",

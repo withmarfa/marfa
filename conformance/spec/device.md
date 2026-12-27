@@ -1532,7 +1532,7 @@ When an event brings an item the copy did not hold into the slice by a retype, a
 
 **Reason:** the frames of the edges the item drew went by while the copy did not hold it.
 
-**Tests:** `device/catch-up.test.ts › adds an item entering the slice by retype, with its tags and its edges`, `› adds an item entering the slice by a move of tier, with its edges`, `› adds an item entering the slice with every page of its edges`, `device/folders-copy-shrink.test.ts › lets an item go when an event takes it out of the query, and holds one an event brings into it`.
+**Tests:** `device/catch-up.test.ts › adds an item entering the slice by retype, with its tags and its edges`, `› adds an item entering the slice by a move of tier, with its edges`, `› adds an item entering the slice with every page of its edges`, `device/folders-copy-shrink.test.ts › lets an item go when an event takes it out of the query, and holds one an event brings into it`, `device/retype-live.test.ts › brings an item in with its edges though it went to the bin before the device read them`.
 
 ### `device/catch-up-entering-read-tags`
 
