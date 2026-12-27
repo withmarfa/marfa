@@ -535,6 +535,62 @@ describe("a later save, after what came between it and the one before", () => {
   );
 
   it(
+    "carries again what the device refused of the save before it, once the required link is back in the file",
+    async () => {
+      const f = await followed("later-refused", { linked: true });
+      const [link = ""] = /^url: .*\n/m.exec(f.text()) ?? [];
+      await f.theirs({
+        body: "their text\n",
+        url: `https://${fresh("other")}.example`,
+      });
+      f.save(["notes: as read", "notes: first"]);
+      await f.push();
+      f.save(
+        ["notes: first", "notes: second"],
+        ["one\n", "mine\n"],
+        [link, ""],
+      );
+      await f.push();
+      // The witness: the save went in two edits, and the device refused the one with no link.
+      expect(await f.item()).toMatchObject({
+        body: "their text\n",
+        notes: "second",
+      });
+      expect(value(await f.folder.status()).files[0]?.flag).toBe("refused");
+      expect(await edits(f)).toEqual([]);
+
+      f.save(["---\n", `---\n${link}`]);
+      await f.push(false);
+      expect(await edits(f)).toEqual([["blocked", "conflict_unresolved", 1]]);
+      expect(f.text()).toMatch(/mine\n$/);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "carries again what the device refused of a save made while the save before it waited for the server",
+    async () => {
+      const f = await followed("later-refused-waiting", { linked: true });
+      const [link = ""] = /^url: .*\n/m.exec(f.text()) ?? [];
+      refuseEdits();
+      f.save(["notes: as read", "notes: first"]);
+      await f.push();
+      f.save(["one\n", "mine\n"], [link, ""]);
+      await f.push();
+      expect(value(await f.folder.status()).files[0]?.flag).toBe("refused");
+      w.answerInstead(() => undefined);
+      await f.push();
+      expect(await f.item()).toMatchObject({ body: "one\n", notes: "first" });
+
+      f.save(["---\n", `---\n${link}`]);
+      await f.push(false);
+      expect(await f.item()).toMatchObject({ body: "mine\n", notes: "first" });
+      expect(f.text()).toMatch(/mine\n$/);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "goes to a conflicted copy of its own, after an upgrade of a store that held no record of what the save before it met",
     async () => {
       const f = await followed("later-upgraded");

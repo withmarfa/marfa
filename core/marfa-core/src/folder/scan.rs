@@ -1862,29 +1862,25 @@ impl Folder {
                     let document = (carries_frontmatter(&file.path)
                         && !self.file_item(&item_id, catalog)?)
                     .then(|| file.document());
-                    let retitle =
+                    let mut retitle =
                         self.renamed_title(&item_id, &bound, file, document.as_ref(), catalog)?;
                     // A title typed in the line in the same pass goes first, so the item's history holds it as well as the name's.
-                    let typed = retitle
+                    let mut typed = retitle
                         .as_ref()
                         .zip(document.as_ref())
                         .and_then(|(retitle, document)| typed_title(&bound, document, retitle));
-                    if let Some(error) = retitle.as_ref().and_then(|retitle| {
-                        typed
-                            .iter()
-                            .chain([&retitle.title])
-                            .find_map(|title| retitle.refusal(title, catalog))
-                    }) {
-                        let held_for = Hold::refused_locally(&error);
-                        report.flagged.push(Flagged::of(&file.key, &held_for));
-                        self.bind_held(file, &item_id, Some(&bound), held_for, None)?;
-                        let placed = self.place(&item_id, &file.key, &withheld);
-                        if removal_waits.of(placed, &file.key, report)?.is_none() {
-                            self.keep_renamed_while_held(&before, file)?;
-                            continue;
-                        }
-                        report.renamed += 1;
-                        continue;
+                    let refused = retitle.as_ref().and_then(|retitle| {
+                        let mut titles = typed.iter().chain([&retitle.title]);
+                        titles
+                            .find(|title| retitle.refusal(title, catalog).is_some())
+                            .cloned()
+                    });
+                    // It goes in the save's own edit, so the record keeps all that the refused save changed.
+                    if let Some(title) = &refused {
+                        retitle
+                            .iter_mut()
+                            .for_each(|retitle| retitle.title.clone_from(title));
+                        typed = None;
                     }
                     let mut bound = bound;
                     let titled = match (&retitle, &typed) {
@@ -1910,7 +1906,7 @@ impl Folder {
                     }
                     let rewritten = retitle
                         .as_ref()
-                        .filter(|_| mode == Files::Write)
+                        .filter(|_| mode == Files::Write && refused.is_none())
                         .and_then(|retitle| self.retitle_file(file, retitle));
                     let sent_title = retitle.as_ref().filter(|_| rewritten.is_none());
                     if rewritten.is_some() {
