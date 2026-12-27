@@ -2108,71 +2108,138 @@ describe("a rewrite back from a type the kind was mapped onto before", () => {
     });
   });
 
-  it("skips its own item on the former target type when setting, clearing, looking up and listing agreements while a rewrite is open, and answers it again once it is moved back", async () => {
-    const { plugin, key } = await mapped();
+  it("sets, looks up, lists and clears the agreement of its own item on the former target type while a rewrite is open, keeps it through its move, skips it once the request is cleared, and answers it again once the kind is mapped back", async () => {
+    const { plugin, key, mine, owners, others } = await strandedOnTickets(
+      (plugin) => ({ target_type: plugin.issue }),
+    );
     const own = key.client;
     const { id, process } = await holding(own);
-    const mine = await ticket(own, plugin, {
-      source_id: `held-${fresh()}`,
-      properties: { title: "held", reporter: "tracker" },
+    const [first, second, moved] = mine.map((item) => item.id) as [
+      string,
+      string,
+      string,
+    ];
+    const all = [first, second, moved, owners.id, others.id];
+    const set = async (item_ids: string[], at: string) => {
+      const written = await own.writeConnectorAgreements(id, {
+        process,
+        set: item_ids.map((item_id) => ({
+          item_id,
+          waiting: true,
+          record: { at },
+        })),
+      });
+      expect(written.status, JSON.stringify(written.error)).toBe(200);
+      return written.data;
+    };
+    const clear = async (item_ids: string[]) => {
+      const written = await own.writeConnectorAgreements(id, {
+        process,
+        clear: item_ids,
+      });
+      expect(written.status, JSON.stringify(written.error)).toBe(200);
+      return written.data;
+    };
+    const answered = async () => {
+      const looked = await own.lookupConnectorAgreements(id, all);
+      expect(looked.status, JSON.stringify(looked.error)).toBe(200);
+      const listed = await own.listConnectorAgreements(id);
+      expect(listed.status, JSON.stringify(listed.error)).toBe(200);
+      return [looked, listed].map((answer) =>
+        Object.fromEntries(
+          answer.data.data.map((row) => [row.item_id, row.record.at]),
+        ),
+      );
+    };
+    // The witness: with no rewrite open, the key reaches none of them.
+    expect(await set(all, "before")).toEqual({
+      written: 0,
+      cleared: 0,
+      skipped: all,
     });
-    // The witness: on the mapped target the agreement is written and read.
-    const first = await own.writeConnectorAgreements(id, {
-      process,
-      set: [{ item_id: mine.id, waiting: false, record: { at: "mapped" } }],
-    });
-    expect(first.status, JSON.stringify(first.error)).toBe(200);
-    expect(first.data).toEqual({ written: 1, cleared: 0, skipped: [] });
-    expect(
-      (await own.lookupConnectorAgreements(id, [mine.id])).data.data.map(
-        (row) => row.item_id,
-      ),
-    ).toEqual([mine.id]);
 
-    const moved = await owner.saveConnectorMapping(plugin.name, {
-      version: 1,
-      kinds: { issue: { target_type: plugin.issue } },
-    });
-    expect(moved.status, JSON.stringify(moved.error)).toBe(200);
     const asked = await owner.rewriteConnectorItems(plugin.name, {
       kinds: ["issue"],
     });
     expect(asked.status, JSON.stringify(asked.error)).toBe(200);
-    expect((await own.getItem(mine.id)).status).toBe(200);
-
-    const set = await own.writeConnectorAgreements(id, {
-      process,
-      set: [{ item_id: mine.id, waiting: true, record: { at: "former" } }],
-    });
-    expect(set.status, JSON.stringify(set.error)).toBe(200);
-    expect(set.data).toEqual({ written: 0, cleared: 0, skipped: [mine.id] });
-    const cleared = await own.writeConnectorAgreements(id, {
-      process,
-      clear: [mine.id],
-    });
-    expect(cleared.status, JSON.stringify(cleared.error)).toBe(200);
-    expect(cleared.data).toEqual({
-      written: 0,
+    expect(await set(all, "open")).toEqual({
+      written: 3,
       cleared: 0,
-      skipped: [mine.id],
+      skipped: [owners.id, others.id],
     });
-    const looked = await own.lookupConnectorAgreements(id, [mine.id]);
-    expect(looked.status, JSON.stringify(looked.error)).toBe(200);
-    expect(looked.data.data).toEqual([]);
-    const listed = await own.listConnectorAgreements(id);
-    expect(listed.status, JSON.stringify(listed.error)).toBe(200);
-    expect(listed.data.data.map((row) => row.item_id)).not.toContain(mine.id);
-
-    const back = await own.updateItem(mine.id, {
-      version: mine.version,
+    const open = { [first]: "open", [second]: "open", [moved]: "open" };
+    expect(await answered()).toEqual([open, open]);
+    const retyped = await own.updateItem(moved, {
+      version: mine[2]!.version,
       type: plugin.issue,
       retype: true,
     });
-    expect(back.status, JSON.stringify(back.error)).toBe(200);
-    const kept = await own.lookupConnectorAgreements(id, [mine.id]);
-    expect(kept.data.data).toEqual([
-      expect.objectContaining({ item_id: mine.id, record: { at: "mapped" } }),
+    expect(retyped.status, JSON.stringify(retyped.error)).toBe(200);
+    expect((await owner.deleteItem(first)).status).toBe(200);
+    expect(await set([first], "trashed")).toMatchObject({ written: 1 });
+    expect(await clear([second, owners.id, others.id])).toEqual({
+      written: 0,
+      cleared: 1,
+      skipped: [owners.id, others.id],
+    });
+    const kept = { [first]: "trashed", [moved]: "open" };
+    expect(await answered()).toEqual([kept, kept]);
+
+    const done = await own.finishConnectorRewrite(plugin.name, {
+      number: asked.data.number,
+    });
+    expect(done.status, JSON.stringify(done.error)).toBe(200);
+    expect(await answered()).toEqual([
+      { [moved]: "open" },
+      { [moved]: "open" },
     ]);
+    expect(await set([first], "after")).toMatchObject({ skipped: [first] });
+    expect(await clear([first])).toMatchObject({
+      cleared: 0,
+      skipped: [first],
+    });
+
+    const back = await owner.saveConnectorMapping(
+      plugin.name,
+      onTickets(plugin, 2),
+    );
+    expect(back.status, JSON.stringify(back.error)).toBe(200);
+    expect(await answered()).toEqual([kept, kept]);
+  });
+
+  it("decides an agreement on the former target type held on the writer by the rewrite request cleared while it waited", async ({
+    signal,
+  }) => {
+    const { plugin, key, mine } = await strandedOnTickets((plugin) => ({
+      target_type: plugin.issue,
+    }));
+    const own = key.client;
+    const { id, process } = await holding(own);
+    const asked = await owner.rewriteConnectorItems(plugin.name, {
+      kinds: ["issue"],
+    });
+    expect(asked.status, JSON.stringify(asked.error)).toBe(200);
+    const item_id = mine[0]!.id;
+    const held = async (meanwhile: () => Promise<unknown>) => {
+      await server.setFault("hold:connector-write");
+      const pending = own.writeConnectorAgreements(id, {
+        process,
+        set: [{ item_id, waiting: false, record: {} }],
+      });
+      await server.waitForHold("hold:connector-write", signal);
+      await meanwhile();
+      await server.clearFault("hold:connector-write");
+      return (await pending).data;
+    };
+    // The witness: with the request still open, the held write lands.
+    expect(await held(async () => {})).toMatchObject({ written: 1 });
+    const cleared = await held(async () => {
+      const done = await own.finishConnectorRewrite(plugin.name, {
+        number: asked.data.number,
+      });
+      expect(done.status, JSON.stringify(done.error)).toBe(200);
+    });
+    expect(cleared).toMatchObject({ written: 0, skipped: [item_id] });
   });
 
   it("counts and opens under each kind the connector's own items of both kinds on a type both were mapped onto before, and moves each onto its own kind's target", async () => {

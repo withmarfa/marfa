@@ -290,6 +290,24 @@ pub(crate) fn record_unread_bases(
     meta_set(conn, &format!("{BASES_UNREAD}{id}"), rows)
 }
 
+const READ_AT: &str = "read_at/";
+
+// The version an edit named and the one the copy held as it was queued, where the edit is not sent on them both.
+pub(crate) fn record_read_at(
+    conn: &Connection,
+    id: &str,
+    named: i64,
+    held: i64,
+) -> Result<(), CoreError> {
+    let at = serde_json::to_string(&(named, held))?;
+    meta_set(conn, &format!("{READ_AT}{id}"), &at)
+}
+
+pub(super) fn read_at(conn: &Connection, id: &str) -> Result<Option<(i64, i64)>, CoreError> {
+    let at = meta_get(conn, &format!("{READ_AT}{id}"))?;
+    Ok(at.map(|at| serde_json::from_str(&at)).transpose()?)
+}
+
 fn version_at(conn: &Connection, key: &str) -> Result<Option<i64>, CoreError> {
     meta_get(conn, key)?
         .map(|version| {
@@ -301,7 +319,7 @@ fn version_at(conn: &Connection, key: &str) -> Result<Option<i64>, CoreError> {
 }
 
 /// The `meta` prefixes of what a write keeps beside its queue row, each ending in the write's id.
-pub(crate) const WRITE_STATE: [&str; 10] = [
+pub(crate) const WRITE_STATE: [&str; 11] = [
     CHOSEN_TIER,
     CLEARED_TIME,
     SENT_AS,
@@ -311,6 +329,7 @@ pub(crate) const WRITE_STATE: [&str; 10] = [
     READ_REVISION,
     REFUSED_WHEN_MOVED,
     BASES_UNREAD,
+    READ_AT,
     super::attachments::BYTES_SENT_AGAIN,
 ];
 

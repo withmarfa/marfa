@@ -41,7 +41,9 @@ pub(crate) use report::Cut;
 pub use report::{DrainReport, DrainVerdict};
 use send::{Pass, send_queue};
 pub(crate) use settle::against_its_own;
-pub(crate) use unshown::{Base, decide_edits_behind, keep_late, place_edits_behind, place_queued};
+pub(crate) use unshown::{
+    Base, decide_edits_behind, keep_late, place_edits_behind, place_over, place_queued, typed_over,
+};
 
 fn judged(conn: &rusqlite::Connection, row: &QueuedWrite) -> Result<bool> {
     let (WriteKind::WriteRows, Some(item), Some(table)) =
@@ -67,7 +69,7 @@ pub(crate) fn would_send(core: &Core) -> Result<bool> {
             Some(_) => false,
         });
     Ok(sendable
-        || !store::owed_read_backs(&conn)?.is_empty()
+        || send::any_owed(&conn)?
         || crate::body::rule::waiting(&conn)?
         || crate::body::rule::has_answer_work(&conn)?)
 }

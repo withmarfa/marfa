@@ -449,6 +449,7 @@ struct Asked {
 fn asked(
     tx: &Transaction<'_>,
     body: &Value,
+    plugin: &str,
     connector: &Connector,
     rules: &marfa_rules::catalog::Catalog,
     may_write: impl Fn(&str) -> bool,
@@ -499,7 +500,16 @@ fn asked(
         None | Some(Value::Null) => None,
         Some(draft @ Value::Object(_)) => match kind {
             Some(kind) => {
-                match connector::read_draft(draft, connector, kind, rules, "/mapping", &may_write) {
+                let stored = mapping::saved_kinds(tx, plugin)?;
+                match connector::read_draft(
+                    draft,
+                    stored.as_ref(),
+                    connector,
+                    kind,
+                    rules,
+                    "/mapping",
+                    &may_write,
+                ) {
                     Ok(entry) => Some(entry.to_json()),
                     Err(faults) => {
                         problems.extend(faults);
@@ -537,6 +547,7 @@ pub async fn request_preview(
         let asked = asked(
             unit.tx(),
             &body,
+            &held.name,
             &held.connector,
             &catalog.rules,
             |target| unit.caller.require_type(target, Level::Write).is_ok(),

@@ -160,11 +160,27 @@ When `POST /plugins` installs a bundle, the server MUST register each of its edg
 
 ### `plugins/install-edge-conflict`
 
-If a bundle holds an edge type that Marfa ships, one whose `id` or `reverse_name` another edge type holds as a name, or one the instance holds that differs beyond the types its ends take, its `label` and `reverse_label` included, then the server MUST answer `409 conflict` with `details.edge_type` naming it.
+If a bundle holds an edge type that Marfa ships, one whose `id` or `reverse_name` another edge type holds as a name, or one the instance holds that differs beyond the types its ends take and the words `plugins/update-edge-words` lets the plugin change, its `description`, `label` and `reverse_label` included, other than one `plugins/update-edge-unchanged` keeps, then the server MUST answer `409 conflict` with `details.edge_type` naming it.
 
-**Reason:** a plugin names its edge types plainly, and the plugins repository keeps those names from clashing; an edge type registered in another shape, or under other labels, is someone else's.
+**Reason:** a plugin names its edge types plainly, and the plugins repository keeps those names from clashing; an edge type registered in another shape, or in other words by someone other than the plugin, is someone else's. Its cardinality, names, properties and what a deletion does decide how edges already stored are read, so no version changes them.
 
-**Tests:** `compliance/plugins.test.ts › refuses 409 conflict an edge type the instance holds in another shape`, `› refuses 409 conflict a bundle whose edge type redefines a shipped one, and 400 missing_required_field a type with no fields, as registration does`, `› refuses 409 conflict a bundle that changes the label of an edge type another source registered, and takes it with the labels as registered`.
+**Tests:** `compliance/plugins.test.ts › refuses 409 conflict an edge type the instance holds in another shape`, `› refuses 409 conflict a bundle whose edge type redefines a shipped one, and 400 missing_required_field a type with no fields, as registration does`, `› refuses 409 conflict a bundle that changes the label of an edge type another source registered, and takes it with the labels as registered`, `› takes from the plugin that registered it a version that changes its description and labels, over a label the owner gave, and again once removed and installed, and refuses any other change`, `› refuses a version that changes the words of an edge type a person or another plugin registered, and keeps who registered it through an export and a restore`.
+
+### `plugins/update-edge-unchanged`
+
+When `POST /plugins` updates a plugin whose bundle defines an edge type the instance holds as the installed version of the plugin defined it, the server MUST keep the edge type as the instance holds it.
+
+**Reason:** more than one plugin may bring an edge type. Once one of them corrects its words or widens its ends, or a person does, the others hold an older definition that they did not change, and it stops none of their updates. A first install, and one after the plugin was removed, has no installed version and is judged by `plugins/install-edge-conflict`.
+
+**Tests:** `compliance/plugins.test.ts › takes a version that leaves its own definition of an edge type as it was, once another plugin corrected the words or widened the ends, and keeps the edge type as it stands`.
+
+### `plugins/update-edge-words`
+
+When `POST /plugins` installs or updates a plugin whose bundle gives an edge type that an install of the same plugin registered another `description`, `label` or `reverse_label`, the server MUST store the bundle's in their place, whoever last changed them, unless `plugins/update-edge-unchanged` keeps the edge type.
+
+**Reason:** the words are the plugin's to correct, and a correction replaces a person's words as an update replaces a type's (`plugins/update-adds`). Who registered an edge type outlives the plugin's removal, as a type's provenance does, so the plugin installed again may still correct it. An edge type deleted and registered again belongs to who registered it last.
+
+**Tests:** `compliance/plugins.test.ts › takes from the plugin that registered it a version that changes its description and labels, over a label the owner gave, and again once removed and installed, and refuses any other change`, `› refuses a version that changes the words of an edge type a person or another plugin registered, and keeps who registered it through an export and a restore`.
 
 ### `plugins/install-edge-refused`
 
@@ -1144,6 +1160,20 @@ When `POST /plugins` updates a plugin whose earlier version declared `sign_in`, 
 
 **Tests:** `compliance/connector-access-token.test.ts › drops the grant when a newer version declares no sign-in, so the connector's settings answer it unset and the provider is asked nothing more`, `› drops the grant when a newer version names another secret setting as the token setting, so the old one answers unset and no access token is issued`, `› keeps the grant and the client secret when a newer version keeps the sign-in and the settings it names`.
 
+### `plugins/update-clears-refusal`
+
+When `POST /plugins` updates a plugin whose sign-in the provider refused (`connectors/access-token-refused`), and the newer version declares no `sign_in` or one whose `token_setting` names another setting, the server MUST clear the refusal, so that `GET /attention` no longer lists it and `GET /plugins/{name}/connector/sign-in` answers `refused_reason` and `refused_at` `null` where a `sign_in` is declared.
+
+**Reason:** the refusal is about a grant the update removes (`plugins/settings-update-drops-grant`), and with no `sign_in` left no new sign-in could clear it.
+
+**Tests:** `compliance/connector-access-token.test.ts › clears the provider's refusal when a newer version drops the grant, keeps it while the sign-in stays declared, and marks nothing for a refusal that arrives after the update`.
+
+### `plugins/update-refusal-late`
+
+If the provider refuses a refresh the server sent before an update that `plugins/update-clears-refusal` describes, then the server MUST NOT mark the plugin's sign-in as refused.
+
+**Tests:** `compliance/connector-access-token.test.ts › clears the provider's refusal when a newer version drops the grant, keeps it while the sign-in stays declared, and marks nothing for a refusal that arrives after the update`.
+
 ### `plugins/settings-update-drops-secret`
 
 When `POST /plugins` updates a plugin whose earlier version declared `sign_in`, and the newer version declares no `sign_in` or one whose `client_secret_setting` names another setting, the server MUST remove the value set for the earlier version's `client_secret_setting`.
@@ -1604,7 +1634,7 @@ When a caller holding `connectors.manage`, or the plugin's connector key, sends 
 
 ### `plugins/mapping-default`
 
-While no mapping has been saved for a plugin, the server MUST answer `GET /plugins/{name}/connector/mapping` with `version` `0` and each kind's entry holding `enabled` as `plugins/mapping-default-enabled` gives it, `target_type` the kind's own type, and each member its `default_mapping` names, and otherwise `tier` `feed`, `status_overrides` `{}` and `fields` holding `{ "from": <field> }` for each field `target_type` declares that the kind's own type also declares.
+While no mapping has been saved for a plugin, the server MUST answer `GET /plugins/{name}/connector/mapping` with `version` `0` and each kind's entry holding `enabled` as `plugins/mapping-default-enabled` gives it, `target_type` the kind's own type, and each member its `default_mapping` names, and otherwise `tier` `feed`, `status_overrides` `{}` and `fields` holding `{ "from": <field> }` for each field the kind's own type declares.
 
 **Reason:** a new connector starts at the feed under its own types, as the plugin's author meant it, until the owner chooses otherwise.
 
@@ -1664,11 +1694,19 @@ When `PUT /plugins/{name}/connector/mapping` leaves out `owner_items` of a kind 
 
 ### `plugins/mapping-save-fields-fill`
 
-When `PUT /plugins/{name}/connector/mapping` leaves out `fields` in an entry whose `target_type` is not the kind's own type, the server MUST store `{ "from": <field> }` for each field that `target_type` declares and the kind's own type also declares.
+When `PUT /plugins/{name}/connector/mapping` leaves out `fields` in an entry whose `target_type` is not the kind's own type, the server MUST store `{ "from": <field> }` for each field that `target_type` and the kind's own type both declare, other than one that `plugins/mapping-fill-fit` leaves out.
 
 **Reason:** a kind's default `fields` are made for its own type, and on another target they would name fields that type may not declare.
 
 **Tests:** `compliance/connector-mapping.test.ts › stores the fields both types declare for a target type a saved kind names without fields, and its own defaults once it lands back`.
+
+### `plugins/mapping-fill-fit`
+
+When the server fills `fields` as `plugins/mapping-save-fields-fill` says, the server MUST leave out each field, other than a `status` filled from a `status`, whose definition on the kind's own type allows a value that the type, `format`, words or list entries of the target field refuse.
+
+**Reason:** one such value has the target type refuse the whole item, as an event's `confirmed` in a task's `status` does. The owner sees that a field was left out by its absence from the `fields` answered, and may fill it another way, or name it where `plugins/mapping-from-fit` and `plugins/mapping-from-words` allow. A length, a count or a range is left to each value, and one status maps to another through its group (`plugins/mapping-status-override`).
+
+**Tests:** `compliance/connector-mapping.test.ts › leaves out of the fields it fills one whose values the target field refuses, answers it absent, and takes an item that holds the rest`, `› refuses a mapping that names no fields where the one a required field shares a name with is left out, naming the field`.
 
 ### `plugins/mapping-save-overrides-fill`
 
@@ -1680,7 +1718,7 @@ When `PUT /plugins/{name}/connector/mapping` leaves out `status_overrides` in an
 
 ### `plugins/mapping-save-tags-fields`
 
-When `PUT /plugins/{name}/connector/mapping` leaves out `fields` in an entry whose `tags` is `{ "field": <name> }`, the server MUST store `fields` without an entry for `<name>`, whether `fields` would be the plugin's own `default_mapping.fields` or the fields both types declare.
+When `PUT /plugins/{name}/connector/mapping` leaves out `fields` in an entry whose `tags` is `{ "field": <name> }`, the server MUST store `fields` without an entry for `<name>`, whether `fields` would be the plugin's own `default_mapping.fields` or the fields `plugins/mapping-save-fields-fill` stores.
 
 **Reason:** a field has one writer (`plugins/mapping-tags-field-once`), so a save that sent no `fields` is never refused for the field its tags fill. A save that names `<name>` in `fields` is refused.
 
@@ -1728,7 +1766,7 @@ If `PUT /plugins/{name}/connector/mapping` gives an enabled kind a `target_type`
 
 **Reason:** the connector could not write an item the target type takes. The owner fills such a field with a fixed value.
 
-**Tests:** `compliance/connector-mapping.test.ts › refuses a mapping that leaves a required field of the target type unfilled, naming the field`, `› saves a mapping that fills a required field with a fixed value, and fills a kind it leaves out with its default`.
+**Tests:** `compliance/connector-mapping.test.ts › refuses a mapping that leaves a required field of the target type unfilled, naming the field`, `› refuses a mapping that names no fields where the one a required field shares a name with is left out, naming the field`, `› saves a mapping that fills a required field with a fixed value, and fills a kind it leaves out with its default`.
 
 ### `plugins/mapping-field-unknown`
 
@@ -1741,6 +1779,30 @@ If `PUT /plugins/{name}/connector/mapping` names in an enabled kind's `fields` a
 If an entry of an enabled kind's `fields` holds a `from` naming a field the kind's own type does not declare, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>/fields/<field>/from`.
 
 **Tests:** `compliance/connector-mapping.test.ts › refuses a from naming no field of the kind's own type, a fixed value the field refuses, a template on a field that is not text and an unknown field`.
+
+### `plugins/mapping-from-fit`
+
+If an entry of an enabled kind's `fields`, other than a `status` filled from a `status`, holds a `from` naming a field whose definition allows no value, an empty list aside, that the type, `format`, words and list entries of the target field take, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>/fields/<field>/from`.
+
+**Reason:** the target type would refuse every item that holds the field. A field of free values, such as text into an enumeration, that fits for some of them is the owner's choice.
+
+**Tests:** `compliance/connector-mapping.test.ts › refuses a from whose values the target field never takes, naming it, and takes free values it takes some of`.
+
+### `plugins/mapping-from-words`
+
+If an entry of an enabled kind's `fields`, other than a `status` filled from a `status`, holds a `from` naming a field that declares its words, as an enumeration, a `status` or a list of enumeration values does, and the target field refuses one of those words, then the server MUST answer `400 validation_error` with `details.errors` naming `/kinds/<kind>/fields/<field>/from`, its `message` naming up to three of the refused words and counting the rest.
+
+**Reason:** the declared words are the ones the connector will send, so the target type would refuse items as an event's `confirmed` in a task's `status` is refused, and the owner would see nothing arrive.
+
+**Tests:** `compliance/connector-mapping.test.ts › refuses a from whose field declares a word the target field refuses, naming the words, and takes it where the target takes each`.
+
+### `plugins/mapping-from-kept`
+
+While the stored mapping holds a kind enabled, when `PUT /plugins/{name}/connector/mapping` gives that kind the same `target_type` and one of its `fields` the same `from` as stored, the server MUST NOT refuse that `from` by `plugins/mapping-from-fit` or `plugins/mapping-from-words`.
+
+**Reason:** a type that changed since, or a word an update of the plugin added, does not stop an owner from saving another choice. A kind that is off was stored unjudged (`plugins/mapping-disabled-shape`), so turning it on judges it.
+
+**Tests:** `compliance/connector-mapping.test.ts › takes a save and a preview that repeat a from the stored mapping holds, whose words the target field refuses, and refuses it once the kind is off, moved or filled from it anew`.
 
 ### `plugins/mapping-fixed-fit`
 
@@ -1932,7 +1994,7 @@ While a plugin's connector key holds no write on a type in its type map, when th
 
 **Reason:** a mapping onto a type that also holds the owner's items opens none of them to the connector unless the owner chose it. Each door answers as it does for a type the key cannot reach, so the connector learns nothing of the owner's items, except that one holds a link it tries to write (`items/link-taken`).
 
-**Tests:** `compliance/connector-reach.test.ts › answers an owner's item of the target type as one the key cannot reach on every door, where the same call on its own item succeeds`, `› refuses it a link an item it cannot read holds, on every door that writes one, without naming that item`, `› mints a connector key holding write on the edge types its connector names, own and shipped, which writes both from its own item and no other`, `› refuses to move the owner's item of its own type into the target type, an item into a type outside its reach, and its own item once the kind is off`, `› writes, reads, lists and clears the agreements of its own items of the mapped type, and skips the owner's`, `› lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`.
+**Tests:** `compliance/connector-reach.test.ts › answers an owner's item of the target type as one the key cannot reach on every door, where the same call on its own item succeeds`, `› refuses it a link an item it cannot read holds, on every door that writes one, without naming that item`, `› mints a connector key holding write on the edge types its connector names, own and shipped, which writes both from its own item and no other`, `› refuses to move the owner's item of its own type into the target type, an item into a type outside its reach, and its own item once the kind is off`, `› writes, reads, lists and clears the agreements of its own items of the mapped type, and skips the owner's`, `› lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`, `› sets, looks up, lists and clears the agreement of its own item on the former target type while a rewrite is open, keeps it through its move, skips it once the request is cleared, and answers it again once the kind is mapped back`.
 
 ### `plugins/reach-create-own-source`
 
@@ -2022,11 +2084,11 @@ When a saved mapping turns a kind off or moves it to another `target_type`, the 
 
 ### `plugins/reach-committed`
 
-When a plugin's connector key writes an item, or writes or clears an agreement through `POST /connectors/{id}/agreements`, the server MUST decide the key's reach on the mapping as it stands in the write that commits it.
+When a plugin's connector key writes an item, or writes or clears an agreement through `POST /connectors/{id}/agreements`, the server MUST decide the key's reach on the mapping and its rewrite requests as they stand in the write that commits it.
 
-**Reason:** a mapping saved while a write waits on the writer decides that write.
+**Reason:** a mapping saved, or a rewrite request cleared, while a write waits on the writer decides that write.
 
-**Tests:** `compliance/connector-reach.test.ts › decides a write held on the writer by the mapping saved while it waited`, `› decides an agreement held on the writer by the mapping saved while it waited`.
+**Tests:** `compliance/connector-reach.test.ts › decides a write held on the writer by the mapping saved while it waited`, `› decides an agreement held on the writer by the mapping saved while it waited`, `› decides an agreement on the former target type held on the writer by the rewrite request cleared while it waited`.
 
 ### `plugins/reach-not-in-map`
 
@@ -2038,9 +2100,17 @@ When the server answers a plugin's connector key, the server MUST answer its `ty
 
 While a rewrite request the connector has not cleared names an enabled kind, when the plugin's connector key reads an item of a type that kind was mapped onto before (`plugins/mapping-former-target`) whose `source` is its own, on a door that `plugins/reach-read-own` or `plugins/reach-list-own` names, the server MUST answer it as `plugins/reach-read-own` and `plugins/reach-list-own` answer an item of a mapped target type.
 
-**Reason:** the connector finds its items where the kind was mapped before so that it can move them onto the kind's target. The owner's items of the type, and another source's, stay out of reach (`plugins/reach-target-other-source`), and so do the agreements of its own items there (`connectors/agreements-skip-unreadable`), which it keeps only on a type it writes.
+**Reason:** the connector finds its items where the kind was mapped before so that it can move them onto the kind's target. The owner's items of the type, and another source's, stay out of reach (`plugins/reach-target-other-source`).
 
 **Tests:** `compliance/connector-reach.test.ts › lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`.
+
+### `plugins/reach-former-agreements`
+
+While a rewrite request the connector has not cleared names an enabled kind, when the plugin's connector key sends `POST /connectors/{id}/agreements`, `POST /connectors/{id}/agreements/lookup` or `GET /connectors/{id}/agreements` and an id it names or an agreement it reads is for an item of a type that kind was mapped onto before whose `source` is its own, the server MUST answer that item as `plugins/reach-agreements-own` answers an item of a mapped target type.
+
+**Reason:** an agreement is the connector's own record, and it tells the connector how an item stands with its service, so that an item both sides agree on moves with the rest. The connector also sets and clears one there, because the owner can trash or restore an item that waits, and the connector carries that to its service. The items themselves stay as `plugins/reach-former-other-write` leaves them.
+
+**Tests:** `compliance/connector-reach.test.ts › sets, looks up, lists and clears the agreement of its own item on the former target type while a rewrite is open, keeps it through its move, skips it once the request is cleared, and answers it again once the kind is mapped back`, `› decides an agreement on the former target type held on the writer by the rewrite request cleared while it waited`, `compliance/connector-reach-owner.test.ts › opens none of the owner's items on a former target type to an open rewrite, their agreements included, though the choice was on there and is on for another kind`.
 
 ### `plugins/reach-former-move`
 
@@ -2064,7 +2134,7 @@ When the connector clears the last rewrite request naming a kind (`plugins/rewri
 
 **Reason:** a cleared request says the move is done, so the reach it opened ends with it.
 
-**Tests:** `compliance/connector-reach.test.ts › lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`.
+**Tests:** `compliance/connector-reach.test.ts › lists, reads and moves its own items back from the former target type while a rewrite is open, never the owner's or another source's, and reaches none once the request is cleared`, `› sets, looks up, lists and clears the agreement of its own item on the former target type while a rewrite is open, keeps it through its move, skips it once the request is cleared, and answers it again once the kind is mapped back`.
 
 ### `plugins/reach-owner-source`
 
@@ -2094,7 +2164,7 @@ While a plugin's connector key's mapping holds an enabled kind with `owner_items
 
 When a saved mapping turns `owner_items` off, or turns off or moves the kind that held it, the server MUST answer every later read and write of the plugin's connector key to one of the owner's items of that type as it does where `owner_items` was never turned on, unless another enabled kind of that mapping holds it on that type.
 
-**Tests:** `compliance/connector-reach-owner.test.ts › ends the reach at once when the choice is turned off, and when the owner moves the item to another type`.
+**Tests:** `compliance/connector-reach-owner.test.ts › ends the reach at once when the choice is turned off, and when the owner moves the item to another type`, `› opens none of the owner's items on a former target type to an open rewrite, their agreements included, though the choice was on there and is on for another kind`.
 
 ### `plugins/reach-owner-per-plugin`
 
@@ -2454,7 +2524,7 @@ Where the installed plugin has a `connector` as `plugins/mapping-not-found` read
 
 Where the installed plugin has a `connector` as `plugins/mapping-not-found` reads it, if `POST /plugins/{name}/connector/previews` holds a `mapping` that `PUT /plugins/{name}/connector/mapping` would refuse as the entry of `kind`, then the server MUST answer `400 validation_error` with `details.errors` naming each fault as a save names it, its `path` under `/mapping` in place of `/kinds/<kind>`, and store nothing.
 
-**Tests:** `compliance/connector-control.test.ts › refuses a preview of an unknown kind, of an item outside the connector's source, and of a draft a save would refuse, naming each path`.
+**Tests:** `compliance/connector-control.test.ts › refuses a preview of an unknown kind, of an item outside the connector's source, and of a draft a save would refuse, naming each path`, `compliance/connector-mapping.test.ts › takes a save and a preview that repeat a from the stored mapping holds, whose words the target field refuses, and refuses it once the kind is off, moved or filled from it anew`.
 
 ### `plugins/preview-draft-kept`
 

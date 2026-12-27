@@ -726,6 +726,23 @@ pub(crate) fn derive_on_answer(
     Ok(())
 }
 
+pub(crate) fn derive_from_copy(
+    conn: &Connection,
+    copy: &str,
+    r#type: &str,
+    write: &str,
+) -> Result<()> {
+    let Some(read) = store::read_of(conn, write)? else {
+        return Ok(());
+    };
+    let read: Value = serde_json::from_str(&read)?;
+    let catalog = crate::catalog::load(conn)?;
+    match read["properties"].get(fields::body_field(&catalog, r#type)) {
+        Some(old) => derive_on_answer(conn, copy, old.as_str().unwrap_or_default(), write),
+        None => Ok(()),
+    }
+}
+
 fn linking(conn: &Connection, id: &str) -> Result<Vec<String>> {
     let mut statement = conn.prepare(
         "SELECT from_id FROM edges WHERE edge_type = ?1 AND to_id = ?3 AND from_id <> ?3
@@ -1473,9 +1490,11 @@ pub(crate) fn after_answers_in(tx: &Connection, named: Option<&[String]>) -> Res
             Some(Verdict::Accepted | Verdict::Merged | Verdict::Conflicted) => {
                 // A body that lost is not the item's, and the one kept is its
                 // writer's to read.
-                if !lost_on_body(tx, &write, &host)?
-                    && let Some(item) = store::item_by_id(tx, &host)?
-                {
+                if !lost_on_body(tx, &write, &host)? {
+                    // A conflicted copy arrives after the answer that names it.
+                    let Some(item) = store::item_by_id(tx, &host)? else {
+                        continue;
+                    };
                     let latest = latest_body_write(tx, &host)?.unwrap_or(write.clone());
                     derive(tx, &catalog, &old, &item, &latest)?;
                 }

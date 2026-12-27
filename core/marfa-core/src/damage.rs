@@ -45,7 +45,7 @@ const META_SET_ASIDE_MAKING: &str = "set_aside_making";
 const META_KEEPS: &str = "set_aside_keeps/";
 
 // Unread records block only the write kinds whose sending they govern.
-pub(crate) const BY_WRITE: [(&str, &[WriteKind]); 12] = [
+pub(crate) const BY_WRITE: [(&str, &[WriteKind]); 13] = [
     ("chosen_tier/", &[WriteKind::CreateItem]),
     ("cleared_time/", &[WriteKind::CreateItem]),
     ("dead_effect/", &[]),
@@ -60,6 +60,7 @@ pub(crate) const BY_WRITE: [(&str, &[WriteKind]); 12] = [
     ),
     ("refused_when_moved/", &[]),
     ("bases_unread/", &[]),
+    ("read_at/", &[]),
     ("bytes_sent_again/", &[]),
 ];
 

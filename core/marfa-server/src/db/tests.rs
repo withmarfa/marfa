@@ -13,6 +13,7 @@ use tempfile::TempDir;
 
 use super::migrate::{MIGRATIONS, Migration};
 use super::{Db, Lock, Options, Write};
+use crate::app::clock::{self, Clock};
 use crate::app::faults::Faults;
 use crate::app::items::bulk::each;
 use crate::app::provenance;
@@ -1382,6 +1383,45 @@ async fn a_write_that_rolls_back_raises_nothing() {
 
     db.write(WRITE, |tx| add(tx, 2)).await.unwrap();
     assert!(commits.has_changed().unwrap());
+}
+
+#[tokio::test]
+async fn a_write_that_changed_no_row_commits_nothing_and_raises_nothing() {
+    let place = folder();
+    let db = opened(&place.file, MIGRATIONS, Arc::default());
+    let clock = Arc::new(Clock::new(0));
+    db.keep_clock(clock.clone());
+    let beside = Connection::open(&place.file).unwrap();
+    let version = || -> i64 {
+        beside
+            .pragma_query_value(None, "data_version", |row| row.get(0))
+            .unwrap()
+    };
+    let (before, mut commits) = (version(), db.commits());
+    commits.borrow_and_update();
+
+    let asking = clock.clone();
+    db.write(WRITE, move |_| Ok(asking.instant()))
+        .await
+        .unwrap();
+    assert_eq!(version(), before);
+    assert!(!commits.has_changed().unwrap());
+
+    let at = db
+        .write(WRITE, move |tx| {
+            let at = clock.instant();
+            tx.execute(
+                "INSERT INTO passkey_challenges_answered (digest, expires_at) VALUES ('d', ?1)",
+                [at],
+            )?;
+            Ok(at)
+        })
+        .await
+        .unwrap();
+    assert_ne!(version(), before, "the witness: a row written is committed");
+    assert!(commits.has_changed().unwrap());
+    let kept = db.read(clock::kept).await.unwrap().unwrap();
+    assert!(kept.trusted_at >= at);
 }
 
 #[tokio::test]
@@ -3801,6 +3841,102 @@ async fn a_schema_47_database_upgrades_through_48_holding_each_open_job_to_its_g
     assert_eq!(held("grant gone"), Some(String::new()));
     assert_eq!(held("ended"), None);
     assert_eq!(held("a key's"), None);
+}
+
+#[tokio::test]
+async fn a_schema_48_database_upgrades_through_49_naming_the_plugin_that_registered_each_edge_type()
+{
+    let place = folder();
+    db_open(&options(&place.file, &MIGRATIONS[..48]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+    let conn = Connection::open(&place.file).unwrap();
+    let digest = "0".repeat(64);
+    for (name, manifest, edge_types) in [
+        (
+            "rss",
+            r#"{"connector":{}}"#,
+            r#"["first","between","latest","alike"]"#,
+        ),
+        ("mail", r#"{"connector":{"sign_in":{}}}"#, r#"["first"]"#),
+    ] {
+        conn.execute(
+            "INSERT INTO plugins (name, version, title, description, mark, maker, marfa, manifest, \
+             edge_types, installed_at, updated_at, fingerprint) \
+             VALUES (?1, '1.0.0', 'T', 'D', 'm', 'M', '0.0.1', ?2, ?3, ?1 || ' one', ?1 || ' three', ?4)",
+            [name, manifest, edge_types, &digest],
+        )
+        .unwrap();
+        conn.execute_batch(&format!(
+            "INSERT INTO plugin_connectors (plugin, source, created_at, updated_at, id) \
+             VALUES ('{name}', '{name}', 'a', 'a', '{name}'); \
+             INSERT INTO connector_sign_in_refusals (plugin, reason, refused_at) \
+             VALUES ('{name}', 'invalid_grant', 'a');"
+        ))
+        .unwrap();
+    }
+    for (id, plugin, at) in [
+        ("1", "rss", "rss one"),
+        ("2", "rss", "rss two"),
+        ("3", "gone", "gone one"),
+    ] {
+        conn.execute(
+            "INSERT INTO audit_log (id, created_at, action, kind, resource_type, resource_id) \
+             VALUES (?1, ?3, 'plugin.install', 'data', 'plugin', ?2)",
+            [id, plugin, at],
+        )
+        .unwrap();
+    }
+    for (id, at) in [
+        ("first", "rss one"),
+        ("between", "rss two"),
+        ("latest", "rss three"),
+        ("removed", "gone one"),
+        ("alike", "a person"),
+    ] {
+        conn.execute(
+            "INSERT INTO edge_types (id, definition, created_at, updated_at) \
+             VALUES (?1, '{}', ?2, ?2)",
+            [id, at],
+        )
+        .unwrap();
+    }
+    drop(conn);
+
+    db_open(&options(&place.file, &MIGRATIONS[..49]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+
+    assert_eq!(version_of(&place.file), 49);
+    let conn = Connection::open(&place.file).unwrap();
+    for (id, plugin) in [
+        ("first", Some("rss")),
+        ("between", Some("rss")),
+        ("latest", Some("rss")),
+        ("removed", Some("gone")),
+        ("alike", None),
+    ] {
+        let held: Option<String> = conn
+            .query_row(
+                "SELECT plugin_name FROM edge_types WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(held.as_deref(), plugin, "{id}");
+    }
+    let refused: Vec<String> = conn
+        .prepare("SELECT plugin FROM connector_sign_in_refusals")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(|name| name.unwrap())
+        .collect();
+    assert_eq!(refused, ["mail"]);
 }
 
 #[tokio::test]

@@ -20,6 +20,10 @@ use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
+use commits::Commits;
+
+mod commits;
+
 const ORIGIN: &str = "http://localhost:8600";
 const HOST: &str = "localhost";
 const USERNAME: &str = "owner";
@@ -529,6 +533,45 @@ async fn a_refused_assertion_spends_its_challenge_and_moves_nothing() {
     assert_eq!(instance.listed().await[0]["last_used_at"], Value::Null);
     let after = instance.verify_assertion(&asked.cookie, good).await;
     assert_eq!(after.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn an_assertion_with_no_live_challenge_is_refused_with_no_commit() {
+    let instance = Instance::claimed().await;
+    let device = Device::new();
+    instance.add(&device).await;
+    let ended = instance.asked_to_prove().await;
+    instance.app.clock.advance(5 * MINUTE_MS).unwrap();
+    let answered = instance.asked_to_prove().await;
+    let assertion = device.assertion(&answered.challenge, &instance.saying());
+    let signed = instance.verify_assertion(&answered.cookie, assertion.clone());
+    assert_eq!(signed.await.status, StatusCode::OK);
+    let live = instance.asked_to_prove().await;
+    let unreadable = live.cookie.replace('=', "=A");
+
+    let commits = Commits::beside(instance._dir.path());
+    let before = commits.mark();
+    instance.app.faults.set("refuse:write-lock", None).unwrap();
+    for (challenge, cookie) in [
+        ("none", ""),
+        ("unreadable", &unreadable),
+        ("ended", &ended.cookie),
+        ("answered", &answered.cookie),
+    ] {
+        let refused = instance.verify_assertion(cookie, assertion.clone()).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{challenge}");
+        assert_eq!(
+            refused.body["error"]["message"], "This passkey request has ended. Start again.",
+            "{challenge}"
+        );
+        assert!(refused.headers.get(header::SET_COOKIE).is_none());
+    }
+    instance.app.faults.clear(None);
+    assert_eq!(commits.mark(), before);
+
+    let refused = instance.verify_assertion(&live.cookie, assertion).await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    assert_ne!(commits.mark(), before, "the witness: a live one is spent");
 }
 
 #[tokio::test]

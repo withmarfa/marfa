@@ -34,6 +34,14 @@ When a directory is pulled after a catch-up takes another client's change to an 
 
 **Tests:** `device/folders.test.ts › keeps the words a person saved and a scan queued, when a pull catches up with another client's change to the same note`.
 
+### `folder-sync/pull-keeps-refused-edit`
+
+If a run ends after the server refused an edit from a file and before the folder recorded the refusal, then a device MUST keep the words of the edit in the file at the next pull.
+
+**Reason:** a refused edit does not wait to be sent, so nothing in the file's record says that the file holds text the server does not. An edit the server took leaves nothing to keep, and its file takes a later version.
+
+**Tests:** `device/folders-cut-refusal-live.test.ts › keeps an edit the server refused with %s at a pull after another client's edit, and takes that client's edit where the server took this folder's`.
+
 ### `folder-sync/pull-no-catch-up`
 
 When `folders pull` is given `--no-catch-up`, the CLI MUST write from the working copy as the last catch-up left it, reading no event from the server.
