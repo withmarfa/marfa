@@ -115,7 +115,7 @@ pub fn call_result(outcome: &Outcome) -> Value {
     }
 }
 
-fn text_of(value: &Value) -> String {
+pub fn text_of(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_default()
 }
 
