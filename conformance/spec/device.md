@@ -1950,7 +1950,7 @@ When a device fills whole again a table of a copy it hydrated under `device/rest
 
 ### `device/restored-rows-final`
 
-When a device derives a row's final outcome under `device/restored-rows-kept` from the writes of this device to the row that the server answered, taken in the order the server answered them, a device MUST take what those that `device/rows-judged-by-batches` does not take as held left together (a delete where the last of them removed the row, a put of the row where one of them after the last removal put or brought back the whole row, and otherwise a patch of each column those after the last removal set) counting each later write that the server answered as changing nothing, with each later write that it takes as held laid over it, so that a later put or delete it holds leaves nothing of it and a later patch it holds takes its own columns.
+When a device derives a row's final outcome under `device/restored-rows-kept` from the writes of this device to the row that the server answered, taken in the order the server answered them, a device MUST take what those that `device/rows-judged-by-batches` does not take as held, and each later write that the server answered as changing nothing, left together (a delete where the last of them removed the row, a put of the row where one of them after the last removal put or brought back the whole row, and otherwise a patch of each column those after the last removal set), with each later write that it takes as held laid over it, so that a later put or delete it holds leaves nothing of it and a later patch it holds takes its own columns.
 
 **Reason:** the outcome is what the person's lost writes left together, so a later write wins over an earlier one of the same column, whether the server lost it or holds it, and a patch of another column before it is kept. A put keeps the row it left with its answer until it is shown, since the copy can hold no row of the table by then, or another client's. A restored server answers that a write changed nothing where the person sets a lost value back to what the backup holds, or removes a row the backup lacks. That write is the person's last word on the row, so what it leaves is what the device compares. An undo takes back the batch it names where the row stood as that batch left it, as the server requires (`tables/undo-conflict`), so a write lost with its undo leaves nothing, and an undo the server holds of a batch that covered a lost write uncovers that write. The undo of another client's batch, or of one the server still holds, counts as a put where it answered `created` or `replaced` and as a removal where it answered `deleted`. An undo the server holds of any other batch says nothing of a write lost before it: a restored server takes it where the original would have refused it. The final outcome's base is the row as the server held it at the comparison (`device/restored-rows-release`).
 
@@ -1958,11 +1958,11 @@ When a device derives a row's final outcome under `device/restored-rows-kept` fr
 
 ### `device/restored-rows-unanswered`
 
-When a device queues a patch of a row under `device/restored-rows-kept`, and each write to that row that it sent and holds no answer to is a patch, a device MUST leave out each column one of those writes sets.
+When a device queues a write under `device/restored-rows-kept` for a row the server holds, and it sent later writes to that row that it holds no answer to, none of them a delete, a device MUST leave out what those writes replace: the whole outcome where one of them is a put, and each column that one of them sets where the outcome is a patch.
 
-**Reason:** the person made that patch after the lost write, and the server took it or takes it when it is sent again, so the released patch would put an older value over it. A delete can still be refused as changed (`tables/rows-delete-version-changed`), with every write sent beside it, so nothing is left out where one waits.
+**Reason:** the person made those writes after the lost one, and the server took them or takes them when they are sent again, so what is released would put an older value over them, or remove a row the person has put back. A delete can still be refused as changed (`tables/rows-delete-version-changed`), with every write sent beside it, so nothing is left out where one waits.
 
-**Tests:** `device/server-restored-batches-live.test.ts › keeps no column that a later patch still to be answered sets`.
+**Tests:** `device/server-restored-batches-live.test.ts › keeps nothing that a later write still to be answered replaces`.
 
 ### `device/restored-rows-first`
 

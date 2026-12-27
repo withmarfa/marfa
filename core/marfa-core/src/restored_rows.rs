@@ -1282,9 +1282,11 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str, log: &Log) -
         };
         let waiting = row_writes::unanswered_ops(conn, item, table, id)?;
         // A delete can be refused with every write sent beside it.
-        let lands = server.is_some() && waiting.iter().all(|op| matches!(op, Op::Patch { .. }));
+        let refusable = waiting.iter().any(|op| matches!(op, Op::Delete { .. }));
         let effect = match effect {
-            Effect::Patch(_) if lands => waiting
+            effect if server.is_none() || refusable => Some(effect),
+            _ if waiting.iter().any(|op| matches!(op, Op::Put { .. })) => None,
+            Effect::Patch(_) => waiting
                 .iter()
                 .try_fold(effect, |lost, later| lost.under(&later.into())),
             effect => Some(effect),
@@ -1626,17 +1628,26 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_patch_is_kept_without_the_columns_a_later_patch_sets_unless_a_delete_waits_with_it() {
-        let lost = json!({ "count": 5, "note": "lost" });
+    fn a_lost_write_is_kept_without_what_later_writes_replace_unless_a_delete_waits_with_them() {
+        let patch = |values: Value| json!({ "op": "patch", "id": R, "values": values });
+        let lost = patch(json!({ "count": 5, "note": "lost" }));
         let gone = json!({ "op": "delete", "id": R, "version": 1 });
-        for (waiting, left) in [
-            (patch_note(), json!({ "count": 5 })),
-            (json!([gone, patch_note()[0]]), lost.clone()),
+        let put = json!({ "op": "put", "id": R, "values": { "count": 9 } });
+        let note = patch_note()[0].clone();
+        for (lost, outcome, waiting, left) in [
+            (
+                &lost,
+                "patched",
+                json!([note]),
+                Some(patch(json!({ "count": 5 }))),
+            ),
+            (&lost, "patched", json!([gone, note]), Some(lost.clone())),
+            (&lost, "patched", json!([put]), None),
+            (&gone, "deleted", json!([put, note]), None),
         ] {
             let conn = copy();
-            let first = json!([{ "op": "patch", "id": R, "values": lost }]);
-            let first = queued(&conn, "w1", 1, first, true);
-            let results = [json!({ "id": R, "outcome": "patched" })];
+            let first = queued(&conn, "w1", 1, json!([lost]), true);
+            let results = [json!({ "id": R, "outcome": outcome })];
             keep_receipts(&conn, &first, "b", TEN, &results, false).unwrap();
             conn.execute_batch("UPDATE queue SET verdict = 'accepted'; DELETE FROM rows_laid;")
                 .unwrap();
@@ -1649,7 +1660,7 @@ mod tests {
             keep_lost(&conn, "item", "steps", &Log::of(&[("b", Logged::Lost)])).unwrap();
             assert_eq!(
                 kept(&conn).first().map(|kept| kept.3.clone()),
-                Some(json!([{ "op": "patch", "id": R, "values": left }]))
+                left.map(|left| json!([left]))
             );
         }
     }

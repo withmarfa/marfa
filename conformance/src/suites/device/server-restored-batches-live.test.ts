@@ -165,28 +165,33 @@ describe("a row write the server's change log does not list", () => {
   );
 
   it(
-    "keeps no column that a later patch still to be answered sets",
+    "keeps nothing that a later write still to be answered replaces",
     async () => {
-      const held = await table("rows-unlisted-unanswered");
-      const { w, item, row } = held;
-      const image = await w.image();
-      await held.write(patch(row, { note: "lost", third: "lost" }));
-      await w.restore(image);
-      const later = patch(row, { note: "later" });
-      value(await w.device.writeRows(item, "steps", [later]));
-      w.loseAnswers((method) => method !== "GET");
-      await w.device.drain();
-      w.loseAnswers(() => false);
-      expect(await keptAfter(held)).toEqual([patch(row, { third: "lost" })]);
-      value(await w.device.release({ reason: "server_restored" }));
-      value(await w.device.drain());
-      expect(await valuesOf(held)).toEqual({
-        count: 1,
-        note: "later",
-        third: "lost",
-      });
+      for (const [label, later, kept, left] of [
+        [
+          "patch",
+          (row: string) => patch(row, { note: "later" }),
+          { third: "lost" },
+          { count: 1, note: "later", third: "lost" },
+        ],
+        ["put", (row: string) => put(row, 9), null, { count: 9 }],
+      ] as const) {
+        const held = await table(`rows-unlisted-unanswered-${label}`);
+        const { w, item, row } = held;
+        const image = await w.image();
+        await held.write(patch(row, { note: "lost", third: "lost" }));
+        await w.restore(image);
+        value(await w.device.writeRows(item, "steps", [later(row)]));
+        w.loseAnswers((method) => method !== "GET");
+        await w.device.drain();
+        w.loseAnswers(() => false);
+        expect(await keptAfter(held)).toEqual(kept ? [patch(row, kept)] : []);
+        value(await w.device.release({ reason: "server_restored" }));
+        value(await w.device.drain());
+        expect(await valuesOf(held)).toEqual(left);
+      }
     },
-    TIMEOUT,
+    TIMEOUT * 2,
   );
 
   it(
