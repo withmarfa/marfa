@@ -1335,6 +1335,12 @@ impl Folder {
             if !bound.bases.sent_to_copies().is_empty() {
                 return Ok(Err("its text waits to be sent to a conflicted copy"));
             }
+            // folder-files/unproven-copy-edges
+            if bound.bases.edges_due {
+                return Ok(Err(
+                    "its edge lines wait to be added to its conflicted copy",
+                ));
+            }
             if bound.writes.links_due.is_some() {
                 return Ok(Err(
                     "its links wait for the conflicted copy that has its text",

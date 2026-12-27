@@ -1598,6 +1598,8 @@ fn an_old_buffer_of_a_note_held_with_no_file_here_judged_a_copy_goes_to_a_free_n
         a_copy_at(&world, "Other.md");
         let world = reopened(world, None);
         let copy = super::test_support::landed(&world.folder, "Other.md");
+        // As a push does between the copy's answer and its pull.
+        world.folder.add_copy_edges(&mut Vec::new()).unwrap();
         world.folder.place_landed_copies().unwrap();
         world.settle();
         no_edit_of_y(&world);
