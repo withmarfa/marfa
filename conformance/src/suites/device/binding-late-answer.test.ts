@@ -1,21 +1,27 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import type { BindingHarness } from "./harness.js";
+import { scriptWrites, type BindingHarness } from "./harness.js";
 import {
   HELD,
   bindingHarness,
   createsSent,
+  heldBy,
   queueNotes,
   servedBy,
   takeCreates,
   untilHeld,
+  untilOpen,
   untilReached,
 } from "./binding.shared.js";
 import {
   answers,
   copyHeadRead,
+  copyItemEvent,
   copyReplay,
+  typeCatalog,
+  wireItem,
+  wireType,
 } from "../../device/marfa-answers.js";
-import { BUILT_FOR } from "../../device/scripted-server.js";
+import { BUILT_FOR, StreamFeed } from "../../device/scripted-server.js";
 
 /** The command holds the copy for a call's whole run; a binding runs the next call while the first waits on the server, which is where an answer comes late. */
 
@@ -212,5 +218,70 @@ describe("the answer to a write a stopped drain left in flight", () => {
     expect(queue.ok && queue.value.map((row) => row.verdict)).toEqual([
       { verdict: "accepted" },
     ]);
+  });
+});
+
+describe("a read that comes late", () => {
+  it("brings back no item an event let go while the read after an answer was made", async () => {
+    const [id, title] = ["moved-away", "edited here"];
+    const feed = new StreamFeed();
+    const followed = await bindingHarness("binding-late-read", {
+      items: { "core.note": [{ item: { id, version: 1 } }] },
+      catalog: typeCatalog([wireType("acme.task")]),
+      streams: [heldBy(feed)],
+    });
+    harness = followed;
+    const { server, device } = followed;
+    const at = (version: number, type = "core.note") =>
+      wireItem({ id, type, version, properties: { title } });
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let asked = 0;
+    scriptWrites(server, {
+      update: [answers.updated(at(2))],
+      read: [
+        () => {
+          asked += 1;
+          return { kind: "gated", until: gate, then: answers.updated(at(2)) };
+        },
+      ],
+    });
+    const holds = async () => {
+      const read = await device.get(id);
+      expect(read.ok, JSON.stringify(read)).toBe(true);
+      return read.ok && read.value !== null;
+    };
+
+    const follow = await device.follow();
+    await untilOpen(feed);
+    const edited = await device.updateItem(id, {
+      properties: { title },
+      baseVersion: 1,
+    });
+    expect(edited.ok, JSON.stringify(edited)).toBe(true);
+    const drain = device.drain();
+    await vi.waitFor(() => {
+      expect(asked, "the drain did not read the item back").toBe(1);
+    });
+    expect(await holds()).toBe(true);
+    // Another client's change of type, made after the server answered the read.
+    feed.push(copyItemEvent("11", "item.updated", at(3, "acme.task")));
+    await vi.waitFor(
+      async () => {
+        expect(await holds(), "the event did not let the item go").toBe(false);
+      },
+      { timeout: 10_000, interval: 20 },
+    );
+
+    release();
+    const drained = await drain;
+    expect(
+      drained.ok && drained.value.verdicts,
+      JSON.stringify(drained),
+    ).toHaveLength(1);
+    expect(await holds(), "the late read put the item back").toBe(false);
+    await follow.stop();
   });
 });

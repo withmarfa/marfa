@@ -1342,6 +1342,14 @@ When a device takes an item from any read of the server, a device MUST NOT repla
 
 **Tests:** `device/verdicts.test.ts › refused: keeps the item the copy holds where the read-back answers an older one`, `device/catch-up.test.ts › keeps the item it holds where a pin's read answers an older one`.
 
+### `device/read-back-not-held`
+
+When the read after the answer to a write gives an item the copy does not hold, other than the item a create was answered with, a device MUST leave the item out of the copy until an event brings it in.
+
+**Reason:** a held stream applies events while a drain's read is out, so the event that let the item go can be behind the cursor, and nothing later would take the item out again. The event that brings an item in has the device read its edges (`device/catch-up-entering-edges`), which this read does not.
+
+**Tests:** `device/binding-late-answer.test.ts › brings back no item an event let go while the read after an answer was made`, `device/retype-live.test.ts › brings an item its own write returned to the slice back by the event, with its edges`.
+
 ### `device/catch-up-leaves-slice`
 
 When an event shows that an item that is not pinned has left the slice by its type or its tier, a device MUST let the item go, whether or not a write of its own to the item still waits, as it does not for an item that leaves by its slice's query (`device/catch-up-query-takes`).

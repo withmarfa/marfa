@@ -200,3 +200,22 @@ it("lets the item go where its slice does not take the new type, and brings it b
   expect(await drawnTo(device, target)).toEqual([edge]);
   expect(await listingPages()).toBe(before);
 });
+
+it("brings an item its own write returned to the slice back by the event, with its edges", async () => {
+  const [id, target] = [await note("returned here"), await note("linked to")];
+  const edge = await linked(id, target);
+  const device = await hydrated("retype-returned", ["core.note"]);
+  const { version } = value(await device.get(id));
+  for (const type of ["core.task", "core.note"])
+    value(await device.update(id, { type, version, properties: {} }));
+
+  await retyped(id, "core.task");
+  value(await device.catchUp());
+  value(await device.drain());
+  expect((await elsewhere.getItem(id)).data.item.type).toBe("core.note");
+  expect(Object.keys(await held(device))).not.toContain(id);
+
+  value(await device.catchUp());
+  expect(await held(device)).toMatchObject({ [id]: "core.note" });
+  expect(await drawnTo(device, target)).toEqual([edge]);
+});

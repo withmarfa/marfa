@@ -509,6 +509,17 @@ pub(super) fn apply_read_back_unchecked(
     read: &ReadBack,
 ) -> Result<()> {
     match read {
+        // Only its event brings in an item the copy does not hold: the event reads its edges, and one already taken may have let the item go.
+        ReadBack::Item {
+            id, held: Some(_), ..
+        } if !store::item_held(conn, id)? => Ok(()),
+        _ => take_read_back(conn, read),
+    }
+}
+
+/// As `apply_read_back_unchecked`, bringing in the item a create was answered with.
+pub(super) fn take_read_back(conn: &rusqlite::Connection, read: &ReadBack) -> Result<()> {
+    match read {
         ReadBack::Nothing | ReadBack::Unread => {}
         ReadBack::Edge {
             id,
