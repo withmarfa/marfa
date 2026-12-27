@@ -200,19 +200,47 @@ If a file has more than 16384 columns, then the server MUST end the transfer as 
 
 ### `transfers/workbook-arrays-limit`
 
-If the array formulas of a sheet that have no saved result cover more than 5000000 cells of the rows it holds, counting a cell once for each formula that covers it, then the server MUST end the transfer as `failed` with the error code `too_many_cells` and save no record.
+If the array formulas of a sheet cover more than 5000000 cells of the rows it holds, counting a cell once for each formula that covers it, then the server MUST end the transfer as `failed` with the error code `too_many_cells` and save no record.
 
 **Reason:** the work a sheet asks for stays in proportion to what it holds.
 
 **Tests:** `compliance/transfers-edges.test.ts › fails a workbook whose array formulas cover more than 5000000 cells between them with too_many_cells and saves nothing`.
 
+### `transfers/workbook-opened-limit`
+
+If the styles, shared texts, sheets and names of an Excel file would take more than 536870912 bytes of memory to open, then the server MUST end the transfer as `failed` with the error code `workbook_too_big` and save no record.
+
+**Reason:** a few bytes of a file can ask for a style that takes hundreds, and a server on a small machine keeps serving while it reads one.
+
+**Tests:** `compliance/transfers-edges.test.ts › fails a workbook that would take too much memory to open with workbook_too_big and saves nothing`.
+
+### `transfers/workbook-text-limit`
+
+If a tag or the text of a cell in an Excel file is longer than 2097152 bytes, then the server MUST end the transfer as `failed` with the error code `workbook_too_big` and save no record.
+
+**Tests:** `compliance/transfers-edges.test.ts › fails a workbook with a cell of more than 2097152 bytes with workbook_too_big and saves nothing`.
+
+### `transfers/json-values-limit`
+
+If the cells of a file that go to a field or a column, and the values inside the JSON lists and objects that the text of those cells holds, come to more than 5000000, then the server MUST end the transfer as `failed` with the error code `too_many_cells` and save no record.
+
+**Tests:** `compliance/transfers-edges.test.ts › fails a file whose cells hold more than 5000000 values in their JSON lists with too_many_cells and saves nothing`.
+
+### `transfers/error-message-cut`
+
+If the message of a transfer's error would be longer than 4000 characters, then the server MUST answer its first 4000 characters and an ellipsis.
+
+**Reason:** a message can quote the file, whose names and texts have no limit of their own.
+
+**Tests:** `compliance/transfers-edges.test.ts › cuts the message of an error to 4000 characters, and counts the columns it has no room to name`.
+
 ### `transfers/read-time-limit`
 
-If the server has not read a file within five minutes, then the server MUST end the transfer as `failed` with the error code `read_too_long` and save no record.
+If the server has not fetched and read a file within five minutes, then the server MUST end the transfer as `failed` with the error code `read_too_long` and save no record.
 
-**Reason:** one transfer runs at a time, so a read without end would hold back every other.
+**Reason:** one transfer runs at a time, so a read without end, or a store that sends the file slowly, would hold back every other.
 
-**Tests:** `compliance/transfers-edges.test.ts › fails a file that is not read within the time a read may take with read_too_long, saves nothing and reads the next`.
+**Tests:** `compliance/transfers-edges.test.ts › fails a file that is not read within the time a read may take with read_too_long, saves nothing and reads the next`, `› fails a file that its store does not send in time with read_too_long`.
 
 ### `transfers/workbook-values`
 
@@ -236,9 +264,9 @@ If a header of the file goes to no field of the type or column of the table, and
 
 ### `transfers/column-unmatched-named`
 
-If a header of the file goes to no field of the type or column of the table, and the import neither maps nor skips it, then the server MUST name the header in the error's `message`.
+If a header of the file goes to no field of the type or column of the table, and the import neither maps nor skips it, then the server MUST name the header in the error's `message`, or count it among those the message has no room to name.
 
-**Tests:** `cli/transfer-files.test.ts › refuses a column that matches no column of the table until it is mapped or skipped, and names it`.
+**Tests:** `cli/transfer-files.test.ts › refuses a column that matches no column of the table until it is mapped or skipped, and names it`, `compliance/transfers-edges.test.ts › cuts the message of an error to 4000 characters, and counts the columns it has no room to name`.
 
 ### `transfers/map`
 
@@ -257,6 +285,20 @@ Where an import's `skip` names a header, the server MUST write none of the heade
 Where an import's `skip` names a header, the server MUST list the header in the preview's `columns` with `to` as `null`.
 
 **Tests:** `cli/transfer-files.test.ts › refuses a column that matches no column of the table until it is mapped or skipped, and names it`.
+
+### `transfers/header-cut`
+
+If a header of the file is longer than 200 characters, then the server MUST show its first 200 characters and an ellipsis in the preview and in the reasons of a record.
+
+**Tests:** `compliance/transfers-edges.test.ts › shows a long header cut in the preview, and maps, skips and matches a column by the header as it is shown`.
+
+### `transfers/header-named-cut`
+
+When an import names a column by a header as the preview shows it cut, and one header of the file alone is cut to that, the server MUST read it as the whole header.
+
+**Reason:** a person picks a column from the preview, which is where an app reads the headers from.
+
+**Tests:** `compliance/transfers-edges.test.ts › shows a long header cut in the preview, and maps, skips and matches a column by the header as it is shown`.
 
 ### `transfers/new-table-kinds`
 
@@ -282,6 +324,12 @@ If a value in the file does not fit the field or column it goes to, then the ser
 
 **Tests:** `cli/transfer-files.test.ts › refuses each record whose value does not fit its column, and says which, while it saves the others`.
 
+### `transfers/value-refused-cut`
+
+When the server quotes a value of the file in a record's reasons, the server MUST quote at most the value's first 200 characters.
+
+**Tests:** `compliance/transfers-edges.test.ts › quotes the first 200 characters of a long value in a record's reasons`.
+
 ### `transfers/workbook-refused`
 
 If an Excel cell holds an error, or a formula the file saved no result for, then the server MUST list that record alone as refused.
@@ -303,6 +351,14 @@ If an Excel file saved no result for an array formula, then the server MUST list
 **Reason:** the file names the formula in the first of its cells alone, so the others look empty when they are not.
 
 **Tests:** `compliance/transfers-edges.test.ts › refuses each record that an array formula with no saved result covers, and reads the results of one that saved them`.
+
+### `transfers/workbook-array-first`
+
+If an Excel file saved a result for the first cell of an array formula and holds no other cell that the formula covers, then the server MUST list as refused each record with one of those other cells.
+
+**Reason:** a program that writes the formula without running it can give its first cell a made-up result and leave out the rest, and an empty value would hide that.
+
+**Tests:** `compliance/transfers-edges.test.ts › refuses the records an array formula covers past a first cell that alone has a result, and leaves a blank that the file leaves out beside other results`.
 
 ### `transfers/workbook-formula-shown`
 
@@ -855,6 +911,14 @@ When the caller cancels a previewed transfer, the server MUST end it as `cancele
 When the caller cancels a transfer while the server reads its file, the server MUST end the transfer as `canceled` and never answer it as `previewed`.
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › ends a transfer canceled while it reads its file, and never answers previewed`.
+
+### `transfers/cancel-fetching`
+
+When the caller cancels a transfer whose file its store has not sent, the server MUST end the transfer as `canceled` without waiting for the file.
+
+**Reason:** one transfer runs at a time, so a slow store would otherwise hold back every other.
+
+**Tests:** `compliance/transfers-edges.test.ts › ends a transfer canceled while its store has not sent the file, and runs the next`.
 
 ## Who may use a transfer
 

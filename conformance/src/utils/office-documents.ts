@@ -98,8 +98,11 @@ function cell(reference: string, value: SheetCell): string {
     : `<c r="${reference}" t="inlineStr"><is><t>${value}</t></is></c>`;
 }
 
-/** A workbook of the named sheets, each a list of rows of text, numbers or formulas. */
-export function workbook(sheets: Record<string, SheetCell[][]>): Buffer {
+/** A workbook of the named sheets, each a list of rows of text, numbers or formulas, with the XML of any part given beside them. */
+export function workbook(
+  sheets: Record<string, SheetCell[][]>,
+  parts: Record<string, string> = {},
+): Buffer {
   const names = Object.keys(sheets);
   const text = (value: string) => Buffer.from(value);
   const files: Record<string, Buffer> = {
@@ -144,5 +147,6 @@ export function workbook(sheets: Record<string, SheetCell[][]>): Buffer {
       `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows}</sheetData></worksheet>`,
     );
   });
+  for (const [name, xml] of Object.entries(parts)) files[name] = text(xml);
   return zip(files);
 }
