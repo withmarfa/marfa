@@ -1108,7 +1108,7 @@ impl Folder {
                     other => queued.extend(other?.map(|id| (id, None))),
                 }
             }
-            // A held file is read again at every pass, and what its save could send went when the bytes were first read.
+            // A held file is read again at every pass, and would queue each time what the first read of these bytes did.
             let reread = !fresh && retitle.is_none();
             let before = queued.len();
             tx.execute_batch("SAVEPOINT folder_save")?;

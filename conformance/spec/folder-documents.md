@@ -1456,7 +1456,7 @@ When a file that shows a field otherwise than its item holds it is saved from th
 
 When a device reads a file again with its bytes unchanged and its own checks refuse part of what it would send of them, a device MUST NOT queue an edit of an item's fields from that reading unless the file has a new name to send.
 
-**Reason:** a file held for such a refusal is read at every pass of a watch, and what its save could send went when the bytes were first read. An edit queued again at each pass would fill the queue while the server gives no answer, and would send again, at every pass, an edit that the server had refused.
+**Reason:** a file held for such a refusal is read at every pass of a watch. An edit queued at each of those readings would fill the queue while the server gives no answer, and would send again, at every pass, an edit that the server had refused.
 
 **Tests:** `device/folders-second-save-live.test.ts › queues the edit of a save that the device refuses in part once, however often the file is read`, `› sends a corrected name while the device still refuses another part of the save`.
 
