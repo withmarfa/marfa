@@ -202,7 +202,7 @@ impl Core {
             let Some(row) = store::queued_write(&*self.conn()?, write)? else {
                 return Ok(Vec::new());
             };
-            if !row.withdrawable() {
+            if !row.withdrawable() && !store::restored::released_waits(&*self.conn()?, &row)? {
                 return Ok(Vec::new());
             }
             let held = store::held_for(&*self.conn()?, write)?;

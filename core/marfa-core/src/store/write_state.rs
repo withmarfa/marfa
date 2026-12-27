@@ -319,7 +319,7 @@ fn version_at(conn: &Connection, key: &str) -> Result<Option<i64>, CoreError> {
 }
 
 /// The `meta` prefixes of what a write keeps beside its queue row, each ending in the write's id.
-pub(crate) const WRITE_STATE: [&str; 11] = [
+pub(crate) const WRITE_STATE: [&str; 12] = [
     CHOSEN_TIER,
     CLEARED_TIME,
     SENT_AS,
@@ -330,6 +330,7 @@ pub(crate) const WRITE_STATE: [&str; 11] = [
     REFUSED_WHEN_MOVED,
     BASES_UNREAD,
     READ_AT,
+    super::restored::KEPT_AFTER,
     super::attachments::BYTES_SENT_AGAIN,
 ];
 

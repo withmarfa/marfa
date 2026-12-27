@@ -458,6 +458,10 @@ fn connector_doors(app: Arc<App>) -> Routes {
             post(connectors::lookup_agreements),
         )
         .route(
+            "/connectors/{id}/agreements/purged",
+            get(connectors::list_purged_links),
+        )
+        .route(
             "/connectors/{id}/endpoints",
             post(inbound::create_endpoint).get(inbound::list_endpoints),
         )

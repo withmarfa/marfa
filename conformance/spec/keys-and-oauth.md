@@ -28,7 +28,7 @@ A credential holds any of these permissions, each a row of the table below, whic
 
 ## Content reach
 
-A named permission opens the operations it names. A credential's maps govern which items it can read and write. A restore with `backups.manage` can add items and definitions outside those maps. An archive the credential sends draws an edge onto an item the restore did not add only within those maps (`archive/restore-edge-access`), and lends a file the instance held only where the archive carries its bytes or the credential had uploaded it or could read it (`blobs/restore-sent`). Adding settings also requires `config.manage` (`archive/restore-settings-permission`), and adding a connector's state or agreements requires `connectors.manage` (`archive/restore-connector-state-permission`, `archive/restore-connector-agreement-permission`), and so does adding an item a connector acts on (`archive/restore-connector-item-linked`, `archive/restore-connector-item-mapped`, `archive/restore-connector-item-owners`). Adding a plugin with a connector requires write on the type of each of the connector's kinds (`archive/restore-plugin-types`) and on each edge type the plugin brings (`archive/restore-plugin-edge-types`).
+A named permission opens the operations it names. A credential's maps govern which items it can read and write. A restore with `backups.manage` can add items and definitions outside those maps. An archive the credential sends draws an edge onto an item the restore did not add only within those maps (`archive/restore-edge-access`), and lends a file the instance held only where the archive carries its bytes or the credential had uploaded it or could read it (`blobs/restore-sent`). Adding settings also requires `config.manage` (`archive/restore-settings-permission`), and adding a connector's state, agreements or purged links requires `connectors.manage` (`archive/restore-connector-state-permission`, `archive/restore-connector-agreement-permission`, `archive/restore-purged-links-permission`), and so does adding an item a connector acts on (`archive/restore-connector-item-linked`, `archive/restore-connector-item-mapped`, `archive/restore-connector-item-owners`). Adding a plugin with a connector requires write on the type of each of the connector's kinds (`archive/restore-plugin-types`) and on each edge type the plugin brings (`archive/restore-plugin-edge-types`).
 
 ### `keys-and-oauth/permissions-no-content`
 
@@ -444,11 +444,11 @@ If a mint names as the new key's own `source` one that another key, neither revo
 
 ### `keys-and-oauth/own-source-held`
 
-If a caller holding neither `keys.manage` nor direct owner or local authority mints a key naming as its own `source` one that no live key holds as its own and that a connector registration names, or that holds connector state, connector agreements or inbound endpoints, then the server MUST answer `403 forbidden` with `details.required_scope` naming `keys.manage` and `details.source` naming the source.
+If a caller holding neither `keys.manage` nor direct owner or local authority mints a key naming as its own `source` one that no live key holds as its own and that a connector registration names, or that holds connector state, connector agreements, purged links or inbound endpoints, then the server MUST answer `403 forbidden` with `details.required_scope` naming `keys.manage` and `details.source` naming the source.
 
-**Reason:** A key whose own source is held succeeds to it, taking over its inbound endpoints and deliveries (`inbound-webhooks/source-takeover-preserves`), its state and its agreements. Choosing a connector's successor belongs to whoever manages keys. A source nothing holds stays open to `keys.mint`.
+**Reason:** A key whose own source a connector held writes that connector's items as its own. Choosing who succeeds a connector belongs to whoever manages keys. A source nothing holds stays open to `keys.mint`.
 
-**Tests:** `compliance/key-expiry.test.ts › leaves a source a connector holds to keys.manage, and a source never used to keys.mint`, `compliance/connector-older-registration.test.ts › leaves its source to keys.manage once its key is revoked, and a source never used to keys.mint`.
+**Tests:** `compliance/key-expiry.test.ts › leaves a source a connector holds to keys.manage, and a source never used to keys.mint`.
 
 ### `keys-and-oauth/own-source-race`
 

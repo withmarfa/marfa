@@ -32,11 +32,65 @@ If `GET /attention` carries a query field, then the server MUST answer `400 vali
 
 ### `instance/attention-concerns`
 
-When `GET /attention` completes its checks, the server MUST include degraded or down health components, housekeeping jobs whose last run failed, connectors whose last run failed or that report problems or have said nothing for more than 24 hours, unhandled faults (`instance/attention-fault`), active folders whose current sign-ins report problems, paused removals or a first sync waiting, live keys expiring within the next seven days inclusive, active webhooks whose every recorded attempt has failed for 24 hours (`instance/attention-webhook-failing`), files whose altered bytes the server keeps while the copy record holds no copy it wrote of them (`instance/attention-file-damaged`), and a clock more than 7 days later or more than an hour earlier than the trusted time (`housekeeping/clock-ahead-held`, `housekeeping/clock-followed`).
+When `GET /attention` completes its checks, the server MUST include degraded or down health components, housekeeping jobs whose last run failed, connectors whose last run failed or that report problems or have said nothing for more than 24 hours, as `instance/attention-connector-silence` counts them and except as `instance/attention-connector-unassigned` and `instance/attention-connector-paused` say, connectors that have not started (`instance/attention-connector-not-started`), unhandled faults (`instance/attention-fault`), active folders whose current sign-ins report problems, paused removals or a first sync waiting, live keys expiring within the next seven days inclusive, active webhooks whose every recorded attempt has failed for 24 hours (`instance/attention-webhook-failing`), files whose altered bytes the server keeps while the copy record holds no copy it wrote of them (`instance/attention-file-damaged`), and a clock more than 7 days later or more than an hour earlier than the trusted time (`housekeeping/clock-ahead-held`, `housekeeping/clock-followed`).
 
-**Reason:** connector silence follows the latest registration, heartbeat, or received run; folder totals exclude historical sign-ins and do not claim that a copy is online.
+**Reason:** folder totals exclude historical sign-ins and do not claim that a copy is online.
 
 **Tests:** `cli/attention.test.ts › shares attention with the private socket and a key holding instance.read, keeps known concerns, and refuses every other credential`.
+
+### `instance/attention-connector-silence`
+
+When `GET /attention` judges how long a connector has said nothing, the server MUST count from the latest of the times its registration was made, a later key last took the registration over, its last heartbeat arrived, one of its runs was reported, it was last assigned to a host that did not have it, and it was last resumed from a pause.
+
+**Reason:** a connector that registers each time its host starts it, and stops before its first heartbeat, has said nothing. A key its host minted and never registered with does not hide the silence either.
+
+**Tests:** `compliance/connector-attention.test.ts › lists a source whose key was replaced once, with its problems, and as quiet only a day after its next key was last heard`, `› goes on listing a silent connector as quiet once its host mints a key that never registers`, `› lists nothing of a connector assigned to no host, and counts its silence from its next assignment`, `› never says a paused connector has gone quiet, still tells its failed run and its problems, and counts its silence from when it is resumed`, `› calls a connector quiet a day after its key first registered, however often that key registers again`.
+
+### `instance/attention-connector-ahead`
+
+When `GET /attention` judges how long a connector has said nothing or has not started, the server MUST leave out of the times it counts from each one more than an hour later than its own clock.
+
+**Reason:** a clock that ran ahead for a moment dates what it stamps in the future, which would hide a silence until then. Setting a clock right moves it back by seconds, and what a connector said just before then still counts.
+
+**Tests:** `compliance/connector-attention.test.ts › takes no time far ahead of the clock as word from a connector, and a clock set back by a minute as no silence`.
+
+### `instance/attention-connector-all-ahead`
+
+While every time the server would count from is left out under `instance/attention-connector-ahead`, the server MUST judge in `GET /attention` that the connector has said nothing for more than 24 hours, or has not started.
+
+**Reason:** nothing then shows that the connector works, and its next heartbeat clears the entry.
+
+**Tests:** `compliance/connector-attention.test.ts › takes no time far ahead of the clock as word from a connector, and a clock set back by a minute as no silence`.
+
+### `instance/attention-connector-not-started`
+
+While a plugin's connector is assigned to a host and is not paused, its source has no registration, and more than 24 hours have passed since the latest of the times it was last assigned to a host that did not have it, it was last resumed from a pause, and its source's registration was last deleted with `DELETE /connectors/{id}`, the server MUST include in `GET /attention` an entry of kind `connector` whose `reference` is the plugin's name and whose `description` names the plugin and the host.
+
+**Reason:** the host never started the connector, or deleted its registration and went away, and there is no registration to name. A plugin's name is never the ID of a registration.
+
+**Tests:** `compliance/connector-attention.test.ts › lists a connector with no registration by its plugin, once a day has passed since it was last expected to start`.
+
+### `instance/attention-connector-unassigned`
+
+While a plugin's connector is assigned to no host, the server MUST NOT include an entry of kind `connector` for it in `GET /attention`.
+
+**Reason:** the owner expects a connector no host has to do nothing, and no key can report a run that would clear its last failure.
+
+**Tests:** `compliance/connector-attention.test.ts › lists nothing of a connector assigned to no host, and counts its silence from its next assignment`.
+
+### `instance/attention-connector-paused`
+
+While a plugin's connector is paused, the server MUST NOT say in `GET /attention` that it has gone quiet.
+
+**Tests:** `compliance/connector-attention.test.ts › never says a paused connector has gone quiet, still tells its failed run and its problems, and counts its silence from when it is resumed`.
+
+### `instance/attention-connector-sentence`
+
+Where the last run of a connector failed with an `error`, when `GET /attention` completes its checks, the server MUST follow the error in the description of that connector's entry, less the white space it ends with, by a full stop, unless it ends with a full stop, a question mark, an exclamation mark or an ellipsis, with or without closing quotation marks and brackets after it.
+
+**Reason:** the connector words its error, and the entry's next sentence follows it.
+
+**Tests:** `compliance/connector-attention.test.ts › ends the error of a connector's last run as a sentence, whatever it ends with`.
 
 ### `instance/attention-connector-problems`
 

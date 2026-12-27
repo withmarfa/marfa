@@ -216,6 +216,24 @@ pub async fn list_agreements(
     Ok(json_answer(StatusCode::OK, &page))
 }
 
+pub async fn list_purged_links(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Path(id): Path<String>,
+    uri: Uri,
+) -> Answer {
+    let params = Params::read(&uri, &["limit", "cursor"], false)?;
+    let limit = whole_limit(&params, PAGE, MOST)?;
+    let window = Window::open(
+        &app,
+        format!("connector-purged-links:{id}"),
+        limit,
+        params.one("cursor")?,
+    )?;
+    let page = connectors::list_purged_links(&app, &caller, id, window).await?;
+    Ok(json_answer(StatusCode::OK, &page))
+}
+
 fn ok() -> Response {
     json_answer(StatusCode::OK, &json!({ "ok": true }))
 }

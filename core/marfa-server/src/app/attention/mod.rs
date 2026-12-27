@@ -87,7 +87,9 @@ impl Concern {
         let description = match self.kind {
             "health" => "A part of the server is degraded or down.",
             "job" => "A housekeeping job failed its last run.",
-            "connector" => "A connector failed its last run, reports problems or has gone quiet.",
+            "connector" => {
+                "A connector failed its last run, reports problems, has gone quiet or hasn't started."
+            }
             "folder" => "A folder's sync needs a look.",
             "key" => "An API key expires within seven days.",
             "webhook" => "Every recorded attempt to deliver to a webhook has failed for a day.",
@@ -712,10 +714,19 @@ async fn connected(app: &Arc<App>, at: &str) -> Result<Vec<Concern>> {
             let mut said = Vec::new();
             for reason in &concern.reasons {
                 said.push(match reason {
-                    Reason::Failed(Some(error)) => format!("The last run failed: {error}"),
-                    Reason::Failed(None) => "The last run failed.".to_string(),
+                    Reason::Failed(error) => match error.as_deref().map(str::trim_end) {
+                        None | Some("") => "The last run failed.".to_string(),
+                        Some(error) => sentence(format!("The last run failed: {error}")),
+                    },
                     Reason::Problems(problems) => reported(problems),
                     Reason::Quiet => "Nothing heard from it for more than a day.".to_string(),
+                    Reason::NotStarted { host } => format!(
+                        "The connector host {host} was to start it, but it hasn't registered with \
+                         this server. Run `marfa-connector-host status` on that machine to see \
+                         why. If that machine no longer runs connectors, choose another host with \
+                         `marfa plugins assign {} --host <HOST>`.",
+                        concern.name
+                    ),
                 });
             }
             let title = match concern.reasons.first() {
@@ -724,12 +735,15 @@ async fn connected(app: &Arc<App>, at: &str) -> Result<Vec<Concern>> {
                     format!("{} reports a problem", concern.name)
                 }
                 Some(Reason::Problems(_)) => format!("{} reports problems", concern.name),
+                Some(Reason::NotStarted { .. }) => {
+                    format!("The connector of plugin {} hasn't started", concern.name)
+                }
                 _ => format!("{} has gone quiet", concern.name),
             };
             Concern {
                 kind: "connector",
                 failed_run: matches!(concern.reasons.first(), Some(Reason::Failed(_))),
-                reference: concern.id,
+                reference: concern.reference,
                 title,
                 description: said.join(" "),
             }
@@ -739,6 +753,16 @@ async fn connected(app: &Arc<App>, at: &str) -> Result<Vec<Concern>> {
 
 const PROBLEMS_NAMED: usize = 3;
 const PROBLEM_CHARACTERS_NAMED: usize = 200;
+
+fn sentence(mut text: String) -> String {
+    let ends = text
+        .trim_end_matches(['"', '\'', '”', '’', '»', ')', ']', '}'])
+        .ends_with(['.', '!', '?', '…', '。', '！', '？']);
+    if !ends {
+        text.push('.');
+    }
+    text
+}
 
 fn reported(problems: &[String]) -> String {
     let named: Vec<String> = problems
@@ -763,10 +787,7 @@ fn reported(problems: &[String]) -> String {
     if more > 0 {
         said.push_str(&format!("; and {more} more"));
     }
-    if !said.ends_with(['.', '!', '?', '…']) {
-        said.push('.');
-    }
-    said
+    sentence(said)
 }
 
 async fn synced(app: &Arc<App>, at: &str) -> Result<Vec<Concern>> {

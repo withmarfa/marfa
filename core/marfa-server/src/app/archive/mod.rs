@@ -595,7 +595,11 @@ fn select<W: RowSink>(
         )));
     }
     let manages_connectors = caller.holds(Permission::ConnectorsManage);
-    let connectors::Archived { states, agreements } = if manages_connectors {
+    let connectors::Archived {
+        states,
+        agreements,
+        purged_links,
+    } = if manages_connectors {
         connectors::archived(read.tx)?
     } else {
         connectors::Archived::default()
@@ -936,6 +940,7 @@ fn select<W: RowSink>(
                 "item_id": held.item_id,
                 "waiting": held.waiting,
                 "record": held.record,
+                "link": held.link,
             } }))?;
             let mut need = needing(Some(Permission::ConnectorsManage));
             need.rows.insert(row);
@@ -943,6 +948,19 @@ fn select<W: RowSink>(
         })
         .collect::<Result<_>>()?;
     count("connector_agreement_count", &mut instance, kept)?;
+    let purged_links = purged_links
+        .into_iter()
+        .map(|(source, held)| {
+            let line = print(&json!({ "connector_purged_link": {
+                "source": source,
+                "item_id": held.item_id,
+                "link": held.link,
+                "purged_at": held.purged_at,
+            } }))?;
+            Ok((line, needing(Some(Permission::ConnectorsManage))))
+        })
+        .collect::<Result<_>>()?;
+    count("connector_purged_link_count", &mut instance, purged_links)?;
     let backup = match backup_store {
         None => None,
         Some(backup_store) => {

@@ -491,6 +491,28 @@ const seeds: Record<string, (signal: AbortSignal) => Promise<Read>> = {
     return async (page) =>
       answered(await own.client.listConnectorAgreements(own.id, page)) as Page;
   },
+  "GET /connectors/{id}/agreements/purged": async () => {
+    const own = await connector();
+    const rows = await notes(LIMIT, "purged");
+    answered(await own.client.takeConnectorHold(own.id, "full-last-page"));
+    answered(
+      await own.client.writeConnectorAgreements(own.id, {
+        process: "full-last-page",
+        set: rows.map((item_id) => ({
+          item_id,
+          waiting: false,
+          record: {},
+          link: `of ${item_id}`,
+        })),
+      }),
+    );
+    for (const id of rows) {
+      answered(await client.deleteItem(id));
+      answered(await client.purgeItem(id));
+    }
+    return async (page) =>
+      answered(await own.client.listPurgedLinks(own.id, page)) as Page;
+  },
 };
 
 describe("a full last page answers a null cursor", () => {
@@ -505,7 +527,7 @@ describe("a full last page answers a null cursor", () => {
         .map((parameter) => parameter.name);
       return ["cursor", "limit"].every((name) => taken.includes(name));
     });
-    expect(cursorDoors).toHaveLength(19);
+    expect(cursorDoors).toHaveLength(20);
     expect(Object.keys(seeds).sort()).toEqual(cursorDoors.sort());
   });
 

@@ -963,6 +963,7 @@ fn announce_held(
 
 pub(super) fn purge(unit: &Unit<'_, '_>, item: &Item) -> Result<()> {
     let metadata = metadata_text(unit.tx(), (item.seq, &item.id), |_| true)?;
+    crate::app::connectors::keep_purged_links(unit, &item.id)?;
     rows::purge(unit.tx(), item, &unit.at)?;
     announce_held(unit, "item.purged", item, &metadata)
 }

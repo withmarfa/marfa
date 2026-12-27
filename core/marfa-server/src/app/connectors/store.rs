@@ -53,6 +53,7 @@ pub struct Agreement {
     pub item_id: String,
     pub waiting: bool,
     pub record: Map<String, Value>,
+    pub link: Option<String>,
     pub updated_at: String,
 }
 
@@ -69,11 +70,11 @@ fn stored<T: serde::de::DeserializeOwned>(row: &Row<'_>, column: &str) -> rusqli
     })
 }
 
-fn moment(row: &Row<'_>, column: &str) -> rusqlite::Result<String> {
+pub(super) fn moment(row: &Row<'_>, column: &str) -> rusqlite::Result<String> {
     row.get::<_, Stamp>(column).map(Stamp::text)
 }
 
-fn optional_moment(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<String>> {
+pub(super) fn optional_moment(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<String>> {
     Ok(row.get::<_, Option<Stamp>>(column)?.map(Stamp::text))
 }
 
@@ -110,6 +111,7 @@ fn agreement(row: &Row<'_>) -> rusqlite::Result<Agreement> {
         item_id: row.get("item_id")?,
         waiting: row.get::<_, i64>("waiting")? == 1,
         record: stored(row, "record")?,
+        link: row.get("link")?,
         updated_at: moment(row, "updated_at")?,
     })
 }
@@ -134,19 +136,14 @@ pub fn ids_newest_first(tx: &Transaction<'_>) -> Result<Vec<String>> {
     Ok(ids.collect::<rusqlite::Result<_>>()?)
 }
 
-pub fn newest_first(tx: &Transaction<'_>) -> Result<Vec<Registration>> {
-    let mut statement = tx.prepare_cached("SELECT * FROM connectors ORDER BY seq DESC")?;
-    let rows = statement.query_map([], registration)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
-pub fn names_source(tx: &Transaction<'_>, source: &str) -> Result<bool> {
+pub fn of_source(tx: &Transaction<'_>, source: &str) -> Result<Option<Registration>> {
     Ok(tx
-        .prepare_cached("SELECT EXISTS (SELECT 1 FROM connectors WHERE source = ?1)")?
-        .query_row([source], |row| row.get(0))?)
+        .prepare_cached("SELECT * FROM connectors WHERE source = ?1")?
+        .query_row([source], registration)
+        .optional()?)
 }
 
-// The agreements are walked source by source, never row by row.
+// The agreements and the purged links are walked source by source, never row by row.
 pub fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
     let mut statement = tx.prepare_cached(
         "WITH RECURSIVE agreed(source) AS ( \
@@ -154,22 +151,20 @@ pub fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
              UNION ALL \
              SELECT (SELECT MIN(source) FROM connector_agreements WHERE source > agreed.source) \
              FROM agreed WHERE agreed.source IS NOT NULL \
+         ), \
+         purged(source) AS ( \
+             SELECT MIN(source) FROM connector_purged_links \
+             UNION ALL \
+             SELECT (SELECT MIN(source) FROM connector_purged_links WHERE source > purged.source) \
+             FROM purged WHERE purged.source IS NOT NULL \
          ) \
          SELECT source FROM agreed WHERE source IS NOT NULL \
+         UNION SELECT source FROM purged WHERE source IS NOT NULL \
          UNION SELECT source FROM connectors \
          UNION SELECT s.source FROM connectors c JOIN api_key_sources s ON s.key_id = c.key_id \
          UNION SELECT source FROM connector_states",
     )?;
     let rows = statement.query_map([], |row| row.get(0))?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
-pub fn hosted_of_source(tx: &Transaction<'_>, source: &str) -> Result<Vec<Registration>> {
-    let mut statement = tx.prepare_cached(
-        "SELECT c.* FROM connectors c JOIN api_keys k ON k.id = c.key_id \
-         WHERE c.source = ?1 AND k.made_by_host IS NOT NULL ORDER BY c.seq DESC",
-    )?;
-    let rows = statement.query_map([source], registration)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -181,50 +176,53 @@ pub fn declared_by_keys(tx: &Transaction<'_>) -> Result<Vec<(String, Vec<String>
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-pub struct Fresh<'a> {
-    pub id: &'a str,
+pub struct Declared<'a> {
     pub key_id: &'a str,
-    pub source: &'a str,
     pub name: &'a str,
     pub description: Option<&'a str>,
-    pub declared: &'a [String],
+    pub read_only_types: &'a [String],
     pub at: &'a str,
 }
 
-pub fn insert(tx: &Transaction<'_>, fresh: &Fresh<'_>) -> Result<()> {
-    let declared = serde_json::to_string(fresh.declared)
-        .map_err(|_| Refusal::internal("read_only_types did not print"))?;
+impl Declared<'_> {
+    fn types_text(&self) -> Result<String> {
+        serde_json::to_string(self.read_only_types)
+            .map_err(|_| Refusal::internal("read_only_types did not print"))
+    }
+}
+
+pub fn insert(tx: &Transaction<'_>, id: &str, source: &str, new: &Declared<'_>) -> Result<()> {
     tx.prepare_cached(
         "INSERT INTO connectors (id, key_id, source, name, description, read_only_types, \
          registered_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
     )?
     .execute(params![
-        fresh.id,
-        fresh.key_id,
-        fresh.source,
-        fresh.name,
-        fresh.description,
-        declared,
-        fresh.at
+        id,
+        new.key_id,
+        source,
+        new.name,
+        new.description,
+        new.types_text()?,
+        new.at
     ])?;
     Ok(())
 }
 
-pub fn replace(
-    tx: &Transaction<'_>,
-    id: &str,
-    name: &str,
-    description: Option<&str>,
-    declared: &[String],
-    at: &str,
-) -> Result<()> {
-    let declared = serde_json::to_string(declared)
-        .map_err(|_| Refusal::internal("read_only_types did not print"))?;
+// It sets `read_only_types` though only the key may be new: the trigger that reloads what each key
+// declares runs on that column.
+pub fn replace(tx: &Transaction<'_>, id: &str, new: &Declared<'_>) -> Result<()> {
     tx.prepare_cached(
-        "UPDATE connectors SET name = ?2, description = ?3, read_only_types = ?4, updated_at = ?5 \
-         WHERE id = ?1",
+        "UPDATE connectors SET key_id = ?2, name = ?3, description = ?4, read_only_types = ?5, \
+         updated_at = ?6 WHERE id = ?1",
     )?
-    .execute(params![id, name, description, declared, at])?;
+    .execute(params![
+        id,
+        new.key_id,
+        new.name,
+        new.description,
+        new.types_text()?,
+        new.at
+    ])?;
     Ok(())
 }
 
@@ -244,11 +242,23 @@ pub fn heartbeat(tx: &Transaction<'_>, id: &str, at: &str) -> Result<()> {
 pub fn last_run(tx: &Transaction<'_>, connector_id: &str) -> Result<Option<Run>> {
     Ok(tx
         .prepare_cached(
-            "SELECT * FROM connector_runs WHERE connector_id = ?1 \
-             ORDER BY reported_at DESC, seq DESC LIMIT 1",
+            "SELECT * FROM connector_runs WHERE connector_id = ?1 ORDER BY seq DESC LIMIT 1",
         )?
         .query_row([connector_id], run)
         .optional()?)
+}
+
+pub fn last_reported_by(
+    tx: &Transaction<'_>,
+    connector_id: &str,
+    latest: Stamp,
+) -> Result<Option<String>> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT max(reported_at) FROM connector_runs \
+             WHERE connector_id = ?1 AND reported_at <= ?2",
+        )?
+        .query_row(params![connector_id, latest], |row| row.get(0))?)
 }
 
 pub fn insert_run(tx: &Transaction<'_>, kept: usize, report: &Run) -> Result<()> {
@@ -268,8 +278,7 @@ pub fn insert_run(tx: &Transaction<'_>, kept: usize, report: &Run) -> Result<()>
     ])?;
     tx.prepare_cached(
         "DELETE FROM connector_runs WHERE connector_id = ?1 AND seq NOT IN \
-         (SELECT seq FROM connector_runs WHERE connector_id = ?1 \
-          ORDER BY reported_at DESC, seq DESC LIMIT ?2)",
+         (SELECT seq FROM connector_runs WHERE connector_id = ?1 ORDER BY seq DESC LIMIT ?2)",
     )?
     .execute(params![report.connector_id, kept as i64])?;
     Ok(())
@@ -284,16 +293,15 @@ pub fn run_count(tx: &Transaction<'_>, connector_id: &str) -> Result<i64> {
 pub fn runs_page(
     tx: &Transaction<'_>,
     connector_id: &str,
-    after: Option<(&str, i64)>,
+    after: Option<i64>,
     limit: i64,
 ) -> Result<Vec<Run>> {
-    let (reported, seq) = after.unwrap_or(("\u{10ffff}", i64::MAX));
     let mut statement = tx.prepare_cached(
-        "SELECT * FROM connector_runs WHERE connector_id = ?1 \
-         AND (reported_at < ?2 OR (reported_at = ?2 AND seq < ?3)) \
-         ORDER BY reported_at DESC, seq DESC LIMIT ?4",
+        "SELECT * FROM connector_runs WHERE connector_id = ?1 AND seq < ?2 \
+         ORDER BY seq DESC LIMIT ?3",
     )?;
-    let rows = statement.query_map(params![connector_id, reported, seq, limit], run)?;
+    let after = after.unwrap_or(i64::MAX);
+    let rows = statement.query_map(params![connector_id, after, limit], run)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -331,12 +339,19 @@ pub fn drop_hold(tx: &Transaction<'_>, connector_id: &str, process: &str) -> Res
     Ok(())
 }
 
+pub fn clear_hold(tx: &Transaction<'_>, connector_id: &str) -> Result<()> {
+    tx.prepare_cached("DELETE FROM connector_holds WHERE connector_id = ?1")?
+        .execute([connector_id])?;
+    Ok(())
+}
+
 pub fn kept_for(tx: &Transaction<'_>, source: &str) -> Result<bool> {
     Ok(tx
         .prepare_cached(
             "SELECT 1 FROM connectors WHERE source = ?1 \
              UNION ALL SELECT 1 FROM connector_states WHERE source = ?1 \
-             UNION ALL SELECT 1 FROM connector_agreements WHERE source = ?1 LIMIT 1",
+             UNION ALL SELECT 1 FROM connector_agreements WHERE source = ?1 \
+             UNION ALL SELECT 1 FROM connector_purged_links WHERE source = ?1 LIMIT 1",
         )?
         .exists([source])?)
 }
@@ -390,14 +405,22 @@ pub fn put_agreement(
     item_id: &str,
     waiting: bool,
     record: &str,
+    link: Option<&str>,
     at: &str,
 ) -> Result<()> {
     tx.prepare_cached(
-        "INSERT INTO connector_agreements (source, item_id, waiting, record, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
-         ON CONFLICT (source, item_id) DO UPDATE SET waiting = ?3, record = ?4, updated_at = ?5",
+        "INSERT INTO connector_agreements (source, item_id, waiting, record, link, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (source, item_id) \
+         DO UPDATE SET waiting = ?3, record = ?4, link = ?5, updated_at = ?6",
     )?
-    .execute(params![source, item_id, i64::from(waiting), record, at])?;
+    .execute(params![
+        source,
+        item_id,
+        i64::from(waiting),
+        record,
+        link,
+        at
+    ])?;
     Ok(())
 }
 
@@ -407,13 +430,27 @@ pub fn drop_agreement(tx: &Transaction<'_>, source: &str, item_id: &str) -> Resu
         .execute(params![source, item_id])?)
 }
 
-pub fn agreements_on(tx: &Transaction<'_>, item_id: &str) -> Result<Vec<(String, bool, String)>> {
+pub struct Going {
+    pub source: String,
+    pub waiting: bool,
+    pub record: String,
+    pub link: Option<String>,
+}
+
+pub fn agreements_on(tx: &Transaction<'_>, item_id: &str) -> Result<Vec<Going>> {
     Ok(tx
         .prepare_cached(
-            "SELECT source, waiting, record FROM connector_agreements \
+            "SELECT source, waiting, record, link FROM connector_agreements \
              WHERE item_id = ?1 ORDER BY source",
         )?
-        .query_map([item_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .query_map([item_id], |row| {
+            Ok(Going {
+                source: row.get(0)?,
+                waiting: row.get(1)?,
+                record: row.get(2)?,
+                link: row.get(3)?,
+            })
+        })?
         .collect::<rusqlite::Result<_>>()?)
 }
 
@@ -431,7 +468,7 @@ pub fn bind_agreements(
     fingerprint: &mut Fingerprint,
 ) -> Result<()> {
     let mut statement = tx.prepare_cached(
-        "SELECT item_id, waiting, record FROM connector_agreements WHERE source = ?1 \
+        "SELECT item_id, waiting, record, link FROM connector_agreements WHERE source = ?1 \
          ORDER BY item_id",
     )?;
     let mut rows = statement.query([source])?;
@@ -440,7 +477,12 @@ pub fn bind_agreements(
         let item_id: String = row.get(0)?;
         let waiting: i64 = row.get(1)?;
         let record: String = row.get(2)?;
-        fingerprint.text(&item_id).flag(waiting == 1).text(&record);
+        let link: Option<String> = row.get(3)?;
+        fingerprint
+            .text(&item_id)
+            .flag(waiting == 1)
+            .text(&record)
+            .maybe(link.as_deref());
         count += 1;
     }
     fingerprint.number(count);
