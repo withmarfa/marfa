@@ -97,6 +97,7 @@ function doors(): Door[] {
       body: { item_ids: [itemId] },
     },
     { method: "GET", path: "/agreements" },
+    { method: "GET", path: "/agreements/purged" },
     { method: "GET", path: "/deliveries" },
     { method: "GET", path: `/deliveries/${deliveryId}/body` },
     {

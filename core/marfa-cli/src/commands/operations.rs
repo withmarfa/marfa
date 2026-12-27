@@ -183,6 +183,7 @@ pub const OPERATIONS: &[Operation] = &[
     reached("writeConnectorAgreements", "connectors agreements write"),
     reached("lookupConnectorAgreements", "connectors agreements lookup"),
     reached("listConnectorAgreements", "connectors agreements list"),
+    reached("listPurgedLinks", "connectors agreements purged"),
     reached("listFolders", "folders inventory"),
     reached("createFolder", "folders create"),
     reached("updateFolder", "folders update"),

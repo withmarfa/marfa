@@ -1304,6 +1304,23 @@ impl Http {
         self.get_json_checked(&["items", id, "tables", table, "rows"], params, before)
     }
 
+    /// A page of a table's change log, newest first, asked of no reach. `None` where the server holds no such table, or its item is in the bin.
+    pub(crate) fn table_batches(
+        &self,
+        id: &str,
+        table: &str,
+        params: &[(&str, &str)],
+    ) -> Result<Option<serde_json::Value>, CoreError> {
+        let plain = Self {
+            reach: None,
+            ..self.clone()
+        };
+        match plain.get_json(&["items", id, "tables", table, "batches"], params) {
+            Err(CoreError::NotFound { .. }) => Ok(None),
+            page => page.map(Some),
+        }
+    }
+
     pub(crate) fn table_row(
         &self,
         id: &str,

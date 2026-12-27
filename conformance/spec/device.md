@@ -1046,11 +1046,19 @@ When a device hydrates a stale copy (`device/stale-kept`) under the instance and
 
 ### `device/refill-sweep`
 
-When a refill completes, a device MUST remove each item and edge of the copy that neither its listing walk nor its replay brought, except a pinned item, an item a queued write names as its item or as either end of an edge it creates, moves or edits, and an edge a queued write names or a queued create carries.
+When a refill completes, a device MUST remove each item and edge of the copy that neither its listing walk, its read of the pins nor its replay brought, except an item a queued write names as its item or as either end of an edge it creates, moves or edits, and an edge a queued write names or a queued create carries.
 
-**Reason:** an item the server no longer lists is gone or out of the slice, and a pinned item, or an item or edge the person's waiting write needs to show and send, is kept as any hydration keeps it.
+**Reason:** an item the server no longer lists is gone or out of the slice, and an item or edge the person's waiting write needs to show and send is kept as any hydration keeps it. A pin is read by id, so a pinned item outside the slice is brought, and one the server leaves out is not held (`device/pin-gone-kept`).
 
 **Tests:** `device/refill.test.ts › fills again in place, changing, adding and sweeping items`, `› keeps a pinned item and an item a queued write names through the sweep`, `› keeps the items a queued edge write names and the edge itself`, `› keeps the edges a queued create carries and the items they point to`.
+
+### `device/refill-sweep-link-answered`
+
+When the last queued write whose edge a refill kept an item for (`device/refill-sweep`) is answered or withdrawn, a device MUST remove the item, except one that is pinned, that another waiting write names, or that an event or a read has brought since the refill.
+
+**Reason:** the item was kept so that the waiting link showed both its ends. The server no longer lists it, so with nothing waiting it is what the refill would have removed. A blocked or dead write still waits for the person.
+
+**Tests:** `device/refill.test.ts › lets go of an item it kept only for a link once the link's last write is answered or withdrawn`.
 
 ### `device/refill-no-early-sweep`
 
@@ -1117,6 +1125,60 @@ Where a caller asks a hydration to fill its copy only in place, if the server re
 When a caller asks a hydration to fill its copy only in place, and the hydration is a refill, a device MUST fill the copy as `device/refill-in-place` says, keeping its queue and its files, and carry on an interrupted fill in place.
 
 **Tests:** `device/refill.test.ts › fills a stale copy in place, keeping its queue and its files`, `› carries on an interrupted in-place fill in place`.
+
+### `device/refill-current`
+
+When a caller asks a device to fill its copy again, and the copy is complete or stale (`device/stale-kept`), a device MUST fill the copy as a refill (`device/refill-in-place`) of the types, tier, edge types and query it holds, keeping its queue, its files and its pins.
+
+**Reason:** a person can have every item read again without losing what they have not sent. The call names no slice, so it can never clear the copy for another one.
+
+**Tests:** `device/refill.test.ts › fills a current copy again in place, keeping a write in every state, its files and its pins`, `› answers stale once a refill of a current copy is cut short, and the next fill carries on in place`.
+
+### `device/refill-current-unstarted`
+
+If a refill of a complete copy under `device/refill-current` ends before it asks for the first page of the slice, then a device MUST leave the copy complete, with its items, edges, cursor, queue and files as they were.
+
+**Reason:** the refill reads the instance, the reach, the catalog and the log's head first, so a server that cannot be reached, or that refuses the credential or the reach, takes nothing from the person here. The next catch-up or drain meets the same refusal and ends the copy by its own rules.
+
+**Tests:** `device/refill.test.ts › leaves a current copy as it was where the server cannot be reached or refuses it`.
+
+### `device/refill-current-stale`
+
+When a refill of a complete copy under `device/refill-current` asks for the first page of the slice, a device MUST hold the copy stale until a hydration completes, unless the server first refuses the credential or the reach, which expires the copy.
+
+**Reason:** a stale copy keeps answering from every item it held, and is filled again in place after a stop, a lost connection or a process that ended, where a copy part way through any other hydration answers a piece.
+
+**Tests:** `device/refill.test.ts › answers stale once a refill of a current copy is cut short, and the next fill carries on in place`.
+
+### `device/refill-current-never-clears`
+
+If a refill under `device/refill-current` could fill the copy only by first removing its items and edges, then a device MUST end the refill `copy_expired` before it removes anything, with the reason `instance_changed`, `reach_changed` or `head_past_log`, as `device/refill-in-place-only` gives each.
+
+**Reason:** what a hydration would clear, such as a copy whose server was restored, is the person's to decide, and the hydration that follows puts back what the server lost (`device/restored-kept`).
+
+**Tests:** `device/refill.test.ts › leaves a current copy as it was where the server cannot be reached or refuses it`.
+
+### `device/refill-no-whole-slice`
+
+If a caller asks a device to fill again a copy that is neither complete nor stale, then a device MUST refuse it, sending nothing: `no_cursor` where the copy has never hydrated, `hydration_incomplete` where a hydration has started and not completed, and `copy_expired` where the copy is expired.
+
+**Reason:** such a copy holds nothing whole to keep while it is filled, so it is owed a hydration.
+
+**Tests:** `device/refill.test.ts › refuses to fill again a copy that holds no whole slice, asking the server nothing`.
+
+### `device/refill-registers-nothing`
+
+When a device fills a copy again under `device/refill-current`, a device MUST leave the types its app declared to the next hydration, registering, replacing and reporting none of them.
+
+**Reason:** a registration changes the reach the copy was built under, so the fill that made it could no longer be in place.
+
+**Tests:** `device/refill.test.ts › registers no declared type where it fills a copy again`.
+
+### `device/refill-late-answer`
+
+When the answer to a write a device sent before a refill began arrives while the refill runs, a device MUST record it as that write's answer.
+
+**Tests:** `device/binding-late-answer.test.ts › records an answer that arrives once a refill of a current copy has begun, and holds the write in the filled copy`.
 
 ### `device/hydrate-report`
 
@@ -1680,11 +1742,19 @@ If a catch-up or a held stream reaches the head, and the device keeps the answer
 
 ### `device/expire-rows-lost`
 
-If a catch-up or a held stream reaches the head, and the device keeps the answer to a row write from this device (`device/receipt-unshown-kept`) whose batch no `rows.changed` event the device took since has carried, and the server now lacks a row that write put or patched, or holds it, at any version, with a fingerprint other than the answer gave, or holds a row that write deleted, then a device MUST end the catch-up or the held stream `copy_expired`.
+If a catch-up or a held stream reaches the head, and the device keeps the answer to a row write from this device (`device/receipt-unshown-kept`) whose batch no `rows.changed` event the device took since has carried, and `device/rows-judged-by-batches` takes the write as lost, or takes it as neither held nor lost and the server now lacks a row that write put or patched, or holds it, at any version, with a fingerprint other than the answer gave, or holds a row that write deleted, then a device MUST end the catch-up or the held stream `copy_expired`.
 
-**Reason:** a server restored to the point the copy's cursor holds gives a log level with the cursor, so the stream itself shows nothing the server lost. A restored server gives a row a version again from its clock (`tables/row-version-time`), so a lost row comes back at a later version than the answer gave, and the fingerprint, not the version, says whether the server holds the values this device wrote. On a server that kept the write, the `rows.changed` event of its batch comes before the event of any later write to the row, so a row another writer changed or put again since is shown by an event before any read; the read happens only for a batch no event showed, and there a difference or a row present is the restore. A delete of a row only a waiting write made names no version or fingerprint (`device/table-write-delete-version-none`), so a deleted row is judged by its presence alone. An undo of a batch counts as a row write. The device reads the rows of each such write by id once for each stream, after the replay. A row write whose answer the device does not hold leaves nothing to read, so a restore that lost only that write is found only by the log.
+**Reason:** a server restored to the point the copy's cursor holds gives a log level with the cursor, so the stream itself shows nothing the server lost. A restored server gives a row a version again from its clock (`tables/row-version-time`), so a lost row comes back at a later version than the answer gave, and the fingerprint, not the version, says whether the server holds the values this device wrote. The device reads the rows only of a write the table's batches say nothing of, only where that write is this device's last to the row, and only where no hydration has passed the write's event. On a server that kept such a write, the `rows.changed` event of its batch comes before the event of any later write to the row, so a row another writer changed or put again since is shown by an event before any read, and a difference or a row present is the restore. A delete of a row only a waiting write made names no version or fingerprint (`device/table-write-delete-version-none`), so a deleted row is judged by its presence alone. An undo of a batch counts as a row write. The device reads those rows by id once for each stream, after the replay. A row write whose answer the device does not hold leaves nothing to read, so a restore that lost only that write is found only by the log.
 
-**Tests:** `device/server-restored-live.test.ts › keeps the rows this device wrote and removed since the backup, blocked until released, where the copy had not caught up past them`, `› sends a row write queued before the restore once the kept rows are withdrawn, refusing none of it`.
+**Tests:** `device/server-restored-live.test.ts › keeps the rows this device wrote and removed since the backup, blocked until released, where the copy had not caught up past them`, `› sends a row write queued before the restore once the kept rows are withdrawn, refusing none of it`, `device/server-restored-batches-live.test.ts › keeps the columns that patches before the restore set, wherever among three patches the restore comes`.
+
+### `device/rows-judged-by-batches`
+
+When a device judges a row write that the server answered and that no `rows.changed` event has shown, and the server lists the batches of the table (`tables/batches-list`), a device MUST take the write as held where the list names its batch, and as lost where it does not and either names an earlier batch or the server answered the write less than a day before.
+
+**Reason:** neither the event log nor the row proves what became of one write. A hydration takes the log's head as its cursor and passes the events before it, another client can have changed the row, and a restored server can have answered a later write of this device to the same row, which left out what the earlier one set. A batch has an ID of its own, and the table's change log keeps it for at least a day, and longer than every batch before it (`tables/log-retention`), so a server whose log reaches back past the write and does not name its batch no longer holds it. The device judges each write by itself. Where the list does not reach the write, or the server lists none, as for an item in the bin, the write is neither held nor lost: at the head of a stream its row decides (`device/expire-rows-lost`), and at a comparison its content (`device/restored-rows-kept`), and a device that filled the copy past the write's event finds no restore by it. A write that changed no row has no batch (`tables/rows-batch-none`) and is never judged lost, but counts where a write before it was (`device/restored-rows-final`), an undo is a batch of its own and leaves the batch it undid in the list, and a write answered again under its idempotency key names the batch it first made. The device reads the list once for each table such a write names, at the head of a stream and before the fill that compares the table, and otherwise not at all. It reads back to the oldest write it asks about, and one page past it, since a server's clock can step back between two batches.
+
+**Tests:** `device/server-restored-batches-live.test.ts › keeps nothing where the copy filled again before a catch-up and another client put the row, and goes on sending the table's writes`, `› finds no restore where another client changed the row after a write whose answer came once the copy had filled past its event`, `› keeps the columns that patches before the restore set, wherever among three patches the restore comes`.
 
 ### `device/expire-write-unreadable`
 
@@ -1698,7 +1768,7 @@ If the read of an item or edge under `device/expire-write-lost` or `device/resto
 
 While no event, and no read after a stream's replay, has shown that the server holds a write from this device, a device MUST keep the server's answer to that write.
 
-**Reason:** a copy whose cursor the log still holds catches up without a fill, so a write lost in a restore is found only by its answer. An owner can keep the log any length, or every event, so no span the device could set tells when the log stops replaying past the write. Once the log refuses the cursor, the fill in place keeps only what the answers the device still holds name (`device/restored-aged-cursor-checked`, `device/refill-sweep`), so an answer let go before a stream or a read showed the write loses it with nothing kept. Each stream that reaches the head reads every answer given before it opened that no event showed, and the read either shows the write, sets it aside (`device/expire-write-unreadable`) or ends the stream `copy_expired`, after which the fill compares the copy and the device keeps no answer as unshown, except one to an item the server does not give a folder (`folder-setup/restored-item-not-given`). So the answers kept unshown are those to writes made since a catch-up or a held stream last reached the head: a device that catches up keeps a handful, and one that writes for months without catching up keeps one for each write it sent.
+**Reason:** a copy whose cursor the log still holds catches up without a fill, so a write lost in a restore is found only by its answer. An owner can keep the log any length, or every event, so no span the device could set tells when the log stops replaying past the write. Once the log refuses the cursor, the fill in place keeps only what the answers the device still holds name (`device/restored-aged-cursor-checked`, `device/refill-sweep`), so an answer let go before a stream or a read showed the write loses it with nothing kept. Each stream that reaches the head reads every answer given before it opened that no event showed, and the read either shows the write, sets it aside (`device/expire-write-unreadable`) or ends the stream `copy_expired`, after which the fill compares the copy and the device keeps no answer as unshown, except one to an item the server does not give a folder (`folder-setup/restored-item-not-given`) and one to a row whose table is still to be compared. So the answers kept unshown are those to writes made since a catch-up or a held stream last reached the head: a device that catches up keeps a handful, and one that writes for months without catching up keeps one for each write it sent.
 
 **Tests:** `device/server-restored-live.test.ts › keeps a write no event showed, where the device sees the restore thirty-one days after the server answered it`, `› keeps a write no event showed, made the day the device last saw the server`, `› finds a write a restore lost forty days after the server answered it, where the server keeps its log ninety days`, `› finds a write a restore lost four hundred days after the server answered it, where the server keeps every event`, `› finds a write a restore lost twenty-nine days after the server answered it`.
 
@@ -1722,17 +1792,17 @@ When a device keeps the answer to a create or an edit of an item or edge, and in
 
 When the server answers a create or an edit of an item or edge `acknowledged: true`, and the copy holds the row at the version and fingerprint the answer gave, a device MUST take that write as shown (`device/expire-write-lost`), unless the device holds an answer to another write to that row that nothing has shown, or has only read the row at that version and has since neither taken an event of the row at that version or a later one nor reached the head of a stream it asked for after the read and that compared the copy's cursor with the log.
 
-**Reason:** the server announces nothing for a write that changes nothing, so once the device has taken the event of the version the row stands at, no later event can show the write. Left unshown, the write would read as lost where another client then changed the item and purged it or moved it to the bin, whose history the server does not answer (`versions/history-missing`), and expire the copy with a false notice. The copy can hold that version for a weaker reason than an event. It can come from this device's own earlier write, which no event has shown: a restore that loses that write loses both, so both wait for the one event or the read. For an edge this matters most, because only its latest write is read (`device/lost-edge-write`). It can also come from a read ahead of the stream, such as the read after a refusal: the event of that version is still to come, so a restore can lose the version with nothing in the log to say so. While a hydration runs, the device takes no such answer as shown, since the hydration ends by comparing the copy. A row write that changes nothing (`tables/rows-put-unchanged`, `tables/rows-patch-unchanged`) leaves no answer to keep, so the answer to the write before it still stands for the row.
+**Reason:** the server announces nothing for a write that changes nothing, so once the device has taken the event of the version the row stands at, no later event can show the write. Left unshown, the write would read as lost where another client then changed the item and purged it or moved it to the bin, whose history the server does not answer (`versions/history-missing`), and expire the copy with a false notice. The copy can hold that version for a weaker reason than an event. It can come from this device's own earlier write, which no event has shown: a restore that loses that write loses both, so both wait for the one event or the read. For an edge this matters most, because only its latest write is read (`device/lost-edge-write`). It can also come from a read ahead of the stream, such as the read after a refusal: the event of that version is still to come, so a restore can lose the version with nothing in the log to say so. While a hydration runs, the device takes no such answer as shown, since the hydration ends by comparing the copy. A row write that changes nothing (`tables/rows-put-unchanged`, `tables/rows-patch-unchanged`) is kept only behind an answer to an earlier write to the row, which still stands for the row (`device/restored-rows-final`).
 
 **Tests:** `device/server-restored-shown-live.test.ts › queues nothing of an item %s, which another client then changed and purged, with no restore`, `› keeps an edit no event showed, saved again as it was, where a restore lost both and another client purged the item`, `› keeps a title saved as another client gave it, which this device had only read, where a restore lost it`, `› keeps a row no event showed, put again as it was, where a restore lost it`.
 
 ### `device/read-back-missing-kept`
 
-When the read after an answer or a refusal finds no item or edge, the server's bin does not hold the item, the copy holds the item or edge at a version the server gave it, no create of it waits, and the queue holds no removal of it after its last move out of the bin or create that waits, was taken or was refused as gone, a device MUST keep the item or edge until an event shows it purged or deleted, or a folder makes in the edge's place the edge a document line asks for.
+When the read after an answer or a refusal finds no item or edge, the server's bin does not hold the item, the copy holds the item or edge at a version the server gave it, no create of it waits, the queue holds no removal of it after its last move out of the bin or create that waits, was taken or was refused as gone, and no refill has found it missing since an event or a read last brought it, a device MUST keep the item or edge until an event shows it purged or deleted, or a folder makes in the edge's place the edge a document line asks for.
 
-**Reason:** a purge and a server restored to before the item or edge answer the same reads, and only the stream tells them apart. The check under `device/expire-write-lost` finds a restore. An item or edge this device removed, or one the server never held, is let go (`queue-and-verdicts/refused-item-absent`). A folder line whose edge move was answered that the edge is gone asks for the edge elsewhere, and the edge the folder makes there carries the gone edge's properties (`folder-documents/edge-move-gone-create`), so the gone edge goes with what would put it back after a restore: kept, it could stand in the way of the edge the line asks for, as a `parent-of` edge allows one parent.
+**Reason:** a purge and a server restored to before the item or edge answer the same reads, and only the stream tells them apart. The check under `device/expire-write-lost` finds a restore. An item or edge this device removed, or one the server never held, is let go (`queue-and-verdicts/refused-item-absent`). A refill reads past the event that purged or deleted what it no longer finds, so no stream tells of it again, and kept it would read as a write a restore lost. A folder line whose edge move was answered that the edge is gone asks for the edge elsewhere, and the edge the folder makes there carries the gone edge's properties (`folder-documents/edge-move-gone-create`), so the gone edge goes with what would put it back after a restore: kept, it could stand in the way of the edge the line asks for, as a `parent-of` edge allows one parent.
 
-**Tests:** `device/bin-live.test.ts › keeps an item neither a read by id nor the bin holds after its refused edit until the stream shows its purge`, `device/server-restored-live.test.ts › keeps an item made since the backup, with an edit the restored server refused before the copy expired waiting on its create`, `device/contract.test.ts › keeps an item a 404 naming no contract says is gone, since a proxy's says nothing of the server's items`, `device/folders-frontmatter.test.ts › makes the edge a line asks for where its move finds the edge deleted elsewhere`, `device/folders-frontmatter.test.ts › makes the edge a gone move's line asks for at the next drain, where the first one stops`.
+**Tests:** `device/bin-live.test.ts › keeps an item neither a read by id nor the bin holds after its refused edit until the stream shows its purge`, `device/server-restored-live.test.ts › keeps an item made since the backup, with an edit the restored server refused before the copy expired waiting on its create`, `device/contract.test.ts › keeps an item a 404 naming no contract says is gone, since a proxy's says nothing of the server's items`, `device/folders-frontmatter.test.ts › makes the edge a line asks for where its move finds the edge deleted elsewhere`, `device/folders-frontmatter.test.ts › makes the edge a gone move's line asks for at the next drain, where the first one stops`, `device/server-restored-shown-live.test.ts › lets go of an item and a link another client removed once the edits a refill kept them for are refused, with no restore`.
 
 ### `device/hydrate-log-checked`
 
@@ -2038,27 +2108,35 @@ When the server accepts an edit released under `device/restored-release-exact`, 
 
 ### `device/restored-rows-kept`
 
-When a device fills whole again a table of a copy it hydrated under `device/restored-kept` or `device/restored-checked-before-clear`, a device MUST queue under `device/restored-kept`, for each row of that table that a write of this device the server answered changed, the row's final outcome as `device/restored-rows-final` gives it where the server's row does not show that outcome, and a put of each other row the copy held that the server now lacks.
+When a device fills whole again a table of a copy it hydrated under `device/restored-kept` or `device/restored-checked-before-clear`, a device MUST queue under `device/restored-kept`, for each row of that table that an answered write of this device changed that `device/rows-judged-by-batches` does not take as held, the row's final outcome as `device/restored-rows-final` gives it where the server's row does not show that outcome, and, once it has found a restore, a put of each other row the copy held that the server now lacks.
 
-**Reason:** the server's row shows a final put where it holds the row the copy holds, a final patch where it holds each column the patch sets at the value it sets, and a final delete where it holds no row. The fingerprint the last of those answers gave proves only the row that answer left: a restored server that answers a later write leaves out a column an earlier lost write set, so the device compares the whole outcome. Any other row may be the server's state from before the writes or another writer's since, and a row has no history to merge against or conflicted copy to keep beside it, so the outcome is kept blocked and sent only against the row the person inspected (`device/restored-rows-release`), which overwrites nothing changed since. The device compares the final outcome, not each write, so an earlier write a later one of its own replaced is never put back over the later one: a device that put `{x: A}` and then `{x: B}`, on a server that holds B, keeps nothing. The device compares content, by the values fingerprints encode, never versions or times, since a restored server gives a row a version and a time again. A copy checked under `device/restored-checked-before-clear` compares only the tables and rows that writes no event showed name. The device sets aside the rows before anything clears the table or fills it again, compares a table once a fill has made it whole from the server's rows alone, and lays on the rows set aside what the server answered of a row write sent before the comparison (`device/restored-rows-held`). A row with a value withheld from the key has no fingerprint to compare (`tables/row-fingerprint-withheld`), so its outcome is kept, and released as `device/restored-rows-release-withheld` and `device/restored-rows-delete-withheld` give. An undo is a write of this device: its answer gives the version, the fingerprint and the values it left (`tables/undo-answer-rows`, `tables/undo-answer-removed`).
+**Reason:** the server's row shows a final put where it holds the row the put left, a final patch where it holds each column the patch sets at the value it sets, and a final delete where it holds no row. The fingerprint the last of those answers gave proves only the row that answer left: a restored server that answers a later write leaves out a column an earlier lost write set, so the device compares the whole outcome. A row the copy held and the server lacks is kept even where the server holds this device's write to it, since another client can have deleted the row before the backup and brought it back after. Any other row may be the server's state from before the writes or another writer's since, and a row has no history to merge against or conflicted copy to keep beside it, so the outcome is kept blocked and sent only against the row the person inspected (`device/restored-rows-release`), which overwrites nothing changed since. The device compares the final outcome, not each write, so an earlier write a later one of its own replaced is never put back over the later one: a device that put `{x: A}` and then `{x: B}`, on a server that holds B, keeps nothing. Once the queue holds what the lost writes left, the device lets their answers go, so a second restore puts nothing back twice. The device compares content, by the values fingerprints encode, never versions or times, since a restored server gives a row a version and a time again. A copy checked under `device/restored-checked-before-clear` compares only the tables and rows that writes no event showed name. The device sets aside the rows before anything clears the table or fills it again, compares a table once a fill has made it whole from the server's rows alone, and lays on the rows set aside what the server answered of a row write sent before the comparison (`device/restored-rows-held`). A row with a value withheld from the key has no fingerprint to compare (`tables/row-fingerprint-withheld`), so its outcome is kept, and released as `device/restored-rows-release-withheld` and `device/restored-rows-delete-withheld` give. An undo is a write of this device: its answer gives the version, the fingerprint and the values it left (`tables/undo-answer-rows`, `tables/undo-answer-removed`). A table whose type the restored server no longer declares is compared once the type is back and a fill makes the table whole, and its rows then wait for the create of their item (`device/restored-kept-first`).
 
-**Tests:** `device/server-restored-live.test.ts › keeps the rows this device wrote and removed since the backup, blocked until released, where the copy had not caught up past them`, `› keeps the rows this device wrote since the backup where the restored server has written past the copy's cursor, and nothing of a table it holds as the copy did`, `› releases the final outcome of each row this device wrote since the backup, an undo among its writes, on the row the restored server holds`, `› puts back a sent row edit the backup lacks before the unsent one queued after it, naming a base only for the first`, `› keeps the column an earlier write set that the restored server lacks after it answers a later write to the row sent before the restore`, `device/server-restored-shown-live.test.ts › keeps the row this device wrote where the server is restored before an event shows the write`.
+**Tests:** `device/server-restored-live.test.ts › keeps the rows this device wrote and removed since the backup, blocked until released, where the copy had not caught up past them`, `› keeps the rows this device wrote since the backup where the restored server has written past the copy's cursor, and nothing of a table it holds as the copy did`, `› releases the final outcome of each row this device wrote since the backup, an undo among its writes, on the row the restored server holds`, `› puts back a sent row edit the backup lacks before the unsent one queued after it, naming a base only for the first`, `› keeps the column an earlier write set that the restored server lacks after it answers a later write to the row sent before the restore`, `device/server-restored-shown-live.test.ts › keeps the row this device wrote where the server is restored before an event shows the write`, `device/server-restored-batches-live.test.ts › keeps the rows of a type made since the backup behind the create of their item, once the type is back`, `› keeps the rows of a type made since the backup through a fill that comes before the type is back`, `› keeps a row this device made, where another client deleted it before the backup and brought it back after`.
 
 ### `device/restored-rows-final`
 
-When a device derives a row's final outcome under `device/restored-rows-kept` from the writes of this device to the row that the server answered, taken in the order the server answered them, a device MUST take a delete where the last of them removed the row, a put of the row the copy holds where one of them after the last removal put or brought back the whole row, and otherwise a patch of each column those writes after the last removal set, holding the value the last of them set.
+When a device derives a row's final outcome under `device/restored-rows-kept` from the writes of this device to the row that the server answered, taken in the order the server answered them, a device MUST take what those that `device/rows-judged-by-batches` does not take as held, and each later write that the server answered as changing nothing, left together (a delete where the last of them removed the row, a put of the row where one of them after the last removal put or brought back the whole row, and otherwise a patch of each column those after the last removal set), with each later write that it takes as held laid over it, so that a later put or delete it holds leaves nothing of it and a later patch it holds takes its own columns.
 
-**Reason:** the outcome is what the person's writes left together, so a later write wins over an earlier one of the same column, and a patch of another column before it is kept. An undo that answered `created` or `replaced` brought back the whole row and counts as a put, and one that answered `deleted` counts as a removal. The final outcome's base is the row as the server held it at the comparison (`device/restored-rows-release`).
+**Reason:** the outcome is what the person's lost writes left together, so a later write wins over an earlier one of the same column, whether the server lost it or holds it, and a patch of another column before it is kept. A put keeps the row it left with its answer until it is shown, since the copy can hold no row of the table by then, or another client's. A restored server answers that a write changed nothing where the person sets a lost value back to what the backup holds, or removes a row the backup lacks. That write is the person's last word on the row, so what it leaves is what the device compares. An undo takes back the batch it names where the row stood as that batch left it, as the server requires (`tables/undo-conflict`), so a write lost with its undo leaves nothing, and an undo the server holds of a batch that covered a lost write uncovers that write. The undo of another client's batch, or of one the server still holds, counts as a put where it answered `created` or `replaced` and as a removal where it answered `deleted`. An undo the server holds of any other batch says nothing of a write lost before it: a restored server takes it where the original would have refused it. The final outcome's base is the row as the server held it at the comparison (`device/restored-rows-release`).
 
-**Tests:** `device/server-restored-live.test.ts › releases the final outcome of each row this device wrote since the backup, an undo among its writes, on the row the restored server holds`.
+**Tests:** `device/server-restored-live.test.ts › releases the final outcome of each row this device wrote since the backup, an undo among its writes, on the row the restored server holds`, `device/server-restored-batches-live.test.ts › keeps a put with the server's later patch laid on it, and nothing a later put replaced`, `› keeps the row a put left where the copy held no rows of its table when the server answered it`, `› keeps nothing that a later write put back or removed, where the restored server answers that it changed nothing`.
+
+### `device/restored-rows-unanswered`
+
+When a device queues a write under `device/restored-rows-kept` for a row the server holds, and it sent later writes to that row that it holds no answer to, none of them a delete, a device MUST leave out what those writes replace: the whole outcome where one of them is a put, and each column that one of them sets where the outcome is a patch.
+
+**Reason:** the person made those writes after the lost one, and the server took them or takes them when they are sent again, so what is released would put an older value over them, or remove a row the person has put back. A delete can still be refused as changed (`tables/rows-delete-version-changed`), with every write sent beside it, so nothing is left out where one waits.
+
+**Tests:** `device/server-restored-batches-live.test.ts › keeps nothing that a later write still to be answered replaces`.
 
 ### `device/restored-rows-first`
 
 While a row write queued under `device/restored-rows-kept` waits, a device MUST NOT send another row write to the same table before it.
 
-**Reason:** the kept rows are what the person wrote before the restore was found, so the writes queued to the table since go after them: a kept put sent after a later patch of the row would replace the columns the patch changed. They do not depend on the kept rows, so withdrawing those refuses none of them. The device checks again as it sends a row write, since a fill on another thread can queue a kept write to the table after the drain judged the write ready. A kept write released and not yet sent still goes first.
+**Reason:** the kept rows are what the person wrote before the restore was found, so the writes queued to the table since go after them: a kept put sent after a later patch of the row would replace the columns the patch changed. They do not depend on the kept rows, so withdrawing those refuses none of them. The device checks again as it sends a row write, since a fill on another thread can queue a kept write to the table after the drain judged the write ready. A kept write released and not yet sent still goes first, and so does one that waits again because its row changed (`device/restored-rows-changed`). What a second restore lost was written before the kept writes still waiting, so it goes before them.
 
-**Tests:** `device/server-restored-live.test.ts › sends a row write queued before the restore once the kept rows are withdrawn, refusing none of it`.
+**Tests:** `device/server-restored-live.test.ts › sends a row write queued before the restore once the kept rows are withdrawn, refusing none of it`, `› sends no later row write past a kept one that waits again because another client changed its row`, `› puts back a write a second restore lost before a newer one kept from the first that waits again`.
 
 ### `device/restored-rows-held`
 
@@ -4275,6 +4353,20 @@ A device MUST report in its state report the setting, the budget in force, which
 **Reason:** a partial file takes the volume's space as a kept file does, and a count that left it out would be too small for a trim to work from.
 
 **Tests:** `device/file-cache.test.ts › gives the default budget from the volume's size and free space, counting what it holds`, `› keeps every file fetched when told to, and reports no budget`, `device/large-files.test.ts › counts in the bytes held, and a trim takes it where no fetch holds it`.
+
+### `device/file-removable-reported`
+
+A device MUST report in its state report the bytes that a removal of fetched files (`device/file-remove-fetched`) would take then.
+
+**Reason:** an app shows the figure beside the action. The bytes the cache holds are too high for it, since they count those of attachments and of uploads still waiting.
+
+**Tests:** `device/binding-remove-fetched.test.ts › reports beforehand the bytes a removal takes, counting no attachment and no waiting upload`.
+
+### `device/file-removable-unknown`
+
+If a device cannot read the folder of the file cache, an entry in it, or its queue, then a device MUST report the bytes that a removal of fetched files would take as unknown.
+
+**Tests:** `device/binding-remove-fetched.test.ts › takes nothing from a cache it cannot read, and answers an error`.
 
 ### `device/file-budget-held-unknown`
 
@@ -6998,7 +7090,7 @@ When an app stops declaring a type, a device MUST keep a write already queued un
 
 ### `device/hydrate-registers`
 
-When a device hydrates, a device MUST register on the instance each type its app declared that the instance does not hold, where the key may.
+When a device hydrates, other than under `device/refill-current`, a device MUST register on the instance each type its app declared that the instance does not hold, where the key may.
 
 **Reason:** a slice can then name the type, and the server holds a write to it to the type's rules. Every declared type is under `app.` (`device/declaration-refused`), so a device registers only an app's own machinery.
 
@@ -8230,7 +8322,7 @@ While a `write_rows` write is waiting, a device MUST answer a read of a table it
 
 **Reason:** an app shows the person their edit at once, whether or not the server can be reached.
 
-**Tests:** `device/table-writes-live.test.ts › queues a write to a table it holds whole and answers it from the copy at once, before any drain`, `› lays a waiting write back over each rows.changed it applies beneath it`.
+**Tests:** `device/table-writes-live.test.ts › queues a write to a table it holds whole and answers it from the copy at once, before any drain`, `› lays a waiting write back over each rows.changed it applies beneath it`, `› shows a write queued once the answered ones are cleared over the row they left`.
 
 ### `device/table-write-updated-at`
 

@@ -1,5 +1,6 @@
 use std::sync::atomic::AtomicBool;
 
+use super::Fill;
 use super::events::log_held;
 use super::reached::Reached;
 use crate::http::Http;
@@ -30,8 +31,13 @@ pub(super) struct Built<'a> {
 pub(super) fn not_in_place(
     conn: &rusqlite::Connection,
     built: &Built<'_>,
+    fill: Fill,
 ) -> Result<Option<&'static str>> {
-    let Some(refill) = store::refill(conn)? else {
+    let refill = match store::refill(conn)? {
+        None if fill == Fill::Again => crate::reach::refill_of_current(conn)?,
+        refill => refill,
+    };
+    let Some(refill) = refill else {
         let elsewhere = store::meta_get(conn, store::META_INSTANCE_ID)?
             .is_some_and(|held| !held.is_empty() && held != built.instance);
         return Ok(Some(if elsewhere {

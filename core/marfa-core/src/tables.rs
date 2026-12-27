@@ -18,6 +18,7 @@ use crate::catch_up::ask_unless_stopped;
 use crate::error::CoreError;
 use crate::http::Http;
 use crate::reach::Context;
+use crate::restored_rows::Log;
 use crate::wire::RowsEvent;
 use crate::{Core, Result};
 
@@ -629,10 +630,10 @@ pub(crate) fn past_cap(conn: &Connection, item: &str, table: &str) -> Result<boo
     Ok(false)
 }
 
-fn become_whole(conn: &Connection, item: &str, table: &str) -> Result<()> {
+fn become_whole(conn: &Connection, item: &str, table: &str, log: &Log) -> Result<()> {
     set_state(conn, item, table, WHOLE, None)?;
     crate::row_writes::unjudge(conn, item, table, None)?;
-    crate::restored_rows::keep_lost(conn, item, table)?;
+    crate::restored_rows::keep_lost(conn, item, table, log)?;
     crate::row_writes::lay_table(conn, item, table)?;
     past_cap(conn, item, table)?;
     Ok(())
@@ -821,13 +822,18 @@ fn advance(
         })
     };
     let gone = || write(&|tx| drop_gone(tx, item, table));
+    let judged = |whole: bool| match whole {
+        true => crate::restored_rows::judged(core, &http, stop, item, table),
+        false => Ok(Log::default()),
+    };
     if state == OWED && !crate::store::untaken_creates_for_item(&*core.conn()?, item)?.is_empty() {
         let moved = crate::busy::transaction(core, context, stop, |tx| {
             if !still(tx)? {
                 return Ok(false);
             }
             empty_rows(tx, item, table)?;
-            become_whole(tx, item, table)?;
+            // The server holds no such item, so it has no log to ask.
+            become_whole(tx, item, table, &Log::default())?;
             Ok(true)
         })?;
         if moved {
@@ -864,6 +870,7 @@ fn advance(
         } else {
             FILLING
         };
+        let log = judged(next == WHOLE)?;
         let moved = crate::busy::transaction(core, context, stop, |tx| {
             if !still(tx)? {
                 return Ok(false);
@@ -872,7 +879,7 @@ fn advance(
             crate::restored_rows::hold_apart(tx, Some((item, table)))?;
             empty_rows(tx, item, table)?;
             match next {
-                WHOLE => become_whole(tx, item, table)?,
+                WHOLE => become_whole(tx, item, table, &log)?,
                 _ => set_state(tx, item, table, next, None)?,
             }
             Ok(true)
@@ -910,6 +917,7 @@ fn advance(
         Some(Value::String(next)) => Some(next.clone()),
         Some(_) => return Err(invalid()),
     };
+    let log = judged(next.is_none())?;
     let held = crate::busy::transaction(core, context, stop, |tx| {
         if !still(tx)? {
             return Ok(None);
@@ -925,7 +933,7 @@ fn advance(
             set_state(tx, item, table, FILLING, Some(next))?;
             FILLING
         } else {
-            become_whole(tx, item, table)?;
+            become_whole(tx, item, table, &log)?;
             WHOLE
         }))
     })?;

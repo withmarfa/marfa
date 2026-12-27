@@ -92,6 +92,21 @@ function refusedAsUnreached(answer: ApiResponse<unknown>, door: string) {
   );
 }
 
+async function purged(by: MarfaClient, id: string) {
+  expect((await by.deleteItem(id)).status).toBe(200);
+  expect((await by.purgeItem(id)).status).toBe(200);
+}
+
+async function tombstoned(
+  by: MarfaClient,
+  body: Parameters<MarfaClient["lookupItems"]>[0],
+): Promise<string[]> {
+  const looked = await by.lookupItems(body);
+  expect(looked.status, JSON.stringify(looked.error)).toBe(200);
+  expect(looked.data.data).toEqual([]);
+  return looked.data.tombstones.map((tombstone) => tombstone.key);
+}
+
 async function holding(own: MarfaClient): Promise<{
   id: string;
   process: string;
@@ -1143,6 +1158,70 @@ describe("what the connector reads of its own items on the target type", () => {
     expect(ownerByLink.data.data).toHaveLength(1);
   });
 
+  it("looks up the tombstones of its own purged items of the mapped type by source and natural key, and none by link or under another source", async () => {
+    const linked = `user.lookticket${fresh()}`;
+    const under = `${linked}.sub`;
+    for (const type of [
+      {
+        id: linked,
+        parent: "core.task",
+        fields: { address: { type: "string" } },
+        link_field: "address",
+      },
+      { id: under, parent: linked, fields: {} },
+    ]) {
+      const registered = await owner.registerType(type as never);
+      expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    }
+    const plugin = await installed(owner);
+    // A type map that reads only a type under the target opens none of the target's own tombstones.
+    const key = await connectorKey(server, plugin, {
+      type_permissions: { [`${plugin.source}.*`]: "write", [under]: "read" },
+    });
+    const own = key.client;
+    const saved = await owner.saveConnectorMapping(
+      plugin.name,
+      onTickets(plugin, 0, {
+        target_type: linked,
+        fields: { title: { from: "title" } },
+      }),
+    );
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+
+    const sourceId = `same-${fresh()}`;
+    const links: string[] = [];
+    for (const by of [own, owner]) {
+      const address = `https://tracker.example.test/${fresh()}`;
+      const made = await by.createItem({
+        type: linked,
+        source_id: sourceId,
+        properties: { title: "linked", address },
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      await purged(by, made.data.item.id);
+      links.push(address);
+    }
+
+    const mine = {
+      type: linked,
+      source: plugin.source,
+      source_ids: [`never-${fresh()}`, sourceId],
+    };
+    const theirs = {
+      type: linked,
+      source: ownerSource,
+      source_ids: [sourceId],
+    };
+    // The witness: the owner's key, whose type map reads the type, is answered every one.
+    expect(await tombstoned(owner, mine)).toEqual([sourceId]);
+    expect(await tombstoned(owner, theirs)).toEqual([sourceId]);
+    expect(await tombstoned(owner, { type: linked, links })).toEqual(links);
+
+    expect(await tombstoned(own, mine)).toEqual([sourceId]);
+    expect(await tombstoned(own, theirs)).toEqual([]);
+    expect(await tombstoned(own, { type: linked, links })).toEqual([]);
+  });
+
   it("lists, streams and settles nothing of the mapped type when its stored mapping does not read", async () => {
     await readsNothing(
       `UPDATE connector_mappings SET kinds = '{"issue":{"tier":"archive"}}' WHERE plugin = ?`,
@@ -2072,6 +2151,136 @@ describe("a rewrite back from a type the kind was mapped onto before", () => {
         version: theirs.version,
       });
     }
+  });
+
+  it("looks up the tombstones of its own purged items of the former target type while a rewrite is open, never another source's, and settles none", async () => {
+    const { plugin, key, mine } = await strandedOnTickets((plugin) => ({
+      target_type: plugin.issue,
+    }));
+    const own = key.client;
+    const theirs = await ticket(owner, plugin, { source_id: `o-${fresh()}` });
+    await purged(owner, mine[0]!.id);
+    await purged(owner, theirs.id);
+    const ofMine = {
+      type: plugin.ticket,
+      source: plugin.source,
+      source_ids: [mine[0]!.source_id!],
+    };
+    const ofTheirs = {
+      type: plugin.ticket,
+      source: ownerSource,
+      source_ids: [theirs.source_id!],
+    };
+    const refused = async (when: string) => {
+      const looked = await own.lookupItems(ofMine);
+      expect(looked.status, when).toBe(403);
+      expect(looked.error?.error.code, when).toBe("type_not_permitted");
+    };
+    await refused("before the rewrite");
+
+    const asked = await owner.rewriteConnectorItems(plugin.name, {
+      kinds: ["issue"],
+    });
+    expect(asked.status, JSON.stringify(asked.error)).toBe(200);
+    expect(await tombstoned(own, ofMine)).toEqual([mine[0]!.source_id]);
+    // The witness: the owner is answered the tombstone the connector is not.
+    expect(await tombstoned(owner, ofTheirs)).toEqual([theirs.source_id]);
+    expect(await tombstoned(own, ofTheirs)).toEqual([]);
+
+    const settled = await own.settleTombstones({
+      ...ofMine,
+      settled_at: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    expect(settled.status, JSON.stringify(settled.data)).toBe(403);
+    expect(settled.error?.error.code).toBe("type_not_permitted");
+    const [kept] = (await own.lookupItems(ofMine)).data.tombstones;
+    expect(kept?.settled_at).toBe(kept?.purged_at);
+
+    const done = await own.finishConnectorRewrite(plugin.name, {
+      number: asked.data.number,
+    });
+    expect(done.status, JSON.stringify(done.error)).toBe(200);
+    await refused("once the request is cleared");
+  });
+
+  it("streams the events of its own items of the former target type while a rewrite is open and never the owner's or another source's, settled by a later event", async ({
+    signal,
+  }) => {
+    const { plugin, key, mine, owners, others } = await strandedOnTickets(
+      (plugin) => ({ target_type: plugin.issue }),
+    );
+    const asked = await owner.rewriteConnectorItems(plugin.name, {
+      kinds: ["issue"],
+    });
+    expect(asked.status, JSON.stringify(asked.error)).toBe(200);
+    const watcher = await mint(server, `reach-former-${fresh()}`, [], {
+      "*": "read",
+    });
+    const [carried, sentinel] = [mine[0]!, mine[1]!];
+    const query: [string, string][] = [
+      ["type", plugin.ticket],
+      ["edges", "all"],
+    ];
+    const itemOf = (event: { data: unknown }) =>
+      (event.data as { item?: { id?: string } })?.item?.id ??
+      (event.data as { edge?: { from_id?: string } })?.edge?.from_id;
+    const upToSentinel = async (
+      stream: Parameters<typeof collectUntil>[0],
+      whose: string,
+    ) => {
+      const { events } = await collectUntil(
+        stream,
+        (got) => got.some((event) => itemOf(event) === sentinel.id),
+        `the sentinel on ${whose} stream`,
+        signal,
+      );
+      return (id: string) =>
+        events
+          .filter((event) => itemOf(event) === id)
+          .map((event) => event.event);
+    };
+
+    await withStreamAtCursor(
+      server.apiUrl,
+      key.key,
+      { query, signal },
+      async (connector) => {
+        expect(connector.response.status).toBe(200);
+        await withStreamAtCursor(
+          server.apiUrl,
+          watcher.key,
+          { query, signal },
+          async (watching) => {
+            for (const item of [owners, others, carried, sentinel]) {
+              const changed = await owner.updateItem(item.id, {
+                version: item.version,
+                properties: { title: "changed in Marfa" },
+              });
+              expect(changed.status, JSON.stringify(changed.error)).toBe(200);
+              if (item === sentinel) continue;
+              const linked = await owner.createEdge({
+                from_id: item.id,
+                to_id: mine[2]!.id,
+                edge_type: "references",
+              });
+              expect(linked.status, JSON.stringify(linked.error)).toBe(201);
+              expect((await owner.deleteItem(item.id)).status).toBe(200);
+            }
+
+            const all = ["item.updated", "edge.created", "item.trashed"];
+            // The witness: a key that reads the type is sent the same events of all three.
+            const seen = await upToSentinel(watching, "the watching key's");
+            for (const item of [owners, others, carried]) {
+              expect(seen(item.id)).toEqual(all);
+            }
+            const sent = await upToSentinel(connector, "the connector's");
+            expect(sent(carried.id)).toEqual(all);
+            expect(sent(owners.id)).toEqual([]);
+            expect(sent(others.id)).toEqual([]);
+          },
+        );
+      },
+    );
   });
 
   it("moves its own items from the former target type onto the kind's new target type and no other", async () => {

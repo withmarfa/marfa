@@ -229,6 +229,10 @@ async fn every_listing_refuses_a_cursor_another_listing_issued() {
             format!("/connectors/{ABSENT}/agreements?limit=1"),
         ),
         (
+            "purged links",
+            format!("/connectors/{ABSENT}/agreements/purged?limit=1"),
+        ),
+        (
             "inbound",
             format!("/connectors/{ABSENT}/deliveries?limit=1"),
         ),

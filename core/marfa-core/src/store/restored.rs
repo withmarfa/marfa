@@ -671,7 +671,10 @@ pub(crate) fn server_gave(
         .query_row(params![id], |_| Ok(()))
         .optional()?
         .is_some();
-    if removing || super::marks::removal_marked(conn, subject, id)? {
+    if removing
+        || super::marks::removal_marked(conn, subject, id)?
+        || super::reach::left_by_a_sweep(conn, subject, id)?
+    {
         return Ok(false);
     }
     let beneath = match subject {
@@ -1899,7 +1902,7 @@ pub(crate) fn forget_change_receipts(conn: &Connection) -> Result<(), CoreError>
         [],
     )?;
     super::meta_delete_under(conn, READ_AHEAD)?;
-    crate::restored_rows::forget_changes(conn)
+    crate::restored_rows::passed(conn)
 }
 
 pub(crate) fn event_print(kind: &str, payload: &EventPayload) -> String {

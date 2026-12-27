@@ -793,7 +793,7 @@ describe("the connector's own settings", () => {
     );
     expect(gone.status).toBe(401);
     const successor = await next.client.registerConnector({ name });
-    expect(successor.status, JSON.stringify(successor.error)).toBe(201);
+    expect(successor.status, JSON.stringify(successor.error)).toBe(200);
     const reread = await next.client.readOwnConnectorSettings(
       successor.data.id,
     );
@@ -830,7 +830,7 @@ describe("the connector's own settings", () => {
 
         // The witness: the same wait, with the key still standing, reads.
         const successor = await next.client.registerConnector({ name });
-        expect(successor.status, JSON.stringify(successor.error)).toBe(201);
+        expect(successor.status, JSON.stringify(successor.error)).toBe(200);
         await origin.setFault("hold:connector-settings");
         const control = next.client.readOwnConnectorSettings(successor.data.id);
         await origin.waitForHold("hold:connector-settings", signal);

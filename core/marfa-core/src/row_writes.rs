@@ -468,10 +468,12 @@ pub(crate) fn write(
         &payload,
         read.as_ref(),
     )?;
-    let seq: i64 =
-        tx.query_row_cached("SELECT seq FROM queue WHERE id = ?1", [&queued.id], |row| {
-            row.get(0)
-        })?;
+    // A cleared queue gives a `seq` again, while a write it held can still lie on the row under its own.
+    let seq: i64 = tx.query_row_cached(
+        "UPDATE queue SET seq = queued_seq WHERE id = ?1 RETURNING seq",
+        [&queued.id],
+        |row| row.get(0),
+    )?;
     let ids = record_laid(&tx, &queued.id, seq, item, table, &ops, &queued.queued_at)?;
     if laid {
         for id in &ids {
@@ -901,11 +903,15 @@ pub(crate) fn unanswered_ops(
     let mut query = conn.prepare_cached(&format!(
         "SELECT l.ops FROM rows_laid l JOIN queue q ON q.id = l.write_id
           WHERE l.item_id = ?1 AND l.name = ?2 AND l.id = ?3 AND l.batch IS NULL
-            AND {UNANSWERED}
+            AND {UNANSWERED} AND q.reason IS NOT ?4
           ORDER BY l.seq"
     ))?;
+    // A kept write the server refused as changed since waits for the person, with nothing of it taken.
+    let kept = crate::model::BlockedReason::ServerRestored.as_str();
     let laid = query
-        .query_map(params![item, table, id], |row| row.get::<_, String>(0))?
+        .query_map(params![item, table, id, kept], |row| {
+            row.get::<_, String>(0)
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut ops = Vec::new();
     for laid in laid {
@@ -1326,25 +1332,33 @@ pub(crate) fn seen_first(conn: &Connection, item: &str, table: &str, batch: &str
 
 /// A batch no laid write names is kept while a sent write awaits its answer.
 pub(crate) fn applied_batch(conn: &Connection, item: &str, table: &str, batch: &str) -> Result<()> {
-    let released: Vec<String> = {
+    match release_batch(conn, item, table, batch)? {
+        true => Ok(()),
+        false => seen_first(conn, item, table, batch),
+    }
+}
+
+/// Takes a batch off the rows it was laid on, which hold it and what came after; answers whether it was laid on any.
+pub(crate) fn release_batch(
+    conn: &Connection,
+    item: &str,
+    table: &str,
+    batch: &str,
+) -> Result<bool> {
+    let released: BTreeSet<String> = {
         let mut query = conn.prepare_cached(
             "DELETE FROM rows_laid WHERE batch = ?1 AND item_id = ?2 AND name = ?3 RETURNING id",
         )?;
         let rows = query.query_map(params![batch, item, table], |row| row.get(0))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
-    if released.is_empty() {
-        return seen_first(conn, item, table, batch);
-    }
     // A table still filling takes the server's rows as they come.
-    if !whole(conn, item, table)? {
-        return Ok(());
+    if whole(conn, item, table)? {
+        for id in &released {
+            lay(conn, item, table, id)?;
+        }
     }
-    let ids: BTreeSet<String> = released.into_iter().collect();
-    for id in ids {
-        lay(conn, item, table, &id)?;
-    }
-    Ok(())
+    Ok(!released.is_empty())
 }
 
 /// Counts the writes this process changed in place, under the queue number they had: a write that takes a new key, or a body decided as it is sent. No flush has covered the change.

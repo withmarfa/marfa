@@ -427,6 +427,38 @@ describe("connectors from the terminal", () => {
     expect(plain.stdout).toContain(note.item.id);
     expect(plain.stdout).not.toContain("tag-one");
 
+    const gone = await c.cli.json<{ item: { id: string } }>([
+      "items",
+      "create",
+      "--type",
+      "core.note",
+      "--prop",
+      "body=purged from the terminal",
+    ]);
+    const linked = { item_id: gone.item.id, link: "record-1" };
+    await connector.json([
+      "connectors",
+      "agreements",
+      "write",
+      registered.id,
+      "--process",
+      "first",
+      "--body",
+      JSON.stringify({ set: [{ ...linked, waiting: false, record: {} }] }),
+    ]);
+    await c.cli.json(["items", "trash", gone.item.id]);
+    await c.cli.json(["items", "purge", gone.item.id]);
+    const purged = await connector.json<{ data: Record<string, unknown>[] }>([
+      "connectors",
+      "agreements",
+      "purged",
+      registered.id,
+      "--all",
+    ]);
+    expect(purged.data).toEqual([
+      { ...linked, purged_at: expect.any(String), restored_at: null },
+    ]);
+
     await connector.json([
       "connectors",
       "release",

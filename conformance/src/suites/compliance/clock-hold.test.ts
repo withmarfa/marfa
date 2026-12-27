@@ -12,6 +12,7 @@ import {
 import {
   DAY_MS,
   HOUR_MS,
+  jumpClock,
   operatorOf,
   QUIET_SCHEDULE,
   runJob,
@@ -41,16 +42,6 @@ const HELD_JOBS = [
 ] as const;
 
 const RUNNING_JOBS = ["blob-integrity", "enrichment-sweep"] as const;
-
-/** Sets the server's wall clock by `ms`, as an owner or a host would. */
-async function jump(server: FreshServer, ms: number): Promise<void> {
-  const moved = await controlRequest(
-    server.controlSocket,
-    "/_control/test/clock",
-    { method: "POST", body: { jump_ms: ms } },
-  );
-  expect(moved.status, JSON.stringify(moved.body)).toBe(200);
-}
 
 async function confirm(server: FreshServer): Promise<string> {
   const confirmed = await controlRequest(
@@ -224,7 +215,7 @@ describe("the clean-up jobs while the clock is far ahead", () => {
 
       let set = 0;
       for (const days of [2, 31, 61, 91, 400]) {
-        await jump(server, days * DAY_MS - set);
+        await jumpClock(server, days * DAY_MS - set);
         set = days * DAY_MS;
         const held = days > 7;
         for (const name of HELD_JOBS) {
@@ -263,14 +254,14 @@ describe("the clean-up jobs while the clock is far ahead", () => {
             "marfa housekeeping confirm-clock",
           );
         }
-        await jump(server, -set);
+        await jumpClock(server, -set);
         set = 0;
         expect(await read(), `${String(days)} days ahead`).toEqual(seeded);
       }
 
       // The witness: the same jobs, once the owner confirms a clock 400 days
       // on, remove what RUN-1 saw removed.
-      await jump(server, 400 * DAY_MS);
+      await jumpClock(server, 400 * DAY_MS);
       const confirmedAt = await confirm(server);
       expect(Date.parse(confirmedAt)).toBeGreaterThan(
         Date.now() + 399 * DAY_MS,
@@ -383,7 +374,7 @@ describe("the clean-up jobs while the clock is far ahead", () => {
       expect(made.status).toBe(201);
       expect((await writer.trashItems([made.data.item.id])).status).toBe(200);
 
-      await jump(server, 30 * DAY_MS);
+      await jumpClock(server, 30 * DAY_MS);
       expect((await runJob(server, "trash-purge", signal)).outcome).toBe(
         "held",
       );
@@ -419,7 +410,7 @@ describe("the server's time while the clock is behind", () => {
         // The witness: the heartbeat runs every second with the clock right.
         await beats.more(2, "two heartbeats with the clock right", signal);
 
-        await jump(server, -DAY_MS);
+        await jumpClock(server, -DAY_MS);
         expect((await clockConcerns(server)).map((c) => c.reference)).toEqual([
           "clock_behind",
         ]);
@@ -473,7 +464,7 @@ describe("the server's time while the clock is behind", () => {
       };
 
       await refusedFor();
-      await jump(server, -DAY_MS);
+      await jumpClock(server, -DAY_MS);
       await admittedAfter(6);
 
       await admittedAfter((await refusedFor()) + 1);
@@ -489,16 +480,16 @@ describe("the times the server stamps", () => {
       const server = await bootFreshServer("clock-hold-stamps", QUIET_SCHEDULE);
 
       const first = await created(writerOf(server), "before the step back");
-      await jump(server, -DAY_MS);
+      await jumpClock(server, -DAY_MS);
       expect((await clockConcerns(server)).map((c) => c.reference)).toEqual([
         "clock_behind",
       ]);
       const after = await created(writerOf(server), "after the step back");
       expect(Date.parse(after)).toBeLessThan(Date.parse(first) - 23 * HOUR_MS);
-      await jump(server, DAY_MS);
+      await jumpClock(server, DAY_MS);
       expect(await clockConcerns(server)).toEqual([]);
 
-      await jump(server, 2 * DAY_MS);
+      await jumpClock(server, 2 * DAY_MS);
       const ahead = await created(writerOf(server), "two days ahead");
       expect(Date.parse(ahead)).toBeGreaterThan(Date.now() + DAY_MS);
       await server.restart({ signal: "SIGKILL" });
@@ -529,11 +520,11 @@ describe("the times the server stamps", () => {
       const writer = writerOf(server);
       await created(writer, "before the jump");
 
-      await jump(server, 30 * DAY_MS);
+      await jumpClock(server, 30 * DAY_MS);
       const wrong = await created(writer, "while the clock is wrong");
       expect(Date.parse(wrong)).toBeGreaterThan(Date.now() + 29 * DAY_MS);
 
-      await jump(server, -30 * DAY_MS);
+      await jumpClock(server, -30 * DAY_MS);
       const right = await created(writer, "after it is set right");
       expect(Math.abs(Date.parse(right) - Date.now())).toBeLessThan(HOUR_MS);
       expect(await clockConcerns(server)).toEqual([]);

@@ -747,25 +747,32 @@ fn item_against(
     stop: &AtomicBool,
     held: &Item,
     server: Option<&Item>,
+    own: &[Receipt],
 ) -> Result<Option<Against>> {
     let Some(server) = server else {
         return Ok(Some(Against::Gone));
     };
-    let Some(print) = held.fingerprint() else {
+    // Version 0 is the create as it was sent, shown until the item is read back; the server holds it as it answered.
+    let answered = own.iter().rev().find_map(Receipt::content_answered);
+    let (held_version, print) = match answered.filter(|_| held.version == 0) {
+        Some((version, print)) => (version, Some(print.to_string())),
+        None => (held.version, held.fingerprint()),
+    };
+    let Some(print) = print else {
         return Ok(Some(by_time(
             (held.version, &held.updated_at),
             (server.version, &server.updated_at),
             same_item_fields(held, server),
         )));
     };
-    if server.version == held.version && server.fingerprint().as_deref() == Some(print.as_str()) {
+    if server.version == held_version && server.fingerprint().as_deref() == Some(print.as_str()) {
         return Ok(Some(Against::Same));
     }
     // The history holds only versions the item has left.
-    if server.version <= held.version {
+    if server.version <= held_version {
         return Ok(Some(Against::Behind));
     }
-    let asked = [(held.version, print.as_str())];
+    let asked = [(held_version, print.as_str())];
     Ok(
         heard(history_holds(http, stop, &held.id, &asked))?.map(|holds| match holds[0] {
             Some(true) => Against::Later,
@@ -1427,7 +1434,8 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
             unheard(Subject::Item, &held.id)?;
             continue;
         };
-        let against = item_against(http, stop, &held, server.as_ref())?;
+        let own = store::restored::item_receipts(&*core.conn()?, &held.id)?;
+        let against = item_against(http, stop, &held, server.as_ref(), &own)?;
         let Some(against) = against.or(folder.then_some(Against::Unheld)) else {
             unheard(Subject::Item, &held.id)?;
             continue;
@@ -1498,7 +1506,8 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
                     unheard(Subject::Item, &id)?;
                     continue;
                 };
-                let Some(against) = item_against(http, stop, &held, server.as_ref())? else {
+                let own = store::restored::item_receipts(&*core.conn()?, &id)?;
+                let Some(against) = item_against(http, stop, &held, server.as_ref(), &own)? else {
                     unheard(Subject::Item, &id)?;
                     continue;
                 };

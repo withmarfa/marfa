@@ -52,7 +52,7 @@ serde = { version = "1", features = ["derive"] }
 # in alphabetical order. `float_roundtrip`: the default parse of a long number
 # can land one place from the nearest float, so a number would differ between
 # readers. With it, every reader parses it to the nearest float.
-serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "raw_value"] }
 sha2 = "0.11"
 hex = "0.4"
 base64 = "0.23"

@@ -107,6 +107,60 @@ describe("an answer that comes late", () => {
   });
 });
 
+describe("the answer to a write sent before a refill began", () => {
+  it("records an answer that arrives once a refill of a current copy has begun, and holds the write in the filled copy", async () => {
+    const followed = await bindingHarness("binding-refill-late-answer");
+    harness = followed;
+    const { server, device, events } = followed;
+    const [queued, later] = await queueNotes(device, "in flight", "behind it");
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    takeCreates(server, (take) => [
+      (request) => ({ kind: "gated", until: gate, then: take(request) }),
+    ]);
+    const drain = device.drain();
+    await vi.waitFor(() => {
+      expect(createsSent(server)).toEqual([queued]);
+    });
+
+    events.set(copyHeadRead("10"), copyReplay("10", []));
+    await device.hooks.hold("hydration-replacing");
+    const refill = device.refill();
+    await untilHeld(device, "hydration-replacing");
+    const filling = await device.status();
+    expect(
+      filling.ok && filling.value.hydration,
+      "the refill had not begun, so nothing below is about an answer after it",
+    ).toBe("stale");
+    release();
+    await drain;
+    await device.hooks.release("hydration-replacing");
+    const filled = await refill;
+    expect(filled.ok, JSON.stringify(filled)).toBe(true);
+
+    const next = await device.drain();
+    expect(next.ok, JSON.stringify(next)).toBe(true);
+    const queue = await device.queue();
+    expect(
+      queue.ok && queue.value.map((row) => [row.itemId, row.verdict]),
+      "an answer that came after the refill began was lost",
+    ).toEqual([
+      [queued, { verdict: "accepted" }],
+      [later, { verdict: "accepted" }],
+    ]);
+    expect(createsSent(server), "a write was sent twice").toEqual([
+      queued,
+      later,
+    ]);
+    for (const id of [queued, later]) {
+      const held = await device.get(id ?? "");
+      expect(held.ok && held.value?.version, JSON.stringify(held)).toBe(1);
+    }
+  });
+});
+
 describe("the answer to a write a stopped drain left in flight", () => {
   it("records no answer to a write a stopped drain left in flight when it arrives after the drain has ended, and records the server's answer once the next drain sends the write again under its key", async () => {
     const followed = await bindingHarness("binding-stop-late-answer");
