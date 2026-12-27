@@ -451,6 +451,16 @@ pub const MIGRATIONS: &[Migration] = &[
         fill: None,
         vacuum: false,
     },
+    Migration {
+        version: 50,
+        sql: include_str!("migrations/0050_one_registration_per_source.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('plugin_connectors') \
+             WHERE name = 'expected_from')",
+        ),
+        fill: None,
+        vacuum: false,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

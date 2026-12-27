@@ -12,6 +12,7 @@ pub struct Hosted {
     pub id: String,
     pub key: String,
     pub plugin: String,
+    pub host_key: String,
 }
 
 async fn send(
@@ -84,7 +85,7 @@ pub async fn mint(public: &Router, control: &Router, source: &str, changes: Valu
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{redeemed}");
-    let host_key = redeemed["key"].as_str().unwrap();
+    let host_key = redeemed["key"].as_str().unwrap().to_string();
     let assign = format!("/plugins/{plugin}/connector");
     let (status, body) = send(
         control,
@@ -96,7 +97,7 @@ pub async fn mint(public: &Router, control: &Router, source: &str, changes: Valu
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let minted_at = format!("/connector-hosts/self/connectors/{plugin}/key");
-    let (status, minted) = send(public, Method::POST, &minted_at, Some(host_key), None).await;
+    let (status, minted) = send(public, Method::POST, &minted_at, Some(&host_key), None).await;
     assert_eq!(status, StatusCode::CREATED, "{minted}");
     let id = minted["key_id"].as_str().unwrap().to_string();
     let key = minted["key"].as_str().unwrap().to_string();
@@ -129,5 +130,10 @@ pub async fn mint(public: &Router, control: &Router, source: &str, changes: Valu
         .await;
         assert_eq!(status, StatusCode::OK, "{changed}");
     }
-    Hosted { id, key, plugin }
+    Hosted {
+        id,
+        key,
+        plugin,
+        host_key,
+    }
 }

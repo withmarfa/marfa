@@ -6,7 +6,7 @@ The webhooks the instance sends are outbound ones, `events.md`'s. The error enve
 
 ## Endpoints
 
-An endpoint belongs to one source. The source's current registration exposes its endpoints and retained deliveries. A source holds at most ten live endpoints. A retired endpoint stays listed.
+An endpoint belongs to one source. The source's registration exposes its endpoints and retained deliveries. A source holds at most ten live endpoints. A retired endpoint stays listed.
 
 ### `inbound-webhooks/endpoint-created`
 
@@ -180,15 +180,15 @@ When `DELETE /connectors/{id}/endpoints/{endpoint_id}` names an endpoint that is
 
 ### `inbound-webhooks/endpoints-go-with-it`
 
-When the current registration for a source is removed, the server MUST answer a request to the address of each of that source's endpoints with `404`.
+When a source's registration is removed, the server MUST answer a request to the address of each of that source's endpoints with `404`.
 
-**Reason:** removing the current registration leaves no live endpoint at the address, as `inbound-webhooks/address-unknown` says.
+**Reason:** removing the registration leaves no live endpoint at the address, as `inbound-webhooks/address-unknown` says.
 
 **Tests:** `compliance/inbound-webhooks.test.ts › goes with its registration, and its deliveries with it`.
 
 ### `inbound-webhooks/deliveries-go-with-it`
 
-When the current registration for a source is removed and its key registers again, the server MUST list none of that source's removed deliveries under the new registration.
+When a source's registration is removed and its key registers again, the server MUST list none of that source's removed deliveries under the new registration.
 
 **Tests:** `compliance/inbound-webhooks.test.ts › lists none of a removed registration's deliveries under the next one its key makes`.
 
@@ -618,13 +618,13 @@ When a request posts to the address of a retired endpoint, the server MUST answe
 
 ### `inbound-webhooks/address-key-revoked`
 
-While the key of an endpoint's current registration is revoked or past its `expires_at`, and no live unexpired key holds that endpoint's source as its own, the server MUST answer a request to the endpoint's address with `404 not_found`.
+While the key of an endpoint's registration is revoked or past its `expires_at`, and no live unexpired key holds that endpoint's source as its own, the server MUST answer a request to the endpoint's address with `404 not_found`.
 
 **Tests:** `compliance/inbound-webhooks.test.ts › stops answering once the registration's key is revoked`, `› answers 404 at an address whose key has expired, as at a revoked key's`.
 
 ### `inbound-webhooks/address-successor-open`
 
-When the key of an endpoint's current registration is revoked or past its `expires_at` and a live unexpired key holds that endpoint's source as its own but has not registered, the server MUST store a delivery posted to the endpoint's address.
+When the key of an endpoint's registration is revoked or past its `expires_at` and a live unexpired key holds that endpoint's source as its own but has not registered, the server MUST store a delivery posted to the endpoint's address.
 
 **Reason:** the new key already holds the source when it is minted, and the address stays open until that key registers.
 
@@ -632,7 +632,7 @@ When the key of an endpoint's current registration is revoked or past its `expir
 
 ### `inbound-webhooks/purged-successor-open`
 
-When the key of an endpoint's current registration has been removed and a live unexpired key holds that endpoint's source as its own but has not registered, the server MUST store a delivery posted to the endpoint's address.
+When the key of an endpoint's registration has been removed and a live unexpired key holds that endpoint's source as its own but has not registered, the server MUST store a delivery posted to the endpoint's address.
 
 **Reason:** removing a revoked or expired key after its retention window leaves the registration, and the address stays open while a successor holds the source.
 
@@ -640,19 +640,19 @@ When the key of an endpoint's current registration has been removed and a live u
 
 ### `inbound-webhooks/purged-key-closed`
 
-While the key of an endpoint's current registration has been removed, and no live unexpired key holds that endpoint's source as its own, the server MUST answer a request to the endpoint's address with `404 not_found`.
+While the key of an endpoint's registration has been removed, and no live unexpired key holds that endpoint's source as its own, the server MUST answer a request to the endpoint's address with `404 not_found`.
 
 **Tests:** `compliance/inbound-receipt.test.ts › stores a delivery after the registration's key is purged while a successor holds the source, and answers 404 with nothing stored when none does`.
 
 ### `inbound-webhooks/purged-stores-nothing`
 
-While the key of an endpoint's current registration has been removed, and no live unexpired key holds that endpoint's source as its own, the server MUST NOT store a delivery posted to the endpoint's address.
+While the key of an endpoint's registration has been removed, and no live unexpired key holds that endpoint's source as its own, the server MUST NOT store a delivery posted to the endpoint's address.
 
 **Tests:** `compliance/inbound-receipt.test.ts › stores a delivery after the registration's key is purged while a successor holds the source, and answers 404 with nothing stored when none does`.
 
 ### `inbound-webhooks/successor-lists-once`
 
-When the live key that held the source while a delivery was stored registers, the server MUST list that delivery once under the registration that key makes.
+When the live key that held the source while a delivery was stored registers, the server MUST list that delivery once under the source's registration.
 
 **Tests:** `compliance/inbound-receipt.test.ts › stores a delivery while the successor key is minted and not yet registered, and that registration lists it once`, `› stores a delivery after the registration's key is purged while a successor holds the source, and answers 404 with nothing stored when none does`.
 
@@ -1422,31 +1422,19 @@ When a successor key registers for the same source, the server MUST preserve eve
 
 ### `inbound-webhooks/source-current-endpoint-id`
 
-When an endpoint is returned through the current registration, the server MUST give its `connector_id` as that registration's ID.
-
-**Tests:** `compliance/inbound-source-continuity.test.ts › survives an interrupted successor registration and a discarded committed reply on the same database`.
-
-### `inbound-webhooks/source-old-registration-empty`
-
-When a successor registration takes over a source, the server MUST expose none of that source's endpoints or deliveries through the old registration.
-
-**Tests:** `compliance/inbound-source-continuity.test.ts › survives an interrupted successor registration and a discarded committed reply on the same database`.
-
-### `inbound-webhooks/source-old-delete-keeps`
-
-When an old registration is removed after source takeover, the server MUST preserve the source's endpoints and retained deliveries.
+When the server answers an endpoint, the server MUST give its `connector_id` as the ID of its source's registration.
 
 **Tests:** `compliance/inbound-source-continuity.test.ts › survives an interrupted successor registration and a discarded committed reply on the same database`.
 
 ### `inbound-webhooks/source-current-delete-clears`
 
-When the current registration for a source is removed, the server MUST remove that source's endpoints and retained deliveries, including their bodies.
+When a source's registration is removed, the server MUST remove that source's endpoints and retained deliveries, including their bodies.
 
 **Tests:** `compliance/inbound-source-continuity.test.ts › survives an interrupted successor registration and a discarded committed reply on the same database`.
 
 ### `inbound-webhooks/rebind-arriving-stored`
 
-When another registration of an endpoint's source binds while a body is arriving at the endpoint's address, and a live unexpired key holds that source as its own when the server stores the delivery, the server MUST store the delivery.
+When another key registers for an endpoint's source while a body is arriving at the endpoint's address, and a live unexpired key holds that source as its own when the server stores the delivery, the server MUST store the delivery.
 
 **Reason:** a connector host mints its connector a new key on every update, and the new key registers when the connector starts. A sender does not retry a delivery the address refused, so refusing one that arrived meanwhile would lose it.
 
@@ -1454,7 +1442,7 @@ When another registration of an endpoint's source binds while a body is arriving
 
 ### `inbound-webhooks/rebind-listed-once`
 
-When the server stores a delivery that arrived while another registration of its source bound, the server MUST list that delivery once to the registration that holds the source.
+When the server stores a delivery that arrived while another key registered for its source, the server MUST list that delivery once to that key.
 
 **Tests:** `compliance/inbound-source-continuity.test.ts › stores a body that arrives while the source is registered again, and refuses one only when no live key holds the source`, `compliance/inbound-receipt.test.ts › stores a delivery whose write waits while the successor registers, and lists it once`.
 
@@ -1472,6 +1460,6 @@ If no live unexpired key holds an endpoint's source as its own when the server w
 
 ### `inbound-webhooks/source-limits-preserved`
 
-When a source's registration changes, the server MUST keep its endpoint rate windows, source capacity accounting, stored receipt charges and retention ages unchanged.
+When another key takes a source's registration over, the server MUST keep its endpoint rate windows, source capacity accounting, stored receipt charges and retention ages unchanged.
 
 **Tests:** `compliance/inbound-rate-limit.test.ts › keeps the endpoint's window when a successor key takes its source over`, `compliance/inbound-source-continuity.test.ts › keeps source endpoint and retained capacity across registration replacement`.

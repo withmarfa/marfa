@@ -189,6 +189,39 @@ pub(crate) fn chosen(tx: &Transaction<'_>, plugin: &str) -> Result<Chosen> {
     })
 }
 
+pub(crate) struct Expected {
+    pub plugin: String,
+    pub source: String,
+    pub host: String,
+    pub paused: bool,
+    pub from: Option<Stamp>,
+}
+
+pub(crate) fn expected(tx: &Transaction<'_>) -> Result<Vec<Expected>> {
+    let mut statement = tx.prepare_cached(
+        "SELECT c.plugin, c.source, h.name, c.paused, c.expected_from FROM plugin_connectors AS c \
+         JOIN connector_hosts AS h ON h.id = c.host_id ORDER BY c.plugin",
+    )?;
+    let rows = statement.query_map([], |row| {
+        let from: Option<String> = row.get(4)?;
+        Ok(Expected {
+            plugin: row.get(0)?,
+            source: row.get(1)?,
+            host: row.get(2)?,
+            paused: row.get(3)?,
+            // A time that does not read is one connector's, and must not end the check of every other.
+            from: from.and_then(|from| Stamp::read(&from).ok()),
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn expect_from(tx: &Transaction<'_>, source: &str, at: &str) -> Result<()> {
+    tx.prepare_cached("UPDATE plugin_connectors SET expected_from = ?2 WHERE source = ?1")?
+        .execute(params![source, at])?;
+    Ok(())
+}
+
 fn pending_count(tx: &Transaction<'_>, plugin: &str, at: &str) -> Result<i64> {
     Ok(tx
         .prepare_cached(
@@ -237,6 +270,7 @@ pub async fn pause(app: &App, caller: &Caller, name: String, paused: bool) -> Re
         unit.tx().execute(
             "UPDATE plugin_connectors SET paused = ?2, \
              run_requested_at = CASE WHEN ?2 = 1 THEN NULL ELSE run_requested_at END, \
+             expected_from = CASE WHEN paused = 1 AND ?2 = 0 THEN ?3 ELSE expected_from END, \
              updated_at = ?3 WHERE plugin = ?1",
             params![held.name, paused, unit.at],
         )?;
