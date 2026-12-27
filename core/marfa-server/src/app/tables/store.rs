@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 use super::Kept;
 use super::search;
 use super::sort_key::Sorted;
+use crate::app::answers::Page;
 use crate::app::clock::{Stamp, Unread};
 use crate::app::query::Sql;
 use crate::app::refusal::{Refusal, Result};
@@ -485,17 +486,18 @@ pub(super) fn summaries(tx: &Transaction<'_>, seq: i64) -> Result<Vec<Summary>> 
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-pub(super) fn page(tx: &Transaction<'_>, sql: &Sql) -> Result<Vec<(Held, Bound)>> {
+pub(super) fn page(tx: &Transaction<'_>, sql: &Sql, page: &mut Page<(Held, Bound)>) -> Result<()> {
     let mut statement = tx.prepare(&sql.text)?;
-    let found = statement.query_map(params_from_iter(sql.values.iter()), |row| {
-        Ok((stored_of(row)?, row.get::<_, Bound>(KEY_AT)?))
-    })?;
-    found
-        .map(|row| {
-            let (stored, key) = row?;
-            Ok((held(stored)?, key))
-        })
-        .collect()
+    let mut found = statement.query(params_from_iter(sql.values.iter()))?;
+    while let Some(row) = found.next()? {
+        if page.is_full() {
+            break;
+        }
+        let stored = stored_of(row)?;
+        let bytes = stored.2.len() + stored.3.as_ref().map_or(0, String::len);
+        page.push((held(stored)?, row.get::<_, Bound>(KEY_AT)?), bytes);
+    }
+    Ok(())
 }
 
 pub(super) fn single(tx: &Transaction<'_>, sql: &Sql) -> Result<Vec<Bound>> {

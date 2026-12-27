@@ -2349,6 +2349,24 @@ mod dispatch {
     }
 
     #[test]
+    fn the_tags_are_read_to_the_last_page() {
+        let door = Door::open(vec![
+            Answer::json(
+                "200 OK",
+                r#"{"data":[{"tag":"a","count":2}],"next_cursor":"after-a"}"#,
+            ),
+            Answer::json(
+                "200 OK",
+                r#"{"data":[{"tag":"b","count":1}],"next_cursor":null}"#,
+            ),
+        ]);
+        super::super::tags::run(&remote_at(&door), &QUIET).unwrap();
+        let received = door.received();
+        assert_eq!(received[0].path(), "/tags");
+        assert_eq!(received[1].path(), "/tags?cursor=after-a");
+    }
+
+    #[test]
     fn a_tag_metadata_or_extension_write_carries_the_idempotency_key_it_was_given() {
         let key = |value: &str| items::IdempotencyArgs {
             idempotency_key: Some(value.into()),

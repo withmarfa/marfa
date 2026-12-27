@@ -200,6 +200,7 @@ async fn serve(app: &App, found: Found, range: Option<&str>, head: bool) -> Answ
     };
     let mut response = Response::new(body);
     *response.status_mut() = status;
+    response.extensions_mut().insert(super::room::Holds(0));
     let hex = found.blob.hash.hex();
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, header_of(&found.blob.mime_type));

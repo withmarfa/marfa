@@ -8,8 +8,8 @@ use crate::app::access::Caller;
 use crate::app::mcp::confirm;
 use crate::app::mcp::webhook::{self, Confirmed, Plan, Request};
 use crate::app::refusal::Refusal;
-use crate::app::webhooks::{self as hooks, ReplaceSecret, Subscription, Update};
-use crate::http::mcp::results::{ANSWER_BUDGET_CHARS, Outcome, Stop, fit_list};
+use crate::app::webhooks::{self as hooks, ReplaceSecret, Subscription, Subscriptions, Update};
+use crate::http::mcp::results::{ANSWER_BUDGET_CHARS, Outcome, Stop, fit_listing};
 use crate::settings::sealed::Secret;
 
 pub const LIST_NAME: &str = "marfa_webhooks";
@@ -85,22 +85,14 @@ pub fn manage_definition() -> Definition {
 }
 
 pub async fn list(app: &Arc<App>, caller: &Caller) -> Outcome {
-    let listed = hooks::list(app, caller).await?;
-    let shown: Vec<Value> = listed["data"]
-        .as_array()
-        .map(|data| {
-            data.iter()
-                .cloned()
-                .map(|mut hook| {
-                    if let Some(object) = hook.as_object_mut() {
-                        object.remove("secret");
-                    }
-                    hook
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let (kept, left_out) = fit_list(shown, ANSWER_BUDGET_CHARS - 200);
+    let shown = |mut hook: Value| {
+        if let Some(object) = hook.as_object_mut() {
+            object.remove("secret");
+        }
+        hook
+    };
+    let room = ANSWER_BUDGET_CHARS - 200;
+    let (kept, left_out) = fit_listing(app, caller, Subscriptions, room, shown).await?;
     let mut answer = Map::new();
     answer.insert("webhooks".into(), Value::Array(kept));
     if left_out > 0 {

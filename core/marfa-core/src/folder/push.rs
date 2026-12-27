@@ -924,9 +924,13 @@ impl Folder {
             _ => None,
         };
         // A save nothing takes leaves what it changed to the next one.
-        let owing = bound.zip(changed.as_ref()).map(|(bound, changed)| {
+        let mut owed = changed
+            .as_ref()
+            .map(basing::Changed::owed)
+            .unwrap_or_default();
+        let owing = bound.filter(|_| changed.is_some()).map(|bound| {
             let mut bound = bound.clone();
-            bound.bases.owe(changed.owed());
+            bound.bases.owe(owed.clone());
             bound
         });
         let changed = changed.filter(|changed| changed.apart);
@@ -1104,6 +1108,10 @@ impl Folder {
                     other => queued.extend(other?.map(|id| (id, None))),
                 }
             }
+            // A held file is read again at every pass, and would queue each time what the first read of these bytes did.
+            let reread = !fresh && retitle.is_none();
+            let before = queued.len();
+            tx.execute_batch("SAVEPOINT folder_save")?;
             for (at, edited) in edits.into_iter().enumerate() {
                 let (base_version, mut base_print) = edited.base;
                 let to = edited.copy.as_ref().map_or(item_id, |copy| &copy.item);
@@ -1135,6 +1143,13 @@ impl Folder {
                         tx.execute_batch("ROLLBACK TO folder_edit; RELEASE folder_edit")?;
                         let held_for = Hold::refused_locally(&error);
                         flagged.push(Flagged::of(&file.key, &held_for));
+                        if reread {
+                            tx.execute_batch("ROLLBACK TO folder_save")?;
+                            queued.truncate(before);
+                            sent.clear();
+                            in_copies.clear();
+                        }
+                        tx.execute_batch("RELEASE folder_save")?;
                         let kept = owing.as_ref().or(bound).map(|bound| {
                             let mut kept = bound.clone();
                             kept.lines.retain(|line| !removed.contains(line));
@@ -1142,6 +1157,7 @@ impl Folder {
                             for (generation, on) in sent.drain(..) {
                                 kept.bases.add_sent(generation, on);
                             }
+                            kept.bases.owe(std::mem::take(&mut owed));
                             kept.bases.owe(std::mem::take(&mut in_copies));
                             kept
                         });
@@ -1158,6 +1174,9 @@ impl Folder {
                     other => other?.id,
                 };
                 tx.execute_batch("RELEASE folder_edit")?;
+                owed.retain(|field, _| {
+                    !edit.properties.contains_key(field) && !edit.clear_properties.contains(field)
+                });
                 // folder-documents/version-record-base: an update names its base's fingerprint.
                 if base_version > 0
                     && (withheld || base_print.is_some() || standing.base().is_some())
@@ -1192,6 +1211,7 @@ impl Folder {
                 ));
                 queued.push((id, Some(file.line.unwrap_or(0))));
             }
+            tx.execute_batch("RELEASE folder_save")?;
             if !in_step {
                 for tag in &changes.removed {
                     queued.push((crate::remove_tag_in(tx, item_id, tag)?.id, None));

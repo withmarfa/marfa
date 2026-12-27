@@ -72,7 +72,9 @@ pub async fn list(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>
         sources::check_code(&code)?;
         return Ok(json!({ "sources": [sources::read(app, caller, code).await?] }));
     }
-    let (kept, left_out) = fit_list(sources::list(app, caller).await?, ROOM);
+    let (kept, left_out) = sources::first(app, caller).await?;
+    let (kept, past_room) = fit_list(kept, ROOM);
+    let left_out = left_out + past_room;
     let mut answer = Map::new();
     answer.insert("sources".into(), Value::Array(kept));
     if left_out > 0 {

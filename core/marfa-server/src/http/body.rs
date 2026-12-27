@@ -17,14 +17,16 @@ use marfa_rules::{integers, json_text};
 use serde_json::{Map, Value, json};
 
 use super::answer::{Stopped, refusal_answer};
-use super::caller::{forget, presents};
+use super::caller::{forget, holder, presents};
 use super::doors::{Asks, Credentials};
 use super::observe::RequestContext;
+use super::room::{BodyRoom, HeldBody};
 use crate::app::App;
 use crate::app::items::write::ruled;
 use crate::app::oauth::client::MAX_REGISTRATION_BYTES;
 use crate::app::oauth::resource::MCP_PATHS;
 use crate::app::refusal::{Code, Refusal};
+use crate::app::room::{ROOM_BYTES, carrying};
 use crate::listener::Transport;
 use crate::settings::registry::MAX_REQUEST_BYTES;
 
@@ -121,7 +123,10 @@ struct Late;
 
 struct Due {
     body: Body,
-    until: Pin<Box<tokio::time::Sleep>>,
+    within: Duration,
+    // Started by the first wait for a frame, so a request that waits for room before it keeps all
+    // of its time.
+    until: Option<Pin<Box<tokio::time::Sleep>>>,
     late: Arc<AtomicBool>,
 }
 
@@ -136,7 +141,11 @@ impl HttpBody for Due {
         if let Poll::Ready(frame) = Pin::new(&mut self.body).poll_frame(context) {
             return Poll::Ready(frame);
         }
-        if self.until.as_mut().poll(context).is_pending() {
+        let within = self.within;
+        let until = self
+            .until
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(within)));
+        if until.as_mut().poll(context).is_pending() {
             return Poll::Pending;
         }
         self.late.store(true, Ordering::Release);
@@ -165,7 +174,8 @@ pub async fn linger(body: &mut Body, idle: Duration) {
 fn due(body: Body, within: Duration, late: Arc<AtomicBool>) -> Body {
     Body::new(Due {
         body,
-        until: Box::pin(tokio::time::sleep(within)),
+        within,
+        until: None,
         late,
     })
 }
@@ -274,7 +284,7 @@ fn is_json(content_type: &str) -> bool {
             .is_some_and(|subtype| subtype.ends_with("+json") && subtype.len() > "+json".len())
 }
 
-fn declared_length(headers: &HeaderMap) -> Option<usize> {
+pub(super) fn declared_length(headers: &HeaderMap) -> Option<usize> {
     headers
         .get(header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
@@ -325,14 +335,22 @@ async fn whole_or_prefix(
     body: &mut Body,
     limit: usize,
     keep: usize,
-    declared_over: bool,
+    declared: Option<usize>,
+    room: &mut BodyRoom<'_>,
 ) -> Result<Result<Bytes, Bytes>, Stopped> {
+    let declared_over = declared > Some(limit);
     let keep = keep.min(limit);
-    let mut bytes = Vec::new();
+    let expected = if declared_over {
+        keep
+    } else {
+        declared.unwrap_or(0)
+    };
+    let mut bytes = Vec::with_capacity(expected.min(ROOM_BYTES));
     while let Some(frame) = body.frame().await {
         let Ok(data) = frame.map_err(|error| unread(&error))?.into_data() else {
             continue;
         };
+        room.reach(bytes.len() + data.len()).await?;
         bytes.extend_from_slice(&data);
         if bytes.len() > limit || (declared_over && bytes.len() >= keep) {
             bytes.truncate(keep);
@@ -349,6 +367,15 @@ impl JsonBody {
             headers: parts.headers.clone(),
             body,
             limit: cap_on(app, parts.uri.path(), &parts.extensions),
+        }
+    }
+
+    /// The most `read_or_prefix` holds: `prefix` of a body declared past the limit.
+    pub fn keeps(&self, prefix: usize) -> usize {
+        if declared_length(&self.headers) > Some(self.limit) {
+            prefix.min(self.limit)
+        } else {
+            self.limit
         }
     }
 
@@ -410,18 +437,24 @@ impl JsonBody {
         Ok(fields)
     }
 
-    pub async fn read_or_prefix(self, keep: usize) -> Result<Arrival, Stopped> {
+    pub async fn read_or_prefix(
+        self,
+        keep: usize,
+        room: &mut BodyRoom<'_>,
+    ) -> Result<Arrival, Stopped> {
         let declared = self.declares_json();
         let limit = self.limit;
-        let over = declared_length(&self.headers) > Some(limit);
+        let length = declared_length(&self.headers);
         let mut body = self.body;
-        Ok(match whole_or_prefix(&mut body, limit, keep, over).await? {
-            Ok(bytes) => Arrival::Whole(ReadBody { declared, bytes }),
-            Err(prefix) => {
-                Shared::new(body).finish();
-                Arrival::Past { limit, prefix }
-            }
-        })
+        Ok(
+            match whole_or_prefix(&mut body, limit, keep, length, room).await? {
+                Ok(bytes) => Arrival::Whole(ReadBody { declared, bytes }),
+                Err(prefix) => {
+                    Shared::new(body).finish();
+                    Arrival::Past { limit, prefix }
+                }
+            },
+        )
     }
 
     pub async fn read(self) -> Result<ReadBody, Stopped> {
@@ -599,7 +632,7 @@ fn takes_body(method: &Method) -> bool {
 }
 
 /// A door that streams its body, or judges the origin and the credential before it reads one.
-fn reads_its_own_body(request: &Request) -> bool {
+pub(super) fn reads_its_own_body(request: &Request) -> bool {
     super::profile::reads_own_body(request) || MCP_PATHS.contains(&request.uri().path())
 }
 
@@ -612,7 +645,7 @@ pub async fn checked(State(checking): State<Checking>, request: Request, next: N
     {
         return next.run(request).await;
     }
-    let (mut parts, body) = request.into_parts();
+    let (mut parts, mut body) = request.into_parts();
     let door = parts
         .extensions
         .get::<MatchedPath>()
@@ -639,8 +672,8 @@ pub async fn checked(State(checking): State<Checking>, request: Request, next: N
     if over {
         return next.run(Request::from_parts(parts, body)).await;
     }
-    let bytes = match buffered(body, limit).await {
-        Ok(bytes) => bytes,
+    let (bytes, held) = match read_whole(app, &mut parts, &mut body, limit).await {
+        Ok(read) => read,
         Err(stopped) => return stopped.into_response(),
     };
     forget(&mut parts);
@@ -650,8 +683,25 @@ pub async fn checked(State(checking): State<Checking>, request: Request, next: N
     if let Err(refusal) = scanned(&bytes) {
         return refusal_answer(&refusal);
     }
-    next.run(Request::from_parts(parts, Body::from(bytes)))
-        .await
+    let request = Request::from_parts(parts, Body::from(bytes));
+    carrying(held, next.run(request)).await
+}
+
+async fn read_whole(
+    app: &App,
+    parts: &mut Parts,
+    body: &mut Body,
+    limit: usize,
+) -> Result<(Bytes, HeldBody), Stopped> {
+    let (declared, holder) = (declared_length(&parts.headers), holder(parts));
+    let mut room = BodyRoom::of(app, parts, holder, limit).await?;
+    match whole_or_prefix(body, limit, 0, declared, &mut room).await? {
+        Ok(bytes) => {
+            let held = room.of_json(&bytes).await?;
+            Ok((bytes, held))
+        }
+        Err(_) => Err(too_large(limit).into()),
+    }
 }
 
 fn scanned(bytes: &[u8]) -> Result<(), Refusal> {

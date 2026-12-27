@@ -39,10 +39,10 @@ pub use read::{
     Address, AddressQuery, Caption, Choosing, Detail, GoesWith, Going, Listing, Many, PurgePreview,
     Selector, bin, bin_selection, bin_total, bulk_get, captions, counts_of_types, detail,
     extension, extensions, find_by_address, history, holders, holds_type_under_vendor, lookup,
-    purge_preview, summaries, tag_counts, titles, trash_preview, types_under_vendor,
+    purge_preview, snapshot_at, summaries, tag_counts, titles, trash_preview, types_under_vendor,
 };
 pub(crate) use read::{
-    Reader, listed, listed_rows, readable_tags, reading, reading_background, reading_under,
+    Reader, first_tags, listed, listed_row, reading, reading_background, reading_under,
     walked_of_types,
 };
 pub(crate) use rows::{any, fill_fingerprints};
@@ -641,34 +641,39 @@ fn title_key(rules: &Rules, type_id: &str, properties: &Map<String, Value>) -> O
 
 fn metadata_text(
     tx: &Transaction<'_>,
-    item: &Item,
+    (seq, id): (i64, &str),
     shown: impl Fn(&str) -> bool,
 ) -> Result<String> {
-    let tags = rows::tags(tx, item.seq)?;
-    let head = marfa_rules::number::to_vec(&json!({ "item_id": item.id, "tags": tags }))
+    let tags = rows::tags(tx, seq)?;
+    let mut text = marfa_rules::number::to_vec(&json!({ "item_id": id, "tags": tags }))
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .ok_or_else(|| Refusal::internal("metadata did not print"))?;
-    let open = head
-        .strip_suffix('}')
-        .ok_or_else(|| Refusal::internal("metadata did not print as an object"))?;
-    Ok(format!(
-        "{open},\"extensions\":{}}}",
-        extensions_text(tx, item, shown)?
-    ))
+    if text.pop() != Some('}') {
+        return Err(Refusal::internal("metadata did not print as an object"));
+    }
+    text.push_str(",\"extensions\":");
+    text.push_str(&extensions_text(tx, seq, shown)?);
+    text.push('}');
+    Ok(text)
 }
 
-fn extensions_text(
-    tx: &Transaction<'_>,
-    item: &Item,
-    shown: impl Fn(&str) -> bool,
-) -> Result<String> {
-    let entries: Vec<String> = rows::extensions(tx, item.seq)?
-        .into_iter()
-        .filter(|(namespace, _)| shown(namespace))
-        .map(|(namespace, data)| format!("{}:{data}", Value::from(namespace)))
-        .collect();
-    Ok(format!("{{{}}}", entries.join(",")))
+fn extensions_text(tx: &Transaction<'_>, seq: i64, shown: impl Fn(&str) -> bool) -> Result<String> {
+    // Written straight into one text: an item's extensions can come to many times its properties.
+    let mut text = String::from("{");
+    for (namespace, data) in rows::extensions(tx, seq)? {
+        if !shown(&namespace) {
+            continue;
+        }
+        if text.len() > 1 {
+            text.push(',');
+        }
+        text.push_str(&Value::from(namespace).to_string());
+        text.push(':');
+        text.push_str(&data);
+    }
+    text.push('}');
+    Ok(text)
 }
 
 fn extension_documents_text(
@@ -676,12 +681,41 @@ fn extension_documents_text(
     item: &Item,
     shown: impl Fn(&str) -> bool,
 ) -> Result<String> {
-    let entries: Vec<String> = rows::extensions(tx, item.seq)?
-        .into_iter()
-        .filter(|(namespace, _)| shown(namespace))
-        .map(|(namespace, data)| extension_text(&namespace, Some(&data)))
-        .collect();
-    Ok(format!("{{\"data\":[{}]}}", entries.join(",")))
+    let mut text = String::from("{\"data\":[");
+    let mut comma = "";
+    for (namespace, data) in rows::extensions(tx, item.seq)? {
+        if shown(&namespace) {
+            text.push_str(comma);
+            text.push_str(&extension_text(&namespace, Some(&data)));
+            comma = ",";
+        }
+    }
+    text.push_str("]}");
+    Ok(text)
+}
+
+const MAX_EXTENSIONS_BYTES: usize = 16 * 1024 * 1024;
+
+/// The limit is on the answer that lists them all, so many small ones count too.
+fn refuse_extensions_past_limit(
+    tx: &Transaction<'_>,
+    seq: i64,
+    namespace: &str,
+    text: &str,
+) -> Result<()> {
+    let entry = |namespace, data: &str| extension_text(namespace, Some(data)).len() + ",".len();
+    let empty = "{\"data\":[]}".len() - ",".len();
+    let before = empty + rows::extensions_bytes(tx, seq, entry("", ""))?;
+    let held = rows::extension(tx, seq, namespace)?;
+    let held = held.map_or(0, |data| entry(namespace, &data));
+    let after = (before + entry(namespace, text)).saturating_sub(held);
+    if after > MAX_EXTENSIONS_BYTES && after > before {
+        return Err(Refusal::validation(
+            "An item's extensions can come to at most 16 MiB together.",
+        )
+        .with_detail("limit_bytes", MAX_EXTENSIONS_BYTES));
+    }
+    Ok(())
 }
 
 fn extension_text(namespace: &str, data: Option<&str>) -> String {
@@ -715,7 +749,13 @@ pub fn revision_form(text: &str) -> bool {
 }
 
 fn metadata_for(tx: &Transaction<'_>, item: &Item, caller: &Caller) -> Result<String> {
-    metadata_text(tx, item, |namespace| caller.may_read_extension(namespace))
+    metadata_of(tx, item.seq, &item.id, caller)
+}
+
+fn metadata_of(tx: &Transaction<'_>, seq: i64, id: &str, caller: &Caller) -> Result<String> {
+    metadata_text(tx, (seq, id), |namespace| {
+        caller.may_read_extension(namespace)
+    })
 }
 
 pub(crate) fn row(tx: &Transaction<'_>, id: &str) -> Result<Option<Item>> {

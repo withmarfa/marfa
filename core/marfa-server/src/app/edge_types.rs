@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use marfa_rules::builtin;
 use marfa_rules::catalog::End;
@@ -13,10 +14,11 @@ use serde_json::Value;
 
 use super::App;
 use super::access::{Axis, Caller, Door, Level, Permission, SchemaKind};
+use super::answers::Listing;
 use super::catalog::{self, Catalog, Snapshot};
 use super::edges;
 use super::instance;
-use super::items::reading;
+use super::items::Reader;
 use super::oauth::scope::Registries;
 use super::refusal::{Code, Refusal, Result};
 use super::types::{issues_json, missing_field};
@@ -100,37 +102,46 @@ fn require_new_name(caller: &Caller, catalog: &Catalog, name: &str) -> Result<()
     })
 }
 
-pub fn all(catalog: &Catalog) -> Result<Vec<Obj>> {
-    let held = builtin::shipped_edge_types()
+pub fn all(catalog: &Catalog) -> Result<impl Iterator<Item = &Obj>> {
+    let shipped = builtin::shipped_edge_types()
         .map_err(|error| Refusal::internal(&format!("the shipped edge types: {error}")))?;
-    Ok(held
-        .iter()
-        .filter_map(Value::as_object)
-        .cloned()
-        .chain(catalog.edge_types.iter().cloned())
-        .collect())
+    let shipped = shipped.iter().filter_map(Value::as_object);
+    Ok(shipped.chain(&catalog.edge_types))
 }
 
-pub async fn list(app: &App, caller: &Caller, counted: bool) -> Result<Vec<Value>> {
-    reading(app, caller, move |read| {
-        let held = all(&read.catalog)?;
+pub struct EdgeTypes {
+    pub counted: bool,
+}
+
+/// The catalog the listing began with, the place in it and the count.
+pub struct Placed(Arc<Catalog>, usize, Option<i64>);
+
+impl Listing for EdgeTypes {
+    type Named = Placed;
+
+    fn named(&self, read: &Reader<'_, '_>) -> Result<Vec<Placed>> {
+        let ids: Vec<Option<&str>> = all(&read.catalog)?
+            .map(|edge| text_of(edge, "id"))
+            .collect();
         let mut counts = None;
-        if counted {
-            let ids: Vec<&str> = held.iter().filter_map(|edge| text_of(edge, "id")).collect();
+        if self.counted {
+            let ids: Vec<&str> = ids.iter().copied().flatten().collect();
             counts = edges::counts(read, &ids)?;
         }
-        Ok(held
-            .into_iter()
-            .map(|mut edge| {
-                let count = text_of(&edge, "id").and_then(|id| counts.as_ref()?.get(id));
-                if let Some(count) = count {
-                    edge.insert("count".into(), (*count).into());
-                }
-                presented(edge)
-            })
-            .collect())
-    })
-    .await
+        let count = |id: Option<&str>| counts.as_ref()?.get(id?).copied();
+        let placed = |(at, id)| Placed(read.catalog.clone(), at, count(id));
+        Ok(ids.into_iter().enumerate().map(placed).collect())
+    }
+
+    fn record(&self, _: &Reader<'_, '_>, named: &Placed) -> Result<Option<Value>> {
+        let Placed(catalog, at, count) = named;
+        Ok(all(catalog)?.nth(*at).cloned().map(|mut edge| {
+            if let Some(count) = count {
+                edge.insert("count".into(), (*count).into());
+            }
+            presented(edge)
+        }))
+    }
 }
 
 pub async fn register(app: &App, caller: &Caller, body: Obj) -> Result<(bool, Value)> {
@@ -392,7 +403,7 @@ pub fn plan_restored(catalog: &Catalog, archived: &[Archived]) -> Result<Restori
         kept: Vec::new(),
         refused: 0,
     };
-    let mut taken: HashSet<String> = all(catalog)?.iter().flat_map(names_of).collect();
+    let mut taken: HashSet<String> = all(catalog)?.flat_map(names_of).collect();
     taken.extend(catalog.unread_edge_names.iter().cloned());
     for Archived { definition, plugin } in archived {
         let body = read_edge_keys(definition);

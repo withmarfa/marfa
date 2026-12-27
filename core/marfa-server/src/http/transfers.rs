@@ -331,6 +331,7 @@ pub async fn file(
         None => (0, Body::empty()),
     };
     let mut response = Response::new(body);
+    response.extensions_mut().insert(super::room::Holds(0));
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,

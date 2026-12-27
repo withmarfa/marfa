@@ -21,16 +21,20 @@ pub struct Instance {
 }
 
 pub async fn start() -> Instance {
+    start_with(&[]).await
+}
+
+pub async fn start_with(more: &[(&str, &str)]) -> Instance {
     let dir = TempDir::new().unwrap();
     let (database, blobs) = (dir.path().join("marfa.db"), dir.path().join("blobs"));
     let socket = dir.path().join("s.sock");
-    let settings = Settings::read(Environment::from_pairs(&[
+    let own = [
         ("MARFA_DATABASE_PATH", database.to_str().unwrap()),
         ("MARFA_BLOB_PATH", blobs.to_str().unwrap()),
         ("MARFA_CONTROL_SOCKET", socket.to_str().unwrap()),
         ("MARFA_RATE_LIMIT_ENABLED", "false"),
-    ]))
-    .unwrap();
+    ];
+    let settings = Settings::read(Environment::from_pairs(&[&own, more].concat())).unwrap();
     let app = App::start(settings).await.unwrap();
     let private = control(app.clone());
     let minted = private

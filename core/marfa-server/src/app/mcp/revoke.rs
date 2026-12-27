@@ -6,8 +6,9 @@ use sha2::{Digest, Sha256};
 use super::confirm::{self, Check};
 use crate::app::App;
 use crate::app::access::Caller;
+use crate::app::items::reading;
 use crate::app::keys::{self, Key};
-use crate::app::refusal::{Code, Refusal, Result};
+use crate::app::refusal::Result;
 
 pub const TOOL: &str = "marfa_revoke_key";
 
@@ -29,11 +30,12 @@ fn subject_of(id: &str, key: &Key) -> String {
 }
 
 pub async fn preview(app: &App, caller: &Caller, id: &str) -> Result<Key> {
-    keys::list(app, caller)
-        .await?
-        .into_iter()
-        .find(|key| key.id == id)
-        .ok_or_else(|| Refusal::new(Code::KeyNotFound, format!("Key {id} not found")))
+    let id = id.to_string();
+    reading(app, caller, move |read| {
+        read.caller.require_key_door()?;
+        keys::reached(read.tx, &read.caller, &id, &read.at)
+    })
+    .await
 }
 
 pub fn token_for(app: &App, caller: &Caller, key: &Key) -> Result<confirm::Token> {
