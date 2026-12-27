@@ -2693,7 +2693,7 @@ fn file_cache_text(cache: &marfa_core::FileCache) -> String {
         (Some(held), _) => format!(
             "{held} byte(s){}",
             cache.removable.map_or_else(String::new, |bytes| format!(
-                ", {bytes} of them of files that can be fetched again"
+                ", {bytes} of which can be fetched again"
             ))
         ),
         (None, reason) => format!(
