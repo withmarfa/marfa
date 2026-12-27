@@ -268,6 +268,16 @@ impl Bases {
         }
     }
 
+    /// What the next save carries again.
+    pub fn owed(&self) -> BTreeMap<String, Apart> {
+        self.latest()
+            .into_iter()
+            .flat_map(|latest| &latest.apart)
+            .filter(|(_, apart)| apart.owed)
+            .map(|(field, apart)| (field.clone(), apart.clone()))
+            .collect()
+    }
+
     /// Records what the file shows apart since a save that sent the item nothing.
     pub fn set_apart(&mut self, fields: BTreeMap<String, Apart>) {
         if let Some(latest) = self.latest_mut() {
@@ -310,7 +320,7 @@ impl Bases {
                 && copy.sent.as_deref() == Some(write)
             {
                 apart.copy = holds(copy);
-                apart.owed = apart.copy.is_none();
+                apart.owed |= apart.copy.is_none();
             }
         }
     }
@@ -583,12 +593,13 @@ impl Bases {
             .iter()
             .find(|generation| matches!(&generation.how, How::Sent { write: sent, .. } if sent == write))
             .and_then(|generation| generation.on);
-        let before = self.held.len();
+        let (before, owed) = (self.held.len(), self.owed());
         self.held.retain(
             |generation| !matches!(&generation.how, How::Sent { write: sent, .. } if sent == write),
         );
         let removed = self.held.len() != before;
         if removed {
+            self.owe(owed);
             // The buffer that made the send still names its base, so the next save from it is judged on it.
             self.bound_keeping(on);
         }
@@ -690,6 +701,35 @@ mod tests {
         );
         // The witness: a send naming no base leaves it to the cap.
         assert!(!run(false));
+    }
+
+    #[test]
+    fn a_field_the_next_save_owes_outlasts_the_edits_sent_before_it() {
+        let owed = |copy: Option<InCopy>| {
+            let apart = Apart {
+                version: 1,
+                fingerprint: None,
+                held: None,
+                owed: true,
+                copy,
+            };
+            BTreeMap::from([("body".to_string(), apart)])
+        };
+        let mut bases = Bases::fresh();
+        bases.add_written(written(1, "a"), Since::Content);
+        bases.add_sent(Generation::sent("w1", 1, Some(1), false), Some(1));
+        bases.owe(owed(None));
+        assert!(bases.remove_sent("w1"));
+        assert_eq!(bases.owed(), owed(None));
+
+        let copy = InCopy::at("copy".into(), 1, None);
+        let sent = InCopy {
+            sent: Some("w2".into()),
+            ..copy.clone()
+        };
+        bases.owe(owed(Some(sent)));
+        bases.settle_in_copy("w2", |_| Some(copy.clone()));
+        assert_eq!(bases.owed(), owed(Some(copy)));
     }
 
     #[test]

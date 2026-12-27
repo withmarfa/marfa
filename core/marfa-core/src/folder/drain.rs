@@ -194,6 +194,10 @@ fn went_to_a_copy(row: &crate::model::QueuedWrite, item: &str) -> bool {
 
 // Records an edit of the file's item that the drain sent to a conflicted copy (`queue-and-verdicts/edit-follows-copy`).
 fn follow_to_copy(bound: &mut state::Bound, row: &crate::model::QueuedWrite) {
+    let hash = Some(bound.content_hash.as_str());
+    let as_sent = bound.bases.held.iter().any(|generation| {
+        generation.write() == Some(&row.id) && generation.bytes.as_deref() == hash
+    });
     bound.bases.remove_sent(&row.id);
     let fields = basing::named_by(&row.body);
     let (Some(copy), Some(latest)) = (&row.item_id, bound.bases.latest()) else {
@@ -202,6 +206,7 @@ fn follow_to_copy(bound: &mut state::Bound, row: &crate::model::QueuedWrite) {
     let mut sent = latest.apart.clone();
     sent.retain(|field, _| fields.contains(field));
     for apart in sent.values_mut() {
+        apart.owed &= !as_sent;
         let held = apart.copy.take().filter(|held| held.item == *copy);
         apart.copy = Some(InCopy {
             sent: Some(row.id.clone()),

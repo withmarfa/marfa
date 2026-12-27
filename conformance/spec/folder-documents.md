@@ -1454,11 +1454,19 @@ If the conflicted copy that held what a document shows is in the bin or purged, 
 
 ### `folder-documents/version-merged-diff`
 
-When a file that shows a field otherwise than its item holds it is saved from the buffer the device last recorded, a device MUST send only the fields that the save changes from the recorded text, or that an earlier edit from the file changed and the server has not taken, under `properties_mode: merge`, with each property removed from the file named in `clear_properties`.
+When a file that shows a field otherwise than its item holds it is saved from the buffer the device last recorded, a device MUST send only the fields that the save changes from the recorded text, or that an earlier save of the file changed and the server has not taken, under `properties_mode: merge`, with each property removed from the file named in `clear_properties`.
 
-**Reason:** the item can hold another writer's change that the file does not show, so a save sent whole would read as removing or replacing it, and only what the person changed is theirs to send. From `v1 {x:0,y:0}`, another writer sets `y:1`, the file sets `x:1` and is merged to `v3 {x:1,y:1}`, and the person sets `x` back to `0`: the device sends `x:0` on `v3`, and the item holds `{x:0,y:1}`. A property the person removed is a change, so it is cleared (`items/update-clear`) rather than left out. An earlier edit the server refused, holds for a conflict or never took would otherwise keep what it changed from the item.
+**Reason:** the item can hold another writer's change that the file does not show, so a save sent whole would read as removing or replacing it, and only what the person changed is theirs to send. From `v1 {x:0,y:0}`, another writer sets `y:1`, the file sets `x:1` and is merged to `v3 {x:1,y:1}`, and the person sets `x` back to `0`: the device sends `x:0` on `v3`, and the item holds `{x:0,y:1}`. A property the person removed is a change, so it is cleared (`items/update-clear`) rather than left out. An earlier edit the server refused, holds for a conflict or never took would otherwise keep what it changed from the item. So would a part of a save that the device refused, such as one that removes a required link, and the next pull would write the item's values over it.
 
-**Tests:** `device/folders-placement.test.ts › sends only what changed since an edit merged over another machine's change`, `device/folders-second-save-live.test.ts › makes no copy where the only other edit is one of its own that is stuck`, `› sends with the next save what of a held edit met no other change`, `› keeps a new name and what another writer added, once the save that carried the name met the person's own earlier one`.
+**Tests:** `device/folders-placement.test.ts › sends only what changed since an edit merged over another machine's change`, `device/folders-second-save-live.test.ts › makes no copy where the only other edit is one of its own that is stuck`, `› sends with the next save what of a held edit met no other change`, `› keeps a new name and what another writer added, once the save that carried the name met the person's own earlier one`, `› carries again what the device refused of the save before it, once the required link is back in the file`, `› carries again what the device refused of a save made while the save before it waited for the server`.
+
+### `folder-documents/version-held-reread`
+
+When a device reads a file again with its bytes unchanged and its own checks refuse part of what it would send of them, a device MUST NOT queue an edit of an item's fields from that reading unless the file has a new name to send.
+
+**Reason:** a file held for such a refusal is read at every pass of a watch. An edit queued at each of those readings would fill the queue while the server gives no answer, and would send again, at every pass, an edit that the server had refused.
+
+**Tests:** `device/folders-second-save-live.test.ts › queues the edit of a save that the device refuses in part once, however often the file is read`, `› sends a corrected name while the device still refuses another part of the save`.
 
 ### `folder-documents/version-merged-unproven`
 

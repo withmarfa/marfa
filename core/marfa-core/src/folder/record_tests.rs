@@ -1,4 +1,4 @@
-use super::bases::Mapped;
+use super::bases::{self, Mapped};
 use super::test_support::{answered_notes_in, changed_elsewhere, read, settled_notes};
 use super::*;
 
@@ -248,6 +248,87 @@ fn a_refused_send_leaves_the_record_and_a_dead_one_is_marked_dead() {
             "{verdict}: {settled:?}"
         );
         assert_eq!(!settled.dead.is_empty(), dead, "{verdict}: {settled:?}");
+    }
+}
+
+#[test]
+fn a_save_the_device_refuses_leaves_all_it_changed_to_the_next_one() {
+    type Step = fn(&Path);
+    // Each save changes the text and what the type refuses, and the next mends only what was refused.
+    let saves: [(&str, Step, Step); 2] = [
+        (
+            "a value refused beside an edit that is queued",
+            |dir| {
+                edit(dir, "a.md", "notes: one", "notes: two");
+                edit(dir, "a.md", "count: 1", "count: many");
+            },
+            |dir| edit(dir, "a.md", "count: many", "count: 3"),
+        ),
+        (
+            "a name refused as the title",
+            |dir| std::fs::rename(dir.join("a.md"), dir.join("too long a name.md")).unwrap(),
+            |dir| std::fs::rename(dir.join("too long a name.md"), dir.join("a.md")).unwrap(),
+        ),
+    ];
+    for (name, refused, mended) in saves {
+        let (dir, folder) = super::test_support::scanned_folder_with(
+            serde_json::json!({ "query": {}, "defaults": { "type": "user.counted" } }),
+            Some(serde_json::json!([{
+                "id": "user.counted",
+                "display_hints": { "title_field": "title", "body_field": "body" },
+                "fields": {
+                    "title": { "type": "string", "max_length": 9 },
+                    "body": { "type": "string" },
+                    "notes": { "type": "string" },
+                    "count": { "type": "integer" },
+                },
+                "merge_policy": { "default": "keep_both_copies" },
+            }])),
+        );
+        let text = "---\ntitle: a\nnotes: one\ncount: 1\n---\nread\n";
+        std::fs::write(dir.path().join("a.md"), text).unwrap();
+        assert_eq!(folder.scan().unwrap().created, 1);
+        let item_id = super::test_support::landed(&folder, "a.md");
+        {
+            let conn = folder.core.conn().unwrap();
+            conn.execute("DELETE FROM queue", []).unwrap();
+            conn.execute(
+                "UPDATE items SET version = 2, properties =
+                   json_set(properties, '$.body', 'theirs', '$.count', 2) WHERE id = ?1",
+                [&item_id],
+            )
+            .unwrap();
+            let mut bound = state::bound_at(&conn, "a.md").unwrap().unwrap();
+            let apart = |field: &str| {
+                let shown = bases::Apart {
+                    version: 1,
+                    fingerprint: None,
+                    held: None,
+                    owed: false,
+                    copy: None,
+                };
+                (field.to_string(), shown)
+            };
+            bound
+                .bases
+                .set_apart(["body", "count"].map(apart).into_iter().collect());
+            state::bind(&conn, &bound).unwrap();
+        }
+
+        edit(dir.path(), "a.md", "read\n", "mine\n");
+        refused(dir.path());
+        let held = folder.scan().unwrap();
+        assert_eq!(held.flagged[0].flag, "refused", "{name}: {held:?}");
+        mended(dir.path());
+        folder.scan().unwrap();
+
+        let queue = folder.core.queue().unwrap();
+        let sent: Vec<_> = queue
+            .iter()
+            .filter(|row| row.body["properties"]["body"] == "mine\n")
+            .map(|row| row.base_version)
+            .collect();
+        assert_eq!(sent, [Some(1)], "{name}: {queue:?}");
     }
 }
 
