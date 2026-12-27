@@ -442,6 +442,15 @@ pub const MIGRATIONS: &[Migration] = &[
         fill: None,
         vacuum: false,
     },
+    Migration {
+        version: 49,
+        sql: include_str!("migrations/0049_edge_type_plugins.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('edge_types') WHERE name = 'plugin_name')",
+        ),
+        fill: None,
+        vacuum: false,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

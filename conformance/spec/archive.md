@@ -1474,6 +1474,14 @@ When a credential that may export sends `GET /export?format=archive`, the server
 
 **Tests:** `compliance/plugins.test.ts › keeps plugin provenance and the install record through an export and a restore`.
 
+### `archive/export-edge-type-plugin`
+
+When a credential that may export sends `GET /export?format=archive`, the server MUST write the `edge_type` line of each edge type a plugin's install registered with `provenance.plugin` naming the plugin, and every other `edge_type` line without `provenance`.
+
+**Reason:** only the plugin that registered an edge type may change its words (`plugins/update-edge-words`).
+
+**Tests:** `compliance/plugins.test.ts › refuses a version that changes the words of an edge type a person or another plugin registered, and keeps who registered it through an export and a restore`.
+
 ### `archive/restore-plugins`
 
 When `POST /restore` reads a `plugin` line for a plugin the instance has no record of, the server MUST keep the install record as the line holds it, and count it in `plugins_added`.
@@ -1485,6 +1493,18 @@ When `POST /restore` reads a `plugin` line for a plugin the instance has no reco
 When `POST /restore` registers a `type` line whose `provenance.origin` is `plugin`, the server MUST register the type with the plugin `name` and `version` the line names.
 
 **Tests:** `compliance/plugins.test.ts › keeps plugin provenance and the install record through an export and a restore`.
+
+### `archive/restore-edge-type-plugin`
+
+When `POST /restore` registers an `edge_type` line, the server MUST record the plugin its `provenance.plugin` names as the one that registered the edge type, and none where the line names none.
+
+**Tests:** `compliance/plugins.test.ts › refuses a version that changes the words of an edge type a person or another plugin registered, and keeps who registered it through an export and a restore`.
+
+### `archive/restore-edge-type-plugin-form`
+
+If `POST /restore` reads an `edge_type` line whose `provenance.plugin` is neither `null` nor a plugin name, then the server MUST answer `400 validation_error` and register no edge type of the archive.
+
+**Tests:** `compliance/plugins.test.ts › refuses an edge type whose provenance names a plugin in no form a plugin is named`.
 
 ### `archive/archive-connector-setting`
 

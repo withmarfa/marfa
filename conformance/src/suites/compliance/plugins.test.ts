@@ -1126,7 +1126,11 @@ describe("plugins in an archive", () => {
 });
 
 describe("a version 2 archive's provenance and install records", () => {
-  const archiveOf = (lines: Record<string, unknown>[], plugins: number) =>
+  const archiveOf = (
+    lines: Record<string, unknown>[],
+    plugins: number,
+    counts: Record<string, number> = {},
+  ) =>
     tar([
       {
         name: "manifest.json",
@@ -1135,6 +1139,7 @@ describe("a version 2 archive's provenance and install records", () => {
             version: 2,
             type_count: lines.length - plugins,
             plugin_count: plugins,
+            ...counts,
           }),
         ),
       },
@@ -1187,6 +1192,29 @@ describe("a version 2 archive's provenance and install records", () => {
       }),
     );
     expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+  });
+
+  it("refuses an edge type whose provenance names a plugin in no form a plugin is named", async () => {
+    const id = `named-link-${fresh()}`;
+    const named = (plugin: unknown) =>
+      archiveOf(
+        [
+          {
+            edge_type: { id, cardinality: "many-to-many" },
+            provenance: { plugin },
+          },
+        ],
+        0,
+        { type_count: 0, edge_type_count: 1 },
+      );
+    for (const plugin of [7, "Not A Name"]) {
+      const refused = await restore(named(plugin));
+      expect(refused.status, String(plugin)).toBe(400);
+      expect(refused.error?.error.code).toBe("validation_error");
+    }
+    const taken = await restore(named("maker"));
+    expect(taken.status, JSON.stringify(taken.error)).toBe(200);
+    expect(taken.data.edge_types_registered).toBe(1);
   });
 
   it("refuses a type from a plugin under a root no plugin registers, which it restores under common", async () => {
@@ -1417,6 +1445,200 @@ describe("installing a plugin with a connector", () => {
     expect(
       listed.data.data.find((held) => held.name === "wired-taken")?.fingerprint,
     ).toBe(digest);
+  });
+});
+
+describe("the words of an edge type", () => {
+  function linking(
+    plugin: string,
+    id: string,
+    version: string,
+    edge: Record<string, unknown> = {},
+  ) {
+    return single(plugin, `${plugin.replaceAll("-", "")}.thing`, {
+      version,
+      edge_types: [
+        {
+          id,
+          cardinality: "many-to-many",
+          description: "Ordered by node ID.",
+          label: "Relates to",
+          reverse_name: `${id}-by`,
+          reverse_label: "Related by",
+          from_type_constraints: ["core.note", "core.task"],
+          ...edge,
+        },
+      ],
+    });
+  }
+
+  async function edgeOn(client: MarfaClient, id: string) {
+    const listed = await client.listEdgeTypes();
+    expect(listed.status).toBe(200);
+    return listed.data.data.find((edge) => edge.id === id);
+  }
+
+  const CORRECTED = {
+    description: "Ordered by when each was linked.",
+    label: "Links to",
+    reverse_label: "Linked from",
+  };
+
+  it("takes from the plugin that registered it a version that changes its description and labels, over a label the owner gave, and again once removed and installed, and refuses any other change", async () => {
+    const part = fresh();
+    const [plugin, link] = [`words-${part}`, `words-link-${part}`];
+    const first = await owner.installPlugin(linking(plugin, link, "1.0.0"));
+    expect(first.status, JSON.stringify(first.error)).toBe(201);
+    const relabelled = await owner.registerEdgeType({
+      ...(linking(plugin, link, "1.0.0").edge_types as object[])[0],
+      label: "The owner's words",
+      evolve_constraints: true,
+    } as never);
+    expect(relabelled.status, JSON.stringify(relabelled.error)).toBe(200);
+
+    const updated = await owner.installPlugin(
+      linking(plugin, link, "1.1.0", CORRECTED),
+    );
+    expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+    expect(await edgeOn(owner, link)).toMatchObject(CORRECTED);
+
+    for (const [change, value] of [
+      ["cardinality", "one-to-many"],
+      ["reverse_name", `${link}-other`],
+      ["cascade_on_delete", "block"],
+      ["from_type_constraints", ["core.note"]],
+    ] as const) {
+      const refused = await owner.installPlugin(
+        linking(plugin, link, "1.2.0", {
+          description: "Unread.",
+          [change]: value,
+        }),
+      );
+      expect(refused.status, change).toBe(409);
+      expect(refused.error?.error.code).toBe("conflict");
+      expect(refused.error?.error.details).toMatchObject({
+        edge_type: link,
+        changes: [change],
+      });
+    }
+    expect(await edgeOn(owner, link)).toMatchObject(CORRECTED);
+
+    expect((await owner.removePlugin(plugin)).status).toBe(200);
+    const again = await owner.installPlugin(linking(plugin, link, "1.0.0"));
+    expect(again.status, JSON.stringify(again.error)).toBe(201);
+    expect((await edgeOn(owner, link))?.description).toBe(
+      "Ordered by node ID.",
+    );
+  });
+
+  it("refuses a version that changes the words of an edge type a person or another plugin registered, and keeps who registered it through an export and a restore", async () => {
+    const part = fresh();
+    const [maker, user, link, owned] = [
+      `maker-${part}`,
+      `user-${part}`,
+      `made-link-${part}`,
+      `owned-link-${part}`,
+    ];
+    const registered = await owner.registerEdgeType(
+      (linking(user, owned, "1.0.0").edge_types as object[])[0] as never,
+    );
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    const both = (version: string, edges: Record<string, unknown>[]) => ({
+      ...linking(user, link, version),
+      edge_types: edges,
+    });
+    const edge = (id: string, words: Record<string, unknown> = {}) =>
+      (linking(user, id, "1.0.0", words).edge_types as never[])[0]!;
+    const made = await owner.installPlugin(linking(maker, link, "1.0.0"));
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const alike = await owner.installPlugin(
+      both("1.0.0", [edge(link), edge(owned)]),
+    );
+    expect(alike.status, JSON.stringify(alike.error)).toBe(201);
+
+    const archive = await owner.exportArchive({ state: "any" });
+    expect(archive.status).toBe(200);
+    const provenance = (id: string) =>
+      archiveLines(archive.data, "instance").find(
+        (line) => (line.edge_type as { id?: string } | undefined)?.id === id,
+      )?.provenance;
+    expect(provenance(link)).toEqual({ plugin: maker });
+    expect(provenance(owned)).toBeUndefined();
+    const local = new MarfaClient({
+      baseUrl: destination.apiUrl,
+      controlSocket: destination.controlSocket,
+    });
+    const restored = await local.restoreArchive(archive.data);
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+
+    for (const client of [owner, elsewhere]) {
+      for (const [id, says] of [
+        [link, `and ${maker} registered it`],
+        [owned, "delete the edge type with force"],
+      ] as const) {
+        const refused = await client.installPlugin(
+          both("1.1.0", [edge(id, CORRECTED)]),
+        );
+        expect(refused.status, id).toBe(409);
+        expect(refused.error?.error.details).toMatchObject({
+          edge_type: id,
+          changes: ["description", "label", "reverse_label"],
+        });
+        expect(refused.error?.error.message).toContain(says);
+      }
+      // The witness: the plugin that registered it changes the same words.
+      const taken = await client.installPlugin(
+        linking(maker, link, "1.1.0", CORRECTED),
+      );
+      expect(taken.status, JSON.stringify(taken.error)).toBe(200);
+      expect(await edgeOn(client, link)).toMatchObject(CORRECTED);
+      // The way out the refusal names.
+      expect((await client.deleteEdgeType(owned, true)).status).toBe(200);
+      const registering = await client.installPlugin(
+        both("1.1.0", [edge(owned, CORRECTED)]),
+      );
+      expect(registering.status, JSON.stringify(registering.error)).toBe(200);
+      expect(await edgeOn(client, owned)).toMatchObject(CORRECTED);
+    }
+  });
+
+  it("takes a version that leaves its own definition of an edge type as it was, once another plugin corrected the words or widened the ends, and keeps the edge type as it stands", async () => {
+    const wider = {
+      from_type_constraints: ["core.note", "core.task", "core.event"],
+    };
+    for (const [change, changes] of [
+      ["words", CORRECTED],
+      ["ends", wider],
+    ] as const) {
+      const part = fresh();
+      const [maker, user, link] = [
+        `maker-${part}`,
+        `user-${part}`,
+        `shared-link-${part}`,
+      ];
+      for (const plugin of [maker, user]) {
+        const made = await owner.installPlugin(linking(plugin, link, "1.0.0"));
+        expect(made.status, JSON.stringify(made.error)).toBe(201);
+      }
+      const [changing, other] =
+        change === "words" ? [maker, user] : [user, maker];
+      const changed = await owner.installPlugin(
+        linking(changing, link, "1.1.0", changes),
+      );
+      expect(changed.status, JSON.stringify(changed.error)).toBe(200);
+      const stands = await edgeOn(owner, link);
+      expect(stands).toMatchObject(changes);
+
+      const updated = await owner.installPlugin(linking(other, link, "1.1.0"));
+      expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+      expect(await edgeOn(owner, link)).toEqual(stands);
+
+      // The witness: with no installed version, the same definition is judged.
+      expect((await owner.removePlugin(user)).status).toBe(200);
+      const again = await owner.installPlugin(linking(user, link, "1.2.0"));
+      expect(again.status, change).toBe(409);
+      expect(await edgeOn(owner, link)).toEqual(stands);
+    }
   });
 });
 
