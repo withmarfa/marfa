@@ -91,6 +91,8 @@ pub fn as_schema_32(path: &std::path::Path) {
                at TEXT NOT NULL,
                PRIMARY KEY (item_id, name, id)
              ) WITHOUT ROWID;
+             DROP INDEX queue_item;
+             CREATE INDEX queue_item ON queue (item_id);
              PRAGMA user_version = 32;",
         )
         .unwrap();

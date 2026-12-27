@@ -57,6 +57,8 @@ INSERT OR IGNORE INTO row_receipts
     FROM row_receipts_past;
 DROP TABLE row_receipts_past;
 DROP TABLE held_outcomes;
+DROP INDEX queue_item;
+CREATE INDEX queue_item ON queue (item_id, kind);
 ";
 
 // Null would say that each file was last read on the folder's own volume.

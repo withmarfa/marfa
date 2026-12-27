@@ -586,7 +586,7 @@ CREATE TRIGGER IF NOT EXISTS queue_seq_given AFTER INSERT ON queue BEGIN
 END;
 CREATE INDEX IF NOT EXISTS queue_verdict_seq ON queue (verdict, seq);
 CREATE INDEX IF NOT EXISTS queue_batched_with ON queue (batched_with);
-CREATE INDEX IF NOT EXISTS queue_item ON queue (item_id);
+CREATE INDEX IF NOT EXISTS queue_item ON queue (item_id, kind);
 CREATE INDEX IF NOT EXISTS queue_edge ON queue (edge_id);
 CREATE INDEX IF NOT EXISTS queue_sent_seq ON queue (last_sent_seq);
 CREATE TRIGGER IF NOT EXISTS queue_rows_answered AFTER UPDATE ON queue

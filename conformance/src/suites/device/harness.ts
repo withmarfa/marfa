@@ -87,6 +87,8 @@ export function asStoreBeforeFieldBases(store: string): void {
            PRIMARY KEY (item_id, name, id, ord)
          ) WITHOUT ROWID`,
         "CREATE INDEX row_receipts_past_answered ON row_receipts_past (answered_at)",
+        "DROP INDEX queue_item",
+        "CREATE INDEX queue_item ON queue (item_id)",
         `CREATE TABLE held_outcomes (
            item_id TEXT NOT NULL,
            name TEXT NOT NULL,
