@@ -11155,7 +11155,7 @@ export interface components {
              */
             ended_at: string | null;
             /**
-             * @description Why the provider refused the stored sign-in when the connector asked for an access token: `invalid_grant`, `invalid_client` or `unauthorized_client`, or `null` while it has not. Marfa asks the provider again only after a new sign-in finishes.
+             * @description Why the provider refused the stored sign-in when the connector asked for an access token: `invalid_grant`, `invalid_client` or `unauthorized_client`, else `null`. Marfa asks again only after a new sign-in finishes or a plugin update clears this.
              * @example invalid_grant
              */
             refused_reason: string | null;
@@ -11270,7 +11270,7 @@ export interface components {
         };
         /** @description Where a field of the target type gets its value: exactly one of `from`, `fixed` or `template`. */
         ConnectorMappingField: {
-            /** @description A field of the kind's own type. */
+            /** @description A field of the kind's own type. A save refuses one that holds no value the target field takes, or that declares a word the target field refuses, unless the saved mapping already fills the field from it. */
             from: string;
         } | {
             /** @description A value the target field takes. */
@@ -11279,7 +11279,7 @@ export interface components {
             /** @description Jinja text the connector renders. Fills only a field of type `string`. */
             template: string;
         };
-        /** @description What one kind of the connector brings. An answer holds every member; a member a save leaves out takes its default, except when `target_type` is not the kind's own type: `fields` left out are the fields both types declare, each `{ "from": <field> }`, and `status_overrides` left out are none. Choosing another place for tags or turning a choice off never removes a tag already on an item. */
+        /** @description What one kind of the connector brings. An answer holds every member; a member a save leaves out takes its default, except when `target_type` is not the kind's own type: `fields` left out are the fields both types declare, each `{ "from": <field> }`, without those that can hold a value whose type, format or words the target field refuses, and `status_overrides` left out are none. Choosing another place for tags or turning a choice off never removes a tag already on an item. */
         ConnectorMappingKind: {
             /** @description Whether the kind comes in. Until a mapping is saved, it is the plugin's default for the kind, and `true` where the plugin gives none. */
             enabled?: boolean;
@@ -27071,7 +27071,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConnectorMapping"];
                 };
             };
-            /** @description - `validation_error`: the mapping's shape is wrong, or its target type refuses it: not registered or not writable by you, a required field unfilled, an unknown field, a `from` the kind's type lacks, a `fixed` value the field refuses, a `template` on a field that isn't text, or an unknown status word. `details.errors` names each path. */
+            /** @description - `validation_error`: the mapping's shape is wrong, or its target type refuses it: not registered or not writable by you, a required field unfilled, an unknown field, a `from` the kind's type lacks or the target field refuses, a `fixed` value the field refuses, a `template` on a field that isn't text, or an unknown status word. `details.errors` names each path. */
             400: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];

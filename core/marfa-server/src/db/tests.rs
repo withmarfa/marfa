@@ -3844,6 +3844,102 @@ async fn a_schema_47_database_upgrades_through_48_holding_each_open_job_to_its_g
 }
 
 #[tokio::test]
+async fn a_schema_48_database_upgrades_through_49_naming_the_plugin_that_registered_each_edge_type()
+{
+    let place = folder();
+    db_open(&options(&place.file, &MIGRATIONS[..48]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+    let conn = Connection::open(&place.file).unwrap();
+    let digest = "0".repeat(64);
+    for (name, manifest, edge_types) in [
+        (
+            "rss",
+            r#"{"connector":{}}"#,
+            r#"["first","between","latest","alike"]"#,
+        ),
+        ("mail", r#"{"connector":{"sign_in":{}}}"#, r#"["first"]"#),
+    ] {
+        conn.execute(
+            "INSERT INTO plugins (name, version, title, description, mark, maker, marfa, manifest, \
+             edge_types, installed_at, updated_at, fingerprint) \
+             VALUES (?1, '1.0.0', 'T', 'D', 'm', 'M', '0.0.1', ?2, ?3, ?1 || ' one', ?1 || ' three', ?4)",
+            [name, manifest, edge_types, &digest],
+        )
+        .unwrap();
+        conn.execute_batch(&format!(
+            "INSERT INTO plugin_connectors (plugin, source, created_at, updated_at, id) \
+             VALUES ('{name}', '{name}', 'a', 'a', '{name}'); \
+             INSERT INTO connector_sign_in_refusals (plugin, reason, refused_at) \
+             VALUES ('{name}', 'invalid_grant', 'a');"
+        ))
+        .unwrap();
+    }
+    for (id, plugin, at) in [
+        ("1", "rss", "rss one"),
+        ("2", "rss", "rss two"),
+        ("3", "gone", "gone one"),
+    ] {
+        conn.execute(
+            "INSERT INTO audit_log (id, created_at, action, kind, resource_type, resource_id) \
+             VALUES (?1, ?3, 'plugin.install', 'data', 'plugin', ?2)",
+            [id, plugin, at],
+        )
+        .unwrap();
+    }
+    for (id, at) in [
+        ("first", "rss one"),
+        ("between", "rss two"),
+        ("latest", "rss three"),
+        ("removed", "gone one"),
+        ("alike", "a person"),
+    ] {
+        conn.execute(
+            "INSERT INTO edge_types (id, definition, created_at, updated_at) \
+             VALUES (?1, '{}', ?2, ?2)",
+            [id, at],
+        )
+        .unwrap();
+    }
+    drop(conn);
+
+    db_open(&options(&place.file, &MIGRATIONS[..49]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+
+    assert_eq!(version_of(&place.file), 49);
+    let conn = Connection::open(&place.file).unwrap();
+    for (id, plugin) in [
+        ("first", Some("rss")),
+        ("between", Some("rss")),
+        ("latest", Some("rss")),
+        ("removed", Some("gone")),
+        ("alike", None),
+    ] {
+        let held: Option<String> = conn
+            .query_row(
+                "SELECT plugin_name FROM edge_types WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(held.as_deref(), plugin, "{id}");
+    }
+    let refused: Vec<String> = conn
+        .prepare("SELECT plugin FROM connector_sign_in_refusals")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(|name| name.unwrap())
+        .collect();
+    assert_eq!(refused, ["mail"]);
+}
+
+#[tokio::test]
 async fn a_schema_47_database_upgrades_through_48_moving_what_each_app_made_key_kept_to_its_id() {
     const BEFORE: &str = "2026-12-01T09:00:00.000Z";
     const MADE: &str = "2026-12-01T09:00:00.001Z";
@@ -3969,9 +4065,9 @@ async fn a_schema_47_database_upgrades_through_48_moving_what_each_app_made_key_
 }
 
 #[tokio::test]
-async fn a_schema_48_database_upgrades_through_49_with_one_registration_for_each_source() {
+async fn a_schema_49_database_upgrades_through_50_with_one_registration_for_each_source() {
     let place = folder();
-    db_open(&options(&place.file, &MIGRATIONS[..48]), Arc::default())
+    db_open(&options(&place.file, &MIGRATIONS[..49]), Arc::default())
         .map_err(|f| f.message)
         .unwrap()
         .close()
@@ -4081,13 +4177,13 @@ async fn a_schema_48_database_upgrades_through_49_with_one_registration_for_each
     }
     drop(conn);
 
-    db_open(&options(&place.file, &MIGRATIONS[..49]), Arc::default())
+    db_open(&options(&place.file, &MIGRATIONS[..50]), Arc::default())
         .map_err(|f| f.message)
         .unwrap()
         .close()
         .await;
 
-    assert_eq!(version_of(&place.file), 49);
+    assert_eq!(version_of(&place.file), 50);
     let conn = Connection::open(&place.file).unwrap();
     let texts = |query: &str| -> Vec<String> {
         conn.prepare(query)

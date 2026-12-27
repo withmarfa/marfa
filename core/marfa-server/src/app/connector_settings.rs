@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use super::App;
 use super::access::{Caller, Permission};
 use super::connector_hosts::{self, Record};
+use super::connector_sign_in;
 use super::connectors;
 use super::faults::HOLD_CONNECTOR_SETTINGS;
 use super::plugins;
@@ -471,6 +472,13 @@ pub(crate) fn follow_update(
         .filter(|(old, new)| old != new)
         .filter_map(|(old, _)| old)
         .collect();
+    let keeps_grant = matches!(
+        (&old_sign_in, &new_sign_in),
+        (Some(old), Some(new)) if old.token_setting == new.token_setting
+    );
+    if !keeps_grant {
+        connector_sign_in::clear_refusal(tx, plugin)?;
+    }
     for (name, text) in rows(tx, plugin)? {
         if dropped.contains(&name.as_str()) {
             clear(tx, plugin, &name)?;

@@ -9,7 +9,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use marfa_rules::schema::Obj;
 use rusqlite::Transaction;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -275,7 +274,7 @@ impl Receiving {
 fn plan_registered(
     before: &Catalog,
     types: &[types::write::Archived],
-    edge_types: &[Obj],
+    edge_types: &[edge_types::Archived],
 ) -> Result<(types::write::Restoring, edge_types::Restoring)> {
     Ok((
         types::write::plan_restored(before, types)?,

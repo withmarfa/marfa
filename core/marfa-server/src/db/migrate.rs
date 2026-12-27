@@ -444,7 +444,16 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 49,
-        sql: include_str!("migrations/0049_one_registration_per_source.sql"),
+        sql: include_str!("migrations/0049_edge_type_plugins.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('edge_types') WHERE name = 'plugin_name')",
+        ),
+        fill: None,
+        vacuum: false,
+    },
+    Migration {
+        version: 50,
+        sql: include_str!("migrations/0050_one_registration_per_source.sql"),
         done: Some(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('plugin_connectors') \
              WHERE name = 'expected_from')",

@@ -82,6 +82,25 @@ async function saved(plugin: ConnectorPlugin, body: Record<string, unknown>) {
   return answer.data;
 }
 
+const EVENT_STATUS = ["confirmed", "tentative", "canceled"];
+
+function withEvents(bundle: Record<string, any>, plugin: ConnectorPlugin) {
+  const type = `${plugin.source}.event`;
+  bundle.types.push({
+    id: type,
+    description: "An event in the tracker.",
+    fields: {
+      title: { type: "string" },
+      status: { type: "enum", enum_values: EVENT_STATUS },
+      due_at: { type: "date" },
+      place: { type: "string" },
+      guests: { type: "array", items_type: "string" },
+      link: { type: "string" },
+    },
+  });
+  bundle.connector.kinds.push({ name: "event", type, direction: "in" });
+}
+
 describe("reading a mapping", () => {
   it("answers the default mapping to connectors.manage and to the connector's own key, and 403 to another key", async () => {
     const plugin = await installed(owner);
@@ -358,6 +377,172 @@ describe("saving a mapping", () => {
       kinds: { issue: { target_type: plugin.issue } },
     });
     expect(back.kinds.issue).toEqual(before.data.kinds.issue);
+  });
+
+  it("leaves out of the fields it fills one whose values the target field refuses, answers it absent, and takes an item that holds the rest", async () => {
+    const plugin = await installed(owner, withEvents);
+    const own = await owner.getConnectorMapping(plugin.name);
+    // The witness: on its own type the kind fills the field.
+    expect(own.data.kinds.event.fields.status).toEqual({ from: "status" });
+    const moved = await saved(plugin, {
+      version: 0,
+      kinds: { event: { target_type: "core.task" } },
+    });
+    const fields = moved.kinds.event.fields;
+    expect(fields).toEqual({
+      title: { from: "title" },
+      due_at: { from: "due_at" },
+      place: { from: "place" },
+    });
+    expect((await owner.getConnectorMapping(plugin.name)).data).toEqual(moved);
+
+    const values: Record<string, unknown> = {
+      title: "Planning",
+      status: "confirmed",
+      due_at: "2026-03-02",
+      place: "The office",
+    };
+    const writer = await another(["items.purge"]);
+    const row = await writer.createItem({
+      type: "core.task",
+      properties: Object.fromEntries(
+        Object.keys(fields).map((name) => [name, values[name]]),
+      ),
+    });
+    expect(row.status, JSON.stringify(row.error)).toBe(201);
+    const whole = await writer.createItem({
+      type: "core.task",
+      properties: values,
+    });
+    expect(whole.status).toBe(400);
+    expect(whole.error?.error.code).toBe("invalid_properties");
+  });
+
+  it("refuses a from whose values the target field never takes, naming it, and takes free values it takes some of", async () => {
+    const plugin = await installed(owner, withEvents);
+    const target = `user.visit${fresh()}`;
+    const registered = await owner.registerType({
+      id: target,
+      fields: {
+        status: {
+          type: "status",
+          status_values: [{ value: "planned", group: "not_started" }],
+        },
+        mood: { type: "enum", enum_values: ["tentative", "sure"] },
+        count: { type: "integer" },
+        guests: {
+          type: "array",
+          items_type: "object",
+          items_fields: { name: { type: "string" } },
+        },
+        link: { type: "url" },
+        place: { type: "string", required: true },
+      },
+    } as never);
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    const onVisits = (fields: Record<string, unknown>) =>
+      owner.saveConnectorMapping(plugin.name, {
+        version: 0,
+        kinds: { event: { target_type: target, fields } },
+      });
+    const refused = await onVisits({
+      status: { from: "status" },
+      count: { from: "title" },
+      guests: { from: "guests" },
+      place: { from: "guests" },
+      link: { from: "link" },
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.error?.error.code).toBe("validation_error");
+    expect(paths(refused.error).sort()).toEqual([
+      "/kinds/event/fields/count/from",
+      "/kinds/event/fields/guests/from",
+      "/kinds/event/fields/place/from",
+      "/kinds/event/fields/status/from",
+    ]);
+    const taken = await onVisits({
+      place: { from: "place" },
+      mood: { from: "title" },
+      link: { from: "link" },
+    });
+    expect(taken.status, JSON.stringify(taken.error)).toBe(200);
+  });
+
+  it("refuses a from whose field declares a word the target field refuses, naming the words, and takes it where the target takes each", async () => {
+    const plugin = await installed(owner, (bundle, plugin) => {
+      withEvents(bundle, plugin);
+      bundle.types.at(-1).fields.moods = {
+        type: "array",
+        items_type: "enum",
+        enum_values: ["calm", "tense"],
+      };
+    });
+    const onto = (target: string, fields: Record<string, unknown>) =>
+      owner.saveConnectorMapping(plugin.name, {
+        version: 0,
+        kinds: { event: { target_type: target, fields } },
+      });
+    const status = { status: { from: "status" } };
+    const refused = await onto("core.task", {
+      title: { from: "title" },
+      ...status,
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.error?.error.code).toBe("validation_error");
+    const [fault, ...others] = refused.error?.error.details?.errors as {
+      path: string;
+      message: string;
+    }[];
+    expect(others).toEqual([]);
+    expect(fault?.path).toBe("/kinds/event/fields/status/from");
+    expect(fault?.message).toContain(": confirmed, tentative.");
+
+    const target = `user.visit${fresh()}`;
+    const registered = await owner.registerType({
+      id: target,
+      fields: {
+        status: { type: "enum", enum_values: [...EVENT_STATUS, "moved"] },
+        moods: { type: "array", items_type: "enum", enum_values: ["calm"] },
+      },
+    } as never);
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    const listed = await onto(target, { ...status, moods: { from: "moods" } });
+    expect(listed.status).toBe(400);
+    expect(paths(listed.error)).toEqual(["/kinds/event/fields/moods/from"]);
+    const taken = await onto(target, status);
+    expect(taken.status, JSON.stringify(taken.error)).toBe(200);
+  });
+
+  it("refuses a mapping that names no fields where the one a required field shares a name with is left out, naming the field", async () => {
+    const plugin = await installed(owner, withEvents);
+    const target = `user.stop${fresh()}`;
+    const registered = await owner.registerType({
+      id: target,
+      fields: {
+        title: { type: "string" },
+        link: { type: "url", required: true },
+        link_url: { type: "url" },
+      },
+    } as never);
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    const onStops = (extra: Record<string, unknown>) =>
+      owner.saveConnectorMapping(plugin.name, {
+        version: 0,
+        kinds: { event: { target_type: target, ...extra } },
+      });
+    const refused = await onStops({});
+    expect(refused.status).toBe(400);
+    expect(paths(refused.error)).toEqual(["/kinds/event/fields/link"]);
+    const beside = await onStops({ fields: { link_url: { from: "guests" } } });
+    expect(beside.status).toBe(400);
+    expect(paths(beside.error).sort()).toEqual([
+      "/kinds/event/fields/link",
+      "/kinds/event/fields/link_url/from",
+    ]);
+    const named = await onStops({
+      fields: { title: { from: "title" }, link: { from: "link" } },
+    });
+    expect(named.status, JSON.stringify(named.error)).toBe(200);
   });
 
   it("stores no status overrides for a target type a saved kind names without them, and its own defaults once it lands back", async () => {
@@ -1219,4 +1404,84 @@ describe("a mapping in an archive", () => {
     },
     2 * FRESH_SERVER_TIMEOUT_MS,
   );
+
+  it("takes a save and a preview that repeat a from the stored mapping holds, whose words the target field refuses, and refuses it once the kind is off, moved or filled from it anew", async () => {
+    const plugin = await installed(owner, withEvents);
+    const target = `user.stay${fresh()}`;
+    const registered = await owner.registerType({
+      id: target,
+      parent: "core.task",
+      fields: { mood: { type: "enum", enum_values: ["tentative"] } },
+    } as never);
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    await saved(plugin, {
+      version: 0,
+      kinds: { event: { target_type: target } },
+    });
+    const archive = await owner.exportArchive({ state: "any" });
+    expect(archive.status).toBe(200);
+    // No save stores such a from, so an archive carries it in.
+    const fitless = editLineFile(archive.data, "instance", (text) =>
+      text
+        .split("\n")
+        .map((held) => {
+          if (!held.startsWith('{"connector_mapping"')) return held;
+          const parsed = JSON.parse(held);
+          if (parsed.connector_mapping.plugin !== plugin.name) return held;
+          parsed.connector_mapping.kinds.event.fields.status = {
+            from: "status",
+          };
+          return JSON.stringify(parsed);
+        })
+        .join("\n"),
+    );
+    const there = local(destination);
+    const restored = await there.restoreArchive(fitless);
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    const held = (await there.getConnectorMapping(plugin.name)).data;
+    const event = held.kinds.event;
+    expect(event.fields.status).toEqual({ from: "status" });
+
+    const save = (version: number, changed: Record<string, unknown>) =>
+      there.saveConnectorMapping(plugin.name, {
+        version,
+        kinds: { ...held.kinds, event: { ...event, ...changed } },
+      });
+    const { version } = held;
+    const status = "/kinds/event/fields/status/from";
+    for (const [changed, path] of [
+      [{ target_type: "core.task" }, status],
+      [
+        { fields: { ...event.fields, mood: { from: "status" } } },
+        "/kinds/event/fields/mood/from",
+      ],
+    ] as const) {
+      const refused = await save(version, changed);
+      expect(refused.status, path).toBe(400);
+      expect(paths(refused.error)).toEqual([path]);
+    }
+    const drafted = await there.requestMappingPreview(plugin.name, {
+      kind: "event",
+      mapping: { ...event, tier: "library" },
+    });
+    expect(drafted.status, JSON.stringify(drafted.error)).toBe(201);
+
+    const kept = await there.saveConnectorMapping(plugin.name, {
+      version,
+      kinds: {
+        ...held.kinds,
+        issue: { ...held.kinds.issue, enabled: false },
+        event: { ...event, tier: "library" },
+      },
+    });
+    expect(kept.status, JSON.stringify(kept.error)).toBe(200);
+    expect(kept.data.kinds.issue.enabled).toBe(false);
+    expect(kept.data.kinds.event.fields).toEqual(event.fields);
+
+    const off = await save(version + 1, { enabled: false });
+    expect(off.status, JSON.stringify(off.error)).toBe(200);
+    const on = await save(version + 2, {});
+    expect(on.status).toBe(400);
+    expect(paths(on.error)).toEqual([status]);
+  });
 });
