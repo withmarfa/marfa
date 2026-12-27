@@ -1,3 +1,4 @@
+mod purged_links;
 pub mod read_only;
 mod request;
 mod store;
@@ -18,8 +19,9 @@ use super::query::bad_cursor;
 use super::refusal::{Code, Refusal, Result};
 use super::unit::Unit;
 use crate::app::clock::{BEHIND_MS, Stamp};
+pub use purged_links::PurgedLink;
 pub use read_only::{ReadOnly, Registry};
-pub use request::{Batch, Lookup, Register, Replace, Run, Take, released};
+pub use request::{Batch, Lookup, Register, Replace, Run, Take, link, released};
 pub(crate) use request::{Fields, Stray, invalid, missing, required, text};
 pub(crate) use store::{Registration, agreements_on};
 
@@ -46,6 +48,16 @@ pub(crate) fn source_held(tx: &Transaction<'_>, source: &str) -> Result<bool> {
 
 pub(crate) fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
     store::sources(tx)
+}
+
+pub(crate) fn keep_purged_links(unit: &Unit<'_, '_>, item_id: &str) -> Result<()> {
+    let caller = &unit.caller;
+    let purged_by = caller.is_plugin_connector().then(|| caller.own_source());
+    purged_links::keep(unit.tx(), item_id, purged_by, &unit.at)
+}
+
+pub(crate) fn drop_purged_links(tx: &Transaction<'_>, item_id: &str) -> Result<()> {
+    purged_links::drop_item(tx, item_id)
 }
 
 pub(crate) fn find(tx: &Transaction<'_>, id: &str) -> Result<Registration> {
@@ -314,11 +326,20 @@ pub(crate) fn registration_of_key(tx: &Transaction<'_>, key_id: &str) -> Result<
     Ok(store::by_key(tx, key_id)?.map(|registration| registration.id))
 }
 
-pub(crate) fn kept_of_source(tx: &Transaction<'_>, source: &str) -> Result<(bool, i64)> {
-    Ok((
-        store::document(tx, source)?.is_some(),
-        store::agreement_counts(tx, source)?.0,
-    ))
+pub struct Kept {
+    pub state: bool,
+    pub agreements: i64,
+    pub purged_links: i64,
+}
+
+impl Kept {
+    pub fn of(tx: &Transaction<'_>, source: &str) -> Result<Kept> {
+        Ok(Kept {
+            state: store::document(tx, source)?.is_some(),
+            agreements: store::agreement_counts(tx, source)?.0,
+            purged_links: purged_links::count(tx, source)?,
+        })
+    }
 }
 
 fn summary(registration: &Registration) -> Value {
@@ -334,8 +355,7 @@ pub struct Deletion {
     pub connector: Value,
     pub held: super::inbound::Held,
     pub runs: i64,
-    pub state_kept: bool,
-    pub agreements_kept: i64,
+    pub stays: Kept,
     digest: String,
 }
 
@@ -368,8 +388,7 @@ pub(crate) fn deletion(tx: &Transaction<'_>, caller: &Caller, id: &str) -> Resul
     Ok(Deletion {
         connector,
         runs: store::run_count(tx, &registration.id)?,
-        state_kept: store::document(tx, &registration.source)?.is_some(),
-        agreements_kept: store::agreement_counts(tx, &registration.source)?.0,
+        stays: Kept::of(tx, &registration.source)?,
         held,
         digest: fingerprint.finish(),
     })
@@ -551,6 +570,7 @@ pub(crate) fn clear_in(unit: &Unit<'_, '_>, id: &str) -> Result<usize> {
         .require_connector_key_or_manager(&registration.key_id)?;
     let state = store::clear_document(tx, &registration.source)?;
     let agreements = store::clear_agreements(tx, &registration.source)?;
+    let purged_links = purged_links::drop_source(tx, &registration.source)?;
     unit.audit(
         "connector",
         id,
@@ -558,6 +578,7 @@ pub(crate) fn clear_in(unit: &Unit<'_, '_>, id: &str) -> Result<usize> {
             "source": registration.source,
             "state": state,
             "agreements": agreements,
+            "purged_links": purged_links,
         })),
     )?;
     Ok(agreements)
@@ -569,6 +590,7 @@ pub struct Clearing {
     pub problems: usize,
     pub agreements: i64,
     pub waiting: i64,
+    pub purged_links: i64,
     digest: String,
 }
 
@@ -598,6 +620,7 @@ pub(crate) fn clearing(tx: &Transaction<'_>, caller: &Caller, id: &str) -> Resul
         }
     }
     store::bind_agreements(tx, &registration.source, &mut fingerprint)?;
+    let purged_links = purged_links::bind(tx, &registration.source, &mut fingerprint)?;
     let (agreements, waiting) = store::agreement_counts(tx, &registration.source)?;
     Ok(Clearing {
         connector: summary(&registration),
@@ -605,6 +628,7 @@ pub(crate) fn clearing(tx: &Transaction<'_>, caller: &Caller, id: &str) -> Resul
         problems: document.as_ref().map_or(0, |held| held.problems.len()),
         agreements,
         waiting,
+        purged_links,
         digest: fingerprint.finish(),
     })
 }
@@ -650,6 +674,7 @@ fn agreement_json(agreement: &store::Agreement) -> Value {
         "item_id": agreement.item_id,
         "waiting": agreement.waiting,
         "record": agreement.record,
+        "link": agreement.link,
         "updated_at": agreement.updated_at,
     })
 }
@@ -686,16 +711,20 @@ pub async fn write_agreements(
                 &row.item_id,
                 row.waiting,
                 &printed(&row.record)?,
+                row.link.as_deref(),
                 &unit.at,
             )?;
             written += 1;
         }
         for item_id in &request.clear {
-            if !readable(tx, &unit.caller, item_id)? {
-                skipped_clear.push(item_id.clone());
+            if readable(tx, &unit.caller, item_id)? {
+                cleared += store::drop_agreement(tx, &registration.source, item_id)?;
                 continue;
             }
-            cleared += store::drop_agreement(tx, &registration.source, item_id)?;
+            match purged_links::drop_one(tx, &registration.source, item_id)? {
+                0 => skipped_clear.push(item_id.clone()),
+                dropped => cleared += dropped,
+            }
         }
         skipped_set.extend(skipped_clear);
         Ok(json!({ "written": written, "cleared": cleared, "skipped": skipped_set }))
@@ -714,20 +743,24 @@ pub async fn lookup_agreements(
         caller.require_own_connector_key(&registration.key_id)?;
         request.checked()?;
         let mut named = HashSet::new();
-        let mut data = Vec::new();
+        let (mut data, mut purged) = (Vec::new(), Vec::new());
         for item_id in request
             .item_ids
             .iter()
             .filter(|id| named.insert(id.as_str()))
         {
-            if !readable(tx, caller, item_id)? {
+            if readable(tx, caller, item_id)? {
+                let held = store::agreement_of(tx, &registration.source, item_id)?;
+                data.extend(held.as_ref().map(agreement_json));
                 continue;
             }
-            if let Some(agreement) = store::agreement_of(tx, &registration.source, item_id)? {
-                data.push(agreement_json(&agreement));
-            }
+            let kept = purged_links::of(tx, &registration.source, item_id)?;
+            purged.extend(
+                kept.filter(|kept| kept.restored_at.is_none())
+                    .map(|kept| kept.json()),
+            );
         }
-        Ok(json!({ "data": data }))
+        Ok(json!({ "data": data, "purged": purged }))
     })
     .await
 }
@@ -766,16 +799,45 @@ pub async fn list_agreements(
     .await
 }
 
+pub async fn list_purged_links(
+    app: &App,
+    caller: &Caller,
+    id: String,
+    window: Window,
+) -> Result<Value> {
+    let secret = app.cursor_secret.clone();
+    reading(app, caller, move |tx, caller, _| {
+        let registration = find(tx, &id)?;
+        caller.require_own_connector_key(&registration.key_id)?;
+        let after = window
+            .after
+            .as_ref()
+            .map(|(purged, item)| (purged.as_str(), item.as_str()));
+        let mut page = purged_links::page(tx, &registration.source, after, window.limit + 1)?;
+        let more = page.len() as i64 > window.limit;
+        page.truncate(usize::try_from(window.limit).unwrap_or(usize::MAX));
+        let next = match page.last().filter(|_| more) {
+            Some(last) => Some(window.next(&secret, &last.purged_at, &last.item_id)?),
+            None => None,
+        };
+        let data: Vec<Value> = page.iter().map(PurgedLink::listed).collect();
+        Ok(json!({ "data": data, "next_cursor": next }))
+    })
+    .await
+}
+
 #[derive(Default)]
 pub struct Archived {
     pub states: Vec<(String, serde_json::Map<String, serde_json::Value>)>,
     pub agreements: Vec<(String, store::Agreement)>,
+    pub purged_links: Vec<(String, PurgedLink)>,
 }
 
 pub fn archived(tx: &rusqlite::Transaction<'_>) -> super::refusal::Result<Archived> {
     Ok(Archived {
         states: store::documents(tx)?,
         agreements: store::every_agreement(tx)?,
+        purged_links: purged_links::every(tx)?,
     })
 }
 
@@ -811,14 +873,32 @@ pub fn restore_agreement(
     item_id: &str,
     waiting: bool,
     record: &serde_json::Map<String, serde_json::Value>,
+    link: Option<&str>,
     at: &str,
 ) -> super::refusal::Result<bool> {
     if super::items::type_of(tx, item_id)?.is_none() || holds_agreement(tx, source, item_id)? {
         return Ok(false);
     }
     let record = serde_json::Value::Object(record.clone()).to_string();
-    store::put_agreement(tx, source, item_id, waiting, &record, at)?;
+    store::put_agreement(tx, source, item_id, waiting, &record, link, at)?;
     Ok(true)
+}
+
+pub fn holds_purged_link(
+    tx: &rusqlite::Transaction<'_>,
+    source: &str,
+    item_id: &str,
+) -> super::refusal::Result<bool> {
+    Ok(purged_links::of(tx, source, item_id)?.is_some())
+}
+
+pub fn restore_purged_link(
+    tx: &rusqlite::Transaction<'_>,
+    source: &str,
+    held: &PurgedLink,
+    at: &str,
+) -> super::refusal::Result<bool> {
+    purged_links::restore(tx, source, held, at)
 }
 
 #[cfg(test)]

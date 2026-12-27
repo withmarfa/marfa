@@ -3,7 +3,9 @@ use serde_json::{Value, json};
 
 use super::server::{Fault, Item, Row, Server};
 use super::*;
+use crate::import::LISTED_BYTES;
 use crate::run::MAX_ROW_BATCH_BYTES;
+use crate::sheet::{NOTE, SHOWN};
 use crate::{Method, Report};
 
 fn id(n: u64) -> String {
@@ -721,10 +723,13 @@ fn the_report_keeps_what_undoing_the_import_needs() {
     let text = "ISBN,Title\n111,Dune Messiah\n222,Emma\n";
     let report = run(plan(text, books(), shelf()).unwrap(), &mut items, 0);
     assert_eq!((report.created, report.updated), (1, 1), "{report:?}");
-    assert_eq!(report.undo.created_items, [book(&items, "222").id.clone()]);
+    assert_eq!(
+        report.undo.created_items,
+        [book(&items, "222").id.as_str().into()]
+    );
     let changed = &report.undo.changed_items;
     assert_eq!(changed.len(), 1);
-    assert_eq!(changed[0].id, book(&items, "111").id);
+    assert_eq!(*changed[0].id, book(&items, "111").id);
     assert_eq!((changed[0].before, changed[0].after), (Some(1), Some(2)));
 }
 
@@ -775,7 +780,7 @@ fn many_changed_rows_cost_one_read_and_one_resend_not_one_resend_each() {
 #[test]
 fn a_new_table_import_with_an_id_column_creates_what_the_preview_called_new() {
     let text = format!("ID,Name\n{},Rioja\n{},Fino\n", id(1), id(2));
-    let counts = preview(new_table_import(&text), &mut Server::new()).counts();
+    let counts = preview(new_table_import(&text), &mut Server::new()).counts;
     assert_eq!((counts.new, counts.refused), (2, 0));
 
     let mut server = Server::new();
@@ -870,8 +875,8 @@ fn an_import_that_stops_still_reads_the_versions_of_the_items_it_changed() {
     let text: String = std::iter::once("ISBN,Title\n".to_string())
         .chain((0..5001).map(|n| format!("{n},New\n")))
         .collect();
-    // Two pages are read, then the first page is written and the second refused.
-    server.faults.insert(4, Fault::Status(403, "forbidden"));
+    // Twelve pages are read, then the first page is written and the second refused.
+    server.faults.insert(14, Fault::Status(403, "forbidden"));
     let report = run(plan(&text, books(), shelf()).unwrap(), &mut server, 0);
     accounted(&report, 5001);
     assert!(report.stopped.is_some(), "{:?}", report.stopped);
@@ -900,6 +905,8 @@ fn an_entry_skipped_is_not_reported_unknown_with_the_written_ones() {
         ] })),
         idempotency_key: None,
         delay_secs: 0,
+        most_values: None,
+        outline_keeps: None,
     };
     let crate::Answer::Reply { body, .. } = server.handle(&request) else {
         panic!("no answer");
@@ -1007,7 +1014,7 @@ fn a_confirmed_preview_saves_what_it_showed_and_leaves_what_changed_since() {
     );
     let mut machine = previewed(plan(text, cellar(), keyed("name")).unwrap(), 0);
     let shown = drive(&mut machine, &mut server);
-    assert_eq!(shown.preview.as_ref().unwrap().counts().changed, 2);
+    assert_eq!(shown.preview.as_ref().unwrap().counts.changed, 2);
     assert_eq!(server.posts().len(), 0, "a preview writes nothing");
 
     server.rows.get_mut(&rows_key()).unwrap()[1]
@@ -1804,7 +1811,7 @@ fn an_item_whose_own_time_differs_is_changed_and_only_the_time_is_sent() {
     let mut server = Server::new();
     timed(&mut server, "111", "2026-10-03T09:30:00.000Z");
     let text = "ISBN,Title,occurred_at\n111,Dune,2026-10-04T09:30:00Z\n";
-    let shown = preview(plan(text, books(), shelf()).unwrap(), &mut server).counts();
+    let shown = preview(plan(text, books(), shelf()).unwrap(), &mut server).counts;
     assert_eq!((shown.changed, shown.unchanged), (1, 0));
 
     let report = run(plan(text, books(), shelf()).unwrap(), &mut server, 0);
@@ -1827,7 +1834,7 @@ fn the_same_instant_written_another_way_is_unchanged_and_sends_nothing() {
         let mut server = Server::new();
         timed(&mut server, "111", "2026-10-03T09:30:00.000Z");
         let text = format!("ISBN,Title,occurred_at\n111,Dune,{written}\n");
-        let shown = preview(plan(&text, books(), shelf()).unwrap(), &mut server).counts();
+        let shown = preview(plan(&text, books(), shelf()).unwrap(), &mut server).counts;
         assert_eq!((shown.unchanged, shown.changed), (1, 0), "{written}");
         let report = run(plan(&text, books(), shelf()).unwrap(), &mut server, 0);
         assert_eq!(report.unchanged, 1, "{written}: {report:?}");
@@ -2056,7 +2063,7 @@ fn a_key_that_matches_many_stored_rows_is_refused_with_a_short_message() {
         text.push_str(&format!("k{key},2019\n"));
     }
     let preview = preview(plan(&text, cellar(), keyed("name")).unwrap(), &mut server);
-    assert_eq!(preview.counts().refused, KEYS as usize);
+    assert_eq!(preview.counts.refused, KEYS as usize);
     for record in &preview.records {
         let crate::import::Outcome::Refused(reasons) = &record.outcome else {
             panic!("{:?}", record.outcome);
@@ -2082,4 +2089,180 @@ fn a_key_that_matches_many_stored_rows_is_refused_with_a_short_message() {
         "{}",
         first[0].message
     );
+}
+
+#[test]
+fn a_read_asks_for_less_until_each_answer_fits() {
+    let asked = |server: &Server| -> Vec<String> {
+        let limit = |request: &crate::Request| request.query[0].clone();
+        server
+            .requests
+            .iter()
+            .filter(|request| request.method == Method::Get)
+            .map(limit)
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect()
+    };
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 1 }))]);
+    server.faults.insert(1, Fault::TooLarge);
+    server.faults.insert(2, Fault::TooLarge);
+    let import = || plan("Name,Price\nRioja,10\n", cellar(), keyed("name")).unwrap();
+    let report = run(import(), &mut server, 0);
+    assert!(report.complete(), "{report:?}");
+    assert_eq!(report.updated, 1);
+    assert_eq!(asked(&server), ["limit=100", "limit=25", "limit=6"]);
+
+    // One row alone that is too large ends the import before it writes.
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 1 }))]);
+    server
+        .faults
+        .extend((1..=4).map(|at| (at, Fault::TooLarge)));
+    let report = run(import(), &mut server, 0);
+    assert_eq!(asked(&server).last().unwrap(), "limit=1");
+    assert_eq!((report.not_attempted, server.posts().len()), (1, 0));
+    assert!(report.stopped.unwrap().contains("too large to read"));
+}
+
+#[test]
+fn an_item_too_large_to_compare_refuses_its_own_record_and_no_other_item_stops_an_import() {
+    for by_id in [false, true] {
+        let mut server = Server::new();
+        server.most_values = Some(60);
+        for (isbn, title) in [
+            ("000", "Ada"),
+            ("111", "Dune"),
+            ("222", "Emma"),
+            ("333", "Ulysses"),
+        ] {
+            shelved(&mut server, isbn, title, &[], "active");
+        }
+        // One the file names, and one it does not.
+        for isbn in ["000", "222"] {
+            let large = book(&server, isbn).id.clone();
+            let track = json!(vec![0; 100]);
+            let item = server.items.get_mut(&large).unwrap();
+            item.properties.insert("track".into(), track);
+        }
+        let named = |isbn: &str| {
+            if by_id {
+                book(&server, isbn).id.clone()
+            } else {
+                isbn.to_string()
+            }
+        };
+        let (header, options) = if by_id {
+            let options = Options {
+                key: None,
+                match_id: Some("ID".into()),
+                ..shelf()
+            };
+            ("ID", options)
+        } else {
+            ("ISBN", shelf())
+        };
+        let key = named("222");
+        let text = format!(
+            "{header},Title\n{},Dune II\n{key},Emma II\n{},Ulysses II\n",
+            named("111"),
+            named("333")
+        );
+        let report = run(plan(&text, books(), options).unwrap(), &mut server, 0);
+        assert_eq!(report.stopped, None);
+        assert_eq!((report.updated, report.refused.len()), (2, 1), "{report:?}");
+        assert_eq!(
+            report.refused[0].reasons[0].to_string(),
+            format!(
+                "The item that Marfa holds under the key \"{key}\" is too large to compare with the file, so an import leaves it as it is."
+            )
+        );
+        let title = |isbn: &str| book(&server, isbn).properties["title"].clone();
+        assert_eq!(
+            (title("111"), title("222"), title("333")),
+            (json!("Dune II"), json!("Emma"), json!("Ulysses II"))
+        );
+    }
+}
+
+#[test]
+fn an_item_too_large_to_compare_that_is_in_the_bin_is_refused_as_such() {
+    let mut server = Server::new();
+    server.most_values = Some(60);
+    shelved(&mut server, "111", "Dune", &[], "trashed");
+    let large = book(&server, "111").id.clone();
+    let item = server.items.get_mut(&large).unwrap();
+    item.properties.insert("track".into(), json!(vec![0; 100]));
+    let text = "ISBN,Title\n111,Dune II\n";
+    let report = run(plan(text, books(), shelf()).unwrap(), &mut server, 0);
+    let reason = report.refused[0].reasons[0].to_string();
+    assert!(reason.contains("is in the bin"), "{reason}");
+}
+
+#[test]
+fn only_the_rows_a_file_names_are_kept_with_only_the_columns_it_changes() {
+    let mut server = Server::new();
+    let long = "n".repeat(50_000);
+    let rows: Vec<(u64, Value)> = (0..50)
+        .map(|at| {
+            (
+                at,
+                json!({ "name": format!("Wine {at}"), "price": 1, "note": long }),
+            )
+        })
+        .collect();
+    seed(&mut server, &rows);
+    let import = plan("Name,Price\nWine 7,2\n", cellar(), keyed("name")).unwrap();
+    let file = import.room.spent;
+    let mut machine = Machine::with_ids(import, true, Box::new(Counter(0)));
+    let report = drive(&mut machine, &mut server);
+    assert_eq!((report.updated, report.complete()), (1, true), "{report:?}");
+    assert!(
+        machine.held() - file < 1000,
+        "{} bytes",
+        machine.held() - file
+    );
+}
+
+#[test]
+fn a_table_column_named_as_an_items_own_field_is_compared_as_a_column() {
+    let columns = json!({ "name": { "type": "string" }, "tags": { "type": "array" } });
+    let target = || Target::Rows {
+        item: CELLAR.into(),
+        table: "wines".into(),
+        columns: columns.as_object().cloned().unwrap(),
+    };
+    let mut server = Server::new();
+    seed(
+        &mut server,
+        &[
+            (1, json!({ "name": "Rioja", "tags": ["a"] })),
+            (2, json!({ "name": "Fino", "tags": ["a"] })),
+        ],
+    );
+    server.faults.insert(
+        2,
+        Fault::Meddle(|server| {
+            server.rows.get_mut(&rows_key()).unwrap()[1]
+                .values
+                .insert("tags".into(), json!(["b"]));
+        }),
+    );
+    let text = "Name,Tags\nRioja,\"[\"\"c\"\"]\"\nFino,\"[\"\"c\"\"]\"\n";
+    let report = run(plan(text, target(), keyed("name")).unwrap(), &mut server, 0);
+    assert_eq!(report.updated, 1, "{report:?}");
+    assert_eq!(report.changed_since_preview[0].key.as_deref(), Some("Fino"));
+    let tags = |at: usize| server.rows[&rows_key()][at].values["tags"].clone();
+    assert_eq!((tags(0), tags(1)), (json!(["c"]), json!(["b"])));
+}
+
+#[test]
+fn a_long_reason_is_cut_shorter_once_the_reasons_held_fill_the_lists() {
+    let mut failures = crate::run::Failures::default();
+    let reason = |at: usize| format!("{at:->NOTE$}");
+    let fitting = LISTED_BYTES / NOTE + 1;
+    for at in 0..fitting {
+        assert_eq!(failures.note(&reason(at)).chars().count(), NOTE);
+    }
+    assert_eq!(failures.note(&reason(fitting)).chars().count(), SHOWN + 1);
 }

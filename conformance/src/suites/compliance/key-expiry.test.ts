@@ -252,8 +252,39 @@ describe("a key past its expires_at", () => {
       expect(written.status, JSON.stringify(written.error)).toBe(200);
       return connector;
     };
+    // Nothing else of the source is left once its one agreed item is purged.
+    const keepPurgedLink = async (source: string) => {
+      const connector = await connectorOn(moving, source, {
+        source,
+        keyChanges: { type_permissions: { "core.note": "read" } },
+      });
+      const working = new MarfaClient({
+        baseUrl: moving.apiUrl,
+        apiKey: moving.workingKey,
+      });
+      const made = await working.createItem({
+        type: "core.note",
+        properties: { title: "agreed" },
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      const { id } = made.data.item;
+      const process = randomUUID();
+      await connector.client.takeConnectorHold(connector.id, process);
+      const agreed = await connector.client.writeConnectorAgreements(
+        connector.id,
+        {
+          process,
+          set: [{ item_id: id, waiting: false, record: {}, link: "record-1" }],
+        },
+      );
+      expect(agreed.data?.written, JSON.stringify(agreed.error)).toBe(1);
+      expect((await working.deleteItem(id)).status).toBe(200);
+      expect((await working.purgeItem(id)).status).toBe(200);
+      return connector;
+    };
     const lapsed = unique("held-lapsed");
     const ended = unique("held-revoked");
+    const linked = unique("held-purged-link");
     const lapsing = await keepState(lapsed, inAnHour());
     const revoking = await keepState(ended);
     expect((await mover.revokeKey(revoking.keyId)).status).toBe(200);
@@ -271,10 +302,11 @@ describe("a key past its expires_at", () => {
     await clock.advance(2 * HOUR_MS);
     await lapsing.remove();
     await revoking.remove();
+    await (await keepPurgedLink(linked)).remove();
     const named = (client: MarfaClient, source: string) =>
       client.createKey({ label: `${source}-next`, source, permissions: [] });
 
-    for (const source of [lapsed, ended]) {
+    for (const source of [lapsed, ended, linked]) {
       const refused = await named(minter, source);
       expect(refused.status).toBe(403);
       expect(refused.error?.error.code).toBe("forbidden");
@@ -283,7 +315,7 @@ describe("a key past its expires_at", () => {
     }
     const unused = await named(minter, unique("never-used"));
     expect(unused.status, JSON.stringify(unused.error)).toBe(201);
-    for (const source of [lapsed, ended]) {
+    for (const source of [lapsed, ended, linked]) {
       const allowed = await named(mover, source);
       expect(allowed.status, JSON.stringify(allowed.error)).toBe(201);
       expect(allowed.data.source).toBe(source);

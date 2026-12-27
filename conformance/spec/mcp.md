@@ -1022,7 +1022,7 @@ If an item or edge the preview's walk took, or one the walk takes now, is not at
 
 **Reason:** the person agreed to what the preview showed, not to what the purge would take now.
 
-**Tests:** `compliance/mcp-purge.test.ts › refuses a confirmation when a named item changed since the preview, with a new preview`, `› counts an item and an edge the key cannot read as hidden, and refuses the confirmation once the hidden item leaves the trash`, `› refuses a confirmation when a tag, an extension or a table row was added while the item was out of the trash, though its version did not move`, `› refuses a confirmation when a connector wrote an agreement on the item while it was in the trash`.
+**Tests:** `compliance/mcp-purge.test.ts › refuses a confirmation when a named item changed since the preview, with a new preview`, `› counts an item and an edge the key cannot read as hidden, and refuses the confirmation once the hidden item leaves the trash`, `› refuses a confirmation when a tag, an extension or a table row was added while the item was out of the trash, though its version did not move`, `› refuses a confirmation when a connector wrote an agreement on the item, or changed its link, while it was in the trash`.
 
 ### `mcp/purge-changed-fingerprint`
 
@@ -1038,7 +1038,7 @@ If the tags or their order, the extensions, the tables or the connector agreemen
 
 **Reason:** a purge deletes what an item holds, and each of these can change without moving the item's version, such as while the item is out of the trash between the calls, or when a connector writes an agreement on an item in the trash. Only content is bound, never a time, so a time a running system rewrites does not make the token stale.
 
-**Tests:** `compliance/mcp-purge.test.ts › refuses a confirmation when a tag, an extension or a table row was added while the item was out of the trash, though its version did not move`, `› refuses a confirmation when a connector wrote an agreement on the item while it was in the trash`.
+**Tests:** `compliance/mcp-purge.test.ts › refuses a confirmation when a tag, an extension or a table row was added while the item was out of the trash, though its version did not move`, `› refuses a confirmation when a connector wrote an agreement on the item, or changed its link, while it was in the trash`.
 
 ### `mcp/purge-changed-hidden`
 
@@ -1174,21 +1174,21 @@ If the walk from the first item of a `marfa_purge` page alone would take more th
 
 ## Deleting a connector and clearing its state
 
-`marfa_delete_connector` deletes a connector's registration, as `DELETE /connectors/{id}` does, or with `part` `state` clears its source's state, problems and agreements, as `DELETE /connectors/{id}/state` does, in two calls: a preview with a `confirm` token, and a call that sends the same `id` and `part` with that token. The statements under "A confirmation of a connector's change" hold for it too.
+`marfa_delete_connector` deletes a connector's registration, as `DELETE /connectors/{id}` does, or with `part` `state` clears its source's state, problems, agreements and purged links, as `DELETE /connectors/{id}/state` does, in two calls: a preview with a `confirm` token, and a call that sends the same `id` and `part` with that token. The statements under "A confirmation of a connector's change" hold for it too.
 
 ### `mcp/connector-delete-preview`
 
-When `marfa_delete_connector` is called without `confirm`, the server MUST NOT change the registration, its runs, its source's endpoints and deliveries, or its source's state, problems and agreements.
+When `marfa_delete_connector` is called without `confirm`, the server MUST NOT change the registration, its runs, its source's endpoints and deliveries, or its source's state, problems, agreements and purged links.
 
 **Tests:** `compliance/mcp-connector-acts.test.ts › deletes nothing when called without a confirmation, and previews what goes and what stays`, `› clears nothing without a confirmation, and clears the state, problems and agreements with the one the preview gave`.
 
 ### `mcp/connector-delete-preview-shows`
 
-When `marfa_delete_connector` previews deleting a registration, the server MUST answer under `connector` its `id`, `name`, `description`, `source`, `key_id` and the leading `read_only_types` that fit the answer, with `read_only_types_left_out` counting the rest when any are left out, under `goes_with` the number of its runs, its endpoints and the number of its unhandled and of its handled deliveries, and under `stays` whether the source has state and the number of its agreements.
+When `marfa_delete_connector` previews deleting a registration, the server MUST answer under `connector` its `id`, `name`, `description`, `source`, `key_id` and the leading `read_only_types` that fit the answer, with `read_only_types_left_out` counting the rest when any are left out, under `goes_with` the number of its runs, its endpoints and the number of its unhandled and of its handled deliveries, and under `stays` whether the source has state and the numbers of its agreements and of its purged links.
 
 **Reason:** the person agrees to everything the delete removes, and is told what outlives it. Deleting the registration ends the read-only hold it puts on items of its declared types (`items/read-only-true`).
 
-**Tests:** `compliance/mcp-connector-acts.test.ts › deletes nothing when called without a confirmation, and previews what goes and what stays`, `› previews the registration's description and declared read-only types, counting those the answer leaves out`.
+**Tests:** `compliance/mcp-connector-acts.test.ts › counts purged links in both previews, gives a confirmation for a source that keeps nothing else, refuses it once a purged link was cleared, and clears the rest`, `compliance/mcp-connector-acts.test.ts › deletes nothing when called without a confirmation, and previews what goes and what stays`, `› previews the registration's description and declared read-only types, counting those the answer leaves out`.
 
 ### `mcp/connector-delete-confirmed`
 
@@ -1204,7 +1204,7 @@ When `marfa_delete_connector` deletes a registration, the server MUST answer und
 
 ### `mcp/connector-delete-keeps-state`
 
-When `marfa_delete_connector` deletes a registration, the server MUST keep its source's state, problems and agreements.
+When `marfa_delete_connector` deletes a registration, the server MUST keep its source's state, problems, agreements and purged links.
 
 **Reason:** they belong to the source, so a connector that registers again for it carries on where it stopped; `part` `state` clears them.
 
@@ -1236,29 +1236,29 @@ If an endpoint was made or retired, or the set of the source's deliveries that a
 
 ### `mcp/connector-state-preview-shows`
 
-When `marfa_delete_connector` previews clearing a state, the server MUST answer under `connector` the registration's `id`, `name`, `source` and `key_id`, under `state` whether the source has state, under `problems` the number of its problems, under `agreements` the number of its agreements and under `waiting` the number of those waiting on a change.
+When `marfa_delete_connector` previews clearing a state, the server MUST answer under `connector` the registration's `id`, `name`, `source` and `key_id`, under `state` whether the source has state, under `problems` the number of its problems, under `agreements` the number of its agreements, under `waiting` the number of those waiting on a change and under `purged_links` the number of its purged links.
 
-**Tests:** `compliance/mcp-connector-acts.test.ts › clears nothing without a confirmation, and clears the state, problems and agreements with the one the preview gave`.
+**Tests:** `compliance/mcp-connector-acts.test.ts › counts purged links in both previews, gives a confirmation for a source that keeps nothing else, refuses it once a purged link was cleared, and clears the rest`, `compliance/mcp-connector-acts.test.ts › clears nothing without a confirmation, and clears the state, problems and agreements with the one the preview gave`.
 
 ### `mcp/connector-state-confirmed`
 
-When `marfa_delete_connector` is called with `part` `state` and the `confirm` token its preview gave, by the same credential, within five minutes, while the source's state, problems and agreements stand as the preview read them, the server MUST clear them as `DELETE /connectors/{id}/state` does, answer `cleared` as `true` and answer under `agreements` the number of agreements it cleared.
+When `marfa_delete_connector` is called with `part` `state` and the `confirm` token its preview gave, by the same credential, within five minutes, while the source's state, problems, agreements and purged links stand as the preview read them, the server MUST clear them as `DELETE /connectors/{id}/state` does, answer `cleared` as `true` and answer under `agreements` the number of agreements it cleared.
 
-**Tests:** `compliance/mcp-connector-acts.test.ts › clears nothing without a confirmation, and clears the state, problems and agreements with the one the preview gave`.
+**Tests:** `compliance/mcp-connector-acts.test.ts › counts purged links in both previews, gives a confirmation for a source that keeps nothing else, refuses it once a purged link was cleared, and clears the rest`, `compliance/mcp-connector-acts.test.ts › clears nothing without a confirmation, and clears the state, problems and agreements with the one the preview gave`.
 
 ### `mcp/connector-state-changed`
 
-If the source's state or problems, or any of its agreements, changed since a `marfa_delete_connector` preview of clearing its state, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale` and a new preview.
+If the source's state or problems, or any of its agreements or purged links, changed since a `marfa_delete_connector` preview of clearing its state, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale` and a new preview.
 
 **Reason:** the agreements are what clearing destroys, and a connector that loses them treats every item as new, so the confirmation covers each one.
 
-**Tests:** `compliance/mcp-connector-acts.test.ts › refuses a confirmation once the state or an agreement changed since the preview`.
+**Tests:** `compliance/mcp-connector-acts.test.ts › counts purged links in both previews, gives a confirmation for a source that keeps nothing else, refuses it once a purged link was cleared, and clears the rest`, `compliance/mcp-connector-acts.test.ts › refuses a confirmation once the state or an agreement changed since the preview`.
 
 ### `mcp/connector-state-empty`
 
-When `marfa_delete_connector` previews clearing the state of a source that has no state and no agreements, the server MUST answer without a `confirm` token.
+When `marfa_delete_connector` previews clearing the state of a source that has no state, no agreements and no purged links, the server MUST answer without a `confirm` token.
 
-**Tests:** `compliance/mcp-connector-acts.test.ts › answers a source with no state and no agreements with no confirmation`.
+**Tests:** `compliance/mcp-connector-acts.test.ts › counts purged links in both previews, gives a confirmation for a source that keeps nothing else, refuses it once a purged link was cleared, and clears the rest`, `compliance/mcp-connector-acts.test.ts › answers a source with no state and no agreements with no confirmation`.
 
 ## Retiring an endpoint
 
@@ -1336,7 +1336,7 @@ If a call carries a `confirm` token that another credential got, that expired, o
 
 ### `mcp/connector-acts-atomic`
 
-If a call with a `confirm` token that holds fails after it has begun its change, then the server MUST leave the registration, its runs, the source's endpoints, deliveries, state, problems and agreements as they were.
+If a call with a `confirm` token that holds fails after it has begun its change, then the server MUST leave the registration, its runs, the source's endpoints, deliveries, state, problems, agreements and purged links as they were.
 
 **Reason:** a person who agreed to a change must not find part of it done.
 

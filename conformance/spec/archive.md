@@ -62,7 +62,7 @@ The server MUST name no entry of an archive with a colon, naming the `blobs/` en
 
 ### `archive/archive-manifest`
 
-The server MUST write into the manifest of an archive its `version`, its `format`, its `written_by`, a `created_at` instant, and in `file_count`, `item_count`, `version_count`, `edge_count`, `row_count`, `blob_count`, `type_count`, `edge_type_count`, `type_icon_count`, `source_count`, `setting_count`, `enforcement_count`, `connector_state_count`, `connector_agreement_count`, `plugin_count`, `app_vendor_count`, `connector_setting_count` and `connector_mapping_count` the number of each kind of entry or line the archive holds.
+The server MUST write into the manifest of an archive its `version`, its `format`, its `written_by`, a `created_at` instant, and in `file_count`, `item_count`, `version_count`, `edge_count`, `row_count`, `blob_count`, `type_count`, `edge_type_count`, `type_icon_count`, `source_count`, `setting_count`, `enforcement_count`, `connector_state_count`, `connector_agreement_count`, `plugin_count`, `app_vendor_count`, `connector_setting_count`, `connector_mapping_count` and `connector_purged_link_count` the number of each kind of entry or line the archive holds.
 
 **Reason:** `archive/archive-version`, `archive/archive-format`, `archive/archive-written-by` and `archive/id-in-archive` state the version, the format, the writing build and the instance's name in the manifest, and a restore checks every count against what it read (`archive/restore-line-counts`).
 
@@ -640,7 +640,7 @@ If a caller without `connectors.manage` sends `POST /restore` with an archive ho
 
 ### `archive/restore-connector-permission-once`
 
-If a restore needs `connectors.manage` under more than one of `plugins/restore-connector-permission`, `archive/restore-connector-settings-permission`, `archive/restore-connector-mapping-permission`, `archive/restore-connector-state-permission`, `archive/restore-connector-agreement-permission`, `archive/restore-connector-item-linked`, `archive/restore-connector-item-mapped` and `archive/restore-connector-item-owners`, then the server MUST answer one `403 forbidden` whose `details.plugins`, `details.connector_settings`, `details.connector_mappings`, `details.connector_states`, `details.connector_agreements` and `details.connector_types` each name what its own statement names.
+If a restore needs `connectors.manage` under more than one of `plugins/restore-connector-permission`, `archive/restore-connector-settings-permission`, `archive/restore-connector-mapping-permission`, `archive/restore-connector-state-permission`, `archive/restore-connector-agreement-permission`, `archive/restore-purged-links-permission`, `archive/restore-connector-item-linked`, `archive/restore-connector-item-mapped` and `archive/restore-connector-item-owners`, then the server MUST answer one `403 forbidden` whose `details.plugins`, `details.connector_settings`, `details.connector_mappings`, `details.connector_states`, `details.connector_agreements`, `details.connector_purged_links` and `details.connector_types` each name what its own statement names.
 
 **Reason:** the caller learns from one answer everything the restore needs `connectors.manage` for.
 
@@ -662,7 +662,7 @@ If an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /r
 
 ### `archive/archive-connector-agreements`
 
-When the credential requesting `GET /export?format=archive` holds `connectors.manage`, the server MUST carry in `instance.ndjson.gz` one `connector_agreement` line, holding the `source`, the `item_id`, `waiting` and the `record`, for each connector agreement whose item the archive carries.
+When the credential requesting `GET /export?format=archive` holds `connectors.manage`, the server MUST carry in `instance.ndjson.gz` one `connector_agreement` line, holding the `source`, the `item_id`, `waiting`, the `record` and the `link`, for each connector agreement whose item the archive carries.
 
 **Reason:** an agreement pairs an item with a record outside, so it travels with the item and not without it.
 
@@ -674,6 +674,12 @@ When `POST /restore` reads a `connector_agreement` line whose item the instance 
 
 **Tests:** `compliance/export-instance-lines.test.ts › restores the settings, connector state and agreements the instance lacks, and replaces none it holds or cleared since`.
 
+### `archive/restore-agreement-link-refused`
+
+If a `connector_agreement` line of an archive holds a `link` no agreement can hold (`connectors/agreements-link-bounds`), then the server MUST answer `POST /restore` with `400 validation_error` and restore nothing of the archive.
+
+**Tests:** `compliance/connector-purged-links.test.ts › refuses a line that lacks a field, holds a link no agreement can hold, or that the manifest does not count, and restores nothing`.
+
 ### `archive/restore-connector-agreement-permission`
 
 If an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `connectors.manage`, sends that restore for an archive that holds a `connector_agreement` line for an item the instance or the archive holds, where the instance holds no agreement for the line's source and item, then the server MUST answer `403 forbidden` with `details.required_scope` `connectors.manage` and `details.connector_agreements` naming the source of each such agreement, up to 100 sources.
@@ -681,6 +687,52 @@ If an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /r
 **Reason:** an agreement decides which record at the service an item stands for, so a connector that reads one changes that record.
 
 **Tests:** `compliance/restore-connector-records-permission.test.ts › refuses an app without connectors.manage an archive that would store an agreement for an item the archive carries, writing no item, file or agreement, which an app holding it restores`, `› refuses an app without connectors.manage an archive that would store an agreement for an item the instance holds and the archive does not carry`, `› names each source once, in order, and at most 100 sources of agreements`, `› holds a backup restore to the same rule: it restores while the instance holds the backup's agreements, and needs connectors.manage once one is gone`.
+
+### `archive/archive-purged-links`
+
+When the credential requesting `GET /export?format=archive` holds `connectors.manage`, the server MUST carry in `instance.ndjson.gz` one `connector_purged_link` line, holding the `source`, the `item_id`, the `link` and `purged_at`, for each purged link the instance keeps (`connectors/purged-link-kept`), whatever the selection.
+
+**Reason:** the item is gone, so no selection names it. A purged link goes with the connector's state, which an archive also carries whatever it selects.
+
+**Tests:** `compliance/connector-purged-links.test.ts › carries them, and restores them into another instance marked and out of the lookup, with no purge in its log`.
+
+### `archive/restore-purged-links`
+
+When `POST /restore` reads a `connector_purged_link` line, the server MUST store that purged link only where neither the archive nor the instance holds an item of its `item_id` and the instance holds no purged link for its source and `item_id`, and replace none it holds.
+
+**Reason:** an archive the server writes never carries both an item and a purged link of it. An item the archive carries counts even where the restore does not write it, because the instance holds it under another ID, so what a restore stores is what `archive/restore-purged-links-permission` judged.
+
+**Tests:** `compliance/connector-purged-links.test.ts › restores one only where the instance holds neither the item nor a purged link of its own, and drops one for an item the archive brings back`, `compliance/restore-connector-records-permission.test.ts › stores no purged link of an item the archive carries, though the instance holds that item under another ID and the archive's own is not written`.
+
+### `archive/restore-purged-links-marked`
+
+When `POST /restore` stores a purged link, the server MUST give it the time of the restore as `restored_at`.
+
+**Reason:** nobody asked this instance to purge the item, so a connector must not delete a record at its service for it. The mark keeps it out of the lookup a connector acts by (`connectors/purged-link-lookup-restored`), and a restore announces no `item.purged` for it.
+
+**Tests:** `compliance/connector-purged-links.test.ts › carries them, and restores them into another instance marked and out of the lookup, with no purge in its log`.
+
+### `archive/restore-purged-links-refused`
+
+If a `connector_purged_link` line of an archive holds no `source`, an `item_id` that is not a UUID in lowercase hyphenated form, a `link` no agreement can hold (`connectors/agreements-link-bounds`) or a `purged_at` that is not a time in the form the server writes, then the server MUST answer `POST /restore` with `400 validation_error` with `details.entry` `instance.ndjson.gz` and `details.line` the line's number, and restore nothing of the archive.
+
+**Tests:** `compliance/connector-purged-links.test.ts › refuses a line that lacks a field, holds a link no agreement can hold, or that the manifest does not count, and restores nothing`.
+
+### `archive/restore-purged-links-uncounted`
+
+When the `manifest.json` of an archive holds no `connector_purged_link_count`, the server MUST read it as `0`.
+
+**Reason:** the count and the line were added within archive version 6 (`archive/archive-version-additions`), so an archive written before holds neither, and one that holds a line its manifest does not count was changed after the export (`archive/restore-line-counts`).
+
+**Tests:** `compliance/connector-purged-links.test.ts › refuses a line that lacks a field, holds a link no agreement can hold, or that the manifest does not count, and restores nothing`, `compliance/restore-release-archive.test.ts › restores everything the manifest of a version 4 archive from v0.0.104 counts, whatever version this build writes`.
+
+### `archive/restore-purged-links-permission`
+
+If an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `connectors.manage`, sends that restore for an archive that holds a `connector_purged_link` line for an item that neither the instance nor the archive holds, where the instance keeps no purged link for the line's source and item, then the server MUST answer `403 forbidden` with `details.required_scope` `connectors.manage` and `details.connector_purged_links` naming the source of each such purged link, up to 100 sources.
+
+**Reason:** a connector reads its purged links to know which records it had agreed, and only its own key clears them.
+
+**Tests:** `compliance/restore-connector-records-permission.test.ts › refuses an app without connectors.manage an archive that would store a purged link, and restores one whose purged links are of items the archive carries or of ones the instance has kept`, `› stores no purged link of an item the archive carries, though the instance holds that item under another ID and the archive's own is not written`.
 
 ### `archive/restore-connector-item-linked`
 
@@ -708,13 +760,13 @@ If an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /r
 
 ### `archive/restore-connector-records-unwritten`
 
-When the server refuses a restore under `archive/restore-connector-state-permission`, `archive/restore-connector-agreement-permission`, `archive/restore-connector-item-linked`, `archive/restore-connector-item-mapped` or `archive/restore-connector-item-owners`, the server MUST write none of the archive's items, types, files, states and agreements.
+When the server refuses a restore under `archive/restore-connector-state-permission`, `archive/restore-connector-agreement-permission`, `archive/restore-purged-links-permission`, `archive/restore-connector-item-linked`, `archive/restore-connector-item-mapped` or `archive/restore-connector-item-owners`, the server MUST write none of the archive's items, types, files, states, agreements and purged links.
 
-**Tests:** `compliance/restore-connector-records-permission.test.ts › refuses an app that may not write the type an item of a type with a link_field the instance lacks, whatever its source, and restores it for one that may or that holds connectors.manage`, `› refuses it where the archive registers the type, and registers nothing`, `compliance/restore-connector-records-permission.test.ts › refuses an app without connectors.manage an archive that would store a connector's state, writing no item, file or state, which an app holding it restores`, `› refuses an app without connectors.manage an archive that would store an agreement for an item the archive carries, writing no item, file or agreement, which an app holding it restores`, `› refuses an app without connectors.manage an archive that would store an agreement for an item the instance holds and the archive does not carry`, `› holds a backup restore to the same rule: it restores while the instance holds the backup's agreements, and needs connectors.manage once one is gone`.
+**Tests:** `compliance/restore-connector-records-permission.test.ts › refuses an app without connectors.manage an archive that would store a purged link, and restores one whose purged links are of items the archive carries or of ones the instance has kept`, `compliance/restore-connector-records-permission.test.ts › refuses an app that may not write the type an item of a type with a link_field the instance lacks, whatever its source, and restores it for one that may or that holds connectors.manage`, `› refuses it where the archive registers the type, and registers nothing`, `compliance/restore-connector-records-permission.test.ts › refuses an app without connectors.manage an archive that would store a connector's state, writing no item, file or state, which an app holding it restores`, `› refuses an app without connectors.manage an archive that would store an agreement for an item the archive carries, writing no item, file or agreement, which an app holding it restores`, `› refuses an app without connectors.manage an archive that would store an agreement for an item the instance holds and the archive does not carry`, `› holds a backup restore to the same rule: it restores while the instance holds the backup's agreements, and needs connectors.manage once one is gone`.
 
 ### `archive/restore-connector-records-none`
 
-When an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `connectors.manage`, sends that restore for an archive that `archive/restore-connector-state-permission`, `archive/restore-connector-agreement-permission`, `archive/restore-connector-item-linked`, `archive/restore-connector-item-mapped` and `archive/restore-connector-item-owners` name nothing in, the server MUST restore the archive as it would for a token that also holds `connectors.manage`.
+When an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `connectors.manage`, sends that restore for an archive that `archive/restore-connector-state-permission`, `archive/restore-connector-agreement-permission`, `archive/restore-purged-links-permission`, `archive/restore-connector-item-linked`, `archive/restore-connector-item-mapped` and `archive/restore-connector-item-owners` name nothing in, the server MUST restore the archive as it would for a token that also holds `connectors.manage`.
 
 **Reason:** such an archive stores nothing a connector acts by, whatever it holds that the instance holds too.
 
@@ -940,7 +992,7 @@ When a caller the operation admits sends `POST /restore` with an archive that `G
 
 ### `archive/restore-counts`
 
-When `POST /restore` succeeds, the server MUST carry the counts `imported`, `duplicates`, `edges_imported`, `edges_skipped`, `edges_skipped_reasons`, `blobs_imported`, `blobs_not_lent`, `types_registered`, `types_skipped`, `edge_types_registered`, `edge_types_skipped`, `edge_types_skipped_reasons`, `type_icons_added`, `type_icons_skipped`, `type_icons_skipped_reasons`, `sources_added`, `sources_skipped`, `sources_skipped_reasons`, `settings_added`, `settings_skipped`, `settings_dropped`, `secrets_to_set`, `connector_secrets_to_set`, `connector_states_added`, `connector_states_skipped`, `connector_agreements_added`, `connector_agreements_skipped`, `app_vendors_added`, `app_vendors_skipped`, `connector_mappings_added`, `connector_mappings_skipped`, `rows_imported` and `rows_skipped`, each for the kind of thing it counts, the list `settings_stored`, naming the settings `settings_added` counts, the list `settings_kept` (`archive/restore-settings-kept`), the list `links_taken` (`archive/restore-link-shared`), the lists `types_kept` and `edge_types_kept` (`archive/restore-definition-kept`, `archive/restore-edge-type-name-held`), and the lists `enforcement_added` and `enforcement_skipped`, each naming the enforcement settings it counts.
+When `POST /restore` succeeds, the server MUST carry the counts `imported`, `duplicates`, `edges_imported`, `edges_skipped`, `edges_skipped_reasons`, `blobs_imported`, `blobs_not_lent`, `types_registered`, `types_skipped`, `edge_types_registered`, `edge_types_skipped`, `edge_types_skipped_reasons`, `type_icons_added`, `type_icons_skipped`, `type_icons_skipped_reasons`, `sources_added`, `sources_skipped`, `sources_skipped_reasons`, `settings_added`, `settings_skipped`, `settings_dropped`, `secrets_to_set`, `connector_secrets_to_set`, `connector_states_added`, `connector_states_skipped`, `connector_agreements_added`, `connector_agreements_skipped`, `connector_purged_links_added`, `connector_purged_links_skipped`, `app_vendors_added`, `app_vendors_skipped`, `connector_mappings_added`, `connector_mappings_skipped`, `rows_imported` and `rows_skipped`, each for the kind of thing it counts, the list `settings_stored`, naming the settings `settings_added` counts, the list `settings_kept` (`archive/restore-settings-kept`), the list `links_taken` (`archive/restore-link-shared`), the lists `types_kept` and `edge_types_kept` (`archive/restore-definition-kept`, `archive/restore-edge-type-name-held`), and the lists `enforcement_added` and `enforcement_skipped`, each naming the enforcement settings it counts.
 
 **Tests:** `compliance/restore-archive.test.ts › answers the restore result fields on the first restore and on a repeat`.
 
@@ -1592,7 +1644,7 @@ If two lines of the `files.ndjson.gz` of an archive name the same `hash`, then t
 
 ### `archive/restore-line-counts`
 
-If a count in an archive's manifest is not the number it counts, being the lines of `files.ndjson.gz`, `items.ndjson.gz`, `versions.ndjson.gz`, `edges.ndjson.gz` or `rows.ndjson.gz` for `file_count`, `item_count`, `version_count`, `edge_count` or `row_count`, the lines of each kind in `instance.ndjson.gz` for the ten other `_count` fields that name a kind of line, or the `blobs/` entries for `blob_count`, then the server MUST answer `400 validation_error` naming the count in `details.field`.
+If a count in an archive's manifest is not the number it counts, being the lines of `files.ndjson.gz`, `items.ndjson.gz`, `versions.ndjson.gz`, `edges.ndjson.gz` or `rows.ndjson.gz` for `file_count`, `item_count`, `version_count`, `edge_count` or `row_count`, the lines of each kind in `instance.ndjson.gz` for the other `_count` fields that name a kind of line, or the `blobs/` entries for `blob_count`, then the server MUST answer `400 validation_error` naming the count in `details.field`.
 
 **Reason:** the manifest says what the archive holds before a reader reads the rest (`archive/archive-entries`), so an archive that holds other than it says was cut or changed after the export, and a restore that took it would restore less than was exported without saying so.
 
@@ -1990,7 +2042,7 @@ When a restore leaves an entry of an archive unread under `archive/restore-unrea
 
 ### `archive/restore-unknown-line-kind`
 
-When a line of the `instance.ndjson.gz` of an archive is an object holding none of `type`, `edge_type`, `type_icon`, `source`, `setting`, `enforcement`, `connector_state`, `connector_agreement`, `plugin`, `app_vendor`, `connector_setting` and `connector_mapping`, and some key other than `provenance`, the server MUST skip the line and restore the rest of the archive.
+When a line of the `instance.ndjson.gz` of an archive is an object holding none of `type`, `edge_type`, `type_icon`, `source`, `setting`, `enforcement`, `connector_state`, `connector_agreement`, `plugin`, `app_vendor`, `connector_setting`, `connector_mapping` and `connector_purged_link`, and some key other than `provenance`, the server MUST skip the line and restore the rest of the archive.
 
 **Reason:** a later build of the same archive version may add a kind of line, which is optional to a reader of that version (`archive/archive-version-additions`). The manifest's counts name only the kinds this statement lists, so such a line is in none of them (`archive/restore-line-counts`).
 

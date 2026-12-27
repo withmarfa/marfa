@@ -1,6 +1,6 @@
 use crate::error::Refusal;
-use crate::read::{Budget, Limits, MAX_HEADERS};
-use crate::sheet::{Cell, Position, Record, Sheet, check_headers, is_blank};
+use crate::read::{Budget, MAX_HEADERS, ReadOptions};
+use crate::sheet::{Cell, Position, Record, Sheet, check_headers, fitted, is_blank};
 
 struct Rows<'a> {
     chars: std::iter::Peekable<std::str::Chars<'a>>,
@@ -31,13 +31,14 @@ impl Rows<'_> {
         if self.chars.peek().is_none() {
             return Ok(None);
         }
+        self.budget.running()?;
         let start = self.line;
         let mut fields = Vec::new();
         loop {
             let (field, end) = self.field()?;
             self.budget.cells(1)?;
             self.budget.text(field.len())?;
-            fields.push(field);
+            fields.push(fitted(field));
             match end {
                 End::Delimiter if fields.len() == most => {
                     return Err(Refusal::TooManyColumns { limit: most });
@@ -130,12 +131,12 @@ enum End {
     File,
 }
 
-pub(super) fn read(text: &str, delimiter: u8, limits: &Limits) -> Result<Sheet, Refusal> {
+pub(super) fn read(text: &str, delimiter: u8, options: &ReadOptions) -> Result<Sheet, Refusal> {
     let mut rows = Rows {
         chars: text.chars().peekable(),
         delimiter: delimiter as char,
         line: 1,
-        budget: Budget::new(limits),
+        budget: Budget::new(options),
     };
     let (_, headers) = rows.next_record(MAX_HEADERS)?.ok_or(Refusal::NoHeader)?;
     check_headers(&headers)?;
@@ -153,9 +154,9 @@ pub(super) fn read(text: &str, delimiter: u8, limits: &Limits) -> Result<Sheet, 
         if cells.iter().all(is_blank) && overflow == 0 {
             continue;
         }
-        if records.len() >= limits.max_records {
+        if records.len() >= options.limits.max_records {
             return Err(Refusal::TooManyRecords {
-                limit: limits.max_records,
+                limit: options.limits.max_records,
             });
         }
         records.push(Record {

@@ -279,6 +279,7 @@ pub struct ConnectorRestore {
     pub mappings: Vec<String>,
     pub states: Vec<String>,
     pub agreements: Vec<String>,
+    pub purged_links: Vec<String>,
     /// The types of the items a connector would act on.
     pub types: Vec<String>,
 }
@@ -393,6 +394,7 @@ impl Caller {
             mappings,
             states,
             agreements,
+            purged_links,
             types,
         } = storing;
         let kept = |names: &[String], what: &str| -> Vec<String> {
@@ -404,6 +406,7 @@ impl Caller {
             kept(mappings, "mapping"),
             kept(states, "state"),
             kept(agreements, "agreements"),
+            kept(purged_links, "purged links"),
             kept(types, "items"),
         ]
         .concat();
@@ -413,7 +416,7 @@ impl Caller {
         Err(Refusal::new(
             Code::Forbidden,
             format!(
-                "Restoring this archive would install a plugin's connector or store a connector's settings, mapping, state or agreements, or items a connector acts on, which requires the connectors.manage permission: {}.",
+                "Restoring this archive would install a plugin's connector or store a connector's settings, mapping, state, agreements or purged links, or items a connector acts on, which requires the connectors.manage permission: {}.",
                 named.join(", ")
             ),
         )
@@ -423,6 +426,7 @@ impl Caller {
         .with_detail("connector_mappings", mappings.clone())
         .with_detail("connector_states", states.clone())
         .with_detail("connector_agreements", agreements.clone())
+        .with_detail("connector_purged_links", purged_links.clone())
         .with_detail("connector_types", types.clone()))
     }
 

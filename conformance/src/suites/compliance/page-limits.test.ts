@@ -154,6 +154,12 @@ const doors: Door[] = [
     path: () => `/connectors/${connector}/agreements`,
   },
   {
+    door: "GET /connectors/{id}/agreements/purged",
+    who: "connector",
+    max: 200,
+    path: () => `/connectors/${connector}/agreements/purged`,
+  },
+  {
     door: "GET /connectors/{id}/deliveries",
     who: "connector",
     max: 200,

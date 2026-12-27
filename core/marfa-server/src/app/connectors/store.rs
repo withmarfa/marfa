@@ -53,6 +53,7 @@ pub struct Agreement {
     pub item_id: String,
     pub waiting: bool,
     pub record: Map<String, Value>,
+    pub link: Option<String>,
     pub updated_at: String,
 }
 
@@ -69,11 +70,11 @@ fn stored<T: serde::de::DeserializeOwned>(row: &Row<'_>, column: &str) -> rusqli
     })
 }
 
-fn moment(row: &Row<'_>, column: &str) -> rusqlite::Result<String> {
+pub(super) fn moment(row: &Row<'_>, column: &str) -> rusqlite::Result<String> {
     row.get::<_, Stamp>(column).map(Stamp::text)
 }
 
-fn optional_moment(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<String>> {
+pub(super) fn optional_moment(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<String>> {
     Ok(row.get::<_, Option<Stamp>>(column)?.map(Stamp::text))
 }
 
@@ -110,6 +111,7 @@ fn agreement(row: &Row<'_>) -> rusqlite::Result<Agreement> {
         item_id: row.get("item_id")?,
         waiting: row.get::<_, i64>("waiting")? == 1,
         record: stored(row, "record")?,
+        link: row.get("link")?,
         updated_at: moment(row, "updated_at")?,
     })
 }
@@ -141,7 +143,7 @@ pub fn newest_first(tx: &Transaction<'_>) -> Result<Vec<Registration>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-// The agreements are walked source by source, never row by row.
+// The agreements and the purged links are walked source by source, never row by row.
 pub fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
     let mut statement = tx.prepare_cached(
         "WITH RECURSIVE agreed(source) AS ( \
@@ -149,8 +151,15 @@ pub fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
              UNION ALL \
              SELECT (SELECT MIN(source) FROM connector_agreements WHERE source > agreed.source) \
              FROM agreed WHERE agreed.source IS NOT NULL \
+         ), \
+         purged(source) AS ( \
+             SELECT MIN(source) FROM connector_purged_links \
+             UNION ALL \
+             SELECT (SELECT MIN(source) FROM connector_purged_links WHERE source > purged.source) \
+             FROM purged WHERE purged.source IS NOT NULL \
          ) \
          SELECT source FROM agreed WHERE source IS NOT NULL \
+         UNION SELECT source FROM purged WHERE source IS NOT NULL \
          UNION SELECT source FROM connectors \
          UNION SELECT s.source FROM connectors c JOIN api_key_sources s ON s.key_id = c.key_id \
          UNION SELECT source FROM connector_states",
@@ -341,7 +350,8 @@ pub fn kept_for(tx: &Transaction<'_>, source: &str) -> Result<bool> {
         .prepare_cached(
             "SELECT 1 FROM connectors WHERE source = ?1 \
              UNION ALL SELECT 1 FROM connector_states WHERE source = ?1 \
-             UNION ALL SELECT 1 FROM connector_agreements WHERE source = ?1 LIMIT 1",
+             UNION ALL SELECT 1 FROM connector_agreements WHERE source = ?1 \
+             UNION ALL SELECT 1 FROM connector_purged_links WHERE source = ?1 LIMIT 1",
         )?
         .exists([source])?)
 }
@@ -395,14 +405,22 @@ pub fn put_agreement(
     item_id: &str,
     waiting: bool,
     record: &str,
+    link: Option<&str>,
     at: &str,
 ) -> Result<()> {
     tx.prepare_cached(
-        "INSERT INTO connector_agreements (source, item_id, waiting, record, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
-         ON CONFLICT (source, item_id) DO UPDATE SET waiting = ?3, record = ?4, updated_at = ?5",
+        "INSERT INTO connector_agreements (source, item_id, waiting, record, link, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (source, item_id) \
+         DO UPDATE SET waiting = ?3, record = ?4, link = ?5, updated_at = ?6",
     )?
-    .execute(params![source, item_id, i64::from(waiting), record, at])?;
+    .execute(params![
+        source,
+        item_id,
+        i64::from(waiting),
+        record,
+        link,
+        at
+    ])?;
     Ok(())
 }
 
@@ -412,13 +430,27 @@ pub fn drop_agreement(tx: &Transaction<'_>, source: &str, item_id: &str) -> Resu
         .execute(params![source, item_id])?)
 }
 
-pub fn agreements_on(tx: &Transaction<'_>, item_id: &str) -> Result<Vec<(String, bool, String)>> {
+pub struct Going {
+    pub source: String,
+    pub waiting: bool,
+    pub record: String,
+    pub link: Option<String>,
+}
+
+pub fn agreements_on(tx: &Transaction<'_>, item_id: &str) -> Result<Vec<Going>> {
     Ok(tx
         .prepare_cached(
-            "SELECT source, waiting, record FROM connector_agreements \
+            "SELECT source, waiting, record, link FROM connector_agreements \
              WHERE item_id = ?1 ORDER BY source",
         )?
-        .query_map([item_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .query_map([item_id], |row| {
+            Ok(Going {
+                source: row.get(0)?,
+                waiting: row.get(1)?,
+                record: row.get(2)?,
+                link: row.get(3)?,
+            })
+        })?
         .collect::<rusqlite::Result<_>>()?)
 }
 
@@ -436,7 +468,7 @@ pub fn bind_agreements(
     fingerprint: &mut Fingerprint,
 ) -> Result<()> {
     let mut statement = tx.prepare_cached(
-        "SELECT item_id, waiting, record FROM connector_agreements WHERE source = ?1 \
+        "SELECT item_id, waiting, record, link FROM connector_agreements WHERE source = ?1 \
          ORDER BY item_id",
     )?;
     let mut rows = statement.query([source])?;
@@ -445,7 +477,12 @@ pub fn bind_agreements(
         let item_id: String = row.get(0)?;
         let waiting: i64 = row.get(1)?;
         let record: String = row.get(2)?;
-        fingerprint.text(&item_id).flag(waiting == 1).text(&record);
+        let link: Option<String> = row.get(3)?;
+        fingerprint
+            .text(&item_id)
+            .flag(waiting == 1)
+            .text(&record)
+            .maybe(link.as_deref());
         count += 1;
     }
     fingerprint.number(count);
