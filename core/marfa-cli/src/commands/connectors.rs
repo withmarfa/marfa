@@ -120,7 +120,7 @@ pub enum AgreementsCommand {
         #[command(flatten)]
         body: BodySource,
     },
-    /// The agreements of the items named, each once, in the order first named.
+    /// The agreements of the items named, each once, in the order first named. `--json` carries each record.
     Lookup {
         /// The connector id.
         id: String,
@@ -128,7 +128,7 @@ pub enum AgreementsCommand {
         #[arg(required = true)]
         items: Vec<String>,
     },
-    /// The agreements, the one written longest ago first.
+    /// The agreements, the one written longest ago first. `--json` carries each record.
     List {
         /// The connector id.
         id: String,
