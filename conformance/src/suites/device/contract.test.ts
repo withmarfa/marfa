@@ -1311,6 +1311,7 @@ const invocations: Record<string, () => string[]> = {
   "connectors agreements write": () => ["--process", "p", "--body", "{}", ID],
   "connectors agreements lookup": () => [ID, ID],
   "connectors agreements list": () => ["--waiting", "true", ID],
+  "connectors agreements purged": () => [ID],
   "folders create": () => ["--title", "t"],
   "folders update": () => ["--version", "1", "--title", "t", ID],
   "folders revoke": () => [ID],

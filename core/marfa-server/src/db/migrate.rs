@@ -461,6 +461,16 @@ pub const MIGRATIONS: &[Migration] = &[
         fill: None,
         vacuum: false,
     },
+    Migration {
+        version: 51,
+        sql: include_str!("migrations/0051_purged_links.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('connector_agreements') \
+             WHERE name = 'link')",
+        ),
+        fill: None,
+        vacuum: false,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

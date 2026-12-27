@@ -9,7 +9,7 @@ use arc_swap::ArcSwap;
 use flate2::read::MultiGzDecoder;
 use serde_json::{Value, json};
 
-use super::intake::{Ids, LINE_FILES, LineFile, Received, Registrations, bits};
+use super::intake::{Ids, LINE_FILES, LineFile, Received, Registrations, bits, purged_link};
 use super::{Confirmed, checks, judge};
 use crate::app::access::{Permission, types_without_writer};
 use crate::app::archive::ROW_VERSIONS_SINCE;
@@ -199,6 +199,7 @@ struct Done {
     blobs_not_lent: usize,
     edges: Counted,
     agreements: Counted,
+    purged_links: Counted,
     rows_imported: usize,
     rows_skipped: usize,
     unwritable: Vec<String>,
@@ -276,6 +277,7 @@ impl Commit {
             let items = self.restore_items(unit, &catalog, &unproved, undeclared)?;
             let edges = self.restore_edges(unit, &catalog, &items, &unproved)?;
             let agreements = self.restore_agreements(unit)?;
+            let purged_links = self.restore_purged_links(unit)?;
             let (rows_imported, rows_skipped) = self.restore_rows(unit, &catalog, &items)?;
             // Asked after every row this restore writes, so it holds for what commits.
             let unwritable = match &configured.levers.allowlist {
@@ -293,6 +295,7 @@ impl Commit {
                 blobs_not_lent: unproved.met(),
                 edges,
                 agreements,
+                purged_links,
                 rows_imported,
                 rows_skipped,
                 unwritable,
@@ -590,6 +593,7 @@ impl Commit {
                 text("item_id"),
                 waiting,
                 &record,
+                agreement.get("link").and_then(Value::as_str),
                 &unit.at,
             )? {
                 agreements.added += 1;
@@ -598,6 +602,21 @@ impl Commit {
             }
         }
         Ok(agreements)
+    }
+
+    fn restore_purged_links(&self, unit: &Unit<'_, '_>) -> Result<Counted> {
+        let mut purged_links = Counted::default();
+        for line in lines(&self.archive.spools[LineFile::Instance.slot()]) {
+            let Some((source, held)) = purged_link(&line?) else {
+                continue;
+            };
+            if connectors::restore_purged_link(unit.tx(), &source, &held, &unit.at)? {
+                purged_links.added += 1;
+            } else {
+                purged_links.skip("already_set");
+            }
+        }
+        Ok(purged_links)
     }
 
     fn restore_rows(
@@ -629,6 +648,7 @@ impl Commit {
             blobs_not_lent,
             edges,
             agreements,
+            purged_links,
             rows_imported,
             rows_skipped,
             unwritable,
@@ -681,6 +701,8 @@ impl Commit {
         });
         // One literal of every member passes the macro's recursion limit.
         answer["blobs_not_lent"] = json!(blobs_not_lent);
+        answer["connector_purged_links_added"] = json!(purged_links.added);
+        answer["connector_purged_links_skipped"] = json!(purged_links.skipped);
         answer["links_taken"] = json!(items.links_taken);
         answer["types_kept"] = json!(registered.types_kept);
         answer["edge_types_kept"] = json!(registered.edge_types_kept);

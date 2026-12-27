@@ -1790,7 +1790,7 @@ marfa plugins get [OPTIONS] <NAME>
 
 ### marfa plugins remove
 
-Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registration goes, and its source keeps its state and agreements. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
+Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registration goes, and its source keeps its state, agreements and purged links. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
 
 ```text
 marfa plugins remove [OPTIONS] <NAME>
@@ -3770,7 +3770,7 @@ marfa connectors state put [OPTIONS] --process <PROCESS> <ID>
 
 ### marfa connectors state delete
 
-Remove the state document, current problems and every agreement. The connector's own key, or `connectors.manage`.
+Remove the state document, current problems, every agreement and every purged link. The connector's own key, or `connectors.manage`.
 
 ```text
 marfa connectors state delete [OPTIONS] <ID>
@@ -3834,6 +3834,24 @@ marfa connectors agreements list [OPTIONS] <ID>
 | Option | Description |
 | --- | --- |
 | `--waiting <WAITING>` | Only the ones waiting to be carried to the vendor, or only the others. One of `true`, `false`. |
+| `--limit <LIMIT>` | How many at most. |
+| `--cursor <CURSOR>` | The cursor the previous page answered with. |
+| `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |
+
+### marfa connectors agreements purged
+
+The links kept from the agreements of purged items, the one purged longest ago first. Clear one with `write`, naming its item in `clear`.
+
+```text
+marfa connectors agreements purged [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | The connector id. |
+
+| Option | Description |
+| --- | --- |
 | `--limit <LIMIT>` | How many at most. |
 | `--cursor <CURSOR>` | The cursor the previous page answered with. |
 | `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |

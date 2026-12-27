@@ -624,19 +624,19 @@ When the server removes a plugin with a connector, the server MUST delete in the
 
 ### `plugins/remove-connector-keeps`
 
-When the server removes a plugin with a connector, the server MUST keep the state document and the agreements of the connector's source and the items written under it.
+When the server removes a plugin with a connector, the server MUST keep the state document, the agreements and the purged links of the connector's source and the items written under it.
 
 **Reason:** they belong to the source, as `connectors/delete-keeps-state` keeps them, so the plugin installed again takes them up.
 
-**Tests:** `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`.
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, and removes them with the source's state`, `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`.
 
 ### `plugins/remove-connector-answer`
 
-When the server removes a plugin with a connector, the server MUST answer `removed.connector` with its `source`, the `key_id` of the key it revoked or `null`, and `registrations` listing the `id` of each registration it deleted, and `kept.connector` with its `source`, `state` saying whether the source keeps a state document and `agreements` counting its agreements.
+When the server removes a plugin with a connector, the server MUST answer `removed.connector` with its `source`, the `key_id` of the key it revoked or `null`, and `registrations` listing the `id` of each registration it deleted, and `kept.connector` with its `source`, `state` saying whether the source keeps a state document, `agreements` counting its agreements and `purged_links` counting its purged links.
 
 **Reason:** an app's removal sheet shows what goes and what stays.
 
-**Tests:** `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`.
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, and removes them with the source's state`, `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`.
 
 ### `plugins/remove-no-connector`
 
@@ -2170,7 +2170,7 @@ When the connector clears the last rewrite request naming a kind (`plugins/rewri
 
 ### `plugins/reach-owner-source`
 
-The server MUST treat an item as one of the owner's items only while no connector holds its `source`: it is not an installed plugin's connector's source, not a source a plugin's connector key claims, not the source or a claimed source of a connector registration's key, and not a source that keeps a connector's state document, an agreement or an inbound endpoint.
+The server MUST treat an item as one of the owner's items only while no connector holds its `source`: it is not an installed plugin's connector's source, not a source a plugin's connector key claims, not the source or a claimed source of a connector registration's key, and not a source that keeps a connector's state document, an agreement, a purged link or an inbound endpoint.
 
 **Reason:** an item written by a key, an app or an import, or under no named source, is the owner's, and an item a connector brought stays that connector's, after its plugin is removed too.
 

@@ -272,6 +272,10 @@ const REFUSES_LOCAL: &[(&str, &str)] = &[
         "the connector's own key alone",
     ),
     (
+        "GET /connectors/{id}/agreements/purged",
+        "the connector's own key alone",
+    ),
+    (
         "GET /connectors/{id}/deliveries",
         "the connector's own key alone",
     ),

@@ -17,6 +17,8 @@ const MAX_DESCRIPTION: usize = 2000;
 const MAX_TYPES: usize = 1000;
 const MAX_PROCESS: usize = 100;
 const MAX_ITEM_ID: usize = 200;
+// No record can hold a longer one.
+const MAX_LINK: usize = MAX_RECORD_BYTES;
 const MAX_ROWS: usize = 500;
 const MAX_TEXT: usize = 2000;
 
@@ -341,6 +343,7 @@ pub struct Set {
     pub item_id: String,
     pub waiting: bool,
     pub record: Fields,
+    pub link: Option<String>,
 }
 
 pub struct Batch {
@@ -434,7 +437,15 @@ fn set_row(row: &Value, index: usize) -> Result<Set> {
         item_id,
         waiting,
         record,
+        link: link(fields.get("link"), &path("link"))?,
     })
+}
+
+pub fn link(value: Option<&Value>, path: &str) -> Result<Option<String>> {
+    value
+        .filter(|value| !value.is_null())
+        .map(|value| text(value, path, MAX_LINK, 1))
+        .transpose()
 }
 
 pub struct Lookup {

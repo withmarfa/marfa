@@ -242,7 +242,11 @@ describe("marfa_delete_connector deletes a registration", () => {
     expect(goesWith.unhandled_deliveries).toBe(1);
     expect(goesWith.handled_deliveries).toBe(1);
     expect(goesWith.runs).toBe(1);
-    expect(shown.stays).toEqual({ state: true, agreements: 1 });
+    expect(shown.stays).toEqual({
+      state: true,
+      agreements: 1,
+      purged_links: 0,
+    });
     expect(typeof shown.confirm).toBe("string");
 
     expect(await stands(owner.id)).toBe(true);
@@ -545,6 +549,56 @@ describe("marfa_delete_connector clears a connector's state", () => {
     await writeState(owner, { cursor: "c" });
     const held = await preview(DELETE, { id: owner.id, part: "state" });
     expect(typeof held.confirm).toBe("string");
+  });
+
+  it("counts purged links in both previews, gives a confirmation for a source that keeps nothing else, refuses it once a purged link was cleared, and clears the rest", async () => {
+    const owner = await connector("purged-links");
+    const process = "mcp-connector-acts";
+    const held = await owner.client.takeConnectorHold(owner.id, process);
+    expect(held.status, JSON.stringify(held.error)).toBe(200);
+    const items = [await note(), await note()];
+    const written = await owner.client.writeConnectorAgreements(owner.id, {
+      process,
+      set: items.map((item_id) => ({
+        item_id,
+        waiting: false,
+        record: {},
+        link: `record of ${item_id}`,
+      })),
+    });
+    expect(written.data.written, JSON.stringify(written.error)).toBe(2);
+    const working = new MarfaClient({
+      baseUrl: server.apiUrl,
+      apiKey: server.workingKey,
+    });
+    for (const id of items) {
+      expect((await working.deleteItem(id)).status).toBe(200);
+      expect((await working.purgeItem(id)).status).toBe(200);
+    }
+    const kept = { state: false, agreements: 0, purged_links: 2 };
+    expect((await preview(DELETE, { id: owner.id })).stays).toEqual(kept);
+    const shown = await preview(DELETE, { id: owner.id, part: "state" });
+    expect(shown).toMatchObject(kept);
+
+    const cleared = await owner.client.writeConnectorAgreements(owner.id, {
+      process,
+      clear: [items[0]!],
+    });
+    expect(cleared.data.cleared).toBe(1);
+    const again = await stale(DELETE, {
+      id: owner.id,
+      part: "state",
+      confirm: shown.confirm,
+    });
+    expect(again).toMatchObject({ ...kept, purged_links: 1 });
+    const done = await preview(DELETE, {
+      id: owner.id,
+      part: "state",
+      confirm: again.confirm,
+    });
+    expect(done).toMatchObject({ cleared: true, agreements: 0 });
+    const left = await owner.client.listPurgedLinks(owner.id);
+    expect(left.data.data).toEqual([]);
   });
 
   it("refuses a confirmation once the state or an agreement changed since the preview", async () => {

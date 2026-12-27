@@ -271,7 +271,7 @@ pub(crate) fn remove_for_plugin(unit: &Unit<'_, '_>, plugin: &str) -> Result<Opt
     let registrations: Vec<String> = connectors::remove_of_source(unit, &record.source)?
         .into_iter()
         .collect();
-    let (state, agreements) = connectors::kept_of_source(unit.tx(), &record.source)?;
+    let kept = connectors::Kept::of(unit.tx(), &record.source)?;
     unit.tx()
         .execute("DELETE FROM plugin_connectors WHERE plugin = ?1", [plugin])?;
     Ok(Some(Removed {
@@ -280,7 +280,12 @@ pub(crate) fn remove_for_plugin(unit: &Unit<'_, '_>, plugin: &str) -> Result<Opt
             "key_id": key_id,
             "registrations": registrations,
         }),
-        kept: json!({ "source": record.source, "state": state, "agreements": agreements }),
+        kept: json!({
+            "source": record.source,
+            "state": kept.state,
+            "agreements": kept.agreements,
+            "purged_links": kept.purged_links,
+        }),
     }))
 }
 
