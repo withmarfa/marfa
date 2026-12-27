@@ -250,12 +250,6 @@ When a credential's type map names a subtree wildcard, the server MUST apply the
 
 **Tests:** `compliance/type-map-ranking.test.ts › applies core.media.* to core.media itself, and not to a type outside it`.
 
-### `keys-and-oauth/map-case-sensitive`
-
-The server MUST match a credential's type map entry against a type identifier character for character, so that an exact entry, or the part of a subtree wildcard before `.*`, that differs from every type in case or holds a character no type identifier holds covers no type.
-
-**Tests:** `compliance/type-map-ranking.test.ts › covers no type with an entry in another case`, `› covers no type with an entry holding a ?`.
-
 ## An item the key cannot read
 
 ### `keys-and-oauth/unreadable-as-missing`
@@ -298,7 +292,7 @@ When `GET /items/{id}?include=neighbors` reaches neighbors whose type the creden
 
 ## Extension namespaces
 
-An extension namespace is gated twice: by the type map on the item's type, as every item operation is, and then by the extension map. What a key is answered of an item's extensions is held by `items/extension-answer`, `items/extension-read`, `search-and-filters/export-extensions` and `events/metadata-namespaces`.
+An extension namespace is gated twice: by the type map on the item's type, as every item operation is, and then by the extension map. An app's access token is gated the same way, by the maps its scopes give (`keys-and-oauth/extension-scope`). What a credential is answered of an item's extensions is held by `items/extension-answer`, `items/extension-read`, `search-and-filters/export-extensions` and `events/metadata-namespaces`.
 
 ### `keys-and-oauth/extension-unreadable-type`
 
@@ -382,7 +376,7 @@ When a `POST /keys` body names any of `permissions`, the five maps or `sources`,
 
 ### `keys-and-oauth/mint-ceiling`
 
-If a working key's mint names a permission, or a type, edge, metadata or profile map entry, that the caller does not hold, then the server MUST answer `403 forbidden` with `details.required_scope` naming it.
+If a working key's mint names a permission, or an entry in any of the five maps, that the caller does not hold, then the server MUST answer `403 forbidden` with `details.required_scope` naming it.
 
 **Tests:** `compliance/key-management.test.ts › refuses a mint reaching past what the caller holds`.
 
@@ -396,17 +390,27 @@ If a key mints or updates a key with a type map entry that matches a type the ca
 
 ### `keys-and-oauth/namespace-ceiling`
 
-If a working key's mint or update names an extension namespace at a level the caller does not hold, then the server MUST answer `403 forbidden`.
+If a working key's mint or update names an extension namespace at a level the caller does not hold, then the server MUST answer `403 forbidden` with `details.required_scope` naming the scope that gives it.
+
+**Reason:** a sign-in can ask for that scope (`keys-and-oauth/extension-scope`), so a client that reads it can offer to sign in again.
 
 **Tests:** `compliance/key-management.test.ts › refuses a mint reaching past what the caller holds`, `compliance/keys-update.test.ts › refuses a key widening itself past what it holds`, `compliance/extension-permission-levels.test.ts › keeps an exact read ceiling when minting or updating wildcard write`.
+
+### `keys-and-oauth/namespace-ceiling-unnamed`
+
+If a mint or an update of a key is refused for an extension namespace that no scope can name (`keys-and-oauth/extension-scope-form`), then the server MUST name `extension.*` at the level asked in `details.required_scope`.
+
+**Reason:** only the wildcard gives a sign-in such a namespace. `details.grant` names the namespace itself (`errors/grant-ceiling`).
+
+**Tests:** `compliance/write-refusal-details.test.ts › names the map, the entry and the level a mint or an update reaches past, and no grant for a permission`.
 
 ### `keys-and-oauth/mint-ceiling-words`
 
 If a mint names a permission or a map entry that the caller does not hold, then the server MUST give in `error.message` the first one it refuses in access words, such as `Read and edit every app’s own data`, followed by its scope in parentheses.
 
-**Reason:** a scope literal alone, such as `*:write`, does not say which of the five maps it is in, and it is not the words the owner approved on the approval page (`GLOSSARY.md`, Access words).
+**Reason:** a scope literal alone is not the words the owner approved on the approval page (`GLOSSARY.md`, Access words).
 
-**Tests:** `compliance/key-management.test.ts › names in a refused mint what it reaches in access words and its scope, and says to ask for less or use a key that holds it`, `compliance/app-vendors.test.ts › tells an app minting past its sign-in what it lacks, to ask for less or sign in again, and that a sign-in gives no extension access`.
+**Tests:** `compliance/key-management.test.ts › names in a refused mint what it reaches in access words and its scope, and says to ask for less or use a key that holds it`, `compliance/app-vendors.test.ts › tells an app minting past its sign-in what it lacks, an extension namespace included, and to ask for less or sign in again`.
 
 ### `keys-and-oauth/mint-ceiling-what-to-do`
 
@@ -416,9 +420,9 @@ If a key mints a key naming a permission or a map entry that it does not hold, t
 
 ### `keys-and-oauth/app-mint-ceiling-what-to-do`
 
-If an app's sign-in mints a key naming no extension namespace at `read` or `write`, and naming a permission or a type, edge, metadata or profile map entry that the sign-in does not hold, then the server MUST say in `error.message` to ask for less or to sign in again asking for it.
+If an app's sign-in mints a key naming a permission or a map entry that the sign-in does not hold, then the server MUST say in `error.message` to ask for less or to sign in again asking for it.
 
-**Tests:** `compliance/app-vendors.test.ts › tells an app minting past its sign-in what it lacks, to ask for less or sign in again, and that a sign-in gives no extension access`.
+**Tests:** `compliance/app-vendors.test.ts › tells an app minting past its sign-in what it lacks, an extension namespace included, and to ask for less or sign in again`.
 
 ### `keys-and-oauth/plaintext-once`
 
@@ -512,6 +516,22 @@ If a key body names a map level the map does not take, then the server MUST answ
 
 **Tests:** `compliance/type-scoped-access.test.ts › rejects invalid permission values in key creation`.
 
+### `keys-and-oauth/type-map-name`
+
+If the type map of a key body names anything but `*`, an identifier `types/id-grammar` takes or a subtree wildcard over a first segment a type can have, then the server MUST answer `400 validation_error` with `details.errors[].path` naming the entry.
+
+**Reason:** A name no type can have, such as `edge.x`, `keys.*` or `Core.Note`, grants nothing, and the key would list it beside the access it does hold.
+
+**Tests:** `compliance/type-map-ranking.test.ts › refuses a name no type can have, on a mint and an update, naming the entry`.
+
+### `keys-and-oauth/type-map-name-unregistered`
+
+When the type map of a key body names a valid type identifier that nothing registers, the server MUST take it.
+
+**Reason:** A key can be made before the type it is for is registered.
+
+**Tests:** `compliance/type-map-ranking.test.ts › takes a valid name nothing registers`.
+
 ## Updating and revoking
 
 ### `keys-and-oauth/update-in-place`
@@ -538,13 +558,13 @@ If a `PATCH /keys/{id}` body names `source`, then the server MUST answer `400 va
 
 ### `keys-and-oauth/update-ceiling`
 
-If a working key's update gives a key a permission, or a type, edge, metadata or profile map entry, that the caller does not hold, then the server MUST answer `403 forbidden` with `details.required_scope` naming it.
+If a working key's update gives a key a permission, or an entry in any of the five maps, that the caller does not hold, then the server MUST answer `403 forbidden` with `details.required_scope` naming it.
 
 **Tests:** `compliance/keys-update.test.ts › refuses a key widening itself past what it holds`.
 
 ### `keys-and-oauth/update-ceiling-unchanged`
 
-If a working key's update gives a key a permission, or a type, edge, metadata or profile map entry, that the caller does not hold, then the server MUST leave the key as it was.
+If a working key's update gives a key a permission, or an entry in any of the five maps, that the caller does not hold, then the server MUST leave the key as it was.
 
 **Tests:** `compliance/keys-update.test.ts › refuses a key widening itself past what it holds`.
 
@@ -1310,7 +1330,7 @@ When `PATCH /sources/{source}` succeeds, the server MUST record an audit entry w
 
 ## Which keys a credential reaches
 
-A key is within a caller's reach when it holds nothing the caller does not: each permission in its `permissions`, its type, edge, metadata and profile maps (an exact `none` in the caller's map denying what its wildcard would reach), its extension map, and claimed sources the caller may grant. That is the ceiling a mint is held to, with the existing key in the place of the request.
+A key is within a caller's reach when it holds nothing the caller does not: each permission in its `permissions`, its five maps (an exact `none` in the caller's map denying what its wildcard would reach), and claimed sources the caller may grant. That is the ceiling a mint is held to, with the existing key in the place of the request.
 
 ### `keys-and-oauth/reach-minter`
 
@@ -1366,21 +1386,33 @@ When a signed-in app lists, updates or revokes keys, the server MUST measure eac
 
 If a signed-in app mints or updates a key to hold reach its grant's scopes do not cover, then the server MUST answer `403 forbidden` with `details.required_scope` naming the first scope it lacks.
 
-**Tests:** `compliance/key-reach.test.ts › a signed-in app gives a key within its reach a permission its grant holds, and no other`.
+**Tests:** `compliance/key-reach.test.ts › a signed-in app gives a key within its reach a permission its grant holds, and no other`, `compliance/app-vendors.test.ts › tells an app minting past its sign-in what it lacks, an extension namespace included, and to ask for less or sign in again`.
+
+### `keys-and-oauth/app-mint-extension`
+
+When a signed-in app mints a key naming an extension namespace at a level its grant's scopes give, the server MUST make the key with that entry in its extension map.
+
+**Tests:** `compliance/extension-scopes.test.ts › makes a key with every map at its widest for a sign-in that holds every map`, `› makes a key for the namespace a scope names, and no other`.
+
+### `keys-and-oauth/app-key-extension-narrowed`
+
+When the owner narrows an app's access below the extension map of a key the app made, the server MUST end the key.
+
+**Tests:** `compliance/extension-scopes.test.ts › ends a key an app made once the app is narrowed below its extension map, and keeps one within it`.
+
+### `keys-and-oauth/app-key-extension-kept`
+
+When the owner disconnects an app without ending its keys, the server MUST leave each key the app made its extension map.
+
+**Reason:** a key an app made keeps its other maps too, and `revoke_keys` ends the keys with the app.
+
+**Tests:** `compliance/extension-scopes.test.ts › leaves a key an app made its extension map once the app is disconnected`.
 
 ### `keys-and-oauth/app-update-held`
 
 When a signed-in app updates a key no app made, within its reach, to hold a permission its grant holds, the server MUST make the change.
 
 **Tests:** `compliance/key-reach.test.ts › a signed-in app gives a key within its reach a permission its grant holds, and no other`.
-
-### `keys-and-oauth/app-no-namespace`
-
-If a signed-in app mints a key naming any extension namespace, then the server MUST answer `403 forbidden`.
-
-**Reason:** No scope names an extension namespace, so no grant covers one.
-
-**Tests:** `compliance/key-reach.test.ts › a signed-in app gives a key within its reach a permission its grant holds, and no other`, `compliance/app-vendors.test.ts › tells an app minting past its sign-in what it lacks, to ask for less or sign in again, and that a sign-in gives no extension access`.
 
 ### `keys-and-oauth/key-known-by-id`
 
@@ -1942,6 +1974,54 @@ When a device code request names a read or write of `app.<vendor>.*` or `edge.ap
 
 **Tests:** `compliance/oauth-authorize.test.ts › is offered on a device code for app.<vendor>.*, with or without a type or a registration for it, and refused for a name that is no vendor`.
 
+### `keys-and-oauth/extension-scope`
+
+When an authorization request or a device code request names a read or write of `extension.*` or of `extension.<namespace>`, the server MUST offer the scope on the approval page and grant it when the person accepts it, whatever the client registered for.
+
+**Reason:** an owner's sign-in can then read and write what apps and plugins keep on items, and give a key that access. Nothing registers a namespace, so none has to exist first.
+
+**Tests:** `compliance/extension-scopes.test.ts › offers the wildcard and a namespace by name on both pages, in words that never say extension`, `› reaches one namespace by its name, and no other`.
+
+### `keys-and-oauth/extension-scope-reach`
+
+While an access token holds `extension.<namespace>` at a level, the server MUST give the token that level on that namespace, in place of the level of `extension.*`.
+
+**Tests:** `compliance/extension-scopes.test.ts › reaches one namespace by its name, and no other`, `› grants the wildcard and a name beside it as each is chosen`.
+
+### `keys-and-oauth/extension-scope-every`
+
+While an access token holds `extension.*` at a level, the server MUST give the token that level on every extension namespace that no other scope of the token names.
+
+**Tests:** `compliance/extension-scopes.test.ts › reads every namespace through the wildcard, one no scope can name included, and writes none through a read`, `› grants the wildcard and a name beside it as each is chosen`.
+
+### `keys-and-oauth/extension-scope-type-first`
+
+If an access token holding `extension.*` or `extension.<namespace>` asks for the extensions of an item whose type its scopes do not read, then the server MUST answer `404 item_not_found`.
+
+**Tests:** `compliance/extension-scopes.test.ts › answers an item its scopes do not read as a missing item, whatever extension scope it holds`.
+
+### `keys-and-oauth/extension-scope-form`
+
+If a request names a scope `extension.<namespace>` whose namespace is not `*` or dotted segments of ASCII letters, digits, hyphens and underscores of at most 128 bytes in all, or is `core`, `marfa` or `system`, then the server MUST drop that scope.
+
+**Reason:** a scope is a space-separated word (RFC 6749 section 3.3), and an extension map knows an exact namespace or `*`, so `extension.app.cursor.*` would name neither. A namespace of any other form is reached through `extension.*`.
+
+**Tests:** `compliance/extension-scopes.test.ts › drops an extension scope that names no namespace a scope can name`.
+
+### `keys-and-oauth/extension-scope-published`
+
+The server MUST list `extension.*:read` and `extension.*:write` in the `scopes_supported` of its authorization server metadata.
+
+**Tests:** `compliance/extension-scopes.test.ts › publishes the wildcard and no namespace by name`.
+
+### `keys-and-oauth/extension-scope-unpublished`
+
+The server MUST NOT list a scope naming one extension namespace in the `scopes_supported` of its authorization server metadata.
+
+**Reason:** The metadata takes no credential, and which apps keep something on the owner's items is the owner's own.
+
+**Tests:** `compliance/extension-scopes.test.ts › publishes the wildcard and no namespace by name`.
+
 ### `keys-and-oauth/authorize-common`
 
 When an authorization request names `common.*:read` or `common.*:write`, the server MUST offer the scope on the consent screen, titled "Shared types", and grant it when the person accepts it, whether or not a type is registered under `common.`.
@@ -1979,6 +2059,34 @@ When the consent screen offers `app.<vendor>.*` or `edge.app.<vendor>.*` and an 
 **Reason:** approving the scope gives the app those items or links at once, so a page that says nothing is kept would say what it never checked.
 
 **Tests:** `compliance/oauth-authorize.test.ts › does not say nothing is kept where a forced delete left items or links under the vendor, and the token reads them`.
+
+### `keys-and-oauth/approval-extension-rows`
+
+When an approval page offers `extension.*` or `extension.<namespace>`, the server MUST title the row "Details apps keep on your items" for `extension.*` and "Details kept under <namespace>" for `extension.<namespace>`.
+
+**Reason:** an owner would take "extension" for a browser extension.
+
+**Tests:** `compliance/extension-scopes.test.ts › offers the wildcard and a namespace by name on both pages, in words that never say extension`.
+
+### `keys-and-oauth/approval-extension-row-reach`
+
+When an approval page offers `extension.*` or `extension.<namespace>`, the server MUST say on the row that the details are what any app keeps on the owner's items, or what is kept there under the namespace whoever added them, that a write reads, changes and deletes them and a read reads them, and that the app needs access to the item too.
+
+**Tests:** `compliance/extension-scopes.test.ts › offers the wildcard and a namespace by name on both pages, in words that never say extension`, `› says of a read that it reads, on both pages`.
+
+### `keys-and-oauth/approval-extension-row-later`
+
+When an approval page offers `extension.*`, the server MUST say on the row that it covers what is added later.
+
+**Tests:** `compliance/extension-scopes.test.ts › offers the wildcard and a namespace by name on both pages, in words that never say extension`.
+
+### `keys-and-oauth/approval-row-included`
+
+Where an approval page offers a scope that the scope of another row covers, and the app holds nothing of that other row, the server MUST say on the covered row that it is included in the other row, by its title, unless that row is set to its lowest choice.
+
+**Reason:** setting the covered row to No Access while the other row is allowed still gives the app what the covered row names, which the owner cannot tell from the row alone.
+
+**Tests:** `compliance/extension-scopes.test.ts › says of a row another row covers that it is included there, for every kind of row, and not of one it does not cover`, `› grants the wildcard and a name beside it as each is chosen`.
 
 ### `keys-and-oauth/authorize-narrowed-types`
 
@@ -2780,7 +2888,7 @@ If a request to an MCP endpoint the server serves carries no credential the serv
 
 ### `keys-and-oauth/mcp-challenge-scope`
 
-If a tool call to an MCP endpoint the server serves carries an app's access token, and the API refuses the call before the call changes anything for a scope the token lacks and an app can be granted, then the server MUST answer `403` with a `WWW-Authenticate` Bearer challenge holding `error="insufficient_scope"`, that scope as `scope` (the refusal's `details.required_scope` where it names one, else the scope of the type or edge type its `details.grant` names) and the endpoint's `resource_metadata`.
+If a tool call to an MCP endpoint the server serves carries an app's access token, and the API refuses the call before the call changes anything for a scope the token lacks and an app can be granted, then the server MUST answer `403` with a `WWW-Authenticate` Bearer challenge holding `error="insufficient_scope"`, that scope as `scope` (the refusal's `details.required_scope` where it names one, else the scope of the type, edge type or extension namespace its `details.grant` names) and the endpoint's `resource_metadata`.
 
 **Reason:** RFC 6750 section 3.1: the challenge names what to ask for, so an MCP client can ask the person for more without starting over. A call that already changed something is answered with the tool's error instead (`keys-and-oauth/mcp-challenge-after-write`). An API key is not issued through sign-in, so it has no sign-in to step up, and a refusal to one stays the tool's error.
 

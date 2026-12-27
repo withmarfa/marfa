@@ -1,0 +1,536 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { MarfaClient } from "../../client/api.js";
+import {
+  defaultSubmission,
+  heldOn,
+  offeredValues,
+  readRows,
+  visibleText,
+} from "../../utils/approval-form.js";
+import { checkDeviceCode } from "../../utils/device-check.js";
+import {
+  bootFreshServer,
+  FRESH_SERVER_TIMEOUT_MS,
+  type FreshServer,
+} from "../../utils/fresh-server.js";
+import {
+  authorize,
+  authorizeQuery,
+  CALLBACK,
+  connect,
+  decide,
+  issuerOrigin,
+  pkce,
+  registerApp,
+  sentTo,
+  signIn,
+  token as exchange,
+  type App,
+} from "../../utils/signed-in.js";
+
+// Boots a server of its own: approval needs the instance's one owner.
+let server: FreshServer;
+let origin: string;
+let cookie: string;
+let owner: MarfaClient;
+let note: string;
+
+const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+const CURSOR = "app.cursor";
+const NOTES_APP = "notes-app";
+const UNNAMEABLE = "my notes";
+
+const as = (credential: string) =>
+  new MarfaClient({ baseUrl: server.apiUrl, apiKey: credential });
+
+beforeAll(async () => {
+  server = await bootFreshServer("extension-scopes");
+  origin = await issuerOrigin(server);
+  cookie = await signIn(server, origin);
+  owner = as(server.workingKey);
+  note = await noteWith([CURSOR, NOTES_APP, UNNAMEABLE]);
+}, 2 * FRESH_SERVER_TIMEOUT_MS);
+
+afterAll(async () => {
+  await server?.stop();
+}, FRESH_SERVER_TIMEOUT_MS);
+
+async function noteWith(namespaces: readonly string[]): Promise<string> {
+  const made = await owner.createItem({
+    type: "core.note",
+    properties: { body: "carries details" },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  for (const namespace of namespaces) {
+    const written = await owner.setItemExtension(
+      made.data.item.id,
+      encodeURIComponent(namespace),
+      { kept: namespace },
+    );
+    expect(written.ok, JSON.stringify(written.error)).toBe(true);
+  }
+  return made.data.item.id;
+}
+
+async function signedIn(
+  scope: string,
+): Promise<{ app: App; client: MarfaClient; token: string; scope: string }> {
+  const app = await registerApp(server, scope);
+  const answer = await connect(server, origin, cookie, app, scope);
+  return {
+    app,
+    client: as(answer.access_token!),
+    token: answer.access_token!,
+    scope: answer.scope!,
+  };
+}
+
+async function consentScreen(
+  app: App,
+  scope: string,
+  proof = pkce(),
+): Promise<{ html: string; consent: URL }> {
+  const landed = await sentTo(
+    server,
+    await authorize(server, authorizeQuery(app.clientId, scope, proof), cookie),
+  );
+  expect(landed?.pathname, String(landed)).toBe("/auth/consent");
+  const page = await fetch(landed!, { headers: { cookie } });
+  expect(page.status).toBe(200);
+  return { html: await page.text(), consent: landed! };
+}
+
+async function devicePage(app: App, scope: string): Promise<string> {
+  const issued = await fetch(`${server.apiUrl}/oauth/device-authorization`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: app.clientId, scope }),
+  });
+  expect(issued.status).toBe(200);
+  const { user_code } = (await issued.json()) as { user_code: string };
+  await checkDeviceCode(server.apiUrl, origin, cookie, user_code);
+  const page = await fetch(
+    `${server.apiUrl}/auth/device/consent?user_code=${encodeURIComponent(user_code)}`,
+    { headers: { cookie }, redirect: "manual" },
+  );
+  expect(page.status, page.headers.get("location") ?? "").toBe(200);
+  return page.text();
+}
+
+async function bothPages(scope: string): Promise<[string, string][]> {
+  const register = () =>
+    registerApp(server, "core.note:read", {
+      grant_types: ["authorization_code", "refresh_token", DEVICE_GRANT],
+    });
+  return [
+    ["the consent screen", (await consentScreen(await register(), scope)).html],
+    ["the device approval page", await devicePage(await register(), scope)],
+  ];
+}
+
+function rowText(html: string, title: string): string {
+  const row = readRows(html).find((one) => one.control.label === title);
+  expect(row, `a row titled ${title}`).toBeDefined();
+  return visibleText(row!.text);
+}
+
+async function namespacesRead(client: MarfaClient): Promise<string[]> {
+  const listed = await client.listItemExtensions(note);
+  expect(listed.status, JSON.stringify(listed.error)).toBe(200);
+  return listed.data.data.map((one) => one.namespace);
+}
+
+const EVERY = "Details apps keep on your items";
+const CURSOR_TITLE = "Details kept under app.cursor";
+const LATER = "Covers what exists today, and anything added later";
+
+describe("an extension scope on the approval pages", () => {
+  it("offers the wildcard and a namespace by name on both pages, in words that never say extension", async () => {
+    const scope =
+      "extension.*:read extension.*:write extension.app.cursor:write";
+    for (const [page, html] of await bothPages(scope)) {
+      expect(offeredValues(html, "scopes").sort(), page).toEqual(
+        scope.split(" ").sort(),
+      );
+      const every = rowText(html, EVERY);
+      expect(every, page).toContain(
+        "Read, change and delete details any app keeps on your items. Needs the same access to the item.",
+      );
+      expect(every, page).toContain(LATER);
+      const cursor = rowText(html, CURSOR_TITLE);
+      expect(cursor, page).toContain(
+        "Read, change and delete details kept on your items under app.cursor, whoever added them. Needs the same access to the item.",
+      );
+      expect(cursor, page).not.toContain(LATER);
+      const text = visibleText(html);
+      expect(text, page).toContain(
+        "Read and edit details apps keep on your items",
+      );
+      expect(text, page).toContain(
+        "Read and edit details kept under app.cursor",
+      );
+      expect(text.toLowerCase(), page).not.toContain("extension");
+    }
+  });
+
+  it("says of a read that it reads, on both pages", async () => {
+    for (const [page, html] of await bothPages(
+      "extension.*:read extension.app.cursor:read",
+    )) {
+      expect(rowText(html, EVERY), page).toContain(
+        "Read details any app keeps on your items. Needs access to the item.",
+      );
+      expect(rowText(html, CURSOR_TITLE), page).toContain(
+        "Read details kept on your items under app.cursor, whoever added them. Needs access to the item.",
+      );
+    }
+  });
+
+  it("says of a row another row covers that it is included there, for every kind of row, and not of one it does not cover", async () => {
+    const included = (wider: string, denied = "No Access") =>
+      `Included in “${wider}” unless that’s ${denied}.`;
+    const scope =
+      "*:read core.note:write app.*:read edge.*:read edge.about:read " +
+      "extension.*:read extension.app.cursor:write metadata:read " +
+      "metadata.types:write profile:read profile.email:read";
+    const titled = await owner.getType("core.note");
+    expect(titled.ok, JSON.stringify(titled.error)).toBe(true);
+    const about = (await owner.listEdgeTypes()).data.data.find(
+      (one) => one.id === "about",
+    );
+    for (const [page, html] of await bothPages(scope)) {
+      for (const [title, line] of [
+        [String(titled.data.label), included("Your items")],
+        [String(about?.label), included("Links between items")],
+        [CURSOR_TITLE, included(EVERY)],
+        ["Custom data types", included("Definitions on your server")],
+        ["Email address", included("Your profile", "Don’t Allow")],
+      ] as const) {
+        const row = readRows(html).find(
+          (one) => one.control.label === title && one.control.name === "scopes",
+        );
+        expect(visibleText(row?.text ?? ""), `${page}: ${title}`).toContain(
+          line,
+        );
+      }
+      for (const title of [
+        "Your items",
+        "Every app’s own data",
+        "Links between items",
+        EVERY,
+      ]) {
+        expect(rowText(html, title), `${page}: ${title}`).not.toContain(
+          "Included in",
+        );
+      }
+    }
+  });
+});
+
+describe("what an extension scope gives", () => {
+  it("reaches one namespace by its name, and no other", async () => {
+    const { client, scope } = await signedIn(
+      "core.note:write extension.app.cursor:write",
+    );
+    expect(scope).toBe("core.note:write extension.app.cursor:write");
+    expect(await namespacesRead(client)).toEqual([CURSOR]);
+    const read = await client.getItem(note);
+    expect(read.data.metadata.extensions).toEqual({
+      [CURSOR]: { kept: CURSOR },
+    });
+    const written = await client.setItemExtension(note, CURSOR, {
+      kept: CURSOR,
+    });
+    expect(written.status, JSON.stringify(written.error)).toBe(200);
+    expect(written.data.data.map((one) => one.namespace)).toEqual([CURSOR]);
+    const refused = await client.setItemExtension(note, NOTES_APP, { x: 1 });
+    expect(refused.status).toBe(403);
+    expect(refused.error?.error.details?.grant).toEqual({
+      kind: "extension",
+      name: NOTES_APP,
+      level: "write",
+    });
+    const exported = await client.exportItems({ type: "core.note" });
+    const line = exported.data
+      .trim()
+      .split("\n")
+      .map((one) => JSON.parse(one) as { item: { id: string } })
+      .find((one) => one.item.id === note) as unknown as {
+      metadata: { extensions: Record<string, unknown> };
+    };
+    expect(Object.keys(line.metadata.extensions)).toEqual([CURSOR]);
+  });
+
+  it("reads every namespace through the wildcard, one no scope can name included, and writes none through a read", async () => {
+    const { client } = await signedIn("core.note:write extension.*:read");
+    expect(await namespacesRead(client)).toEqual(
+      [CURSOR, NOTES_APP, UNNAMEABLE].sort(),
+    );
+    for (const refused of [
+      await client.setItemExtension(note, CURSOR, { x: 1 }),
+      await client.deleteItemExtension(note, CURSOR),
+    ]) {
+      expect(refused.status).toBe(403);
+    }
+    // The witness: the wildcard at write deletes and writes.
+    const other = await noteWith([CURSOR]);
+    const writer = (await signedIn("core.note:write extension.*:write")).client;
+    const written = await writer.setItemExtension(
+      other,
+      encodeURIComponent(UNNAMEABLE),
+      { x: 1 },
+    );
+    expect(written.status, JSON.stringify(written.error)).toBe(200);
+    const deleted = await writer.deleteItemExtension(other, CURSOR);
+    expect(deleted.status, JSON.stringify(deleted.error)).toBe(200);
+    expect(deleted.data.data.map((one) => one.namespace)).toEqual([UNNAMEABLE]);
+  });
+
+  it("answers an item its scopes do not read as a missing item, whatever extension scope it holds", async () => {
+    const { client } = await signedIn("core.bookmark:read extension.*:read");
+    for (const answer of [
+      await client.listItemExtensions(note),
+      await client.getItemExtension(note, CURSOR),
+      await client.getItem(note),
+    ]) {
+      expect(answer.status).toBe(404);
+      expect(answer.error?.error.code).toBe("item_not_found");
+    }
+    // The witness: the same scope reads the namespace beside the item's type.
+    const reader = (await signedIn("core.note:read extension.*:read")).client;
+    expect((await reader.getItemExtension(note, CURSOR)).status).toBe(200);
+  });
+
+  it("gives an app that holds every item and no extension scope none", async () => {
+    const { client } = await signedIn("*:write app.*:write content:write");
+    expect(await namespacesRead(client)).toEqual([]);
+    expect((await client.getItemExtension(note, CURSOR)).status).toBe(403);
+  });
+
+  it("grants the wildcard and a name beside it as each is chosen", async () => {
+    const scope = "core.note:write extension.*:write extension.app.cursor:read";
+    const levels = async (client: MarfaClient, namespace: string) => {
+      const read = await client.getItemExtension(note, namespace);
+      const write = await client.setItemExtension(note, namespace, {
+        kept: namespace,
+      });
+      return write.status === 200
+        ? "write"
+        : read.status === 200
+          ? "read"
+          : "none";
+    };
+    for (const [chosen, cursor, other] of [
+      [["extension.*:write"], "write", "write"],
+      [["extension.app.cursor:read"], "read", "none"],
+      [["extension.*:write", "extension.app.cursor:read"], "read", "write"],
+      [[], "none", "none"],
+    ] as const) {
+      const app = await registerApp(server, scope);
+      const proof = pkce();
+      const { html, consent } = await consentScreen(app, scope, proof);
+      expect(defaultSubmission(html, "scopes").sort()).toEqual(
+        scope.split(" ").sort(),
+      );
+      const sent = await decide(
+        server,
+        origin,
+        cookie,
+        consent,
+        true,
+        ["core.note:write", ...chosen],
+        [],
+        heldOn(html),
+      );
+      const answer = await exchange(server, {
+        grant_type: "authorization_code",
+        code: sent?.searchParams.get("code") ?? "",
+        redirect_uri: CALLBACK,
+        code_verifier: proof.verifier,
+        client_id: app.clientId,
+      });
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+      const client = as(answer.body.access_token!);
+      const label = chosen.join(" ") || "neither";
+      expect(await levels(client, CURSOR), label).toBe(cursor);
+      expect(await levels(client, NOTES_APP), label).toBe(other);
+    }
+  });
+});
+
+describe("the form of an extension scope", () => {
+  it("drops an extension scope that names no namespace a scope can name", async () => {
+    const longest = `extension.${"n".repeat(128)}:read`;
+    const kept = [
+      "core.note:read",
+      "extension.App_1.two-three:read",
+      "extension.core.notes:read",
+      longest,
+    ];
+    const malformed = [
+      "extension:read",
+      "extension.:read",
+      "extension.app.cursor.*:read",
+      "extension.app.*:write",
+      "extension.a..b:read",
+      "extension.caf%C3%A9:read",
+      "extension.my+notes:read",
+      "extension.core:read",
+      "extension.marfa:write",
+      "extension.system:read",
+      `extension.${"n".repeat(129)}:read`,
+    ];
+    const app = await registerApp(server, "core.note:read");
+    const { consent } = await consentScreen(
+      app,
+      [...kept, ...malformed].join(" "),
+    );
+    expect(consent.searchParams.get("scope")).toBe(kept.join(" "));
+  });
+
+  it("publishes the wildcard and no namespace by name", async () => {
+    // The witness: a named namespace is granted and in use.
+    const { client } = await signedIn(
+      "core.note:read extension.app.cursor:read",
+    );
+    expect(await namespacesRead(client)).toEqual([CURSOR]);
+    const { scopes_supported } = (await (
+      await fetch(`${server.apiUrl}/.well-known/oauth-authorization-server`)
+    ).json()) as { scopes_supported: string[] };
+    expect(
+      scopes_supported.filter((one) => one.startsWith("extension")).sort(),
+    ).toEqual(["extension.*:read", "extension.*:write"]);
+  });
+});
+
+const EVERY_MAP = {
+  type_permissions: { "*": "write" },
+  extension_permissions: { "*": "write" },
+  edge_permissions: { "*": "write" },
+  metadata_permissions: { "*": "write" },
+  profile_permissions: { "*": "write" },
+} as const;
+const EVERY_MAP_SCOPES =
+  "*:write app.*:write edge.*:write extension.*:write metadata:write profile:write profile.username:write keys.mint";
+
+function mint(client: MarfaClient, body: Record<string, unknown>) {
+  return client.createKey({
+    label: "made by an app",
+    source: `made-${randomUUID()}`,
+    ...body,
+  } as never);
+}
+
+describe("the keys of an app that holds extension access", () => {
+  it("makes a key with every map at its widest for a sign-in that holds every map", async () => {
+    const { client } = await signedIn(EVERY_MAP_SCOPES);
+    const made = await mint(client, EVERY_MAP);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    expect(made.data).toMatchObject(EVERY_MAP);
+    expect(await namespacesRead(as(made.data.key))).toHaveLength(3);
+
+    // A sign-in from before the scope could be asked for holds the rest.
+    const before = await signedIn(
+      EVERY_MAP_SCOPES.replace("extension.*:write ", ""),
+    );
+    const refused = await mint(before.client, EVERY_MAP);
+    expect(refused.status).toBe(403);
+    expect(refused.error?.error.message).toBe(
+      'This reaches "Read and edit details apps keep on your items" (extension.*:write), which you do not hold. Ask for less, or sign in again asking for it.',
+    );
+    expect(refused.error?.error.details).toMatchObject({
+      required_scope: "extension.*:write",
+      grant: { kind: "extension", name: "*", level: "write" },
+    });
+  });
+
+  it("makes a key for the namespace a scope names, and no other", async () => {
+    const { client } = await signedIn(
+      "core.note:read extension.app.cursor:read keys.mint",
+    );
+    const asking = (extensions: Record<string, string>) =>
+      mint(client, {
+        type_permissions: { "core.note": "read" },
+        extension_permissions: extensions,
+      });
+    const made = await asking({ [CURSOR]: "read" });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    expect(await namespacesRead(as(made.data.key))).toEqual([CURSOR]);
+    for (const [extensions, scope] of [
+      [{ [CURSOR]: "write" }, "extension.app.cursor:write"],
+      [{ [NOTES_APP]: "read" }, "extension.notes-app:read"],
+      [{ "*": "read" }, "extension.*:read"],
+      [{ [UNNAMEABLE]: "read" }, "extension.*:read"],
+      [{ café: "read" }, "extension.*:read"],
+    ] as const) {
+      const refused = await asking(extensions);
+      expect(refused.status, scope).toBe(403);
+      expect(refused.error?.error.details?.required_scope).toBe(scope);
+    }
+  });
+
+  it("ends a key an app made once the app is narrowed below its extension map, and keeps one within it", async () => {
+    const scopes = "core.note:read extension.*:read keys.mint";
+    const { app, client } = await signedIn(scopes);
+    const holding = async (extensions: Record<string, string>) => {
+      const made = await mint(client, {
+        type_permissions: { "core.note": "read" },
+        extension_permissions: extensions,
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      return as(made.data.key);
+    };
+    const wide = await holding({ "*": "read" });
+    const cursor = await holding({ [CURSOR]: "read" });
+    const bare = await holding({});
+    expect((await wide.getCurrentKey()).status).toBe(200);
+
+    const headers = {
+      authorization: `Bearer ${server.managementKey}`,
+      "content-type": "application/json",
+    };
+    const grants = (await (
+      await fetch(`${server.apiUrl}/grants`, { headers })
+    ).json()) as {
+      data: { id: string; client_id: string; scopes: string[] }[];
+    };
+    const grant = grants.data.find((one) => one.client_id === app.clientId)!;
+    const narrowed = await fetch(`${server.apiUrl}/grants/${grant.id}`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({
+        scopes: ["core.note:read", "extension.app.cursor:read", "keys.mint"],
+        expected_scopes: grant.scopes,
+      }),
+    });
+    expect(narrowed.status, await narrowed.text()).toBe(200);
+    expect((await wide.getCurrentKey()).status).toBe(401);
+    expect(await namespacesRead(cursor)).toEqual([CURSOR]);
+    expect((await bare.getCurrentKey()).status).toBe(200);
+  });
+
+  it("leaves a key an app made its extension map once the app is disconnected", async () => {
+    const { app, client, token } = await signedIn(
+      "core.note:read extension.app.cursor:read keys.mint",
+    );
+    const made = await mint(client, {
+      type_permissions: { "core.note": "read" },
+      extension_permissions: { [CURSOR]: "read" },
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const headers = { authorization: `Bearer ${server.managementKey}` };
+    const grants = (await (
+      await fetch(`${server.apiUrl}/grants`, { headers })
+    ).json()) as { data: { id: string; client_id: string }[] };
+    const grant = grants.data.find((one) => one.client_id === app.clientId)!;
+    const ended = await fetch(`${server.apiUrl}/grants/${grant.id}`, {
+      method: "DELETE",
+      headers,
+    });
+    expect(ended.status).toBe(200);
+    // The witness: the app itself is out.
+    expect((await as(token).listItemExtensions(note)).status).toBe(401);
+    expect(await namespacesRead(as(made.data.key))).toEqual([CURSOR]);
+  });
+});

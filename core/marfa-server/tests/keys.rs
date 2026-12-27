@@ -263,7 +263,7 @@ async fn a_mint_wider_than_its_maker_is_refused_for_types_edges_metadata_profile
 }
 
 #[tokio::test]
-async fn a_map_with_a_bad_level_names_each_entry() {
+async fn a_map_with_a_bad_name_or_level_names_each_entry() {
     let instance = Instance::start(&[]).await;
     let refused = instance
         .local(
@@ -288,10 +288,56 @@ async fn a_map_with_a_bad_level_names_each_entry() {
         paths,
         [
             "/type_permissions/core.note",
+            "/type_permissions/Not A Type",
             "/type_permissions/core.task",
             "/edge_permissions/about",
         ]
     );
+}
+
+#[tokio::test]
+async fn a_key_stored_with_a_name_no_type_can_have_keeps_working_and_an_update_leaves_its_map() {
+    let instance = Instance::start(&[]).await;
+    let (id, secret) = instance
+        .key(json!({
+            "label": "old", "source": "old",
+            "type_permissions": { "core.note": "read" },
+            "permissions": ["keys.mint"],
+        }))
+        .await;
+    let stored = json!({ "Not A Type": "read", "core.note": "read", "extension.*": "write" });
+    rusqlite::Connection::open(instance._dir.path().join("marfa.db"))
+        .unwrap()
+        .execute(
+            "UPDATE api_keys SET type_permissions = ?1 WHERE id = ?2",
+            [&stored.to_string(), &id],
+        )
+        .unwrap();
+    let path = format!("/keys/{id}");
+    let listed = instance
+        .call(&secret, Method::GET, "/items?type=core.note", None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    let relabeled = instance
+        .call(
+            &secret,
+            Method::PATCH,
+            &path,
+            Some(json!({ "label": "new" })),
+        )
+        .await;
+    assert_eq!(relabeled.status, StatusCode::OK, "{}", relabeled.body);
+    assert_eq!(relabeled.body["type_permissions"], stored);
+    assert_eq!(relabeled.body["extension_permissions"], json!({}));
+    let named = instance
+        .call(
+            &secret,
+            Method::PATCH,
+            &path,
+            Some(json!({ "type_permissions": stored })),
+        )
+        .await;
+    assert_eq!(named.code(), "validation_error", "{}", named.body);
 }
 
 #[tokio::test]

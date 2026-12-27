@@ -104,6 +104,7 @@ pub enum Reach {
     Type,
     Content,
     Edge,
+    Extension,
     Metadata,
     Profile,
 }
@@ -128,6 +129,8 @@ pub struct LevelRow {
     pub covers: Vec<String>,
     pub nothing_there: bool,
     pub yes_or_no: bool,
+    /// The patterns of the rows that give this row's access when it is itself at its lowest.
+    pub within: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -292,6 +295,7 @@ fn level_of(literal: &str) -> Option<(Reach, &str, Verb)> {
         Scope::Type { verb, .. } => (Reach::Type, verb),
         Scope::Content(verb) => (Reach::Content, verb),
         Scope::Edge { verb, .. } => (Reach::Edge, verb),
+        Scope::Extension { verb, .. } => (Reach::Extension, verb),
         Scope::Metadata { verb, .. } => (Reach::Metadata, verb),
         Scope::Profile { verb, .. } => (Reach::Profile, verb),
         Scope::Permission(_) | Scope::OfflineAccess => return None,
@@ -377,7 +381,24 @@ fn row_for(ask: &Ask, held: &ScopeSet) -> Option<LevelRow> {
         covers: Vec::new(),
         nothing_there: false,
         yes_or_no: ask.reach == Reach::Profile && top == Level::Read,
+        within: Vec::new(),
     })
+}
+
+fn wider_rows(ask: &Ask, asked: &[Ask], held: &ScopeSet) -> Vec<String> {
+    let read = format!("{}:{}", ask.pattern, Verb::Read.word());
+    asked
+        .iter()
+        .filter(|wider| {
+            wider.pattern != ask.pattern
+                && level_held(held, &wider.pattern) == Level::None
+                && [&wider.read, &wider.write]
+                    .into_iter()
+                    .flatten()
+                    .any(|literal| covers(&[literal.as_str()].into_iter().collect(), &read))
+        })
+        .map(|wider| wider.pattern.clone())
+        .collect()
 }
 
 fn offers_types(literal: &str) -> bool {
@@ -567,12 +588,14 @@ pub fn build(client: &Client, request: &Request<'_>) -> Offer {
     let mut data = Vec::new();
     let mut profile = Vec::new();
     let mut offers_edit = false;
-    for ask in asks(named) {
-        let Some(mut row) = row_for(&ask, held) else {
+    let asked = asks(named);
+    for ask in &asked {
+        let Some(mut row) = row_for(ask, held) else {
             continue;
         };
-        if is_wide(&ask) {
-            row.types = type_rows(&ask, request);
+        row.within = wider_rows(ask, &asked, held);
+        if is_wide(ask) {
+            row.types = type_rows(ask, request);
         }
         offers_edit |= matches!(ask.reach, Reach::Type | Reach::Content)
             && row
@@ -815,8 +838,9 @@ mod tests {
 
     use super::super::client::{GrantType, Registration, ResponseType};
     use super::super::redirect::AppKind;
-    use super::super::scope::{Narrowed, Registries, combined, first_uncovered};
+    use super::super::scope::{Narrowed, Registries, combined, first_uncovered, to_grants};
     use super::*;
+    use crate::app::access::Axis;
 
     const CHOOSABLE: [&str; 3] = ["core.bookmark", "core.note", "user.recipe"];
 
@@ -1151,6 +1175,86 @@ mod tests {
         assert!(offer("profile.email:read", "").profile[0].yes_or_no);
         assert!(!offer("profile:read profile:write", "").profile[0].yes_or_no);
         assert!(!offer("edge.*:read", "").data[0].yes_or_no);
+    }
+
+    #[test]
+    fn a_row_names_each_wider_row_that_still_gives_its_access() {
+        let within = |named: &str, held: &str| -> Vec<String> {
+            let offered = offer(named, held);
+            offered
+                .data
+                .iter()
+                .chain(&offered.profile)
+                .map(|row| format!("{} < {}", row.pattern, row.within.join(" ")))
+                .collect()
+        };
+        assert_eq!(
+            within("extension.*:write extension.app.cursor:read", ""),
+            ["extension.* < ", "extension.app.cursor < extension.*"]
+        );
+        assert_eq!(
+            within("extension.app.cursor:write extension.*:read", ""),
+            ["extension.app.cursor < extension.*", "extension.* < "]
+        );
+        assert_eq!(
+            within(
+                "*:read core.*:read core.note:write app.*:read edge.*:read",
+                ""
+            ),
+            [
+                "* < ",
+                "core.* < *",
+                "core.note < * core.*",
+                "app.* < ",
+                "edge.* < "
+            ]
+        );
+        assert_eq!(
+            within(
+                "profile:read profile.email:read metadata:read metadata.types:write",
+                ""
+            ),
+            [
+                "metadata < ",
+                "metadata.types < metadata",
+                "profile < ",
+                "profile.email < profile"
+            ]
+        );
+        // A wider row the app holds a read of cannot go to No Access.
+        assert_eq!(
+            within(
+                "extension.*:write extension.app.cursor:write",
+                "extension.*:read"
+            ),
+            ["extension.* < ", "extension.app.cursor < "]
+        );
+    }
+
+    #[test]
+    fn a_namespace_and_the_wildcard_beside_it_are_each_granted_as_chosen() {
+        let named = "extension.*:write extension.app.cursor:read";
+        for (chosen, cursor, other) in [
+            (&["extension.*:write"][..], Level::Write, Level::Write),
+            (&["extension.app.cursor:read"][..], Level::Read, Level::None),
+            (
+                &["extension.*:write", "extension.app.cursor:read"][..],
+                Level::Read,
+                Level::Write,
+            ),
+        ] {
+            let Decision::Approved(scopes) = decide(named, "", &post(chosen)) else {
+                panic!("{chosen:?} was not approved");
+            };
+            let map = to_grants(&scopes).map(Axis::Extension).clone();
+            assert_eq!(
+                Axis::Extension.level(&map, "app.cursor"),
+                cursor,
+                "{chosen:?}"
+            );
+            assert_eq!(Axis::Extension.level(&map, "other"), other, "{chosen:?}");
+        }
+        assert_eq!(decide(named, "", &post(&[])), Decision::Denied);
     }
 
     #[test]

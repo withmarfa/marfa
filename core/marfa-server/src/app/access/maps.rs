@@ -1,4 +1,6 @@
+use marfa_rules::grammar::type_map_name;
 use marfa_rules::pointer::token;
+use marfa_rules::validation::extension_scopable;
 use serde_json::{Value, json};
 
 use crate::app::refusal::{Refusal, Result};
@@ -277,6 +279,16 @@ impl Axis {
         }
     }
 
+    pub const fn kind(self) -> &'static str {
+        match self {
+            Axis::Type => "type",
+            Axis::Edge => "edge_type",
+            Axis::Extension => "extension",
+            Axis::Metadata => "metadata",
+            Axis::Profile => "profile",
+        }
+    }
+
     pub fn level(self, map: &Map, name: &str) -> Level {
         match self {
             Axis::Type | Axis::Edge => map.most_specific(name),
@@ -319,15 +331,21 @@ impl Axis {
 
     pub fn pattern(self, name: &str) -> String {
         match self {
-            Axis::Type | Axis::Extension => name.to_string(),
+            Axis::Type => name.to_string(),
             Axis::Edge => format!("edge.{name}"),
+            Axis::Extension => format!("extension.{name}"),
             Axis::Metadata if name == "*" => "metadata".to_string(),
             Axis::Metadata => format!("metadata.{name}"),
             Axis::Profile => format!("profile.{name}"),
         }
     }
 
+    /// A namespace no scope can name is reached through `extension.*`.
     pub fn scope(self, name: &str, level: Level) -> String {
+        let name = match self {
+            Axis::Extension if !extension_scopable(name) => "*",
+            _ => name,
+        };
         format!("{}:{}", self.pattern(name), level.word())
     }
 
@@ -345,6 +363,9 @@ impl Axis {
             Axis::Type if !matches!(word, Some("read" | "write" | "none")) => {
                 Some("The level must be read, write or none.")
             }
+            Axis::Type if !type_map_name(name).unwrap_or(false) => Some(
+                "The name must be *, a type ID such as core.note or a wildcard such as core.media.*, under a root a type can take.",
+            ),
             Axis::Profile if name != "*" && !PROFILE_ROWS.contains(&name) => {
                 Some("The name must be name, username, email, avatar or *.")
             }
@@ -436,15 +457,14 @@ mod tests {
     }
 
     #[test]
-    fn a_name_no_type_has_is_kept_and_covers_nothing() {
-        let body = json!({
+    fn a_stored_name_no_type_has_covers_nothing() {
+        let held = map(json!({
             "Core.Note": "read",
             "CORE.MEDIA.*": "none",
             "core.note?": "read",
             "core.media.*?": "read",
             "core.bookmark": "read",
-        });
-        let held = Axis::Type.from_body(&body).unwrap();
+        }));
         for (name, level) in [
             ("core.bookmark", Level::Read),
             ("core.note", Level::None),
@@ -453,8 +473,7 @@ mod tests {
         ] {
             assert_eq!(Axis::Type.level(&held, name), level, "{name}");
         }
-        let withheld = json!({ "*": "read", "CORE.MEDIA.*": "none" });
-        let held = Axis::Type.from_body(&withheld).unwrap();
+        let held = map(json!({ "*": "read", "CORE.MEDIA.*": "none" }));
         assert_eq!(Axis::Type.level(&held, "core.media.photo"), Level::Read);
     }
 
@@ -591,7 +610,25 @@ mod tests {
                 Axis::Extension,
                 json!({"mine":"read"}),
                 json!({"theirs":"read"}),
-                Some("theirs:read"),
+                Some("extension.theirs:read"),
+            ),
+            (
+                Axis::Extension,
+                json!({}),
+                json!({"*":"write"}),
+                Some("extension.*:write"),
+            ),
+            (
+                Axis::Extension,
+                json!({"app.cursor":"write"}),
+                json!({"my notes":"read"}),
+                Some("extension.*:read"),
+            ),
+            (
+                Axis::Extension,
+                json!({"*":"write"}),
+                json!({"my notes":"write","caf\u{e9}":"read"}),
+                None,
             ),
         ] {
             assert_eq!(
@@ -629,7 +666,18 @@ mod tests {
             paths(Axis::Type, json!({"core.note":"superadmin"})),
             ["/type_permissions/core.note"]
         );
-        assert!(paths(Axis::Type, json!({"Core.Note":"read","core.note?":"read"})).is_empty());
+        assert_eq!(
+            paths(
+                Axis::Type,
+                json!({"Core.Note":"read","edge.x":"read","keys.*":"none","a b/c":"read","app.*":"read"})
+            ),
+            [
+                "/type_permissions/Core.Note",
+                "/type_permissions/edge.x",
+                "/type_permissions/keys.*",
+                "/type_permissions/a b~1c"
+            ]
+        );
         assert_eq!(
             paths(Axis::Type, json!({"write":["*"]})),
             ["/type_permissions/write"]

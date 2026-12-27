@@ -471,6 +471,14 @@ pub const MIGRATIONS: &[Migration] = &[
         fill: None,
         vacuum: false,
     },
+    // It only takes away what is there, so running it twice changes nothing.
+    Migration {
+        version: 52,
+        sql: include_str!("migrations/0052_extension_scopes.sql"),
+        done: None,
+        fill: None,
+        vacuum: false,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

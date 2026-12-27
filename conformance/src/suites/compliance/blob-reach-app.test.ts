@@ -1,6 +1,7 @@
 // Boots a server of its own: an app needs the instance's one owner to approve it.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
+import { archiveLines } from "../../utils/archive.js";
 import {
   approvedApp,
   bootFreshServer,
@@ -84,7 +85,7 @@ afterAll(async () => {
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 describe("a signed-in app and an extension namespace", () => {
-  it("is not served a blob named only in an extension, since no scope reaches a namespace", async () => {
+  it("is not served a blob named only in an extension without a scope for the namespace", async () => {
     const bytes = new TextEncoder().encode("named under an extension");
     const sent = await owner.uploadBlob(bytes, "text/plain");
     expect(sent.status).toBe(201);
@@ -117,6 +118,90 @@ describe("a signed-in app and an extension namespace", () => {
     const refused = await app.downloadBlob(sent.data.hash);
     expect(refused.status).toBe(404);
     expect(refused.error?.error.code).toBe("blob_not_found");
+  });
+
+  it("serves a blob named only in an extension to an app that reads the namespace and the item, and to no other", async () => {
+    const cover = await sendBlob(owner, "a cover under a namespace apps read");
+    const other = await sendBlob(owner, "a cover under another namespace");
+    const id = await noteBy(owner, "an item two namespaces sit on");
+    for (const [namespace, hash] of [
+      ["blob-reach-app.read", cover],
+      ["blob-reach-app.unread", other],
+    ] as const) {
+      const written = await owner.setItemExtension(id, namespace, { hash });
+      expect(written.ok, JSON.stringify(written.error)).toBe(true);
+    }
+    const holding = async (scopes: string[]) =>
+      new MarfaClient({
+        baseUrl: server.apiUrl,
+        apiKey: (await approvedApp(server, scopes)).token,
+      });
+    const reader = await holding([
+      "core.note:read",
+      "extension.blob-reach-app.read:read",
+    ]);
+    expect(await readingDoors(reader, cover)).toEqual(SERVED);
+    expect(await readingDoors(reader, other)).toEqual(UNKNOWN);
+    const typeless = await holding(["core.bookmark:read", "extension.*:read"]);
+    expect(await readingDoors(typeless, cover)).toEqual(UNKNOWN);
+  });
+
+  it("lends through an extension only a digest the app proved", async () => {
+    const writer = new MarfaClient({
+      baseUrl: server.apiUrl,
+      apiKey: (
+        await approvedApp(server, ["core.note:write", "extension.*:write"])
+      ).token,
+    });
+    const sent = await sendBlob(writer, "an app sent these bytes");
+    const planted = await sendBlob(owner, "the app never sent these bytes");
+    const id = await noteBy(owner, "an item an app writes under");
+    const written = await writer.setItemExtension(id, "blob-reach-app.proof", {
+      sent,
+      planted,
+    });
+    expect(written.ok, JSON.stringify(written.error)).toBe(true);
+    expect(await readingDoors(writer, sent)).toEqual(SERVED);
+    expect(await readingDoors(writer, planted)).toEqual(UNKNOWN);
+    expect((await operatorOf(server).downloadBlob(planted)).status).toBe(200);
+  });
+
+  it("lists on an app's export line the digests that lend under the namespaces it reads", async () => {
+    const lends = await sendBlob(owner, "an app's export lists this digest");
+    const hidden = await sendBlob(owner, "an app's export omits this digest");
+    const id = await noteBy(owner, "an item an app exports");
+    for (const [namespace, hash] of [
+      ["blob-reach-app.listed", lends],
+      ["blob-reach-app.omitted", hidden],
+    ] as const) {
+      const written = await owner.setItemExtension(id, namespace, { hash });
+      expect(written.ok, JSON.stringify(written.error)).toBe(true);
+    }
+    const linesOf = async (reader: MarfaClient) => {
+      const archive = await reader.exportArchive({ type: "core.note" });
+      expect(archive.status).toBe(200);
+      return archiveLines<{
+        item: { id: string };
+        lending_extensions?: Record<string, string[]>;
+      }>(archive.data, "items").find((line) => line.item.id === id);
+    };
+    const exporter = new MarfaClient({
+      baseUrl: server.apiUrl,
+      apiKey: (
+        await approvedApp(server, [
+          "core.note:read",
+          "extension.blob-reach-app.listed:read",
+        ])
+      ).token,
+    });
+    expect((await linesOf(exporter))?.lending_extensions).toEqual({
+      "blob-reach-app.listed": [lends],
+    });
+    // The witness: a key that reads both namespaces lists both.
+    expect((await linesOf(owner))?.lending_extensions).toEqual({
+      "blob-reach-app.listed": [lends],
+      "blob-reach-app.omitted": [hidden],
+    });
   });
 
   it("does not serve a blob named only in an edge's properties to an app that holds no edge scope", async () => {

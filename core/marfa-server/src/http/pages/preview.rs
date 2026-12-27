@@ -226,6 +226,7 @@ fn level_row(
         covers: Vec::new(),
         nothing_there: false,
         yes_or_no: false,
+        within: Vec::new(),
     }
 }
 
@@ -286,6 +287,19 @@ fn links() -> LevelRow {
         "edge.*",
         None,
         &[(Level::Read, "edge.*:read"), (Level::Write, "edge.*:write")],
+        Level::None,
+    )
+}
+
+fn extensions() -> LevelRow {
+    level_row(
+        Reach::Extension,
+        "extension.*",
+        None,
+        &[
+            (Level::Read, "extension.*:read"),
+            (Level::Write, "extension.*:write"),
+        ],
         Level::None,
     )
 }
@@ -402,7 +416,7 @@ fn offer() -> Offer {
 
 fn everything() -> Offer {
     Offer {
-        data: vec![all_data(), links(), definitions()],
+        data: vec![all_data(), links(), extensions(), definitions()],
         profile: vec![profile_edit_row()],
         ..offer()
     }

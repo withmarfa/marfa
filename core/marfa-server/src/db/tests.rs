@@ -3844,6 +3844,128 @@ async fn a_schema_47_database_upgrades_through_48_holding_each_open_job_to_its_g
 }
 
 #[tokio::test]
+async fn a_schema_51_database_upgrades_through_52_with_no_stored_scope_reaching_an_extension() {
+    let place = folder();
+    db_open(&options(&place.file, &MIGRATIONS[..51]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+    let conn = Connection::open(&place.file).unwrap();
+    let kept = [
+        "core.note:read",
+        "app.extension.x:read",
+        "user.extension:write",
+    ];
+    let stored = [
+        "extension.*:write",
+        kept[0],
+        "extension.widget:read",
+        kept[1],
+        kept[2],
+    ];
+    let json_of = |scopes: &[&str]| serde_json::to_string(scopes).unwrap();
+    let (json, text) = (json_of(&stored), stored.join(" "));
+    conn.execute_batch(&format!(
+        "INSERT INTO owner (id, name, username, password, created_at, updated_at) \
+         VALUES ('o', 'Owner', 'owner', 'x', 'a', 'a'); \
+         INSERT INTO oauth_clients (client_id, application_type, redirect_uris, grant_types, \
+         response_types, scopes, contacts, created_at) \
+         VALUES ('c', 'native', '[]', '[]', '[]', '{json}', '[]', 'a'), \
+                ('unread', 'native', '[]', '[]', '[]', '[]', '[]', 'a'); \
+         INSERT INTO oauth_consents (client_id, owner_id, grant_id, scopes, created_at, updated_at) \
+         VALUES ('c', 'o', 'g', '{json}', 'a', 'a'), \
+                ('unread', 'o', 'h', '\"extension.*:write', 'a', 'a'); \
+         INSERT INTO oauth_codes (digest, client_id, owner_id, session_id, authenticated_at, \
+         grant_id, redirect_uri, scopes, challenge, resources, expires_at) \
+         VALUES ('d', 'c', 'o', 's', 'a', 'g', 'r', '{json}', 'x', '[]', 'z'); \
+         INSERT INTO oauth_device_codes (device_code, user_code, client_id, scopes, destinations, \
+         status, interval_seconds, expires_at) \
+         VALUES ('d', 'u', 'c', '{json}', '[]', 'approved', 5, 'z'); \
+         INSERT INTO oauth_access_tokens (id, digest, client_id, owner_id, chain_id, \
+         authenticated_at, scopes, created_at, expires_at) \
+         VALUES ('t', 'd', 'c', 'o', 'chain', 'a', '{json}', 'a', 'z'); \
+         INSERT INTO oauth_refresh_tokens (id, digest, client_id, owner_id, chain_id, \
+         authenticated_at, scopes, created_at, expires_at) \
+         VALUES ('t', 'd', 'c', 'o', 'chain', 'a', '{json}', 'a', 'z'); \
+         INSERT INTO webhooks (id, url, events, secret, active, grant_id, starts_after, \
+         created_at, updated_at, chain_id, held_scopes) \
+         VALUES ('w', 'u', '[]', 's', 1, 'g', 0, 'a', 'a', 'chain', '{text}'), \
+                ('alone', 'u', '[]', 's', 1, 'g', 0, 'a', 'a', 'chain', 'extension.*:write'); \
+         INSERT INTO bulk_jobs (id, action, input, grant_id, status, matched, created_at, \
+         held_scopes) VALUES ('j', 'purge', '{{}}', 'g', 'queued', 1, 'a', '{text}'); \
+         INSERT INTO transfers (id, holder_kind, holder_id, holder_scopes, phase, request, \
+         file_bytes, created_at, touched_at) \
+         VALUES ('x', 'chain', 'chain', '{text}', 'reading', '{{}}', 0, 'a', 'a'); \
+         INSERT INTO items (id, type, state, tier, properties, source, occurred_at, created_at, \
+         updated_at, last_activity_at, version, schema_version, fingerprint) \
+         VALUES ('g', 'system.connection', 'active', 'library', \
+                 jsonb('{{\"kind\":\"app\",\"scopes\":{json}}}'), 's', 'a', 'a', 'a', 'a', 1, 1, x'00'), \
+                ('n', 'system.connection', 'active', 'library', \
+                 jsonb('{{\"scopes\":[\"core.note:read\"]}}'), 's', 'a', 'a', 'a', 'a', 1, 1, x'01'); \
+         DELETE FROM fingerprint_fill;"
+    ))
+    .unwrap();
+    drop(conn);
+
+    db_open(&options(&place.file, &MIGRATIONS[..52]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+
+    assert_eq!(version_of(&place.file), 52);
+    let conn = Connection::open(&place.file).unwrap();
+    let one = |sql: &str| -> String { conn.query_row(sql, [], |row| row.get(0)).unwrap() };
+    for table in [
+        "oauth_consents WHERE client_id = 'c'",
+        "oauth_codes",
+        "oauth_device_codes",
+        "oauth_access_tokens",
+        "oauth_refresh_tokens",
+    ] {
+        assert_eq!(
+            one(&format!("SELECT scopes FROM {table}")),
+            json_of(&kept),
+            "{table}"
+        );
+    }
+    for held in [
+        "held_scopes FROM webhooks WHERE id = 'w'",
+        "held_scopes FROM bulk_jobs",
+        "holder_scopes FROM transfers",
+    ] {
+        assert_eq!(one(&format!("SELECT {held}")), kept.join(" "), "{held}");
+    }
+    assert_eq!(
+        one("SELECT held_scopes FROM webhooks WHERE id = 'alone'"),
+        ""
+    );
+    // A registration holds no access: it bounds what the approval page can offer.
+    assert_eq!(
+        one("SELECT scopes FROM oauth_clients WHERE client_id = 'c'"),
+        json
+    );
+    assert_eq!(
+        one("SELECT json(properties) FROM items WHERE id = 'g'"),
+        format!(r#"{{"kind":"app","scopes":{}}}"#, json_of(&kept))
+    );
+    assert_eq!(
+        one("SELECT group_concat(id) FROM items WHERE fingerprint IS NULL"),
+        "g"
+    );
+    assert_eq!(
+        one("SELECT kind || after_seq FROM fingerprint_fill"),
+        format!(
+            "items{}",
+            conn.query_row("SELECT seq - 1 FROM items WHERE id = 'g'", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap()
+        )
+    );
+}
+
+#[tokio::test]
 async fn a_schema_48_database_upgrades_through_49_naming_the_plugin_that_registered_each_edge_type()
 {
     let place = folder();

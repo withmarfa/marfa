@@ -529,6 +529,9 @@ describe("key management", () => {
     });
     expect(widerNamespace.status).toBe(403);
     expect(widerNamespace.error?.error.code).toBe("forbidden");
+    expect(widerNamespace.error?.error.details?.required_scope).toBe(
+      `extension.${label}:read`,
+    );
   });
 
   it("names in a refused mint what it reaches in access words and its scope, and says to ask for less or use a key that holds it", async () => {
@@ -573,8 +576,8 @@ describe("key management", () => {
       ],
       [
         { extension_permissions: { "*": "write" } },
-        "Read and edit every extension",
-        "*:write",
+        "Read and edit details apps keep on your items",
+        "extension.*:write",
       ],
       [
         { metadata_permissions: { "*": "write" } },

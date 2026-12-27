@@ -150,9 +150,17 @@ fn chosen_of(row: &LevelRow, posted: Option<&[String]>) -> String {
     String::new()
 }
 
+fn denial(yes_or_no: bool) -> &'static str {
+    if yes_or_no {
+        words::DONT_ALLOW
+    } else {
+        words::level(Level::None)
+    }
+}
+
 fn option_of(choice: &Choice, selected: &str, yes_or_no: bool) -> Pick {
     let word = match (yes_or_no, choice.level) {
-        (true, Level::None) => words::DONT_ALLOW,
+        (_, Level::None) => denial(yes_or_no),
         (true, _) => words::ALLOW,
         (false, level) => words::level(level),
     };
@@ -163,12 +171,13 @@ fn option_of(choice: &Choice, selected: &str, yes_or_no: bool) -> Pick {
     }
 }
 
-struct Numbering {
+struct Numbering<'a> {
     next: usize,
     shared: Vec<Titled>,
+    drawn: Vec<&'a LevelRow>,
 }
 
-impl Numbering {
+impl Numbering<'_> {
     fn row(&mut self, row: &LevelRow, field: &str, posted: Option<&[String]>) -> Row {
         self.next += 1;
         let own = titled(row);
@@ -186,6 +195,12 @@ impl Numbering {
         } else if row.open_ended && row.types.is_empty() {
             lines.push(words::reach_line(&row.covers));
         }
+        lines.extend(
+            self.drawn
+                .iter()
+                .filter(|wider| row.within.contains(&wider.pattern))
+                .map(|wider| words::included_line(&titled(wider).title, denial(wider.yes_or_no))),
+        );
         let chosen = chosen_of(row, posted);
         let mut options: Vec<Pick> = row
             .choices
@@ -397,14 +412,18 @@ pub fn consent(view: &Consent) -> Result<Page> {
         Answering::Device(code) => ("/auth/device/consent", "user_code", code.as_str()),
     };
     let offer = &view.offer;
-    let shared: Vec<Titled> = offer
-        .data
+    let drawn: Vec<&LevelRow> = offer.data.iter().chain(&offer.profile).collect();
+    let shared: Vec<Titled> = drawn
         .iter()
-        .chain(&offer.profile)
+        .copied()
         .flat_map(|row| std::iter::once(row).chain(&row.types))
         .map(titled)
         .collect();
-    let mut numbering = Numbering { next: 0, shared };
+    let mut numbering = Numbering {
+        next: 0,
+        shared,
+        drawn,
+    };
     let again = view.again.as_ref();
     let scopes = again.map(|post| post.scopes.as_slice());
     let data: Vec<DataRow> = offer

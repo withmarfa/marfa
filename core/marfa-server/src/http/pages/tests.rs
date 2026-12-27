@@ -836,6 +836,7 @@ mod consent_pages {
             covers: Vec::new(),
             nothing_there: false,
             yes_or_no: reach == Reach::Profile && levels.len() == 1,
+            within: Vec::new(),
         }
     }
 
@@ -1258,6 +1259,48 @@ mod consent_pages {
         assert!(html.contains(
             "<option value=\"profile:read\" selected>Allow</option><option value=\"\">Don’t Allow</option>"
         ));
+    }
+
+    #[test]
+    fn a_row_a_wider_one_covers_says_so_in_the_words_that_row_is_refused_with() {
+        let mut wide = offer();
+        let mut cursor = row(
+            Reach::Extension,
+            "extension.app.cursor",
+            None,
+            &[(Level::Read, "extension.app.cursor:read")],
+        );
+        cursor.within = vec!["extension.*".into()];
+        wide.data = vec![
+            row(
+                Reach::Extension,
+                "extension.*",
+                None,
+                &[(Level::Write, "extension.*:write")],
+            ),
+            cursor,
+        ];
+        let mut email = row(
+            Reach::Profile,
+            "profile.email",
+            None,
+            &[(Level::Read, "profile.email:read")],
+        );
+        email.within = vec!["profile".into()];
+        wide.profile.push(email);
+        let html = without_code(&page_of(Answering::Authorization("q".into()), wide));
+        for line in [
+            "Included in “Details apps keep on your items” unless that’s No Access.",
+            "Included in “Your profile” unless that’s Don’t Allow.",
+        ] {
+            assert_eq!(html.matches(line).count(), 1, "{line}: {html}");
+        }
+        assert_eq!(html.matches("Included in").count(), 2);
+        assert_eq!(
+            html.matches("Covers what exists today, and anything added later")
+                .count(),
+            1
+        );
     }
 
     #[test]
