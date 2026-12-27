@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::fields::Own;
 use super::state::{Bound, Line};
 use crate::error::CoreError;
-use crate::model::ItemState;
+use crate::model::{Item, ItemState};
 use crate::store::Cached;
 
 // folder-documents/old-buffer-edges: what a buffer of an item read from this folder could show.
@@ -258,6 +258,9 @@ pub struct TagRecord {
     // folder-documents/old-buffer-state: the states a pull or a save moved the item away from under the proven line.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     states: Vec<ItemState>,
+    // The line under which the file's type, tier and time are the person's change whatever is proven, until a save sends them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asked: Option<i64>,
 }
 
 impl TagRecord {
@@ -267,6 +270,7 @@ impl TagRecord {
             proof: Proof::next(None, floor, line, &[], &own.tags),
             agreed: own,
             states: Vec::new(),
+            asked: None,
         }
     }
 
@@ -277,6 +281,7 @@ impl TagRecord {
             proof,
             agreed: own,
             states,
+            asked: None,
         }
     }
 
@@ -299,11 +304,16 @@ impl TagRecord {
             proof,
             agreed: own,
             states,
+            asked: None,
         }
     }
 
     pub fn at(&self, line: Option<i64>) -> Option<&Moved<String>> {
         self.proof.at(line)
+    }
+
+    pub fn asks(&self, line: Option<i64>) -> bool {
+        line.is_some() && self.asked == line
     }
 
     pub fn states_at(&self, line: Option<i64>) -> Option<&[ItemState]> {
@@ -321,6 +331,7 @@ impl TagRecord {
             },
             proof,
             agreed: self.agreed.clone(),
+            asked: None,
         }
     }
 
@@ -329,6 +340,7 @@ impl TagRecord {
             proof: self.proof.unproven(),
             agreed: self.agreed.clone(),
             states: Vec::new(),
+            asked: None,
         }
     }
 
@@ -349,6 +361,7 @@ impl TagRecord {
             proof: self.proof.joined(&other.proof),
             agreed: high.agreed.clone(),
             states: Vec::new(),
+            asked: None,
         }
     }
 
@@ -566,6 +579,7 @@ fn folded(owns: Vec<Schema21>, alone: bool) -> Option<TagRecord> {
         } else {
             Vec::new()
         },
+        asked: None,
     })
 }
 
@@ -796,6 +810,36 @@ pub fn keep(conn: &Connection, item_id: &str, shown: &Shown) -> Result<(), CoreE
         rusqlite::params![item_id, record],
     )?;
     Ok(())
+}
+
+// Has what a file at `line` says of each of `item`'s own fields that `asks` names count as the person's change of what the item holds now.
+pub(super) fn ask_again(
+    conn: &Connection,
+    item: &Item,
+    line: Option<i64>,
+    asks: impl Fn(&str) -> bool,
+) -> Result<(), CoreError> {
+    let [r#type, tier, occurred_at] = ["type", "tier", "occurred_at"].map(asks);
+    let Some(line) = line.filter(|_| r#type || tier || occurred_at) else {
+        return Ok(());
+    };
+    let held = Own::of(item);
+    let mut record = shown(conn, &item.id)?.unwrap_or_default();
+    let mut tags = record
+        .tags
+        .unwrap_or_else(|| TagRecord::first(Some(line), line, held.clone()));
+    tags.asked = Some(line);
+    if r#type {
+        tags.agreed.r#type = held.r#type;
+    }
+    if tier {
+        tags.agreed.tier = held.tier;
+    }
+    if occurred_at {
+        tags.agreed.occurred_at = held.occurred_at;
+    }
+    record.tags = Some(tags);
+    keep(conn, &item.id, &record)
 }
 
 /// Puts back the record a write that did not land replaced.

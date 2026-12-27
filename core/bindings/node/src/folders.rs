@@ -245,6 +245,32 @@ pub struct ConfirmedFolder {
     pub refused: Vec<UnsureFile>,
 }
 #[napi(object)]
+pub struct ConflictedFile {
+    pub path: String,
+    pub item: String,
+    pub reason: String,
+}
+/// Which text settles a file in conflict.
+#[napi(string_enum = "snake_case")]
+pub enum ConflictText {
+    /// The item's. The file's own text is kept, and `kept` lists it.
+    Item,
+    /// The file's, sent in place of the item's.
+    File,
+}
+/// `kept` is the path that holds the file's own text, where the item's took its place. `waits` is what a later sync still does for the file, and why.
+#[napi(object)]
+pub struct ConflictSettled {
+    pub path: String,
+    pub kept: Option<String>,
+    pub waits: Option<String>,
+}
+#[napi(object)]
+pub struct ConflictsSettled {
+    pub settled: Vec<ConflictSettled>,
+    pub not_settled: Vec<UnsureFile>,
+}
+#[napi(object)]
 pub struct HeldFile {
     pub path: String,
     pub item: String,
@@ -558,6 +584,32 @@ impl Folders {
             dir,
             paths,
             settle: marfa_core::Settle::Keep { write_back },
+            server: self.server.clone(),
+            failed: None,
+        })
+    }
+
+    /// Lists the files in conflict in path order, even while a watch holds the folder.
+    #[napi(ts_return_type = "Promise<Array<ConflictedFile>>")]
+    pub fn conflicts(&self, dir: String) -> AsyncTask<ReadConflicts> {
+        AsyncTask::new(ReadConflicts { dir, failed: None })
+    }
+
+    /// Settles the named files in conflict with the text the person chose, and changes no other file.
+    #[napi(ts_return_type = "Promise<ConflictsSettled>")]
+    pub fn settle_conflicts(
+        &self,
+        dir: String,
+        paths: Vec<String>,
+        text: ConflictText,
+    ) -> AsyncTask<SettleConflicts> {
+        AsyncTask::new(SettleConflicts {
+            dir,
+            paths,
+            text: match text {
+                ConflictText::Item => marfa_core::ConflictText::Item,
+                ConflictText::File => marfa_core::ConflictText::File,
+            },
             server: self.server.clone(),
             failed: None,
         })
@@ -1327,6 +1379,68 @@ impl Task for SettleHeld {
     }
     fn resolve(&mut self, _: Env, report: Self::Output) -> Result<Self::JsValue> {
         Ok(report)
+    }
+}
+
+pub struct ReadConflicts {
+    dir: String,
+    failed: Option<CoreError>,
+}
+#[napi]
+impl Task for ReadConflicts {
+    type Output = Vec<ConflictedFile>;
+    type JsValue = Vec<ConflictedFile>;
+    fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+        Err(rejected(env, self.failed.take(), error, &self.dir))
+    }
+    fn compute(&mut self) -> Result<Self::Output> {
+        let listed = |file: marfa_core::ConflictedFile| ConflictedFile {
+            path: file.path,
+            item: file.item,
+            reason: file.reason,
+        };
+        marfa_core::Folder::conflicts_of(&self.dir)
+            .map(|files| files.into_iter().map(listed).collect())
+            .map_err(|error| record(&mut self.failed, error))
+    }
+    fn resolve(&mut self, _: Env, files: Self::Output) -> Result<Self::JsValue> {
+        Ok(files)
+    }
+}
+
+pub struct SettleConflicts {
+    dir: String,
+    paths: Vec<String>,
+    text: marfa_core::ConflictText,
+    server: Option<marfa_core::Server>,
+    failed: Option<CoreError>,
+}
+#[napi]
+impl Task for SettleConflicts {
+    type Output = marfa_core::ConflictsSettled;
+    type JsValue = ConflictsSettled;
+    fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+        Err(rejected(env, self.failed.take(), error, &self.dir))
+    }
+    fn compute(&mut self) -> Result<Self::Output> {
+        working(&self.dir, self.server.clone())
+            .and_then(|folder| folder.settle_conflicts(&self.paths, self.text))
+            .map_err(|error| record(&mut self.failed, error))
+    }
+    fn resolve(&mut self, _: Env, done: Self::Output) -> Result<Self::JsValue> {
+        let settled = |file: marfa_core::ConflictSettled| ConflictSettled {
+            path: file.path,
+            kept: file.kept,
+            waits: file.waits,
+        };
+        let left = |file: marfa_core::folder::Unsure| UnsureFile {
+            path: file.path,
+            reason: file.reason,
+        };
+        Ok(ConflictsSettled {
+            settled: done.settled.into_iter().map(settled).collect(),
+            not_settled: done.not_settled.into_iter().map(left).collect(),
+        })
     }
 }
 

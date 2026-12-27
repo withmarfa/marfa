@@ -396,11 +396,11 @@ When a conflicted copy a device asked for under `folder-files/unproven-copy-boun
 
 ### `folder-files/unproven-copy-refused`
 
-If the server refuses the conflicted copy a device asks for under `folder-files/unproven-copy-bound`, then a device MUST keep the file bound to the ID it recorded for the copy, asking for no other copy and making no new item of the file.
+If the server refuses the conflicted copy a device asks for under `folder-files/unproven-copy-bound`, then a device MUST keep the file bound to the ID it recorded for the copy, asking for no other copy and making no new item of the file, until the person settles the file (`folder-sync/conflict-use-item`, `folder-sync/conflict-use-file`) or deletes it (`folder-files/unproven-copy-deleted`).
 
 **Reason:** the content stays a blocked write (`device/conflicted-copy-refused`), and a release asks for the copy again under the same ID with a fresh idempotency key (`device/conflicted-copy-released`).
 
-**Tests:** `device/folders-unproven.test.ts › keeps the file bound to its copy when the server refuses the copy, and asks for no other`.
+**Tests:** `device/folders-unproven.test.ts › keeps the file bound to its copy when the server refuses the copy, and asks for no other`, `device/folders-second-save-live.test.ts › settles a file whose conflicted copy the server refused: %s`.
 
 ### `folder-files/unproven-copy-withdrawn`
 
@@ -516,11 +516,11 @@ When a device judges a file it holds under `folder-files/unproven-held` and the 
 
 ### `folder-files/unproven-copy-deleted`
 
-When a file bound to a conflicted copy under `folder-files/unproven-copy-bound` is gone before the device sent the request for the copy, a device MUST withdraw the request and its placement, sending nothing for the original or the copy.
+When a file bound to a conflicted copy under `folder-files/unproven-copy-bound` is gone before the device sent the request for the copy, or after the server refused the request, a device MUST withdraw the request and its placement, sending nothing for the original or the copy.
 
-**Reason:** the copy holds nothing but what the person deleted, and the original was never changed. A request the device sent and has no answer for may have made the copy, so it is kept; once the copy lands, a delete of its file is a delete of the copy, which goes to the bin with its text, and the original is never put in the bin.
+**Reason:** the copy holds nothing but what the person deleted, and the original was never changed. A request the server refused would otherwise wait with no file to settle it, and a copy that an earlier send of it made stays an item of its own. A request the device sent and has no answer for may have made the copy, so it is kept; once the copy lands, a delete of its file is a delete of the copy, which goes to the bin with its text, and the original is never put in the bin.
 
-**Tests:** `device/folders-unproven-restores.test.ts › withdraws the copy of a file deleted before its request was sent, and moves nothing to the bin`, `› keeps the copy of a file deleted after its request went unanswered, which the server may have made, and moves nothing to the bin`.
+**Tests:** `device/folders-unproven-restores.test.ts › withdraws the copy of a file deleted before its request was sent, and moves nothing to the bin`, `› keeps the copy of a file deleted after its request went unanswered, which the server may have made, and moves nothing to the bin`, `device/folders-second-save-live.test.ts › asks no more for a conflicted copy the server refused once its file is deleted, and writes the item's file again`.
 
 ### `folder-files/unproven-held-moved`
 
@@ -1392,7 +1392,7 @@ If another file takes the path of the folder's settings file while a device puts
 
 ### `folder-files/write-kept-reported`
 
-When a device keeps a person's file beside its path or under a name of the form `.marfa-kept-<id>.tmp`, a device MUST report that file in `flagged` with the flag `kept`.
+When a device keeps a person's file beside its path or under a name of the form `.marfa-kept-<id>.tmp`, other than a text it keeps under `folder-sync/conflict-use-item-kept`, a device MUST report that file in `flagged` with the flag `kept`.
 
 **Tests:** `device/folders-contract-extra-c.test.ts › keeps a second save made as the first goes back beside the file, and reports it`, `device/folders-contract-extra-c.test.ts › keeps and reports a file under a name kept for a file moved out of its path, while cleaning an abandoned one`, `device/folders-contract-extra-c.test.ts › keeps a second save of the folder's settings file in the folder's root, and reports it`, `device/folders-contract-extra-c.test.ts › keeps the file it moved out, and does not bring it back, where the person deleted the file a cut-off pull left`, `device/folders-contract-extra-c.test.ts › keeps a second save under its kept name where no numbered name beside the file is free, and reports it`.
 
