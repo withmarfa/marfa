@@ -156,6 +156,28 @@ pub(crate) fn forget_refused_older(conn: &Connection) -> Result<(), CoreError> {
 // `device/refill-sweep-link-answered`
 const SWEEP_KEPT: &str = "sweep_kept/";
 
+fn sweep_kept(subject: Subject, id: &str) -> String {
+    let subject = match subject {
+        Subject::Item => "item",
+        Subject::Edge => "edge",
+    };
+    format!("{SWEEP_KEPT}{subject}/{id}")
+}
+
+/// Whether a refill found that the server no longer lists the row and nothing has brought it since (`device/read-back-missing-kept`).
+pub(super) fn left_by_a_sweep(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+) -> Result<bool, CoreError> {
+    Ok(meta_get(conn, &sweep_kept(subject, id))?.is_some()
+        && (subject == Subject::Edge || !crate::reach::answered(conn, id)?))
+}
+
+pub(super) fn edge_brought_since_sweep(conn: &Connection, id: &str) -> Result<(), CoreError> {
+    meta_delete(conn, &sweep_kept(Subject::Edge, id))
+}
+
 fn forget_marks_of_the_walk(conn: &Connection) -> Result<(), CoreError> {
     for prefix in [
         SWEEP_KEPT,
@@ -279,15 +301,14 @@ pub(super) fn let_go_of_ends(conn: &Connection, ends: &[String]) -> Result<(), C
 }
 
 fn let_go_if_sweep_kept(conn: &Connection, id: &str) -> Result<(), CoreError> {
-    let mark = format!("{SWEEP_KEPT}{id}");
-    if meta_get(conn, &mark)?.is_none() || waiting_write_names(conn, id)? {
+    if !left_by_a_sweep(conn, Subject::Item, id)?
+        || pinned(conn, id)?
+        || waiting_write_names(conn, id)?
+    {
         return Ok(());
     }
-    meta_delete(conn, &mark)?;
-    if !crate::reach::answered(conn, id)? && !pinned(conn, id)? {
-        evict_item(conn, id, &whole_edge_types(conn)?)?;
-    }
-    Ok(())
+    evict_item(conn, id, &whole_edge_types(conn)?)?;
+    meta_delete(conn, &sweep_kept(Subject::Item, id))
 }
 
 pub(crate) fn held_hidden(
@@ -335,13 +356,12 @@ pub fn sweep_refill(conn: &Connection) -> Result<(u64, u64), CoreError> {
     for id in unbrought(&format!(
         "SELECT id FROM items
           WHERE NOT EXISTS (SELECT 1 FROM meta WHERE key = 'item_listed/' || items.id)
-            AND NOT EXISTS (SELECT 1 FROM pins WHERE pins.item_id = items.id)
             AND NOT EXISTS (SELECT 1 FROM queue WHERE queue.item_id = items.id
                              AND queue.kind = 'create_item' AND {WAITING})
           ORDER BY id"
     ))? {
         if named.contains(&id) {
-            meta_set(conn, &format!("{SWEEP_KEPT}{id}"), "1")?;
+            meta_set(conn, &sweep_kept(Subject::Item, &id), "1")?;
         } else if evict_item(conn, &id, &whole)? {
             items += 1;
         }
@@ -354,6 +374,9 @@ pub fn sweep_refill(conn: &Connection) -> Result<(u64, u64), CoreError> {
         if forget_edge(conn, &id)? {
             edges += 1;
         }
+    }
+    for id in unbrought(&format!("SELECT id FROM edges WHERE NOT {BROUGHT}"))? {
+        meta_set(conn, &sweep_kept(Subject::Edge, &id), "1")?;
     }
     meta_delete_under(conn, EDGE_BROUGHT)?;
     meta_delete(conn, META_REFILL)?;

@@ -349,7 +349,7 @@ fn a_refill_on_disk_carries_on_in_place_after_the_process_ends_part_way() {
 }
 
 #[test]
-fn a_refill_keeps_a_pinned_row_and_a_row_a_waiting_write_names_that_the_walk_left_out() {
+fn a_refill_keeps_a_row_a_waiting_write_names_and_holds_none_for_a_pin_the_server_left_out() {
     let server = Scripted::start();
     let core = aged_out(&server);
     core.add_tag("gone", "mine").unwrap();
@@ -360,11 +360,12 @@ fn a_refill_keeps_a_pinned_row_and_a_row_a_waiting_write_names_that_the_walk_lef
     hydrate(&core).unwrap();
 
     let (_, held) = listed(&core).unwrap();
-    assert_eq!(ids(&held), ["gone", "kept", "pinned"]);
+    assert_eq!(ids(&held), ["gone", "kept"]);
+    assert_eq!(core.status().unwrap().pinned, ["pinned"]);
     assert_eq!(core.get("gone").unwrap().unwrap().tags, ["mine"]);
     assert!(
         !held.iter().any(|(id, _)| id == "changed"),
-        "the witness: a row neither pinned nor written to that the walk left out stayed"
+        "the witness: a row no write waits on that the walk left out stayed"
     );
 }
 

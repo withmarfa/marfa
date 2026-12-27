@@ -327,7 +327,7 @@ impl MarfaCore {
 
     /// Fills the copy again in place over the slice it holds, as an app's "Download Again" does, keeping its queue, its files and its pins.
     ///
-    /// It reads what it is judged by from the server first, so a server that cannot be reached or refuses it leaves a current copy as it was. From then on the copy answers marked stale until a fill completes, through a stop or a lost connection, and the next `refill` or `hydrate` carries on.
+    /// It reads what it is judged by from the server first, so a server that cannot be reached or refuses it leaves a current copy as it was. From then on the copy answers marked stale until a fill completes, through a stop or a lost connection, and the next `refill` or `hydrate` carries on. A server that refuses the credential or the reach meanwhile expires the copy.
     ///
     /// It never clears the copy: where only that would do, it is refused `copy_expired` with the reason `instance_changed`, `reach_changed` or `head_past_log`.
     /// A copy that has no whole slice to fill again is refused as `catchUp` is: hydrate it.

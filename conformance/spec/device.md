@@ -1046,15 +1046,15 @@ When a device hydrates a stale copy (`device/stale-kept`) under the instance and
 
 ### `device/refill-sweep`
 
-When a refill completes, a device MUST remove each item and edge of the copy that neither its listing walk nor its replay brought, except a pinned item, an item a queued write names as its item or as either end of an edge it creates, moves or edits, and an edge a queued write names or a queued create carries.
+When a refill completes, a device MUST remove each item and edge of the copy that neither its listing walk, its read of the pins nor its replay brought, except an item a queued write names as its item or as either end of an edge it creates, moves or edits, and an edge a queued write names or a queued create carries.
 
-**Reason:** an item the server no longer lists is gone or out of the slice, and a pinned item, or an item or edge the person's waiting write needs to show and send, is kept as any hydration keeps it.
+**Reason:** an item the server no longer lists is gone or out of the slice, and an item or edge the person's waiting write needs to show and send is kept as any hydration keeps it. A pin is read by id, so a pinned item outside the slice is brought, and one the server leaves out is not held (`device/pin-gone-kept`).
 
 **Tests:** `device/refill.test.ts › fills again in place, changing, adding and sweeping items`, `› keeps a pinned item and an item a queued write names through the sweep`, `› keeps the items a queued edge write names and the edge itself`, `› keeps the edges a queued create carries and the items they point to`.
 
 ### `device/refill-sweep-link-answered`
 
-When the last queued write whose edge a refill kept an item for (`device/refill-sweep`) is answered or withdrawn, a device MUST remove the item, except one that is pinned or that an event or a read has brought since the refill.
+When the last queued write whose edge a refill kept an item for (`device/refill-sweep`) is answered or withdrawn, a device MUST remove the item, except one that is pinned, that another waiting write names, or that an event or a read has brought since the refill.
 
 **Reason:** the item was kept so that the waiting link showed both its ends. The server no longer lists it, so with nothing waiting it is what the refill would have removed. A blocked or dead write still waits for the person.
 
@@ -1144,7 +1144,7 @@ If a refill of a complete copy under `device/refill-current` ends before it asks
 
 ### `device/refill-current-stale`
 
-When a refill of a complete copy under `device/refill-current` asks for the first page of the slice, a device MUST hold the copy stale until a hydration completes.
+When a refill of a complete copy under `device/refill-current` asks for the first page of the slice, a device MUST hold the copy stale until a hydration completes, unless the server first refuses the credential or the reach, which expires the copy.
 
 **Reason:** a stale copy keeps answering from every item it held, and is filled again in place after a stop, a lost connection or a process that ended, where a copy part way through any other hydration answers a piece.
 
@@ -1790,11 +1790,11 @@ When the server answers a create or an edit of an item or edge `acknowledged: tr
 
 ### `device/read-back-missing-kept`
 
-When the read after an answer or a refusal finds no item or edge, the server's bin does not hold the item, the copy holds the item or edge at a version the server gave it, no create of it waits, and the queue holds no removal of it after its last move out of the bin or create that waits, was taken or was refused as gone, a device MUST keep the item or edge until an event shows it purged or deleted, or a folder makes in the edge's place the edge a document line asks for.
+When the read after an answer or a refusal finds no item or edge, the server's bin does not hold the item, the copy holds the item or edge at a version the server gave it, no create of it waits, the queue holds no removal of it after its last move out of the bin or create that waits, was taken or was refused as gone, and no refill has found it missing since an event or a read last brought it, a device MUST keep the item or edge until an event shows it purged or deleted, or a folder makes in the edge's place the edge a document line asks for.
 
-**Reason:** a purge and a server restored to before the item or edge answer the same reads, and only the stream tells them apart. The check under `device/expire-write-lost` finds a restore. An item or edge this device removed, or one the server never held, is let go (`queue-and-verdicts/refused-item-absent`). A folder line whose edge move was answered that the edge is gone asks for the edge elsewhere, and the edge the folder makes there carries the gone edge's properties (`folder-documents/edge-move-gone-create`), so the gone edge goes with what would put it back after a restore: kept, it could stand in the way of the edge the line asks for, as a `parent-of` edge allows one parent.
+**Reason:** a purge and a server restored to before the item or edge answer the same reads, and only the stream tells them apart. The check under `device/expire-write-lost` finds a restore. An item or edge this device removed, or one the server never held, is let go (`queue-and-verdicts/refused-item-absent`). A refill reads past the event that purged or deleted what it no longer finds, so no stream tells of it again, and kept it would read as a write a restore lost. A folder line whose edge move was answered that the edge is gone asks for the edge elsewhere, and the edge the folder makes there carries the gone edge's properties (`folder-documents/edge-move-gone-create`), so the gone edge goes with what would put it back after a restore: kept, it could stand in the way of the edge the line asks for, as a `parent-of` edge allows one parent.
 
-**Tests:** `device/bin-live.test.ts › keeps an item neither a read by id nor the bin holds after its refused edit until the stream shows its purge`, `device/server-restored-live.test.ts › keeps an item made since the backup, with an edit the restored server refused before the copy expired waiting on its create`, `device/contract.test.ts › keeps an item a 404 naming no contract says is gone, since a proxy's says nothing of the server's items`, `device/folders-frontmatter.test.ts › makes the edge a line asks for where its move finds the edge deleted elsewhere`, `device/folders-frontmatter.test.ts › makes the edge a gone move's line asks for at the next drain, where the first one stops`.
+**Tests:** `device/bin-live.test.ts › keeps an item neither a read by id nor the bin holds after its refused edit until the stream shows its purge`, `device/server-restored-live.test.ts › keeps an item made since the backup, with an edit the restored server refused before the copy expired waiting on its create`, `device/contract.test.ts › keeps an item a 404 naming no contract says is gone, since a proxy's says nothing of the server's items`, `device/folders-frontmatter.test.ts › makes the edge a line asks for where its move finds the edge deleted elsewhere`, `device/folders-frontmatter.test.ts › makes the edge a gone move's line asks for at the next drain, where the first one stops`, `device/server-restored-shown-live.test.ts › lets go of an item and a link another client removed once the edits a refill kept them for are refused, with no restore`.
 
 ### `device/hydrate-log-checked`
 

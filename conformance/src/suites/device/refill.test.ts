@@ -1996,7 +1996,9 @@ describe("a fill asked to happen only in place", () => {
       read: [
         (request) => {
           const id = request.pathname.split("/").at(-1) ?? "";
-          const row = rows["core.note"]!.find(({ item }) => item.id === id);
+          const row = [...rows["core.note"]!, ...(rows.unlisted ?? [])].find(
+            ({ item }) => item.id === id,
+          );
           return row
             ? answers.updated(wireItem(row.item))
             : refusal(404, "not_found", "No such item");
@@ -2045,6 +2047,8 @@ describe("a fill asked to happen only in place", () => {
     const { h, rows } = await currentWithWrites("refill-current");
     rows["core.note"]!.push({ item: { id: "added" } });
     expect((await h.device.pin("gone")).ok).toBe(true);
+    // Another client moves the pinned item to the feed, which the slice leaves out.
+    rows.unlisted = [{ item: { id: "gone", tier: "feed" } }];
     const before = await kept(h);
     rows["core.note"] = rows["core.note"]!.filter(
       ({ item }) => item.id !== "gone",

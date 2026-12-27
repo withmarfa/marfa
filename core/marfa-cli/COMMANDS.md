@@ -3908,9 +3908,9 @@ Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
 
 Fill the copy again in place over the slice it holds, keeping its queue, its files and its pins.
 
-Use it to read every item again on a copy that is current, where a `hydrate` would empty the copy first. It asks the server first, so a server that cannot be reached or refuses the key leaves a current copy as it was. From then on the copy keeps answering, marked stale, until a fill completes. One that stopped before it finished is carried on by the next `refill`, or by a `hydrate` of the same slice.
+Use it to read every item again on a copy that is current, where a `hydrate` would empty the copy first. It asks the server first, so a server that cannot be reached or refuses the key leaves a current copy as it was. From then on the copy keeps answering, marked stale, until a fill completes, or until the server refuses the key or its reach, which expires the copy. One that stopped before it finished is carried on by the next `refill`, or by a `hydrate` of the same slice.
 
-It never empties the copy. Where the instance or the key's reach has changed, or the server was restored to an earlier point, it is refused copy_expired with the reason, and the copy stays as it was. A copy never hydrated, part way through its first hydration or expired is refused: hydrate it. It registers no declared type.
+It never empties the copy. Where it finds, before it begins, that the instance or the key's reach has changed, or the server was restored to an earlier point, it is refused copy_expired with the reason, and the copy stays as it was. A copy never hydrated, part way through its first hydration or expired is refused: hydrate it. It registers no declared type.
 
 ```text
 marfa device refill [OPTIONS]
