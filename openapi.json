@@ -70784,7 +70784,7 @@
                           ],
                           "minLength": 1,
                           "maxLength": 16384,
-                          "description": "The ID of the item's record at the service. If the item is purged, Marfa keeps it for the connector until you clear it. Leave it out, or send `null`, to keep nothing.",
+                          "description": "The ID of the item's record at the service. It can't hold a NUL character. If the item is purged, Marfa keeps it for the connector until you clear it. Leave it out, or send `null`, to keep nothing.",
                           "example": "record-1042"
                         }
                       },
@@ -71501,7 +71501,7 @@
                       "items": {
                         "$ref": "#/components/schemas/PurgedLink"
                       },
-                      "description": "The purged links of the named items. An item this instance purged is here if its agreement held a `link` and you haven't cleared it. A purge by the connector's own key keeps none."
+                      "description": "The purged links of the named items. An item this instance purged is here if its agreement held a `link` and you haven't cleared it. A purge by the connector's own key, or while its plugin isn't installed, keeps none."
                     }
                   },
                   "required": [
@@ -90879,7 +90879,7 @@
                     },
                     "connector_purged_links_skipped": {
                       "type": "number",
-                      "description": "How many purged links Marfa skipped because the instance holds the item or already holds a purged link for it."
+                      "description": "How many purged links Marfa skipped because the archive or the instance holds the item, or the instance already holds a purged link for it."
                     },
                     "app_vendors_added": {
                       "type": "number",
@@ -92413,7 +92413,7 @@
                     },
                     "connector_purged_links_skipped": {
                       "type": "number",
-                      "description": "How many purged links Marfa skipped because the instance holds the item or already holds a purged link for it."
+                      "description": "How many purged links Marfa skipped because the archive or the instance holds the item, or the instance already holds a purged link for it."
                     },
                     "app_vendors_added": {
                       "type": "number",

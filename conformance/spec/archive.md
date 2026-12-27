@@ -674,6 +674,12 @@ When `POST /restore` reads a `connector_agreement` line whose item the instance 
 
 **Tests:** `compliance/export-instance-lines.test.ts › restores the settings, connector state and agreements the instance lacks, and replaces none it holds or cleared since`.
 
+### `archive/restore-agreement-link-refused`
+
+If a `connector_agreement` line of an archive holds a `link` no agreement can hold (`connectors/agreements-link-bounds`), then the server MUST answer `POST /restore` with `400 validation_error` and restore nothing of the archive.
+
+**Tests:** `compliance/connector-purged-links.test.ts › refuses a line that lacks a field, holds a link no agreement can hold, or that the manifest does not count, and restores nothing`.
+
 ### `archive/restore-connector-agreement-permission`
 
 If an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /restore` or `POST /backups/{instance_id}/{name}/restore`, and that does not hold `connectors.manage`, sends that restore for an archive that holds a `connector_agreement` line for an item the instance or the archive holds, where the instance holds no agreement for the line's source and item, then the server MUST answer `403 forbidden` with `details.required_scope` `connectors.manage` and `details.connector_agreements` naming the source of each such agreement, up to 100 sources.
@@ -692,9 +698,11 @@ When the credential requesting `GET /export?format=archive` holds `connectors.ma
 
 ### `archive/restore-purged-links`
 
-When `POST /restore` reads a `connector_purged_link` line, the server MUST store that purged link only where the instance, once the archive's items are written, holds neither an item of its `item_id` nor a purged link for its source and `item_id`, and replace none it holds.
+When `POST /restore` reads a `connector_purged_link` line, the server MUST store that purged link only where neither the archive nor the instance holds an item of its `item_id` and the instance holds no purged link for its source and `item_id`, and replace none it holds.
 
-**Tests:** `compliance/connector-purged-links.test.ts › restores one only where the instance holds neither the item nor a purged link of its own, and drops one for an item the archive brings back`.
+**Reason:** an archive the server writes never carries both an item and a purged link of it. An item the archive carries counts even where the restore does not write it, because the instance holds it under another ID, so what a restore stores is what `archive/restore-purged-links-permission` judged.
+
+**Tests:** `compliance/connector-purged-links.test.ts › restores one only where the instance holds neither the item nor a purged link of its own, and drops one for an item the archive brings back`, `compliance/restore-connector-records-permission.test.ts › stores no purged link of an item the archive carries, though the instance holds that item under another ID and the archive's own is not written`.
 
 ### `archive/restore-purged-links-marked`
 
@@ -724,7 +732,7 @@ If an app's access token that `keys-and-oauth/step-up-recent` admits to `POST /r
 
 **Reason:** a connector reads its purged links to know which records it had agreed, and only its own key clears them.
 
-**Tests:** `compliance/restore-connector-records-permission.test.ts › refuses an app without connectors.manage an archive that would store a purged link, and restores one whose purged links are of items the archive carries or of ones the instance has kept`.
+**Tests:** `compliance/restore-connector-records-permission.test.ts › refuses an app without connectors.manage an archive that would store a purged link, and restores one whose purged links are of items the archive carries or of ones the instance has kept`, `› stores no purged link of an item the archive carries, though the instance holds that item under another ID and the archive's own is not written`.
 
 ### `archive/restore-connector-item-linked`
 

@@ -1478,7 +1478,7 @@ If an entry of `set` names a `record` that is not a JSON object, then the server
 
 ### `connectors/agreements-link-bounds`
 
-If an entry of `set` names a `link` that is neither `null` nor a string of 1 to 16384 characters, then the server MUST answer `400 validation_error`.
+If an entry of `set` names a `link` that is neither `null` nor a string of 1 to 16384 characters with no U+0000 among them, then the server MUST answer `400 validation_error`.
 
 **Tests:** `compliance/connector-purged-links.test.ts › takes a link of 1 to 16384 characters, or none, and refuses any other and one that holds a NUL, writing nothing`.
 
@@ -1696,21 +1696,29 @@ When a key reads an item again that it could not read for a time, whether by its
 
 ## Purged links
 
-A purged link is the `link` of an agreement whose item was purged, kept for the connector's source until the connector clears it. It proves which record at the service the connector had agreed for the item. It asks for nothing: `item.purged` says that an item was purged and carries the marks of a trash by the server or by a cascade (`items/purge-announced`), and which purges a connector carries to its service is the connector's own choice. The event doesn't say that the connector's own key put the item in the bin, and another item can stand for the same record by the time the connector reads the link, so a connector checks both before it deletes the record.
+A purged link is the `link` of an agreement whose item was purged, kept for the connector's source until the connector clears it. It proves which record at the service the connector had agreed for the item. It asks for nothing: `item.purged` says that an item was purged and carries the marks of a trash by the server or by a cascade (`items/purge-announced`), and which purges a connector carries to its service is the connector's own choice. An item that goes with an app's data, and a view that is deleted, is purged while it stands, so its event says `active` and carries no such mark. The event doesn't say that the connector's own key put the item in the bin, and another item can stand for the same record by the time the connector reads the link, so a connector checks both before it deletes the record.
 
 ### `connectors/purged-link-kept`
 
-When an item whose agreement holds a `link` is purged, by a request for it or for an item it is a part of, by a bulk `purge`, by `marfa_purge`, by `POST /trash/empty` or by the `trash-purge` job, the server MUST keep a purged link for the agreement's source, holding only the `item_id`, the `link` and, as `purged_at`, the time of the purge.
+Where the agreement's source is that of an installed plugin's connector, whether or not that connector is paused, has a connector host or holds a registration, when an item whose agreement holds a `link` is purged, by a request for it or for an item it is a part of, by a bulk `purge`, by `marfa_purge`, by `POST /trash/empty`, by the removal of an app's data (`keys-and-oauth/app-data-remove`, `keys-and-oauth/grant-revoke-remove-data`), by the deletion of a view or by the `trash-purge` job, the server MUST keep a purged link for that source, holding only the `item_id`, the `link` and, as `purged_at`, the time of the purge.
 
 **Reason:** the connector deletes the record at its service only where it had agreed the item under that record's ID, and the item's own properties, which a person can edit, do not prove it.
 
-**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`, `› keeps the link by every way an owner purges: one item, a part with its host, a bulk action, the purge tool and the whole bin`, `compliance/housekeeping-connector-data.test.ts › keeps a source's state document and the agreements of its items through every job, and removes an agreement with its purged item, whose link stays`.
+**Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`, `› keeps the link by every way an owner purges: one item, a part with its host, a bulk action, the purge tool and the whole bin`, `› keeps the link of an item purged while it stands, announced as active: with an app's data, with the data of an app that is ended and by a view's delete`, `› keeps the link while the connector is paused, assigned to no host or has no registration`, `compliance/housekeeping-connector-data.test.ts › keeps a source's state document and the agreements of its items through every job, and removes an agreement with its purged item, whose link stays`.
 
 ### `connectors/purged-link-none`
 
 When an item is purged whose agreement holds no `link`, the server MUST NOT keep a purged link for the agreement's source.
 
 **Tests:** `compliance/connector-purged-links.test.ts › answers an agreement's link, and once its item is purged keeps the item's ID, the link and the time, and nothing of an agreement with no link`.
+
+### `connectors/purged-link-uninstalled`
+
+If an item is purged whose agreement's source is that of no installed plugin's connector, then the server MUST NOT keep a purged link for that source.
+
+**Reason:** a removed plugin's agreements stay with its source (`plugins/remove-connector-keeps`). No connector can read or clear a link kept for one, every archive would carry it, and the plugin installed again could delete a record at its service by it. A purged link kept before the removal stays.
+
+**Tests:** `compliance/connector-purged-links.test.ts › keeps purged links through the plugin's removal for the source's next key, adds none while it is removed, and removes them with the source's state`.
 
 ### `connectors/purged-link-own-purge`
 
