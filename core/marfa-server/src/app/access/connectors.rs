@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use marfa_rules::connector::{Connector, DEFAULT_TIER, Kinds};
+use serde_json::{Value, json};
 
 use super::{Caller, Level, Permission};
 use crate::app::refusal::{Code, Refusal, Result};
@@ -150,6 +151,14 @@ impl Mapped {
     fn reaches_any(&self) -> bool {
         !self.reach.is_empty() || !self.returning.is_empty()
     }
+
+    fn read_form(&self) -> Value {
+        let own: BTreeSet<&String> = (self.reach.iter())
+            .chain(self.returning.iter().map(|(from, _)| from))
+            .collect();
+        let owners: BTreeSet<&String> = self.shared.iter().collect();
+        json!({ "own": own, "owners": owners, "held": self.held })
+    }
 }
 
 impl Caller {
@@ -254,6 +263,15 @@ impl Caller {
                 Caller::Key(key)
             }
             other => other.clone(),
+        }
+    }
+
+    pub(super) fn mapping_form(&self) -> Option<Value> {
+        match self {
+            Caller::Key(key) => (key.mapped.as_ref())
+                .filter(|mapped| mapped.reaches_any())
+                .map(Mapped::read_form),
+            _ => None,
         }
     }
 

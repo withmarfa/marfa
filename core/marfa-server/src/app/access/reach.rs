@@ -24,22 +24,28 @@ impl Caller {
     /// Write levels and profile permissions do not change working-copy read authority.
     pub(crate) fn read_authority(&self) -> Result<Value> {
         let grants = self.whole_set();
-        Ok(json!({
+        let mut form = json!({
             "types": Axis::Type.read_form(grants.map(Axis::Type)),
             "edges": Axis::Edge.read_form(grants.map(Axis::Edge)),
             "metadata": Axis::Metadata.read_form(grants.map(Axis::Metadata)),
             "extensions": Axis::Extension.read_form(grants.map(Axis::Extension)),
             "sign_ins": self.may_read_type(SIGN_IN_TYPE),
             "source_filter": self.levers()?.source_filter_form(),
-        }))
+        });
+        if let Some(mapping) = self.mapping_form() {
+            form["mapping"] = mapping;
+        }
+        Ok(form)
     }
 }
 
 fn moved_across(tx: &Transaction<'_>, caller: &Caller) -> Result<i64> {
-    // A source filter judges by source too, so any move can change what it lists.
-    let filtered = !caller.levers()?.source_filter_form().is_null();
+    // A source filter and a plugin's mapping judge by source too, so any move can change what the
+    // caller reads.
+    let by_source =
+        !caller.levers()?.source_filter_form().is_null() || caller.is_plugin_connector();
     let crosses =
-        |from: &str, to: &str| filtered || caller.may_read_type(from) != caller.may_read_type(to);
+        |from: &str, to: &str| by_source || caller.may_read_type(from) != caller.may_read_type(to);
     let moves = instance::type_moves(tx)?;
     Ok(moves
         .iter()

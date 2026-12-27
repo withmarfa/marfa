@@ -252,6 +252,14 @@ When the source filter that applies to a key changes, whether the instance's or 
 
 **Tests:** `compliance/reach.test.ts › classifies source-excluded direct items and neighbors without admitting them to a listed page`, `› changes the reach when a key's own source filter narrows, widens or clears`.
 
+### `reach/moves-mapping-reads`
+
+When the types a plugin's connector key reads through its connector's mapping change, or the sources whose items count as the owner's there (`plugins/reach-owner-source`), the server MUST give the key a different reach.
+
+**Reason:** items leave or enter what the key reads with no write to them, so no event tells the key.
+
+**Tests:** `compliance/reach-retype.test.ts › changes the reach of a plugin's connector key when what its mapping reads changes, and keeps it at a save that changes only a tier`.
+
 ### `reach/keeps-write-reach`
 
 When a key's write reach changes and its read reach does not, the server MUST leave the key's reach as it was.
@@ -286,9 +294,17 @@ Where the source filter that applies to a credential names a type, when a write 
 
 **Tests:** `compliance/reach-retype.test.ts › changes the reach of a key under a source filter when an item moves between two types it reads`.
 
+### `reach/moves-retype-mapped`
+
+When a write or a `POST /types/{id}/move` job moves an item to another type, the server MUST give a plugin's connector key a different reach.
+
+**Reason:** the key's mapping decides by an item's source as well as its type (`plugins/reach-target-own-source`, `plugins/reach-owner-source`), so its type map alone does not tell whether the move took the item out of what the key reads or brought it in.
+
+**Tests:** `compliance/reach-retype.test.ts › changes the reach of a plugin's connector key at every move, its own item's out of the type its mapping reads included`.
+
 ### `reach/keeps-retype-within`
 
-Where no source filter that names a type applies to a credential, when a write or a `POST /types/{id}/move` job moves an item between two types the credential may read, or between two it may not, the server MUST leave the credential's reach as it was.
+Where a credential is not a plugin's connector key and no source filter that names a type applies to it, when a write or a `POST /types/{id}/move` job moves an item between two types the credential may read, or between two it may not, the server MUST leave the credential's reach as it was.
 
 **Reason:** a credential that reads both types is sent the move as `item.updated` (`events/update-announced`, `types/move-announced`), from which a device holds the item at its new type, lets it go (`device/catch-up-leaves-slice`) or brings it in (`device/catch-up-entering-edges`). A credential that reads neither could not read the item before the move or after it.
 

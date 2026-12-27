@@ -8,6 +8,11 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { collectToSentinel, writeSentinel } from "../../utils/sentinel.js";
+import {
+  connectorKey,
+  installed,
+  onTickets,
+} from "../../utils/connector-plugin.js";
 import type { OpenEventStreamOptions, SseEvent } from "../../utils/sse.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 import { announces } from "../../utils/stream-tap.js";
@@ -116,6 +121,33 @@ async function deal(): Promise<{ id: string; version: number }> {
   return made.data.item;
 }
 
+/** A plugin's connector key, with its first kind mapped onto the owner's own type. */
+async function mapped() {
+  const plugin = await installed(owner, (bundle) => {
+    bundle.connector.kinds[0].direction = "both";
+  });
+  let version = 0;
+  const map = async (kind: Record<string, unknown> = {}) => {
+    const saved = await owner.saveConnectorMapping(
+      plugin.name,
+      onTickets(plugin, version, kind),
+    );
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    version += 1;
+  };
+  await map();
+  return { plugin, map, key: await connectorKey(server, plugin) };
+}
+
+async function ticket(by: MarfaClient, type: string) {
+  const made = await by.createItem({
+    type,
+    properties: { title: "a ticket", reporter: "someone" },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  return made.data.item;
+}
+
 async function patched(): Promise<void> {
   const { id, version } = await deal();
   const moved = await client.updateItem(id, {
@@ -196,6 +228,65 @@ describe("a move of an item to another type", () => {
     });
     for (const [door, move] of DOORS)
       expect(await refused(key, signal, () => move(signal)), door).toBe(true);
+  });
+
+  it("changes the reach of a plugin's connector key at every move, its own item's out of the type its mapping reads included", async ({
+    signal,
+  }) => {
+    const { plugin, key } = await mapped();
+    const own = await ticket(key.client, plugin.ticket);
+    expect(
+      await refused(
+        key,
+        signal,
+        async () => void (await ticket(key.client, plugin.ticket)),
+      ),
+      "a write that moves nothing",
+    ).toBe(false);
+    expect(
+      await refused(key, signal, async () => {
+        const moved = await client.updateItem(own.id, {
+          version: own.version,
+          type: "core.task",
+          retype: true,
+        });
+        expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+        expect((await key.client.getItem(own.id)).status).toBe(404);
+      }),
+      "its own item leaves the type",
+    ).toBe(true);
+    for (const [door, move] of DOORS)
+      expect(await refused(key, signal, () => move(signal)), door).toBe(true);
+  });
+
+  it("changes the reach of a plugin's connector key when what its mapping reads changes, and keeps it at a save that changes only a tier", async ({
+    signal,
+  }) => {
+    const { plugin, key, map } = await mapped();
+    const theirs = await ticket(client, plugin.ticket);
+    const reads = async () => (await key.client.getItem(theirs.id)).ok;
+
+    expect(await refused(key, signal, () => map({ tier: "library" }))).toBe(
+      false,
+    );
+    const shared = { tier: "library", owner_items: true };
+    expect(await refused(key, signal, () => map(shared)), "shared").toBe(true);
+    expect(await reads()).toBe(true);
+    const other = await mapped();
+    expect(
+      await refused(key, signal, async () => {
+        const claimed = await owner.updateKey(other.key.id, {
+          sources: [theirs.source!],
+        });
+        expect(claimed.ok, JSON.stringify(claimed.error)).toBe(true);
+      }),
+      "another connector claims the source",
+    ).toBe(true);
+    expect(await reads()).toBe(false);
+    expect(
+      await refused(key, signal, () => map({ enabled: false })),
+      "the kind is turned off",
+    ).toBe(true);
   });
 
   it("changes the reach of a key narrowed before a move and widened again after it", async ({
