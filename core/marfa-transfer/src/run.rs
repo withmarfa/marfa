@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ops::Deref;
 use std::sync::Arc;
 
 use marfa_rules::number;
@@ -6,13 +7,15 @@ use marfa_rules::rows::MAX_OPERATIONS;
 use marfa_rules::schema::{OWN_COLUMNS, OWN_TABLE, OWN_TABLE_TYPE};
 use serde_json::{Map, Value, json};
 
-use crate::import::{
-    Change, Class, Existing, Held, Import, Key, Preview, Reason, Reasons, same_time,
-};
+use crate::error::Refusal;
+use crate::import::{Class, Existing, Field, Held, Import, Key, LISTED, Preview, Reason, Reasons};
 use crate::link::{
-    self, Ask, Candidate, LINK_MARK, LinkAction, LinkBy, LinkChange, Resolved, held_edge,
+    self, Ask, Candidate, Found, HeldEdge, LINK_MARK, LinkAction, LinkBy, LinkChange, Name,
+    Resolved, held_edge,
 };
-use crate::sheet::Position;
+use crate::read::MAX_RECORD_VALUES;
+use crate::room;
+use crate::sheet::{NOTE, Position, cut};
 use crate::target::Target;
 
 // The most bytes a batch of row operations is sent in, under the 1 MiB the server's body limit allows.
@@ -42,6 +45,8 @@ pub struct Request {
     pub idempotency_key: Option<String>,
     // Seconds to wait before sending, after a refusal that asked for time.
     pub delay_secs: u64,
+    // The most values its answer may hold in JSON, where the answer can be asked for in smaller parts.
+    pub most_values: Option<usize>,
 }
 
 impl Request {
@@ -62,6 +67,7 @@ impl Request {
             body: None,
             idempotency_key: None,
             delay_secs: 0,
+            most_values: None,
         }
     }
 
@@ -88,6 +94,7 @@ impl Request {
             body: Some(body),
             idempotency_key: key,
             delay_secs: 0,
+            most_values: None,
         }
     }
 }
@@ -98,7 +105,11 @@ pub enum Answer {
         status: u16,
         body: Value,
         retry_after: Option<u64>,
+        // The bytes of the body as it was sent.
+        bytes: usize,
     },
+    // The answer to a read is over what its request or the server allows.
+    TooLarge,
     Lost,
 }
 
@@ -107,6 +118,7 @@ impl Answer {
     pub(crate) fn reply(status: u16, body: Value) -> Answer {
         Answer::Reply {
             status,
+            bytes: 0,
             body,
             retry_after: None,
         }
@@ -134,8 +146,8 @@ impl IdSource for Uuids {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mark {
     pub(crate) position: Position,
-    pub(crate) key: Option<String>,
-    pub(crate) note: String,
+    pub(crate) key: Option<Arc<str>>,
+    pub(crate) note: Arc<str>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -144,9 +156,50 @@ pub struct Rejected {
     pub(crate) reasons: Reasons,
 }
 
+// The first records of a list, and how many it has in all.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Listed<T> {
+    first: Vec<T>,
+    count: usize,
+}
+
+impl<T> Default for Listed<T> {
+    fn default() -> Listed<T> {
+        Listed {
+            first: Vec::new(),
+            count: 0,
+        }
+    }
+}
+
+impl<T> Listed<T> {
+    fn push(&mut self, make: impl FnOnce() -> T) {
+        self.count += 1;
+        if self.first.len() < LISTED {
+            self.first.push(make());
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.count
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+}
+
+impl<T> Deref for Listed<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        &self.first
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ItemVersions {
-    pub(crate) id: String,
+    pub(crate) id: Arc<str>,
     pub(crate) before: Option<u64>,
     // The version Marfa held when the import last read it, which is not always its own write's version: the read carries no version for a write, so the version may include a later edit by someone else.
     pub(crate) after: Option<u64>,
@@ -155,25 +208,25 @@ pub(crate) struct ItemVersions {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Undo {
     pub(crate) row_batches: Vec<String>,
-    pub(crate) created_items: Vec<String>,
+    pub(crate) created_items: Vec<Arc<str>>,
     pub(crate) changed_items: Vec<ItemVersions>,
-    pub(crate) added_links: Vec<String>,
+    pub(crate) added_links: Vec<Arc<str>>,
     pub(crate) moved_links: Vec<MovedLink>,
     pub(crate) removed_links: Vec<RemovedLink>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MovedLink {
-    pub(crate) edge: String,
-    pub(crate) from: String,
-    pub(crate) to: String,
+    pub(crate) edge: Arc<str>,
+    pub(crate) from: Arc<str>,
+    pub(crate) to: Arc<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RemovedLink {
     pub(crate) edge_type: String,
-    pub(crate) item: String,
-    pub(crate) to: String,
+    pub(crate) item: Arc<str>,
+    pub(crate) to: Arc<str>,
 }
 
 // What an import did, true at any point it stopped: every record is in exactly one place.
@@ -182,16 +235,19 @@ pub struct Report {
     pub(crate) created: usize,
     pub(crate) updated: usize,
     pub(crate) unchanged: usize,
-    pub(crate) refused: Vec<Rejected>,
-    pub(crate) changed_since_preview: Vec<Mark>,
-    pub(crate) failed: Vec<Mark>,
-    pub(crate) unsettled: Vec<Mark>,
-    pub(crate) links_not_written: Vec<Mark>,
+    pub(crate) refused: Listed<Rejected>,
+    pub(crate) changed_since_preview: Listed<Mark>,
+    pub(crate) failed: Listed<Mark>,
+    pub(crate) unsettled: Listed<Mark>,
+    pub(crate) links_not_written: Listed<Mark>,
     pub(crate) not_attempted: usize,
     pub stopped: Option<String>,
+    // The code of what stopped it, where the file did.
+    pub code: Option<&'static str>,
     pub(crate) table: Option<String>,
     // The id of a table the import tried to make, where no answer says whether it was made: it may exist, and nothing is known to be saved in it. Never set with `table`.
     pub(crate) table_maybe: Option<String>,
+    // Given once, when the import is planned.
     pub preview: Option<Preview>,
     pub(crate) undo: Undo,
 }
@@ -224,7 +280,7 @@ enum Fate {
     Unchanged,
     Refused(Reasons),
     Changed(&'static str),
-    Failed(String),
+    Failed(Arc<str>),
     Unsettled(&'static str),
 }
 
@@ -237,9 +293,10 @@ const IN_FLIGHT: &str = "The request that carried it had no answer yet when the 
 
 #[derive(Debug, Clone)]
 struct Dispatch {
-    id: String,
+    id: Arc<str>,
     // The written size of the operation, which is built again whenever a request carries it.
     size: usize,
+    values: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -259,7 +316,7 @@ enum Source {
         type_id: String,
     },
     Get {
-        ids: Vec<String>,
+        ids: Vec<Arc<str>>,
     },
     Ask {
         link: usize,
@@ -269,15 +326,52 @@ enum Source {
     },
 }
 
+// A read begins with this many items or rows in an answer. It asks for more while they are small and for fewer once they are large.
+const FIRST_PAGE: usize = 100;
+const PAGE_BYTES: usize = 8 * 1024 * 1024;
+const PAGE_VALUES: usize = 2 * MAX_RECORD_VALUES;
+
+impl Source {
+    // The most one answer takes, and none where its request names what it reads.
+    fn most(&self) -> Option<usize> {
+        match self {
+            Source::Rows { .. } => Some(1000),
+            Source::List { .. }
+            | Source::Ask {
+                ask: Ask::Filter { .. },
+                ..
+            } => Some(500),
+            Source::Get { .. } => Some(100),
+            Source::Ask { .. } => None,
+        }
+    }
+}
+
+// The edges of an item that did not fit in the answer that held it.
+struct Rest {
+    edge_type: Arc<str>,
+    cursor: String,
+}
+
+struct Follow {
+    // The key the item is kept under.
+    key: Arc<str>,
+    item: Arc<str>,
+    rest: Rest,
+}
+
 struct Reader {
     source: Source,
     cursor: Option<String>,
     at: usize,
-    held: Vec<Held>,
-    found: Vec<(String, Candidate)>,
-    more: Vec<String>,
-    edge_types: Vec<String>,
-    follow: VecDeque<(String, String, String)>,
+    page: usize,
+    // What the last answer held, which is taken before the next is asked for.
+    held: Vec<(Held, Vec<Rest>)>,
+    edges: Option<(Arc<str>, Vec<HeldEdge>)>,
+    found: Vec<(Arc<str>, Candidate)>,
+    more: Vec<Arc<str>>,
+    edge_types: Vec<Arc<str>>,
+    follow: VecDeque<Follow>,
     listed: bool,
     tries: u8,
     last: Option<Box<Request>>,
@@ -289,7 +383,9 @@ impl Reader {
             source,
             cursor: None,
             at: 0,
+            page: FIRST_PAGE,
             held: Vec::new(),
+            edges: None,
             found: Vec::new(),
             more: Vec::new(),
             edge_types: Vec::new(),
@@ -300,15 +396,39 @@ impl Reader {
         }
     }
 
-    fn with_edges(source: Source, edge_types: Vec<String>) -> Reader {
+    fn with_edges(source: Source, edge_types: Vec<Arc<str>>) -> Reader {
         Reader {
             edge_types,
             ..Reader::new(source)
         }
     }
 
+    fn is_done(&self) -> bool {
+        self.listed && self.follow.is_empty()
+    }
+
+    fn resize(&mut self, bytes: usize) {
+        let most = self.source.most().unwrap_or(self.page);
+        if bytes > PAGE_BYTES {
+            self.page = (self.page * PAGE_BYTES / bytes).max(1);
+        } else if bytes < PAGE_BYTES / 8 {
+            self.page = (2 * self.page).min(most);
+        }
+    }
+
+    // Asks for less at once, where it can.
+    fn shrink(&mut self) -> bool {
+        let shrinks = !self.listed && self.source.most().is_some() && self.page > 1;
+        if shrinks {
+            self.page /= 4;
+            self.page = self.page.max(1);
+        }
+        shrinks
+    }
+
     fn request(&mut self) -> Option<Request> {
         let paged = |query: &mut Vec<(String, String)>| {
+            query.push(("limit".into(), self.page.to_string()));
             query.extend(
                 self.cursor
                     .clone()
@@ -316,20 +436,20 @@ impl Reader {
             );
         };
         let pair = |name: &str, value: &str| (name.to_string(), value.to_string());
-        let request = if self.listed {
-            let (item, edge_type, cursor) = self.follow.front()?;
+        let mut request = if self.listed {
+            let Follow { item, rest, .. } = self.follow.front()?;
             Request::get(
                 format!("/items/{item}/edges"),
                 vec![
-                    pair("edge_type", edge_type),
+                    pair("edge_type", &rest.edge_type),
                     pair("limit", "500"),
-                    pair("cursor", cursor),
+                    pair("cursor", &rest.cursor),
                 ],
             )
         } else {
             match &self.source {
                 Source::Rows { item, table } => {
-                    let mut query = vec![pair("limit", "1000")];
+                    let mut query = Vec::new();
                     paged(&mut query);
                     Request::get(format!("/items/{item}/tables/{table}/rows"), query)
                 }
@@ -344,13 +464,17 @@ impl Reader {
                         pair("type", type_id),
                         pair("state", "any"),
                         pair("include", include),
-                        pair("limit", "500"),
                     ];
                     paged(&mut query);
                     Request::get("/items".into(), query)
                 }
                 Source::Get { ids } => {
-                    let chunk: Vec<&String> = ids.iter().skip(self.at).take(100).collect();
+                    let chunk: Vec<&str> = ids
+                        .iter()
+                        .skip(self.at)
+                        .take(self.page)
+                        .map(|id| &**id)
+                        .collect();
                     if chunk.is_empty() {
                         return None;
                     }
@@ -369,6 +493,7 @@ impl Reader {
                     type_id, by, ask, ..
                 } => match ask {
                     Ask::Titles(names) => {
+                        let names: Vec<&str> = names.iter().map(|name| &**name).collect();
                         Request::post("/items/titles".into(), json!({ "names": names }), None)
                     }
                     Ask::Filter { filter, .. } => {
@@ -376,7 +501,6 @@ impl Reader {
                             pair("type", type_id),
                             pair("filter", filter),
                             pair("state", "active,archived"),
-                            pair("limit", "500"),
                         ];
                         paged(&mut query);
                         Request::get("/items".into(), query)
@@ -386,6 +510,7 @@ impl Reader {
                             LinkBy::Source { source } => source.as_str(),
                             _ => "",
                         };
+                        let keys: Vec<&str> = keys.iter().map(|key| &**key).collect();
                         Request::post(
                             "/items/lookup".into(),
                             json!({ "type": type_id, "source": source, "source_ids": keys }),
@@ -395,82 +520,81 @@ impl Reader {
                 },
             }
         };
+        request.most_values = Some(PAGE_VALUES);
         self.last = Some(Box::new(request.clone()));
         Some(request)
     }
 
-    fn keep(&mut self, item: &Value, metadata: Option<&Value>) -> Option<()> {
-        let held = held_item(item, metadata)?;
-        for edge_type in &self.edge_types {
-            if let Some(cursor) = item
-                .get("edges")
-                .and_then(|edges| edges.get(edge_type))
-                .and_then(|block| block.get("next_cursor"))
-                .and_then(Value::as_str)
-            {
-                self.follow
-                    .push_back((held.id.clone(), edge_type.clone(), cursor.into()));
-            }
-        }
-        self.held.push(held);
+    fn keep(&mut self, mut item: Value, metadata: Option<&Value>) -> Option<()> {
+        let held = held_item(&mut item, metadata, &self.edge_types)?;
+        let rest = self
+            .edge_types
+            .iter()
+            .filter_map(|edge_type| {
+                let block = item.get("edges")?.get(&**edge_type)?;
+                Some(Rest {
+                    edge_type: edge_type.clone(),
+                    cursor: block.get("next_cursor")?.as_str()?.into(),
+                })
+            })
+            .collect();
+        self.held.push((held, rest));
         Some(())
     }
 
-    fn take(&mut self, body: &Value) -> Result<bool, String> {
+    fn take(&mut self, mut body: Value, bytes: usize) -> Result<(), String> {
         let unreadable = || "Marfa's answer to a read was not what the API describes.".to_string();
-        let data = body
-            .get("data")
-            .and_then(Value::as_array)
-            .ok_or_else(unreadable)?;
+        let Some(Value::Array(data)) = body.get_mut("data").map(Value::take) else {
+            return Err(unreadable());
+        };
         let next = body
             .get("next_cursor")
             .and_then(Value::as_str)
             .map(str::to_string);
         if self.listed {
-            let (item, edge_type, _) = self.follow.pop_front().ok_or_else(unreadable)?;
-            let held = self
-                .held
-                .iter_mut()
-                .find(|held| held.id == item)
+            let mut follow = self.follow.pop_front().ok_or_else(unreadable)?;
+            let edges = data
+                .iter()
+                .map(|edge| held_edge(edge, &self.edge_types))
+                .collect::<Option<Vec<_>>>()
                 .ok_or_else(unreadable)?;
-            for edge in data {
-                held.edges.push(held_edge(edge).ok_or_else(unreadable)?);
-            }
+            self.edges = Some((follow.key.clone(), edges.into_iter().flatten().collect()));
             if let Some(cursor) = next {
-                self.follow.push_front((item, edge_type, cursor));
+                follow.rest.cursor = cursor;
+                self.follow.push_front(follow);
             }
-            return Ok(self.follow.is_empty());
+            return Ok(());
         }
+        let asked = self.page;
+        self.resize(bytes);
         match &self.source {
             Source::Rows { .. } => {
-                for row in data {
-                    self.held.push(Held {
+                for mut row in data {
+                    let held = Held {
                         id: row
                             .get("id")
                             .and_then(Value::as_str)
                             .ok_or_else(unreadable)?
                             .into(),
-                        values: row
-                            .get("values")
-                            .and_then(Value::as_object)
-                            .cloned()
-                            .unwrap_or_default(),
+                        values: taken_object(&mut row, "values"),
                         tags: Vec::new(),
                         version: None,
                         source_id: None,
                         state: None,
                         occurred_at: None,
                         edges: Vec::new(),
-                    });
+                    };
+                    self.held.push((held, Vec::new()));
                 }
                 self.cursor = next;
                 self.listed = self.cursor.is_none();
             }
             Source::List { .. } => {
-                for entry in data {
-                    let item = entry.get("item").unwrap_or(entry);
-                    let metadata = entry.get("metadata");
-                    self.keep(item, metadata).ok_or_else(unreadable)?;
+                for mut entry in data {
+                    let item = entry.get_mut("item").map(Value::take);
+                    let metadata = entry.get("metadata").cloned();
+                    self.keep(item.unwrap_or(entry), metadata.as_ref())
+                        .ok_or_else(unreadable)?;
                 }
                 self.cursor = next;
                 self.listed = self.cursor.is_none();
@@ -485,7 +609,7 @@ impl Reader {
                     });
                     self.keep(item, tags).ok_or_else(unreadable)?;
                 }
-                self.at += 100;
+                self.at += asked;
                 self.listed = self.at >= all;
             }
             Source::Ask { by, ask, .. } => {
@@ -498,32 +622,40 @@ impl Reader {
                 };
                 let candidate = |item: &Value, state: String| {
                     Ok::<_, String>(Candidate {
-                        id: text(item, "id")?,
+                        id: text(item, "id")?.into(),
                         type_id: text(item, "type")?,
                         state,
                     })
                 };
-                let mut found = Vec::new();
-                let mut more = Vec::new();
-                for entry in data {
+                // The name as it was asked for, so that the answer holds no text of its own.
+                let named = |asked: &[Arc<str>], name: String| {
+                    asked
+                        .iter()
+                        .find(|held| ***held == *name)
+                        .cloned()
+                        .unwrap_or_else(|| name.into())
+                };
+                for entry in &data {
                     match ask {
-                        Ask::Titles(_) => {
-                            let name = text(entry, "name")?;
+                        Ask::Titles(names) => {
+                            let name = named(names, text(entry, "name")?);
                             for item in entry
                                 .get("items")
                                 .and_then(Value::as_array)
                                 .ok_or_else(unreadable)?
                             {
                                 // A title lookup answers only active and archived items.
-                                found.push((name.clone(), candidate(item, "active".into())?));
+                                self.found
+                                    .push((name.clone(), candidate(item, "active".into())?));
                             }
                             if entry.get("more") == Some(&Value::Bool(true)) {
-                                more.push(name);
+                                self.more.push(name);
                             }
                         }
-                        Ask::Keys(_) => {
-                            let key = text(entry, "source_id")?;
-                            found.push((key, candidate(entry, text(entry, "state")?)?));
+                        Ask::Keys(keys) => {
+                            let key = named(keys, text(entry, "source_id")?);
+                            self.found
+                                .push((key, candidate(entry, text(entry, "state")?)?));
                         }
                         Ask::Filter { names, .. } => {
                             let LinkBy::Field { name, definition } = by else {
@@ -539,30 +671,32 @@ impl Reader {
                             let state = text(entry, "state")?;
                             for (asked, value) in names {
                                 if link::holds(property, value, datetime) {
-                                    found.push((asked.clone(), candidate(entry, state.clone())?));
+                                    self.found
+                                        .push((asked.clone(), candidate(entry, state.clone())?));
                                 }
                             }
                         }
                     }
                 }
-                self.found.extend(found);
-                self.more.extend(more);
                 self.cursor = next;
                 self.listed = self.cursor.is_none();
             }
         }
-        Ok(self.listed && self.follow.is_empty())
+        Ok(())
     }
 }
 
-fn held_item(item: &Value, metadata: Option<&Value>) -> Option<Held> {
+fn taken_object(from: &mut Value, field: &str) -> Map<String, Value> {
+    match from.get_mut(field).map(Value::take) {
+        Some(Value::Object(held)) => held,
+        _ => Map::new(),
+    }
+}
+
+fn held_item(item: &mut Value, metadata: Option<&Value>, edge_types: &[Arc<str>]) -> Option<Held> {
     Some(Held {
         id: item.get("id")?.as_str()?.into(),
-        values: item
-            .get("properties")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default(),
+        values: taken_object(item, "properties"),
         tags: metadata
             .and_then(|metadata| metadata.get("tags"))
             .and_then(Value::as_array)
@@ -591,20 +725,32 @@ fn held_item(item: &Value, metadata: Option<&Value>) -> Option<Held> {
                 .values()
                 .filter_map(|block| block.get("data").and_then(Value::as_array))
                 .flatten()
-                .map(held_edge)
-                .collect::<Option<_>>()?,
+                .map(|edge| held_edge(edge, edge_types))
+                .collect::<Option<Vec<_>>>()?
+                .into_iter()
+                .flatten()
+                .collect(),
             None => Vec::new(),
         },
     })
 }
 
 enum ReadFor {
-    Plan,
+    Plan(Existing),
     Named(Existing),
     Asked(Existing),
-    Recheck(Batch),
-    Removals,
-    Versions,
+    Recheck(Recheck),
+    // The items that are still there.
+    Removals(HashSet<Arc<str>>),
+    // The record that wrote each item.
+    Versions(HashMap<Arc<str>, usize>),
+}
+
+struct Recheck {
+    batch: Batch,
+    // The records that change a row, by its id.
+    changing: HashMap<Arc<str>, usize>,
+    unchanged: HashSet<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -617,17 +763,17 @@ enum Done {
 enum Linked {
     Waiting,
     Done(Done),
-    Changed(String),
-    Failed(String),
-    Unsettled(String),
+    Changed(&'static str),
+    Failed(Arc<str>),
+    Unsettled(&'static str),
 }
 
 #[derive(Debug, Clone)]
 struct LinkOp {
     index: usize,
     change: LinkChange,
-    id: String,
-    key: String,
+    // The id of the edge it adds, or the key its write goes out under.
+    id: Arc<str>,
     state: Linked,
 }
 
@@ -763,6 +909,7 @@ fn verdict(answer: Answer, tries: u8) -> Verdict {
         status,
         body,
         retry_after,
+        ..
     } = answer
     else {
         return Verdict::Unknown;
@@ -817,6 +964,19 @@ fn message_of(error: Option<&Value>, otherwise: &str) -> String {
         .to_string()
 }
 
+fn noted(message: &str) -> Arc<str> {
+    cut(message, NOTE).into()
+}
+
+// Why a record or a link was not written. A report shows the first of them, and the rest say no more than that.
+fn failed(so_far: &mut usize, message: &str) -> Arc<str> {
+    *so_far += 1;
+    if *so_far > 2 * LISTED {
+        return "Marfa refused it.".into();
+    }
+    noted(message)
+}
+
 fn too_long(asked: u64) -> String {
     format!(
         "Marfa asked the import to wait {asked} s before it sends again, which is more than the {} minutes the import waits, so it stopped.",
@@ -835,15 +995,20 @@ pub struct Machine {
     queue: VecDeque<Batch>,
     pending: Pending,
     resolved: Resolved,
-    asks: VecDeque<(usize, Ask)>,
+    // The names that the link being looked up has still to ask for.
+    asking: VecDeque<Name>,
     links: Vec<LinkOp>,
     removals_read: bool,
+    planned: bool,
     preview: Option<Preview>,
     table: Option<String>,
     maybe_table: Option<String>,
     stopped: Option<String>,
+    code: Option<&'static str>,
+    failed_records: usize,
+    failed_links: usize,
     row_batches: Vec<String>,
-    made: Vec<Option<String>>,
+    made: Vec<Option<Arc<str>>>,
     after: Vec<Option<u64>>,
 }
 
@@ -865,23 +1030,32 @@ impl Machine {
             queue: VecDeque::new(),
             pending: Pending::Idle,
             resolved: Vec::new(),
-            asks: VecDeque::new(),
+            asking: VecDeque::new(),
             links: Vec::new(),
             removals_read: false,
+            planned: false,
             preview: None,
             table: None,
             maybe_table: None,
             stopped: None,
+            code: None,
+            failed_records: 0,
+            failed_links: 0,
             row_batches: Vec::new(),
             made: vec![None; count],
             after: vec![None; count],
         }
     }
 
+    // What it holds of `MAX_KEPT_BYTES`.
+    pub fn held(&self) -> u64 {
+        self.import.room.spent
+    }
+
     pub fn start(&mut self) -> Step {
         if matches!(self.import.target, Target::NewTable { .. }) {
             if !self.apply {
-                return self.plan(Existing::new());
+                return self.plan(Existing::default());
             }
             let id = self.ids.next_id();
             let key = self.ids.next_id();
@@ -898,7 +1072,7 @@ impl Machine {
     }
 
     pub fn confirm(&mut self) -> Step {
-        if self.apply || self.preview.is_none() || self.stopped.is_some() {
+        if self.apply || !self.planned || self.stopped.is_some() {
             return self.finish();
         }
         self.apply = true;
@@ -935,7 +1109,7 @@ impl Machine {
             }
         }
         for op in self.links_in_flight() {
-            self.links[op].state = Linked::Unsettled(IN_FLIGHT.into());
+            self.links[op].state = Linked::Unsettled(IN_FLIGHT);
         }
         self.halt(message);
         let report = self.report();
@@ -958,37 +1132,37 @@ impl Machine {
         }
     }
 
-    fn linking_types(&self) -> Vec<String> {
+    fn linking_types(&self) -> Vec<Arc<str>> {
         self.import
             .links
             .iter()
-            .map(|link| link.edge_type.clone())
+            .map(|link| link.edge_type.as_str().into())
             .collect()
     }
 
     fn begin_read(&mut self) -> Step {
-        let ids: Vec<String> = self
-            .import
-            .records
-            .iter()
-            .filter(|record| record.reasons.is_empty())
-            .filter_map(|record| record.key.clone())
-            .collect();
+        let existing = Existing::of(&self.import);
         let source = match (&self.import.target, self.import.key) {
             (Target::Rows { item, table, .. }, _) => Source::Rows {
                 item: item.clone(),
                 table: table.clone(),
             },
-            (Target::Items { .. }, Some(Key::Id { .. })) => Source::Get { ids },
+            (Target::Items { .. }, Some(Key::Id { .. })) => Source::Get {
+                ids: self
+                    .import
+                    .to_write()
+                    .filter_map(|record| record.key.clone())
+                    .collect(),
+            },
             (Target::Items { .. }, _) => Source::List {
                 source: self.import.source(),
                 type_id: self.import.type_id().to_string(),
             },
-            (Target::NewTable { .. }, _) => return self.plan(Existing::new()),
+            (Target::NewTable { .. }, _) => return self.plan(existing),
         };
         self.read_next(
             Reader::with_edges(source, self.linking_types()),
-            ReadFor::Plan,
+            ReadFor::Plan(existing),
         )
     }
 
@@ -1001,25 +1175,24 @@ impl Machine {
                 };
                 Step::Send(request)
             }
-            None => self.read_done(reader, then),
+            None => self.read_done(then),
         }
-    }
-
-    fn resolve(&mut self, existing: Existing) -> Step {
-        self.resolved = vec![HashMap::new(); self.import.links.len()];
-        for (at, link) in self.import.links.iter().enumerate() {
-            let names = self.import.names(at);
-            self.asks
-                .extend(link::asks(link, names).into_iter().map(|ask| (at, ask)));
-        }
-        self.ask_next(existing)
     }
 
     fn ask_next(&mut self, existing: Existing) -> Step {
-        let Some((at, ask)) = self.asks.pop_front() else {
-            return self.plan(existing);
-        };
+        while self.asking.is_empty() {
+            let at = self.resolved.len();
+            if at == self.import.links.len() {
+                return self.plan(existing);
+            }
+            self.asking = self.import.names(at);
+            self.resolved.push(HashMap::new());
+        }
+        let at = self.resolved.len() - 1;
         let link = &self.import.links[at];
+        let Some(ask) = link::next_ask(link, &mut self.asking) else {
+            return self.ask_next(existing);
+        };
         let source = Source::Ask {
             link: at,
             type_id: link.type_id.clone(),
@@ -1173,19 +1346,38 @@ impl Machine {
             table: OWN_TABLE.into(),
             columns,
         };
-        self.plan(Existing::new())
+        self.plan(Existing::default())
     }
 
-    fn read(&mut self, answer: Answer, mut reader: Reader, then: ReadFor) -> Step {
+    fn read(&mut self, answer: Answer, mut reader: Reader, mut then: ReadFor) -> Step {
+        let bytes = match &answer {
+            Answer::Reply { bytes, .. } => *bytes,
+            Answer::TooLarge if reader.shrink() => return self.read_next(reader, then),
+            Answer::TooLarge => {
+                return self.stop_reading(
+                    "Marfa holds an item or a row this import would match that is too large to read, so nothing was compared.".into(),
+                    then,
+                );
+            }
+            Answer::Lost => 0,
+        };
         match verdict(answer, reader.tries) {
-            Verdict::Ok(body) => match reader.take(&body) {
-                Ok(true) => self.read_done(reader, then),
-                Ok(false) => {
-                    reader.tries = 0;
-                    self.read_next(reader, then)
+            Verdict::Ok(body) => {
+                if let Err(message) = reader.take(body, bytes) {
+                    return self.stop_reading(message, then);
                 }
-                Err(message) => self.stop_reading(message, then),
-            },
+                if let Err(refusal) = self.absorb(&mut reader, &mut then) {
+                    if matches!(refusal, Refusal::TooMuchKept { .. }) {
+                        self.code = Some(refusal.code());
+                    }
+                    return self.stop_reading(refusal.to_string(), then);
+                }
+                if reader.is_done() {
+                    return self.read_done(then);
+                }
+                reader.tries = 0;
+                self.read_next(reader, then)
+            }
             Verdict::Refused { message, .. } => self.stop_reading(message, then),
             Verdict::Later(asked) => self.stop_reading(too_long(asked), then),
             Verdict::Again(wait) if reader.tries < MAX_TRIES => self.read_again(reader, then, wait),
@@ -1213,98 +1405,113 @@ impl Machine {
     }
 
     fn stop_reading(&mut self, message: String, then: ReadFor) -> Step {
-        if matches!(then, ReadFor::Versions) {
+        if matches!(then, ReadFor::Versions(_)) {
             return self.finish();
         }
         self.halt(message);
         self.finish()
     }
 
-    fn read_done(&mut self, mut reader: Reader, then: ReadFor) -> Step {
+    // Keeps what an answer to a read is for, so that no more than one answer is held whole.
+    fn absorb(&mut self, reader: &mut Reader, then: &mut ReadFor) -> Result<(), Refusal> {
         let held = std::mem::take(&mut reader.held);
         match then {
-            ReadFor::Plan => {
+            ReadFor::Plan(existing) => {
                 if self.import.key.is_none()
                     && matches!(self.import.target, Target::Rows { .. })
                     && !held.is_empty()
                 {
-                    return self.stop("The table already holds rows, and the file has no column to find them by, so every record would be added again. Name a column to match on, or import into an empty table.".into());
+                    return Err(Refusal::Choice("The table already holds rows, and the file has no column to find them by, so every record would be added again. Name a column to match on, or import into an empty table.".into()));
                 }
-                let mut existing = Existing::new();
-                for one in held {
-                    existing.ids.insert(one.id.clone());
-                    if let Some(key) = self.import.held_key(&one) {
-                        existing.by_key.entry(key).or_default().push(Arc::new(one));
+                for (one, rest) in held {
+                    let item = one.id.clone();
+                    let Some(key) = existing.add(&mut self.import, one)? else {
+                        continue;
+                    };
+                    reader.follow.extend(rest.into_iter().map(|rest| Follow {
+                        key: key.clone(),
+                        item: item.clone(),
+                        rest,
+                    }));
+                }
+                if let Some((key, edges)) = reader.edges.take() {
+                    existing.add_edges(&mut self.import, &key, edges)?;
+                }
+            }
+            ReadFor::Named(existing) => {
+                for (one, _) in held {
+                    existing.see(&one.id);
+                }
+            }
+            ReadFor::Asked(_) => {
+                if let Source::Ask { link, .. } = reader.source {
+                    let found: &mut HashMap<Arc<str>, Found> = &mut self.resolved[link];
+                    for (name, candidate) in reader.found.drain(..) {
+                        let found = found.entry(name).or_default();
+                        if self.import.links[link].find(found, candidate) {
+                            self.import.room.spend(room::CANDIDATE)?;
+                        }
+                    }
+                    for name in reader.more.drain(..) {
+                        found.entry(name).or_default().more = true;
                     }
                 }
-                let unseen = self.unseen_ids(&existing);
+            }
+            ReadFor::Recheck(recheck) => {
+                for (now, _) in held {
+                    if let Some(&index) = recheck.changing.get(&now.id)
+                        && let Class::Changed(before, changes) = &self.classes[index]
+                        && self
+                            .import
+                            .still(&self.import.records[index], changes, before, &now)
+                    {
+                        recheck.unchanged.insert(index);
+                    }
+                }
+            }
+            ReadFor::Removals(there) => there.extend(held.into_iter().map(|(one, _)| one.id)),
+            ReadFor::Versions(written) => {
+                for (one, _) in held {
+                    if let Some(&index) = written.get(&one.id) {
+                        self.after[index] = one.version;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn read_done(&mut self, then: ReadFor) -> Step {
+        match then {
+            ReadFor::Plan(existing) => {
+                let unseen = if matches!(self.import.key, Some(Key::Source { .. })) {
+                    existing.unseen()
+                } else {
+                    Vec::new()
+                };
                 if unseen.is_empty() {
-                    return self.resolve(existing);
+                    return self.ask_next(existing);
                 }
                 self.read_next(
                     Reader::new(Source::Get { ids: unseen }),
                     ReadFor::Named(existing),
                 )
             }
-            ReadFor::Named(mut existing) => {
-                existing.ids.extend(held.into_iter().map(|one| one.id));
-                self.resolve(existing)
-            }
-            ReadFor::Asked(existing) => {
-                if let Source::Ask { link, .. } = reader.source {
-                    let found = &mut self.resolved[link];
-                    for (name, candidate) in reader.found {
-                        found.entry(name).or_default().add(candidate);
-                    }
-                    for name in reader.more {
-                        found.entry(name).or_default().more = true;
-                    }
-                }
-                self.ask_next(existing)
-            }
-            ReadFor::Recheck(batch) => self.recheck(batch, held),
-            ReadFor::Removals => self.check_removals(&held),
-            ReadFor::Versions => {
-                let versions: HashMap<&str, u64> = held
-                    .iter()
-                    .filter_map(|one| Some((one.id.as_str(), one.version?)))
-                    .collect();
-                for index in 0..self.fates.len() {
-                    if let (Fate::Updated, Some(Class::Changed(before, _))) =
-                        (&self.fates[index], self.classes.get(index))
-                    {
-                        self.after[index] = versions.get(before.id.as_str()).copied();
-                    }
-                }
-                self.finish()
-            }
+            ReadFor::Named(existing) | ReadFor::Asked(existing) => self.ask_next(existing),
+            ReadFor::Recheck(recheck) => self.recheck(recheck),
+            ReadFor::Removals(there) => self.check_removals(&there),
+            ReadFor::Versions(_) => self.finish(),
         }
-    }
-
-    fn unseen_ids(&self, existing: &Existing) -> Vec<String> {
-        if !matches!(self.import.target, Target::Items { .. })
-            || matches!(self.import.key, Some(Key::Id { .. }) | None)
-        {
-            return Vec::new();
-        }
-        let mut seen = HashSet::new();
-        self.import
-            .records
-            .iter()
-            .filter(|record| record.reasons.is_empty())
-            .filter_map(|record| record.file_id.clone())
-            .filter(|id| !existing.ids.contains(id) && seen.insert(id.clone()))
-            .collect()
     }
 
     fn plan(&mut self, existing: Existing) -> Step {
-        let (classes, links): (Vec<Class>, Vec<Vec<LinkChange>>) = self
-            .import
-            .classify(&existing, &self.resolved, self.fresh)
-            .into_iter()
-            .unzip();
+        let classed = self.import.classify(&existing, &self.resolved, self.fresh);
+        drop(existing);
+        self.resolved = Resolved::new();
+        self.preview = Some(self.import.preview(&classed));
+        self.planned = true;
+        let (classes, links): (Vec<Class>, Vec<Vec<LinkChange>>) = classed.into_iter().unzip();
         self.classes = classes;
-        self.preview = Some(self.import.preview(&self.classes, &links));
         for index in 0..self.classes.len() {
             self.fates[index] = match &self.classes[index] {
                 Class::New | Class::Changed(..) => Fate::Waiting,
@@ -1319,19 +1526,14 @@ impl Machine {
             };
             if writes {
                 let id = self.id_for(index);
-                let size =
-                    number::to_vec(&self.operation(index, &id)).map_or(0, |bytes| bytes.len());
+                let operation = self.operation(index, &id);
+                let size = number::to_vec(&operation).map_or(0, |bytes| bytes.len());
                 if size > self.byte_limit() {
-                    self.fates[index] = Fate::Refused(
-                        vec![Reason {
-                            header: None,
-                            column: None,
-                            message: "The record is too large to send.".into(),
-                        }]
-                        .into(),
-                    );
+                    let reason = Reason::new(None, None, "The record is too large to send.");
+                    self.fates[index] = Fate::Refused(Arc::new([reason]));
                 } else {
-                    self.sends[index] = Some(Dispatch { id, size });
+                    let values = room::count(&operation);
+                    self.sends[index] = Some(Dispatch { id, size, values });
                 }
             }
         }
@@ -1343,8 +1545,7 @@ impl Machine {
                 let op = LinkOp {
                     index,
                     change,
-                    id: self.ids.next_id(),
-                    key: self.ids.next_id(),
+                    id: self.ids.next_id().into(),
                     state: Linked::Waiting,
                 };
                 self.links.push(op);
@@ -1364,45 +1565,50 @@ impl Machine {
         }
     }
 
-    fn id_for(&mut self, index: usize) -> String {
+    fn id_for(&mut self, index: usize) -> Arc<str> {
         let record = &self.import.records[index];
         match (&self.classes[index], self.import.key) {
             (Class::Changed(held, _), _) => held.id.clone(),
             (_, Some(Key::Id { .. })) if record.key.is_some() => {
                 record.key.clone().unwrap_or_default()
             }
-            _ => self.ids.next_id(),
+            _ => self.ids.next_id().into(),
         }
     }
 
     fn operation(&self, index: usize, id: &str) -> Value {
-        let id = id.to_string();
         let record = &self.import.records[index];
         let held = match &self.classes[index] {
             Class::Changed(held, _) => Some(held),
             _ => None,
         };
-        let present = record.values.present();
+        let changed = |changes: &[Field]| -> Map<String, Value> {
+            changes
+                .iter()
+                .filter_map(|change| match change {
+                    Field::Value(at) => Some(record.values.at(*at)),
+                    Field::OccurredAt | Field::Tags => None,
+                })
+                .map(|(field, file)| (field.to_string(), file.clone()))
+                .collect()
+        };
         match (&self.import.target, &self.classes[index]) {
             (Target::Items { type_id, .. }, class) => {
                 let mut entry = Map::new();
-                entry.insert("id".into(), id.clone().into());
+                entry.insert("id".into(), id.into());
                 entry.insert("type".into(), type_id.clone().into());
                 let source_id_key = matches!(self.import.key, Some(Key::Source { .. }));
                 if held.is_none() || source_id_key {
                     entry.insert("source".into(), self.import.source().into());
                 }
                 if source_id_key && let Some(key) = &record.key {
-                    entry.insert("source_id".into(), key.clone().into());
+                    entry.insert("source_id".into(), (**key).into());
                 }
                 match (class, &held) {
                     (Class::Changed(_, changes), Some(held)) => {
-                        let cleared = changes
-                            .iter()
-                            .any(|change| change.file.is_null() && change.field != "tags");
-                        let own_time = changes
-                            .iter()
-                            .find(|change| self.import.is_own_time(&change.field));
+                        let cleared = changes.iter().any(|change| {
+                            matches!(change, Field::Value(at) if record.values.at(*at).1.is_null())
+                        });
                         if cleared {
                             let mut whole = held.values.clone();
                             for (name, value) in record.values.iter() {
@@ -1415,21 +1621,13 @@ impl Machine {
                             entry.insert("properties".into(), Value::Object(whole));
                             entry.insert("properties_mode".into(), "replace".into());
                         } else {
-                            let changed: Map<String, Value> = changes
-                                .iter()
-                                .filter(|change| {
-                                    change.field != "tags"
-                                        && !self.import.is_own_time(&change.field)
-                                })
-                                .map(|change| (change.field.clone(), change.file.clone()))
-                                .collect();
-                            entry.insert("properties".into(), Value::Object(changed));
+                            entry.insert("properties".into(), Value::Object(changed(changes)));
                         }
-                        if let Some(change) = own_time {
-                            entry.insert("occurred_at".into(), change.file.clone());
+                        if changes.contains(&Field::OccurredAt) {
+                            entry.insert("occurred_at".into(), record.occurred_at.clone().into());
                         }
                         if let Some(tags) = &record.tags
-                            && changes.iter().any(|change| change.field == "tags")
+                            && changes.contains(&Field::Tags)
                         {
                             entry.insert("tags".into(), tags.clone().into());
                             entry.insert("read_tags".into(), held.tags.clone().into());
@@ -1440,7 +1638,7 @@ impl Machine {
                     }
                     _ => {
                         entry.insert("version".into(), 0.into());
-                        entry.insert("properties".into(), Value::Object(present));
+                        entry.insert("properties".into(), Value::Object(record.values.present()));
                         if let Some(tags) = &record.tags {
                             entry.insert("tags".into(), tags.clone().into());
                         }
@@ -1452,25 +1650,14 @@ impl Machine {
                 Value::Object(entry)
             }
             (_, Class::Changed(held, changes)) => {
-                let values: Map<String, Value> = changes
-                    .iter()
-                    .map(|change| (change.field.clone(), change.file.clone()))
-                    .collect();
-                let expect: Map<String, Value> = changes
-                    .iter()
-                    .map(|change| {
-                        (
-                            change.field.clone(),
-                            held.values
-                                .get(&change.field)
-                                .cloned()
-                                .unwrap_or(Value::Null),
-                        )
-                    })
+                let values = changed(changes);
+                let expect: Map<String, Value> = values
+                    .keys()
+                    .map(|field| (field.clone(), held.value(field).clone()))
                     .collect();
                 json!({ "op": "patch", "id": id, "values": values, "expect": expect })
             }
-            _ => json!({ "op": "put", "id": id, "values": present }),
+            _ => json!({ "op": "put", "id": id, "values": record.values.present() }),
         }
     }
 
@@ -1482,21 +1669,28 @@ impl Machine {
         let mut batches = Vec::new();
         let mut indices: Vec<usize> = Vec::new();
         let mut bytes = overhead;
+        let mut values = 0;
         for index in 0..self.sends.len() {
             let Some(send) = &self.sends[index] else {
                 continue;
             };
             let size = send.size + 1;
-            if !indices.is_empty() && (indices.len() == most || bytes + size > bytes_most) {
+            let held = send.values;
+            let full = indices.len() == most
+                || bytes + size > bytes_most
+                || values + held > MAX_RECORD_VALUES;
+            if !indices.is_empty() && full {
                 batches.push(Batch {
                     indices: std::mem::take(&mut indices),
                     key: self.ids.next_id(),
                     settles: 0,
                 });
                 bytes = overhead;
+                values = 0;
             }
             indices.push(index);
             bytes += size;
+            values += held;
         }
         if !indices.is_empty() {
             batches.push(Batch {
@@ -1557,7 +1751,7 @@ impl Machine {
         }
     }
 
-    fn item_of(&self, index: usize) -> String {
+    fn item_of(&self, index: usize) -> Arc<str> {
         match self.classes.get(index) {
             Some(Class::Changed(held, _)) => held.id.clone(),
             _ => self.made[index]
@@ -1595,12 +1789,15 @@ impl Machine {
         if !removals.is_empty() && !self.removals_read {
             self.removals_read = true;
             let mut seen = HashSet::new();
-            let ids: Vec<String> = removals
+            let ids: Vec<Arc<str>> = removals
                 .iter()
                 .map(|at| self.item_of(self.links[*at].index))
                 .filter(|id| seen.insert(id.clone()))
                 .collect();
-            return self.read_next(Reader::new(Source::Get { ids }), ReadFor::Removals);
+            return self.read_next(
+                Reader::new(Source::Get { ids }),
+                ReadFor::Removals(HashSet::new()),
+            );
         }
         let next = self.waiting_links(|action| !matches!(action, LinkAction::Add { .. }));
         if let Some(&op) = next.first() {
@@ -1617,7 +1814,7 @@ impl Machine {
 
     // An old link stays where the one that was to replace it did not land.
     fn keep_unreplaced(&mut self) {
-        let failed: HashSet<(usize, String)> = self
+        let failed: HashSet<(usize, usize)> = self
             .links
             .iter()
             .filter(|op| {
@@ -1627,12 +1824,12 @@ impl Machine {
                         Linked::Changed(_) | Linked::Failed(_) | Linked::Unsettled(_)
                     )
             })
-            .map(|op| (op.index, op.change.edge_type.clone()))
+            .map(|op| (op.index, op.change.link))
             .collect();
         for op in &mut self.links {
             if op.state == Linked::Waiting
                 && matches!(op.change.action, LinkAction::Remove { .. })
-                && failed.contains(&(op.index, op.change.edge_type.clone()))
+                && failed.contains(&(op.index, op.change.link))
             {
                 op.state = Linked::Failed(
                     "The old link was kept, because the new one was not written.".into(),
@@ -1642,17 +1839,16 @@ impl Machine {
     }
 
     // A delete still takes an edge of an item in the bin, and only this read shows the item is gone.
-    fn check_removals(&mut self, held: &[Held]) -> Step {
-        let read: HashSet<&str> = held.iter().map(|item| item.id.as_str()).collect();
+    fn check_removals(&mut self, there: &HashSet<Arc<str>>) -> Step {
         let gone: Vec<usize> = self
             .waiting_links(|action| matches!(action, LinkAction::Remove { .. }))
             .into_iter()
-            .filter(|at| !read.contains(self.item_of(self.links[*at].index).as_str()))
+            .filter(|at| !there.contains(&self.item_of(self.links[*at].index)))
             .collect();
         self.set_links(
             &gone,
             &Linked::Changed(
-                "Its item was removed after the preview, so the link was left as it is.".into(),
+                "Its item was removed after the preview, so the link was left as it is.",
             ),
         );
         self.next_link()
@@ -1681,12 +1877,16 @@ impl Machine {
             return None;
         };
         Some(json!({
-            "id": op.id,
-            "from_id": self.item_of(op.index),
-            "to_id": to,
-            "edge_type": op.change.edge_type,
+            "id": &*op.id,
+            "from_id": &*self.item_of(op.index),
+            "to_id": &**to,
+            "edge_type": self.edge_type(op),
             "properties": { LINK_MARK: self.import.source() },
         }))
+    }
+
+    fn edge_type(&self, op: &LinkOp) -> &str {
+        &self.import.links[op.change.link].edge_type
     }
 
     fn add_request(&self, ops: &[usize], delay_secs: u64) -> Request {
@@ -1707,11 +1907,11 @@ impl Machine {
                 edge, version, to, ..
             } => Request::patch(
                 format!("/edges/{edge}"),
-                json!({ "version": version, "to_id": to }),
-                op.key.clone(),
+                json!({ "version": version, "to_id": &**to }),
+                op.id.to_string(),
             ),
             LinkAction::Remove { edge, version, .. } => {
-                let mut removal = Request::delete(format!("/edges/{edge}"), op.key.clone());
+                let mut removal = Request::delete(format!("/edges/{edge}"), op.id.to_string());
                 removal.query = vec![("version".into(), version.to_string())];
                 removal
             }
@@ -1749,11 +1949,11 @@ impl Machine {
             }
             Sent::Abandon(message) => self.stop(message),
             Sent::Unsure(message) => {
-                self.set_links(&ops, &Linked::Unsettled(NO_ANSWER.into()));
+                self.set_links(&ops, &Linked::Unsettled(NO_ANSWER));
                 self.stop(message)
             }
             Sent::Refused { message, .. } => {
-                self.set_links(&ops, &Linked::Failed(message.clone()));
+                self.set_links(&ops, &Linked::Failed(noted(&message)));
                 self.stop(format!("Marfa refused the import: {message}"))
             }
         }
@@ -1762,13 +1962,13 @@ impl Machine {
     fn added_landed(&mut self, body: &Value, ops: Vec<usize>, settles: u8) -> Step {
         let results = body.get("results").and_then(Value::as_array);
         let Some(results) = results.filter(|results| results.len() == ops.len()) else {
-            self.set_links(&ops, &Linked::Unsettled(NO_ANSWER.into()));
+            self.set_links(&ops, &Linked::Unsettled(NO_ANSWER));
             return self.stop("Marfa's answer did not match what was sent, so the last links are not known to have been written.".into());
         };
         let mut unknown = Vec::new();
         for (at, result) in ops.iter().zip(results) {
             let outcome = result.get("outcome").and_then(Value::as_str);
-            let ours = result.get("id").and_then(Value::as_str) == Some(&self.links[*at].id);
+            let ours = result.get("id").and_then(Value::as_str) == Some(&*self.links[*at].id);
             self.links[*at].state = match outcome {
                 Some("created") => Linked::Done(Done::Written),
                 // An edge under the id this import minted is its own, from an earlier send.
@@ -1780,7 +1980,10 @@ impl Machine {
                         unknown.push(*at);
                         Linked::Waiting
                     } else {
-                        Linked::Failed(message_of(error, "Marfa refused the link."))
+                        Linked::Failed(failed(
+                            &mut self.failed_links,
+                            &message_of(error, "Marfa refused the link."),
+                        ))
                     }
                 }
             };
@@ -1789,7 +1992,7 @@ impl Machine {
             return self.next_link();
         }
         if settles >= MAX_SETTLES {
-            self.set_links(&unknown, &Linked::Unsettled(NO_ANSWER.into()));
+            self.set_links(&unknown, &Linked::Unsettled(NO_ANSWER));
             return self.stop("Marfa could not confirm the writes, so the import stopped.".into());
         }
         let request = self.add_request(&ops, 0);
@@ -1817,7 +2020,7 @@ impl Machine {
             }
             Sent::Abandon(message) => return self.stop(message),
             Sent::Unsure(message) => {
-                self.links[at].state = Linked::Unsettled(NO_ANSWER.into());
+                self.links[at].state = Linked::Unsettled(NO_ANSWER);
                 return self.stop(message);
             }
             Sent::Refused { code, .. } if code == "edge_not_found" && removal => {
@@ -1826,14 +2029,13 @@ impl Machine {
             Sent::Refused { code, .. }
                 if code == "edge_not_found" || code == "version_conflict" =>
             {
-                self.links[at].state = Linked::Changed(
-                    "The link changed after the preview, so it was left as it is.".into(),
-                );
+                self.links[at].state =
+                    Linked::Changed("The link changed after the preview, so it was left as it is.");
             }
             Sent::Refused {
                 status, message, ..
             } => {
-                self.links[at].state = Linked::Failed(message.clone());
+                self.links[at].state = Linked::Failed(failed(&mut self.failed_links, &message));
                 if matches!(status, 401 | 403) {
                     return self.stop(format!("Marfa refused the import: {message}"));
                 }
@@ -1844,17 +2046,20 @@ impl Machine {
 
     fn drained(&mut self) -> Step {
         if matches!(self.import.target, Target::Items { .. }) {
-            let ids: Vec<String> = self
+            let written: HashMap<Arc<str>, usize> = self
                 .fates
                 .iter()
                 .zip(&self.classes)
-                .filter_map(|(fate, class)| match (fate, class) {
-                    (Fate::Updated, Class::Changed(held, _)) => Some(held.id.clone()),
+                .enumerate()
+                .filter_map(|(index, (fate, class))| match (fate, class) {
+                    (Fate::Updated, Class::Changed(held, _)) => Some((held.id.clone(), index)),
                     _ => None,
                 })
                 .collect();
-            if !ids.is_empty() {
-                return self.read_next(Reader::new(Source::Get { ids }), ReadFor::Versions);
+            if !written.is_empty() {
+                let ids = written.keys().cloned().collect();
+                return self
+                    .read_next(Reader::new(Source::Get { ids }), ReadFor::Versions(written));
             }
         }
         self.finish()
@@ -1907,7 +2112,7 @@ impl Machine {
         }
         match at {
             Some(index) if rows && (status == 400 || status == 404 || status == 409) => {
-                self.fates[index] = Fate::Failed(message);
+                self.fates[index] = Fate::Failed(failed(&mut self.failed_records, &message));
                 let rest: Vec<usize> = batch
                     .indices
                     .into_iter()
@@ -1924,8 +2129,9 @@ impl Machine {
                 self.next_batch()
             }
             _ => {
+                let note = noted(&message);
                 for index in batch.indices {
-                    self.fates[index] = Fate::Failed(message.clone());
+                    self.fates[index] = Fate::Failed(note.clone());
                 }
                 self.stop(format!("Marfa refused the import: {message}"))
             }
@@ -1934,10 +2140,10 @@ impl Machine {
 
     fn begin_recheck(&mut self, batch: Batch) -> Step {
         if batch.settles >= MAX_SETTLES {
+            let note =
+                noted("Rows kept changing while the import ran, so this one was not written.");
             for index in &batch.indices {
-                self.fates[*index] = Fate::Failed(
-                    "Rows kept changing while the import ran, so this one was not written.".into(),
-                );
+                self.fates[*index] = Fate::Failed(note.clone());
             }
             return self.stop("Rows kept changing while the import ran, so it stopped.".into());
         }
@@ -1948,23 +2154,30 @@ impl Machine {
             item: item.clone(),
             table: table.clone(),
         };
-        self.read_next(Reader::new(source), ReadFor::Recheck(batch))
+        let changing = batch
+            .indices
+            .iter()
+            .filter(|index| matches!(self.classes[**index], Class::Changed(..)))
+            .filter_map(|index| Some((self.sends[*index].as_ref()?.id.clone(), *index)))
+            .collect();
+        let recheck = Recheck {
+            batch,
+            changing,
+            unchanged: HashSet::new(),
+        };
+        self.read_next(Reader::new(source), ReadFor::Recheck(recheck))
     }
 
-    fn recheck(&mut self, batch: Batch, held: Vec<Held>) -> Step {
-        let by_id: HashMap<&str, &Held> = held.iter().map(|one| (one.id.as_str(), one)).collect();
-        let mut rest = Vec::new();
-        for &index in &batch.indices {
-            let Some(send) = &self.sends[index] else {
-                continue;
-            };
-            match (&self.classes[index], by_id.get(send.id.as_str())) {
-                (Class::Changed(_, changes), Some(now)) if self.still_as_read(changes, now) => {
-                    rest.push(index);
-                }
-                (Class::Changed(..), _) => self.fates[index] = Fate::Changed(EDITED),
-                _ => rest.push(index),
-            }
+    fn recheck(&mut self, recheck: Recheck) -> Step {
+        let Recheck {
+            batch, unchanged, ..
+        } = recheck;
+        let (rest, edited): (Vec<usize>, Vec<usize>) =
+            batch.indices.into_iter().partition(|index| {
+                unchanged.contains(index) || !matches!(self.classes[*index], Class::Changed(..))
+            });
+        for index in edited {
+            self.fates[index] = Fate::Changed(EDITED);
         }
         if !rest.is_empty() {
             self.queue.push_front(Batch {
@@ -1999,7 +2212,10 @@ impl Machine {
                     "created" => Fate::Created,
                     "replaced" | "patched" => Fate::Updated,
                     "unchanged" => Fate::Unchanged,
-                    other => Fate::Failed(format!("Marfa answered \"{other}\".")),
+                    other => Fate::Failed(failed(
+                        &mut self.failed_records,
+                        &format!("Marfa answered \"{other}\"."),
+                    )),
                 }
             } else {
                 match outcome {
@@ -2007,10 +2223,13 @@ impl Machine {
                     "updated" => Fate::Updated,
                     "skipped" => match result.get("reason").and_then(Value::as_str) {
                         Some("unchanged") => Fate::Unchanged,
-                        Some("trashed") => Fate::Failed("The item is in the trash.".into()),
-                        other => Fate::Failed(format!(
-                            "Skipped: {}.",
-                            other.unwrap_or("no reason given")
+                        Some("trashed") => Fate::Failed(failed(
+                            &mut self.failed_records,
+                            "The item is in the trash.",
+                        )),
+                        other => Fate::Failed(failed(
+                            &mut self.failed_records,
+                            &format!("Skipped: {}.", other.unwrap_or("no reason given")),
                         )),
                     },
                     _ => {
@@ -2022,7 +2241,10 @@ impl Machine {
                         } else if let Some(note) = self.changed_since(*index, code, error) {
                             Fate::Changed(note)
                         } else {
-                            Fate::Failed(message_of(error, "Marfa refused the item."))
+                            Fate::Failed(failed(
+                                &mut self.failed_records,
+                                &message_of(error, "Marfa refused the item."),
+                            ))
                         }
                     }
                 }
@@ -2031,7 +2253,7 @@ impl Machine {
                 self.made[*index] = result
                     .get("id")
                     .and_then(Value::as_str)
-                    .map(str::to_string)
+                    .map(Arc::from)
                     .or_else(|| self.sends[*index].as_ref().map(|send| send.id.clone()));
             }
         }
@@ -2078,38 +2300,11 @@ impl Machine {
         }
     }
 
-    fn still_as_read(&self, changes: &[Change], now: &Held) -> bool {
-        changes.iter().all(|change| {
-            if change.field == "tags" {
-                let mut a = now.tags.clone();
-                let mut b: Vec<String> = change
-                    .current
-                    .as_array()
-                    .map(|tags| {
-                        tags.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                a.sort();
-                b.sort();
-                return a == b;
-            }
-            if self.import.is_own_time(&change.field) {
-                return match (now.occurred_at.as_deref(), change.current.as_str()) {
-                    (Some(a), Some(b)) => same_time(a, b),
-                    (a, b) => a.is_none() && b.is_none(),
-                };
-            }
-            let current = now.values.get(&change.field).unwrap_or(&Value::Null);
-            self.import.same(&change.field, current, &change.current)
-        })
-    }
-
     fn finish(&mut self) -> Step {
         self.pending = Pending::Done;
-        Step::Done(Box::new(self.report()))
+        let mut report = self.report();
+        report.preview = self.preview.take();
+        Step::Done(Box::new(report))
     }
 
     fn stop(&mut self, message: String) -> Step {
@@ -2118,24 +2313,17 @@ impl Machine {
     }
 
     fn halt(&mut self, message: String) {
-        self.stopped = Some(message);
+        self.stopped = Some(cut(&message, NOTE));
         self.queue.clear();
     }
 
-    pub(crate) fn report(&self) -> Report {
-        self.report_with(self.preview.clone())
-    }
-
-    pub fn progress(&self) -> Report {
-        self.report_with(None)
-    }
-
-    fn report_with(&self, preview: Option<Preview>) -> Report {
+    // What it has done so far.
+    pub fn report(&self) -> Report {
         let mut report = Report {
             stopped: self.stopped.clone(),
+            code: self.code,
             table: self.table.clone(),
             table_maybe: self.maybe_table.clone(),
-            preview,
             ..Report::default()
         };
         if let Pending::Make { id, .. } | Pending::SettleMake { id, .. } = &self.pending {
@@ -2146,26 +2334,26 @@ impl Machine {
         }
         let in_flight: HashSet<usize> = self.in_flight().into_iter().collect();
         let links_in_flight: HashSet<usize> = self.links_in_flight().into_iter().collect();
-        let mut links: Vec<Vec<(Linked, &LinkOp)>> = vec![Vec::new(); self.import.len()];
-        for (at, op) in self.links.iter().enumerate() {
-            let state = match &op.state {
-                Linked::Waiting if links_in_flight.contains(&at) => {
-                    Linked::Unsettled(IN_FLIGHT.into())
-                }
-                state => state.clone(),
-            };
-            links[op.index].push((state, op));
-        }
+        // They are held in the order of their records.
+        let mut ops = self.links.iter().enumerate().peekable();
         for (index, (record, fate)) in self.import.records.iter().zip(&self.fates).enumerate() {
-            let mark = |note: String| Mark {
+            let mark = |note: Arc<str>| Mark {
                 position: record.position,
                 key: record.key.clone(),
                 note,
             };
-            let note =
-                |op: &LinkOp, what: &str| mark(format!("link {}: {what}", op.change.edge_type));
+            let mut links: Vec<(Linked, &LinkOp)> = Vec::new();
+            while let Some((at, op)) = ops.next_if(|(_, op)| op.index == index) {
+                let state = match &op.state {
+                    Linked::Waiting if links_in_flight.contains(&at) => {
+                        Linked::Unsettled(IN_FLIGHT)
+                    }
+                    state => state.clone(),
+                };
+                links.push((state, op));
+            }
             let mut written = false;
-            for (state, op) in &links[index] {
+            for (state, op) in &links {
                 if *state != Linked::Done(Done::Written) {
                     continue;
                 }
@@ -2181,42 +2369,42 @@ impl Machine {
                     }
                     LinkAction::Remove { from, .. } => {
                         report.undo.removed_links.push(RemovedLink {
-                            edge_type: op.change.edge_type.clone(),
+                            edge_type: self.edge_type(op).to_string(),
                             item: self.item_of(index),
                             to: from.clone(),
                         });
                     }
                 }
             }
-            let problems: Vec<Mark> = links[index]
+            let problems: Vec<String> = links
                 .iter()
-                .filter_map(|(state, op)| match state {
-                    Linked::Done(_) => None,
-                    Linked::Waiting => Some(note(op, "never sent")),
-                    Linked::Changed(why) | Linked::Failed(why) | Linked::Unsettled(why) => {
-                        Some(note(op, why))
-                    }
+                .filter_map(|(state, op)| {
+                    let what = match state {
+                        Linked::Done(_) => return None,
+                        Linked::Waiting => "never sent",
+                        Linked::Changed(why) | Linked::Unsettled(why) => why,
+                        Linked::Failed(why) => &**why,
+                    };
+                    Some(format!("link {}: {what}", self.edge_type(op)))
                 })
                 .collect();
             // A record whose links alone change is where its links put it.
-            if *fate == Fate::Waiting && self.links_only(index) && !links[index].is_empty() {
+            if *fate == Fate::Waiting && self.links_only(index) && !links.is_empty() {
                 if written {
                     report.updated += 1;
-                    report.links_not_written.extend(problems);
+                    for problem in problems {
+                        report.links_not_written.push(|| mark(problem.into()));
+                    }
                     continue;
                 }
-                let states = || links[index].iter().map(|(state, _)| state);
-                let joined = problems
-                    .iter()
-                    .map(|problem| problem.note.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let states = || links.iter().map(|(state, _)| state);
+                let joined = || mark(noted(&problems.join(" ")));
                 if states().any(|state| matches!(state, Linked::Unsettled(_))) {
-                    report.unsettled.push(mark(joined));
+                    report.unsettled.push(joined);
                 } else if states().any(|state| matches!(state, Linked::Failed(_))) {
-                    report.failed.push(mark(joined));
+                    report.failed.push(joined);
                 } else if states().any(|state| matches!(state, Linked::Changed(_))) {
-                    report.changed_since_preview.push(mark(joined));
+                    report.changed_since_preview.push(joined);
                 } else if states().all(|state| matches!(state, Linked::Done(_))) {
                     report.unchanged += 1;
                 } else {
@@ -2225,11 +2413,13 @@ impl Machine {
                 continue;
             }
             if matches!(fate, Fate::Created | Fate::Updated | Fate::Unchanged) {
-                report.links_not_written.extend(problems);
+                for problem in problems {
+                    report.links_not_written.push(|| mark(problem.into()));
+                }
             }
             match fate {
                 Fate::Waiting if in_flight.contains(&index) => {
-                    report.unsettled.push(mark(IN_FLIGHT.into()));
+                    report.unsettled.push(|| mark(IN_FLIGHT.into()));
                 }
                 Fate::Waiting => report.not_attempted += 1,
                 Fate::Created => {
@@ -2250,13 +2440,15 @@ impl Machine {
                     }
                 }
                 Fate::Unchanged => report.unchanged += 1,
-                Fate::Refused(reasons) => report.refused.push(Rejected {
+                Fate::Refused(reasons) => report.refused.push(|| Rejected {
                     position: record.position,
                     reasons: reasons.clone(),
                 }),
-                Fate::Changed(note) => report.changed_since_preview.push(mark((*note).into())),
-                Fate::Failed(note) => report.failed.push(mark(note.clone())),
-                Fate::Unsettled(note) => report.unsettled.push(mark((*note).into())),
+                Fate::Changed(note) => {
+                    report.changed_since_preview.push(|| mark((*note).into()));
+                }
+                Fate::Failed(note) => report.failed.push(|| mark(note.clone())),
+                Fate::Unsettled(note) => report.unsettled.push(|| mark((*note).into())),
             }
         }
         report.undo.row_batches.clone_from(&self.row_batches);

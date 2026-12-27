@@ -17,6 +17,9 @@ use crate::read::{Budget, Limits, filled, hashed};
 
 type Zip<'a> = ZipArchive<Cursor<&'a [u8]>>;
 
+// calamine 0.39 empties its buffer before each event it reads, but not inside these: it holds all that is between their tags at once, comments and other tags with the text.
+const READ_WHOLE: [&str; 2] = ["t", "definedName"];
+
 const ROOT_LINKS: &str = "_rels/.rels";
 const DIRECTORY_ENTRY: &[u8] = b"PK\x01\x02";
 const OLDER_FORMAT: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0];
@@ -249,7 +252,11 @@ impl<'a> Package<'a> {
                 continue;
             };
             self.open(index);
-            let gathered = if part == Part::Strings { "si" } else { "" };
+            let gathered = match part {
+                Part::Strings => "si",
+                Part::Workbook => "definedName",
+                _ => "",
+            };
             self.walk(index, gathered, budget, |event, _| {
                 let length = event.len() as u64;
                 held += length * part.copies();
@@ -305,7 +312,7 @@ impl<'a> Package<'a> {
         Some(part)
     }
 
-    // Gives each event of a part, and whether it is inside an element named `gathered`, whose text calamine puts together whole. The names of the open tags and that text are held to the length of a piece as each event is.
+    // Gives each event of a part, and whether it is inside an element named `gathered`, whose text calamine puts together. A tag, that text and the names of the open tags are each held to the length of a piece, in the bytes the file writes them in.
     pub(super) fn walk(
         &mut self,
         index: usize,
@@ -316,12 +323,14 @@ impl<'a> Package<'a> {
         const OPEN_TAG: usize = size_of::<usize>();
         let limit = budget.limits.max_piece_bytes;
         let too_long = Refusal::WorkbookPieceTooLong { limit };
+        // A text ends where the next tag is seen to begin.
+        let room = limit + 1;
         let Ok(part) = self.zip.by_index(index) else {
             return Ok(());
         };
         let mut xml = quick_xml::Reader::from_reader(Bounded {
             inner: BufReader::new(part),
-            left: limit,
+            left: room,
         });
         // As calamine reads it, but for the names of end tags, which it does not check.
         let config = xml.config_mut();
@@ -330,10 +339,12 @@ impl<'a> Package<'a> {
         let mut buffer = Vec::new();
         let mut open: Vec<usize> = Vec::new();
         let mut names = 0;
-        let mut inside: Option<(usize, usize)> = None;
+        let mut inside: Option<(usize, u64)> = None;
+        let mut whole: Option<usize> = None;
+        let mut position = 0;
         loop {
             budget.running()?;
-            xml.get_mut().left = limit;
+            xml.get_mut().left = room;
             buffer.clear();
             let event = match xml.read_event_into(&mut buffer) {
                 Ok(Event::Eof) => return Ok(()),
@@ -350,27 +361,36 @@ impl<'a> Package<'a> {
                 // calamine meets the same error, and says what is wrong with the part.
                 Err(_) => return Ok(()),
             };
-            match &event {
-                Event::Start(tag) => {
-                    let length = tag.name().as_ref().len() + OPEN_TAG;
-                    open.push(length);
-                    names += length;
-                    if inside.is_none() && tag.local_name().as_ref() == gathered {
-                        inside = Some((open.len(), 0));
-                    }
-                }
-                Event::End(_) => {
-                    names -= open.pop().unwrap_or(0);
-                    inside = inside.filter(|(depth, _)| open.len() >= *depth);
-                }
-                Event::Text(_) | Event::CData(_) | Event::GeneralRef(_) => {
-                    if let Some((_, text)) = &mut inside {
-                        *text += event.len();
-                    }
-                }
-                _ => {}
+            let written = xml.buffer_position() - position;
+            position += written;
+            if let Event::End(_) = &event {
+                names -= open.pop().unwrap_or(0);
+                whole = whole.filter(|depth| open.len() >= *depth);
+                inside = inside.filter(|(depth, _)| open.len() >= *depth);
             }
-            if names.max(inside.map_or(0, |(_, text)| text)) as u64 > limit {
+            if let Some((_, text)) = &mut inside
+                && (whole.is_some()
+                    || matches!(
+                        event,
+                        Event::Text(_) | Event::CData(_) | Event::GeneralRef(_)
+                    ))
+            {
+                *text += written;
+            }
+            if let Event::Start(tag) = &event {
+                let length = tag.name().as_ref().len() + OPEN_TAG;
+                open.push(length);
+                names += length;
+                let name = tag.local_name();
+                if inside.is_none() && name.as_ref() == gathered {
+                    inside = Some((open.len(), 0));
+                }
+                if whole.is_none() && READ_WHOLE.contains(&name.as_ref()) {
+                    whole = Some(open.len());
+                }
+            }
+            let text = inside.map_or(0, |(_, text)| text);
+            if written.max(text).max(names as u64) > limit {
                 return Err(too_long);
             }
             if each(&event, inside.is_some()).is_break() {

@@ -497,6 +497,7 @@ async fn items(
                     body: Some(json!({ "ids": ids, "include": ["metadata"] })),
                     idempotency_key: None,
                     delay_secs: 0,
+                    most_values: None,
                 };
                 let held = read_json(acting, asked).await?;
                 let metadata = held.get("metadata").and_then(Value::as_array);

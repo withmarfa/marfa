@@ -150,7 +150,7 @@ fn a_name_that_finds_none_or_several_refuses_the_record_in_the_preview() {
         refused[1].contains("finds no company titled \"Initech\""),
         "{refused:?}"
     );
-    assert_eq!(preview.counts().new, 1, "a blank cell links nothing");
+    assert_eq!(preview.counts.new, 1, "a blank cell links nothing");
     assert!(server.posts().is_empty());
 }
 
@@ -438,7 +438,7 @@ fn an_item_that_takes_one_edge_from_others_refuses_two_records_naming_it() {
     let mut link = company(LinkBy::Title, false);
     link.one_to = true;
     let preview = preview(plan(TWO, contacts(), linking(link)).unwrap(), &mut server);
-    assert_eq!(preview.counts().refused, 2, "{preview:?}");
+    assert_eq!(preview.counts.refused, 2, "{preview:?}");
     assert!(preview.records[0].links.is_empty());
 }
 
@@ -450,10 +450,12 @@ fn the_preview_says_what_would_happen_to_each_link() {
         plan("id,Title,Company\n1,Ada,Acme\n", contacts(), titled(false)).unwrap(),
         &mut server,
     );
-    assert_eq!(preview.link_counts().added, 1);
+    assert_eq!(preview.link_counts.added, 1);
     assert_eq!(
         preview.records[0].links[0].action,
-        LinkAction::Add { to: ids[0].clone() }
+        LinkAction::Add {
+            to: ids[0].as_str().into()
+        }
     );
     assert!(server.posts().is_empty());
 }
@@ -570,4 +572,33 @@ fn a_name_an_edge_type_goes_by_from_its_other_end_is_refused_in_the_apis_terms()
             && !refused.contains("marfa"),
         "{refused}"
     );
+}
+
+#[test]
+fn a_name_too_long_to_look_up_refuses_its_record_alone() {
+    let field = LinkBy::Field {
+        name: "domain".into(),
+        definition: json!({ "type": "string" }),
+    };
+    let source = LinkBy::Source {
+        source: "import:company/list".into(),
+    };
+    for (by, found, length, why) in [
+        (
+            field,
+            "acme.example",
+            3_000,
+            "cannot be written in a filter",
+        ),
+        (source, "K0", 1_000_000, "is too long to look an item up by"),
+    ] {
+        let mut server = Server::new();
+        companies(&mut server, &["Acme"]);
+        let long = "x".repeat(length);
+        let text = format!("id,Title,Company\n1,Ada,{found}\n2,Grace,{long}\n");
+        let import = plan(&text, contacts(), linking(company(by, false))).unwrap();
+        let preview = preview(import, &mut server);
+        assert_eq!((preview.counts.new, preview.counts.refused), (1, 1));
+        assert!(refusals(&preview)[0].contains(why), "{preview:?}");
+    }
 }

@@ -2,10 +2,9 @@ use serde_json::json;
 
 use super::workbook::{X, workbook};
 use super::*;
-use crate::Formats;
-use crate::import::Key;
-use crate::import::{LISTED, Outcome};
+use crate::import::{Key, LISTED, Outcome};
 use crate::sheet::Position;
+use crate::{Formats, MAX_KEPT_BYTES};
 
 fn new_table(text: &str, options: Options) -> Result<Import, Refusal> {
     plan(
@@ -179,7 +178,7 @@ fn a_cell_that_does_not_fit_is_refused_with_its_row_column_and_reason() {
             (Position::Line(7), Some("Name"), Some("name")),
         ]
     );
-    assert_eq!(preview.counts().new, 1);
+    assert_eq!(preview.counts.new, 1);
 }
 
 #[test]
@@ -640,7 +639,7 @@ fn a_new_table_may_name_a_key_that_checks_the_keys_of_the_file() {
     let text = "Name,Price\nRioja,12\nRioja,13\nFino,9\n";
     let keyed_import = new_table(text, keyed("Name")).unwrap();
     let shown = preview(keyed_import, &mut Server::new());
-    let counts = shown.counts();
+    let counts = shown.counts;
     assert_eq!((counts.new, counts.refused), (1, 2), "{shown:?}");
     assert!(
         refusals(&shown)[0].contains("appears in"),
@@ -658,7 +657,7 @@ fn a_preview_carries_the_values_of_its_first_five_new_records_only() {
         text.push_str(&format!("Wine {n},{n}\n"));
     }
     let shown = preview(new_table(&text, keyed("Name")).unwrap(), &mut Server::new());
-    assert_eq!(shown.counts().new, 7);
+    assert_eq!(shown.counts.new, 7);
     let samples: Vec<(Option<&str>, &Value)> = shown
         .samples
         .iter()
@@ -964,15 +963,8 @@ fn a_key_in_every_record_is_refused_with_one_short_shared_message() {
     for _ in 0..ROWS {
         text.push_str("Rioja,2019\n");
     }
-    let preview = preview(
-        plan(&text, cellar(), keyed("name")).unwrap(),
-        &mut Server::new(),
-    );
-    assert_eq!(preview.counts().refused, ROWS);
-    let refused = |at: usize| match &preview.records[at].outcome {
-        Outcome::Refused(reasons) => reasons.clone(),
-        other => panic!("{other:?}"),
-    };
+    let import = plan(&text, cellar(), keyed("name")).unwrap();
+    let refused = |at: usize| import.records[at].reasons.clone();
     let (first, last) = (refused(0), refused(ROWS - 1));
     assert_eq!(
         first[0].message.as_ref(),
@@ -982,6 +974,7 @@ fn a_key_in_every_record_is_refused_with_one_short_shared_message() {
         )
     );
     assert!(std::sync::Arc::ptr_eq(&first[0].message, &last[0].message));
+    assert_eq!(preview(import, &mut Server::new()).counts.refused, ROWS);
 }
 
 fn alike(count: usize) -> Vec<String> {
@@ -1143,13 +1136,13 @@ fn a_refused_record_keeps_its_reasons_only_where_a_list_can_show_them() {
         plan(&text, cellar(), Options::default()).unwrap(),
         &mut Server::new(),
     );
-    assert_eq!(preview.counts().refused, LISTED + 1);
+    assert_eq!(preview.counts.refused, LISTED + 1);
     let said = |at: usize| match &preview.records[at].outcome {
         Outcome::Refused(reasons) => reasons[0].to_string(),
         other => panic!("{other:?}"),
     };
     assert!(said(LISTED - 1).contains("\"name\" is required"));
-    assert!(!said(LISTED).contains("name"));
+    assert_eq!(preview.records.len(), LISTED);
 }
 
 #[test]
@@ -1160,4 +1153,50 @@ fn an_import_told_to_stop_ends_before_its_last_record() {
     };
     let stopped = plan("Name\nRioja\n", cellar(), options).unwrap_err();
     assert_eq!(stopped, Refusal::Stopped);
+}
+
+#[test]
+fn an_import_has_the_room_that_the_open_previews_leave_it() {
+    let beside = |others: u64| {
+        let options = Options {
+            held_by_others: others,
+            ..keyed("name")
+        };
+        plan("Name,Vintage\nRioja,2019\nFino,2020\n", cellar(), options)
+    };
+    let holds = beside(0).unwrap().room.spent;
+    assert_eq!(beside(MAX_KEPT_BYTES - holds).unwrap().room.spent, holds);
+    let refused = beside(MAX_KEPT_BYTES - holds + 1).unwrap_err();
+    assert_eq!(refused.code(), "too_much_text");
+    assert!(
+        refused
+            .to_string()
+            .contains("Confirm or cancel those previews"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn as_many_names_as_a_request_holds_find_their_headers_in_linear_time() {
+    let headers: Vec<String> = (0..crate::read::MAX_HEADERS)
+        .map(|at| format!("h{at}"))
+        .collect();
+    let text = format!(
+        "{}\n{}\n",
+        headers.join(","),
+        vec!["1"; headers.len()].join(",")
+    );
+    let kept = headers.len() - 1;
+    let options = Options {
+        skip: (0..90_000).map(|at| format!("h{}", at % kept)).collect(),
+        ..Options::default()
+    };
+    let started = std::time::Instant::now();
+    let import = new_table(&text, options).unwrap();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(kinds(&import), [pair(&headers[kept], "integer")]);
 }

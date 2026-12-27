@@ -1,5 +1,17 @@
 use crate::sheet::{Position, shown};
 
+fn too_much_kept(limit: u64, shared: bool) -> String {
+    if shared {
+        format!(
+            "The import and the previews that are open would hold more than {limit} bytes in memory between them. Confirm or cancel those previews first, or split the file into smaller ones."
+        )
+    } else {
+        format!(
+            "The import would hold more than {limit} bytes in memory. Split the file into smaller ones."
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum Refusal {
     #[error(
@@ -77,6 +89,8 @@ pub enum Refusal {
         "The file's text comes to more than {limit} bytes once every cell holds its own copy, and an import takes at most that much. Split it into smaller files."
     )]
     TooMuchText { limit: u64 },
+    #[error("{}", too_much_kept(*limit, *shared))]
+    TooMuchKept { limit: u64, shared: bool },
     #[error("The workbook is protected by a password. Remove the password and try again.")]
     Encrypted,
     #[error(
@@ -133,7 +147,7 @@ impl Refusal {
             Refusal::TooManyCells { .. }
             | Refusal::TooManyValues { .. }
             | Refusal::TooManyArrayCells { .. } => "too_many_cells",
-            Refusal::TooMuchText { .. } => "too_much_text",
+            Refusal::TooMuchText { .. } | Refusal::TooMuchKept { .. } => "too_much_text",
             Refusal::Encrypted => "encrypted_workbook",
             Refusal::SheetNeeded { .. } => "sheet_needed",
             Refusal::NoSuchSheet { .. } => "no_such_sheet",

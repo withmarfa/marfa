@@ -111,10 +111,13 @@ fn render(value: &impl Serialize) -> String {
 /// Every number is written as [`text`] writes it. Only a value that refuses to serialize can fail.
 pub fn to_vec(value: &impl Serialize) -> serde_json::Result<Vec<u8>> {
     let mut out = Vec::with_capacity(256);
-    value.serialize(&mut serde_json::Serializer::with_formatter(
-        &mut out, Digits,
-    ))?;
+    write(value, &mut out)?;
     Ok(out)
+}
+
+/// Every number is written as [`text`] writes it. Stops where `out` refuses to be written to.
+pub fn write(value: &impl Serialize, out: impl io::Write) -> serde_json::Result<()> {
+    value.serialize(&mut serde_json::Serializer::with_formatter(out, Digits))
 }
 
 pub fn json_indented(value: &Value, indent: &str) -> String {

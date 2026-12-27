@@ -8,8 +8,11 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use calamine::{Color, Sheet, Style};
 use marfa_transfer::read::{Format, ReadOptions, read};
-use marfa_transfer::{Import, Options, Refusal, Target};
-use serde_json::json;
+use marfa_transfer::{
+    Answer, Import, Link, MAX_KEPT_BYTES, Machine, Options, Refusal, Registry, Report, Request,
+    Step, Target, link_specs, resolve_links,
+};
+use serde_json::{Map, Value, json};
 use workbook::package;
 
 struct Counting;
@@ -37,17 +40,20 @@ static COUNTING: Counting = Counting;
 
 const MIB: usize = 1 << 20;
 
-// What a workbook may come to at the limits of an import: what opening it keeps, its cells with the values in their JSON, and its texts once each cell has its own.
+// What a file may come to at the limits of an import: what opening a workbook keeps, its cells, and its texts once each cell has its own.
 const OPENED: usize = 512 * MIB;
 const CELLS: usize = 5_000_000;
 const TEXT: usize = 256 * MIB;
 
+// The reasons of the records that are listed, once where the file is read and once where Marfa's records are compared.
+const REASONS: usize = 2 * 8 * MIB;
+
+// A cell with its share of its row.
+const CELL: usize = 95;
+
 // The most that opening, reading and importing hold beside the file, where a cell has its share of its row and a text is both a value and the key of its record.
 const fn most(opened: usize, cells: usize, in_json: usize, text: usize) -> usize {
-    const CELL: usize = 95;
     const IN_JSON: usize = 157;
-    // The reasons of the records that are listed, each with a reason for every column of a table.
-    const REASONS: usize = 1000 * 64 * 250;
     let reading = opened + cells * CELL + text;
     let importing = cells * CELL + in_json * IN_JSON + 2 * text + REASONS;
     if reading > importing {
@@ -59,8 +65,8 @@ const fn most(opened: usize, cells: usize, in_json: usize, text: usize) -> usize
 
 // The buffers calamine copies a tag or a text between, at its longest.
 const BUFFERS: usize = 34 * MIB;
-const _: () = assert!(most(OPENED, CELLS, 0, TEXT) + BUFFERS < 1300 * MIB);
-const _: () = assert!(most(0, 0, CELLS, TEXT) < 1300 * MIB);
+const _: () = assert!(OPENED + CELLS * CELL + TEXT + BUFFERS < 1300 * MIB);
+const _: () = assert!(MAX_KEPT_BYTES as usize + REASONS < 1300 * MIB);
 
 type Asked = (Target, Options);
 
@@ -85,13 +91,28 @@ fn items(kind: &str) -> Asked {
 }
 
 // The most that opening a workbook, reading it and making its import hold at once, beside the file.
-fn held(file: &[u8], (target, options): Asked) -> (Result<usize, Refusal>, usize) {
+fn held(file: &[u8], asked: Asked) -> (Result<usize, Refusal>, usize) {
+    let (import, held) = imported(file, Format::Xlsx, asked);
+    (import.map(|import| import.len()), held)
+}
+
+fn imported(
+    file: &[u8],
+    format: Format,
+    (target, options): Asked,
+) -> (Result<Import, Refusal>, usize) {
+    peak(|| {
+        read(file, format, &ReadOptions::default())
+            .and_then(|sheet| Import::new(sheet, target, options))
+    })
+}
+
+// What is made, and the most that making it holds.
+fn peak<T>(make: impl FnOnce() -> T) -> (T, usize) {
     let before = LIVE.load(Relaxed);
     PEAK.store(before, Relaxed);
-    let records = read(file, Format::Xlsx, &ReadOptions::default())
-        .and_then(|sheet| Import::new(sheet, target, options))
-        .map(|import| import.len());
-    (records, PEAK.load(Relaxed) - before)
+    let made = make();
+    (made, PEAK.load(Relaxed) - before)
 }
 
 const ROOT: &str = r#"<Relationships><Relationship Type="x/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
@@ -538,4 +559,364 @@ fn a_long_header_is_held_once_however_many_records_are_refused() {
     let (answer, held) = held(&book(&[sheet_of(&[&header], rows)]), new_table());
     assert_eq!(answer, Ok(200));
     assert!(held < 16 * MIB, "{held} bytes");
+}
+
+// calamine empties its buffer before nearly every event it reads. Each place that it reads on from is filled here with what holds no text, so one that a later version stops emptying fails.
+#[test]
+fn nothing_calamine_reads_past_is_gathered() {
+    const FILLED: usize = 3 * MIB;
+    let filler = "<!----><?a?>";
+    let filler = filler.repeat(FILLED / filler.len());
+    let part = |name: &'static str, xml: &str| (name, xml.replace('~', &filler));
+    let strings = |xml: &str| part("xl/sharedStrings.xml", &format!("<sst>{xml}</sst>"));
+    let styles = |xml: &str| part("xl/styles.xml", &format!("<styleSheet>{xml}</styleSheet>"));
+    let sheet = |xml: &str| part("xl/sheet.xml", &format!("<worksheet>{xml}</worksheet>"));
+    let cells = |xml: &str| sheet(&format!("<sheetData><row>{xml}</row></sheetData>"));
+    let workbook = |xml: &str| {
+        part(
+            "xl/workbook.xml",
+            &format!(r#"<workbook><sheets><sheet name="S" id="a"/></sheets>{xml}</workbook>"#),
+        )
+    };
+    for (case, part, gathers) in [
+        ("shared texts", strings("~<si/>"), false),
+        ("a shared text", strings("<si>~<t>a</t></si>"), false),
+        (
+            "the text of a shared text",
+            strings("<si><t>a~</t></si>"),
+            true,
+        ),
+        (
+            "a run of a shared text",
+            strings("<si><r>~<t>a</t></r></si>"),
+            false,
+        ),
+        (
+            "the text of a run",
+            strings("<si><r><t>~</t></r></si>"),
+            true,
+        ),
+        (
+            "a reading aid",
+            strings("<si><rPh><t>~</t></rPh></si>"),
+            true,
+        ),
+        (
+            "a theme",
+            part("xl/theme/theme1.xml", "<theme>~<clrScheme/></theme>"),
+            false,
+        ),
+        (
+            "a color of a theme",
+            part(
+                "xl/theme/theme1.xml",
+                "<theme><clrScheme><dk1>~</dk1></clrScheme></theme>",
+            ),
+            false,
+        ),
+        ("styles", styles("~"), false),
+        ("number formats", styles("<numFmts>~</numFmts>"), false),
+        ("fonts", styles("<fonts>~</fonts>"), false),
+        ("a font", styles("<fonts><font>~</font></fonts>"), false),
+        ("fills", styles("<fills>~</fills>"), false),
+        ("a fill", styles("<fills><fill>~</fill></fills>"), false),
+        ("borders", styles("<borders>~</borders>"), false),
+        (
+            "a border",
+            styles("<borders><border>~</border></borders>"),
+            false,
+        ),
+        (
+            "a side of a border",
+            styles("<borders><border><left>~</left></border></borders>"),
+            false,
+        ),
+        ("cell formats", styles("<cellXfs>~</cellXfs>"), false),
+        (
+            "a cell format",
+            styles("<cellXfs><xf>~</xf></cellXfs>"),
+            false,
+        ),
+        ("a workbook", workbook("~"), false),
+        (
+            "a name",
+            workbook(r#"<definedName name="n">~</definedName>"#),
+            true,
+        ),
+        (
+            "the links of a workbook",
+            part(
+                "xl/_rels/workbook.xml.rels",
+                r#"<Relationships>~<Relationship Id="a" Type="x/worksheet" Target="sheet.xml"/></Relationships>"#,
+            ),
+            false,
+        ),
+        (
+            "the links of the file",
+            part(
+                "_rels/.rels",
+                &ROOT.replace("<Relationships>", "<Relationships>~"),
+            ),
+            false,
+        ),
+        ("a sheet before its cells", sheet("~<sheetData/>"), false),
+        ("a sheet's rows", sheet("<sheetData>~</sheetData>"), false),
+        ("a row", cells("~<c><v>1</v></c>"), false),
+        ("a cell", cells("<c>~<v>1</v></c>"), false),
+        ("a number", cells("<c><v>1~</v></c>"), false),
+        ("a text", cells(r#"<c t="str"><v>a~</v></c>"#), false),
+        (
+            "the value beside a text of its own",
+            cells(r#"<c t="inlineStr"><v>~</v><is><t>a</t></is></c>"#),
+            false,
+        ),
+        (
+            "a text of its own",
+            cells(r#"<c t="inlineStr"><is>~<t>a</t></is></c>"#),
+            false,
+        ),
+        (
+            "the text of a text of its own",
+            cells(r#"<c t="inlineStr"><is><t>a~</t></is></c>"#),
+            true,
+        ),
+        ("a formula", cells("<c><f>1~</f><v>1</v></c>"), false),
+    ] {
+        let (answer, held) = held(&book(&[part]), new_table());
+        assert_eq!(too_big(&answer), gathers, "{case}: {answer:?}");
+        assert!(held < FILLED, "{case}: {held} bytes");
+    }
+}
+
+fn links(count: usize, of: &str) -> Vec<Link> {
+    let types = [json!({ "id": "test.note" })];
+    let edge_types = (0..count)
+        .map(|at| json!({ "id": format!("e{at}"), "cardinality": "many-to-many" }))
+        .collect();
+    let specs: Vec<String> = (0..count)
+        .map(|at| format!("{of}=e{at}:import:test.note/other"))
+        .collect();
+    resolve_links(
+        &link_specs(&specs).unwrap(),
+        "test.note",
+        &Registry::new(&types, edge_types),
+        &mut |_| Ok(Map::new()),
+    )
+    .unwrap()
+}
+
+#[test]
+fn links_that_read_one_cell_share_its_text() {
+    const ROWS: usize = 500;
+    const LINKS: usize = 9;
+    let text = "t".repeat(32_000);
+    let cells = (0..ROWS).map(|row| format!(r#"<c><v>{row}</v></c><c t="s"><v>0</v></c>"#));
+    let file = book(&[shared(&text), sheet_of(&["number", "name"], cells)]);
+    let (target, options) = items("string");
+    let options = Options {
+        key: Some("number".into()),
+        links: links(LINKS, "name"),
+        ..options
+    };
+    let (answer, held) = held(&file, (target, options));
+    assert_eq!(answer, Ok(ROWS));
+    check("links", held, 2 * ROWS * text.len());
+}
+
+fn nothing(_: &Request) -> Value {
+    json!([])
+}
+
+// Runs an import against a Marfa that answers each read with this data, up to its preview or its end.
+fn run(machine: &mut Machine, data: fn(&Request) -> Value) -> Report {
+    let mut step = machine.start();
+    loop {
+        match step {
+            Step::Done(report) => return *report,
+            Step::Send(request) => {
+                step = machine.feed(Answer::Reply {
+                    status: 200,
+                    body: json!({ "data": data(&request), "next_cursor": null }),
+                    retry_after: None,
+                    bytes: 0,
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn an_import_counts_no_less_than_it_holds() {
+    const ROWS: usize = 3_000;
+    let list = |item: &str, count: usize| format!("[{}]", vec![item; count].join(","));
+    let note = |value: String| move |row: usize| format!(r#"{{"id":"{row}","note":{value}}}"#);
+    let (texts, wide) = ("t".repeat(300), "w".repeat(20));
+    type Record = Box<dyn Fn(usize) -> String>;
+    let cases: Vec<(&str, &str, Record, usize)> = vec![
+        ("numbers", "number", Box::new(note("1".into())), 0),
+        ("texts", "string", Box::new(note(format!("\"{texts}\""))), 0),
+        ("short texts", "string", Box::new(note("\"a\"".into())), 0),
+        (
+            "numbers in a list",
+            "array",
+            Box::new(note(list("1", 60))),
+            0,
+        ),
+        (
+            "objects",
+            "array",
+            Box::new(note(list(r#"{"a":1}"#, 40))),
+            0,
+        ),
+        (
+            "objects of several fields",
+            "array",
+            Box::new(note(list(r#"{"a":1,"b":2,"c":3,"d":4,"e":5}"#, 9))),
+            0,
+        ),
+        (
+            "tags",
+            "string",
+            Box::new(|row| {
+                let tags: Vec<String> = (0..30).map(|tag| format!("\"tag {tag}\"")).collect();
+                format!(r#"{{"id":"{row}","note":"a","tags":[{}]}}"#, tags.join(","))
+            }),
+            0,
+        ),
+        (
+            "keys",
+            "string",
+            Box::new({
+                let texts = texts.clone();
+                move |row| format!(r#"{{"id":"{row}{texts}","note":"a"}}"#)
+            }),
+            0,
+        ),
+        ("links", "string", Box::new(note(format!("\"{wide}\""))), 5),
+        (
+            "links of blanks",
+            "string",
+            Box::new(note("null".into())),
+            5,
+        ),
+    ];
+    for (case, kind, record, count) in cases {
+        let records: Vec<String> = (0..ROWS).map(record).collect();
+        let file = format!("[{}]", records.join(","));
+        let (target, options) = items(kind);
+        let options = Options {
+            key: Some("id".into()),
+            links: links(count, "note"),
+            map: [("note".to_string(), "note".to_string())].into(),
+            ..options
+        };
+        let before = LIVE.load(Relaxed);
+        let (import, _) = imported(file.as_bytes(), Format::Json, (target, options));
+        let mut machine = Machine::new(import.unwrap(), false);
+        let report = run(&mut machine, nothing);
+        let held = LIVE.load(Relaxed) - before;
+        let counted = machine.held() as usize;
+        assert!(report.preview.is_some(), "{case}");
+        assert!(
+            held < counted + REASONS,
+            "{case}: {held} bytes, counted as {counted}"
+        );
+    }
+}
+
+#[test]
+fn the_items_that_links_find_are_counted_as_they_are_held() {
+    const ROWS: usize = 10_000;
+    // Each name finds more items than are kept of it, in use and in the bin.
+    fn several(request: &Request) -> Value {
+        let keys = request
+            .body
+            .as_ref()
+            .and_then(|body| body.get("source_ids"));
+        keys.and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .flat_map(|key| {
+                (0..12).map(move |at| {
+                    json!({
+                        "id": format!("01900000-0000-7000-8000-{at:012x}"),
+                        "type": "test.note",
+                        "state": if at % 2 == 0 { "active" } else { "trashed" },
+                        "source_id": key,
+                    })
+                })
+            })
+            .collect()
+    }
+    let records: Vec<String> = (0..ROWS)
+        .map(|row| format!(r#"{{"id":"{row}"}}"#))
+        .collect();
+    let file = format!("[{}]", records.join(","));
+    let (target, options) = items("string");
+    let options = Options {
+        key: Some("id".into()),
+        links: links(5, "id"),
+        ..options
+    };
+    let (import, _) = imported(file.as_bytes(), Format::Json, (target, options));
+    let import = import.unwrap();
+    let mut machine = Machine::new(import, false);
+    let file = machine.held() as usize;
+    let (report, held) = peak(|| run(&mut machine, several));
+    assert!(report.preview.is_some());
+    let counted = machine.held() as usize;
+    // The file's own part was held before, and one answer to a read is held beside what is kept.
+    const ANSWER: usize = 8 * MIB;
+    assert!(
+        held < counted - file + REASONS + ANSWER,
+        "{held} bytes, counted as {}",
+        counted - file
+    );
+}
+
+#[test]
+fn a_json_file_is_counted_before_it_is_read_and_each_record_as_it_is() {
+    let zeros = |count: usize| "0,".repeat(count - 1) + "0";
+    let read_json = |text: &str, format| {
+        peak(|| read(text.as_bytes(), format, &ReadOptions::default()).map(|_| ()))
+    };
+    let many = format!(r#"[{{"a":[{}]}}]"#, zeros(CELLS + 100_001));
+    let (answer, held) = read_json(&many, Format::Json);
+    assert_eq!(answer.unwrap_err().code(), "too_many_cells");
+    assert!(held < MIB, "{held} bytes");
+    let line = format!(r#"{{"a":[{}]}}"#, zeros(CELLS + 1));
+    let (answer, held) = read_json(&line, Format::JsonLines);
+    assert_eq!(answer.unwrap_err().code(), "too_many_cells");
+    assert!(held < MIB, "{held} bytes");
+
+    // A record past its own room is refused alone.
+    let objects = vec![r#"{"a":1}"#; 500_000].join(",");
+    let file = format!(r#"[{{"id":"1","note":[{objects}]}},{{"id":"2","note":[1]}}]"#);
+    let (target, options) = items("array");
+    let options = Options {
+        key: Some("id".into()),
+        ..options
+    };
+    let (import, held) = imported(file.as_bytes(), Format::Json, (target, options));
+    let mut machine = Machine::new(import.unwrap(), false);
+    let preview = run(&mut machine, nothing).preview.unwrap();
+    let shown = marfa_transfer::json::preview_json(
+        &preview,
+        &marfa_transfer::json::Plan {
+            routing: Vec::new(),
+            new_table: None,
+            hints: Vec::new(),
+            links: Vec::new(),
+        },
+    );
+    assert_eq!(shown["counts"]["refused"], 1);
+    assert_eq!(shown["counts"]["new"], 1);
+    let reason = shown
+        .pointer("/records/0/reasons/0")
+        .and_then(Value::as_str);
+    assert!(
+        reason.unwrap().contains("more than 250000 values"),
+        "{reason:?}"
+    );
+    assert!(held < 160 * MIB, "{held} bytes");
 }

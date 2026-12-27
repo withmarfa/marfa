@@ -1,6 +1,6 @@
 use crate::error::Refusal;
 use crate::read::{Budget, MAX_HEADERS, ReadOptions};
-use crate::sheet::{Cell, Position, Record, Sheet, check_headers, is_blank};
+use crate::sheet::{Cell, Position, Record, Sheet, check_headers, fitted, is_blank};
 
 struct Rows<'a> {
     chars: std::iter::Peekable<std::str::Chars<'a>>,
@@ -38,7 +38,7 @@ impl Rows<'_> {
             let (field, end) = self.field()?;
             self.budget.cells(1)?;
             self.budget.text(field.len())?;
-            fields.push(field);
+            fields.push(fitted(field));
             match end {
                 End::Delimiter if fields.len() == most => {
                     return Err(Refusal::TooManyColumns { limit: most });

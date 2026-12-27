@@ -195,22 +195,37 @@ impl Local {
     }
 }
 
+// The kinds that a text is read as something else for.
+const CONVERTED: [&str; 7] = [
+    "integer", "number", "boolean", "date", "datetime", "array", "object",
+];
+
+fn kind_of(definition: &Value) -> &str {
+    definition
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("string")
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Convert {
-    columns: HashMap<String, Layout>,
+    // By the place of the file's column.
+    columns: HashMap<usize, Layout>,
     zone: Option<Zone>,
     zone_name: String,
 }
 
 impl Convert {
-    pub(crate) fn new(formats: &Formats) -> Result<Convert, Refusal> {
+    pub(crate) fn new<'a>(
+        formats: impl IntoIterator<Item = (usize, &'a str)>,
+        time_zone: Option<&str>,
+    ) -> Result<Convert, Refusal> {
         let columns = formats
-            .column_date_formats
-            .iter()
-            .map(|(header, format)| Ok((header.clone(), Layout::parse(format)?)))
+            .into_iter()
+            .map(|(column, format)| Ok((column, Layout::parse(format)?)))
             .collect::<Result<HashMap<_, _>, Refusal>>()?;
-        let zone_name = formats.time_zone.as_deref().unwrap_or_default().trim();
-        let zone = match formats.time_zone.as_deref() {
+        let zone_name = time_zone.unwrap_or_default().trim();
+        let zone = match time_zone {
             Some(name) => Some(
                 Zone::named(name.trim()).ok_or_else(|| Refusal::UnknownTimeZone(name.into()))?,
             ),
@@ -231,14 +246,10 @@ impl Convert {
         &self,
         cell: &Cell,
         definition: &Value,
-        header: Option<&str>,
+        column: Option<usize>,
     ) -> Result<Value, String> {
-        let layout = header.and_then(|header| self.columns.get(header));
-        let kind = definition
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or("string");
-        match kind {
+        let layout = column.and_then(|column| self.columns.get(&column));
+        match kind_of(definition) {
             "integer" => integer(cell),
             "number" => float(cell),
             "boolean" => boolean(cell),
@@ -247,6 +258,21 @@ impl Convert {
             "array" => nested(cell, "a list", Value::is_array),
             "object" => nested(cell, "an object", Value::is_object),
             _ => text(cell),
+        }
+    }
+
+    // As `value_in`, but a text, a list or an object is moved, not held twice as it is read.
+    pub(crate) fn taken(
+        &self,
+        cell: Cell,
+        definition: &Value,
+        column: Option<usize>,
+    ) -> Result<Value, String> {
+        match (cell, kind_of(definition)) {
+            (Cell::Json(value), "array") if value.is_array() => Ok(*value),
+            (Cell::Json(value), "object") if value.is_object() => Ok(*value),
+            (Cell::Text(text), kind) if !CONVERTED.contains(&kind) => Ok(Value::String(text)),
+            (cell, _) => self.value_in(&cell, definition, column),
         }
     }
 
@@ -289,11 +315,11 @@ impl Convert {
         }
     }
 
-    pub(crate) fn fits(&self, kind: &str, cells: &[&Cell], header: &str) -> bool {
+    pub(crate) fn fits(&self, kind: &str, cells: &[&Cell], column: usize) -> bool {
         let definition = serde_json::json!({ "type": kind });
         cells
             .iter()
-            .all(|cell| self.value_in(cell, &definition, Some(header)).is_ok())
+            .all(|cell| self.value_in(cell, &definition, Some(column)).is_ok())
     }
 
     fn date(&self, cell: &Cell, layout: Option<&Layout>) -> Result<Value, String> {
@@ -336,8 +362,8 @@ impl Convert {
         }
     }
 
-    pub(crate) fn occurred_at(&self, cell: &Cell, header: Option<&str>) -> Result<String, String> {
-        let layout = header.and_then(|header| self.columns.get(header));
+    pub(crate) fn occurred_at(&self, cell: &Cell, column: usize) -> Result<String, String> {
+        let layout = self.columns.get(&column);
         if let (Cell::Text(source), None) = (cell, layout) {
             let source = source.trim();
             if marfa_rules::validation::of_kind("date", &Value::String(source.into())) {
@@ -710,17 +736,10 @@ fn nested(cell: &Cell, wanted: &str, shape: fn(&Value) -> bool) -> Result<Value,
 mod tests {
     use super::*;
 
-    const DATES: &str = "dates";
+    const DATES: usize = 0;
 
     fn convert(format: Option<&str>, zone: Option<&str>) -> Convert {
-        Convert::new(&Formats {
-            column_date_formats: format
-                .map(|format| (DATES.to_string(), format.to_string()))
-                .into_iter()
-                .collect(),
-            time_zone: zone.map(Into::into),
-        })
-        .expect("a valid format")
+        Convert::new(format.map(|format| (DATES, format)), zone).expect("a valid format")
     }
 
     fn in_dates(convert: &Convert, cell: &Cell, definition: &Value) -> Result<Value, String> {
@@ -817,14 +836,7 @@ mod tests {
     #[test]
     fn a_bad_format_is_refused() {
         for format in ["YY-MM-DD", "DD/MM", "YYYY-MM-DD YYYY"] {
-            assert!(
-                Convert::new(&Formats {
-                    column_date_formats: [(DATES.to_string(), format.to_string())].into(),
-                    ..Formats::default()
-                })
-                .is_err(),
-                "{format}"
-            );
+            assert!(Convert::new([(DATES, format)], None).is_err(), "{format}");
         }
     }
 

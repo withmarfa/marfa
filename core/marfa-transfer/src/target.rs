@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -38,6 +40,8 @@ pub struct Options {
     pub clear: bool,
     pub formats: Formats,
     pub links: Vec<Link>,
+    // What the previews that are open hold already of `MAX_KEPT_BYTES`.
+    pub held_by_others: u64,
     // Set from another thread to end the import with `Refusal::Stopped`.
     pub stop: Arc<AtomicBool>,
 }
@@ -214,139 +218,235 @@ pub(crate) fn id_columns(sheet: &Sheet) -> Vec<bool> {
         .collect()
 }
 
-pub(crate) fn find_header(headers: &[String], name: &str) -> Result<usize, Refusal> {
-    let folded = fold(name.trim());
-    let tiers: [&dyn Fn(&String) -> bool; 4] = [
-        &|header| header == name,
-        &|header| shown(header) == name,
-        &|header| header.trim() == name.trim(),
-        &|header| !folded.is_empty() && fold(header.trim()) == folded,
-    ];
-    for tier in tiers {
-        let hits: Vec<usize> = (0..headers.len())
-            .filter(|at| tier(&headers[*at]))
-            .collect();
-        match hits.as_slice() {
-            [] => continue,
-            [only] => return Ok(*only),
-            _ => {
-                return Err(Refusal::Choice(format!(
-                    "\"{}\" names more than one column of the file. Its columns are: {}.",
-                    shown(name),
-                    listed(headers)
-                )));
+#[derive(Clone, Copy)]
+enum Hit {
+    One(usize),
+    Several,
+}
+
+type Hits<'a> = HashMap<Cow<'a, str>, Hit>;
+
+// A caller can name a header as it is, as a preview shows it, without the spaces around it, or in other letters and marks. It can name as many as a file has, so each way is looked up in a table.
+pub(crate) struct Headers<'a> {
+    pub(crate) all: &'a [String],
+    tiers: [OnceCell<Hits<'a>>; 4],
+}
+
+impl<'a> Headers<'a> {
+    pub(crate) fn of(all: &'a [String]) -> Headers<'a> {
+        Headers {
+            all,
+            tiers: Default::default(),
+        }
+    }
+
+    fn tier(&self, tier: usize) -> &Hits<'a> {
+        self.tiers[tier].get_or_init(|| {
+            let mut hits = Hits::new();
+            for (at, header) in self.all.iter().enumerate() {
+                let name = match tier {
+                    0 => Cow::Borrowed(header.as_str()),
+                    1 => Cow::Owned(shown(header)),
+                    2 => Cow::Borrowed(header.trim()),
+                    _ => Cow::Owned(fold(header.trim())),
+                };
+                hits.entry(name)
+                    .and_modify(|hit| *hit = Hit::Several)
+                    .or_insert(Hit::One(at));
+            }
+            hits
+        })
+    }
+
+    pub(crate) fn find(&self, name: &str) -> Result<usize, Refusal> {
+        for tier in 0..self.tiers.len() {
+            let wanted = match tier {
+                0 | 1 => Cow::Borrowed(name),
+                2 => Cow::Borrowed(name.trim()),
+                _ => Cow::Owned(fold(name.trim())),
+            };
+            if tier == 3 && wanted.is_empty() {
+                break;
+            }
+            match self.tier(tier).get(&wanted) {
+                None => {}
+                Some(Hit::One(at)) => return Ok(*at),
+                Some(Hit::Several) => {
+                    return Err(Refusal::Choice(format!(
+                        "\"{}\" names more than one column of the file. Its columns are: {}.",
+                        shown(name),
+                        listed(self.all)
+                    )));
+                }
             }
         }
+        Err(Refusal::Choice(format!(
+            "The file has no column \"{}\" to match on. Its columns are: {}.",
+            shown(name),
+            listed(self.all)
+        )))
     }
-    Err(Refusal::Choice(format!(
-        "The file has no column \"{}\" to match on. Its columns are: {}.",
-        shown(name),
-        listed(headers)
-    )))
-}
 
-fn chosen_headers<'a>(
-    headers: &[String],
-    options: &'a Options,
-) -> Result<HashSet<&'a str>, Refusal> {
-    let held: HashSet<&str> = headers.iter().map(String::as_str).collect();
-    for header in options.skip.iter().chain(options.map.keys()) {
-        if !held.contains(header.as_str()) {
-            return Err(Refusal::Choice(format!(
-                "The file has no column \"{}\". Its columns are: {}.",
-                shown(header),
-                listed(headers)
-            )));
+    // A mapping and a skip name a header as it is or as a preview shows it.
+    fn whole(&self, name: &str) -> Result<usize, Refusal> {
+        for tier in 0..2 {
+            if let Some(Hit::One(at)) = self.tier(tier).get(name) {
+                return Ok(*at);
+            }
         }
+        Err(Refusal::Choice(format!(
+            "The file has no column \"{}\". Its columns are: {}.",
+            shown(name),
+            listed(self.all)
+        )))
     }
-    Ok(options.skip.iter().map(String::as_str).collect())
 }
 
-// The whole header that a preview shows the start of, so that a caller can name a column by what it was shown.
-pub(crate) fn whole_header(headers: &[String], given: String) -> String {
-    if headers.contains(&given) {
-        return given;
+// The columns that an import's `skip` and `map` name.
+pub(crate) struct Chosen<'a> {
+    pub(crate) skip: HashSet<usize>,
+    map: HashMap<usize, &'a str>,
+    unknown: Option<Refusal>,
+}
+
+impl<'a> Chosen<'a> {
+    pub(crate) fn of(headers: &Headers<'_>, options: &'a Options) -> Chosen<'a> {
+        let mut chosen = Chosen {
+            skip: HashSet::new(),
+            map: HashMap::new(),
+            unknown: None,
+        };
+        for name in &options.skip {
+            match headers.whole(name) {
+                Ok(at) => {
+                    chosen.skip.insert(at);
+                }
+                Err(refusal) => {
+                    chosen.unknown = Some(refusal);
+                    return chosen;
+                }
+            }
+        }
+        for (name, to) in &options.map {
+            match headers.whole(name) {
+                Ok(at) => {
+                    chosen.map.insert(at, to);
+                }
+                Err(refusal) => {
+                    chosen.unknown = Some(refusal);
+                    return chosen;
+                }
+            }
+        }
+        chosen
     }
-    let mut cut = headers.iter().filter(|header| shown(header) == given);
-    match (cut.next(), cut.next()) {
-        (Some(only), None) => only.clone(),
-        _ => given,
+
+    fn known(&self) -> Result<(), Refusal> {
+        self.unknown.clone().map_or(Ok(()), Err)
+    }
+}
+
+// The slots by each way a header can name one: its name, its label, and either in other letters and marks.
+struct SlotNames([HashMap<String, Vec<usize>>; 3]);
+
+impl SlotNames {
+    fn of(slots: &[Slot]) -> SlotNames {
+        let mut names = SlotNames(Default::default());
+        for (at, slot) in slots.iter().enumerate() {
+            for (tier, name) in [
+                (0, slot.name.clone()),
+                (1, slot.label.clone()),
+                (2, fold(&slot.name)),
+                (2, fold(&slot.label)),
+            ] {
+                let held = names.0[tier].entry(name).or_default();
+                if held.last() != Some(&at) {
+                    held.push(at);
+                }
+            }
+        }
+        names
+    }
+
+    // The slots that the first way to name one finds, among those that may be named.
+    fn hits(&self, header: &str, open: impl Fn(usize) -> bool) -> Vec<usize> {
+        let folded = fold(header);
+        for (tier, name) in [header, header, folded.as_str()].into_iter().enumerate() {
+            if tier == 2 && name.is_empty() {
+                break;
+            }
+            let hits: Vec<usize> = self.0[tier]
+                .get(name)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|at| open(*at))
+                .collect();
+            if !hits.is_empty() {
+                return hits;
+            }
+        }
+        Vec::new()
     }
 }
 
 pub(crate) fn route(
     headers: &[String],
     slots: &[Slot],
-    options: &Options,
+    chosen: &Chosen<'_>,
     what: &str,
     ids: &[bool],
     (key, match_id): (Option<usize>, Option<usize>),
     links: &[usize],
 ) -> Result<Vec<Option<usize>>, Refusal> {
-    let skip = chosen_headers(headers, options)?;
+    chosen.known()?;
+    let names = SlotNames::of(slots);
+    let links: HashSet<usize> = links.iter().copied().collect();
     let mut routes = Vec::with_capacity(headers.len());
     let mut unmatched = Vec::new();
     for (index, header) in headers.iter().enumerate() {
-        if skip.contains(header.as_str()) {
+        if chosen.skip.contains(&index) {
             routes.push(None);
             continue;
         }
-        let mapped = options.map.contains_key(header);
-        if (key == Some(index) || links.contains(&index)) && !mapped {
-            routes.push(None);
-            continue;
-        }
-        let only_ids = match_id == Some(index) && !mapped;
-        let wanted = header.trim();
-        if let Some(chosen) = options.map.get(header) {
-            let Some(at) = slots.iter().position(|slot| slot.name == *chosen) else {
+        if let Some(to) = chosen.map.get(&index) {
+            let Some(at) = names.0[0].get(*to).and_then(|at| at.first()) else {
                 return Err(Refusal::Choice(format!(
-                    "The mapping sends \"{}\" to \"{chosen}\", but {what} has no such column. Its columns are: {}.",
+                    "The mapping sends \"{}\" to \"{}\", but {what} has no such column. Its columns are: {}.",
                     shown(header),
+                    shown(to),
                     listed(slots.iter().map(|slot| &slot.name))
                 )));
             };
-            routes.push(Some(at));
+            routes.push(Some(*at));
             continue;
         }
-        let folded = fold(wanted);
-        let matches = |tier: usize, slot: &Slot| {
-            if (slot.role == Role::Id && !ids[index]) || (only_ids && slot.role != Role::Id) {
-                return false;
-            }
-            match tier {
-                0 => slot.name == wanted,
-                1 => slot.label == wanted,
-                _ => {
-                    !folded.is_empty()
-                        && (fold(&slot.name) == folded || fold(&slot.label) == folded)
-                }
-            }
-        };
-        let mut found = None;
-        for tier in 0..3 {
-            let hits: Vec<usize> = (0..slots.len())
-                .filter(|at| matches(tier, &slots[*at]))
-                .collect();
-            match hits.as_slice() {
-                [] => continue,
-                [only] => found = Some(*only),
-                _ => {
-                    return Err(Refusal::Choice(format!(
-                        "The column \"{}\" matches {}. Say which one with a mapping.",
-                        shown(header),
-                        listed(hits.iter().map(|at| &slots[*at].name))
-                    )));
-                }
-            }
-            break;
+        if key == Some(index) || links.contains(&index) {
+            routes.push(None);
+            continue;
         }
-        match found {
-            Some(at) => routes.push(Some(at)),
-            None if only_ids => routes.push(None),
-            None => {
-                unmatched.push(header);
+        let only_ids = match_id == Some(index);
+        let hits = names.hits(header.trim(), |at| {
+            if slots[at].role == Role::Id {
+                ids[index]
+            } else {
+                !only_ids
+            }
+        });
+        match hits.as_slice() {
+            [only] => routes.push(Some(*only)),
+            [] => {
+                if !only_ids {
+                    unmatched.push(header);
+                }
                 routes.push(None);
+            }
+            _ => {
+                return Err(Refusal::Choice(format!(
+                    "The column \"{}\" matches {}. Say which one with a mapping.",
+                    shown(header),
+                    listed(hits.iter().map(|at| &slots[*at].name))
+                )));
             }
         }
     }
@@ -388,11 +488,12 @@ pub(crate) struct Proposal {
 pub(crate) fn propose(
     sheet: &Sheet,
     options: &Options,
+    (named, chosen): (&Headers<'_>, &Chosen<'_>),
     convert: &Convert,
 ) -> Result<Proposal, Refusal> {
     let headers = &sheet.headers;
     let ids = id_columns(sheet);
-    let skip = chosen_headers(headers, options)?;
+    chosen.known()?;
     let mut taken: HashSet<String> = options.map.values().cloned().collect();
     taken.insert(ID.into());
     // The last count tried for each base name, so headers that clean to one name are numbered without starting again from 1.
@@ -402,12 +503,12 @@ pub(crate) fn propose(
     let mut names: Vec<(usize, String)> = Vec::new();
     let mut id_header = None;
     for (index, header) in headers.iter().enumerate() {
-        if skip.contains(header.as_str()) {
+        if chosen.skip.contains(&index) {
             routes.push(None);
             continue;
         }
-        let name = match options.map.get(header) {
-            Some(name) => name.clone(),
+        let name = match chosen.map.get(&index) {
+            Some(name) => (*name).to_string(),
             None if header.trim().eq_ignore_ascii_case(ID) && !ids[index] => {
                 return Err(Refusal::Choice(format!(
                     "The column \"{}\" holds values that are not Marfa ids, and a table has no column named id. Send it to a column of its own with a mapping, or skip it.",
@@ -464,7 +565,8 @@ pub(crate) fn propose(
         .kinds
         .iter()
         .map(|(given, kind)| {
-            let by_header = find_header(headers, given)
+            let by_header = named
+                .find(given)
                 .ok()
                 .and_then(|at| names.iter().find(|(index, _)| *index == at));
             (
@@ -502,7 +604,7 @@ pub(crate) fn propose(
             }
             None => match ["integer", "number", "boolean", "date", "datetime"]
                 .into_iter()
-                .find(|kind| !cells.is_empty() && convert.fits(kind, &cells, &headers[*index]))
+                .find(|kind| !cells.is_empty() && convert.fits(kind, &cells, *index))
             {
                 Some(kind) => kind.to_string(),
                 None => {

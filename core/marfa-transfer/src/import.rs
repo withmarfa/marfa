@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -11,15 +11,17 @@ use serde_json::{Map, Value};
 use crate::convert::{Convert, json_text, unusable};
 use crate::error::Refusal;
 use crate::link::{
-    self, HeldEdge, Link, LinkAction, LinkBy, LinkChange, LinkCounts, MAX_TITLE_CHARS, Named,
-    Resolved,
+    self, HeldEdge, Link, LinkAction, LinkBy, LinkChange, LinkCounts, Name, Named, Resolved,
 };
-use crate::read::{MAX_CELLS, values_in};
+use crate::read::{MAX_CELLS, MAX_RECORD_VALUES, values_in};
+use crate::room::{self, Room};
 use crate::run::MAX_ITEM_PAGE_BYTES;
-use crate::sheet::{Cell, Position, Sheet, is_blank, listed, shown};
+use crate::sheet::{
+    Cell, NOTE, Position, Record, Sheet, cut, is_blank, listed, shown, shown_value, written,
+};
 use crate::target::{
-    ColumnHint, ID, OCCURRED_AT, Options, Proposal, Role, Slot, Target, find_header, id_columns,
-    propose, route, slots_of, whole_header,
+    Chosen, ColumnHint, Headers, ID, OCCURRED_AT, Options, Proposal, Role, Slot, TAGS, Target,
+    id_columns, propose, route, slots_of,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,14 +34,66 @@ pub(crate) struct Reason {
 pub(crate) type Reasons = Arc<[Reason]>;
 
 // Each list of records in a preview or a report is cut here, and its counts are whole. The reasons of a refused record past it are never shown, so they are not kept.
-pub const LISTED: usize = 1000;
+pub(crate) const LISTED: usize = 1000;
+
+// The lists end sooner where their texts come to this in JSON.
+pub(crate) const LISTED_BYTES: usize = 8 * 1024 * 1024;
+
+impl Reason {
+    pub(crate) fn new(header: Option<&Arc<str>>, column: Option<&str>, message: &str) -> Reason {
+        Reason {
+            header: header.cloned(),
+            column: column.map(str::to_string),
+            message: cut(message, NOTE).into(),
+        }
+    }
+
+    pub(crate) fn bytes(&self) -> usize {
+        self.header.as_deref().map_or(0, written) + written(&self.message)
+    }
+}
 
 fn unlisted() -> Reason {
-    Reason {
-        header: None,
-        column: None,
-        message: "The record is refused, past the ones that are listed.".into(),
+    Reason::new(
+        None,
+        None,
+        "The record is refused, past the ones that are listed.",
+    )
+}
+
+// What a list of records still has room for.
+#[derive(Debug)]
+pub(crate) struct Listing {
+    records: usize,
+    bytes: usize,
+}
+
+impl Listing {
+    pub(crate) fn new() -> Listing {
+        Listing {
+            records: LISTED,
+            bytes: LISTED_BYTES,
+        }
     }
+
+    fn is_full(&self) -> bool {
+        self.records == 0
+    }
+
+    // Once a record does not fit, none after it does, and none is measured.
+    pub(crate) fn takes(&mut self, bytes: impl FnOnce() -> usize) -> bool {
+        if self.is_full() {
+            return false;
+        }
+        let left = self.bytes.checked_sub(bytes());
+        self.records = left.map_or(0, |_| self.records - 1);
+        self.bytes = left.unwrap_or(0);
+        left.is_some()
+    }
+}
+
+fn bytes_of(reasons: &[Reason]) -> usize {
+    reasons.iter().map(Reason::bytes).sum()
 }
 
 impl fmt::Display for Reason {
@@ -66,6 +120,37 @@ pub(crate) enum Outcome {
     Refused(Reasons),
 }
 
+fn json_bytes(value: &Value) -> usize {
+    number::to_vec(value).map_or(0, |bytes| bytes.len())
+}
+
+impl Previewed {
+    // About what its texts come to in JSON.
+    fn bytes(&self) -> usize {
+        let outcome = match &self.outcome {
+            Outcome::Changed(changes) => changes
+                .iter()
+                .map(|change| {
+                    change.field.len() + json_bytes(&change.current) + json_bytes(&change.file)
+                })
+                .sum(),
+            Outcome::Refused(reasons) => bytes_of(reasons),
+            _ => 0,
+        };
+        let links: usize = self
+            .links
+            .iter()
+            .map(|change| {
+                change
+                    .named
+                    .as_deref()
+                    .map_or(0, |name| written(&shown(name)))
+            })
+            .sum();
+        self.key.as_deref().map_or(0, written) + outcome + links
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Previewed {
     pub(crate) position: Position,
@@ -83,10 +168,22 @@ pub(crate) struct Sample {
     pub(crate) values: Map<String, Value>,
 }
 
+impl Sample {
+    fn bytes(&self) -> usize {
+        self.values
+            .iter()
+            .map(|(name, value)| name.len() + json_bytes(value))
+            .sum()
+    }
+}
+
+// Its texts are cut, and its records end where a list of them does. Its counts are of every record.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Preview {
     pub(crate) records: Vec<Previewed>,
     pub(crate) samples: Vec<Sample>,
+    pub(crate) counts: Counts,
+    pub(crate) link_counts: LinkCounts,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -97,26 +194,9 @@ pub(crate) struct Counts {
     pub(crate) refused: usize,
 }
 
-impl Preview {
-    pub(crate) fn link_counts(&self) -> LinkCounts {
-        let mut counts = LinkCounts::default();
-        for change in self.records.iter().flat_map(|record| &record.links) {
-            counts.count(&change.action);
-        }
-        counts
-    }
-
-    pub(crate) fn counts(&self) -> Counts {
-        let mut counts = Counts::default();
-        for record in &self.records {
-            match record.outcome {
-                Outcome::New => counts.new += 1,
-                Outcome::Changed(_) => counts.changed += 1,
-                Outcome::Unchanged => counts.unchanged += 1,
-                Outcome::Refused(_) => counts.refused += 1,
-            }
-        }
-        counts
+impl Counts {
+    pub(crate) fn all(self) -> usize {
+        self.new + self.changed + self.unchanged + self.refused
     }
 }
 
@@ -149,9 +229,31 @@ impl Values {
             .find_map(|(held, value)| (held == name).then_some(value))
     }
 
+    pub(crate) fn at(&self, at: u32) -> (&str, &Value) {
+        let (name, value) = &self.0[at as usize];
+        (name, value)
+    }
+
     // Without the values that clear a field, where only what is left counts.
     pub(crate) fn present(&self) -> Map<String, Value> {
         self.map(|value| !value.is_null())
+    }
+
+    // Reads them as one object without holding them twice. `complete` leaves out the values that clear a field.
+    fn judged<T>(&mut self, complete: bool, judge: impl FnOnce(&Map<String, Value>) -> T) -> T {
+        let mut whole = Map::with_capacity(self.0.len());
+        for (name, value) in &mut self.0 {
+            if !(complete && value.is_null()) {
+                whole.insert(name.to_string(), value.take());
+            }
+        }
+        let answer = judge(&whole);
+        for (name, value) in &mut self.0 {
+            if let Some(held) = whole.get_mut(&**name) {
+                *value = held.take();
+            }
+        }
+        answer
     }
 
     fn map(&self, kept: impl Fn(&Value) -> bool) -> Map<String, Value> {
@@ -174,8 +276,8 @@ impl std::ops::Index<&str> for Values {
 #[derive(Debug, Clone)]
 pub(crate) struct Prepared {
     pub(crate) position: Position,
-    pub(crate) key: Option<String>,
-    pub(crate) file_id: Option<String>,
+    pub(crate) key: Option<Arc<str>>,
+    pub(crate) file_id: Option<Arc<str>>,
     pub(crate) values: Values,
     pub(crate) tags: Option<Vec<String>>,
     pub(crate) occurred_at: Option<String>,
@@ -183,9 +285,10 @@ pub(crate) struct Prepared {
     pub(crate) reasons: Reasons,
 }
 
+// An item or a row as Marfa holds it, with the values the import may change.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Held {
-    pub(crate) id: String,
+    pub(crate) id: Arc<str>,
     pub(crate) values: Map<String, Value>,
     pub(crate) tags: Vec<String>,
     pub(crate) version: Option<u64>,
@@ -195,24 +298,197 @@ pub(crate) struct Held {
     pub(crate) edges: Vec<HeldEdge>,
 }
 
+// A field that a record would change, by its place among the record's values where it is one of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Field {
+    Value(u32),
+    OccurredAt,
+    Tags,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum Class {
     New,
-    Changed(Arc<Held>, Vec<Change>),
+    Changed(Arc<Held>, Box<[Field]>),
     Unchanged,
     Refused(Reasons),
 }
 
+const MATCHES_NAMED: usize = 5;
+
+// What Marfa holds under one key: the first of them, and how many there are.
+#[derive(Debug)]
+pub(crate) struct Matches {
+    pub(crate) first: Arc<Held>,
+    ids: Vec<Arc<str>>,
+    count: usize,
+}
+
+// What Marfa holds of the records a file names, and nothing of any other.
 #[derive(Debug, Default)]
 pub(crate) struct Existing {
-    pub(crate) by_key: HashMap<String, Vec<Arc<Held>>>,
-    pub(crate) ids: HashSet<String>,
+    wanted: HashSet<Arc<str>>,
+    pub(crate) by_key: HashMap<Arc<str>, Matches>,
+    named: HashSet<Arc<str>>,
+    pub(crate) ids: HashSet<Arc<str>>,
 }
 
 impl Existing {
-    pub(crate) fn new() -> Existing {
-        Existing::default()
+    pub(crate) fn of(import: &Import) -> Existing {
+        let mut existing = Existing::default();
+        for record in import.to_write() {
+            existing.wanted.extend(record.key.clone());
+            existing.named.extend(record.file_id.clone());
+        }
+        existing
     }
+
+    // Whether an item or a row was kept, as the one its key finds.
+    pub(crate) fn add(
+        &mut self,
+        import: &mut Import,
+        mut held: Held,
+    ) -> Result<Option<Arc<str>>, Refusal> {
+        self.see(&held.id);
+        let key = import.held_key(&held);
+        let Some(key) = key.and_then(|key| self.wanted.get(key.as_str()).cloned()) else {
+            return Ok(None);
+        };
+        if let Some(matches) = self.by_key.get_mut(&key) {
+            matches.count += 1;
+            if matches.ids.len() < MATCHES_NAMED {
+                matches.ids.push(held.id);
+            }
+            return Ok(None);
+        }
+        import.trim(&mut held);
+        import.room.spend(held.bytes())?;
+        let matches = Matches {
+            ids: vec![held.id.clone()],
+            count: 1,
+            first: Arc::new(held),
+        };
+        self.by_key.insert(key.clone(), matches);
+        Ok(Some(key))
+    }
+
+    pub(crate) fn see(&mut self, id: &str) {
+        if let Some(id) = self.named.get(id) {
+            self.ids.insert(id.clone());
+        }
+    }
+
+    pub(crate) fn add_edges(
+        &mut self,
+        import: &mut Import,
+        key: &str,
+        edges: Vec<HeldEdge>,
+    ) -> Result<(), Refusal> {
+        import.room.spend(edges.len() as u64 * room::EDGE)?;
+        if let Some(held) = self
+            .by_key
+            .get_mut(key)
+            .and_then(|matches| Arc::get_mut(&mut matches.first))
+        {
+            held.edges.extend(edges);
+        }
+        Ok(())
+    }
+
+    // The ids of items that the file names and no item read so far has.
+    pub(crate) fn unseen(&self) -> Vec<Arc<str>> {
+        self.named.difference(&self.ids).cloned().collect()
+    }
+}
+
+impl Prepared {
+    fn bytes(&self) -> u64 {
+        let values: u64 = self
+            .values
+            .0
+            .iter()
+            .map(|(_, value)| room::VALUE + room::heap(value))
+            .sum();
+        room::RECORD
+            + values
+            + tag_bytes(self.tags.as_deref().unwrap_or_default())
+            + (self.links.len() * size_of::<Named>()) as u64
+    }
+
+    fn shown_change(&self, field: Field, held: &Held) -> Change {
+        match field {
+            Field::Value(at) => {
+                let (name, file) = self.values.at(at);
+                Change {
+                    field: name.to_string(),
+                    current: shown_value(held.value(name)),
+                    file: shown_value(file),
+                }
+            }
+            Field::OccurredAt => Change {
+                field: OCCURRED_AT.into(),
+                current: held.occurred_at.clone().into(),
+                file: self.occurred_at.clone().into(),
+            },
+            Field::Tags => Change {
+                field: TAGS.into(),
+                current: held.tags.clone().into(),
+                file: self.tags.clone().into(),
+            },
+        }
+    }
+}
+
+fn tag_bytes(tags: &[String]) -> u64 {
+    tags.iter()
+        .map(|tag| size_of::<String>() as u64 + room::text(tag.len()))
+        .sum()
+}
+
+impl Held {
+    pub(crate) fn value(&self, field: &str) -> &Value {
+        self.values.get(field).unwrap_or(&Value::Null)
+    }
+
+    fn bytes(&self) -> u64 {
+        const OWN: u64 = 512;
+        let values: u64 = self
+            .values
+            .iter()
+            .map(|(name, value)| room::VALUE + room::text(name.len()) + room::heap(value))
+            .sum();
+        OWN + values
+            + tag_bytes(&self.tags)
+            + self.edges.len() as u64 * room::EDGE
+            + room::text(self.source_id.as_deref().map_or(0, str::len))
+    }
+}
+
+type Fields<'a> = BTreeMap<&'a str, &'a Value>;
+
+// The texts one record is matched and linked by. Its key and its links can read one cell, whose text they share.
+#[derive(Default)]
+struct Texts {
+    held: Vec<Arc<str>>,
+    bytes: u64,
+}
+
+impl Texts {
+    fn shared(&mut self, text: String) -> Arc<str> {
+        if let Some(held) = self.held.iter().find(|held| ***held == *text) {
+            return held.clone();
+        }
+        let made: Arc<str> = text.into();
+        self.bytes += room::text(made.len() + 2 * size_of::<usize>());
+        self.held.push(made.clone());
+        made
+    }
+}
+
+fn too_many_values() -> String {
+    format!(
+        "holds, with the rest of its record, more than {MAX_RECORD_VALUES} values in lists and objects. Fix the cell, or clear it."
+    )
 }
 
 #[derive(Debug)]
@@ -220,7 +496,10 @@ pub struct Import {
     pub(crate) target: Target,
     pub(crate) slots: Vec<Slot>,
     names: Vec<Arc<str>>,
-    pub(crate) headers: Vec<String>,
+    // The names of the slots that a column goes to.
+    routed: HashSet<Arc<str>>,
+    // The names of the slots that hold a date and time, which are compared as times.
+    times: HashSet<Arc<str>>,
     // What a reason names a column by. A header is as long as the file makes it, and each refused record names one.
     shown_headers: Vec<Arc<str>>,
     pub(crate) routes: Vec<Option<usize>>,
@@ -232,6 +511,7 @@ pub struct Import {
     pub(crate) hints: Vec<ColumnHint>,
     pub(crate) links: Vec<Link>,
     link_headers: Vec<usize>,
+    pub(crate) room: Room,
 }
 
 fn source_name(name: &str) -> bool {
@@ -291,16 +571,19 @@ fn least_bytes(value: &Value) -> usize {
 
 fn tag_list(cell: &Cell) -> Result<Vec<String>, String> {
     const NOT_TAGS: &str = "is not a list of tags. Write the tags separated by commas.";
-    let list = match cell {
-        Cell::Json(value) => Some((**value).clone()),
+    let read = match cell {
         Cell::Text(text) if text.trim_start().starts_with('[') => Some(json_text(text.trim())?),
-        Cell::Text(_) => None,
         Cell::Integer(_) | Cell::Float(_) | Cell::Bool(_) => {
             Some(Value::Array(vec![crate::convert::text(cell)?]))
         }
+        Cell::Json(_) | Cell::Text(_) => None,
         _ => return Err(NOT_TAGS.into()),
     };
-    let written: Vec<&str> = match (&list, cell) {
+    let list = match cell {
+        Cell::Json(value) => Some(&**value),
+        _ => read.as_ref(),
+    };
+    let written: Vec<&str> = match (list, cell) {
         (Some(Value::Array(items)), _) => items
             .iter()
             .map(|item| item.as_str().ok_or("holds a tag that is not text."))
@@ -326,24 +609,27 @@ fn tag_list(cell: &Cell) -> Result<Vec<String>, String> {
     Ok(tags)
 }
 
-fn link_columns(sheet: &Sheet, target: &Target, options: &Options) -> Result<Vec<usize>, Refusal> {
+fn link_columns(
+    headers: &Headers<'_>,
+    chosen: &Chosen<'_>,
+    target: &Target,
+    options: &Options,
+) -> Result<Vec<usize>, Refusal> {
+    let mut edge_types = HashSet::new();
     let mut columns = Vec::with_capacity(options.links.len());
-    for (at, link) in options.links.iter().enumerate() {
+    for link in &options.links {
         if !matches!(target, Target::Items { .. }) {
             return Err(Refusal::Choice("Only an import of items links.".into()));
         }
-        let column = find_header(&sheet.headers, &link.header)?;
-        if options.skip.contains(&sheet.headers[column]) {
+        let column = headers.find(&link.header)?;
+        if chosen.skip.contains(&column) {
             return Err(Refusal::Choice(format!(
                 "The column \"{}\" is both skipped and linked.",
                 shown(&link.header)
             )));
         }
         // One edge joins two items under a type, so two columns of one type could not be told apart.
-        if options.links[..at]
-            .iter()
-            .any(|earlier| earlier.edge_type == link.edge_type)
-        {
+        if !edge_types.insert(&link.edge_type) {
             return Err(Refusal::Choice(format!(
                 "Two columns link with the edge type {}. Give each column an edge type of its own.",
                 link.edge_type
@@ -367,6 +653,17 @@ impl Import {
             .collect()
     }
 
+    // The records that nothing about them alone refuses.
+    pub(crate) fn to_write(&self) -> impl Iterator<Item = &Prepared> {
+        self.records
+            .iter()
+            .filter(|record| record.reasons.is_empty())
+    }
+
+    pub(crate) fn link_header(&self, at: usize) -> &Arc<str> {
+        &self.shown_headers[self.link_headers[at]]
+    }
+
     pub(crate) fn type_id(&self) -> &str {
         match &self.target {
             Target::Items { type_id, .. } => type_id,
@@ -375,61 +672,47 @@ impl Import {
     }
 
     pub fn new(sheet: Sheet, target: Target, options: Options) -> Result<Import, Refusal> {
-        let whole = |given: String| whole_header(&sheet.headers, given);
-        let options = Options {
-            map: options
-                .map
-                .into_iter()
-                .map(|(header, to)| (whole(header), to))
-                .collect(),
-            skip: options.skip.into_iter().map(whole).collect(),
-            ..options
-        };
-        let mut formats = options.formats.clone();
-        formats.column_date_formats = formats
+        let headers = Headers::of(&sheet.headers);
+        let chosen = Chosen::of(&headers, &options);
+        let formats = options
+            .formats
             .column_date_formats
             .iter()
             .map(|(name, format)| {
-                let at = find_header(&sheet.headers, name).map_err(|_| {
+                let at = headers.find(name).map_err(|_| {
                     Refusal::Choice(format!(
                         "A date format is given for \"{}\", which is not a column of the file. Its columns are: {}.",
                         shown(name),
                         listed(&sheet.headers)
                     ))
                 })?;
-                Ok((sheet.headers[at].clone(), format.clone()))
+                Ok((at, format.as_str()))
             })
-            .collect::<Result<_, Refusal>>()?;
-        let convert = Convert::new(&formats)?;
+            .collect::<Result<Vec<_>, Refusal>>()?;
+        let convert = Convert::new(formats, options.formats.time_zone.as_deref())?;
         if matches!(target, Target::Items { .. }) && !source_name(&options.name) {
             return Err(Refusal::Choice(
                 "An import of items needs a name of lowercase letters, digits, hyphens, underscores and points, at most 64 characters. Items are written under the source import:<type>/<name>.".into(),
             ));
         }
         let ids = id_columns(&sheet);
-        let key_header = options
-            .key
-            .as_deref()
-            .map(|name| find_header(&sheet.headers, name))
-            .transpose()?;
-        let match_header = options
-            .match_id
-            .as_deref()
-            .map(|name| find_header(&sheet.headers, name))
-            .transpose()?;
+        let find =
+            |name: &Option<String>| name.as_deref().map(|name| headers.find(name)).transpose();
+        let key_header = find(&options.key)?;
+        let match_header = find(&options.match_id)?;
         if key_header.is_some() && match_header.is_some() {
             return Err(Refusal::Choice(
                 "Name a key or a column of ids to match on, not both.".into(),
             ));
         }
-        let link_headers = link_columns(&sheet, &target, &options)?;
+        let link_headers = link_columns(&headers, &chosen, &target, &options)?;
         let (slots, routes, new_columns, hints) = match &target {
             Target::NewTable { .. } => {
                 let Proposal {
                     slots,
                     routes,
                     hints,
-                } = propose(&sheet, &options, &convert)?;
+                } = propose(&sheet, &options, (&headers, &chosen), &convert)?;
                 let columns = slots
                     .iter()
                     .filter(|slot| slot.role == Role::Value)
@@ -442,7 +725,7 @@ impl Import {
                 let routes = route(
                     &sheet.headers,
                     &slots,
-                    &options,
+                    &chosen,
                     &format!("the table \"{table}\""),
                     &ids,
                     (None, match_header),
@@ -455,7 +738,7 @@ impl Import {
                 let routes = route(
                     &sheet.headers,
                     &slots,
-                    &options,
+                    &chosen,
                     &format!("the type {type_id}"),
                     &ids,
                     (key_header, match_header),
@@ -500,56 +783,75 @@ impl Import {
                 "An import of items needs a key, the file's column that finds each item again on a later import. Name it as the key, or add a column of Marfa ids and match on it.".into(),
             ));
         }
-        let records = sheet.records;
+        let shown_headers: Vec<Arc<str>> = sheet
+            .headers
+            .iter()
+            .map(|header| shown(header).into())
+            .collect();
+        drop(sheet.headers);
+        let names: Vec<Arc<str>> = slots.iter().map(|slot| slot.name.as_str().into()).collect();
+        let times = slots
+            .iter()
+            .zip(&names)
+            .filter(|(slot, _)| slot.definition.get("type") == Some(&"datetime".into()))
+            .map(|(_, name)| name.clone())
+            .collect();
+        let routed = routes.iter().flatten().map(|at| names[*at].clone());
         let mut import = Import {
             target,
-            names: slots.iter().map(|slot| slot.name.as_str().into()).collect(),
+            routed: routed.collect(),
+            names,
+            times,
             slots,
-            shown_headers: sheet
-                .headers
-                .iter()
-                .map(|header| shown(header).into())
-                .collect(),
-            headers: sheet.headers,
+            shown_headers,
             routes,
             key,
             name: options.name,
             clear: options.clear,
-            records: Vec::with_capacity(records.len()),
+            records: Vec::new(),
             new_columns,
             hints,
             links: options.links,
             link_headers,
+            room: Room::beside(options.held_by_others),
         };
-        for (link, at) in import.links.iter_mut().zip(&import.link_headers) {
-            link.header = import.shown_headers[*at].to_string();
-        }
-        let mut reasons = Vec::with_capacity(records.len());
-        let mut room = MAX_CELLS;
-        let mut refused = 0;
-        for record in records {
+        let mut records = Vec::with_capacity(sheet.records.len());
+        let mut reasons = Vec::with_capacity(sheet.records.len());
+        let mut room = Room::beside(options.held_by_others);
+        let mut cells = MAX_CELLS;
+        let mut listing = Listing::new();
+        let fields = import.fields();
+        for record in sheet.records {
             if options.stop.load(Ordering::Relaxed) {
                 return Err(Refusal::Stopped);
             }
-            let (prepared, mut found) = import.prepare(
-                record.position,
-                &record.cells,
-                record.overflow,
-                &convert,
-                &mut room,
-            )?;
-            refused += usize::from(!found.is_empty());
-            if refused > LISTED && !found.is_empty() {
+            let (prepared, mut found, held) =
+                import.prepare(record, &fields, &convert, &mut cells)?;
+            room.spend(held)?;
+            if !found.is_empty() && !listing.takes(|| bytes_of(&found)) {
                 found = vec![unlisted()];
             }
-            import.records.push(prepared);
+            records.push(prepared);
             reasons.push(found);
         }
+        import.records = records;
+        import.room = room;
         import.refuse_repeated_keys(&mut reasons);
         for (record, found) in import.records.iter_mut().zip(reasons) {
             record.reasons = found.into();
         }
         Ok(import)
+    }
+
+    // The fields of the type, as the rules that judge a record read them.
+    fn fields(&self) -> Fields<'_> {
+        match &self.target {
+            Target::Items { fields, .. } => fields
+                .iter()
+                .map(|(name, field)| (name.as_str(), field))
+                .collect(),
+            _ => Fields::new(),
+        }
     }
 
     #[allow(clippy::len_without_is_empty)]
@@ -584,7 +886,7 @@ impl Import {
 
     pub(crate) fn held_key(&self, held: &Held) -> Option<String> {
         match self.key? {
-            Key::Id { .. } => Some(held.id.clone()),
+            Key::Id { .. } => Some(held.id.to_string()),
             Key::Source { .. } => held.source_id.clone(),
             Key::Column { slot, .. } => held
                 .values
@@ -607,31 +909,48 @@ impl Import {
         key_text(value)
     }
 
+    // Leaves an item or a row only what a record can change of it. An item whose fields are cleared is written whole.
+    fn trim(&self, held: &mut Held) {
+        let whole = self.clear && matches!(self.target, Target::Items { .. });
+        if !whole {
+            held.values
+                .retain(|name, _| self.routed.contains(name.as_str()));
+        }
+        held.values = std::mem::take(&mut held.values)
+            .into_iter()
+            .map(|(name, value)| (name, room::fitted(value)))
+            .collect();
+    }
+
+    // A record as it is written, why it is refused, and what it holds.
     fn prepare(
         &self,
-        position: Position,
-        cells: &[Cell],
-        overflow: usize,
+        record: Record,
+        fields: &Fields<'_>,
         convert: &Convert,
         room: &mut usize,
-    ) -> Result<(Prepared, Vec<Reason>), Refusal> {
-        let mut prepared = Prepared {
+    ) -> Result<(Prepared, Vec<Reason>, u64), Refusal> {
+        let Record {
             position,
-            key: None,
-            file_id: None,
-            values: Values::default(),
-            tags: None,
-            occurred_at: None,
-            links: Vec::new(),
-            reasons: Reasons::default(),
+            cells,
+            overflow,
+        } = record;
+        // The cells are let go as their values are made, so what else reads one comes first.
+        let mut texts = Texts::default();
+        let source_key = match self.key {
+            Some(Key::Source { header }) => Some(
+                self.source_key(header, &cells[header])
+                    .map(|key| key.map(|key| texts.shared(key))),
+            ),
+            _ => None,
         };
+        let named: Vec<Result<Named, String>> = (0..self.links.len())
+            .map(|at| self.named(at, &cells[self.link_headers[at]], convert, &mut texts))
+            .collect();
+
         let mut reasons = Vec::new();
-        let mut refuse = |header: &Arc<str>, column: Option<&str>, message: String| {
-            reasons.push(Reason {
-                header: Some(header.clone()),
-                column: column.map(str::to_string),
-                message: message.into(),
-            });
+        let mut refuse = |header: &Arc<str>, column: &str, message: &str| {
+            reasons.push(Reason::new(Some(header), Some(column), message));
         };
         let mut id = None;
         let mut tags = None;
@@ -640,7 +959,7 @@ impl Import {
         let (most_bytes, too_large) = match self.target {
             Target::Items { .. } => (
                 MAX_ITEM_PAGE_BYTES,
-                "The record is too large to send.".into(),
+                "The record is too large to send.".to_string(),
             ),
             _ => (
                 MAX_ROW_BYTES,
@@ -650,14 +969,14 @@ impl Import {
             ),
         };
         let mut bytes = 0;
-        for (index, cell) in cells.iter().enumerate() {
+        let mut listed = 0;
+        for (index, cell) in cells.into_iter().enumerate() {
             let Some(at) = self.routes[index] else {
                 continue;
             };
             let slot = &self.slots[at];
             let header = &self.shown_headers[index];
-            let formatted_by = Some(self.headers[index].as_str());
-            if is_blank(cell) {
+            if is_blank(&cell) {
                 if self.clear {
                     match slot.role {
                         Role::Value => {
@@ -669,164 +988,180 @@ impl Import {
                 }
                 continue;
             }
-            if let Some(why) = unusable(cell) {
-                refuse(header, Some(&slot.name), why);
+            if let Some(why) = unusable(&cell) {
+                refuse(header, &slot.name, &why);
                 continue;
             }
-            let held = match cell {
-                Cell::Text(text) if slot.takes_json() => values_in(text),
+            let held = match &cell {
+                Cell::Text(text) if slot.takes_json() => values_in(text.as_bytes()),
                 _ => 1,
             };
             *room = room
                 .checked_sub(held)
                 .ok_or(Refusal::TooManyValues { limit: MAX_CELLS })?;
+            listed += match &cell {
+                Cell::Json(value) => room::count(value),
+                _ => held,
+            };
+            if listed > MAX_RECORD_VALUES {
+                refuse(header, &slot.name, &too_many_values());
+                continue;
+            }
             match slot.role {
-                Role::Id => match convert.value(cell, &slot.definition) {
+                Role::Id => match convert.value(&cell, &slot.definition) {
                     Ok(Value::String(text)) if text != text.trim() => {
-                        refuse(header, Some(ID), padded(&text));
+                        refuse(header, ID, &padded(&text));
                     }
-                    Ok(Value::String(text)) if validation::is_id(&text) => id = Some(text),
+                    Ok(Value::String(text)) if validation::is_id(&text) => {
+                        id = Some(texts.shared(text));
+                    }
                     Ok(_) => refuse(
                         header,
-                        Some(ID),
-                        "is not an id. A row or item id is a UUIDv7 in lowercase.".into(),
+                        ID,
+                        "is not an id. A row or item id is a UUIDv7 in lowercase.",
                     ),
-                    Err(why) => refuse(header, Some(ID), why),
+                    Err(why) => refuse(header, ID, &why),
                 },
-                Role::Tags => match tag_list(cell) {
+                Role::Tags => match tag_list(&cell) {
                     Ok(list) => tags = Some(list),
-                    Err(why) => refuse(header, Some(&slot.name), why),
+                    Err(why) => refuse(header, &slot.name, &why),
                 },
-                Role::OccurredAt => match convert.occurred_at(cell, formatted_by) {
+                Role::OccurredAt => match convert.occurred_at(&cell, index) {
                     Ok(time) => occurred_at = Some(time),
-                    Err(why) => refuse(header, Some(&slot.name), why),
+                    Err(why) => refuse(header, &slot.name, &why),
                 },
-                Role::Value => match convert.value_in(cell, &slot.definition, formatted_by) {
+                Role::Value => match convert.taken(cell, &slot.definition, Some(index)) {
                     Ok(value) => {
                         bytes += least_bytes(&value);
                         if bytes <= most_bytes {
                             values.0.push((self.names[at].clone(), value));
                         }
                     }
-                    Err(why) => refuse(header, Some(&slot.name), why),
+                    Err(why) => refuse(header, &slot.name, &why),
                 },
             }
         }
         if overflow > 0 {
-            reasons.push(Reason {
-                header: None,
-                column: None,
-                message: format!(
+            reasons.push(Reason::new(
+                None,
+                None,
+                &format!(
                     "The record has {overflow} value{} past the last header, which an import would lose. Give each column a header.",
                     if overflow == 1 { "" } else { "s" }
-                ).into(),
-            });
+                ),
+            ));
         }
         values.0.shrink_to_fit();
         if bytes > most_bytes {
             values = Values::default();
-            reasons.push(Reason {
-                header: None,
-                column: None,
-                message: too_large.into(),
-            });
+            reasons.push(Reason::new(None, None, &too_large));
         } else if reasons.is_empty() {
-            let whole = values.map(|_| true);
-            self.judge_whole(&whole, false, &mut reasons);
-            if !matches!(self.target, Target::Items { .. })
-                && number::to_vec(&whole).is_ok_and(|bytes| bytes.len() > MAX_ROW_BYTES)
-            {
-                reasons.push(Reason {
-                    header: None,
-                    column: None,
-                    message: too_large.into(),
-                });
-            }
-        }
-        if let Some(key) = self.key {
-            let header = self.shown_headers[key.header()].clone();
-            let column = match key {
-                Key::Id { .. } => ID.to_string(),
-                Key::Column { slot, .. } => self.slots[slot].name.clone(),
-                Key::Source { .. } => "source_id".to_string(),
-            };
-            let mut found = match key {
-                Key::Id { .. } => id.clone().map(|id| (id.clone(), id)),
-                Key::Column { slot, .. } => values
-                    .get(&self.slots[slot].name)
-                    .filter(|value| !value.is_null())
-                    .map(|value| (self.key_of(slot, value), key_text(value))),
-                Key::Source { header: at } => {
-                    let cell = &cells[at];
-                    let unusable = unusable(cell).filter(|_| self.routes[at].is_none());
-                    if let Some(why) = unusable {
-                        reasons.push(Reason {
-                            header: Some(header.clone()),
-                            column: Some(column.clone()),
-                            message: why.into(),
-                        });
-                        None
-                    } else if is_blank(cell) {
-                        None
-                    } else {
-                        match crate::convert::text(cell) {
-                            Ok(Value::String(text)) => Some((text.clone(), text)),
-                            Ok(_) => None,
-                            Err(why) => {
-                                reasons.push(Reason {
-                                    header: Some(header.clone()),
-                                    column: Some(column.clone()),
-                                    message: why.into(),
-                                });
-                                None
-                            }
-                        }
-                    }
+            let rows = !matches!(self.target, Target::Items { .. });
+            values.judged(false, |whole| {
+                self.judge_whole(fields, whole, false, &mut reasons);
+                if rows && number::to_vec(whole).is_ok_and(|bytes| bytes.len() > MAX_ROW_BYTES) {
+                    reasons.push(Reason::new(None, None, &too_large));
                 }
-            };
-            if let Some((_, raw)) = &found
-                && !matches!(key, Key::Id { .. })
-                && *raw != raw.trim()
-                && matches!(self.key_kind(key), Some("string" | "url" | "email") | None)
-            {
-                reasons.push(Reason {
-                    header: Some(header.clone()),
-                    column: Some(column.clone()),
-                    message: padded(raw).into(),
-                });
-                found = None;
-            }
-            prepared.key = found.map(|(key, _)| key);
-            if prepared.key.is_none() && reasons.is_empty() {
-                reasons.push(Reason {
-                    header: Some(header),
-                    column: Some(column),
-                    message: "is blank, and it is the column a record is matched on.".into(),
-                });
-            }
+            });
         }
-        for at in 0..self.links.len() {
-            let named = match self.named(at, &cells[self.link_headers[at]], convert) {
-                Ok(named) => named,
-                Err(message) => {
-                    reasons.push(Reason {
-                        header: Some(self.shown_headers[self.link_headers[at]].clone()),
-                        column: Some(self.links[at].edge_type.clone()),
-                        message: message.into(),
-                    });
+        let key = self.key.and_then(|key| {
+            let read = match key {
+                Key::Id { .. } => Ok(id.clone()),
+                Key::Source { .. } => source_key.unwrap_or(Ok(None)),
+                Key::Column { slot, .. } => self
+                    .column_key(slot, &values)
+                    .map(|key| key.map(|key| texts.shared(key))),
+            };
+            let why = match read {
+                Ok(None) if reasons.is_empty() => {
+                    "is blank, and it is the column a record is matched on.".into()
+                }
+                Ok(found) => return found,
+                Err(why) => why,
+            };
+            reasons.push(self.key_reason(key, &why));
+            None
+        });
+        let links = named
+            .into_iter()
+            .enumerate()
+            .map(|(at, named)| {
+                named.unwrap_or_else(|why| {
+                    let edge_type = &self.links[at].edge_type;
+                    reasons.push(Reason::new(
+                        Some(self.link_header(at)),
+                        Some(edge_type),
+                        &why,
+                    ));
                     Named::Absent
-                }
-            };
-            prepared.links.push(named);
-        }
-        prepared.file_id = id;
-        prepared.tags = tags;
-        prepared.occurred_at = occurred_at;
-        prepared.values = values;
-        Ok((prepared, reasons))
+                })
+            })
+            .collect::<Vec<_>>();
+        let named = links
+            .iter()
+            .filter(|named| !matches!(named, Named::Absent))
+            .count();
+        let prepared = Prepared {
+            position,
+            key,
+            file_id: id,
+            values,
+            tags,
+            occurred_at,
+            links,
+            reasons: Reasons::default(),
+        };
+        let held = prepared.bytes() + texts.bytes + named as u64 * room::LINK;
+        Ok((prepared, reasons, held))
     }
 
-    fn named(&self, at: usize, cell: &Cell, convert: &Convert) -> Result<Named, String> {
+    fn source_key(&self, header: usize, cell: &Cell) -> Result<Option<String>, String> {
+        // A cell that also goes to a field is refused there.
+        if let Some(why) = unusable(cell).filter(|_| self.routes[header].is_none()) {
+            return Err(why);
+        }
+        if is_blank(cell) {
+            return Ok(None);
+        }
+        match crate::convert::text(cell)? {
+            Value::String(text) if text != text.trim() => Err(padded(&text)),
+            Value::String(text) => Ok(Some(text)),
+            _ => Ok(None),
+        }
+    }
+
+    fn column_key(&self, slot: usize, values: &Values) -> Result<Option<String>, String> {
+        let held = values.get(&self.slots[slot].name);
+        let Some(value) = held.filter(|value| !value.is_null()) else {
+            return Ok(None);
+        };
+        let raw = key_text(value);
+        let kind = self.slots[slot]
+            .definition
+            .get("type")
+            .and_then(Value::as_str);
+        if raw != raw.trim() && matches!(kind, Some("string" | "url" | "email") | None) {
+            return Err(padded(&raw));
+        }
+        Ok(Some(self.key_of(slot, value)))
+    }
+
+    fn key_reason(&self, key: Key, why: &str) -> Reason {
+        let column = match key {
+            Key::Id { .. } => ID,
+            Key::Column { slot, .. } => &self.slots[slot].name,
+            Key::Source { .. } => "source_id",
+        };
+        Reason::new(Some(&self.shown_headers[key.header()]), Some(column), why)
+    }
+
+    fn named(
+        &self,
+        at: usize,
+        cell: &Cell,
+        convert: &Convert,
+        texts: &mut Texts,
+    ) -> Result<Named, String> {
         if is_blank(cell) {
             return Ok(if self.clear {
                 Named::Clear
@@ -837,50 +1172,39 @@ impl Import {
         if let Some(why) = unusable(cell) {
             return Err(why);
         }
-        let header = &self.headers[self.link_headers[at]];
-        let value = match &self.links[at].by {
-            LinkBy::Field { definition, .. } => convert.value_in(cell, definition, Some(header))?,
+        let link = &self.links[at];
+        let value = match &link.by {
+            LinkBy::Field { definition, .. } => {
+                convert.value_in(cell, definition, Some(self.link_headers[at]))?
+            }
             _ => crate::convert::text(cell)?,
         };
-        let text = key_text(&value);
-        match &self.links[at].by {
-            LinkBy::Title if text.chars().count() > MAX_TITLE_CHARS => {
-                return Err(format!(
-                    "is longer than the {MAX_TITLE_CHARS} characters a title is matched by."
-                ));
-            }
-            LinkBy::Title => {}
-            _ if value.is_string() && text != text.trim() => return Err(padded(&text)),
-            LinkBy::Field { name, .. } if link::filter_of(name, &[&value]).is_none() => {
-                return Err("cannot be written in a filter, so no item can be found by it.".into());
-            }
-            _ => {}
+        let (text, value) = match value {
+            Value::String(text) => (text, None),
+            other => (key_text(&other), Some(Box::new(other))),
+        };
+        if value.is_none() && !matches!(link.by, LinkBy::Title) && text != text.trim() {
+            return Err(padded(&text));
         }
-        Ok(Named::Name { text, value })
+        let name = Name {
+            text: texts.shared(text),
+            value,
+        };
+        match name.unasked(link) {
+            Some(why) => Err(why),
+            None => Ok(Named::Name(name)),
+        }
     }
 
-    pub(crate) fn names(&self, at: usize) -> Vec<(String, Value)> {
+    // Each name a link has to look up, once.
+    pub(crate) fn names(&self, at: usize) -> VecDeque<Name> {
         let mut seen = HashSet::new();
-        self.records
-            .iter()
-            .filter(|record| record.reasons.is_empty())
+        self.to_write()
             .filter_map(|record| match &record.links[at] {
-                Named::Name { text, value } if seen.insert(text.clone()) => {
-                    Some((text.clone(), value.clone()))
-                }
+                Named::Name(name) if seen.insert(&*name.text) => Some(name.clone()),
                 _ => None,
             })
             .collect()
-    }
-
-    fn key_kind(&self, key: Key) -> Option<&str> {
-        match key {
-            Key::Column { slot, .. } => self.slots[slot]
-                .definition
-                .get("type")
-                .and_then(Value::as_str),
-            _ => None,
-        }
     }
 
     fn header_of(&self, slot: usize) -> Option<Arc<str>> {
@@ -890,7 +1214,13 @@ impl Import {
             .map(|index| self.shown_headers[index].clone())
     }
 
-    fn judge_whole(&self, values: &Map<String, Value>, complete: bool, reasons: &mut Vec<Reason>) {
+    fn judge_whole(
+        &self,
+        fields: &Fields<'_>,
+        values: &Map<String, Value>,
+        complete: bool,
+        reasons: &mut Vec<Reason>,
+    ) {
         let mut found = Vec::new();
         let items = matches!(self.target, Target::Items { .. });
         if let Err(mut error) = integers::refuse_in_value(values) {
@@ -902,13 +1232,7 @@ impl Import {
             found.push(error);
         }
         let judged = match &self.target {
-            Target::Items { fields, .. } => {
-                let held: BTreeMap<&str, &Value> = fields
-                    .iter()
-                    .map(|(name, field)| (name.as_str(), field))
-                    .collect();
-                validation::properties(&held, values, complete)
-            }
+            Target::Items { .. } => validation::properties(fields, values, complete),
             _ => match self.columns() {
                 Some(columns) => validation::row_values(columns, values, complete, &[]),
                 None => Ok(()),
@@ -919,11 +1243,7 @@ impl Import {
         }
         for error in found {
             if error.fields.is_empty() {
-                reasons.push(Reason {
-                    header: None,
-                    column: None,
-                    message: error.message.into(),
-                });
+                reasons.push(Reason::new(None, None, &error.message));
             }
             let noun = if items { "field" } else { "column" };
             for field in error.fields {
@@ -951,11 +1271,7 @@ impl Import {
                     ),
                     (Some(_), false) => format!("{}.", field.message.trim_end_matches('.')),
                 };
-                reasons.push(Reason {
-                    header,
-                    column: Some(column),
-                    message: message.into(),
-                });
+                reasons.push(Reason::new(header.as_ref(), Some(&column), &message));
             }
         }
     }
@@ -994,30 +1310,35 @@ impl Import {
 
     // What each record would do, given what Marfa holds. A table made for the file holds nothing, so an id the file names is the id its row is made under.
     pub(crate) fn classify(
-        &self,
+        &mut self,
         existing: &Existing,
         resolved: &Resolved,
         fresh: bool,
     ) -> Vec<(Class, Vec<LinkChange>)> {
         let past_listed: Reasons = Arc::new([unlisted()]);
-        let mut refused = 0;
-        let mut classed: Vec<(Class, Vec<LinkChange>)> = self
-            .records
-            .iter()
+        let mut listing = Listing::new();
+        let mut records = std::mem::take(&mut self.records);
+        let fields = self.fields();
+        let mut classed: Vec<(Class, Vec<LinkChange>)> = records
+            .iter_mut()
             .map(|record| {
-                let class = self.classify_one(record, existing, fresh);
+                let class = self.classify_one(record, &fields, existing, fresh);
                 let (class, changes) = self.link(record, existing, resolved, class);
-                refused += usize::from(matches!(class, Class::Refused(_)));
                 match class {
-                    Class::Refused(_) if refused > LISTED && record.reasons.is_empty() => {
+                    Class::Refused(reasons) if !listing.takes(|| bytes_of(&reasons)) => {
                         (Class::Refused(past_listed.clone()), changes)
                     }
                     class => (class, changes),
                 }
             })
             .collect();
+        self.records = records;
         self.refuse_shared_targets(&mut classed);
         classed
+    }
+
+    fn held_by<'a>(record: &Prepared, existing: &'a Existing) -> Option<&'a Matches> {
+        existing.by_key.get(record.key.as_ref()?)
     }
 
     fn link(
@@ -1030,11 +1351,7 @@ impl Import {
         if self.links.is_empty() || matches!(class, Class::Refused(_)) {
             return (class, Vec::new());
         }
-        let held = record
-            .key
-            .as_ref()
-            .and_then(|key| existing.by_key.get(key))
-            .and_then(|found| found.first());
+        let held = Import::held_by(record, existing).map(|found| &found.first);
         let edges = held.map_or(&[][..], |held| held.edges.as_slice());
         let source = self.source();
         let mut changes = Vec::new();
@@ -1042,7 +1359,7 @@ impl Import {
         for (at, link) in self.links.iter().enumerate() {
             let named = &record.links[at];
             let planned = match named {
-                Named::Name { text, .. } => link
+                Named::Name(Name { text, .. }) => link
                     .choose(text, resolved.get(at).and_then(|found| found.get(text)))
                     .and_then(|target| {
                         if held.is_some_and(|held| held.id == target) {
@@ -1053,22 +1370,23 @@ impl Import {
                     }),
                 _ => Ok(None),
             }
-            .and_then(|target| link::plan(link, &source, named, target.as_deref(), edges));
+            .and_then(|target| link::plan((at, link), &source, named, target.as_ref(), edges));
             match planned {
                 Ok(planned) => changes.extend(planned),
-                Err(message) => reasons.push(Reason {
-                    header: Some(self.shown_headers[self.link_headers[at]].clone()),
-                    column: Some(link.edge_type.clone()),
-                    message: message.into(),
-                }),
+                Err(message) => reasons.push(Reason::new(
+                    Some(self.link_header(at)),
+                    Some(&link.edge_type),
+                    &message,
+                )),
             }
         }
         if !reasons.is_empty() {
             return (Class::Refused(reasons.into()), Vec::new());
         }
+        changes.shrink_to_fit();
         let class = match (class, held) {
             (Class::Unchanged, Some(held)) if !changes.is_empty() => {
-                Class::Changed(Arc::clone(held), Vec::new())
+                Class::Changed(Arc::clone(held), Box::default())
             }
             (class, _) => class,
         };
@@ -1080,10 +1398,10 @@ impl Import {
             if !link.one_to {
                 continue;
             }
-            let mut chosen: HashMap<String, Vec<usize>> = HashMap::new();
+            let mut chosen: HashMap<Arc<str>, Vec<usize>> = HashMap::new();
             for (index, (_, changes)) in classed.iter().enumerate() {
                 for change in changes {
-                    if change.edge_type != link.edge_type {
+                    if change.link != at {
                         continue;
                     }
                     if let LinkAction::Add { to } | LinkAction::Move { to, .. } = &change.action {
@@ -1092,16 +1410,15 @@ impl Import {
                 }
             }
             for (target, records) in chosen.into_iter().filter(|(_, held)| held.len() > 1) {
-                let reasons: Reasons = Arc::new([Reason {
-                    header: Some(self.shown_headers[self.link_headers[at]].clone()),
-                    column: Some(link.edge_type.clone()),
-                    message: format!(
+                let reasons: Reasons = Arc::new([Reason::new(
+                    Some(self.link_header(at)),
+                    Some(&link.edge_type),
+                    &format!(
                         "names {target}, as {} do, and an item takes one edge of type {} from others.",
                         self.places(&records),
                         link.edge_type
-                    )
-                    .into(),
-                }]);
+                    ),
+                )]);
                 for index in records {
                     classed[index] = (Class::Refused(reasons.clone()), Vec::new());
                 }
@@ -1109,77 +1426,73 @@ impl Import {
         }
     }
 
-    fn classify_one(&self, record: &Prepared, existing: &Existing, fresh: bool) -> Class {
+    fn classify_one(
+        &self,
+        record: &mut Prepared,
+        fields: &Fields<'_>,
+        existing: &Existing,
+        fresh: bool,
+    ) -> Class {
         if !record.reasons.is_empty() {
             return Class::Refused(record.reasons.clone());
         }
-        let found = record
-            .key
-            .as_ref()
-            .and_then(|key| existing.by_key.get(key))
-            .map_or(&[][..], Vec::as_slice);
-        match found {
-            [] => self.unmatched(record, existing, fresh),
-            [held] => {
-                if let Some(why) = self.unwritable(held) {
-                    return Class::Refused(
-                        vec![Reason {
-                            header: self.key.map(|key| self.shown_headers[key.header()].clone()),
-                            column: None,
-                            message: why.into(),
-                        }]
-                        .into(),
-                    );
-                }
-                if let Some(refusal) = self.other_id(record, &held.id) {
-                    return refusal;
-                }
-                let changes = self.changes(record, held);
-                if changes.is_empty() {
-                    Class::Unchanged
-                } else {
-                    Class::Changed(Arc::clone(held), changes)
-                }
-            }
-            several => Class::Refused(
-                vec![Reason {
-                    header: None,
-                    column: None,
-                    message: format!(
-                        "The key \"{}\" matches {} rows or items: {}. Match on something unique.",
-                        shown(record.key.as_deref().unwrap_or_default()),
-                        several.len(),
-                        first_few(several.iter().map(|held| held.id.clone()), several.len())
-                    )
-                    .into(),
-                }]
-                .into(),
-            ),
+        let refused = |reason: Reason| Class::Refused(Arc::new([reason]));
+        let Some(found) = Import::held_by(record, existing) else {
+            return self.unmatched(record, fields, existing, fresh);
+        };
+        if found.count > 1 {
+            return refused(Reason::new(
+                None,
+                None,
+                &format!(
+                    "The key \"{}\" matches {} rows or items: {}. Match on something unique.",
+                    shown(record.key.as_deref().unwrap_or_default()),
+                    found.count,
+                    first_few(found.ids.iter().map(|id| id.to_string()), found.count)
+                ),
+            ));
+        }
+        let held = &found.first;
+        if let Some(why) = self.unwritable(held) {
+            let header = self.key.map(|key| &self.shown_headers[key.header()]);
+            return refused(Reason::new(header, None, &why));
+        }
+        if let Some(why) = self.other_id(record, &held.id) {
+            return refused(Reason::new(self.id_header(), Some(ID), &why));
+        }
+        let changes = self.changes(record, held);
+        if changes.is_empty() {
+            Class::Unchanged
+        } else {
+            Class::Changed(Arc::clone(held), changes)
         }
     }
 
-    fn id_header(&self) -> Option<Arc<str>> {
+    fn id_header(&self) -> Option<&Arc<str>> {
         self.routes
             .iter()
             .position(|route| route.is_some_and(|at| self.slots[at].role == Role::Id))
-            .map(|index| self.shown_headers[index].clone())
+            .map(|index| &self.shown_headers[index])
     }
 
-    fn other_id(&self, record: &Prepared, id: &str) -> Option<Class> {
+    fn other_id(&self, record: &Prepared, id: &str) -> Option<String> {
         let named = record.file_id.as_deref()?;
         if matches!(self.key, Some(Key::Id { .. })) || named == id {
             return None;
         }
-        Some(Class::Refused(vec![Reason {
-            header: self.id_header(),
-            column: Some(ID.into()),
-            message: format!(
-                "holds the id {named}, but the key finds the record with the id {id}. Make the id cell match the key, or clear it."
-            ).into(),
-        }].into()))
+        Some(format!(
+            "holds the id {named}, but the key finds the record with the id {id}. Make the id cell match the key, or clear it."
+        ))
     }
 
-    fn unmatched(&self, record: &Prepared, existing: &Existing, fresh: bool) -> Class {
+    fn unmatched(
+        &self,
+        record: &mut Prepared,
+        fields: &Fields<'_>,
+        existing: &Existing,
+        fresh: bool,
+    ) -> Class {
+        let refused = |reason: Reason| Class::Refused(Arc::new([reason]));
         let what = match (&self.target, self.key) {
             _ if fresh => None,
             (Target::Rows { .. }, Some(Key::Id { .. })) => Some("matches no row of the table"),
@@ -1199,29 +1512,31 @@ impl Import {
                     "set the import's `match_key` to \"{header}\" and map \"{header}\" to a column of the table in the import's `map`"
                 ),
             };
-            return Class::Refused(vec![Reason {
-                header: Some(header.clone()),
-                column: Some(ID.into()),
-                message: format!(
+            return refused(Reason::new(
+                Some(header),
+                Some(ID),
+                &format!(
                     "\"{}\" {what}. An import changes what it finds under an id and makes nothing under an id of its own. To add the record as new, skip the id column. To match records by that column's own values instead, {by_values}, and send no `match_id`.",
                     shown(record.key.as_deref().unwrap_or_default())
-                ).into(),
-            }].into());
+                ),
+            ));
         }
         if let Some(named) = &record.file_id
             && !matches!(self.key, Some(Key::Id { .. }))
             && existing.ids.contains(named)
         {
-            return Class::Refused(vec![Reason {
-                header: self.id_header(),
-                column: Some(ID.into()),
-                message: format!(
+            return refused(Reason::new(
+                self.id_header(),
+                Some(ID),
+                &format!(
                     "holds the id {named}, which belongs to a record the key does not find, so the record would be added as a copy. Make the key and the id cell name the same record, or clear the id cell."
-                ).into(),
-            }].into());
+                ),
+            ));
         }
         let mut reasons = Vec::new();
-        self.judge_whole(&record.values.present(), true, &mut reasons);
+        record.values.judged(true, |present| {
+            self.judge_whole(fields, present, true, &mut reasons);
+        });
         if reasons.is_empty() {
             Class::New
         } else {
@@ -1243,18 +1558,8 @@ impl Import {
         }
     }
 
-    pub(crate) fn is_own_time(&self, field: &str) -> bool {
-        field == OCCURRED_AT && matches!(self.target, Target::Items { .. })
-    }
-
     pub(crate) fn same(&self, field: &str, current: &Value, file: &Value) -> bool {
-        let kind = self
-            .slots
-            .iter()
-            .find(|slot| slot.name == field)
-            .and_then(|slot| slot.definition.get("type"))
-            .and_then(Value::as_str);
-        if kind == Some("datetime")
+        if self.times.contains(field)
             && let (Some(a), Some(b)) = (current.as_str(), file.as_str())
             && let (Some(a), Some(b)) = (
                 marfa_rules::time::epoch_ms(a),
@@ -1266,77 +1571,114 @@ impl Import {
         number::same_value(current, file)
     }
 
-    fn changes(&self, record: &Prepared, held: &Held) -> Vec<Change> {
-        let mut changes: Vec<Change> = record
+    fn changes(&self, record: &Prepared, held: &Held) -> Box<[Field]> {
+        let changed = record
             .values
             .iter()
-            .filter_map(|(field, file)| {
-                let current = held.values.get(field).unwrap_or(&Value::Null);
-                (!self.same(field, current, file)).then(|| Change {
-                    field: field.to_string(),
-                    current: current.clone(),
-                    file: file.clone(),
-                })
-            })
-            .collect();
-        if let Some(file) = &record.occurred_at
-            && !held
+            .enumerate()
+            .filter(|(_, (field, file))| !self.same(field, held.value(field), file))
+            .map(|(at, _)| Field::Value(at as u32));
+        let time = record.occurred_at.as_deref().filter(|file| {
+            !held
                 .occurred_at
                 .as_deref()
                 .is_some_and(|current| same_time(current, file))
-        {
-            changes.push(Change {
-                field: OCCURRED_AT.into(),
-                current: held.occurred_at.clone().map_or(Value::Null, Value::String),
-                file: Value::String(file.clone()),
-            });
-        }
-        if let Some(file) = &record.tags {
-            let (mut now, mut then) = (held.tags.clone(), file.clone());
-            now.sort();
-            then.sort();
-            if now != then {
-                changes.push(Change {
-                    field: "tags".into(),
-                    current: Value::from(held.tags.clone()),
-                    file: Value::from(file.clone()),
-                });
-            }
-        }
-        changes
+        });
+        let tags = record
+            .tags
+            .as_ref()
+            .filter(|file| !same_tags(&held.tags, file));
+        changed
+            .chain(time.map(|_| Field::OccurredAt))
+            .chain(tags.map(|_| Field::Tags))
+            .collect()
     }
 
-    pub(crate) fn preview(&self, classes: &[Class], links: &[Vec<LinkChange>]) -> Preview {
-        Preview {
-            samples: self
-                .records
-                .iter()
-                .zip(classes)
-                .filter(|(_, class)| matches!(class, Class::New))
-                .take(SAMPLES)
-                .map(|(record, _)| Sample {
-                    position: record.position,
-                    key: record.key.clone(),
-                    values: record.values.present(),
-                })
-                .collect(),
-            records: self
-                .records
-                .iter()
-                .zip(classes)
-                .zip(links)
-                .map(|((record, class), links)| Previewed {
-                    position: record.position,
-                    key: record.key.clone(),
-                    links: links.clone(),
-                    outcome: match class {
-                        Class::New => Outcome::New,
-                        Class::Changed(_, changes) => Outcome::Changed(changes.clone()),
-                        Class::Unchanged => Outcome::Unchanged,
-                        Class::Refused(reasons) => Outcome::Refused(reasons.clone()),
-                    },
-                })
-                .collect(),
-        }
+    // Whether an item or a row holds what it held when it was read, in each field a record would change.
+    pub(crate) fn still(
+        &self,
+        record: &Prepared,
+        changes: &[Field],
+        before: &Held,
+        now: &Held,
+    ) -> bool {
+        changes.iter().all(|change| match change {
+            Field::Value(at) => {
+                let (field, _) = record.values.at(*at);
+                self.same(field, now.value(field), before.value(field))
+            }
+            Field::OccurredAt => match (&now.occurred_at, &before.occurred_at) {
+                (Some(a), Some(b)) => same_time(a, b),
+                (a, b) => a.is_none() && b.is_none(),
+            },
+            Field::Tags => same_tags(&now.tags, &before.tags),
+        })
     }
+
+    pub(crate) fn preview(&self, classed: &[(Class, Vec<LinkChange>)]) -> Preview {
+        let mut preview = Preview::default();
+        let mut listing = Listing::new();
+        let mut sampling = Listing::new();
+        for (record, (class, links)) in self.records.iter().zip(classed) {
+            let counts = &mut preview.counts;
+            *match class {
+                Class::New => &mut counts.new,
+                Class::Changed(..) => &mut counts.changed,
+                Class::Unchanged => &mut counts.unchanged,
+                Class::Refused(_) => &mut counts.refused,
+            } += 1;
+            for change in links {
+                preview.link_counts.count(&change.action);
+            }
+            let sampled = matches!(class, Class::New) && preview.samples.len() < SAMPLES;
+            if listing.is_full() && !(sampled && !sampling.is_full()) {
+                continue;
+            }
+            let key = record.key.as_deref().map(shown);
+            if sampled && !sampling.is_full() {
+                let sample = Sample {
+                    position: record.position,
+                    key: key.clone(),
+                    values: record
+                        .values
+                        .iter()
+                        .filter(|(_, value)| !value.is_null())
+                        .map(|(name, value)| (name.to_string(), shown_value(value)))
+                        .collect(),
+                };
+                if sampling.takes(|| sample.bytes()) {
+                    preview.samples.push(sample);
+                }
+            }
+            let shown = Previewed {
+                position: record.position,
+                key,
+                links: links.clone(),
+                outcome: match class {
+                    Class::New => Outcome::New,
+                    Class::Changed(held, changes) => Outcome::Changed(
+                        changes
+                            .iter()
+                            .map(|field| record.shown_change(*field, held))
+                            .collect(),
+                    ),
+                    Class::Unchanged => Outcome::Unchanged,
+                    Class::Refused(reasons) => Outcome::Refused(reasons.clone()),
+                },
+            };
+            if listing.takes(|| shown.bytes()) {
+                preview.records.push(shown);
+            }
+        }
+        preview
+    }
+}
+
+fn same_tags(a: &[String], b: &[String]) -> bool {
+    let sorted = |tags: &[String]| {
+        let mut tags = tags.to_vec();
+        tags.sort();
+        tags
+    };
+    sorted(a) == sorted(b)
 }

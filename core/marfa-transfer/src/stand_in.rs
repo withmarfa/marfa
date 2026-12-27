@@ -97,6 +97,7 @@ fn stored_time(entry: &Value) -> Option<String> {
 pub enum Fault {
     LoseAfter,
     LoseBefore,
+    TooLarge,
     // The answer is lost, and the write is done only after the next request is handled, as a request that was held up on its way lands late.
     LandLate,
     Status(u16, &'static str),
@@ -273,6 +274,7 @@ impl Server {
         self.requests.push(request.clone());
         match self.faults.remove(&self.requests.len()) {
             Some(Fault::LoseBefore) => return Answer::Lost,
+            Some(Fault::TooLarge) => return Answer::TooLarge,
             Some(Fault::LandLate) => {
                 self.late.push(request.clone());
                 return Answer::Lost;
@@ -280,6 +282,7 @@ impl Server {
             Some(Fault::Status(status, code)) => return failure(status, code, Value::Null),
             Some(Fault::Wait(status, seconds)) => {
                 return Answer::Reply {
+                    bytes: 0,
                     status,
                     body: json!({ "error": { "code": "rate_limited", "message": "Wait." } }),
                     retry_after: Some(seconds),
@@ -287,6 +290,7 @@ impl Server {
             }
             Some(Fault::InFlight(seconds)) => {
                 return Answer::Reply {
+                    bytes: 0,
                     status: 409,
                     body: json!({ "error": { "code": "idempotency_key_in_flight", "message": "In flight." } }),
                     retry_after: Some(seconds),

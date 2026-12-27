@@ -721,6 +721,6 @@ fn the_values_of_a_json_text_are_counted_outside_its_strings() {
         (r#"{"a":[1,{"b":2}],"c":3}"#, 6),
         (r#"["a,b","c\",[d","e\\",1]"#, 5),
     ] {
-        assert_eq!(values_in(text), values, "{text}");
+        assert_eq!(values_in(text.as_bytes()), values, "{text}");
     }
 }

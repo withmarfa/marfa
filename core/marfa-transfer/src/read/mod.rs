@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::error::Refusal;
 use crate::sheet::Sheet;
 
-pub(crate) use json::{parse_json, values_in};
+pub(crate) use json::parse_json;
+pub use json::values_in;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -57,6 +58,8 @@ pub struct Limits {
 }
 
 pub(crate) const MAX_CELLS: usize = 5_000_000;
+// The most values one record holds, with those in its lists and objects.
+pub(crate) const MAX_RECORD_VALUES: usize = 250_000;
 pub(crate) const MAX_HEADERS: usize = 16_384;
 pub(crate) const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) const MAX_RECORDS: usize = 100_000;
