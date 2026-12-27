@@ -4734,7 +4734,7 @@ export interface components {
              */
             reason?: "unsupported" | "encrypted" | "over_limit" | "ocr" | "missing" | "failed" | "disabled" | "not_lent";
             /**
-             * @description With `over_limit`, the limit: `enrichment_max_blob_bytes`, `enrichment_max_inflated_bytes` or `enrichment_max_memory_bytes`, or `fixed`, which no setting raises.
+             * @description With `over_limit`, the limit: `enrichment_max_blob_bytes`, `enrichment_max_inflated_bytes` or `enrichment_max_memory_bytes`, or `fixed`, which none of these raises.
              * @enum {string}
              */
             limit?: "blob" | "inflated" | "memory" | "fixed";
@@ -7809,7 +7809,7 @@ export interface components {
              */
             max_request_bytes?: number;
             /**
-             * @description The largest body the bulk operations accept, in bytes, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line.
+             * @description The largest body the bulk operations accept, in bytes, the most an item's properties can come to, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line.
              * @default 16777216
              */
             max_bulk_request_bytes?: number;
@@ -13347,7 +13347,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            /** @description `request_too_large`: the request body is larger than this instance accepts, or the item's properties would come to more than `max_bulk_request_bytes`. `details.limit_bytes` then holds that limit. */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -14087,7 +14087,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            /** @description `request_too_large`: the request body is larger than this instance accepts, or the item's properties would come to more than `max_bulk_request_bytes`. `details.limit_bytes` then holds that limit. */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -17289,7 +17289,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            /** @description `request_too_large`: the request body is larger than this instance accepts, or the item's properties would come to more than `max_bulk_request_bytes`. `details.limit_bytes` then holds that limit. */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -36946,7 +36946,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            /** @description `request_too_large`: the request body is larger than this instance accepts, or the item's properties would come to more than `max_bulk_request_bytes`. `details.limit_bytes` then holds that limit. */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -37230,7 +37230,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            /** @description `request_too_large`: the request body is larger than this instance accepts, or the item's properties would come to more than `max_bulk_request_bytes`. `details.limit_bytes` then holds that limit. */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -38413,7 +38413,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            /** @description `request_too_large`: the request body is larger than this instance accepts, or the item's properties would come to more than `max_bulk_request_bytes`. `details.limit_bytes` then holds that limit. */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -39252,7 +39252,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractMismatchRefusal"];
                 };
             };
-            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            /** @description `request_too_large`: the request body is larger than this instance accepts, or the item's properties would come to more than `max_bulk_request_bytes`. `details.limit_bytes` then holds that limit. */
             413: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -49885,7 +49885,7 @@ export interface operations {
                      */
                     max_request_bytes?: number;
                     /**
-                     * @description The largest body the bulk operations accept, in bytes, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line. Absent: the server's default applies.
+                     * @description The largest body the bulk operations accept, in bytes, the most an item's properties can come to, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line. Absent: the server's default applies.
                      * @default 16777216
                      */
                     max_bulk_request_bytes?: number;
@@ -50441,7 +50441,7 @@ export interface operations {
                      */
                     max_request_bytes?: number | null;
                     /**
-                     * @description The largest body the bulk operations accept, in bytes, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line. `null` removes it, so the server's default applies.
+                     * @description The largest body the bulk operations accept, in bytes, the most an item's properties can come to, and the largest row a restore reads. The most you can set is 33554432, half the 67108864 bytes a restore reads on one archive line. `null` removes it, so the server's default applies.
                      * @default 16777216
                      */
                     max_bulk_request_bytes?: number | null;
@@ -50806,7 +50806,7 @@ export interface operations {
                      *         },
                      *         {
                      *           "key": "max_bulk_request_bytes",
-                     *           "description": "The largest body the bulk operations accept, in bytes. A restore refuses a row larger than this. It may be set to at most 33554432, half of the 67108864 bytes a restore reads on one archive line. An export or backup refuses an item, version or edge whose line passes that limit, and names it. The server waits 180 seconds for a body, so a body larger than about 21 MiB can't arrive in time over a 1 Mbit/s link.",
+                     *           "description": "The largest body the bulk operations accept, in bytes, and the most an item's properties can come to. A restore refuses a row larger than this. It may be set to at most 33554432, half of the 67108864 bytes a restore reads on one archive line. An export or backup refuses an item, version or edge whose line passes that limit, and names it. The server waits 180 seconds for a body, so a body larger than about 21 MiB can't arrive in time over a 1 Mbit/s link.",
                      *           "value": 16777216,
                      *           "default": 16777216,
                      *           "stored": null,

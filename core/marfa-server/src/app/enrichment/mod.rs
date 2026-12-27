@@ -572,7 +572,13 @@ async fn one(
     }
     let judged = judge(read, &mime, plan);
     let refunded = matches!(judged.fate, Fate::Untried | Fate::Unreached);
-    let count = store(app, plan, seq, &hash, &offered, judged).await?;
+    let count = match store(app, plan, seq, &hash, &offered, judged).await {
+        Err(refusal) if refusal.code == Code::RequestTooLarge => {
+            let fate = Fate::Skip(Why::OverLimit(Cap::Fixed));
+            settle(app, plan, seq, &hash, &offered, fate).await?
+        }
+        count => count?,
+    };
     Ok(if refunded {
         Step::Refunded
     } else {

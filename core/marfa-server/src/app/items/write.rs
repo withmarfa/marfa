@@ -1500,16 +1500,48 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Ok(put)
     }
 
+    fn insert(&self, row: &NewRow<'_>) -> Result<Item> {
+        self.refuse_past_limit(row.properties, None)?;
+        rows::insert(self.unit.tx(), row)
+    }
+
+    fn advance(&self, row: &Item, next: &Landed<'_>) -> Result<Item> {
+        self.refuse_past_limit(next.properties, Some(row))?;
+        rows::advance(self.unit.tx(), row, &Uuid::now_v7().to_string(), next)
+    }
+
+    // The limit a restore holds an archived item to: an export and a backup refuse whole where one
+    // item is past it.
+    fn refuse_past_limit(&self, properties: &str, held: Option<&Item>) -> Result<()> {
+        let limit = self.unit.bulk_cap;
+        if properties.len() <= limit {
+            return Ok(());
+        }
+        if let Some(held) = held
+            && properties.len() <= number::object(&parsed(&held.properties)?).len()
+        {
+            return Ok(());
+        }
+        Err(Refusal::new(
+            Code::RequestTooLarge,
+            format!(
+                "The item's properties would come to {} bytes, more than the {limit} it can hold, \
+                 which `max_bulk_request_bytes` sets.",
+                properties.len()
+            ),
+        )
+        .with_detail("field", "properties")
+        .with_detail("limit_bytes", limit))
+    }
+
     fn release_key(&self, row: &Item) -> Result<()> {
         let mut properties = parsed(&row.properties)?;
         if let Some(field) = self.catalog.link_field(&row.type_id) {
             properties.shift_remove(field);
         }
         let key = title_key(&self.catalog.rules, &row.type_id, &properties);
-        let item = rows::advance(
-            self.unit.tx(),
+        let item = self.advance(
             row,
-            &Uuid::now_v7().to_string(),
             &Landed {
                 type_id: &row.type_id,
                 tier: &row.tier,
@@ -1593,30 +1625,27 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         {
             return Err(stale_edges_of_new());
         }
-        let item = rows::insert(
-            tx,
-            &NewRow {
-                id: &id,
-                type_id: &put.type_id,
-                state,
-                tier,
-                source,
-                source_id: put.source_id.as_deref(),
-                properties: &text,
-                title_key: key.as_deref(),
-                schema_version: self.catalog.version_of(&put.type_id),
-                occurred_at: put.occurred_at.as_deref().unwrap_or(at),
-                at,
-                trashed_at: (state == "trashed").then_some(at),
-                trashed_by: writer.as_ref().filter(|_| state == "trashed"),
-                link: link.as_deref(),
-                capture_latitude: put.capture_latitude,
-                capture_longitude: put.capture_longitude,
-                writer: writer.as_ref(),
-                by_source: self.unit.caller.writes_as_source(source),
-                read_only_reason: put.read_only_reason.as_ref().and_then(Option::as_deref),
-            },
-        )?;
+        let item = self.insert(&NewRow {
+            id: &id,
+            type_id: &put.type_id,
+            state,
+            tier,
+            source,
+            source_id: put.source_id.as_deref(),
+            properties: &text,
+            title_key: key.as_deref(),
+            schema_version: self.catalog.version_of(&put.type_id),
+            occurred_at: put.occurred_at.as_deref().unwrap_or(at),
+            at,
+            trashed_at: (state == "trashed").then_some(at),
+            trashed_by: writer.as_ref().filter(|_| state == "trashed"),
+            link: link.as_deref(),
+            capture_latitude: put.capture_latitude,
+            capture_longitude: put.capture_longitude,
+            writer: writer.as_ref(),
+            by_source: self.unit.caller.writes_as_source(source),
+            read_only_reason: put.read_only_reason.as_ref().and_then(Option::as_deref),
+        })?;
         decided.apply(tx, Referencing::Item(item.seq))?;
         if let Some(tags) = &put.tags {
             rows::set_tags(tx, item.seq, &distinct(tags))?;
@@ -1715,30 +1744,27 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             .unwrap_or("library");
         let writer = self.writer();
         let key = title_key(rules, &put.type_id, &properties);
-        let copy = rows::insert(
-            self.unit.tx(),
-            &NewRow {
-                id,
-                type_id: &put.type_id,
-                state: "active",
-                tier,
-                source: &original.source,
-                source_id: None,
-                properties: &number::object(&properties),
-                title_key: key.as_deref(),
-                schema_version: self.catalog.version_of(&put.type_id),
-                occurred_at: put.occurred_at.as_deref().unwrap_or(at),
-                at,
-                trashed_at: None,
-                trashed_by: None,
-                link: link.as_deref(),
-                capture_latitude: put.capture_latitude,
-                capture_longitude: put.capture_longitude,
-                writer: writer.as_ref(),
-                by_source: false,
-                read_only_reason: put.read_only_reason.as_ref().and_then(Option::as_deref),
-            },
-        )?;
+        let copy = self.insert(&NewRow {
+            id,
+            type_id: &put.type_id,
+            state: "active",
+            tier,
+            source: &original.source,
+            source_id: None,
+            properties: &number::object(&properties),
+            title_key: key.as_deref(),
+            schema_version: self.catalog.version_of(&put.type_id),
+            occurred_at: put.occurred_at.as_deref().unwrap_or(at),
+            at,
+            trashed_at: None,
+            trashed_by: None,
+            link: link.as_deref(),
+            capture_latitude: put.capture_latitude,
+            capture_longitude: put.capture_longitude,
+            writer: writer.as_ref(),
+            by_source: false,
+            read_only_reason: put.read_only_reason.as_ref().and_then(Option::as_deref),
+        })?;
         decided.apply(self.unit.tx(), Referencing::Item(copy.seq))?;
         Ok(copy)
     }
@@ -2260,30 +2286,27 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let at = self.unit.at.as_str();
         let writer = self.writer();
         let key = title_key(rules, &row.type_id, &properties);
-        let copy = rows::insert(
-            tx,
-            &NewRow {
-                id: &id,
-                type_id: &row.type_id,
-                state: "active",
-                tier: &row.tier,
-                source: &row.source,
-                source_id: None,
-                properties: &number::object(&properties),
-                title_key: key.as_deref(),
-                schema_version: self.catalog.version_of(&row.type_id),
-                occurred_at: at,
-                at,
-                trashed_at: None,
-                trashed_by: None,
-                link: None,
-                capture_latitude: None,
-                capture_longitude: None,
-                writer: writer.as_ref(),
-                by_source: false,
-                read_only_reason: None,
-            },
-        )?;
+        let copy = self.insert(&NewRow {
+            id: &id,
+            type_id: &row.type_id,
+            state: "active",
+            tier: &row.tier,
+            source: &row.source,
+            source_id: None,
+            properties: &number::object(&properties),
+            title_key: key.as_deref(),
+            schema_version: self.catalog.version_of(&row.type_id),
+            occurred_at: at,
+            at,
+            trashed_at: None,
+            trashed_by: None,
+            link: None,
+            capture_latitude: None,
+            capture_longitude: None,
+            writer: writer.as_ref(),
+            by_source: false,
+            read_only_reason: None,
+        })?;
         decided.apply(tx, Referencing::Item(copy.seq))?;
         let mut tags = rows::tags(tx, row.seq)?;
         tags.push(COPY_TAG.to_string());
@@ -2428,10 +2451,8 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let key = title_key(rules, resulting, &settled.properties);
         let link = self.held_link(resulting, &settled.properties, Some(&row.id))?;
         let fields = &settled.fields;
-        rows::advance(
-            self.unit.tx(),
+        self.advance(
             row,
-            &Uuid::now_v7().to_string(),
             &Landed {
                 type_id: resulting,
                 tier: fields.tier.as_deref().unwrap_or(&row.tier),

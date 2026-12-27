@@ -1,5 +1,5 @@
-//! The memory each credential's requests hold at once: the bodies it sent, and the answers it has
-//! yet to take. What is written to disk or read from it as it passes isn't held.
+//! The memory each credential's requests hold at once: the bodies it sent, and the answers and
+//! events it has yet to take. What is written to disk or read from it as it passes isn't held.
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -7,6 +7,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use bytes::Bytes;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Four bulk writes of the largest size the settings start with, and sixteen pages.
@@ -63,12 +64,17 @@ impl Rooms {
         (place, room)
     }
 
-    /// Waits its turn behind what the holder asked for before. More than the whole room takes all
-    /// of it, so it is held once nothing else is.
     pub async fn hold(&self, holder: &str, bytes: usize, within: Duration) -> Option<Held> {
+        tokio::time::timeout(within, self.wait(holder, bytes))
+            .await
+            .ok()?
+    }
+
+    /// Waits its turn behind what the holder asked for before. More than the whole room takes all
+    /// of it, so it is held once nothing else is. No room is ever closed, which `None` would say.
+    pub async fn wait(&self, holder: &str, bytes: usize) -> Option<Held> {
         let (place, room) = self.place(holder);
-        let taking = room.acquire_many_owned(permits(bytes));
-        let bytes = tokio::time::timeout(within, taking).await.ok()?.ok()?;
+        let bytes = room.acquire_many_owned(permits(bytes)).await.ok()?;
         Some(Held { bytes, place })
     }
 
@@ -105,6 +111,23 @@ impl Held {
             },
         })
     }
+}
+
+struct Leaving<T> {
+    data: Bytes,
+    _held: T,
+}
+
+impl<T> AsRef<[u8]> for Leaving<T> {
+    fn as_ref(&self) -> &[u8] {
+        &self.data
+    }
+}
+
+// Hyper 1.x lets go of a body once it has the last frame, and of a frame once it is written, so
+// the room goes with the frame.
+pub fn leaving(data: Bytes, held: impl Send + 'static) -> Bytes {
+    Bytes::from_owner(Leaving { data, _held: held })
 }
 
 type Carried = Arc<dyn Any + Send + Sync>;

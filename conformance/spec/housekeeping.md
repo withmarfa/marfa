@@ -409,11 +409,17 @@ Where the server reads PDF files, if the `enrichment-sweep` job finds that a fil
 
 ### `housekeeping/reading-over-limit`
 
-If the `enrichment-sweep` job leaves the bytes of a file item of a type of file some build reads text from for a limit, then the server MUST answer the item's `reading` as `not_read` with `reason` `over_limit` and the `limit` it met: `blob`, `inflated` or `memory` for the setting of that name, or `fixed` for a bound no setting raises.
+If the `enrichment-sweep` job leaves the bytes of a file item of a type of file some build reads text from for a limit, then the server MUST answer the item's `reading` as `not_read` with `reason` `over_limit` and the `limit` it met: `blob`, `inflated` or `memory` for the setting of that name, or `fixed` for a bound that none of those settings raises.
 
 **Reason:** only raising the limit it names brings the file back.
 
 **Tests:** `compliance/enrichment-reading.test.ts › names why a file was not read`.
+
+### `housekeeping/reading-past-item-limit`
+
+If the text the `enrichment-sweep` job reads from a file would take its item's properties past `items/properties-limit`, then the server MUST leave the item as it is and answer its `reading` as `not_read` with `reason` `over_limit` and `limit` `fixed`.
+
+**Tests:** `compliance/properties-limit.test.ts › have no room for a longer text of a file, which is left unread and holds up no other file`.
 
 ### `housekeeping/reading-ocr`
 

@@ -1034,7 +1034,7 @@ When `PATCH /keys/{id}` narrows a key that holds a stream open, the server MUST 
 
 When a key that holds a stream open is revoked, the server MUST end the stream with a terminal `stream_incomplete` frame whose `reason` is `credential_ended`.
 
-**Tests:** `compliance/stream-credential.test.ts › ends with credential_ended when the key is revoked, and sends nothing after`.
+**Tests:** `compliance/stream-credential.test.ts › ends with credential_ended when the key is revoked, and sends nothing after`, `compliance/stream-bytes.test.ts › leave a stream that waits its :ping comments, and end it when its key is revoked`.
 
 ### `events/credential-grant-revoked`
 
@@ -1062,7 +1062,7 @@ While a stream is open and holds no frame its reader has not taken, the server M
 
 **Reason:** a proxy that closes an idle connection sees traffic, and a client that hears nothing for longer knows the connection is gone.
 
-**Tests:** `compliance/stream-credential.test.ts › sends a :ping comment on a quiet stream every 30 seconds`.
+**Tests:** `compliance/stream-credential.test.ts › sends a :ping comment on a quiet stream every 30 seconds`, `compliance/stream-bytes.test.ts › leave a stream that waits its :ping comments, and end it when its key is revoked`.
 
 ### `events/credential-nothing-after`
 
@@ -1097,6 +1097,36 @@ If a stream's reader takes nothing for a ping interval, 30 seconds, while the se
 **Reason:** a stalled reader would otherwise hold the server's connection and the stream's task without end. The server keeps no copy of what the reader did not take, so the reader reconnects from the last id it took and the log serves the rest. A reader takes bytes when its own system does, as `instance/unread-response-ends` says.
 
 **Tests:** `compliance/stream-stalled-reader.test.ts › is closed once it has taken nothing for a ping interval, and resumes from the last id it took`.
+
+## Large events a reader has yet to take
+
+### `events/large-event-waits`
+
+If an event of more than 65536 bytes would take the events that the server holds for the streams of one credential past 67108864 bytes together, then the server MUST hold it back until enough of them are read or their streams end, and then send it.
+
+**Reason:** a client that opens many streams and reads none would otherwise have the server hold the event once for each. One that reads as it goes gets the event a moment later, whatever the number of its streams.
+
+**Tests:** `compliance/stream-bytes.test.ts › have a large one wait past 64 MiB until others are read, and then reach the stream whole and in order, while everything else is answered`, `› all reach 40 streams that read, whatever they come to together`.
+
+### `events/large-event-order`
+
+When a stream has waited under `events/large-event-waits`, the server MUST send it every event after the last one it sent that the stream selects, each once and in ascending order of `id`.
+
+**Tests:** `compliance/stream-bytes.test.ts › have a large one wait past 64 MiB until others are read, and then reach the stream whole and in order, while everything else is answered`.
+
+### `events/large-event-alone`
+
+While a stream waits under `events/large-event-waits`, the server MUST answer every other request of its credential, send the credential's other streams their events of 65536 bytes or fewer, and send another credential's streams all of theirs, without a wait.
+
+**Tests:** `compliance/stream-bytes.test.ts › have a large one wait past 64 MiB until others are read, and then reach the stream whole and in order, while everything else is answered`.
+
+### `events/large-event-returned`
+
+When a stream ends, the server MUST stop counting what it held for the stream's reader toward its credential's 67108864 bytes.
+
+**Reason:** a reader that takes nothing is ended under `events/reader-stalled`, so it holds the room of the credential's other streams no longer than that.
+
+**Tests:** `compliance/stream-bytes.test.ts › make room for one that waits once a stream that takes nothing is ended`.
 
 ## How a stream ends
 

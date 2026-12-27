@@ -21,7 +21,7 @@ use super::body::reads_its_own_body;
 use super::caller::{find_holder, forget};
 use crate::app::App;
 use crate::app::refusal::{Code, Refusal};
-use crate::app::room::{Held, ROOM_BYTES, Rooms, SMALL_BYTES};
+use crate::app::room::{Held, ROOM_BYTES, Rooms, SMALL_BYTES, leaving};
 
 const RETRY_AFTER_SECONDS: i64 = 5;
 /// A value takes at least 72 bytes once it is read, however few it was sent in, so the values of a
@@ -220,19 +220,6 @@ struct Unsent {
     bytes: usize,
 }
 
-// Hyper 1.x lets go of a body once it has the last frame, and of a frame once it is written, so
-// the room goes with the frame.
-struct Leaving {
-    data: Bytes,
-    _held: (Arc<Held>, Option<Held>),
-}
-
-impl AsRef<[u8]> for Leaving {
-    fn as_ref(&self) -> &[u8] {
-        &self.data
-    }
-}
-
 impl HttpBody for Unsent {
     type Data = Bytes;
     type Error = axum::Error;
@@ -248,10 +235,7 @@ impl HttpBody for Unsent {
                 frame.map_data(|data| {
                     let more = data.len().checked_sub(bytes).filter(|more| *more > 0);
                     let more = more.and_then(|more| held.more(more));
-                    Bytes::from_owner(Leaving {
-                        data,
-                        _held: (held, more),
-                    })
+                    leaving(data, (held, more))
                 })
             })
     }
@@ -884,5 +868,62 @@ mod tests {
         end.send(()).unwrap();
         busy.await.unwrap().unwrap();
         until(|| instance.bodies_free(&by.id)).await;
+    }
+
+    async fn piece(stream: &mut Body) -> Bytes {
+        tokio::time::timeout(PROMPT, stream.frame())
+            .await
+            .expect("it waited")
+            .unwrap()
+            .unwrap()
+            .into_data()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_stream_with_no_room_sends_small_events_one_short_page_at_a_time_and_waits_with_a_large_one()
+     {
+        let instance = instance(60_000).await;
+        let by = writer(&instance, "a").await;
+        for bytes in [40_000, 40_000, NOTE, 10] {
+            instance.note(&by, bytes).await;
+        }
+        let rooms = &instance.app.streams;
+        let all = rooms.take(&by.id, ROOM_BYTES).unwrap();
+        let mut asked = sent("GET", "/events", Some(&by.key), "");
+        let from = "0".parse().unwrap();
+        asked.headers_mut().insert("last-event-id", from);
+        let mut stream = instance.ask(asked).await.into_body();
+        assert!(
+            piece(&mut stream)
+                .await
+                .starts_with(b"event: stream_cursor")
+        );
+
+        let first = piece(&mut stream).await;
+        assert!((40_000..SMALL_BYTES).contains(&first.len()));
+        assert!(
+            still_waits(&mut stream.frame()).await,
+            "it is not taken yet"
+        );
+        drop(first);
+        let second = piece(&mut stream).await;
+        assert!(second.starts_with(b"id: "));
+        drop(second);
+        assert!(still_waits(&mut stream.frame()).await, "the next is large");
+
+        drop(all);
+        let cut = piece(&mut stream).await;
+        assert!(cut.starts_with(b"id: "));
+        assert!(rooms.take(&by.id, ROOM_BYTES - NOTE).is_none());
+        let mut left = NOTE - cut.len();
+        while left > 0 {
+            left = left.saturating_sub(piece(&mut stream).await.len());
+        }
+        drop(cut);
+        // The small event after it is held by now.
+        until(|| rooms.take(&by.id, ROOM_BYTES - SMALL_BYTES).is_some()).await;
+        drop(stream);
+        until(|| rooms.take(&by.id, ROOM_BYTES).is_some()).await;
     }
 }

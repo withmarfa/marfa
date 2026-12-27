@@ -216,6 +216,34 @@ If the server refuses a write to an item, then the server MUST leave every item,
 
 **Tests:** `compliance/claimed-sources.test.ts › refuses a source the key does not claim, naming it`, `compliance/field-enforcement.test.ts › device: no such field ships, and a body naming one is refused by name and stores nothing`, `correctness/dedup.test.ts › refuses a create naming an id that is not the item its natural key resolves`, `correctness/item-versioning.test.ts › refuses a retype into a type nothing registered, and moves nothing`, `compliance/links.test.ts › refuses a link on an update, in either mode and at a stale version`.
 
+### `items/properties-limit`
+
+If a write would make an item's properties longer than they are and longer, as JSON with no spaces, than the largest body the bulk write operations take, then the server MUST refuse the write with `request_too_large` and that number of bytes in `details.limit_bytes`.
+
+**Reason:** an export, a backup and a restore take no item with longer properties (`archive/restore-item-over-cap`), so an item that outgrew them could not be kept. Changes to one item add up, so the cap on a body does not hold them.
+
+**Tests:** `compliance/properties-limit.test.ts › take a write that brings them to exactly the limit, and refuse a byte more with 413 request_too_large, leaving the item as it stood`, `› are refused past the limit by %s, which leaves the item as it stood`, `› are refused past the limit for one item of a bulk action or a type move, which changes the others`, `› are refused past the limit for one record of an import, which writes the others`.
+
+### `items/properties-limit-archived`
+
+When an item's properties come to exactly what `items/properties-limit` allows, the server MUST take the item in an export and restore it from that export.
+
+**Tests:** `compliance/properties-limit.test.ts › that come to the limit are exported, and restored whole onto another instance`.
+
+### `items/properties-limit-shorter`
+
+While an item's properties are longer than `items/properties-limit` allows, the server MUST take a write that makes them shorter or leaves them as they are.
+
+**Reason:** an owner can lower `max_bulk_request_bytes` after an item was written, and must be able to correct the item.
+
+**Tests:** `compliance/properties-limit.test.ts › already past the limit are read whole, and take a write that shortens them or leaves them as they are and none that adds to them`.
+
+### `items/properties-limit-read`
+
+While an item's properties are longer than `items/properties-limit` allows, the server MUST answer the item with all of them.
+
+**Tests:** `compliance/properties-limit.test.ts › already past the limit are read whole, and take a write that shortens them or leaves them as they are and none that adds to them`.
+
 ## Creating an item
 
 ### `items/create`

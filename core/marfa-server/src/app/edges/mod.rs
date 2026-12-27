@@ -16,7 +16,7 @@ use super::items::{answered_digest, with_properties};
 use super::refusal::{Code, Refusal, Result};
 use marfa_rules::fingerprint::Digest;
 
-pub use placed::{Directory, Tree, directories, under_names};
+pub use placed::{directories, under_names};
 pub(crate) use placement_names::{Named, fill as fill_placement_names, paths_of, placed_as};
 pub use read::{Blocks, ItemListing, Listing, Reach, get, list, of_item};
 pub(crate) use read::{counts, hydrate};

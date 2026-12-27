@@ -5,7 +5,7 @@ use axum::http::{StatusCode, Uri};
 use marfa_rules::integers;
 use serde_json::{Map, Value};
 
-use super::answer::{Answer, json_answer, text_answer};
+use super::answer::{Answer, json_answer, sliced_answer, text_answer};
 use super::body::{Bag, JsonBody, ReadBody};
 use super::items::{
     Named, Sent, check_item_id, fingerprint_of, invalid_field, keyed, missing_member, version_of,
@@ -200,8 +200,9 @@ pub async fn directories(
             "under is a path below the folder's root: no leading slash, no .. name and at most 1024 characters.",
         )
     })?;
-    let answer = folders::directories(&app, &caller, id, under).await?;
-    Ok(text_answer(StatusCode::OK, answer))
+    Ok(sliced_answer(
+        folders::directories(&app, &caller, id, under).await?,
+    ))
 }
 
 pub async fn inventory(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
