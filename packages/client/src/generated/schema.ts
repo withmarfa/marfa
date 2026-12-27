@@ -1048,7 +1048,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a plugin
-         * @description Removes a plugin's install record. Its types and edge types stay, with their items, edges and provenance. A plugin with a connector loses its key and registrations; its source keeps its state and agreements.
+         * @description Removes a plugin's install record. Its types and edge types stay, with their items, edges and provenance. A plugin with a connector loses its key and registration; its source keeps its state and agreements.
          */
         delete: operations["removePlugin"];
         options?: never;
@@ -2135,7 +2135,7 @@ export interface paths {
         put?: never;
         /**
          * Register a connector
-         * @description Registers the key a connector host minted for a plugin's connector and returns it. Repeating it replaces its name, description and `read_only_types` and keeps its ID. A later key for the plugin inherits its source's inbound endpoints and deliveries.
+         * @description Registers the key a connector host minted for a plugin's connector and returns it. A connector has one registration: registering again, even with a later key, replaces its name, description and `read_only_types` and keeps its ID, runs and endpoints.
          */
         post: operations["registerConnector"];
         delete?: never;
@@ -2296,7 +2296,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a connector's state
-         * @description Deletes the state document, current problems and every agreement of the connector's source, which every registration of that source reads. No hold is needed.
+         * @description Deletes the state document, current problems and every agreement of the connector's source, which its next key would otherwise read. No hold is needed.
          */
         delete: operations["deleteConnectorState"];
         options?: never;
@@ -6744,7 +6744,7 @@ export interface components {
              */
             id: string;
             /**
-             * @description The ID of the API key the connector registered under.
+             * @description The ID of the API key the connector last registered with. It changes when a later key for the plugin registers.
              * @example 01a1011c-6264-7f44-88f4-78dde6c478dc
              */
             key_id: string;
@@ -6755,7 +6755,7 @@ export interface components {
             /** @description What the connector does; `null` if none was given. */
             description: string | null;
             /**
-             * @description When the connector first registered.
+             * @description When the connector first registered. A later key keeps it.
              * @example 2026-10-03T09:30:00.000Z
              */
             registered_at: string;
@@ -6845,7 +6845,7 @@ export interface components {
         };
         /** @description One page of a connector's runs. */
         ConnectorRunPage: {
-            /** @description The runs, newest reported first. */
+            /** @description The runs, last reported first. */
             data: components["schemas"]["ConnectorRun"][];
             /** @description Pass as `cursor` for the next page; `null` on the last. A page can be short, or empty, with a cursor still to follow, so a walk stops on `null` and never on a short page. */
             next_cursor: string | null;
@@ -6858,7 +6858,7 @@ export interface components {
              */
             id: string;
             /**
-             * @description The ID of the current connector registration for the endpoint's source.
+             * @description The ID of the registration of the endpoint's connector.
              * @example 01a1011d-cf52-76e6-a56e-b54cda26b54a
              */
             connector_id: string;
@@ -7094,11 +7094,11 @@ export interface components {
          */
         AttentionConcern: {
             /**
-             * @description health: degraded or down; job: run failed; connector: failing or quiet; folder: sync issues; key: expiring; webhook: failing; backup: needs a look; setting: secret to set; clock: ahead or behind; fault: recent; file: damaged; unavailable: no answer.
+             * @description health: degraded or down; job: run failed; connector: failing or silent; folder: sync issues; key: expiring; webhook: failing; backup: needs a look; setting: secret to set; clock: ahead or behind; fault: recent; file: damaged; unavailable: no answer.
              * @enum {string}
              */
             kind: "health" | "job" | "connector" | "folder" | "key" | "webhook" | "backup" | "setting" | "clock" | "fault" | "file" | "unavailable";
-            /** @description A component, job, connector, folder, key or webhook ID, an unanswered check, a backup concern, like `store`, a secret to set, `clock_ahead` or `clock_behind`, a fault's kind and place, such as `database:POST /items/{id}`, `damaged`, or `other`. */
+            /** @description A component, job, connector, folder, key or webhook ID, a plugin's name, an unanswered check, a backup concern like `store`, a secret to set, `clock_ahead` or `clock_behind`, a fault's kind and place (`database:GET /items`), `damaged`, or `other`. */
             reference: string;
             /** @description A short name for the concern. */
             title: string;
@@ -10420,7 +10420,7 @@ export interface components {
                      * @example 01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18
                      */
                     key_id: string | null;
-                    /** @description The IDs of the connector registrations under the source that Marfa deleted. */
+                    /** @description The ID of the connector's registration Marfa deleted. Empty if it had none. */
                     registrations: string[];
                 } | null;
             };
@@ -10902,7 +10902,7 @@ export interface components {
                 /** @description The connector section of the installed bundle. */
                 connector: components["schemas"]["PluginConnector"];
                 /**
-                 * @description The ID of the registration the connector's current key made, or `null`.
+                 * @description The ID of the registration, once the connector's current key has registered. `null` before that.
                  * @example 01a1fa32-7c10-7a55-a0e4-1b8d3f6c2e90
                  */
                 registration_id: string | null;
@@ -11462,7 +11462,7 @@ export interface components {
              */
             host: string | null;
             /**
-             * @description The ID of the registration the connector's current key made, or `null`.
+             * @description The ID of the registration, once the connector's current key has registered. `null` before that.
              * @example 01a1fa32-7c10-7a55-a0e4-1b8d3f6c2e90
              */
             registration: string | null;
@@ -39414,7 +39414,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Returns the existing connector with its name, description and `read_only_types` replaced. Its `id` and `registered_at` don't change. */
+            /** @description Returns the existing connector with its name, description and `read_only_types` replaced. Its `id`, `registered_at`, runs, endpoints and deliveries stay. If an earlier key held it, `key_id` is now yours and that key's hold is gone. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -40923,7 +40923,7 @@ export interface operations {
                     "application/json": components["schemas"]["ForbiddenRefusal"];
                 };
             };
-            /** @description - `connector_not_found`: no connector has this ID, or its key isn't one a connector host minted for a plugin's connector. */
+            /** @description - `connector_not_found`: no connector has this ID. */
             404: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -41067,7 +41067,7 @@ export interface operations {
                     "application/json": components["schemas"]["ForbiddenRefusal"];
                 };
             };
-            /** @description - `connector_not_found`: no connector has this ID, or its key isn't one a connector host minted for a plugin's connector. */
+            /** @description - `connector_not_found`: no connector has this ID. */
             404: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];

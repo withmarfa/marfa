@@ -1184,15 +1184,15 @@ When `marfa_delete_connector` is called without `confirm`, the server MUST NOT c
 
 ### `mcp/connector-delete-preview-shows`
 
-When `marfa_delete_connector` previews deleting a registration, the server MUST answer under `connector` its `id`, `name`, `description`, `source`, `key_id` and the leading `read_only_types` that fit the answer, with `read_only_types_left_out` counting the rest when any are left out, under `current` whether it is its source's current registration, under `goes_with` the number of its runs and, for the current registration, the source's endpoints and the number of its unhandled and of its handled deliveries, and under `stays` whether the source has state and the number of its agreements.
+When `marfa_delete_connector` previews deleting a registration, the server MUST answer under `connector` its `id`, `name`, `description`, `source`, `key_id` and the leading `read_only_types` that fit the answer, with `read_only_types_left_out` counting the rest when any are left out, under `goes_with` the number of its runs, its endpoints and the number of its unhandled and of its handled deliveries, and under `stays` whether the source has state and the number of its agreements.
 
 **Reason:** the person agrees to everything the delete removes, and is told what outlives it. Deleting the registration ends the read-only hold it puts on items of its declared types (`items/read-only-true`).
 
-**Tests:** `compliance/mcp-connector-acts.test.ts › deletes nothing when called without a confirmation, and previews what goes and what stays`, `› refuses a confirmation once another registration took the source since the preview, and keeps the source's endpoints and deliveries when the old registration goes`, `› previews the registration's description and declared read-only types, counting those the answer leaves out`.
+**Tests:** `compliance/mcp-connector-acts.test.ts › deletes nothing when called without a confirmation, and previews what goes and what stays`, `› previews the registration's description and declared read-only types, counting those the answer leaves out`.
 
 ### `mcp/connector-delete-confirmed`
 
-When `marfa_delete_connector` is called without `part` and with the `confirm` token its preview gave, by the same credential, within five minutes, while the registration, whether it is current and, for the current registration, the source's endpoints and the set of its unhandled deliveries stand as the preview read them, the server MUST delete the registration as `DELETE /connectors/{id}` does and answer `deleted` as `true`.
+When `marfa_delete_connector` is called without `part` and with the `confirm` token its preview gave, by the same credential, within five minutes, while the registration, its key, its endpoints and the set of its unhandled deliveries stand as the preview read them, the server MUST delete the registration as `DELETE /connectors/{id}` does and answer `deleted` as `true`.
 
 **Tests:** `compliance/mcp-connector-acts.test.ts › deletes the registration, its runs, endpoints and deliveries with the confirmation the preview gave, and keeps the source's state and agreements`.
 
@@ -1210,15 +1210,9 @@ When `marfa_delete_connector` deletes a registration, the server MUST keep its s
 
 **Tests:** `compliance/mcp-connector-acts.test.ts › deletes the registration, its runs, endpoints and deliveries with the confirmation the preview gave, and keeps the source's state and agreements`.
 
-### `mcp/connector-delete-old-registration`
-
-When `marfa_delete_connector` deletes a registration that is not its source's current one, the server MUST keep the source's endpoints and deliveries.
-
-**Tests:** `compliance/mcp-connector-acts.test.ts › refuses a confirmation once another registration took the source since the preview, and keeps the source's endpoints and deliveries when the old registration goes`.
-
 ### `mcp/connector-delete-activity-unbound`
 
-When the connector only sent heartbeats, took its hold, reported runs, received deliveries and marked them handled, or registered again with the same name, description and declared types between a preview of deleting its registration and the confirmation, the server MUST delete the registration on the confirmation.
+When the connector only sent heartbeats, took its hold, reported runs, received deliveries and marked them handled, or registered again with the same key, name, description and declared types between a preview of deleting its registration and the confirmation, the server MUST delete the registration on the confirmation.
 
 **Reason:** a running connector does all of these every few minutes, so a confirmation bound to them would rarely hold. The preview's numbers of runs and of handled deliveries are counted when it is read, and the delete removes all there are when it happens.
 
@@ -1226,17 +1220,17 @@ When the connector only sent heartbeats, took its hold, reported runs, received 
 
 ### `mcp/connector-delete-changed-registration`
 
-If the registration's name, description or declared types, or whether it is its source's current registration, changed since a `marfa_delete_connector` preview, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale` and a new preview with a `confirm` token of its own.
+If the registration's name, description, declared types or key changed since a `marfa_delete_connector` preview, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale` and a new preview with a `confirm` token of its own.
 
-**Reason:** the person agreed to delete what the preview showed, and whether the registration is current decides whether the source's endpoints and deliveries go with it.
+**Reason:** the person agreed to delete what the preview showed. A registration another key took over is one a connector runs under again.
 
-**Tests:** `compliance/mcp-connector-acts.test.ts › refuses a confirmation once the registration changed since the preview`, `› refuses a confirmation once another registration took the source since the preview, and keeps the source's endpoints and deliveries when the old registration goes`.
+**Tests:** `compliance/mcp-connector-acts.test.ts › refuses a confirmation once the registration changed since the preview`, `› refuses a confirmation once another key took the registration over since the preview`.
 
 ### `mcp/connector-delete-changed-inbound`
 
-If an endpoint was made or retired, or the set of the source's deliveries that are not handled changed (a delivery arrived and is not handled, or one the preview counted as not handled was marked handled or removed), under a source's current registration since a `marfa_delete_connector` preview of deleting it, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale` and a new preview with a `confirm` token of its own.
+If an endpoint was made or retired, or the set of the source's deliveries that are not handled changed (a delivery arrived and is not handled, or one the preview counted as not handled was marked handled or removed), under a registration since a `marfa_delete_connector` preview of deleting it, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale` and a new preview with a `confirm` token of its own.
 
-**Reason:** deleting the current registration removes the source's endpoints and every delivery a connector has not handled yet, so the confirmation covers each of them.
+**Reason:** deleting the registration removes its endpoints and every delivery a connector has not handled yet, so the confirmation covers each of them.
 
 **Tests:** `compliance/mcp-connector-acts.test.ts › refuses a confirmation once a delivery arrived or was marked handled since the preview, with a new preview`, `› refuses a confirmation once an endpoint was made or retired since the preview`.
 
@@ -1284,9 +1278,9 @@ When `marfa_retire_endpoint` previews, the server MUST answer under `endpoint` t
 
 ### `mcp/endpoint-retire-confirmed`
 
-When `marfa_retire_endpoint` is called with the `confirm` token its preview gave, by the same credential, within five minutes, while the endpoint is live and belongs to the source's current registration, the server MUST retire it as `DELETE /connectors/{id}/endpoints/{endpoint_id}` does and answer `retired` as `true`.
+When `marfa_retire_endpoint` is called with the `confirm` token its preview gave, by the same credential, within five minutes, while the endpoint is live and belongs to the registration, the server MUST retire it as `DELETE /connectors/{id}/endpoints/{endpoint_id}` does and answer `retired` as `true`.
 
-**Tests:** `compliance/mcp-connector-acts.test.ts › retires nothing without a confirmation, and retires the endpoint with the one the preview gave, keeping its deliveries`.
+**Tests:** `compliance/mcp-connector-acts.test.ts › retires nothing without a confirmation, and retires the endpoint with the one the preview gave, keeping its deliveries`, `› retires the endpoint on a confirmation from before another key took its registration over`.
 
 ### `mcp/endpoint-retire-already`
 
@@ -1296,9 +1290,9 @@ When `marfa_retire_endpoint` previews an endpoint that is retired already, the s
 
 ### `mcp/endpoint-retire-changed`
 
-If the endpoint was retired, or its registration stopped being its source's current one, since a `marfa_retire_endpoint` preview, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale`.
+If the endpoint was retired, or went with its registration, since a `marfa_retire_endpoint` preview, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale`.
 
-**Tests:** `compliance/mcp-connector-acts.test.ts › refuses a confirmation once the endpoint was retired since the preview`, `› refuses a confirmation once the connector no longer holds the endpoint's source`.
+**Tests:** `compliance/mcp-connector-acts.test.ts › refuses a confirmation once the endpoint was retired since the preview`, `› refuses a confirmation once the endpoint went with its deleted registration`.
 
 ## A confirmation of a connector's change
 

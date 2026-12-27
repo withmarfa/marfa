@@ -618,17 +618,9 @@ When the server removes a plugin with a connector, the server MUST revoke the ke
 
 ### `plugins/remove-connector-registration`
 
-When the server removes a plugin with a connector, the server MUST delete in the same write every connector registration of the connector's source that a key a connector host minted made, as `DELETE /connectors/{id}` deletes one, with its runs, its hold and its inbound endpoints.
+When the server removes a plugin with a connector, the server MUST delete in the same write the registration of the connector's source, as `DELETE /connectors/{id}` deletes one, with its runs, its hold and its inbound endpoints.
 
-**Tests:** `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`, `compliance/connector-older-registration.test.ts › is kept, with its source, when its source's plugin is removed, which deletes the registrations of keys a host minted`.
-
-### `plugins/remove-connector-keeps-older`
-
-When the server removes a plugin with a connector, the server MUST keep every connector registration of the connector's source that a key no connector host minted made, with its runs and its hold, and with the inbound endpoints of its source where it holds the source.
-
-**Reason:** the plugin did not make it, so removing the plugin does not remove it, and an owner deletes it with `DELETE /connectors/{id}`. A source's inbound endpoints go with the registration that holds the source (`inbound-webhooks/endpoints-go-with-it`), so a host-minted registration that took the source from the older one takes the source's endpoints with it when the plugin goes.
-
-**Tests:** `compliance/connector-older-registration.test.ts › is kept, with its source, when its source's plugin is removed, which deletes the registrations of keys a host minted`, `› keeps its runs, its hold and its endpoints when its source's plugin is removed and the plugin's key holds no registration`.
+**Tests:** `compliance/plugin-connectors.test.ts › removes a plugin's connector: revokes its key, removes its registration and record, keeps its types, items, state and agreements, and says which`, `compliance/connector-successor.test.ts › keeps one registration as its connector moves to another host and its host is removed, and starts another once the plugin is installed again`.
 
 ### `plugins/remove-connector-keeps`
 
@@ -892,7 +884,7 @@ If a valid credential other than a host's key sends `GET /connector-hosts/self`,
 
 ### `plugins/host-self`
 
-When a host's key sends `GET /connector-hosts/self`, the server MUST answer `200` with the host's `id` and `name`, and `connectors` listing, for each plugin whose connector is assigned to the host, its `plugin`, `version`, `fingerprint`, its connector section as `connector`, `registration_id` naming the registration the connector's current key made or `null`, `key_minted`, `key_id` naming its live minted key or `null`, `sandbox_start_sequence` as `plugins/host-sandbox-sequence` gives it, and `paused`, `run_requested_at` and `run_every_minutes` as `plugins/control-read` gives them.
+When a host's key sends `GET /connector-hosts/self`, the server MUST answer `200` with the host's `id` and `name`, and `connectors` listing, for each plugin whose connector is assigned to the host, its `plugin`, `version`, `fingerprint`, its connector section as `connector`, `registration_id` naming the registration the connector's current key holds or `null`, `key_minted`, `key_id` naming its live minted key or `null`, `sandbox_start_sequence` as `plugins/host-sandbox-sequence` gives it, and `paused`, `run_requested_at` and `run_every_minutes` as `plugins/control-read` gives them.
 
 **Reason:** a host skips starting a connector the owner paused, starts one the owner asked to run now, and starts each at the interval in force.
 
@@ -924,7 +916,7 @@ When the server deletes a type that a plugin brought, the server MUST remove in 
 
 When the server mints a connector's key for its host, the server MUST revoke in the same write the key it minted for that connector before.
 
-**Reason:** the source is unique among live keys, and the new key registers as `connectors/register-successor` says.
+**Reason:** the source is unique among live keys, and the new key takes the source's registration over as `connectors/register-takes-over` says.
 
 **Tests:** `compliance/connector-hosts.test.ts › revokes the connector key a host minted when it mints again, and when the connector moves to another host or is unassigned`.
 
@@ -1224,7 +1216,7 @@ If the server cannot read the record or the declared settings of one plugin's co
 
 **Reason:** one record that a hand edit or a fault left unreadable does not hide what else needs the owner.
 
-**Tests:** `compliance/connector-settings.test.ts › lists every other entry when the record or settings of one plugin's connector do not read, the unreadable secret of a connector that reads among them`.
+**Tests:** `compliance/connector-settings.test.ts › lists every other entry when the record or settings of one plugin's connector do not read, the unreadable secret of a connector that reads among them`, `compliance/connector-attention.test.ts › judges each connector when the times in another's record do not read`.
 
 ## A connector's sign-in
 
@@ -1974,7 +1966,7 @@ When a plugin's connector key reads or writes an item of one of its connector's 
 
 ### `plugins/reach-cascade`
 
-When a connector key, which is a plugin's connector key or any key that holds a connector registration, moves an item to the bin, restores it from the bin or purges it, the server MUST carry with it no item the key could not itself write through that door, and no item the cascade reaches only through one, leaving each where it is.
+When a plugin's connector key moves an item to the bin, restores it from the bin or purges it, the server MUST carry with it no item the key could not itself write through that door, and no item the cascade reaches only through one, leaving each where it is.
 
 **Reason:** a cascade follows edges the owner made too, such as their child of the connector's item or their comment on it. An item the connector could not move itself does not go with the connector's, whichever door it uses and whatever type it is, so the owner's items go only where the owner opened them (`plugins/reach-owner-write`). The server decides it on the items as they stand in the write that moves them.
 
@@ -2350,7 +2342,7 @@ The owner pauses a plugin's connector, resumes it, asks it to run now, or sets h
 
 ### `plugins/control-read`
 
-When a caller holding `connectors.manage`, or the plugin's connector key, sends `GET /plugins/{name}/connector` for an installed plugin with a `connector`, the server MUST answer `200` with `plugin`, `source`, `host`, `registration` naming the registration the connector's current key made or `null`, `paused`, `run_requested_at`, `mapping_version` as `GET /plugins/{name}/connector/mapping` gives `version`, `rewrites` holding the number of rewrite requests waiting, and `previews` holding the number of mapping previews pending, `host_sandbox` as `plugins/host-sandbox-current` gives it, `run_every_minutes` holding the interval in force, `run_every_minutes_default` holding the plugin's declared interval or 15, `run_every_minutes_set` holding the owner's choice or `null`, and `held_sources` holding every source a connector holds (`plugins/reach-owner-source`), sorted in ascending code-point order.
+When a caller holding `connectors.manage`, or the plugin's connector key, sends `GET /plugins/{name}/connector` for an installed plugin with a `connector`, the server MUST answer `200` with `plugin`, `source`, `host`, `registration` naming the registration the connector's current key holds or `null`, `paused`, `run_requested_at`, `mapping_version` as `GET /plugins/{name}/connector/mapping` gives `version`, `rewrites` holding the number of rewrite requests waiting, and `previews` holding the number of mapping previews pending, `host_sandbox` as `plugins/host-sandbox-current` gives it, `run_every_minutes` holding the interval in force, `run_every_minutes_default` holding the plugin's declared interval or 15, `run_every_minutes_set` holding the owner's choice or `null`, and `held_sources` holding every source a connector holds (`plugins/reach-owner-source`), sorted in ascending code-point order.
 
 **Reason:** a connector checks one door each run, and an app draws the connector's page from the same answer.
 

@@ -116,7 +116,7 @@ While a plugin's connector key's mapping holds an enabled kind whose `target_typ
 
 When a connector registration, its key or the mapping of the plugin whose connector key it is changes, the server MUST answer `read_only` on every later read, every event frame sent after it and every outbound webhook delivery attempted after it as the registrations and keys then stand.
 
-**Tests:** `compliance/connector-read-only.test.ts › reads an item read only while its connector declares the type, and editable once the declaration is gone`, `› reads an item editable once the key of the connector that held it is revoked`, `› reads an item editable once the key of the connector that held it may no longer write its type`.
+**Tests:** `compliance/connector-read-only.test.ts › reads an item read only while its connector declares the type, and editable once the declaration is gone`, `› reads an item editable once the key of the connector that held it is revoked`, `› reads an item editable once the key of the connector that held it may no longer write its type`, `compliance/connector-successor.test.ts › reads items read only by the types the next key declares, and by none the ended key did`.
 
 ### `items/read-only-replay`
 
