@@ -11,7 +11,6 @@ pub enum Fit {
     Every,
 }
 
-// A length, a count or a range is left to each value (`plugins/mapping-fill-fit`).
 pub fn fit(source: &Value, target: &Value) -> Fit {
     if source == target {
         return Fit::Every;
