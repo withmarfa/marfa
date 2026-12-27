@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicBool;
 
 use serde_json::json;
 
-use super::workbook::{X, workbook, workbook_sharing, zeros};
+use super::workbook::{X, package, workbook, workbook_sharing, zeros};
 use crate::Refusal;
 use crate::read::{Format, Limits, ReadOptions, read};
 use crate::sheet::{Cell, DateSystem, Position, Sheet};
@@ -129,9 +129,12 @@ fn json_keeps_nested_values_and_first_seen_order() {
     assert_eq!(sheet.headers, ["name", "tags", "cask", "size"]);
     assert_eq!(
         sheet.records[0].cells[1],
-        Cell::Json(json!(["dry", "pale"]))
+        Cell::Json(Box::new(json!(["dry", "pale"])))
     );
-    assert_eq!(sheet.records[0].cells[2], Cell::Json(json!({"year": 1998})));
+    assert_eq!(
+        sheet.records[0].cells[2],
+        Cell::Json(Box::new(json!({"year": 1998})))
+    );
     assert_eq!(sheet.records[1].cells[3], Cell::Integer(3));
     assert_eq!(sheet.records[1].cells[1], Cell::Empty);
     assert_eq!(sheet.records[1].position, Position::Record(2));
@@ -526,6 +529,36 @@ fn a_cell_with_no_result_inside_an_array_formula_that_has_one_is_an_unsaved_form
 }
 
 #[test]
+fn an_array_formula_whose_first_cell_alone_has_a_result_is_unsaved_in_the_others() {
+    // As XlsxWriter writes it with `constant_memory`: a result in the first cell, and no other cell.
+    let first = r#"<c r="@"><f t="array" ref="B2:C3">D2:E3*2</f><v>0</v></c>"#;
+    let read = |second: X, below: X| {
+        let bytes = sheet_of(vec![
+            vec![X::T("name"), X::T("one"), X::T("two")],
+            vec![X::T("a"), raw(first), second],
+            vec![X::T("b"), below],
+        ]);
+        let sheet = open(&bytes, Format::Xlsx).unwrap();
+        [
+            &sheet.records[0].cells[2],
+            &sheet.records[1].cells[1],
+            &sheet.records[1].cells[2],
+        ]
+        .map(Clone::clone)
+    };
+    for cell in &read(X::Blank, X::Blank) {
+        unsaved(cell);
+    }
+    // One more result, or an empty text for one, shows that the file saves them and leaves out blanks.
+    assert_eq!(
+        read(X::Blank, X::N(4.0)),
+        [Cell::Empty, Cell::Float(4.0), Cell::Empty]
+    );
+    let [second, below, _] = read(raw(r#"<c r="@" t="str"><v></v></c>"#), X::Blank);
+    assert_eq!([second, below], [Cell::Empty, Cell::Empty]);
+}
+
+#[test]
 fn a_shared_formula_reads_as_its_results_or_as_each_cells_own_formula() {
     let rows = |result: &str| {
         sheet_of(vec![
@@ -567,18 +600,79 @@ fn only_the_start_of_a_long_formula_is_kept_and_no_character_is_split() {
 }
 
 #[test]
-fn array_formulas_that_cover_too_many_cells_between_them_are_refused() {
-    let covering = |formulas: usize| {
-        let first = r#"<c r="@"><f t="array" ref="A2:A11">D2:D11</f></c>"#.repeat(formulas);
-        let mut rows = vec![vec![X::T("sum")], vec![raw(&first)]];
-        rows.extend((0..9).map(|_| vec![X::Blank, X::T("b")]));
-        sheet_of(rows)
+fn a_long_shared_formula_is_cut_before_a_reference_that_its_other_cells_would_move() {
+    let shown = |tail: &str| {
+        let long = format!("{}{tail}", "1+".repeat(98));
+        let bytes = sheet_of(vec![
+            vec![X::T("sum")],
+            vec![raw(&format!(
+                r#"<c r="@"><f t="shared" ref="A2:A3" si="0">{long}</f></c>"#
+            ))],
+            vec![raw(r#"<c r="@"><f t="shared" si="0"/></c>"#)],
+        ]);
+        let sheet = open(&bytes, Format::Xlsx).unwrap();
+        let cell = unsaved(&sheet.records[1].cells[0]);
+        cell.trim_start_matches("1+").to_string()
     };
-    assert!(read(&covering(10), Format::Xlsx, &tight(100, 1 << 20)).is_ok());
-    assert_eq!(
-        read(&covering(11), Format::Xlsx, &tight(100, 1 << 20)).unwrap_err(),
-        Refusal::TooManyArrayCells { limit: 100 }
-    );
+    assert_eq!(shown("AB1234+1"), "…");
+    assert_eq!(shown("LOG1(2)"), "…");
+    assert_eq!(shown("A1+2+3"), "A2+2…");
+}
+
+#[test]
+fn array_formulas_that_cover_too_many_cells_between_them_are_refused() {
+    for result in ["", "<v>1</v>"] {
+        let covering = |formulas: usize| {
+            let first = format!(r#"<c r="@"><f t="array" ref="A2:A11">D2:D11</f>{result}</c>"#);
+            let mut rows = vec![vec![X::T("sum")], vec![raw(&first.repeat(formulas))]];
+            rows.extend((0..9).map(|_| vec![X::Blank, X::T("b")]));
+            sheet_of(rows)
+        };
+        assert!(read(&covering(10), Format::Xlsx, &tight(100, 1 << 20)).is_ok());
+        assert_eq!(
+            read(&covering(11), Format::Xlsx, &tight(100, 1 << 20)).unwrap_err(),
+            Refusal::TooManyArrayCells { limit: 100 },
+            "{result}"
+        );
+    }
+}
+
+#[test]
+fn a_workbook_whose_parts_are_not_where_calamine_reads_them_once_is_refused() {
+    let root = r#"<Relationships><Relationship Type="x/relationships/officeDocument" Target="/XL/work&#98;ook.xml"/></Relationships>"#;
+    let named = |target: &str| {
+        let parts = [
+            ("_rels/.rels", root.to_string()),
+            (
+                "xl/WORKBOOK.xml",
+                r#"<workbook><sheets><sheet name="S" id="a"/></sheets></workbook>"#.to_string(),
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                format!(
+                    r#"<Relationships><Relationship Id="a" Type="x/worksheet" Target="{target}"/></Relationships>"#
+                ),
+            ),
+            (
+                "xl/styles.xml",
+                r#"<styleSheet><sheetData><row><c><v>1</v></c></row></sheetData></styleSheet>"#
+                    .to_string(),
+            ),
+            (
+                "xl/sheet.xml",
+                r#"<worksheet><sheetData><row><c><v>1</v></c></row></sheetData></worksheet>"#
+                    .to_string(),
+            ),
+        ];
+        open(
+            &package(&parts.map(|(name, body)| (name.to_string(), body))),
+            Format::Xlsx,
+        )
+    };
+    assert_eq!(named("sheet.xml").unwrap().headers, ["1"]);
+    // A sheet in the part of the styles was counted as styles.
+    assert_eq!(named("styles.xml").unwrap_err(), Refusal::ReaderFault);
+    assert_eq!(named("none.xml").unwrap_err().code(), "malformed_file");
 }
 
 #[test]
@@ -615,5 +709,18 @@ fn a_read_told_to_stop_ends_before_the_end_of_the_file_in_every_format() {
             Refusal::Stopped,
             "{format:?}"
         );
+    }
+}
+
+#[test]
+fn the_values_of_a_json_text_are_counted_outside_its_strings() {
+    use crate::read::values_in;
+    for (text, values) in [
+        ("1", 1),
+        ("[1,2]", 3),
+        (r#"{"a":[1,{"b":2}],"c":3}"#, 6),
+        (r#"["a,b","c\",[d","e\\",1]"#, 5),
+    ] {
+        assert_eq!(values_in(text), values, "{text}");
     }
 }

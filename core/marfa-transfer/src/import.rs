@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use marfa_rules::error::field_code;
 use marfa_rules::rows::MAX_ROW_BYTES;
@@ -13,10 +14,12 @@ use crate::link::{
     self, HeldEdge, Link, LinkAction, LinkBy, LinkChange, LinkCounts, MAX_TITLE_CHARS, Named,
     Resolved,
 };
-use crate::sheet::{Cell, Position, Sheet, is_blank, shown};
+use crate::read::{MAX_CELLS, values_in};
+use crate::run::MAX_ITEM_PAGE_BYTES;
+use crate::sheet::{Cell, Position, Sheet, is_blank, listed, shown};
 use crate::target::{
     ColumnHint, ID, OCCURRED_AT, Options, Proposal, Role, Slot, Target, find_header, id_columns,
-    propose, route, slots_of,
+    propose, route, slots_of, whole_header,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +30,17 @@ pub(crate) struct Reason {
 }
 
 pub(crate) type Reasons = Arc<[Reason]>;
+
+// Each list of records in a preview or a report is cut here, and its counts are whole. The reasons of a refused record past it are never shown, so they are not kept.
+pub const LISTED: usize = 1000;
+
+fn unlisted() -> Reason {
+    Reason {
+        header: None,
+        column: None,
+        message: "The record is refused, past the ones that are listed.".into(),
+    }
+}
 
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -121,12 +135,48 @@ impl Key {
     }
 }
 
+// A record's values by the name of their field or column, which every record shares. A map would hold each name again.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Values(Vec<(Arc<str>, Value)>);
+
+impl Values {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &Value)> {
+        self.0.iter().map(|(name, value)| (&**name, value))
+    }
+
+    pub(crate) fn get(&self, name: &str) -> Option<&Value> {
+        self.iter()
+            .find_map(|(held, value)| (held == name).then_some(value))
+    }
+
+    // Without the values that clear a field, where only what is left counts.
+    pub(crate) fn present(&self) -> Map<String, Value> {
+        self.map(|value| !value.is_null())
+    }
+
+    fn map(&self, kept: impl Fn(&Value) -> bool) -> Map<String, Value> {
+        self.iter()
+            .filter(|(_, value)| kept(value))
+            .map(|(name, value)| (name.to_string(), value.clone()))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+impl std::ops::Index<&str> for Values {
+    type Output = Value;
+
+    fn index(&self, name: &str) -> &Value {
+        self.get(name).expect("the record holds the value")
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Prepared {
     pub(crate) position: Position,
     pub(crate) key: Option<String>,
     pub(crate) file_id: Option<String>,
-    pub(crate) values: Map<String, Value>,
+    pub(crate) values: Values,
     pub(crate) tags: Option<Vec<String>>,
     pub(crate) occurred_at: Option<String>,
     pub(crate) links: Vec<Named>,
@@ -169,6 +219,7 @@ impl Existing {
 pub struct Import {
     pub(crate) target: Target,
     pub(crate) slots: Vec<Slot>,
+    names: Vec<Arc<str>>,
     pub(crate) headers: Vec<String>,
     // What a reason names a column by. A header is as long as the file makes it, and each refused record names one.
     shown_headers: Vec<Arc<str>>,
@@ -219,33 +270,56 @@ fn first_few(names: impl Iterator<Item = String>, count: usize) -> String {
 
 fn padded(text: &str) -> String {
     format!(
-        "\"{text}\" has spaces around it, so it would not find the record \"{}\" holds. Remove the spaces.",
-        text.trim()
+        "\"{}\" has spaces around it, so it would not find the record \"{}\" holds. Remove the spaces.",
+        shown(text),
+        shown(text.trim())
     )
 }
 
+// The fewest bytes a value takes when it is written.
+fn least_bytes(value: &Value) -> usize {
+    match value {
+        Value::String(text) => text.len(),
+        Value::Array(values) => values.iter().map(least_bytes).sum::<usize>() + values.len(),
+        Value::Object(values) => values
+            .iter()
+            .map(|(name, value)| name.len() + least_bytes(value))
+            .sum(),
+        _ => 1,
+    }
+}
+
 fn tag_list(cell: &Cell) -> Result<Vec<String>, String> {
-    let items: Vec<Value> = match cell {
-        Cell::Json(Value::Array(items)) => items.clone(),
-        Cell::Text(text) if text.trim_start().starts_with('[') => match json_text(text.trim())? {
-            Value::Array(items) => items,
-            _ => return Err("is not a list of tags.".into()),
-        },
-        Cell::Text(text) => text
+    const NOT_TAGS: &str = "is not a list of tags. Write the tags separated by commas.";
+    let list = match cell {
+        Cell::Json(value) => Some((**value).clone()),
+        Cell::Text(text) if text.trim_start().starts_with('[') => Some(json_text(text.trim())?),
+        Cell::Text(_) => None,
+        Cell::Integer(_) | Cell::Float(_) | Cell::Bool(_) => {
+            Some(Value::Array(vec![crate::convert::text(cell)?]))
+        }
+        _ => return Err(NOT_TAGS.into()),
+    };
+    let written: Vec<&str> = match (&list, cell) {
+        (Some(Value::Array(items)), _) => items
+            .iter()
+            .map(|item| item.as_str().ok_or("holds a tag that is not text."))
+            .collect::<Result<_, _>>()?,
+        (None, Cell::Text(text)) => text
             .split(',')
-            .map(|tag| Value::String(tag.trim().to_string()))
-            .filter(|tag| tag.as_str() != Some(""))
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
             .collect(),
-        Cell::Integer(_) | Cell::Float(_) | Cell::Bool(_) => vec![crate::convert::text(cell)?],
-        _ => return Err("is not a list of tags. Write the tags separated by commas.".into()),
+        _ => return Err(NOT_TAGS.into()),
     };
     let mut tags: Vec<String> = Vec::new();
-    for item in items {
-        let Value::String(tag) = item else {
-            return Err("holds a tag that is not text.".into());
-        };
-        if !tags.contains(&tag) {
-            tags.push(tag);
+    for tag in written {
+        // One tag past the most an item takes is enough to refuse them all.
+        if tags.len() > validation::MAX_TAGS_PER_ITEM {
+            break;
+        }
+        if !tags.iter().any(|held| held == tag) {
+            tags.push(tag.to_string());
         }
     }
     validation::tags(&tags).map_err(|error| format!("{}.", error.message))?;
@@ -262,7 +336,7 @@ fn link_columns(sheet: &Sheet, target: &Target, options: &Options) -> Result<Vec
         if options.skip.contains(&sheet.headers[column]) {
             return Err(Refusal::Choice(format!(
                 "The column \"{}\" is both skipped and linked.",
-                link.header
+                shown(&link.header)
             )));
         }
         // One edge joins two items under a type, so two columns of one type could not be told apart.
@@ -289,7 +363,7 @@ impl Import {
         self.links
             .iter()
             .zip(&self.link_headers)
-            .map(|(link, at)| (self.headers[*at].as_str(), link.edge_type.as_str()))
+            .map(|(link, at)| (&*self.shown_headers[*at], link.edge_type.as_str()))
             .collect()
     }
 
@@ -301,6 +375,16 @@ impl Import {
     }
 
     pub fn new(sheet: Sheet, target: Target, options: Options) -> Result<Import, Refusal> {
+        let whole = |given: String| whole_header(&sheet.headers, given);
+        let options = Options {
+            map: options
+                .map
+                .into_iter()
+                .map(|(header, to)| (whole(header), to))
+                .collect(),
+            skip: options.skip.into_iter().map(whole).collect(),
+            ..options
+        };
         let mut formats = options.formats.clone();
         formats.column_date_formats = formats
             .column_date_formats
@@ -308,8 +392,9 @@ impl Import {
             .map(|(name, format)| {
                 let at = find_header(&sheet.headers, name).map_err(|_| {
                     Refusal::Choice(format!(
-                        "A date format is given for \"{name}\", which is not a column of the file. Its columns are: {}.",
-                        sheet.headers.join(", ")
+                        "A date format is given for \"{}\", which is not a column of the file. Its columns are: {}.",
+                        shown(name),
+                        listed(&sheet.headers)
                     ))
                 })?;
                 Ok((sheet.headers[at].clone(), format.clone()))
@@ -386,7 +471,7 @@ impl Import {
                 _ => {
                     return Err(Refusal::Choice(format!(
                         "The column \"{}\" holds values that are not Marfa ids, so it cannot be matched on as ids. A Marfa id is a UUIDv7 in lowercase. To match on the column's own values, name it as the key instead.",
-                        sheet.headers[header]
+                        shown(&sheet.headers[header])
                     )));
                 }
             },
@@ -396,13 +481,13 @@ impl Import {
                 (_, Some(_)) => {
                     return Err(Refusal::Choice(format!(
                         "The column \"{}\" goes to the id of a row, so it cannot be the key. Use match id on it to find rows by their ids, or send it to a column of the table with a mapping to use its values as the key.",
-                        sheet.headers[header]
+                        shown(&sheet.headers[header])
                     )));
                 }
                 _ => {
                     return Err(Refusal::Choice(format!(
                         "The column \"{}\" goes to no column of the table, so it cannot be matched on. Send it to a column with a mapping.",
-                        sheet.headers[header]
+                        shown(&sheet.headers[header])
                     )));
                 }
             }),
@@ -415,29 +500,48 @@ impl Import {
                 "An import of items needs a key, the file's column that finds each item again on a later import. Name it as the key, or add a column of Marfa ids and match on it.".into(),
             ));
         }
+        let records = sheet.records;
         let mut import = Import {
             target,
+            names: slots.iter().map(|slot| slot.name.as_str().into()).collect(),
             slots,
             shown_headers: sheet
                 .headers
                 .iter()
                 .map(|header| shown(header).into())
                 .collect(),
-            headers: sheet.headers.clone(),
+            headers: sheet.headers,
             routes,
             key,
-            name: options.name.clone(),
+            name: options.name,
             clear: options.clear,
-            records: Vec::with_capacity(sheet.records.len()),
+            records: Vec::with_capacity(records.len()),
             new_columns,
             hints,
-            links: options.links.clone(),
+            links: options.links,
             link_headers,
         };
-        let mut reasons = Vec::with_capacity(sheet.records.len());
-        for record in sheet.records {
-            let (prepared, found) =
-                import.prepare(record.position, &record.cells, record.overflow, &convert);
+        for (link, at) in import.links.iter_mut().zip(&import.link_headers) {
+            link.header = import.shown_headers[*at].to_string();
+        }
+        let mut reasons = Vec::with_capacity(records.len());
+        let mut room = MAX_CELLS;
+        let mut refused = 0;
+        for record in records {
+            if options.stop.load(Ordering::Relaxed) {
+                return Err(Refusal::Stopped);
+            }
+            let (prepared, mut found) = import.prepare(
+                record.position,
+                &record.cells,
+                record.overflow,
+                &convert,
+                &mut room,
+            )?;
+            refused += usize::from(!found.is_empty());
+            if refused > LISTED && !found.is_empty() {
+                found = vec![unlisted()];
+            }
             import.records.push(prepared);
             reasons.push(found);
         }
@@ -453,11 +557,12 @@ impl Import {
         self.records.len()
     }
 
+    // Each header as it is shown, and what it goes to.
     pub fn routing(&self) -> Vec<(&str, Option<&str>)> {
-        self.headers
+        self.shown_headers
             .iter()
             .zip(&self.routes)
-            .map(|(header, at)| (header.as_str(), at.map(|at| self.slots[at].name.as_str())))
+            .map(|(header, at)| (&**header, at.map(|at| self.slots[at].name.as_str())))
             .collect()
     }
 
@@ -508,12 +613,13 @@ impl Import {
         cells: &[Cell],
         overflow: usize,
         convert: &Convert,
-    ) -> (Prepared, Vec<Reason>) {
+        room: &mut usize,
+    ) -> Result<(Prepared, Vec<Reason>), Refusal> {
         let mut prepared = Prepared {
             position,
             key: None,
             file_id: None,
-            values: Map::new(),
+            values: Values::default(),
             tags: None,
             occurred_at: None,
             links: Vec::new(),
@@ -530,7 +636,20 @@ impl Import {
         let mut id = None;
         let mut tags = None;
         let mut occurred_at = None;
-        let mut values = Map::new();
+        let mut values = Values::default();
+        let (most_bytes, too_large) = match self.target {
+            Target::Items { .. } => (
+                MAX_ITEM_PAGE_BYTES,
+                "The record is too large to send.".into(),
+            ),
+            _ => (
+                MAX_ROW_BYTES,
+                format!(
+                    "The row's values come to more than {MAX_ROW_BYTES} bytes, which a row holds at most."
+                ),
+            ),
+        };
+        let mut bytes = 0;
         for (index, cell) in cells.iter().enumerate() {
             let Some(at) = self.routes[index] else {
                 continue;
@@ -542,7 +661,7 @@ impl Import {
                 if self.clear {
                     match slot.role {
                         Role::Value => {
-                            values.insert(slot.name.clone(), Value::Null);
+                            values.0.push((self.names[at].clone(), Value::Null));
                         }
                         Role::Tags => tags = Some(Vec::new()),
                         Role::Id | Role::OccurredAt => {}
@@ -554,6 +673,13 @@ impl Import {
                 refuse(header, Some(&slot.name), why);
                 continue;
             }
+            let held = match cell {
+                Cell::Text(text) if slot.takes_json() => values_in(text),
+                _ => 1,
+            };
+            *room = room
+                .checked_sub(held)
+                .ok_or(Refusal::TooManyValues { limit: MAX_CELLS })?;
             match slot.role {
                 Role::Id => match convert.value(cell, &slot.definition) {
                     Ok(Value::String(text)) if text != text.trim() => {
@@ -577,7 +703,10 @@ impl Import {
                 },
                 Role::Value => match convert.value_in(cell, &slot.definition, formatted_by) {
                     Ok(value) => {
-                        values.insert(slot.name.clone(), value);
+                        bytes += least_bytes(&value);
+                        if bytes <= most_bytes {
+                            values.0.push((self.names[at].clone(), value));
+                        }
                     }
                     Err(why) => refuse(header, Some(&slot.name), why),
                 },
@@ -593,15 +722,24 @@ impl Import {
                 ).into(),
             });
         }
-        if reasons.is_empty() {
-            self.judge_whole(&values, false, &mut reasons);
-            if matches!(self.target, Target::Rows { .. } | Target::NewTable { .. })
-                && number::to_vec(&values).is_ok_and(|bytes| bytes.len() > MAX_ROW_BYTES)
+        values.0.shrink_to_fit();
+        if bytes > most_bytes {
+            values = Values::default();
+            reasons.push(Reason {
+                header: None,
+                column: None,
+                message: too_large.into(),
+            });
+        } else if reasons.is_empty() {
+            let whole = values.map(|_| true);
+            self.judge_whole(&whole, false, &mut reasons);
+            if !matches!(self.target, Target::Items { .. })
+                && number::to_vec(&whole).is_ok_and(|bytes| bytes.len() > MAX_ROW_BYTES)
             {
                 reasons.push(Reason {
                     header: None,
                     column: None,
-                    message: format!("The row's values come to more than {MAX_ROW_BYTES} bytes, which a row holds at most.").into(),
+                    message: too_large.into(),
                 });
             }
         }
@@ -685,7 +823,7 @@ impl Import {
         prepared.tags = tags;
         prepared.occurred_at = occurred_at;
         prepared.values = values;
-        (prepared, reasons)
+        Ok((prepared, reasons))
     }
 
     fn named(&self, at: usize, cell: &Cell, convert: &Convert) -> Result<Named, String> {
@@ -763,21 +901,16 @@ impl Import {
             }
             found.push(error);
         }
-        let complete_values: Map<String, Value> = values
-            .iter()
-            .filter(|(_, value)| !(complete && value.is_null()))
-            .map(|(name, value)| (name.clone(), value.clone()))
-            .collect();
         let judged = match &self.target {
             Target::Items { fields, .. } => {
                 let held: BTreeMap<&str, &Value> = fields
                     .iter()
                     .map(|(name, field)| (name.as_str(), field))
                     .collect();
-                validation::properties(&held, &complete_values, complete)
+                validation::properties(&held, values, complete)
             }
             _ => match self.columns() {
-                Some(columns) => validation::row_values(columns, &complete_values, complete, &[]),
+                Some(columns) => validation::row_values(columns, values, complete, &[]),
                 None => Ok(()),
             },
         };
@@ -836,7 +969,8 @@ impl Import {
         }
         for (key, at) in seen.into_iter().filter(|(_, at)| at.len() > 1) {
             let message: Arc<str> = format!(
-                "The key \"{key}\" appears in {} records: {}. Each record needs its own key.",
+                "The key \"{}\" appears in {} records: {}. Each record needs its own key.",
+                shown(key),
                 at.len(),
                 self.places(&at)
             )
@@ -865,12 +999,21 @@ impl Import {
         resolved: &Resolved,
         fresh: bool,
     ) -> Vec<(Class, Vec<LinkChange>)> {
+        let past_listed: Reasons = Arc::new([unlisted()]);
+        let mut refused = 0;
         let mut classed: Vec<(Class, Vec<LinkChange>)> = self
             .records
             .iter()
             .map(|record| {
                 let class = self.classify_one(record, existing, fresh);
-                self.link(record, existing, resolved, class)
+                let (class, changes) = self.link(record, existing, resolved, class);
+                refused += usize::from(matches!(class, Class::Refused(_)));
+                match class {
+                    Class::Refused(_) if refused > LISTED && record.reasons.is_empty() => {
+                        (Class::Refused(past_listed.clone()), changes)
+                    }
+                    class => (class, changes),
+                }
             })
             .collect();
         self.refuse_shared_targets(&mut classed);
@@ -1004,7 +1147,7 @@ impl Import {
                     column: None,
                     message: format!(
                         "The key \"{}\" matches {} rows or items: {}. Match on something unique.",
-                        record.key.as_deref().unwrap_or_default(),
+                        shown(record.key.as_deref().unwrap_or_default()),
                         several.len(),
                         first_few(several.iter().map(|held| held.id.clone()), several.len())
                     )
@@ -1046,6 +1189,7 @@ impl Import {
             _ => None,
         };
         if let (Some(what), Some(key)) = (what, self.key) {
+            // A caller can name a column by the header as it is shown.
             let header = &self.shown_headers[key.header()];
             let by_values = match &self.target {
                 Target::Items { .. } => {
@@ -1060,7 +1204,7 @@ impl Import {
                 column: Some(ID.into()),
                 message: format!(
                     "\"{}\" {what}. An import changes what it finds under an id and makes nothing under an id of its own. To add the record as new, skip the id column. To match records by that column's own values instead, {by_values}, and send no `match_id`.",
-                    record.key.as_deref().unwrap_or_default()
+                    shown(record.key.as_deref().unwrap_or_default())
                 ).into(),
             }].into());
         }
@@ -1077,7 +1221,7 @@ impl Import {
             }].into());
         }
         let mut reasons = Vec::new();
-        self.judge_whole(&record.values, true, &mut reasons);
+        self.judge_whole(&record.values.present(), true, &mut reasons);
         if reasons.is_empty() {
             Class::New
         } else {
@@ -1129,7 +1273,7 @@ impl Import {
             .filter_map(|(field, file)| {
                 let current = held.values.get(field).unwrap_or(&Value::Null);
                 (!self.same(field, current, file)).then(|| Change {
-                    field: field.clone(),
+                    field: field.to_string(),
                     current: current.clone(),
                     file: file.clone(),
                 })
@@ -1173,12 +1317,7 @@ impl Import {
                 .map(|(record, _)| Sample {
                     position: record.position,
                     key: record.key.clone(),
-                    values: record
-                        .values
-                        .iter()
-                        .filter(|(_, value)| !value.is_null())
-                        .map(|(name, value)| (name.clone(), value.clone()))
-                        .collect(),
+                    values: record.values.present(),
                 })
                 .collect(),
             records: self

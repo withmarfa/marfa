@@ -1382,12 +1382,7 @@ impl Machine {
             Class::Changed(held, _) => Some(held),
             _ => None,
         };
-        let present: Map<String, Value> = record
-            .values
-            .iter()
-            .filter(|(_, value)| !value.is_null())
-            .map(|(name, value)| (name.clone(), value.clone()))
-            .collect();
+        let present = record.values.present();
         match (&self.import.target, &self.classes[index]) {
             (Target::Items { type_id, .. }, class) => {
                 let mut entry = Map::new();
@@ -1410,11 +1405,11 @@ impl Machine {
                             .find(|change| self.import.is_own_time(&change.field));
                         if cleared {
                             let mut whole = held.values.clone();
-                            for (name, value) in &record.values {
+                            for (name, value) in record.values.iter() {
                                 if value.is_null() {
                                     whole.remove(name);
                                 } else {
-                                    whole.insert(name.clone(), value.clone());
+                                    whole.insert(name.to_string(), value.clone());
                                 }
                             }
                             entry.insert("properties".into(), Value::Object(whole));

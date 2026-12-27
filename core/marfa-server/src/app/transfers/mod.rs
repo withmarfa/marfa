@@ -38,8 +38,6 @@ const MINUTE_MS: i64 = 60_000;
 const TOUCH_MINUTES: i64 = 1;
 const CANCEL_WAIT: Duration = Duration::from_secs(15);
 const MIB: i64 = 1024 * 1024;
-// Each list of records in a preview or report is cut here; its counts are whole.
-pub const LISTED: usize = 1000;
 
 pub const STOPPED_BY_RESTART: &str = "The server stopped while this transfer was writing. What was saved before then stands. Records of the request that was being sent may or may not be saved, and are listed as unsettled.";
 

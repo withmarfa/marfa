@@ -28,7 +28,8 @@ pub(crate) enum Cell {
     Float(f64),
     Bool(bool),
     Date(Serial),
-    Json(Value),
+    // Boxed, so that a cell of any other kind takes less than half the room.
+    Json(Box<Value>),
     Error(String),
     UnsavedFormula(Arc<str>),
 }
@@ -65,13 +66,30 @@ pub struct Sheet {
     pub(crate) records: Vec<Record>,
 }
 
-const SHOWN: usize = 200;
+pub(crate) const SHOWN: usize = 200;
 
 pub(crate) fn shown(text: &str) -> String {
     match text.char_indices().nth(SHOWN) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_string(),
     }
+}
+
+// Names as a message lists them. A file has as many as it likes.
+pub(crate) fn listed(names: impl IntoIterator<Item = impl AsRef<str>>) -> String {
+    const ROOM: usize = 2000;
+    let mut names = names.into_iter();
+    let mut list = String::new();
+    while let Some(name) = names.next() {
+        if !list.is_empty() {
+            list += ", ";
+        }
+        if list.len() > ROOM {
+            return format!("{list}and {} more", names.count() + 1);
+        }
+        list += &format!("\"{}\"", shown(name.as_ref()));
+    }
+    list
 }
 
 pub(crate) fn is_blank(cell: &Cell) -> bool {

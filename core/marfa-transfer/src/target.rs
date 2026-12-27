@@ -1,4 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use marfa_rules::catalog::api_name;
 use marfa_rules::schema::{MAX_COLUMNS_PER_TABLE, judge_item_columns};
@@ -7,7 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::convert::{Convert, Formats};
 use crate::error::Refusal;
 use crate::link::Link;
-use crate::sheet::{Cell, Sheet, is_blank};
+use crate::sheet::{Cell, Sheet, is_blank, listed, shown};
 
 #[derive(Debug, Clone)]
 pub enum Target {
@@ -36,6 +38,8 @@ pub struct Options {
     pub clear: bool,
     pub formats: Formats,
     pub links: Vec<Link>,
+    // Set from another thread to end the import with `Refusal::Stopped`.
+    pub stop: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +56,16 @@ pub(crate) struct Slot {
     pub(crate) label: String,
     pub(crate) definition: Value,
     pub(crate) role: Role,
+}
+
+impl Slot {
+    // Whether a text sent here is read as JSON.
+    pub(crate) fn takes_json(&self) -> bool {
+        matches!(
+            self.definition.get("type").and_then(Value::as_str),
+            Some("array" | "object")
+        )
+    }
 }
 
 pub(crate) const ID: &str = "id";
@@ -182,14 +196,6 @@ pub(crate) fn slots_of(target: &Target) -> Vec<Slot> {
     slots
 }
 
-fn listed(names: impl IntoIterator<Item = impl AsRef<str>>) -> String {
-    names
-        .into_iter()
-        .map(|name| format!("\"{}\"", name.as_ref()))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 pub(crate) fn id_columns(sheet: &Sheet) -> Vec<bool> {
     (0..sheet.headers.len())
         .map(|index| {
@@ -210,8 +216,9 @@ pub(crate) fn id_columns(sheet: &Sheet) -> Vec<bool> {
 
 pub(crate) fn find_header(headers: &[String], name: &str) -> Result<usize, Refusal> {
     let folded = fold(name.trim());
-    let tiers: [&dyn Fn(&String) -> bool; 3] = [
+    let tiers: [&dyn Fn(&String) -> bool; 4] = [
         &|header| header == name,
+        &|header| shown(header) == name,
         &|header| header.trim() == name.trim(),
         &|header| !folded.is_empty() && fold(header.trim()) == folded,
     ];
@@ -224,14 +231,16 @@ pub(crate) fn find_header(headers: &[String], name: &str) -> Result<usize, Refus
             [only] => return Ok(*only),
             _ => {
                 return Err(Refusal::Choice(format!(
-                    "\"{name}\" names more than one column of the file. Its columns are: {}.",
+                    "\"{}\" names more than one column of the file. Its columns are: {}.",
+                    shown(name),
                     listed(headers)
                 )));
             }
         }
     }
     Err(Refusal::Choice(format!(
-        "The file has no column \"{name}\" to match on. Its columns are: {}.",
+        "The file has no column \"{}\" to match on. Its columns are: {}.",
+        shown(name),
         listed(headers)
     )))
 }
@@ -244,12 +253,25 @@ fn chosen_headers<'a>(
     for header in options.skip.iter().chain(options.map.keys()) {
         if !held.contains(header.as_str()) {
             return Err(Refusal::Choice(format!(
-                "The file has no column \"{header}\". Its columns are: {}.",
+                "The file has no column \"{}\". Its columns are: {}.",
+                shown(header),
                 listed(headers)
             )));
         }
     }
     Ok(options.skip.iter().map(String::as_str).collect())
+}
+
+// The whole header that a preview shows the start of, so that a caller can name a column by what it was shown.
+pub(crate) fn whole_header(headers: &[String], given: String) -> String {
+    if headers.contains(&given) {
+        return given;
+    }
+    let mut cut = headers.iter().filter(|header| shown(header) == given);
+    match (cut.next(), cut.next()) {
+        (Some(only), None) => only.clone(),
+        _ => given,
+    }
 }
 
 pub(crate) fn route(
@@ -279,7 +301,8 @@ pub(crate) fn route(
         if let Some(chosen) = options.map.get(header) {
             let Some(at) = slots.iter().position(|slot| slot.name == *chosen) else {
                 return Err(Refusal::Choice(format!(
-                    "The mapping sends \"{header}\" to \"{chosen}\", but {what} has no such column. Its columns are: {}.",
+                    "The mapping sends \"{}\" to \"{chosen}\", but {what} has no such column. Its columns are: {}.",
+                    shown(header),
                     listed(slots.iter().map(|slot| &slot.name))
                 )));
             };
@@ -310,7 +333,8 @@ pub(crate) fn route(
                 [only] => found = Some(*only),
                 _ => {
                     return Err(Refusal::Choice(format!(
-                        "The column \"{header}\" matches {}. Say which one with a mapping.",
+                        "The column \"{}\" matches {}. Say which one with a mapping.",
+                        shown(header),
                         listed(hits.iter().map(|at| &slots[*at].name))
                     )));
                 }
@@ -321,7 +345,7 @@ pub(crate) fn route(
             Some(at) => routes.push(Some(at)),
             None if only_ids => routes.push(None),
             None => {
-                unmatched.push(header.clone());
+                unmatched.push(header);
                 routes.push(None);
             }
         }
@@ -329,7 +353,7 @@ pub(crate) fn route(
     if !unmatched.is_empty() {
         return Err(Refusal::Choice(format!(
             "The file's columns {} match no column of {what}. Send each to a column with a mapping, or skip it. A column named ID goes to the id only when every value in it is a Marfa id. The columns are: {}.",
-            listed(&unmatched),
+            listed(unmatched),
             listed(slots.iter().map(|slot| &slot.name))
         )));
     }
@@ -339,7 +363,9 @@ pub(crate) fn route(
         if let Some(earlier) = first.insert(*at, index) {
             return Err(Refusal::Choice(format!(
                 "The file's columns \"{}\" and \"{}\" both go to \"{}\". Skip one, or send it somewhere else.",
-                headers[earlier], headers[index], slots[*at].name
+                shown(&headers[earlier]),
+                shown(&headers[index]),
+                slots[*at].name
             )));
         }
     }
@@ -384,13 +410,15 @@ pub(crate) fn propose(
             Some(name) => name.clone(),
             None if header.trim().eq_ignore_ascii_case(ID) && !ids[index] => {
                 return Err(Refusal::Choice(format!(
-                    "The column \"{header}\" holds values that are not Marfa ids, and a table has no column named id. Send it to a column of its own with a mapping, or skip it."
+                    "The column \"{}\" holds values that are not Marfa ids, and a table has no column named id. Send it to a column of its own with a mapping, or skip it.",
+                    shown(header)
                 )));
             }
             None if header.trim().eq_ignore_ascii_case(ID) => {
                 if id_header.is_some() {
                     return Err(Refusal::Choice(format!(
-                        "Two columns of the file go to the id, and \"{header}\" is the second. Skip one."
+                        "Two columns of the file go to the id, and \"{}\" is the second. Skip one.",
+                        shown(header)
                     )));
                 }
                 id_header = Some(index);
@@ -415,7 +443,8 @@ pub(crate) fn propose(
         if name == ID {
             if id_header.is_some() {
                 return Err(Refusal::Choice(format!(
-                    "Two columns of the file go to the id, and \"{header}\" is the second. Skip one."
+                    "Two columns of the file go to the id, and \"{}\" is the second. Skip one.",
+                    shown(header)
                 )));
             }
             id_header = Some(index);
@@ -480,7 +509,7 @@ pub(crate) fn propose(
                     let layouts = convert.date_layouts(&cells);
                     if !layouts.is_empty() {
                         hints.push(ColumnHint {
-                            header: headers[*index].clone(),
+                            header: shown(&headers[*index]),
                             column: name.clone(),
                             layouts: layouts.into_iter().map(str::to_string).collect(),
                         });

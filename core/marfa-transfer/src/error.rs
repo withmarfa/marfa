@@ -1,4 +1,4 @@
-use crate::sheet::Position;
+use crate::sheet::{Position, shown};
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum Refusal {
@@ -35,7 +35,8 @@ pub enum Refusal {
     )]
     EmptyHeader { column: usize },
     #[error(
-        "The header \"{header}\" appears in columns {first} and {second}. Rename one of them so each column has its own name."
+        "The header \"{}\" appears in columns {first} and {second}. Rename one of them so each column has its own name.",
+        shown(header)
     )]
     RepeatedHeader {
         header: String,
@@ -49,6 +50,14 @@ pub enum Refusal {
     )]
     WorkbookTooBig { limit: u64 },
     #[error(
+        "The workbook's styles, shared texts, sheets and names would take more than {limit} bytes of memory, which an import does not open. Save the sheet you need as CSV."
+    )]
+    WorkbookTooMuchToOpen { limit: u64 },
+    #[error(
+        "A cell, a tag or a name in the workbook is longer than {limit} bytes, which an import does not read. Shorten it, or save the sheet you need as CSV."
+    )]
+    WorkbookPieceTooLong { limit: u64 },
+    #[error(
         "The workbook holds more than {limit} parts, which an import does not open. Save the sheet you need as CSV."
     )]
     WorkbookTooManyParts { limit: usize },
@@ -56,6 +65,10 @@ pub enum Refusal {
         "The file holds more than {limit} cells, counting the empty ones a row is padded with, and an import takes at most that many. Split it into smaller files."
     )]
     TooManyCells { limit: usize },
+    #[error(
+        "The file's cells and the values in their JSON lists and objects come to more than {limit}, and an import takes at most that many. Split it into smaller files."
+    )]
+    TooManyValues { limit: usize },
     #[error(
         "The sheet's array formulas cover more than {limit} cells between them, and an import takes at most that many. Open the workbook, copy the sheet's values without their formulas, and try again."
     )]
@@ -70,7 +83,10 @@ pub enum Refusal {
         "The workbook has several sheets ({names}). Name the one to import with a sheet option."
     )]
     SheetNeeded { names: String },
-    #[error("The workbook has no sheet named \"{name}\". Its sheets are: {names}.")]
+    #[error(
+        "The workbook has no sheet named \"{}\". Its sheets are: {names}.",
+        shown(name)
+    )]
     NoSuchSheet { name: String, names: String },
     #[error("The workbook has no sheet with cells in it.")]
     NoSheets,
@@ -110,9 +126,13 @@ impl Refusal {
             Refusal::EmptyHeader { .. } => "empty_header",
             Refusal::RepeatedHeader { .. } => "repeated_header",
             Refusal::NotRecords(_) => "not_records",
-            Refusal::WorkbookTooBig { .. } => "workbook_too_big",
+            Refusal::WorkbookTooBig { .. }
+            | Refusal::WorkbookTooMuchToOpen { .. }
+            | Refusal::WorkbookPieceTooLong { .. } => "workbook_too_big",
             Refusal::WorkbookTooManyParts { .. } => "workbook_too_many_parts",
-            Refusal::TooManyCells { .. } | Refusal::TooManyArrayCells { .. } => "too_many_cells",
+            Refusal::TooManyCells { .. }
+            | Refusal::TooManyValues { .. }
+            | Refusal::TooManyArrayCells { .. } => "too_many_cells",
             Refusal::TooMuchText { .. } => "too_much_text",
             Refusal::Encrypted => "encrypted_workbook",
             Refusal::SheetNeeded { .. } => "sheet_needed",

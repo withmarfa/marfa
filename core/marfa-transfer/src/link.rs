@@ -7,6 +7,8 @@ use marfa_rules::filter::{
 use marfa_rules::number;
 use serde_json::Value;
 
+use crate::sheet::shown;
+
 // The property of an edge that names the import source that wrote it. A later import changes or removes only the edges that name its own.
 pub(crate) const LINK_MARK: &str = "import_source";
 
@@ -243,6 +245,7 @@ fn listed(items: &[&Candidate]) -> String {
 
 impl Link {
     fn describes(&self, text: &str) -> String {
+        let text = shown(text);
         match &self.by {
             LinkBy::Title => format!("{} titled \"{text}\"", self.type_id),
             LinkBy::Field { name, .. } => format!("{} whose {name} is \"{text}\"", self.type_id),

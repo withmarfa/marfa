@@ -4,7 +4,7 @@ use super::workbook::{X, workbook};
 use super::*;
 use crate::Formats;
 use crate::import::Key;
-use crate::import::Outcome;
+use crate::import::{LISTED, Outcome};
 use crate::sheet::Position;
 
 fn new_table(text: &str, options: Options) -> Result<Import, Refusal> {
@@ -372,7 +372,7 @@ fn an_item_key_sets_the_source_id_and_fills_a_field_only_when_mapped() {
     let text = "ISBN,Title\n111,Dune\n";
     let import = plan(text, shelf_books(), shelf_options("ISBN")).unwrap();
     assert_eq!(import.routing()[0], ("ISBN", None));
-    assert!(!import.records[0].values.contains_key("isbn"));
+    assert!(import.records[0].values.get("isbn").is_none());
     assert_eq!(import.records[0].key.as_deref(), Some("111"));
 
     let mapped = Options {
@@ -717,7 +717,7 @@ fn an_occurred_at_header_goes_to_the_items_own_time_and_not_to_a_property() {
         record.occurred_at.as_deref(),
         Some("2026-10-03T09:30:00.000Z")
     );
-    assert!(!record.values.contains_key("occurred_at"));
+    assert!(record.values.get("occurred_at").is_none());
 
     let label = plan(
         "ISBN,Title,Occurred At\n111,Dune,2026-10-03T09:30:00Z\n",
@@ -921,7 +921,7 @@ fn a_blank_own_time_leaves_the_time_as_it_is_whether_blanks_skip_or_clear() {
         let record = &import.records[0];
         assert!(record.reasons.is_empty(), "clear: {clear}");
         assert_eq!(record.occurred_at, None, "clear: {clear}");
-        assert!(!record.values.contains_key("occurred_at"), "clear: {clear}");
+        assert!(record.values.get("occurred_at").is_none(), "clear: {clear}");
     }
 }
 
@@ -1083,4 +1083,81 @@ fn an_inexact_number_in_a_cell_is_refused_under_its_column_in_items_and_in_rows(
             ]
         );
     }
+}
+
+#[test]
+fn a_reason_quotes_the_start_of_a_long_value() {
+    let long = "é".repeat(5_000);
+    let text = format!("Name,Vintage,Price,Opened\nRioja,{long},{long},{long}\n");
+    let import = plan(&text, cellar(), Options::default()).unwrap();
+    let reasons = &import.records[0].reasons;
+    assert_eq!(reasons.len(), 3);
+    for reason in reasons.iter() {
+        assert!(
+            reason
+                .message
+                .contains(&format!("\"{}…\"", "é".repeat(200)))
+        );
+        assert!(reason.message.chars().count() < 500, "{reason}");
+    }
+}
+
+#[test]
+fn a_long_header_is_shown_cut_and_names_its_column_whole_or_as_it_is_shown() {
+    let (region, note) = ("r".repeat(300), format!("{}note", "n".repeat(300)));
+    let shown = format!("{}…", "r".repeat(200));
+    let twin = format!("{}twin", "n".repeat(300));
+    let text = format!("Name,{region},{note},{twin}\nRioja,Spain,x,y\n");
+    for named in [&region, &shown] {
+        let options = Options {
+            map: [(named.clone(), "note".to_string())].into(),
+            skip: vec![note.clone(), twin.clone()],
+            ..keyed(named)
+        };
+        let import = plan(&text, cellar(), options).unwrap();
+        assert_eq!(import.routing()[1], (shown.as_str(), Some("note")));
+        assert_eq!(import.records[0].key.as_deref(), Some("Spain"));
+    }
+    // Two headers that are shown alike are told apart only whole.
+    let both = Options {
+        skip: vec![format!("{}…", "n".repeat(200))],
+        ..Options::default()
+    };
+    let refused = plan(&text, cellar(), both).unwrap_err();
+    assert!(refused.to_string().contains("has no column"), "{refused}");
+}
+
+#[test]
+fn a_refused_record_keeps_its_reasons_only_where_a_list_can_show_them() {
+    let text = format!("Name,Vintage,Price\n{}", "Rioja,x,y\n".repeat(LISTED + 1));
+    let import = plan(&text, cellar(), Options::default()).unwrap();
+    let reasons = |at: usize| import.records[at].reasons.len();
+    assert_eq!(
+        (reasons(0), reasons(LISTED - 1), reasons(LISTED)),
+        (2, 2, 1)
+    );
+
+    // What Marfa holds is judged later, and counts toward the same lists.
+    let text = format!("Vintage\n{}", "2019\n".repeat(LISTED + 1));
+    let preview = preview(
+        plan(&text, cellar(), Options::default()).unwrap(),
+        &mut Server::new(),
+    );
+    assert_eq!(preview.counts().refused, LISTED + 1);
+    let said = |at: usize| match &preview.records[at].outcome {
+        Outcome::Refused(reasons) => reasons[0].to_string(),
+        other => panic!("{other:?}"),
+    };
+    assert!(said(LISTED - 1).contains("\"name\" is required"));
+    assert!(!said(LISTED).contains("name"));
+}
+
+#[test]
+fn an_import_told_to_stop_ends_before_its_last_record() {
+    let options = Options {
+        stop: std::sync::Arc::new(true.into()),
+        ..Options::default()
+    };
+    let stopped = plan("Name\nRioja\n", cellar(), options).unwrap_err();
+    assert_eq!(stopped, Refusal::Stopped);
 }

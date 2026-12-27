@@ -12096,7 +12096,7 @@ export interface components {
             /** @description Where each header of the file goes. */
             columns: {
                 /**
-                 * @description A header of the file.
+                 * @description A header of the file. A header of more than 200 characters is cut to its first 200 and an ellipsis, and an import can name the column by either.
                  * @example Amount
                  */
                 header: string;
@@ -12124,7 +12124,7 @@ export interface components {
             /** @description Columns where the file's dates are ambiguous. Name a layout in `date_formats` to settle each. */
             column_hints: {
                 /**
-                 * @description A header of the file.
+                 * @description A header of the file. A header of more than 200 characters is cut to its first 200 and an ellipsis, and an import can name the column by either.
                  * @example Closed
                  */
                 header: string;
@@ -12348,7 +12348,7 @@ export interface components {
              */
             code: string;
             /**
-             * @description Why the transfer failed, for a person to read. Absent when `withheld` is `true`, because it can quote the file or the records it shows.
+             * @description Why the transfer failed, for a person to read. A message of more than 4,000 characters is cut to its first 4,000 and an ellipsis. Absent when `withheld` is `true`, because it can quote the file or the records it shows.
              * @example The workbook has several sheets. Name one.
              */
             message?: string;

@@ -6,7 +6,7 @@ use marfa_rules::time;
 use serde_json::{Number, Value};
 
 use crate::error::Refusal;
-use crate::sheet::{Cell, DateSystem, Serial};
+use crate::sheet::{Cell, DateSystem, Serial, shown};
 
 // The most a whole number may hold and stay exact, as Marfa serves it back.
 const EXACT: i128 = 9_007_199_254_740_991;
@@ -311,7 +311,7 @@ impl Convert {
                     Some(layout) => {
                         let local = layout
                             .read(source)
-                            .map_err(|why| format!("\"{source}\" {why}."))?;
+                            .map_err(|why| format!("\"{}\" {why}.", shown(source)))?;
                         if layout.has_time && local.wall() % 86_400 != 0 {
                             return Err(format!(
                                 "\"{source}\" holds a time of day, and the column holds a date only. Use a date and time column, or remove the time."
@@ -327,7 +327,8 @@ impl Convert {
                         Ok(Value::String(source.into()))
                     }
                     None => Err(format!(
-                        "\"{source}\" is not a date written as YYYY-MM-DD. To read another layout, name its date format, such as DD/MM/YYYY or MM/DD/YYYY."
+                        "\"{}\" is not a date written as YYYY-MM-DD. To read another layout, name its date format, such as DD/MM/YYYY or MM/DD/YYYY.",
+                        shown(source)
                     )),
                 }
             }
@@ -357,8 +358,8 @@ impl Convert {
         time::stored_ms(source)
             .map(time::written)
             .map_err(|unread| match unread {
-                time::Fault::Range => format!("\"{source}\" is outside the years 0000 to 9999 in UTC."),
-                time::Fault::Form => format!("\"{source}\" is not a date and time written as YYYY-MM-DDTHH:MM:SS with an offset such as Z or +01:00. To read another layout, name its date format."),
+                time::Fault::Range => format!("\"{}\" is outside the years 0000 to 9999 in UTC.", shown(source)),
+                time::Fault::Form => format!("\"{}\" is not a date and time written as YYYY-MM-DDTHH:MM:SS with an offset such as Z or +01:00. To read another layout, name its date format.", shown(source)),
             })
     }
 
@@ -381,15 +382,15 @@ impl Convert {
                     return Ok(Value::String(source.into()));
                 }
                 let local = match layout {
-                    Some(layout) => layout.read(source).map_err(|why| format!("\"{source}\" {why}.")),
+                    Some(layout) => layout.read(source).map_err(|why| format!("\"{}\" {why}.", shown(source))),
                     None => iso_local(source).ok_or_else(|| {
-                        format!("\"{source}\" is not a date and time written as YYYY-MM-DDTHH:MM:SS with an offset such as Z or +01:00. To read another layout, name its date format.")
+                        format!("\"{}\" is not a date and time written as YYYY-MM-DDTHH:MM:SS with an offset such as Z or +01:00. To read another layout, name its date format.", shown(source))
                     }),
                 }?;
                 if self.zone.is_none() {
-                    return Err(need_zone(&format!("\"{source}\"")));
+                    return Err(need_zone(&format!("\"{}\"", shown(source))));
                 }
-                self.instant(local.wall(), source)
+                self.instant(local.wall(), &shown(source))
             }
             other => Err(not_a(other, "a date and time")),
         }
@@ -519,7 +520,7 @@ fn not_a(cell: &Cell, wanted: &str) -> String {
         Cell::Integer(_) | Cell::Float(_) => "a number",
         Cell::Bool(_) => "a true or false",
         Cell::Date(_) => "a date",
-        Cell::Json(Value::Array(_)) => "a list",
+        Cell::Json(value) if value.is_array() => "a list",
         Cell::Json(_) => "an object",
         Cell::Error(_) => "an error",
         Cell::UnsavedFormula(_) => "a formula",
@@ -577,12 +578,14 @@ fn whole(source: &str) -> Result<i128, String> {
         || !fraction.bytes().all(|byte| byte == b'0')
     {
         return Err(format!(
-            "\"{source}\" is not a whole number written with digits only."
+            "\"{}\" is not a whole number written with digits only.",
+            shown(source)
         ));
     }
     if leading_zero(digits) {
         return Err(format!(
-            "\"{source}\" starts with a zero that a number would drop. Keep it as text in a string column."
+            "\"{}\" starts with a zero that a number would drop. Keep it as text in a string column.",
+            shown(source)
         ));
     }
     let magnitude: i128 = units.parse().map_err(|_| too_big(source))?;
@@ -591,7 +594,8 @@ fn whole(source: &str) -> Result<i128, String> {
 
 fn too_big(source: &str) -> String {
     format!(
-        "{source} is beyond 9007199254740991, the most a whole number keeps exactly. Keep it as text in a string column."
+        "{} is beyond 9007199254740991, the most a whole number keeps exactly. Keep it as text in a string column.",
+        shown(source)
     )
 }
 
@@ -621,7 +625,8 @@ fn integer(cell: &Cell) -> Result<Value, String> {
 fn float_text(source: &str) -> Result<Value, String> {
     let bad = || {
         format!(
-            "\"{source}\" is not a number. Write digits, an optional minus sign, a decimal point and an optional exponent, with no thousands separators."
+            "\"{}\" is not a number. Write digits, an optional minus sign, a decimal point and an optional exponent, with no thousands separators.",
+            shown(source)
         )
     };
     let body = source.strip_prefix('-').unwrap_or(source);
@@ -642,7 +647,8 @@ fn float_text(source: &str) -> Result<Value, String> {
     }
     if leading_zero(units) {
         return Err(format!(
-            "\"{source}\" starts with a zero that a number would drop. Keep it as text in a string column."
+            "\"{}\" starts with a zero that a number would drop. Keep it as text in a string column.",
+            shown(source)
         ));
     }
     if fraction.is_none() && exponent.is_none() {
@@ -650,7 +656,7 @@ fn float_text(source: &str) -> Result<Value, String> {
     }
     let value: f64 = source.parse().map_err(|_| bad())?;
     if !value.is_finite() {
-        return Err(format!("\"{source}\" is too large for a number."));
+        return Err(format!("\"{}\" is too large for a number.", shown(source)));
     }
     Number::from_f64(value).map(Value::Number).ok_or_else(bad)
 }
@@ -674,7 +680,7 @@ fn boolean(cell: &Cell) -> Result<Value, String> {
             "false" => Ok(Value::Bool(false)),
             _ => Err(format!(
                 "\"{}\" is not true or false. Write true or false.",
-                source.trim()
+                shown(source.trim())
             )),
         },
         other => Err(not_a(other, "true or false")),
@@ -690,7 +696,7 @@ pub(crate) fn json_text(source: &str) -> Result<Value, String> {
 
 fn nested(cell: &Cell, wanted: &str, shape: fn(&Value) -> bool) -> Result<Value, String> {
     let value = match cell {
-        Cell::Json(value) => value.clone(),
+        Cell::Json(value) => (**value).clone(),
         Cell::Text(source) => json_text(source.trim())?,
         other => return Err(not_a(other, wanted)),
     };

@@ -7,7 +7,7 @@ use serde_json::{Map, Number, Value};
 
 use crate::error::Refusal;
 use crate::read::{Budget, MAX_HEADERS, ReadOptions};
-use crate::sheet::{Cell, Position, Record, Sheet, check_headers};
+use crate::sheet::{Cell, Position, Record, Sheet, check_headers, shown};
 
 // A JSON value that refuses an object naming a key twice, which a plain parse would settle by keeping the last.
 struct Strict(Value);
@@ -51,6 +51,7 @@ impl<'de> Deserialize<'de> for Strict {
                 while let Some(Strict(item)) = seq.next_element()? {
                     items.push(item);
                 }
+                items.shrink_to_fit();
                 Ok(Strict(Value::Array(items)))
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Strict, A::Error> {
@@ -58,12 +59,14 @@ impl<'de> Deserialize<'de> for Strict {
                 while let Some((key, Strict(value))) = map.next_entry::<String, Strict>()? {
                     if object.contains_key(&key) {
                         return Err(de::Error::custom(format!(
-                            "the key \"{key}\" appears twice in one object"
+                            "the key \"{}\" appears twice in one object",
+                            shown(&key)
                         )));
                     }
                     object.insert(key, value);
                 }
-                Ok(Strict(Value::Object(object)))
+                // A map made whole has no room to spare, where one that grew has up to twice what it needs.
+                Ok(Strict(Value::Object(object.into_iter().collect())))
             }
         }
         deserializer.deserialize_any(Reader)
@@ -76,6 +79,24 @@ fn parse<T: de::DeserializeOwned>(text: &str) -> Result<T, String> {
 
 pub(crate) fn parse_json(text: &str) -> Result<Value, String> {
     parse::<Strict>(text).map(|Strict(value)| value)
+}
+
+// How many values a JSON text holds, at least one: each but the outermost follows a bracket or a comma.
+pub(crate) fn values_in(text: &str) -> usize {
+    let mut quoted = false;
+    let mut escaped = false;
+    1 + text
+        .bytes()
+        .filter(|byte| {
+            if quoted {
+                quoted = escaped || *byte != b'"';
+                escaped = !escaped && *byte == b'\\';
+                return false;
+            }
+            quoted = *byte == b'"';
+            matches!(byte, b'[' | b'{' | b',')
+        })
+        .count()
 }
 
 fn cell(value: Value) -> Cell {
@@ -94,7 +115,7 @@ fn cell(value: Value) -> Cell {
                 None => Cell::Empty,
             },
         },
-        other => Cell::Json(other),
+        other => Cell::Json(Box::new(other)),
     }
 }
 

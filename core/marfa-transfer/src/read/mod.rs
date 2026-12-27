@@ -1,5 +1,6 @@
 mod delimited;
 mod json;
+mod package;
 mod xlsx;
 
 use std::borrow::Cow;
@@ -10,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::error::Refusal;
 use crate::sheet::Sheet;
 
-pub(crate) use json::parse_json;
+pub(crate) use json::{parse_json, values_in};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -49,6 +50,8 @@ pub struct Limits {
     pub(crate) max_file_bytes: u64,
     pub(crate) max_records: usize,
     pub(crate) max_inflated_bytes: u64,
+    pub(crate) max_opened_bytes: u64,
+    pub(crate) max_piece_bytes: u64,
     pub(crate) max_parts: usize,
     pub(crate) max_cells: usize,
 }
@@ -58,7 +61,20 @@ pub(crate) const MAX_HEADERS: usize = 16_384;
 pub(crate) const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) const MAX_RECORDS: usize = 100_000;
 pub(crate) const MAX_INFLATED_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_OPENED_BYTES: u64 = 512 * 1024 * 1024;
+// A cell in Excel holds 32,767 characters.
+pub(crate) const MAX_PIECE_BYTES: u64 = 2 * 1024 * 1024;
 pub(crate) const MAX_PARTS: usize = 10_000;
+
+// A vector that has just grown holds its old and its new storage, three times what it was filled with.
+const fn filled<T>() -> u64 {
+    3 * size_of::<T>() as u64
+}
+
+// So does a hash table, which also leaves an eighth of its room empty and keeps a byte beside each entry.
+const fn hashed<T>() -> u64 {
+    4 * (size_of::<T>() as u64 + 1)
+}
 
 impl Default for Limits {
     fn default() -> Self {
@@ -66,6 +82,8 @@ impl Default for Limits {
             max_file_bytes: MAX_FILE_BYTES,
             max_records: MAX_RECORDS,
             max_inflated_bytes: MAX_INFLATED_BYTES,
+            max_opened_bytes: MAX_OPENED_BYTES,
+            max_piece_bytes: MAX_PIECE_BYTES,
             max_parts: MAX_PARTS,
             max_cells: MAX_CELLS,
         }
@@ -104,12 +122,13 @@ impl Budget {
     }
 
     pub(crate) fn text(&mut self, bytes: usize) -> Result<(), Refusal> {
-        self.bytes = self
-            .bytes
-            .checked_sub(bytes as u64)
-            .ok_or(Refusal::TooMuchText {
-                limit: self.limits.max_inflated_bytes,
-            })?;
+        self.memory(bytes as u64)
+    }
+
+    fn memory(&mut self, bytes: u64) -> Result<(), Refusal> {
+        self.bytes = self.bytes.checked_sub(bytes).ok_or(Refusal::TooMuchText {
+            limit: self.limits.max_inflated_bytes,
+        })?;
         Ok(())
     }
 }
