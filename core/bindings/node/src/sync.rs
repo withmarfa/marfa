@@ -29,7 +29,7 @@ pub struct HydrateReport {
     pub resumed: bool,
     /// Why an interrupted hydration was filled again from the first page rather than resumed, such as `slice_changed` or `head_aged_out`.
     pub restarted: Option<String>,
-    /// Whether the copy was filled again over the rows it held, which it answered marked stale meanwhile, rather than cleared first: so it is filled when the copy was stale and the instance, the reach and the slice are those it was built under.
+    /// Whether the copy was filled again over the rows it held, which it answered marked stale meanwhile, rather than cleared first: so a refill fills it, and a hydration of a stale copy whose instance, reach and slice are those it was built under.
     pub in_place: bool,
     pub cursor: String,
     /// Types the app declared that the instance did not hold and now does.
@@ -138,6 +138,32 @@ impl Task for Hydrate {
                 .hydrate_until(&self.types, self.tier, &self.edge_types, &self.stop)
         }
         .map_err(|error| record(&mut self.failed, error))
+    }
+
+    fn resolve(&mut self, _: Env, report: Self::Output) -> Result<Self::JsValue> {
+        Ok(report.into())
+    }
+}
+
+pub struct Refill {
+    core: Arc<marfa_core::Core>,
+    stop: Arc<AtomicBool>,
+    failed: Option<marfa_core::CoreError>,
+}
+
+#[napi]
+impl Task for Refill {
+    type Output = marfa_core::HydrateReport;
+    type JsValue = HydrateReport;
+
+    fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+        Err(rethrown(env, self.failed.take(), error))
+    }
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        self.core
+            .refill(&self.stop)
+            .map_err(|error| record(&mut self.failed, error))
     }
 
     fn resolve(&mut self, _: Env, report: Self::Output) -> Result<Self::JsValue> {
@@ -295,6 +321,21 @@ impl MarfaCore {
             tier: tier.into(),
             edge_types,
             in_place_only: in_place_only.unwrap_or(false),
+            stop: flag_of(stop),
+        })
+    }
+
+    /// Fills the copy again in place over the slice it holds, as an app's "Download Again" does, keeping its queue, its files and its pins.
+    ///
+    /// It reads what it is judged by from the server first, so a server that cannot be reached or refuses it leaves a current copy as it was. From then on the copy answers marked stale until a fill completes, through a stop or a lost connection, and the next `refill` or `hydrate` carries on. A server that refuses the credential or the reach meanwhile expires the copy.
+    ///
+    /// It never clears the copy: where only that would do, it is refused `copy_expired` with the reason `instance_changed`, `reach_changed` or `head_past_log`.
+    /// A copy that has no whole slice to fill again is refused as `catchUp` is: hydrate it.
+    #[napi]
+    pub fn refill(&self, stop: Option<&Stop>) -> AsyncTask<Refill> {
+        AsyncTask::new(Refill {
+            core: Arc::clone(&self.inner),
+            failed: None,
             stop: flag_of(stop),
         })
     }

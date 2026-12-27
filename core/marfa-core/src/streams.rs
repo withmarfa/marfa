@@ -106,6 +106,11 @@ impl Core {
         self.hydrate_filling(types, tier, edge_types, None, Fill::InPlaceOnly, stop)
     }
 
+    /// Fills a current or stale copy again in place over the slice it holds, keeping its queue, files and pins (`device/refill-current`). Never clears it: where the fill would have to, it is refused `CopyExpired` with a reason `hydrate_in_place_only` gives, and a current copy stays current. A copy with no whole slice to fill again is refused as a catch-up is.
+    pub fn refill(&self, stop: &AtomicBool) -> Result<HydrateReport> {
+        self.filling(stop, |http| hydrate::refill(self, http, stop))
+    }
+
     fn hydrate_filling(
         &self,
         types: &[String],
@@ -115,22 +120,23 @@ impl Core {
         fill: Fill,
         stop: &AtomicBool,
     ) -> Result<HydrateReport> {
+        self.filling(stop, |http| {
+            hydrate::hydrate(self, http, types, tier, edge_types, query, fill, stop)
+        })
+    }
+
+    fn filling(
+        &self,
+        stop: &AtomicBool,
+        fill: impl FnOnce(&http::Http) -> Result<HydrateReport>,
+    ) -> Result<HydrateReport> {
         self.lock.refuse_unless_writer()?;
         let mut taken = self.watch.take()?;
         let _streaming = self
             .claim_stream_waiting(Mover::Hydration, stop)
             .map_err(|_| one_at_a_time())?
             .ok_or(CoreError::Canceled)?;
-        let report = hydrate::hydrate(
-            self,
-            self.http()?,
-            types,
-            tier,
-            edge_types,
-            query,
-            fill,
-            stop,
-        )?;
+        let report = fill(self.http()?)?;
         taken.reached();
         self.settle_bodies(stop)?;
         Ok(report)

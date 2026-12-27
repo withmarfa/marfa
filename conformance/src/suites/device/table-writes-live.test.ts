@@ -930,6 +930,29 @@ describe("a write laid over what the server sends", () => {
 });
 
 describe("what a verdict does to the rows a copy holds", () => {
+  it("shows a write queued once the answered ones are cleared over the row they left", async () => {
+    const type = await tableType();
+    const item = await itemOf(type);
+    const row = uuidv7();
+    const device = await holding(type, "cleared");
+    value(await device.catchUp());
+    const put = async (count: number): Promise<void> => {
+      value(
+        await device.writeRows(item, "steps", [
+          { op: "put", id: row, values: { count } },
+        ]),
+      );
+    };
+    await put(2);
+    await put(3);
+    // No catch-up follows, so both still lie on the row, waiting for their event.
+    value(await device.drain());
+    value(await device.forget());
+    expect(value(await device.queue())).toEqual([]);
+    await put(4);
+    expect(await deviceRows(device, item)).toEqual({ [row]: { count: 4 } });
+  });
+
   it("keeps an accepted write over a rows.changed the server sent before it and applied after its answer", async ({
     signal,
   }) => {

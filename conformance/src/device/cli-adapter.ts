@@ -220,6 +220,10 @@ export class CliDevice implements DeviceUnderTest {
     ]);
   }
 
+  async refill(): Promise<Outcome<HydrateReport>> {
+    return this.json<HydrateReport>(["refill", ...this.server()]);
+  }
+
   async pin(id: string): Promise<Outcome<PinReport>> {
     return this.json<PinReport>(["pin", ...this.server(), id]);
   }

@@ -2411,8 +2411,10 @@ describe("table rows a server restored behind lost", () => {
       await w.restore(image);
       const read = `GET /items/${item}/tables/steps/rows`;
       const reads = (): number => w.sent.filter((line) => line === read).length;
+      // The table's batches would say that the server lost the write.
+      const batches = `GET /items/${item}/tables/steps/batches`;
       w.answerInstead((method, path) =>
-        `${method} ${path}` === read
+        [read, batches].includes(`${method} ${path}`)
           ? {
               status: 400,
               body: {
@@ -2740,7 +2742,7 @@ describe("table rows a server restored behind lost", () => {
           {
             op: "patch",
             id: row,
-            values: { count: 10, note: "x" },
+            values: { count: 10 },
             ...named(held[row]),
           },
         ],
@@ -2785,6 +2787,96 @@ describe("table rows a server restored behind lost", () => {
       expect(await serverSteps(w.client(), item)).toEqual({
         [row]: 2,
         [added]: 7,
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "sends no later row write past a kept one that waits again because another client changed its row",
+    async () => {
+      const w = await world("restored-rows-again");
+      const row = uuidv7();
+      const { type, items } = await steps(w.client(), "restored-rows-again", [
+        [put(row, 1)],
+      ]);
+      const item = items[0] ?? "";
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.holdTable(type, "steps"));
+      value(await w.device.catchUp());
+      const image = await w.image();
+      value(await w.device.writeRows(item, "steps", [put(row, 5)]));
+      expect((await sent(w.device)).answered).toBe(1);
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.fillTables());
+      const later = { op: "patch", id: row, values: { note: "later" } };
+      value(await w.device.writeRows(item, "steps", [later]));
+      const theirs = await w
+        .client()
+        .writeRows(item, "steps", { operations: [put(row, 9)] });
+      expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      const [kept] = await queue(w.device);
+      expect(kept?.reason).toBe("server_restored");
+      expect((await serverRows(w.client(), item))[row]?.values).toEqual({
+        count: 9,
+      });
+      value(await w.device.release({ id: kept?.id ?? "" }));
+      value(await w.device.drain());
+      expect((await serverRows(w.client(), item))[row]?.values).toEqual({
+        count: 5,
+        note: "later",
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "puts back a write a second restore lost before a newer one kept from the first that waits again",
+    async () => {
+      const w = await world("restored-rows-twice");
+      const row = uuidv7();
+      const { type, items } = await steps(w.client(), "restored-rows-twice", [
+        [put(row, 1)],
+      ]);
+      const item = items[0] ?? "";
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.holdTable(type, "steps"));
+      value(await w.device.catchUp());
+      const write = async (operation: Operation): Promise<void> => {
+        value(await w.device.writeRows(item, "steps", [operation]));
+        expect((await sent(w.device)).answered).toBe(1);
+      };
+      const compared = async (): Promise<void> => {
+        expect(expired(await w.device.catchUp())).toBe("copy_expired");
+        value(await w.device.hydrate([type], "library"));
+        value(await w.device.fillTables());
+      };
+      const older = await w.image();
+      await write({ op: "put", id: row, values: { note: "first" } });
+      const newer = await w.image();
+      await write({ op: "patch", id: row, values: { note: "second" } });
+      await w.restore(newer);
+      await compared();
+      await w.restore(older);
+      // Refused, because the row is no longer the one it was compared with.
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      await compared();
+      expect(await keptBlocked(w.device)).toHaveLength(2);
+      for (let round = 0; round < 2; round += 1) {
+        for (const kept of await queue(w.device))
+          value(await w.device.release({ id: kept.id }));
+        value(await w.device.drain());
+        value(await w.device.forget());
+      }
+      expect(await queue(w.device)).toEqual([]);
+      expect((await serverRows(w.client(), item))[row]?.values).toEqual({
+        note: "second",
       });
     },
     TIMEOUT,
