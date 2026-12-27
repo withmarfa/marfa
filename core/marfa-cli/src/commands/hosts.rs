@@ -36,27 +36,101 @@ pub fn list_request() -> Request {
     Request::get(&["connector-hosts"])
 }
 
-pub fn resolve(remote: &Remote, host: &str) -> Result<String, CliError> {
-    if marfa_rules::validation::id("host", host).is_ok() {
-        return Ok(host.to_string());
-    }
-    let listed = remote.json(&list_request())?;
-    let named: Vec<&str> = listed["data"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|held| held["name"].as_str() == Some(host.trim()))
-        .filter_map(|held| held["id"].as_str())
+fn is_id(word: &str) -> bool {
+    marfa_rules::validation::id("host", word).is_ok()
+}
+
+fn listed(remote: &Remote) -> Result<Vec<Value>, CliError> {
+    let answer = remote.json(&list_request())?;
+    Ok(answer["data"].as_array().cloned().unwrap_or_default())
+}
+
+fn one_named<'a>(hosts: &'a [Value], name: &str) -> Result<&'a Value, CliError> {
+    let named: Vec<&Value> = hosts
+        .iter()
+        .filter(|held| held["name"].as_str() == Some(name.trim()))
         .collect();
     match named[..] {
-        [id] => Ok(id.to_string()),
+        [host] => Ok(host),
         [] => Err(CliError::Invalid(format!(
-            "no connector host is named {host}; `marfa hosts list` shows them"
+            "no connector host is named {name}; `marfa hosts list` shows them"
         ))),
         _ => Err(CliError::Invalid(format!(
-            "{} connector hosts are named {host}; name one by its ID",
+            "{} connector hosts are named {name}; name one by its ID",
             named.len()
         ))),
+    }
+}
+
+fn id_of(host: &Value) -> String {
+    host["id"].as_str().unwrap_or_default().to_string()
+}
+
+pub fn resolve(remote: &Remote, host: &str) -> Result<String, CliError> {
+    if is_id(host) {
+        return Ok(host.to_string());
+    }
+    Ok(id_of(one_named(&listed(remote)?, host)?))
+}
+
+pub struct Held {
+    pub id: String,
+    pub name: String,
+}
+
+impl Held {
+    fn read(host: &Value) -> Held {
+        Held {
+            id: id_of(host),
+            name: host["name"].as_str().unwrap_or_default().to_string(),
+        }
+    }
+
+    // The ID stands in for a name a shell cannot take as typed, or that clap would read as a flag.
+    pub fn shell_word(&self) -> String {
+        let name = &self.name;
+        if name.is_empty() || name.starts_with('-') || name.chars().any(crate::output::needs_escape)
+        {
+            self.id.clone()
+        } else {
+            crate::hint::shell_word(name)
+        }
+    }
+}
+
+// Unlike `resolve`, refuses an ID the instance holds no host under.
+pub fn find(remote: &Remote, host: &str) -> Result<Held, CliError> {
+    let hosts = listed(remote)?;
+    let found = if is_id(host) {
+        hosts
+            .iter()
+            .find(|held| held["id"].as_str() == Some(host))
+            .ok_or_else(|| {
+                CliError::Invalid(format!(
+                    "no connector host has the ID {host}; `marfa hosts list` shows them"
+                ))
+            })?
+    } else {
+        one_named(&hosts, host)?
+    };
+    Ok(Held::read(found))
+}
+
+pub fn all(remote: &Remote) -> Result<Vec<Held>, CliError> {
+    Ok(listed(remote)?.iter().map(Held::read).collect())
+}
+
+// An ID stays where the hosts cannot be read, as with a key without `connectors.manage`.
+pub fn name_in_place<'a>(remote: &Remote, ids: impl Iterator<Item = &'a mut Value>) {
+    let ids: Vec<&mut Value> = ids.filter(|id| id.is_string()).collect();
+    if ids.is_empty() {
+        return;
+    }
+    let Ok(hosts) = all(remote) else { return };
+    for id in ids {
+        if let Some(host) = hosts.iter().find(|host| id.as_str() == Some(&host.id)) {
+            *id = Value::String(host.name.clone());
+        }
     }
 }
 

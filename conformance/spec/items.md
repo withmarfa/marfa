@@ -116,7 +116,7 @@ While a plugin's connector key's mapping holds an enabled kind whose `target_typ
 
 When a connector registration, its key or the mapping of the plugin whose connector key it is changes, the server MUST answer `read_only` on every later read, every event frame sent after it and every outbound webhook delivery attempted after it as the registrations and keys then stand.
 
-**Tests:** `compliance/connector-read-only.test.ts › reads an item read only while its connector declares the type, and editable once the declaration is gone`, `› reads an item editable once the key of the connector that held it is revoked`, `› reads an item editable once the key of the connector that held it may no longer write its type`.
+**Tests:** `compliance/connector-read-only.test.ts › reads an item read only while its connector declares the type, and editable once the declaration is gone`, `› reads an item editable once the key of the connector that held it is revoked`, `› reads an item editable once the key of the connector that held it may no longer write its type`, `compliance/connector-successor.test.ts › reads items read only by the types the next key declares, and by none the ended key did`.
 
 ### `items/read-only-replay`
 
@@ -3820,7 +3820,7 @@ When the server answers `POST /items/tombstones`, the server MUST answer under `
 
 If a key that may not write the `type` sends `POST /items/tombstones`, other than as `plugins/reach-tombstones-own` lets it, then the server MUST answer `403 type_not_permitted`.
 
-**Tests:** `compliance/links.test.ts › refuses to move a tombstone to a key that may only read the type`, `compliance/connector-reach.test.ts › settles the tombstones of its own purged items of the mapped type by source and natural key, and none by link or under another source`.
+**Tests:** `compliance/links.test.ts › refuses to move a tombstone to a key that may only read the type`, `compliance/connector-reach.test.ts › settles the tombstones of its own purged items of the mapped type by source and natural key, and none by link or under another source`, `› looks up the tombstones of its own purged items of the former target type while a rewrite is open, never another source's, and settles none`.
 
 ### `items/tombstone-settle-source`
 

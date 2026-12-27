@@ -566,14 +566,16 @@ impl Folder {
             report.root_gone = Some(gone);
             return Ok(true);
         }
-        if planning.is_none() {
-            // While the files still show the text a conflicted copy took.
-            report.linked |= self.link_copies(&mut report.flagged)?;
-        }
         let context = crate::reach::Context::capture(&*self.core.conn()?)?;
         self.seed_unseeded()?;
         self.settle_displaced()?;
         self.settle_landings()?;
+        // A run can have ended at an answer it did not record. After the landings: one can bring back a record from before the answer.
+        self.settle_answers()?;
+        if planning.is_none() {
+            // While the files still show the text a conflicted copy took.
+            report.linked |= self.link_copies(&mut report.flagged)?;
+        }
         let mut pick = match &selection {
             Some(selection) => Some(selection.begin(self)?),
             None => None,
@@ -1393,6 +1395,12 @@ impl Folder {
             if !bound.bases.sent_to_copies().is_empty() {
                 return Ok(Err("its text waits to be sent to a conflicted copy"));
             }
+            // folder-files/unproven-copy-edges
+            if bound.bases.edges_due {
+                return Ok(Err(
+                    "its edge lines wait to be added to its conflicted copy",
+                ));
+            }
             if bound.writes.links_due.is_some() {
                 return Ok(Err(
                     "its links wait for the conflicted copy that has its text",
@@ -1508,12 +1516,8 @@ impl Folder {
                 Look::Unsure(_) => return Ok(PlacementWrite::Done),
             }
         }
-        let waiting: HashSet<String> =
-            crate::store::waiting_writes_for_item(&*self.core.conn()?, &item.id)?
-                .into_iter()
-                .filter(|write| write.verdict != Some(Verdict::Dead))
-                .map(|write| write.id)
-                .collect();
+        let mut waiting = crate::store::waiting_writes_for_item(&*self.core.conn()?, &item.id)?;
+        waiting.retain(|write| write.writes_item() && write.verdict != Some(Verdict::Dead));
         // A move goes as a rename first, so an editor holding the file
         // follows it, and only then are new bytes written over it.
         let moved = match bound {
@@ -1656,7 +1660,7 @@ impl Folder {
             for line in writes
                 .queued
                 .iter_mut()
-                .filter(|queued| waiting.contains(&queued.id))
+                .filter(|queued| waiting.iter().any(|write| write.id == queued.id))
                 .filter_map(|queued| queued.line.as_mut())
             {
                 *line = (*line).max(item.version);
@@ -1691,18 +1695,15 @@ impl Folder {
             },
             bound.as_ref().map_or(&[][..], |bound| &bound.lines),
         );
-        if !waiting.is_empty() && !bases.lift_waiting(line) {
-            let last = crate::store::waiting_writes_for_item(&*self.core.conn()?, &item.id)?
-                .into_iter()
-                .rfind(|write| waiting.contains(&write.id));
-            if let Some(last) = last {
-                let on = bases.base_of(last.base_version);
-                let written = Generation {
-                    read_back: true,
-                    ..Generation::sent(&last.id, item.version, line, true)
-                };
-                bases.add_sent(written, on);
-            }
+        if let Some(last) = waiting.last()
+            && !bases.lift_waiting(line)
+        {
+            let on = bases.base_of(last.base_version);
+            let written = Generation {
+                read_back: true,
+                ..Generation::sent(&last.id, item.version, line, true)
+            };
+            bases.add_sent(written, on);
         }
         let print = bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
         let since = match bound {

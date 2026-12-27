@@ -29,7 +29,6 @@ use crate::db::io_refusal;
 pub const PING: Duration = Duration::from_secs(30);
 const PAGE_ROWS: usize = 200;
 const PAGE_BYTES: usize = 1 << 20;
-/// Measure stalls per piece, not per page or frame.
 const PIECE_BYTES: usize = 64 * 1024;
 const CLOSING_SEND: Duration = Duration::from_secs(3);
 const CLOSE_ACK: Duration = Duration::from_secs(1);
@@ -168,10 +167,6 @@ struct Run {
     checked: Instant,
     expiry: Option<Instant>,
     viewer: Viewer,
-}
-
-async fn hand_over(frames: &mpsc::Sender<Bytes>, piece: Bytes, patience: Duration) -> bool {
-    matches!(timeout(patience, frames.send(piece)).await, Ok(Ok(())))
 }
 
 enum Tail {
@@ -604,7 +599,8 @@ impl Run {
         // A clone, so the live loop still sees a commit made while this waits.
         let mut commits = self.commits.clone();
         let frames = self.frames.clone();
-        let handing = hand_over(&frames, Bytes::from(piece), PING);
+        // No limit here: the connection ends one whose client takes nothing (`http/patience.rs`).
+        let handing = frames.send(Bytes::from(piece));
         tokio::pin!(handing);
         let handed = loop {
             let heartbeat = self.checked + PING;
@@ -628,8 +624,8 @@ impl Run {
             }
             self.recheck().await?;
         };
-        if !handed {
-            return Err(self.give_up());
+        if handed.is_err() {
+            return Err(Ending::Gone);
         }
         self.last_output = Instant::now();
         match tail {
@@ -761,24 +757,6 @@ mod tests {
         assert_eq!(viewers.open(), 0);
     }
 
-    #[tokio::test]
-    async fn a_reader_that_takes_nothing_holds_back_the_producer_and_is_let_go() {
-        let (frames, mut feed) = mpsc::channel(1);
-        let patience = Duration::from_millis(60);
-        assert!(hand_over(&frames, Bytes::from_static(b"one"), patience).await);
-        let started = std::time::Instant::now();
-        assert!(
-            !hand_over(&frames, Bytes::from_static(b"two"), patience).await,
-            "the second chunk waits for a reader that is not reading"
-        );
-        assert!(started.elapsed() >= patience);
-        assert_eq!(feed.recv().await.as_deref(), Some(&b"one"[..]));
-        assert!(
-            feed.try_recv().is_err(),
-            "the chunk that timed out was never queued"
-        );
-    }
-
     fn frames(sizes: &[usize]) -> Vec<(i64, String)> {
         (1..)
             .zip(sizes)
@@ -820,40 +798,6 @@ mod tests {
             ["whole Some(1)", "cut", "cut", "cut", "whole Some(3)"]
         );
         assert!(pieces(Vec::new()).is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_slow_reader_that_keeps_taking_pieces_is_not_let_go() {
-        let (frames_in, mut feed) = mpsc::channel(1);
-        let patience = Duration::from_millis(150);
-        let page = frames(&[PIECE_BYTES; 6]);
-        let producer = tokio::spawn(async move {
-            for (piece, _) in pieces(page) {
-                if !hand_over(&frames_in, Bytes::from(piece), patience).await {
-                    return false;
-                }
-            }
-            true
-        });
-        // Each piece takes most of the patience, so the page as a whole takes several times it.
-        let mut taken = 0;
-        while taken < 6 {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            taken += usize::from(feed.recv().await.is_some());
-        }
-        assert!(
-            producer.await.unwrap(),
-            "a reader taking a piece in time was let go"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_reader_that_leaves_ends_the_wait_at_once() {
-        let (frames, feed) = mpsc::channel(1);
-        drop(feed);
-        let started = std::time::Instant::now();
-        assert!(!hand_over(&frames, Bytes::from_static(b"one"), Duration::from_secs(30)).await);
-        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[tokio::test]

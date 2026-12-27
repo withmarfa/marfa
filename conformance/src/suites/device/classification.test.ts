@@ -1179,6 +1179,51 @@ describe("the three refusals that park a write", () => {
     }
   });
 
+  it("reports no refusal of a write a refused credential parks, though the server refused it for its source before", async () => {
+    harness = await hydratedHarness("class-parked-refusal", { items: held() });
+    const { device, server } = harness;
+    let revoked = false;
+    scriptWrites(server, {
+      create: [
+        (request) => {
+          if (revoked) return refusal(401, "unauthorized", "revoked");
+          const { source } = JSON.parse(request.body) as { source: string };
+          return refusal(403, "forbidden", "not this source", { source });
+        },
+      ],
+    });
+    for (const source of ["one", "two"]) {
+      const queued = await device.create({
+        type: "core.note",
+        properties: { title: source },
+        source,
+        sourceId: "a.md",
+      });
+      expect(queued.ok, JSON.stringify(queued)).toBe(true);
+    }
+    const parked = async () => {
+      expect((await device.drain()).ok).toBe(true);
+      return (await queueOf(harness as Harness)).map((row) => [
+        row.reason,
+        row.refusal?.code ?? null,
+        row.answer === null,
+      ]);
+    };
+    // The witness: each was refused for its source, and says so.
+    expect(await parked()).toEqual([
+      ["credential_refused", "forbidden", false],
+      ["credential_refused", "forbidden", false],
+    ]);
+    revoked = true;
+    expect(
+      await parked(),
+      "a write parked for a sign-in still gives the refusal of an earlier send, so an app asks the person for something a sign-in does not need",
+    ).toEqual([
+      ["credential_refused", "unauthorized", false],
+      ["credential_refused", null, true],
+    ]);
+  });
+
   it("blocks a spent key on the first refusal rather than spending the ceiling", async () => {
     harness = await hydratedHarness("class-key-spent", { items: held() });
     const [first] = await drainAgainst(harness, {

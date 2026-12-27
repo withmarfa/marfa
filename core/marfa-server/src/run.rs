@@ -18,10 +18,8 @@ use crate::app::{
 use crate::control_socket::Claim;
 use crate::failure::Failure;
 use crate::http;
-use crate::http::listening::{
-    CONTROL_HEADER_READ_TIMEOUT, PUBLIC_HEADER_READ_TIMEOUT, Socket, Tcp,
-};
-use crate::http::{Caps, Entrance, Gate};
+use crate::http::listening::{Socket, Tcp};
+use crate::http::{Caps, Entrance, Gate, Patience};
 use crate::listener::Declaration;
 use crate::open_files;
 use crate::settings::Accepted;
@@ -112,6 +110,11 @@ fn listen(
     public: Option<TcpListener>,
     private: UnixListener,
 ) {
+    let unread = app.settings.start.tuning.response_idle;
+    let patience = Patience {
+        unread,
+        ..Patience::PUBLIC
+    };
     if let Some(listener) = public {
         let gate = Gate::new(caps(app));
         let public = app.settings.start.public_listener.clone();
@@ -119,7 +122,7 @@ fn listen(
             Tcp::new(listener, public.name),
             http::public(app.clone()),
             stopped(app.stopping()),
-            PUBLIC_HEADER_READ_TIMEOUT,
+            patience,
             Some(Entrance {
                 gate: gate.clone(),
                 trust: public.trust,
@@ -136,7 +139,7 @@ fn listen(
                 Socket::new(listener, tunnel.name),
                 http::public_on(app, tunnel),
                 stop,
-                PUBLIC_HEADER_READ_TIMEOUT,
+                patience,
                 Some(entrance),
             ))
         });
@@ -145,7 +148,10 @@ fn listen(
         Socket::new(private, Declaration::control().name),
         http::control(app.clone()),
         stopped(app.stopping()),
-        CONTROL_HEADER_READ_TIMEOUT,
+        Patience {
+            unread,
+            ..Patience::CONTROL
+        },
         None,
     ));
 }

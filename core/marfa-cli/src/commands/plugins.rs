@@ -10,8 +10,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use url::Url;
 
+use super::hosts::Held;
 use crate::error::CliError;
-use crate::output::Printer;
+use crate::output::{Printer, printable};
 use crate::remote::Remote;
 use crate::remote::request::Request;
 
@@ -27,16 +28,16 @@ const PREDATING_PROOFS: RangeInclusive<u32> = 13..=41;
 
 #[derive(Debug, Subcommand)]
 pub enum PluginsCommand {
-    /// Install a plugin by name from the latest plugins release, from a bundle file, or from a source folder. A plugin from a release installs only once GitHub's proof holds that the plugins repository's release workflow built the release's `plugins.json` and the plugin's bundle. Requires `schema.write` and write access to each type and each forward and reverse edge name. A bundle with a connector also requires `connectors.manage`, and `--host` assigns the connector to a connector host. A newer version may only add to its types and keeps its connector's source; one that changes its connector's code or sign-in also requires a sign-in from the last fifteen minutes, or the private local command (`--socket`).
+    /// Install a plugin by name from the latest plugins release, from a bundle file, or from a source folder. A plugin from a release installs only once GitHub's proof holds that the plugins repository's release workflow built the release's `plugins.json` and the plugin's bundle. Requires `schema.write` and write access to each type and each forward and reverse edge name. A bundle with a connector also requires `connectors.manage`, and `--host` assigns the connector to a connector host, which is looked up before anything is installed. A newer version may only add to its types and keeps its connector's source; one that changes its connector's code or sign-in also requires a sign-in from the last fifteen minutes, or the private local command (`--socket`).
     Install(InstallArgs),
-    /// Every installed plugin.
+    /// Every installed plugin: its name, version, whether it has a connector, and the host it is assigned to. A host is named by its ID where the credential cannot read hosts, which takes `connectors.manage`. `--json` carries each plugin in full.
     List,
     /// One installed plugin, with the types it installed.
     Get {
         /// The plugin's name.
         name: String,
     },
-    /// Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registrations go, and its source keeps its state and agreements. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
+    /// Remove a plugin's install record. Its types, edge types and items stay, and keep saying which plugin they came from. A connector stops: its key is revoked and its registration goes, and its source keeps its state and agreements. Needs `schema.write`, and `connectors.manage` for a plugin with a connector.
     Remove {
         /// The plugin's name.
         name: String,
@@ -369,10 +370,10 @@ pub fn run(
     out: &Printer,
 ) -> Result<(), CliError> {
     let request = match &command {
-        PluginsCommand::List => list_request(),
+        PluginsCommand::List => return list(&remote()?, out),
         PluginsCommand::Get { name } => get_request(name),
         PluginsCommand::Remove { name } => remove_request(name),
-        PluginsCommand::Install(args) => install_request(bundle_for(args)?),
+        PluginsCommand::Install(args) => return install(args, remote, out),
         PluginsCommand::Assign(args) => {
             let remote = remote()?;
             let host = match &args.host {
@@ -427,20 +428,40 @@ pub fn run(
     let remote = remote()?;
     let answer = remote.json(&request)?;
     match &command {
-        PluginsCommand::Install(args) => installed(&remote, args, answer, out),
         PluginsCommand::Remove { .. } => out.report(&answer, removed_words),
         PluginsCommand::Settings(_) => out.report(&answer, settings_words),
         PluginsCommand::Pause { name }
         | PluginsCommand::Resume { name }
         | PluginsCommand::Run { name }
-        | PluginsCommand::Status { name } => {
-            out.report(&answer, |answer| control_words(name, answer))
-        }
-        PluginsCommand::Interval(args) => {
-            out.report(&answer, |answer| control_words(&args.name, answer))
-        }
+        | PluginsCommand::Status { name } => control_said(&remote, name, answer, out),
+        PluginsCommand::Interval(args) => control_said(&remote, &args.name, answer, out),
         _ => out.value(&answer),
     }
+}
+
+fn list(remote: &Remote, out: &Printer) -> Result<(), CliError> {
+    let mut answer = remote.json(&list_request())?;
+    if !out.json {
+        let assigned = answer["data"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .filter_map(|plugin| plugin.get_mut("connector_host"));
+        super::hosts::name_in_place(remote, assigned);
+    }
+    out.value(&answer)
+}
+
+fn control_said(
+    remote: &Remote,
+    name: &str,
+    mut answer: Value,
+    out: &Printer,
+) -> Result<(), CliError> {
+    if !out.json {
+        super::hosts::name_in_place(remote, answer.get_mut("host").into_iter());
+    }
+    out.report(&answer, |answer| control_words(name, answer))
 }
 
 const SIGN_IN_STEP: Duration = Duration::from_secs(2);
@@ -490,41 +511,71 @@ fn sign_in(remote: &Remote, args: &SignInArgs, out: &Printer) -> Result<(), CliE
     }
 }
 
+fn install(
+    args: &InstallArgs,
+    remote: impl FnOnce() -> Result<Remote, CliError>,
+    out: &Printer,
+) -> Result<(), CliError> {
+    let bundle = bundle_for(args)?;
+    let remote = remote()?;
+    // Ahead of `POST /plugins`, so a `--host` that names no one host installs nothing.
+    let host = args
+        .host
+        .as_deref()
+        .map(|word| super::hosts::find(&remote, word))
+        .transpose()?;
+    let answer = remote.json(&install_request(bundle))?;
+    installed(&remote, host, answer, out)
+}
+
+fn assign_command(plugin: &str, host: &Held) -> String {
+    format!(
+        "marfa{} plugins assign {plugin} --host {}",
+        crate::hint::server_words(std::env::args_os()),
+        host.shell_word()
+    )
+}
+
 fn installed(
     remote: &Remote,
-    args: &InstallArgs,
+    host: Option<Held>,
     mut answer: Value,
     out: &Printer,
 ) -> Result<(), CliError> {
     let name = answer["name"].as_str().unwrap_or_default().to_string();
     let has_connector = answer["connector"].is_object();
     let mut also = None;
-    if let Some(host) = &args.host {
+    if let Some(host) = &host {
         if !has_connector {
             return Err(CliError::Invalid(format!(
                 "installed {name}, which has no connector to assign to a host"
             )));
         }
-        let id = super::hosts::resolve(remote, host)?;
-        let assigned = remote.json(&assign_request(&name, Some(&id)))?;
+        let assigned = remote
+            .json(&assign_request(&name, Some(&host.id)))
+            .map_err(|error| CliError::InstalledUnassigned {
+                plugin: name.clone(),
+                finish: assign_command(&name, host),
+                error: Box::new(error),
+            })?;
         answer["connector_host"] = assigned["host"].clone();
-        also = Some(format!("its connector runs on host {host}"));
+        also = Some(format!(
+            "its connector runs on host {}",
+            printable(&host.name)
+        ));
     } else if has_connector && answer["connector_host"].is_null() {
-        let hosts = remote.json(&super::hosts::list_request())?;
-        if let [only] = hosts["data"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-        {
-            let host = only["name"].as_str().unwrap_or_default();
-            also = Some(format!(
-                "its connector runs on no host yet; host {host} could run it: marfa plugins assign {name} --host {host:?}"
-            ));
-        } else {
-            also = Some(format!(
+        // The plugin is installed by now, so a hosts read that fails costs only the name in the suggestion.
+        let hosts = super::hosts::all(remote).unwrap_or_default();
+        also = Some(match &hosts[..] {
+            [only] => format!(
+                "its connector runs on no host yet; host {} could run it: {}",
+                printable(&only.name),
+                assign_command(&name, only)
+            ),
+            _ => format!(
                 "its connector runs on no host yet: marfa plugins assign {name} --host `host`"
-            ));
-        }
+            ),
+        });
     }
     out.report(&answer, |answer| match &also {
         Some(also) => format!("{}; {also}", installed_words(answer)),
@@ -702,7 +753,10 @@ fn control_words(name: &str, answer: &Value) -> String {
     } else {
         "running as scheduled".to_string()
     };
-    let host = answer["host"].as_str().unwrap_or("no host");
+    let host = match answer["host"].as_str() {
+        Some(host) => format!("host {host}"),
+        None => "no host assigned".to_string(),
+    };
     let every = match (
         answer["run_every_minutes"].as_i64(),
         answer.get("run_every_minutes_set"),
@@ -715,7 +769,7 @@ fn control_words(name: &str, answer: &Value) -> String {
         (None, _) => String::new(),
     };
     format!(
-        "{name}'s connector: {state}{every}; host {host}; mapping version {}; {} rewrites and {} previews waiting\nhost sandbox: {}",
+        "{name}'s connector: {state}{every}; {host}; mapping version {}; {} rewrites and {} previews waiting\nhost sandbox: {}",
         answer["mapping_version"].as_i64().unwrap_or_default(),
         answer["rewrites"].as_i64().unwrap_or_default(),
         answer["previews"].as_i64().unwrap_or_default(),

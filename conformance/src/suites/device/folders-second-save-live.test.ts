@@ -659,6 +659,43 @@ describe("a later save, after what came between it and the one before", () => {
     },
     TIMEOUT,
   );
+
+  it(
+    "links the copy to what its text names where a pull follows a run killed once the copy was made",
+    async () => {
+      const f = await followed("copy-links-killed");
+      const second = fresh("Then");
+      f.beside(`${second}.md`);
+      await f.push();
+      await f.theirs({ body: "their text\n" });
+      refuseEdits();
+      f.save(["one\n", "mine\n"]);
+      await f.push();
+      f.save(["mine\n", `mine [[${second}]]\n`]);
+      await f.push();
+      let edits = 0;
+      w.answerInstead(async (method) => {
+        if (method !== "PATCH" || (edits += 1) < 2) return undefined;
+        await run.stop();
+        return { status: 503, body: {} };
+      });
+      const run = f.folder
+        .device()
+        .hold(["folders", "push", f.folder.dir, "--send-only"], "root");
+      await run.exited();
+      w.answerInstead(() => undefined);
+      expect(
+        (await f.copies()).map(([body]) => body),
+        "the witness: the run ended after the answer that made the copy",
+      ).toEqual(["mine\n"]);
+      value(await f.folder.pullCatchingUp());
+      await f.push(false);
+      await f.push(false);
+      expect(await f.copies()).toEqual([[`mine [[${second}]]\n`, "as read"]]);
+      expect(await f.links()).toEqual({ item: [], copies: [[second]] });
+    },
+    TIMEOUT,
+  );
 });
 
 describe("a file in conflict that no copy can settle", () => {

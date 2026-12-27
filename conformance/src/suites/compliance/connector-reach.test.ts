@@ -92,6 +92,21 @@ function refusedAsUnreached(answer: ApiResponse<unknown>, door: string) {
   );
 }
 
+async function purged(by: MarfaClient, id: string) {
+  expect((await by.deleteItem(id)).status).toBe(200);
+  expect((await by.purgeItem(id)).status).toBe(200);
+}
+
+async function tombstoned(
+  by: MarfaClient,
+  body: Parameters<MarfaClient["lookupItems"]>[0],
+): Promise<string[]> {
+  const looked = await by.lookupItems(body);
+  expect(looked.status, JSON.stringify(looked.error)).toBe(200);
+  expect(looked.data.data).toEqual([]);
+  return looked.data.tombstones.map((tombstone) => tombstone.key);
+}
+
 async function holding(own: MarfaClient): Promise<{
   id: string;
   process: string;
@@ -1143,6 +1158,70 @@ describe("what the connector reads of its own items on the target type", () => {
     expect(ownerByLink.data.data).toHaveLength(1);
   });
 
+  it("looks up the tombstones of its own purged items of the mapped type by source and natural key, and none by link or under another source", async () => {
+    const linked = `user.lookticket${fresh()}`;
+    const under = `${linked}.sub`;
+    for (const type of [
+      {
+        id: linked,
+        parent: "core.task",
+        fields: { address: { type: "string" } },
+        link_field: "address",
+      },
+      { id: under, parent: linked, fields: {} },
+    ]) {
+      const registered = await owner.registerType(type as never);
+      expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    }
+    const plugin = await installed(owner);
+    // A type map that reads only a type under the target opens none of the target's own tombstones.
+    const key = await connectorKey(server, plugin, {
+      type_permissions: { [`${plugin.source}.*`]: "write", [under]: "read" },
+    });
+    const own = key.client;
+    const saved = await owner.saveConnectorMapping(
+      plugin.name,
+      onTickets(plugin, 0, {
+        target_type: linked,
+        fields: { title: { from: "title" } },
+      }),
+    );
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+
+    const sourceId = `same-${fresh()}`;
+    const links: string[] = [];
+    for (const by of [own, owner]) {
+      const address = `https://tracker.example.test/${fresh()}`;
+      const made = await by.createItem({
+        type: linked,
+        source_id: sourceId,
+        properties: { title: "linked", address },
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      await purged(by, made.data.item.id);
+      links.push(address);
+    }
+
+    const mine = {
+      type: linked,
+      source: plugin.source,
+      source_ids: [`never-${fresh()}`, sourceId],
+    };
+    const theirs = {
+      type: linked,
+      source: ownerSource,
+      source_ids: [sourceId],
+    };
+    // The witness: the owner's key, whose type map reads the type, is answered every one.
+    expect(await tombstoned(owner, mine)).toEqual([sourceId]);
+    expect(await tombstoned(owner, theirs)).toEqual([sourceId]);
+    expect(await tombstoned(owner, { type: linked, links })).toEqual(links);
+
+    expect(await tombstoned(own, mine)).toEqual([sourceId]);
+    expect(await tombstoned(own, theirs)).toEqual([]);
+    expect(await tombstoned(own, { type: linked, links })).toEqual([]);
+  });
+
   it("lists, streams and settles nothing of the mapped type when its stored mapping does not read", async () => {
     await readsNothing(
       `UPDATE connector_mappings SET kinds = '{"issue":{"tier":"archive"}}' WHERE plugin = ?`,
@@ -2074,6 +2153,136 @@ describe("a rewrite back from a type the kind was mapped onto before", () => {
     }
   });
 
+  it("looks up the tombstones of its own purged items of the former target type while a rewrite is open, never another source's, and settles none", async () => {
+    const { plugin, key, mine } = await strandedOnTickets((plugin) => ({
+      target_type: plugin.issue,
+    }));
+    const own = key.client;
+    const theirs = await ticket(owner, plugin, { source_id: `o-${fresh()}` });
+    await purged(owner, mine[0]!.id);
+    await purged(owner, theirs.id);
+    const ofMine = {
+      type: plugin.ticket,
+      source: plugin.source,
+      source_ids: [mine[0]!.source_id!],
+    };
+    const ofTheirs = {
+      type: plugin.ticket,
+      source: ownerSource,
+      source_ids: [theirs.source_id!],
+    };
+    const refused = async (when: string) => {
+      const looked = await own.lookupItems(ofMine);
+      expect(looked.status, when).toBe(403);
+      expect(looked.error?.error.code, when).toBe("type_not_permitted");
+    };
+    await refused("before the rewrite");
+
+    const asked = await owner.rewriteConnectorItems(plugin.name, {
+      kinds: ["issue"],
+    });
+    expect(asked.status, JSON.stringify(asked.error)).toBe(200);
+    expect(await tombstoned(own, ofMine)).toEqual([mine[0]!.source_id]);
+    // The witness: the owner is answered the tombstone the connector is not.
+    expect(await tombstoned(owner, ofTheirs)).toEqual([theirs.source_id]);
+    expect(await tombstoned(own, ofTheirs)).toEqual([]);
+
+    const settled = await own.settleTombstones({
+      ...ofMine,
+      settled_at: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    expect(settled.status, JSON.stringify(settled.data)).toBe(403);
+    expect(settled.error?.error.code).toBe("type_not_permitted");
+    const [kept] = (await own.lookupItems(ofMine)).data.tombstones;
+    expect(kept?.settled_at).toBe(kept?.purged_at);
+
+    const done = await own.finishConnectorRewrite(plugin.name, {
+      number: asked.data.number,
+    });
+    expect(done.status, JSON.stringify(done.error)).toBe(200);
+    await refused("once the request is cleared");
+  });
+
+  it("streams the events of its own items of the former target type while a rewrite is open and never the owner's or another source's, settled by a later event", async ({
+    signal,
+  }) => {
+    const { plugin, key, mine, owners, others } = await strandedOnTickets(
+      (plugin) => ({ target_type: plugin.issue }),
+    );
+    const asked = await owner.rewriteConnectorItems(plugin.name, {
+      kinds: ["issue"],
+    });
+    expect(asked.status, JSON.stringify(asked.error)).toBe(200);
+    const watcher = await mint(server, `reach-former-${fresh()}`, [], {
+      "*": "read",
+    });
+    const [carried, sentinel] = [mine[0]!, mine[1]!];
+    const query: [string, string][] = [
+      ["type", plugin.ticket],
+      ["edges", "all"],
+    ];
+    const itemOf = (event: { data: unknown }) =>
+      (event.data as { item?: { id?: string } })?.item?.id ??
+      (event.data as { edge?: { from_id?: string } })?.edge?.from_id;
+    const upToSentinel = async (
+      stream: Parameters<typeof collectUntil>[0],
+      whose: string,
+    ) => {
+      const { events } = await collectUntil(
+        stream,
+        (got) => got.some((event) => itemOf(event) === sentinel.id),
+        `the sentinel on ${whose} stream`,
+        signal,
+      );
+      return (id: string) =>
+        events
+          .filter((event) => itemOf(event) === id)
+          .map((event) => event.event);
+    };
+
+    await withStreamAtCursor(
+      server.apiUrl,
+      key.key,
+      { query, signal },
+      async (connector) => {
+        expect(connector.response.status).toBe(200);
+        await withStreamAtCursor(
+          server.apiUrl,
+          watcher.key,
+          { query, signal },
+          async (watching) => {
+            for (const item of [owners, others, carried, sentinel]) {
+              const changed = await owner.updateItem(item.id, {
+                version: item.version,
+                properties: { title: "changed in Marfa" },
+              });
+              expect(changed.status, JSON.stringify(changed.error)).toBe(200);
+              if (item === sentinel) continue;
+              const linked = await owner.createEdge({
+                from_id: item.id,
+                to_id: mine[2]!.id,
+                edge_type: "references",
+              });
+              expect(linked.status, JSON.stringify(linked.error)).toBe(201);
+              expect((await owner.deleteItem(item.id)).status).toBe(200);
+            }
+
+            const all = ["item.updated", "edge.created", "item.trashed"];
+            // The witness: a key that reads the type is sent the same events of all three.
+            const seen = await upToSentinel(watching, "the watching key's");
+            for (const item of [owners, others, carried]) {
+              expect(seen(item.id)).toEqual(all);
+            }
+            const sent = await upToSentinel(connector, "the connector's");
+            expect(sent(carried.id)).toEqual(all);
+            expect(sent(owners.id)).toEqual([]);
+            expect(sent(others.id)).toEqual([]);
+          },
+        );
+      },
+    );
+  });
+
   it("moves its own items from the former target type onto the kind's new target type and no other", async () => {
     const third = `user.third${fresh()}`;
     const registered = await owner.registerType(ticketType(third) as never);
@@ -2108,71 +2317,138 @@ describe("a rewrite back from a type the kind was mapped onto before", () => {
     });
   });
 
-  it("skips its own item on the former target type when setting, clearing, looking up and listing agreements while a rewrite is open, and answers it again once it is moved back", async () => {
-    const { plugin, key } = await mapped();
+  it("sets, looks up, lists and clears the agreement of its own item on the former target type while a rewrite is open, keeps it through its move, skips it once the request is cleared, and answers it again once the kind is mapped back", async () => {
+    const { plugin, key, mine, owners, others } = await strandedOnTickets(
+      (plugin) => ({ target_type: plugin.issue }),
+    );
     const own = key.client;
     const { id, process } = await holding(own);
-    const mine = await ticket(own, plugin, {
-      source_id: `held-${fresh()}`,
-      properties: { title: "held", reporter: "tracker" },
+    const [first, second, moved] = mine.map((item) => item.id) as [
+      string,
+      string,
+      string,
+    ];
+    const all = [first, second, moved, owners.id, others.id];
+    const set = async (item_ids: string[], at: string) => {
+      const written = await own.writeConnectorAgreements(id, {
+        process,
+        set: item_ids.map((item_id) => ({
+          item_id,
+          waiting: true,
+          record: { at },
+        })),
+      });
+      expect(written.status, JSON.stringify(written.error)).toBe(200);
+      return written.data;
+    };
+    const clear = async (item_ids: string[]) => {
+      const written = await own.writeConnectorAgreements(id, {
+        process,
+        clear: item_ids,
+      });
+      expect(written.status, JSON.stringify(written.error)).toBe(200);
+      return written.data;
+    };
+    const answered = async () => {
+      const looked = await own.lookupConnectorAgreements(id, all);
+      expect(looked.status, JSON.stringify(looked.error)).toBe(200);
+      const listed = await own.listConnectorAgreements(id);
+      expect(listed.status, JSON.stringify(listed.error)).toBe(200);
+      return [looked, listed].map((answer) =>
+        Object.fromEntries(
+          answer.data.data.map((row) => [row.item_id, row.record.at]),
+        ),
+      );
+    };
+    // The witness: with no rewrite open, the key reaches none of them.
+    expect(await set(all, "before")).toEqual({
+      written: 0,
+      cleared: 0,
+      skipped: all,
     });
-    // The witness: on the mapped target the agreement is written and read.
-    const first = await own.writeConnectorAgreements(id, {
-      process,
-      set: [{ item_id: mine.id, waiting: false, record: { at: "mapped" } }],
-    });
-    expect(first.status, JSON.stringify(first.error)).toBe(200);
-    expect(first.data).toEqual({ written: 1, cleared: 0, skipped: [] });
-    expect(
-      (await own.lookupConnectorAgreements(id, [mine.id])).data.data.map(
-        (row) => row.item_id,
-      ),
-    ).toEqual([mine.id]);
 
-    const moved = await owner.saveConnectorMapping(plugin.name, {
-      version: 1,
-      kinds: { issue: { target_type: plugin.issue } },
-    });
-    expect(moved.status, JSON.stringify(moved.error)).toBe(200);
     const asked = await owner.rewriteConnectorItems(plugin.name, {
       kinds: ["issue"],
     });
     expect(asked.status, JSON.stringify(asked.error)).toBe(200);
-    expect((await own.getItem(mine.id)).status).toBe(200);
-
-    const set = await own.writeConnectorAgreements(id, {
-      process,
-      set: [{ item_id: mine.id, waiting: true, record: { at: "former" } }],
-    });
-    expect(set.status, JSON.stringify(set.error)).toBe(200);
-    expect(set.data).toEqual({ written: 0, cleared: 0, skipped: [mine.id] });
-    const cleared = await own.writeConnectorAgreements(id, {
-      process,
-      clear: [mine.id],
-    });
-    expect(cleared.status, JSON.stringify(cleared.error)).toBe(200);
-    expect(cleared.data).toEqual({
-      written: 0,
+    expect(await set(all, "open")).toEqual({
+      written: 3,
       cleared: 0,
-      skipped: [mine.id],
+      skipped: [owners.id, others.id],
     });
-    const looked = await own.lookupConnectorAgreements(id, [mine.id]);
-    expect(looked.status, JSON.stringify(looked.error)).toBe(200);
-    expect(looked.data.data).toEqual([]);
-    const listed = await own.listConnectorAgreements(id);
-    expect(listed.status, JSON.stringify(listed.error)).toBe(200);
-    expect(listed.data.data.map((row) => row.item_id)).not.toContain(mine.id);
-
-    const back = await own.updateItem(mine.id, {
-      version: mine.version,
+    const open = { [first]: "open", [second]: "open", [moved]: "open" };
+    expect(await answered()).toEqual([open, open]);
+    const retyped = await own.updateItem(moved, {
+      version: mine[2]!.version,
       type: plugin.issue,
       retype: true,
     });
-    expect(back.status, JSON.stringify(back.error)).toBe(200);
-    const kept = await own.lookupConnectorAgreements(id, [mine.id]);
-    expect(kept.data.data).toEqual([
-      expect.objectContaining({ item_id: mine.id, record: { at: "mapped" } }),
+    expect(retyped.status, JSON.stringify(retyped.error)).toBe(200);
+    expect((await owner.deleteItem(first)).status).toBe(200);
+    expect(await set([first], "trashed")).toMatchObject({ written: 1 });
+    expect(await clear([second, owners.id, others.id])).toEqual({
+      written: 0,
+      cleared: 1,
+      skipped: [owners.id, others.id],
+    });
+    const kept = { [first]: "trashed", [moved]: "open" };
+    expect(await answered()).toEqual([kept, kept]);
+
+    const done = await own.finishConnectorRewrite(plugin.name, {
+      number: asked.data.number,
+    });
+    expect(done.status, JSON.stringify(done.error)).toBe(200);
+    expect(await answered()).toEqual([
+      { [moved]: "open" },
+      { [moved]: "open" },
     ]);
+    expect(await set([first], "after")).toMatchObject({ skipped: [first] });
+    expect(await clear([first])).toMatchObject({
+      cleared: 0,
+      skipped: [first],
+    });
+
+    const back = await owner.saveConnectorMapping(
+      plugin.name,
+      onTickets(plugin, 2),
+    );
+    expect(back.status, JSON.stringify(back.error)).toBe(200);
+    expect(await answered()).toEqual([kept, kept]);
+  });
+
+  it("decides an agreement on the former target type held on the writer by the rewrite request cleared while it waited", async ({
+    signal,
+  }) => {
+    const { plugin, key, mine } = await strandedOnTickets((plugin) => ({
+      target_type: plugin.issue,
+    }));
+    const own = key.client;
+    const { id, process } = await holding(own);
+    const asked = await owner.rewriteConnectorItems(plugin.name, {
+      kinds: ["issue"],
+    });
+    expect(asked.status, JSON.stringify(asked.error)).toBe(200);
+    const item_id = mine[0]!.id;
+    const held = async (meanwhile: () => Promise<unknown>) => {
+      await server.setFault("hold:connector-write");
+      const pending = own.writeConnectorAgreements(id, {
+        process,
+        set: [{ item_id, waiting: false, record: {} }],
+      });
+      await server.waitForHold("hold:connector-write", signal);
+      await meanwhile();
+      await server.clearFault("hold:connector-write");
+      return (await pending).data;
+    };
+    // The witness: with the request still open, the held write lands.
+    expect(await held(async () => {})).toMatchObject({ written: 1 });
+    const cleared = await held(async () => {
+      const done = await own.finishConnectorRewrite(plugin.name, {
+        number: asked.data.number,
+      });
+      expect(done.status, JSON.stringify(done.error)).toBe(200);
+    });
+    expect(cleared).toMatchObject({ written: 0, skipped: [item_id] });
   });
 
   it("counts and opens under each kind the connector's own items of both kinds on a type both were mapped onto before, and moves each onto its own kind's target", async () => {

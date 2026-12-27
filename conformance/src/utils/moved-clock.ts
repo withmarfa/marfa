@@ -1,6 +1,7 @@
 import { expect } from "vitest";
 import { MarfaClient } from "../client/api.js";
 import type { HousekeepingJobRow, HousekeepingRun } from "../client/types.js";
+import { controlRequest } from "./control-request.js";
 import type { FreshServer } from "./fresh-server.js";
 import { QUIET_TUNING, tuning } from "./tuning.js";
 import { pollUntil } from "./wait.js";
@@ -16,6 +17,19 @@ export const operatorOf = (server: FreshServer): MarfaClient =>
 
 export const writerOf = (server: FreshServer): MarfaClient =>
   new MarfaClient({ baseUrl: server.apiUrl, apiKey: server.workingKey });
+
+/** Sets the server's wall clock by `ms`, as an owner or a host would, with no time passing. */
+export async function jumpClock(
+  server: FreshServer,
+  ms: number,
+): Promise<void> {
+  const moved = await controlRequest(
+    server.controlSocket,
+    "/_control/test/clock",
+    { method: "POST", body: { jump_ms: ms } },
+  );
+  expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+}
 
 export async function runJob(
   server: FreshServer,

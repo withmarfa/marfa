@@ -38,14 +38,6 @@ pub(crate) fn bind(tx: &Transaction<'_>, source: &str, connector_id: &str) -> Re
     store::bind(tx, source, connector_id)
 }
 
-pub(crate) fn sources(tx: &Transaction<'_>) -> Result<std::collections::BTreeSet<String>> {
-    store::sources(tx)
-}
-
-pub(crate) fn kept_for(tx: &Transaction<'_>, source: &str) -> Result<bool> {
-    store::kept_for(tx, source)
-}
-
 fn endpoint_not_found() -> Refusal {
     Refusal::new(Code::EndpointNotFound, "Endpoint not found")
 }
@@ -120,12 +112,10 @@ pub async fn create_endpoint(
         unit.caller
             .require_connector_key_or_manager(&registration.key_id)?;
         request.checked()?;
-        let standing = key_stands(tx, &registration.key_id, &unit.at)?
-            && store::holds(tx, &registration.source, &registration.id)?;
-        if !standing {
+        if !key_stands(tx, &registration.key_id, &unit.at)? {
             return Err(Refusal::new(
                 Code::Conflict,
-                "The registration's key is revoked or has expired, or a newer registration holds its source.",
+                "The registration's key is revoked or has expired.",
             )
             .with_detail("key_id", registration.key_id.as_str()));
         }
@@ -174,12 +164,7 @@ fn manageable(tx: &Transaction<'_>, caller: &Caller, id: &str) -> Result<Registr
 pub async fn list_endpoints(app: &App, caller: &Caller, connector_id: String) -> Result<Value> {
     connectors::reading(app, caller, move |tx, caller, _| {
         let registration = manageable(tx, caller, &connector_id)?;
-        let held = if store::holds(tx, &registration.source, &registration.id)? {
-            store::endpoints(tx, &registration.source)?
-        } else {
-            Vec::new()
-        };
-        let data: Vec<Value> = held
+        let data: Vec<Value> = store::endpoints(tx, &registration.source)?
             .iter()
             .map(|endpoint| endpoint_json(endpoint, &registration.id, None))
             .collect();
@@ -209,9 +194,7 @@ pub(crate) fn retire_in(
 ) -> Result<Value> {
     let tx = unit.tx();
     let registration = manageable(tx, &unit.caller, connector_id)?;
-    let held = store::holds(tx, &registration.source, &registration.id)?;
     let endpoint = store::endpoint_of(tx, &registration.source, endpoint_id)?
-        .filter(|_| held)
         .ok_or_else(endpoint_not_found)?;
     if endpoint.retired_at.is_some() {
         return Ok(endpoint_json(&endpoint, &registration.id, None));
@@ -249,9 +232,7 @@ pub(crate) fn retiring(
     endpoint_id: &str,
 ) -> Result<Retiring> {
     let registration = manageable(tx, caller, connector_id)?;
-    let held = store::holds(tx, &registration.source, &registration.id)?;
     let (endpoint, token_hash) = store::endpoint_hashed(tx, &registration.source, endpoint_id)?
-        .filter(|_| held)
         .ok_or_else(endpoint_not_found)?;
     let live = endpoint.retired_at.is_none();
     let mut fingerprint = Fingerprint::new("inbound-endpoint-retire");
@@ -292,13 +273,10 @@ impl Held {
     }
 }
 
-pub(crate) fn held_by(tx: &Transaction<'_>, registration: &Registration) -> Result<Option<Held>> {
-    if !store::holds(tx, &registration.source, &registration.id)? {
-        return Ok(None);
-    }
+pub(crate) fn held_by(tx: &Transaction<'_>, registration: &Registration) -> Result<Held> {
     let endpoints = store::endpoints_hashed(tx, &registration.source)?;
     let tally = store::tally(tx, &registration.source)?;
-    Ok(Some(Held {
+    Ok(Held {
         endpoints: endpoints
             .iter()
             .map(|(endpoint, _)| endpoint_json(endpoint, &registration.id, None))
@@ -312,7 +290,7 @@ pub(crate) fn held_by(tx: &Transaction<'_>, registration: &Registration) -> Resu
             .collect(),
         unhandled: store::unhandled_ids(tx, &registration.source)?,
         handled: tally.retained - tally.pending,
-    }))
+    })
 }
 
 fn own_deliveries(tx: &Transaction<'_>, caller: &Caller, id: &str) -> Result<Registration> {
@@ -363,9 +341,6 @@ pub async fn list_deliveries(
     let secret = app.cursor_secret.clone();
     connectors::reading(app, caller, move |tx, caller, _| {
         let registration = own_deliveries(tx, caller, &connector_id)?;
-        if !store::holds(tx, &registration.source, &registration.id)? {
-            return Ok(json!({ "data": [], "next_cursor": null }));
-        }
         let after = match &window.after {
             Some((received, seq)) => Some((
                 received.as_str(),
@@ -404,10 +379,8 @@ pub async fn delivery_body(
 ) -> Result<Vec<u8>> {
     connectors::reading(app, caller, move |tx, caller, _| {
         let registration = own_deliveries(tx, caller, &connector_id)?;
-        let held = store::holds(tx, &registration.source, &registration.id)?;
-        let (body, signature) = store::body(tx, &registration.source, &delivery_id)?
-            .filter(|_| held)
-            .ok_or_else(delivery_not_found)?;
+        let (body, signature) =
+            store::body(tx, &registration.source, &delivery_id)?.ok_or_else(delivery_not_found)?;
         if signature == Some(Signature::Held) {
             return Err(delivery_held(&delivery_id));
         }
@@ -426,12 +399,10 @@ pub async fn mark_handled(
         let tx = unit.tx();
         let registration = own_deliveries(tx, &unit.caller, &connector_id)?;
         request.checked()?;
-        let held = store::holds(tx, &registration.source, &registration.id)?;
         let mut named = Vec::with_capacity(request.ids.len());
         for id in &request.ids {
-            let delivery = store::delivery_of(tx, &registration.source, id)?
-                .filter(|_| held)
-                .ok_or_else(delivery_not_found)?;
+            let delivery =
+                store::delivery_of(tx, &registration.source, id)?.ok_or_else(delivery_not_found)?;
             if delivery.signature == Some(Signature::Held) {
                 return Err(delivery_held(id));
             }

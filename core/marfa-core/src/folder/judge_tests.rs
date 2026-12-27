@@ -1,5 +1,5 @@
 use super::held_links_tests::{nothing_found, online_folder};
-use super::test_support::{id_at, landed, queued_edge_writes, read};
+use super::test_support::{changed_elsewhere, id_at, landed, queued_edge_writes, read};
 use super::*;
 
 /// folder-files/unproven-copy-edges: a file bound to a landed copy whose lines wait to be added.
@@ -66,4 +66,22 @@ fn a_copys_lines_stay_due_while_its_file_holds_bytes_the_binding_does_not_record
         [("create", copy, LINK_EDGE.to_string(), shelf)]
     );
     assert!(!edges_due(&folder, "Copy.md"));
+}
+
+#[test]
+fn a_pull_leaves_a_file_whose_edge_lines_wait_for_its_copy() {
+    let (dir, folder) =
+        super::test_support::answered_notes_in(serde_json::json!({ "query": {} }), &["Copy.md"]);
+    let item = id_at(&folder, "Copy.md");
+    let held =
+        read(dir.path(), "Copy.md")
+            .unwrap()
+            .replacen("---\n", "---\nabout: [\"[[Shelf]]\"]\n", 1);
+    copy_due(&folder, "Copy.md", &held);
+    changed_elsewhere(&folder, &item, "theirs\n");
+
+    let pulled = folder.pull().unwrap();
+
+    assert_eq!(read(dir.path(), "Copy.md").unwrap(), held, "{pulled:?}");
+    assert!(edges_due(&folder, "Copy.md"));
 }
