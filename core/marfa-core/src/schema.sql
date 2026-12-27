@@ -222,6 +222,8 @@ CREATE TABLE IF NOT EXISTS row_receipts (
   item_id TEXT NOT NULL,
   name TEXT NOT NULL,
   id TEXT NOT NULL,
+  -- Empty where the write changed nothing of the row, so it only lies over an
+  -- earlier one.
   batch TEXT NOT NULL,
   at TEXT NOT NULL,
   removal INTEGER NOT NULL CHECK (removal IN (0, 1)),

@@ -98,7 +98,7 @@ fn answers(
     Ok(conn
         .prepare_cached(
             "SELECT batch, removal, fingerprint, undoes FROM row_receipts
-              WHERE item_id = ?1 AND name = ?2 AND id = ?3 AND write_id <> ?4
+              WHERE item_id = ?1 AND name = ?2 AND id = ?3 AND write_id <> ?4 AND batch <> ''
               ORDER BY ord, answered_at",
         )?
         .query_map(params![item, table, id, except], |row| {

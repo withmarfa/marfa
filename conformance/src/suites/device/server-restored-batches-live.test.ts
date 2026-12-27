@@ -23,8 +23,8 @@ interface Table {
   row: string;
   /** Sends one row write of the device, read back by no catch-up. */
   write(operation: Operation): Promise<void>;
-  /** Another client's write, which the device hears of only from the server. */
-  theirs(operation: Operation): Promise<void>;
+  /** Another client's write, which the device hears of only from the server; answers its batch. */
+  theirs(operation: Operation): Promise<string>;
 }
 
 /** A device that holds one table whole, level with the server's log. */
@@ -52,6 +52,7 @@ async function table(label: string): Promise<Table> {
         .client()
         .writeRows(item, "steps", { operations: [operation] });
       expect(written.ok, JSON.stringify(written.error)).toBe(true);
+      return (written.data as { batch: string }).batch;
     },
   };
 }
@@ -132,6 +133,33 @@ describe("a row write the server's change log does not list", () => {
       await over.write(put(over.row, 7));
       expect(await keptAfter(over)).toEqual([]);
       expect(await valuesOf(over)).toEqual({ count: 7 });
+    },
+    TIMEOUT * 2,
+  );
+
+  it(
+    "keeps nothing that a later write put back or removed, where the restored server answers that it changed nothing",
+    async () => {
+      for (const label of ["back", "removed"]) {
+        const held = await table(`rows-unlisted-${label}`);
+        const { w, item, row } = held;
+        const image = await w.image();
+        const made = uuidv7();
+        const [lost, later] =
+          label === "back"
+            ? [patch(row, { count: 5 }), patch(row, { count: 1 })]
+            : [put(made, 5), { op: "delete", id: made }];
+        await held.write(lost);
+        await w.restore(image);
+        const { id } = value(await w.device.writeRows(item, "steps", [later]));
+        value(await w.device.drain());
+        const { answer } = (await queue(w.device)).find(
+          (write) => write.id === id,
+        ) ?? { answer: null };
+        expect(JSON.parse(answer ?? "{}")).toMatchObject({ batch: null });
+        expect(await keptAfter(held)).toEqual([]);
+        expect(await valuesOf(held)).toEqual({ count: 1 });
+      }
     },
     TIMEOUT * 2,
   );
@@ -218,9 +246,68 @@ describe("a row write the server's change log does not list", () => {
     },
     TIMEOUT,
   );
+
+  it(
+    "keeps the rows of a type made since the backup through a fill that comes before the type is back",
+    async () => {
+      const w = await world("rows-kept-type");
+      const image = await w.image();
+      const row = uuidv7();
+      const { type, items } = await steps(w.client(), "rows-kept-type", [
+        [put(uuidv7(), 1)],
+      ]);
+      const item = items[0] ?? "";
+      value(await w.device.hydrate([type, "core.note"], "library"));
+      value(await w.device.holdTable(type, "steps"));
+      value(await w.device.writeRows(item, "steps", [put(row, 5)]));
+      await sent(w.device);
+      value(await w.device.catchUp());
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+      value(await w.device.fillTables());
+      await steps(w.client(), "rows-kept-type", []);
+      value(await w.device.hydrate([type, "core.note"], "library"));
+      value(await w.device.fillTables());
+      const [create, rows] = (await queue(w.device)).filter(
+        (write) => write.reason === "server_restored",
+      );
+      expect(create?.kind).toBe("create_item");
+      expect(rows).toMatchObject({
+        body: { operations: [put(row, 5)] },
+        depends_on: [create?.id],
+      });
+    },
+    TIMEOUT,
+  );
 });
 
 describe("a row write the server's change log lists", () => {
+  it(
+    "keeps a row this device made, where another client deleted it before the backup and brought it back after",
+    async () => {
+      const held = await table("rows-listed-back");
+      const { w, item } = held;
+      const made = uuidv7();
+      await held.write(put(made, 5));
+      value(await w.device.catchUp());
+      const gone = await held.theirs({ op: "delete", id: made });
+      const image = await w.image();
+      const undone = await w
+        .client()
+        .rawRequest(`/items/${item}/tables/steps/batches/${gone}/undo`, {
+          method: "POST",
+          body: {},
+        });
+      expect(undone.status, JSON.stringify(undone.error)).toBe(200);
+      value(await w.device.catchUp());
+      await w.restore(image);
+      expect(await keptAfter(held)).toEqual([put(made, 5)]);
+    },
+    TIMEOUT,
+  );
+
   it(
     "keeps nothing where the copy filled again before a catch-up and another client put the row, and goes on sending the table's writes",
     async () => {

@@ -66,7 +66,9 @@ impl Effect {
     fn of(outcome: Option<&str>, op: Option<&Op>, result: &Value) -> Option<Effect> {
         match (outcome?, op) {
             ("deleted", _) => Some(Effect::Delete),
-            ("created" | "replaced" | "patched", Some(op)) => Some(op.into()),
+            ("created" | "replaced" | "patched" | "unchanged" | "absent", Some(op)) => {
+                Some(op.into())
+            }
             // An undo answers the row it put back (`tables/undo-answer-rows`).
             ("created" | "replaced" | "patched", None) => {
                 let row = result.get("values").and_then(Value::as_object).cloned();
@@ -93,14 +95,17 @@ fn laid(mut row: Map<String, Value>, set: Map<String, Value>) -> Map<String, Val
     row
 }
 
-/// Each row's effect, with the fingerprint the last result for it gave; a result that changed nothing leaves none.
-fn effects(write: &QueuedWrite, results: &[Value]) -> BTreeMap<String, (Effect, Option<String>)> {
+/// Each row's effect, with the fingerprint the last result for it gave and whether every result for it changed nothing.
+fn effects(
+    write: &QueuedWrite,
+    results: &[Value],
+) -> BTreeMap<String, (Effect, Option<String>, bool)> {
     // A patch whose operations cannot be read is kept as the whole row the copy holds.
     let ops = match write.kind {
         WriteKind::WriteRows => row_writes::queued_ops(&write.body).ok(),
         _ => None,
     };
-    let mut effects: BTreeMap<String, (Effect, Option<String>)> = BTreeMap::new();
+    let mut effects: BTreeMap<String, (Effect, Option<String>, bool)> = BTreeMap::new();
     for (at, result) in results.iter().enumerate() {
         let Some(id) = result.get("id").and_then(Value::as_str) else {
             continue;
@@ -114,12 +119,12 @@ fn effects(write: &QueuedWrite, results: &[Value]) -> BTreeMap<String, (Effect, 
             .get("fingerprint")
             .and_then(Value::as_str)
             .map(str::to_string);
-        let entry = effects.remove(id);
-        let effect = match entry {
-            Some((before, _)) => before.then(effect),
-            None => effect,
+        let idle = matches!(outcome, Some("unchanged" | "absent"));
+        let (effect, idle) = match effects.remove(id) {
+            Some((before, _, was_idle)) => (before.then(effect), was_idle && idle),
+            None => (effect, idle),
         };
-        effects.insert(id.to_string(), (effect, fingerprint));
+        effects.insert(id.to_string(), (effect, fingerprint, idle));
     }
     effects
 }
@@ -143,10 +148,25 @@ pub(crate) fn keep_receipts(
         [],
         |row| row.get(0),
     )?;
-    for (id, (effect, fingerprint)) in effects(write, results) {
+    for (id, (mut effect, fingerprint, idle)) in effects(write, results) {
+        // One that changed nothing is no loss of its own: it only lies over an earlier answer, and takes in one like it, so a value saved again and again adds no more.
+        if idle {
+            let Some((write_id, batch, before)) = last_answer(conn, item, table, &id)? else {
+                continue;
+            };
+            if batch.is_empty() {
+                conn.prepare_cached("DELETE FROM row_receipts WHERE write_id = ?1 AND id = ?2")?
+                    .execute([&write_id, &id])?;
+                effect = before.then(effect);
+            }
+        }
+        let (batch, seen) = if idle { ("", true) } else { (batch, seen) };
         let (patch, whole) = match &effect {
             Effect::Patch(set) => (Some(number::object(set)), None),
-            Effect::Put(row) => (None, row.as_ref().filter(|_| !seen).map(number::object)),
+            Effect::Put(row) => (
+                None,
+                row.as_ref().filter(|_| idle || !seen).map(number::object),
+            ),
             Effect::Delete => (None, None),
         };
         conn.prepare_cached(
@@ -250,12 +270,49 @@ struct Receipt {
     undoes: Option<String>,
 }
 
-/// Those of each row together, in the order the server answered them.
-fn receipts(conn: &Connection, item: &str, table: &str) -> Result<Vec<Receipt>> {
+impl Receipt {
+    /// The server answered that the write changed nothing of the row, so it made no batch of it.
+    fn idle(&self) -> bool {
+        self.batch.is_empty()
+    }
+}
+
+/// One that does not read is the whole row the copy holds.
+fn stored(removal: bool, patch: Option<String>, whole: Option<String>) -> Effect {
     let object = |text: Option<String>| match serde_json::from_str(&text?).ok()? {
         Value::Object(values) => Some(values),
         _ => None,
     };
+    match (removal, object(patch)) {
+        (true, _) => Effect::Delete,
+        (false, Some(patch)) => Effect::Patch(patch),
+        (false, None) => Effect::Put(object(whole)),
+    }
+}
+
+/// The write, the batch and the effect of the last answer kept of a row.
+fn last_answer(
+    conn: &Connection,
+    item: &str,
+    table: &str,
+    id: &str,
+) -> Result<Option<(String, String, Effect)>> {
+    Ok(conn
+        .query_row_cached(
+            "SELECT write_id, batch, removal, patch, whole FROM row_receipts
+              WHERE item_id = ?1 AND name = ?2 AND id = ?3
+              ORDER BY ord DESC, answered_at DESC LIMIT 1",
+            params![item, table, id],
+            |row| {
+                let effect = stored(row.get(2)?, row.get(3)?, row.get(4)?);
+                Ok((row.get(0)?, row.get(1)?, effect))
+            },
+        )
+        .optional()?)
+}
+
+/// Those of each row together, in the order the server answered them.
+fn receipts(conn: &Connection, item: &str, table: &str) -> Result<Vec<Receipt>> {
     let mut query = conn.prepare_cached(&format!(
         "SELECT id, batch, at, answered_at, seen, passed, fingerprint, undoes, removal, patch, whole
            FROM row_receipts
@@ -268,8 +325,6 @@ fn receipts(conn: &Connection, item: &str, table: &str) -> Result<Vec<Receipt>> 
     let mut rows = query.query(params![item, table, floor])?;
     let mut receipts = Vec::new();
     while let Some(row) = rows.next()? {
-        // One that does not read is judged as the whole row the copy holds.
-        let (patch, whole) = (object(row.get(9)?), object(row.get(10)?));
         receipts.push(Receipt {
             id: row.get(0)?,
             batch: row.get(1)?,
@@ -279,11 +334,7 @@ fn receipts(conn: &Connection, item: &str, table: &str) -> Result<Vec<Receipt>> 
             passed: row.get(5)?,
             fingerprint: row.get(6)?,
             undoes: row.get(7)?,
-            effect: match (row.get(8)?, patch) {
-                (true, _) => Effect::Delete,
-                (false, Some(patch)) => Effect::Patch(patch),
-                (false, None) => Effect::Put(whole),
-            },
+            effect: stored(row.get(8)?, row.get(9)?, row.get(10)?),
         });
     }
     Ok(receipts)
@@ -322,6 +373,10 @@ fn standing<'a>(row: &'a [Receipt], says: &impl Fn(&Receipt) -> Logged) -> Vec<&
     let mut steps: HashMap<&str, Step<'_>> = HashMap::new();
     let mut stands: Option<&str> = None;
     for one in row {
+        if one.idle() {
+            standing.push(one);
+            continue;
+        }
         let batch = one.batch.as_str();
         let undone = one.undoes.as_deref();
         // A write that names itself was undone as having changed nothing.
@@ -366,6 +421,13 @@ fn standing<'a>(row: &'a [Receipt], says: &impl Fn(&Receipt) -> Logged) -> Vec<&
 fn lost_of(row: &[Receipt], says: impl Fn(&Receipt) -> Logged) -> Option<Outcome> {
     let mut lost: Option<Outcome> = None;
     for one in standing(row, &says) {
+        if one.idle() {
+            lost = lost.map(|lost| {
+                let effect = lost.effect.then(one.effect.clone());
+                Outcome { effect, ..lost }
+            });
+            continue;
+        }
         let says = says(one);
         if says == Logged::Held {
             lost = lost.and_then(|lost| {
@@ -631,7 +693,7 @@ pub(crate) fn lost(
         // Only a row's last answer says what the server holds now.
         let last: Vec<&Receipt> = kept
             .chunk_by(|one, next| one.id == next.id)
-            .filter_map(<[Receipt]>::last)
+            .filter_map(|row| row.iter().rfind(|one| !one.idle()))
             .filter(|one| unshown(one) && !one.passed && unsaid(one))
             .collect();
         match rows_lost(core, http, &item, &table, &last)? {
@@ -725,7 +787,10 @@ pub(crate) fn judged(
             None => (false, Vec::new()),
         }
     };
-    let asked: Vec<&Receipt> = kept.iter().filter(|one| marked || !one.seen).collect();
+    let asked: Vec<&Receipt> = kept
+        .iter()
+        .filter(|one| !one.idle() && (marked || !one.seen))
+        .collect();
     batches::read(http, stop, item, table, &asked)
 }
 
@@ -1051,7 +1116,10 @@ pub(crate) fn let_go_unheld(conn: &Connection) -> Result<()> {
         format!(
             "NOT EXISTS (SELECT 1 FROM item_tables t
                           WHERE t.item_id = {row}.item_id AND t.name = {row}.name
-                            AND t.state <> 'online')"
+                            AND t.state <> 'online')
+             AND NOT EXISTS (SELECT 1 FROM queue q
+                              WHERE q.item_id = {row}.item_id AND q.kind = 'create_item'
+                                AND (q.verdict IS NULL OR q.verdict IN ('blocked', 'dead')))"
         )
     };
     // As `forget_uncompared`, for a table no longer to be compared.
@@ -1235,17 +1303,24 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str, log: &Log) -
     };
     for row in receipts.chunk_by(|one, next| one.id == next.id) {
         let id = row[0].id.as_str();
-        let copy = held.remove(id);
+        let copy = held.get(id).cloned();
         let server = server_row(conn, item, table, id)?;
         let lost = match lost_of(row, says) {
             Some(lost) => lost,
-            None if server.is_some() || row.iter().any(|one| says(one) == Logged::Held) => continue,
+            None if server.is_some()
+                || row
+                    .iter()
+                    .any(|one| !one.idle() && says(one) == Logged::Held) =>
+            {
+                continue;
+            }
             // Undos took back all of it, which leaves the row they answered.
             None => {
                 let last = &row[row.len() - 1];
                 Outcome::of(last, last.effect.clone(), says(last))
             }
         };
+        held.remove(id);
         if shows(&lost, copy.as_ref(), server.as_ref())? || !keep(id, lost.effect, copy, server)? {
             continue;
         }
