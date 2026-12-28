@@ -726,6 +726,21 @@ pub(super) fn named_by(body: &Value) -> BTreeSet<String> {
         .collect()
 }
 
+// The fields an edit changes. What it changed them from is what it recorded, or else what `held_at` says the item held at its version.
+pub(super) fn asked(
+    conn: &Connection,
+    row: &QueuedWrite,
+    held_at: &BTreeMap<i64, Map<String, Value>>,
+) -> Result<Vec<String>> {
+    let edit = Waiting::of(conn, row)?;
+    let held = held_at.get(&edit.version).filter(|_| !edit.known);
+    let own = |field: &&String| {
+        held.is_none_or(|held| !same(present(held.get(*field)), present(edit.changes.get(*field))))
+    };
+    let fields = edit.changes.keys().chain(&edit.clears);
+    Ok(fields.filter(own).cloned().collect())
+}
+
 // What a refused edit changed, for the next save to carry again.
 pub(super) fn refused(
     conn: &Connection,
@@ -761,4 +776,37 @@ pub(super) fn bytes_base(
         Ground::of(conn, item, (&bound.path, &bound.bases), catalog)?
             .base(BYTES_FIELD, shown.as_ref()),
     )
+}
+
+// What a new name alone records of a file item's refused bytes: the file doesn't show what the item holds now.
+pub(super) fn bytes_apart(
+    conn: &Connection,
+    bound: &state::Bound,
+    item: &Item,
+    catalog: &Catalog,
+) -> Result<BTreeMap<String, Apart>> {
+    let shown = bound.blob.clone().map(Value::String);
+    let ground = Ground::of(conn, item, (&bound.path, &bound.bases), catalog)?;
+    if ground.shows(BYTES_FIELD, shown.as_ref()) {
+        return Ok(BTreeMap::new());
+    }
+    let apart = match ground.apart.get(BYTES_FIELD) {
+        Some(apart) => apart.clone(),
+        None => {
+            let at = ground
+                .known
+                .clone()
+                .filter(|(version, _)| *version < ground.item.version);
+            ground.apart(BYTES_FIELD, at, false)
+        }
+    };
+    Ok(BTreeMap::from([(BYTES_FIELD.to_string(), apart)]))
+}
+
+// The newest version whose bytes the file showed.
+pub(super) fn bytes_known_at(known: &super::bases::Generation) -> i64 {
+    known
+        .apart
+        .get(BYTES_FIELD)
+        .map_or(known.version, |apart| apart.version)
 }

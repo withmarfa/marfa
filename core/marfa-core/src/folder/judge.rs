@@ -226,16 +226,18 @@ impl Folder {
         if file.unreadable.is_some() {
             return Ok(false);
         }
-        {
+        let refused_copy = {
             let conn = self.core.conn()?;
             let mine = self.own_unsettled(&conn, bound)?;
-            if crate::store::waiting_writes_for_item(&conn, &bound.item_id)?
+            let waiting = crate::store::waiting_writes_for_item(&conn, &bound.item_id)?;
+            if waiting
                 .iter()
                 .any(|write| write.verdict.is_none() && !mine.contains(&write.id))
             {
                 return Ok(false);
             }
-        }
+            waiting.iter().any(super::conflicts::refused_copy)
+        };
         // The server's item, not one a blocked write of this file still shows over it.
         let beneath = crate::store::beneath_item(&*self.core.conn()?, &bound.item_id)?;
         let held = match beneath {
@@ -303,6 +305,10 @@ impl Folder {
                     || queued),
                 None => Ok(false),
             };
+        }
+        // folder-files/unproven-copy-refused: held until the person settles it.
+        if refused_copy {
+            return Ok(false);
         }
         self.make_copy(
             bound,

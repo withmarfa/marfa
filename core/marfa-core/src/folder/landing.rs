@@ -337,6 +337,8 @@ pub(crate) enum Displaced {
     Exchange,
     Aside,
     Withdraw,
+    // The person's own text, which only they discard. A core that can't read this kind leaves the file.
+    Chosen,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -605,6 +607,50 @@ pub(crate) struct Retained {
     pub(crate) since: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) writers: Option<Writers>,
+}
+
+impl Retained {
+    pub(crate) fn chosen(&self) -> bool {
+        self.kind == Displaced::Chosen
+    }
+}
+
+// Writes the person's text of `target` under a kept name of its own, as the only copy of it.
+pub(crate) fn keep_text(aside: &Directory, target: &str, bytes: &[u8]) -> io::Result<Retained> {
+    let id = uuid::Uuid::now_v7().simple().to_string();
+    let name = reserved(&id);
+    let mut file = aside.open_file(
+        &name,
+        OFlags::RDWR | OFlags::CREATE | OFlags::EXCL,
+        Mode::from_raw_mode(0o600),
+    )?;
+    let kept = io::Write::write_all(&mut file, bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| aside.sync());
+    if let Err(error) = kept {
+        discard(aside, &name)?;
+        return Err(error);
+    }
+    let metadata = file.metadata()?;
+    let (device, inode) = identity(&metadata);
+    Ok(Retained {
+        id,
+        kind: Displaced::Chosen,
+        target: target.into(),
+        kept: name_of(&name)?,
+        ours: None,
+        read: Object {
+            device,
+            inode,
+            length: Some(metadata.len()),
+            modified: metadata.modified().ok().and_then(modified),
+            hash: Some(super::state::hash(bytes)),
+            born: super::identity::born(&metadata),
+        },
+        changed: changed_at(&metadata),
+        since: seconds(crate::clock::system_time()),
+        writers: None,
+    })
 }
 
 pub(crate) const RETAINED_FOR: u64 = 7 * 24 * 60 * 60;

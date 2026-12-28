@@ -317,6 +317,11 @@ impl Folder {
         self.scan_as(false, None, Files::Write, Reading::Walk, Journal::Hold)
     }
 
+    // Binds each file where it moved to. Writes no file, and lets no item of a missing one go.
+    pub(super) fn scan_for_moves(&self) -> Result<ScanReport> {
+        self.scan_as(false, None, Files::Keep, Reading::Walk, Journal::Hold)
+    }
+
     pub(super) fn scan_keeping_files(&self) -> Result<ScanReport> {
         self.scan_as(true, None, Files::Keep, Reading::Walk, Journal::Sweep)
     }
@@ -618,6 +623,7 @@ impl Folder {
         let incomplete = walked.incomplete();
         if scoped.is_none() && reads.full && !incomplete {
             self.clear_unfound(&walked.kept)?;
+            self.forget_unwalked(&walked.kept)?;
         }
         self.settle_landings()?;
         swap_root(&self.root, "replace-root-before-capture");
@@ -1756,6 +1762,8 @@ impl Folder {
                         // folder-files/unproven-executable-left
                         if let Some(runs) = file.executable
                             && !bound.unproven()
+                            // The next save of the file carries the permission too.
+                            && !bound.writes.refused_edit()
                             && let Some(held) = self.core.get(&item_id)?
                             && bytes_of(&held, catalog).is_some()
                             && executable::held(&held) != runs
@@ -4560,7 +4568,7 @@ impl Folder {
             let Some(write) = crate::store::queued_write(&conn, &id)? else {
                 continue;
             };
-            if !state::unsent(&write) || crate::store::last_sent_seq(&conn, &id)?.is_some() {
+            if may_be_made(&conn, &write)? {
                 return Ok(false);
             }
             asked = true;
@@ -4568,7 +4576,7 @@ impl Folder {
         Ok(asked)
     }
 
-    /// folder-files/unproven-copy-bound: a file gone before its copy was answered bins nothing; an unsent copy is withdrawn, and one the server may have made is kept.
+    /// folder-files/unproven-copy-deleted: a file gone before its copy was answered bins nothing; a copy unsent or refused is withdrawn, and one the server may have made is kept.
     // folder-files/unproven-copy-moved-handed, folder-files/unproven-copy-moved-handed-waiting: with `handed`, every request for the copy goes, sent or not, with the copy's writes waiting on it.
     fn let_go_copy_asked(
         &self,
@@ -4583,9 +4591,7 @@ impl Folder {
             let Some(write) = crate::store::queued_write(&tx, &id)? else {
                 continue;
             };
-            if !handed
-                && (!state::unsent(&write) || crate::store::last_sent_seq(&tx, &id)?.is_some())
-            {
+            if !handed && may_be_made(&tx, &write)? {
                 drop(tx);
                 if letting != Letting::Trash {
                     state::journal_keep(&conn, &bound.path, &bound.item_id, None)?;
@@ -4613,6 +4619,12 @@ impl Folder {
         tx.commit()?;
         Ok(Missing::Gone)
     }
+}
+
+// Whether the server may have what `write`, a request for a conflicted copy or a later save of its file, asked for.
+fn may_be_made(conn: &rusqlite::Connection, write: &crate::model::QueuedWrite) -> Result<bool> {
+    let sent = crate::store::last_sent_seq(conn, &write.id)?.is_some();
+    Ok(!super::conflicts::refused_copy(write) && (sent || !state::unsent(write)))
 }
 
 enum Again {

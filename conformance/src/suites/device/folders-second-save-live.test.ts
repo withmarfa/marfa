@@ -1,8 +1,18 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
+import { BindingDevice } from "../../device/binding-adapter.js";
 import { CliFolder } from "../../device/cli-adapter.js";
+import { withFault } from "../../utils/device-faults.js";
 import { runJob } from "../../utils/own-blob-server.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import {
@@ -10,9 +20,14 @@ import {
   TIMEOUT,
   value,
   world,
+  type Instead,
   type World,
 } from "./server-restored.shared.js";
-import { asStoreBeforeFieldBases, requireBinary } from "./harness.js";
+import {
+  asStoreBeforeFieldBases,
+  requireBinary,
+  requireModule,
+} from "./harness.js";
 
 interface Held {
   body?: unknown;
@@ -210,7 +225,7 @@ async function followed(
   };
 }
 
-async function edits(f: Followed): Promise<unknown[]> {
+async function edits(f: Followed): Promise<unknown[][]> {
   return (await queue(f.folder.device()))
     .filter((write) => write.kind === "update_item")
     .filter((write) => write.verdict !== "accepted")
@@ -849,40 +864,455 @@ describe("a file in conflict that no copy can settle", () => {
     TIMEOUT,
   );
 
-  it.each([[false], [true]])(
-    "is named with the commands that settle it, which do, with a watch running: %s",
-    async (watched) => {
-      const f = await followed(`settle-${String(watched)}`, { linked: true });
-      await f.theirs({ body: "their text\n" });
-      f.save(["one\n", "mine\n"]);
-      await f.push(false);
-      f.save(["mine\n", "mine, later\n"]);
-      const said = await f.push(false);
+  const choices: ("item" | "file")[] = ["item", "file"];
+  const watching: ["item" | "file", boolean][] = [
+    ["item", false],
+    ["item", true],
+    ["file", false],
+    ["file", true],
+  ];
+
+  /** A file held in conflict twice over the other writer's body, whose notes the other writer changed too. */
+  async function inConflict(label: string): Promise<Followed> {
+    const f = await followed(label, { linked: true });
+    await f.theirs({ body: "their text\n", notes: "theirs" });
+    f.save(["one\n", "mine\n"]);
+    await f.push();
+    f.save(["mine\n", "mine, later\n"]);
+    await f.push();
+    expect(await edits(f)).toEqual(held(2));
+    return f;
+  }
+
+  /** Another writer's new item, which the next pull writes into the directory. */
+  async function another(f: Followed, title: string): Promise<void> {
+    const client = w.client();
+    const { type } = (await client.getItem(f.id)).data.item;
+    const url = `https://${title}.example`;
+    const made = await client.createItem({ type, properties: { title, url } });
+    expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  }
+
+  /** The body of each text the folder keeps. */
+  const kept = (f: Followed): (string | undefined)[] =>
+    readdirSync(f.folder.dir)
+      .filter((name) => name.startsWith(".marfa-kept-"))
+      .map((name) => readFileSync(join(f.folder.dir, name), "utf8"))
+      .map((text) => text.split("---\n").at(-1));
+
+  /** What each choice leaves: the item, and the file once a push has brought it the rest of the item. */
+  async function settledAs(
+    f: Followed,
+    text: "item" | "file",
+    mine = "mine, later\n",
+  ): Promise<void> {
+    const body = text === "item" ? "their text\n" : mine;
+    expect(value(await f.folder.conflicts()).conflicts).toEqual([]);
+    expect(kept(f)).toEqual(text === "item" ? [mine] : []);
+    await f.push(false);
+    const waiting = (await edits(f)).filter((edit) => edit[0] !== "refused");
+    expect(waiting).toEqual([]);
+    expect(await f.item()).toMatchObject({ body });
+    expect(f.text().split("---\n").at(-1)).toBe(body);
+    expect(value(await f.folder.status()).files).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ item_id: f.id, status: "in_step" }),
+      ]),
+    );
+  }
+
+  it.each(watching)(
+    "settles with the text the person chose, by the command the push gives, and changes no other file: the %s's, with a watch running: %s",
+    async (text, watched) => {
+      const f = await inConflict(`settle-${text}-${String(watched)}`);
+      const said = await f.push(watched ? false : true);
       const [file] = value(await f.folder.status()).files;
       expect(file).toMatchObject({ path: "Note.md", flag: "conflict" });
       const reason = file?.reason ?? "";
       expect(said).toContain(`Note.md is held, not sent: ${reason}`);
+      expect(value(await f.folder.conflicts()).conflicts).toEqual([
+        { path: "Note.md", item: f.id, reason },
+      ]);
       const watch = watched ? f.folder.watchText() : undefined;
       if (watch !== undefined)
         await vi.waitFor(() => expect(watch.stdout).toContain(reason), 30_000);
+      else await another(f, "Other");
+      const files = (): string[] =>
+        readdirSync(f.folder.dir).filter((name) => name.endsWith(".md"));
 
-      const [pause, withdraw, ...after] = [
-        ...reason.matchAll(/`marfa ([^`]+)`/g),
-      ].map(([, command]) => (command ?? "").split(" "));
-      const again = /again for (\S+),/.exec(reason)?.[1] ?? "";
-      for (const command of [
-        pause ?? [],
-        withdraw ?? [],
-        [...(withdraw ?? []).slice(0, -1), again],
-        ...after,
-      ])
-        value(await f.folder.device().rootReportText(command));
-      expect(f.text()).toMatch(/their text\n$/);
-      expect(await edits(f)).toEqual([]);
+      const command = [...reason.matchAll(/`marfa ([^`]+)`/g)]
+        .map(([, one]) => (one ?? "").split(" "))
+        .find((one) => one.some((word) => word.startsWith(`--use-${text}=`)));
+      const { text: done } = value(
+        await f.folder.device().rootReportText(command ?? []),
+      );
+      expect(done).toContain("Note.md is settled");
+      expect(files()).toEqual(["Note.md"]);
       await watch?.stop();
-      f.save(["their text\n", "their text, and mine\n"]);
+      await settledAs(f, text);
+      if (!watched) expect(files()).toContain("Other.md");
+      expect(await f.item()).toMatchObject({ notes: "theirs" });
+      const now = text === "item" ? "their text\n" : "mine, later\n";
+      f.save([now, `${now}and more\n`]);
       await f.push(false);
-      expect(await f.item()).toMatchObject({ body: "their text, and mine\n" });
+      expect(await f.item()).toMatchObject({ body: `${now}and more\n` });
+      expect(kept(f)).toEqual(text === "item" ? ["mine, later\n"] : []);
+    },
+    TIMEOUT,
+  );
+
+  /** A file saved from a buffer that shows no version the device knows, whose conflicted copy the server refused. */
+  async function uncopied(
+    label: string,
+  ): Promise<{ f: Followed; first: string; path: string }> {
+    const f = await followed(label, { linked: true });
+    const first = f.text();
+    f.save(["one\n", "one\ntwo\n"]);
+    await f.push(false);
+    const second = f.text();
+    const path = join(f.folder.dir, "Note.md");
+    writeFileSync(path, first.replace("one\n", "their text\n"));
+    await f.push();
+    writeFileSync(path, `${second}mine\n`);
+    await f.push(false);
+    return { f, first, path };
+  }
+
+  it.each(choices)(
+    "settles a file whose conflicted copy the server refused: %s",
+    async (text) => {
+      const { f, first, path } = await uncopied(`refused-copy-${text}`);
+      const said = await f.push(false);
+      const [file] = value(await f.folder.status()).files;
+      expect(file).toMatchObject({ path: "Note.md", flag: "conflict" });
+      expect(file?.reason).toContain("url: Required");
+      expect(said).toContain(
+        `Note.md is held, not sent: ${file?.reason ?? ""}`,
+      );
+      writeFileSync(path, first.replace("one\n", "older text, and mine\n"));
+      await f.push(false);
+      const copies = (await queue(f.folder.device())).filter(
+        (write) => write.kind === "create_item",
+      );
+      expect(copies).toHaveLength(1);
+      await f.theirs({ notes: "theirs" });
+      const done = value(await f.folder.settleConflicts(text, "Note.md"));
+      expect(done).toMatchObject({ not_settled: [], exit: 0 });
+      await settledAs(f, text, "older text, and mine\n");
+      const notes = text === "item" ? "theirs" : "as read";
+      expect(await f.item()).toMatchObject({ notes });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "asks no more for a conflicted copy the server refused once its file is deleted, and writes the item's file again",
+    async () => {
+      const { f, path } = await uncopied("refused-copy-deleted");
+      const [file] = value(await f.folder.status()).files;
+      expect(file, "the witness").toMatchObject({ flag: "conflict" });
+      unlinkSync(path);
+      await f.push(false);
+      expect(f.text()).toMatch(/their text\n$/);
+      expect(await f.item()).toMatchObject({ body: "their text\n" });
+      const waits = (await queue(f.folder.device())).filter(
+        ({ verdict }) => verdict !== "accepted" && verdict !== "merged",
+      );
+      expect(waits).toEqual([]);
+      expect(value(await f.folder.conflicts()).conflicts).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "says that the file stays where its item was purged after the server refused its conflicted copy",
+    async () => {
+      const { f } = await uncopied("refused-copy-purged");
+      const client = w.client();
+      expect((await client.deleteItem(f.id)).ok).toBe(true);
+      expect((await client.purgeItem(f.id)).ok).toBe(true);
+      const done = value(await f.folder.settleConflicts("item", "Note.md"));
+      expect(done.exit).toBe(3);
+      expect(done.settled[0]?.waits).toContain("still holds its own text");
+      await f.push(false);
+      expect(f.text()).toMatch(/mine\n$/);
+      expect(kept(f)).toEqual(["one\ntwo\nmine\n"]);
+    },
+    TIMEOUT,
+  );
+
+  it.each(choices)(
+    "settles a file once another app has added a type: %s",
+    async (text) => {
+      const f = await inConflict(`type-added-${text}`);
+      const type = { id: `user.${fresh("added")}`, fields: {} };
+      const added = await w.client().registerType(type as never);
+      expect(added.ok, JSON.stringify(added.error)).toBe(true);
+      const done = value(await f.folder.settleConflicts(text, "Note.md"));
+      expect(done).toMatchObject({ not_settled: [], exit: 0 });
+      await settledAs(f, text);
+    },
+    TIMEOUT,
+  );
+
+  it.each(choices)(
+    "changes nothing where the server drops out as the copy is rebuilt for an added type, and settles once it answers: %s",
+    async (text) => {
+      const f = await inConflict(`cut-${text}`);
+      const type = { id: `user.${fresh("added")}`, fields: {} };
+      const added = await w.client().registerType(type as never);
+      expect(added.ok, JSON.stringify(added.error)).toBe(true);
+      // The listing is read only while the copy is built again.
+      w.answerInstead((method, path) =>
+        method === "GET" && path === "/items"
+          ? {
+              status: 503,
+              body: { error: { code: "service_unavailable", message: "No" } },
+            }
+          : undefined,
+      );
+      const cut = await f.folder.settleConflicts(text, "Note.md");
+      expect(cut).toMatchObject({
+        ok: false,
+        refusal: { code: "hydration_incomplete" },
+      });
+      expect(await edits(f)).toEqual(held(2));
+      expect(kept(f)).toEqual([]);
+      w.answerInstead(() => undefined);
+      value(await f.folder.settleConflicts(text, "Note.md"));
+      await settledAs(f, text);
+    },
+    TIMEOUT,
+  );
+
+  it.each(choices)(
+    "settles a file moved since the last push by the path it had, and lets go of nothing for one that is gone: %s",
+    async (text) => {
+      const f = await inConflict(`moved-${text}`);
+      f.rename("Moved.md");
+      const place = join(f.folder.dir, "Note.md");
+      const other = `---\nurl: https://${randomUUID()}.example\n---\nnew\n`;
+      writeFileSync(place, other);
+      const done = value(
+        await f.folder.settleConflicts(text, "Note.md", "Other.md"),
+      );
+      expect(done.settled).toMatchObject([{ path: "Moved.md" }]);
+      expect(done.not_settled).toMatchObject([{ path: "Other.md" }]);
+      expect(done.exit).toBe(3);
+      expect(readFileSync(place, "utf8")).toBe(other);
+      await settledAs(f, text);
+
+      const gone = await inConflict(`gone-${text}`);
+      unlinkSync(join(gone.folder.dir, "Note.md"));
+      const left = value(await gone.folder.settleConflicts(text, "Note.md"));
+      expect(left.settled).toEqual([]);
+      expect(left.not_settled).toMatchObject([{ path: "Note.md" }]);
+      expect(await edits(gone)).toEqual(held(2));
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "sends a save made since the last push with the file's text, where it met the other writer's change too",
+    async () => {
+      const f = await inConflict("since");
+      f.save(["notes: as read", "notes: mine"]);
+      const done = value(await f.folder.settleConflicts("file", "Note.md"));
+      expect(done.not_settled).toEqual([]);
+      await settledAs(f, "file");
+      expect(await f.item()).toMatchObject({ notes: "mine" });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "sends the tier the person changed with the text",
+    async () => {
+      const f = await inConflict("tier");
+      f.save(["tier: library", "tier: feed"], ["later", "last"]);
+      await f.push();
+      const done = value(await f.folder.settleConflicts("file", "Note.md"));
+      expect(done.not_settled).toEqual([]);
+      expect(await f.item()).toMatchObject({
+        body: "mine, last\n",
+        notes: "theirs",
+        tier: "feed",
+      });
+    },
+    TIMEOUT,
+  );
+
+  it.each(["device", "server"])(
+    "says what the person can do where the %s refuses the file's text, and then takes the item's",
+    async (by) => {
+      const f = await inConflict(`refused-by-${by}`);
+      const link = /url: .*\n/.exec(f.text())?.[0] ?? "";
+      const taken = `https://${randomUUID()}.example`;
+      const client = w.client();
+      const { type } = (await client.getItem(f.id)).data.item;
+      await client.createItem({ type, properties: { url: taken } });
+      f.save([link, by === "device" ? "" : `url: ${taken}\n`]);
+      await f.push();
+      const [held] = value(await f.folder.status()).files;
+      expect(held).toMatchObject({ flag: "conflict" });
+      if (by === "device") expect(held?.reason).toContain("url: Required");
+
+      const left = value(await f.folder.settleConflicts("file", "Note.md"));
+      expect(left).toMatchObject({ settled: [], exit: 3 });
+      const [file] = value(await f.folder.status()).files;
+      expect(file).toMatchObject({ status: "held", flag: "refused" });
+      expect(file?.reason).toContain("--use-item=Note.md");
+      expect(left.not_settled[0]?.reason).toContain(file?.reason);
+      expect(f.text()).toContain("mine, later\n");
+      const done = value(await f.folder.settleConflicts("item", "Note.md"));
+      expect(done).toMatchObject({ not_settled: [], exit: 0 });
+      await settledAs(f, "item");
+    },
+    TIMEOUT,
+  );
+
+  it.each([
+    [2, true],
+    [4, false],
+  ])(
+    "sends the text on the item's newer version where another writer changes it %s times as it is sent: settled %s",
+    async (times, settled) => {
+      const f = await inConflict(`again-${String(times)}`);
+      let left = times;
+      const changing: Instead = async (method, path) => {
+        const sent = method === "PATCH" && path.startsWith("/items/");
+        if (!sent || left === 0) return undefined;
+        left -= 1;
+        w.answerInstead(() => undefined);
+        await f.theirs({ body: `their text ${String(left)}\n` });
+        w.answerInstead(changing);
+        return undefined;
+      };
+      w.answerInstead(changing);
+      const done = value(await f.folder.settleConflicts("file", "Note.md"));
+      expect(done.settled.map(({ path }) => path)).toEqual(
+        settled ? ["Note.md"] : [],
+      );
+      expect(done.exit).toBe(settled ? 0 : 3);
+      w.answerInstead(() => undefined);
+      if (settled) return settledAs(f, "file");
+      expect(await edits(f)).toHaveLength(1);
+      expect(value(await f.folder.conflicts()).conflicts).toHaveLength(1);
+      expect(await f.item()).toMatchObject({ body: "their text 1\n" });
+      expect(f.text()).toContain("mine, later\n");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps no copy of the text while an earlier save has no answer",
+    async () => {
+      const f = await inConflict("unanswered");
+      f.save(["later", "last"]);
+      w.loseAnswers((method) => method === "PATCH");
+      await f.push();
+      const left = value(await f.folder.settleConflicts("item", "Note.md"));
+      expect(left).toMatchObject({ settled: [], exit: 3 });
+      expect(kept(f)).toEqual([]);
+      w.loseAnswers(() => false);
+      value(await f.folder.settleConflicts("item", "Note.md"));
+      await settledAs(f, "item", "mine, last\n");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "lists the text it kept where the file's directory was renamed, until the person discards it",
+    async () => {
+      const f = await inConflict("kept-moved");
+      const at = (name: string): string => join(f.folder.dir, name);
+      mkdirSync(at("Work"));
+      f.rename("Work/Note.md");
+      value(await f.folder.settleConflicts("item", "Work/Note.md"));
+      renameSync(at("Work"), at("Archive"));
+      await f.push(false);
+      const [text] = value(await f.folder.kept()).kept;
+      expect(text?.path).toMatch(/^Archive\/\.marfa-kept-/);
+      const { discarded } = value(await f.folder.discardKept());
+      expect(discarded).toEqual([text?.path]);
+      expect(readdirSync(at("Archive"))).toEqual(["Note.md"]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "goes on listing the text it kept where it is when the file's directory is copied",
+    async () => {
+      const f = await inConflict("kept-copied");
+      const at = (name: string): string => join(f.folder.dir, name);
+      mkdirSync(at("Work"));
+      f.rename("Work/Note.md");
+      value(await f.folder.settleConflicts("item", "Work/Note.md"));
+      const [before] = value(await f.folder.kept()).kept;
+      // The walk meets the copy first.
+      cpSync(at("Work"), at("A copy"), { recursive: true });
+      await f.push(false);
+      const listed = value(await f.folder.kept()).kept;
+      expect(listed.map(({ path }) => path)).toEqual([before?.path]);
+      const { discarded } = value(await f.folder.discardKept());
+      expect(discarded).toEqual([before?.path]);
+      expect(readdirSync(at("Work"))).toEqual(["Note.md"]);
+    },
+    TIMEOUT,
+  );
+
+  it.each([
+    ["item", "crash-after-text-kept"],
+    ["item", "crash-after-edits-let-go"],
+    ["file", "crash-after-edits-let-go"],
+  ] as const)(
+    "keeps the person's text where a settle stops, and settles when it is run again: the %s's, at %s",
+    async (text, at) => {
+      const f = await inConflict(`stopped-${text}-${at}`);
+      const stopped = await withFault(`${at}=Note.md`, () =>
+        f.folder.settleConflicts(text, "Note.md").catch(() => undefined),
+      );
+      expect(stopped?.ok ?? false).toBe(false);
+      expect(f.text()).toContain("mine, later\n");
+      const lets = at === "crash-after-edits-let-go";
+      expect(await edits(f)).toEqual(lets ? [] : held(2));
+      value(await f.folder.settleConflicts(text, "Note.md"));
+      await f.push(false);
+      expect(value(await f.folder.conflicts()).conflicts).toEqual([]);
+      expect([f.text(), ...kept(f)].join("\n")).toContain("mine, later\n");
+      expect(await f.item()).toMatchObject({
+        body: text === "item" ? "their text\n" : "mine, later\n",
+        notes: "theirs",
+      });
+    },
+    TIMEOUT,
+  );
+
+  it.each(choices)(
+    "is listed and settled through a binding: %s",
+    async (text) => {
+      const f = await inConflict(`bound-${text}`);
+      const device = await BindingDevice.start({
+        module: requireModule(),
+        store: join(f.folder.dir, "..", "binding.sqlite"),
+        url: w.url,
+        key: w.original.workingKey,
+        registry: join(f.folder.dir, "..", "folders.json"),
+      });
+      try {
+        const bound = device.folder(f.folder.dir);
+        expect(value(await bound.conflicts())).toMatchObject([
+          { path: "Note.md", item: f.id },
+        ]);
+        const done = value(await bound.settleConflicts(["Note.md"], text));
+        expect(done.notSettled).toEqual([]);
+        expect(done.settled).toMatchObject([{ path: "Note.md" }]);
+        const listed = value(await bound.kept()).map((file) => file.path);
+        expect(listed).toEqual(done.settled.flatMap((file) => file.kept ?? []));
+      } finally {
+        await device.close();
+      }
+      await settledAs(f, text);
     },
     TIMEOUT,
   );

@@ -567,3 +567,47 @@ fn a_folder_opened_at_an_origin_it_cannot_confirm_clears_nothing() {
         "{left:?}"
     );
 }
+
+fn changed_picture() -> (super::test_support::ScannedDir, Folder) {
+    let (dir, folder) = super::test_support::scanned_folder();
+    std::fs::write(dir.path().join("a.png"), [0x80; 8]).unwrap();
+    folder.scan().unwrap();
+    super::test_support::landed(&folder, "a.png");
+    answered(&folder, Verdict::Accepted, None);
+    folder.settle_answers().unwrap();
+    std::fs::write(dir.path().join("a.png"), [0x81; 8]).unwrap();
+    folder.scan().unwrap();
+    (dir, folder)
+}
+
+#[test]
+fn a_new_name_the_server_takes_leaves_a_pictures_refused_bytes_held() {
+    let (dir, folder) = changed_picture();
+    answered(&folder, Verdict::Refused, None);
+    folder.settle_answers().unwrap();
+    assert!(refused_in_status(&folder, "a.png"), "the witness");
+
+    std::fs::rename(dir.path().join("a.png"), dir.path().join("b.png")).unwrap();
+    folder.scan().unwrap();
+    let named = answered(&folder, Verdict::Accepted, None);
+    assert!(named.iter().any(|row| row.kind == WriteKind::UpdateItem));
+    folder.settle_answers().unwrap();
+    assert!(refused_in_status(&folder, "b.png"));
+}
+
+#[test]
+fn a_picture_waits_on_no_withdrawn_change() {
+    let (_dir, folder) = changed_picture();
+    let waits = || {
+        let conn = folder.core.conn().unwrap();
+        let bound = state::bound_at(&conn, "a.png").unwrap().unwrap();
+        bound.writes.queued.len()
+    };
+    folder.settle_answers().unwrap();
+    assert_eq!(waits(), 1, "the witness");
+    let conn = folder.core.conn().unwrap();
+    conn.execute("DELETE FROM queue", []).unwrap();
+    drop(conn);
+    folder.settle_answers().unwrap();
+    assert_eq!(waits(), 0);
+}

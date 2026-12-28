@@ -5630,7 +5630,7 @@ marfa folders unmatched [OPTIONS] <DIR>
 
 ### marfa folders kept
 
-List the files the directory keeps under a reserved name because a program might still write to them, and with `--discard` delete them. When a pull replaces or removes a file that a program holds open for writing, or one where Marfa cannot tell, it sets the old file aside under a name starting `.marfa-kept-`. Marfa deletes it once no program holds it, or, where it cannot tell, once it has been unchanged for 7 days. A file a program wrote to goes back to its path, and the next push sends what the program wrote; `--discard` puts such a file back too, in place of deleting it. One whose record Marfa could not read is deleted only while it holds the bytes Marfa set aside, and is listed still where it holds anything else. A discard that stopped part way leaves a record of the file it set aside, listed until Marfa proves that file gone from the directory it used; where it cannot, or cannot read the record, the list counts the file apart and says why, `--discard` leaves it, and `--forget` clears the record once Marfa can see that nothing is at its path. A file whose record names a place outside the directory is listed with no date, and Marfa, `--discard` and `--forget` leave it and its record as they are. With `--discard` or `--forget`, a watch holding the directory lets it go while this runs, and this is refused if the process holding the directory does not let it go within 10 seconds.
+List the files the directory keeps under a reserved name because a program might still write to them, and with `--discard` delete them. When a pull replaces or removes a file that a program holds open for writing, or one where Marfa cannot tell, it sets the old file aside under a name starting `.marfa-kept-`. Marfa deletes it once no program holds it, or, where it cannot tell, once it has been unchanged for 7 days. A file a program wrote to goes back to its path, and the next push sends what the program wrote; `--discard` puts such a file back too, in place of deleting it. One whose record Marfa could not read is deleted only while it holds the bytes Marfa set aside, and is listed still where it holds anything else. A discard that stopped part way leaves a record of the file it set aside, listed until Marfa proves that file gone from the directory it used; where it cannot, or cannot read the record, the list counts the file apart and says why, `--discard` leaves it, and `--forget` clears the record once Marfa can see that nothing is at its path. A file whose record names a place outside the directory is listed with no date, and Marfa, `--discard` and `--forget` leave it and its record as they are. The list also holds the text that `folders conflicts --use-item` kept, which only `--discard` deletes. With `--discard` or `--forget`, a watch holding the directory lets it go while this runs, and this is refused if the process holding the directory does not let it go within 10 seconds.
 
 ```text
 marfa folders kept [OPTIONS] <DIR>
@@ -5672,6 +5672,31 @@ marfa folders held [OPTIONS] <DIR>
 | `--keep <PATH>...` | Keep the items of these held files, by their paths in the directory. A subdirectory means every held file beneath it, and `.` every held file. |
 | `--write-back` | Write each kept file again at once where the folder's query holds its item. A file whose path another item's file took stays held. |
 | `--yes` | Confirm the trash without asking, for scripts. Without it, a trash asks at a terminal, and is refused with `--json` or anywhere else. |
+
+### marfa folders conflicts
+
+List the files in conflict, and choose the text each one takes.
+
+A file is in conflict when its item changed somewhere else too and Marfa can't keep both texts, as where the item's type requires its link. The item keeps the other text and the file keeps yours, and no change of the file is sent over the other text, until you choose.
+
+With `--use-item`, each named file takes its item's text, as the server holds it now. Marfa first keeps the file's own text under a name that starts with `.marfa-kept-`. `folders kept` lists it, and it stays until you delete it with `folders kept --discard`. `--use-item` also takes the path of a file in no conflict whose latest save was refused.
+
+With `--use-file`, each named file's text replaces its item's. Only what you changed is sent. Where Marfa can't tell which version you edited, it sends everything the file shows. If the item changed after you listed the file, your text replaces that change too, and the item's versions keep it.
+
+No other file changes. The command says why a file isn't settled, and exits 3 if one isn't or if a later push still has to finish one. A watch holding the directory lets it go while this runs.
+
+```text
+marfa folders conflicts [OPTIONS] <DIR>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<DIR>` | The directory. |
+
+| Option | Description |
+| --- | --- |
+| `--use-item <PATH>...` | Write its item's text to each of these files, by their paths in the directory. A subdirectory means every file in conflict beneath it, and `.` every one. |
+| `--use-file <PATH>...` | Send the text of each of these files to its item, by their paths in the directory. A subdirectory means every file in conflict beneath it, and `.` every one. |
 
 ### marfa folders forget
 
