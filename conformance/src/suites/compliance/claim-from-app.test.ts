@@ -11,6 +11,7 @@ import {
   readControls,
   visibleText,
 } from "../../utils/approval-form.js";
+import { serveClientDocuments } from "../../utils/client-documents.js";
 import { controlRequest } from "../../utils/control-request.js";
 import {
   FRESH_SERVER_TIMEOUT_MS,
@@ -22,7 +23,11 @@ import {
   connectMcp,
   toolNames,
 } from "../../utils/mcp.js";
-import { describedWords } from "../../utils/page-html.js";
+import {
+  appMarks,
+  describedWords,
+  visibleLines,
+} from "../../utils/page-html.js";
 import { runPageScript, scriptOf } from "../../utils/page-script.js";
 import { CALLBACK, pkce } from "../../utils/signed-in.js";
 import { tempFolder } from "../../utils/temp-folder.js";
@@ -49,6 +54,7 @@ interface Instance {
   code(): Promise<string>;
   ticket(): Promise<string>;
   advanceClock(ms: number): Promise<void>;
+  setFault(spec: string): Promise<void>;
   restart(): Promise<void>;
 }
 
@@ -71,9 +77,10 @@ async function withInstance(
   const control = async (
     path: string,
     body: unknown,
+    method: "POST" | "PUT" = "POST",
   ): Promise<Record<string, unknown>> => {
     const answer = await controlRequest(controlSocket, path, {
-      method: "POST",
+      method,
       body,
     });
     expect(answer.status, path).toBe(200);
@@ -90,6 +97,14 @@ async function withInstance(
         (await control("/_control/setup/ticket", {})).ticket as string,
       advanceClock: async (ms) => {
         await control("/_control/test/clock", { advance_ms: ms });
+      },
+      setFault: async (spec) => {
+        const at = spec.indexOf("=");
+        await control(
+          "/_control/test/faults",
+          { name: spec.slice(0, at), arg: spec.slice(at + 1) },
+          "PUT",
+        );
       },
       restart: async () => {
         await stopServer({ state });
@@ -282,12 +297,13 @@ async function claimThrough(
   instance: Instance,
   signIn: string,
   back: string,
+  connects: string,
 ): Promise<Response> {
   const codePage = await browser.get(signIn);
   expect(codePage.status).toBe(200);
   const codeHtml = await codePage.text();
   expect(visibleText(codeHtml)).toContain(CODE_PLACE);
-  expect(visibleText(codeHtml)).toContain(APP_CONNECTS);
+  expect(visibleText(codeHtml)).toContain(connects);
   expect(carried(codeHtml)).toEqual([back]);
 
   const exchanged = await browser.post("/setup/exchange", [
@@ -351,15 +367,25 @@ describe("claiming in the sign-in page an app opens", () => {
 
         const browser = new Browser(instance, "192.0.2.10");
         const signIn = location(await browser.get(request));
-        const back = new URL(signIn, instance.url).searchParams.get(
-          "return_to",
-        );
-        expect(back).toBe(request);
+        const back =
+          new URL(signIn, instance.url).searchParams.get("return_to") ?? "";
+        const goesOn = new URL(back, instance.url);
+        expect(goesOn.pathname).toBe("/oauth/authorize");
+        for (const [name, value] of new URL(request, instance.url)
+          .searchParams) {
+          expect(goesOn.searchParams.getAll(name), name).toEqual([value]);
+        }
         expect(new URL(signIn, instance.url).pathname).toBe("/auth/sign-in");
 
-        const claimed = await claimThrough(browser, instance, signIn, request);
+        const claimed = await claimThrough(
+          browser,
+          instance,
+          signIn,
+          back,
+          "Then claiming client can connect.",
+        );
         expect(claimed.status).toBe(303);
-        expect(location(claimed)).toBe(request);
+        expect(location(claimed)).toBe(back);
         expect(browser.holds("marfa_session")).toBe(true);
         expect(browser.holds("marfa_setup")).toBe(false);
 
@@ -416,7 +442,13 @@ describe("claiming in the sign-in page an app opens", () => {
         const signIn = await deviceSignIn(browser, flow);
         expect(signIn).toBe(throughSignIn(back));
 
-        const claimed = await claimThrough(browser, instance, signIn, back);
+        const claimed = await claimThrough(
+          browser,
+          instance,
+          signIn,
+          back,
+          APP_CONNECTS,
+        );
         expect(claimed.status).toBe(303);
         expect(location(claimed)).toBe(back);
         expect(browser.holds("marfa_session")).toBe(true);
@@ -561,58 +593,160 @@ async function pollDevice(
 }
 
 describe("the setup code page an app opens", () => {
+  const document = (name: string, redirect: string) => ({
+    client_name: name,
+    application_type: redirect.startsWith("https:") ? "web" : "native",
+    redirect_uris: [redirect],
+    grant_types: ["authorization_code"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+    scope: "core.note:read",
+  });
+
+  async function register(
+    instance: Instance,
+    name: string,
+    redirect: string,
+  ): Promise<string> {
+    const registered = await fetch(`${instance.url}/oauth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(document(name, redirect)),
+    });
+    expect(registered.status).toBe(201);
+    return ((await registered.json()) as { client_id: string }).client_id;
+  }
+
+  function requestFor(clientId: string, redirect: string): string {
+    return `/oauth/authorize?${new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: redirect,
+      state: "named",
+      scope: "core.note:read",
+      code_challenge: pkce().challenge,
+      code_challenge_method: "S256",
+    }).toString()}`;
+  }
+
+  async function setupPage(
+    instance: Instance,
+    clientId: string,
+    redirect: string,
+  ): Promise<string> {
+    const browser = new Browser(instance, "192.0.2.80");
+    const request = requestFor(clientId, redirect);
+    const page = await browser.get(location(await browser.get(request)));
+    expect(page.status).toBe(200);
+    return page.text();
+  }
+
   it(
-    "names an app beside the host it sends the person back to, marked unverified, and names no app that sends them to the loopback",
+    "names an unverified app with where it sends the person back to, an app on this device included",
     async () => {
       await withInstance({}, async (instance) => {
-        const signInFor = async (
-          name: string,
-          redirect: string,
-        ): Promise<string> => {
-          const registered = await fetch(`${instance.url}/oauth/register`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              client_name: name,
-              application_type: redirect === CALLBACK ? "native" : "web",
-              redirect_uris: [redirect],
-              grant_types: ["authorization_code"],
-              response_types: ["code"],
-              token_endpoint_auth_method: "none",
-              scope: "core.note:read",
-            }),
-          });
-          expect(registered.status).toBe(201);
-          const clientId = ((await registered.json()) as { client_id: string })
-            .client_id;
-          const browser = new Browser(instance, "192.0.2.80");
-          const request = `/oauth/authorize?${new URLSearchParams({
-            response_type: "code",
-            client_id: clientId,
-            redirect_uri: redirect,
-            state: "named",
-            scope: "core.note:read",
-            code_challenge: pkce().challenge,
-            code_challenge_method: "S256",
-          }).toString()}`;
-          const page = await browser.get(location(await browser.get(request)));
-          expect(page.status).toBe(200);
-          return visibleText(await page.text());
+        for (const [name, redirect, place] of [
+          ["Web Notes", "https://notes.example/callback", "notes.example"],
+          ["Mac Notes", "com.example.notes:/callback", "an app on this device"],
+          ["Local Notes", CALLBACK, "an app on this device"],
+        ] as const) {
+          const clientId = await register(instance, name, redirect);
+          const page = await setupPage(instance, clientId, redirect);
+          expect(visibleText(page)).toContain(`Then ${name} can connect.`);
+          expect(visibleText(page)).not.toContain(APP_CONNECTS);
+          expect(appMarks(page, name)).toEqual([
+            `Unverified: any app can use this name. It sends you back to ${place}.`,
+          ]);
+        }
+      });
+    },
+    BUDGET_MS,
+  );
+
+  it(
+    "names an app verified for its website when its document and every redirect are on that website",
+    async () => {
+      await withInstance({}, async (instance) => {
+        const documents = await serveClientDocuments(
+          instance,
+          "website.claim-from-app.example",
+        );
+        try {
+          const clientId = documents.publish({});
+          const { host, origin } = new URL(clientId);
+          const redirect = `${origin}/callback`;
+          documents.replace(clientId, document("Website Notes", redirect));
+          const page = await setupPage(instance, clientId, redirect);
+          expect(
+            visibleLines(page).some((line) =>
+              line.endsWith("Then Website Notes can connect."),
+            ),
+          ).toBe(true);
+          expect(appMarks(page, "Website Notes")).toEqual([
+            `Verified website: ${host}`,
+          ]);
+        } finally {
+          await documents.close();
+        }
+      });
+    },
+    BUDGET_MS,
+  );
+
+  it(
+    "names an app, and again after a wrong code, only for the request the person goes on to",
+    async () => {
+      await withInstance({}, async (instance) => {
+        const website = "https://next.example/callback";
+        const clientId = await register(instance, "Next Notes", website);
+        const browser = new Browser(instance, "192.0.2.82");
+        const signIn = new URL(
+          location(await browser.get(requestFor(clientId, website))),
+          instance.url,
+        );
+        const opened = async () =>
+          (await browser.get(`${signIn.pathname}${signIn.search}`)).text();
+        const wrongCode = async (html: string): Promise<string> => {
+          const answer = await browser.post("/setup/exchange", [
+            ...hiddenFields(html),
+            ["code", "WRONG-CODE-0000"],
+          ]);
+          expect(answer.status).toBe(401);
+          const page = await answer.text();
+          expect(describedWords(page, "code")).toEqual([WRONG_CODE]);
+          return page;
+        };
+        const named = (page: string) => {
+          expect(visibleText(page)).toContain("Then Next Notes can connect.");
+          expect(appMarks(page, "Next Notes")).toEqual([
+            "Unverified: any app can use this name. It sends you back to next.example.",
+          ]);
+        };
+        const other = await register(instance, "Other Notes", CALLBACK);
+        const elsewhere = requestFor(other, CALLBACK);
+        const unnamed = (page: string) => {
+          expect(visibleText(page)).not.toContain("Next Notes");
+          expect(appMarks(page, "Next Notes")).toEqual([]);
+          expect(visibleText(page)).toContain(APP_CONNECTS);
+          expect(carried(page)).toEqual([elsewhere]);
         };
 
-        const web = await signInFor(
-          "Web Notes",
-          "https://notes.example/callback",
-        );
-        expect(web).toContain(
-          "Then Web Notes (unverified, notes.example) can connect.",
-        );
-        expect(web).not.toContain(APP_CONNECTS);
+        // The witness: the page the instance sent the person to names the app.
+        const genuine = await opened();
+        named(genuine);
+        signIn.searchParams.set("return_to", elsewhere);
+        const swapped = await opened();
+        unnamed(swapped);
+        named(await wrongCode(genuine));
+        unnamed(await wrongCode(swapped));
 
-        const loopback = await signInFor("Local Notes", CALLBACK);
-        expect(loopback).not.toContain("Local Notes");
-        expect(loopback).not.toContain("(unverified");
-        expect(loopback).toContain(APP_CONNECTS);
+        const exchanged = await browser.post("/setup/exchange", [
+          ...hiddenFields(swapped),
+          ["code", await instance.code()],
+        ]);
+        expect(location(exchanged)).toBe(
+          `/setup?return_to=${encodeURIComponent(elsewhere)}`,
+        );
       });
     },
     BUDGET_MS,

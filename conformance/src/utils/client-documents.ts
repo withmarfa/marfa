@@ -22,7 +22,7 @@ export interface ClientDocuments {
  * certificate made here.
  */
 export async function serveClientDocuments(
-  server: FreshServer,
+  server: Pick<FreshServer, "setFault">,
   host: string,
 ): Promise<ClientDocuments> {
   const folder = tempFolder("marfa-client-documents-");

@@ -9,7 +9,7 @@ use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::auth::Visit;
 use crate::app::auth::return_to::encoded;
-use crate::app::oauth::authorize::sign_in_then;
+use crate::app::oauth::authorize::{sign_in_again, sign_in_then};
 use crate::app::oauth::device::{
     self, Answer as Answered, Blocked, CHECK_PATH as CHECK, CONSENT_PATH as CONSENT, Lookup,
     NotOpen,
@@ -99,13 +99,8 @@ fn to_sign_in(app: &App, typed: Option<&str>) -> Answer {
     redirect(StatusCode::FOUND, &sign_in_then(app, &back))
 }
 
-/// The sign-in page shows its form to a browser already signed in only under `prompt=login`.
-fn sign_in_again(app: &App, typed: &str) -> String {
-    format!("{}&prompt=login", sign_in_then(app, &check_page(typed)))
-}
-
 fn to_sign_in_again(app: &App, typed: &str) -> Answer {
-    redirect(StatusCode::FOUND, &sign_in_again(app, typed))
+    redirect(StatusCode::FOUND, &sign_in_again(app, &check_page(typed)))
 }
 
 fn signed_in(owner: Option<Caller>) -> Option<Caller> {
@@ -233,7 +228,8 @@ pub async fn answer(
     let answered = match device::answer(&app, &owner, typed, approve, post.clone()).await {
         Ok(answered) => answered,
         Err(refusal) => {
-            return sign_in_to_allow(refusal, &headers, &sign_in_again(&app, typed));
+            let again = sign_in_again(&app, &check_page(typed));
+            return sign_in_to_allow(refusal, &headers, &again);
         }
     };
     match answered {

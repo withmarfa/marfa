@@ -195,11 +195,7 @@ pub async fn claim(
     {
         let mut fields = body.form().await?;
         let return_to = take_return_to(&app, &mut fields);
-        return Ok(pages::claim_refused(
-            refusal,
-            Typed::of(&fields),
-            return_to,
-        )?);
+        return Ok(pages::claim_refused(&app, refusal, Typed::of(&fields), return_to).await?);
     }
     admitted?;
     let (mut fields, return_to) = if form {
@@ -214,7 +210,7 @@ pub async fn claim(
     let claimed = make_claim(&app, &headers, visit, fields, confirmation.as_deref()).await;
     let (owner, signed_in) = match claimed {
         Err(Stopped::Refused(refusal)) if browser && pages::wants_page(&headers) => {
-            return Ok(pages::claim_refused(&refusal, typed, return_to)?);
+            return Ok(pages::claim_refused(&app, &refusal, typed, return_to).await?);
         }
         claimed => claimed?,
     };

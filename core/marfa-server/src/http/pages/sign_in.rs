@@ -1,8 +1,10 @@
 use askama::Template;
 
+use super::mark::MarkShown;
 use super::messages::{self, too_many_attempts_for};
 use super::wait::Wait;
 use super::{Needs, Page, document, render_body};
+use crate::app::oauth::naming::AppNamed;
 use crate::app::refusal::Result;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -66,21 +68,13 @@ impl SignInProblem {
     }
 }
 
-pub(super) fn unverified(address: Option<&str>) -> String {
-    match address {
-        Some(address) => format!("unverified, {address}"),
-        None => "unverified".to_owned(),
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct SignIn {
     pub username: String,
     /// A path on the instance. The caller has already replaced anything else.
     pub return_to: String,
-    pub authorization: Option<String>,
-    pub app: Option<String>,
-    pub app_address: Option<String>,
+    pub asks_login: bool,
+    pub app: Option<AppNamed>,
     pub problem: Option<SignInProblem>,
     pub recovered: bool,
     pub passkeys: u64,
@@ -91,7 +85,7 @@ pub struct SignIn {
 #[template(path = "sign_in.html")]
 struct SignInBody<'a> {
     view: &'a SignIn,
-    unverified: String,
+    mark: Option<MarkShown>,
     problem_message: Option<String>,
     has_problem: bool,
     username_invalid: bool,
@@ -114,7 +108,7 @@ pub fn sign_in(view: &SignIn) -> Result<Page> {
         view.problem.map_or((false, false), SignInProblem::marks);
     let body = render_body(&SignInBody {
         view,
-        unverified: unverified(view.app_address.as_deref()),
+        mark: view.app.as_ref().map(|app| MarkShown::of(&app.mark)),
         problem_message: view.problem.map(SignInProblem::message),
         has_problem: view.problem.is_some(),
         username_invalid,

@@ -2262,7 +2262,7 @@ If a request that `keys-and-oauth/consent-recent-needed` refuses does not ask fo
 
 If a request that `keys-and-oauth/consent-recent-needed` refuses asks for HTML as `errors/html-page` reads `Accept`, then the server MUST answer a page whose Sign In link opens the sign-in form and, after a sign-in, returns the browser to the consent screen of the same authorization request.
 
-**Reason:** A browser posting the form without script has no dialog, so the link is its way to finish. The server builds the link from the authorization request it has verified, so a `return_to` added to the posted request does not decide where the link returns.
+**Reason:** A browser posting the form without script has no dialog, so the link is its way to finish.
 
 **Tests:** `compliance/recent-sign-in-consent.test.ts › offers a form posted without script from an old sign-in a Sign In link that returns to the same request, which the owner then approves`.
 
@@ -4500,21 +4500,75 @@ If `POST /auth/sign-in` or `POST /auth/passkeys/sign-in/options` carries an `Ori
 
 ## What the sign-in pages say
 
+### `keys-and-oauth/app-verified`
+
+Where an app's client ID is the `https` address of a client ID metadata document at a domain name, every redirect URI in the server's copy of that document is `https` on the client ID's origin, and the server fetched that copy within the last 24 hours, when the consent screen, the sign-in page or the setup code page names the app and the request that page leads to uses one of those redirect URIs, the server MUST mark it with the words `Verified website: ` and the client ID's host, an internationalized name in its `xn--` form, followed by a colon and the port where the port is not 443.
+
+**Reason:** Whoever publishes on that website published this name and receives the answer to the request. The mark does not say which program on the owner's computer asked, nor that the website is one person's.
+
+**Tests:** `compliance/unverified-apps.test.ts › is verified for its website on the consent page and the sign-in page when its document and every redirect are on that website`, `› loses the mark once its document was fetched more than a day ago and its website no longer answers`, `compliance/claim-from-app.test.ts › names an app verified for its website when its document and every redirect are on that website`.
+
+### `keys-and-oauth/app-verified-redirects`
+
+If the server's copy of an app's client ID metadata document lists a redirect URI that is not `https` on the client ID's origin, port included, then the server MUST NOT mark the app as verified.
+
+**Reason:** Any program on a computer can take an answer sent to the loopback or to a private-use scheme, and another host or port can belong to someone else.
+
+**Tests:** `compliance/unverified-apps.test.ts › is unverified when its document also lists a redirect %s`.
+
+### `keys-and-oauth/app-verified-old-copy`
+
+If the server fetched its copy of an app's client ID metadata document more than 24 hours ago, then the server MUST NOT mark the app as verified.
+
+**Reason:** An app keeps working from an old copy while its website does not answer, but the copy no longer shows what the website publishes, or whose it is.
+
+**Tests:** `compliance/unverified-apps.test.ts › loses the mark once its document was fetched more than a day ago and its website no longer answers`.
+
+### `keys-and-oauth/app-mark-apart`
+
+When a page marks an app as verified or unverified, the server MUST show the mark on a line of its own that holds no part of the app's name.
+
+**Reason:** An app picks its own name, which can hold the words of the mark.
+
+**Tests:** `compliance/unverified-apps.test.ts › cannot write the mark itself, whatever name it picks`.
+
+### `keys-and-oauth/app-sends-back`
+
+When the consent screen, the sign-in page or the setup code page marks an app as unverified, the server MUST say beside the mark where the request's own redirect URI sends the person: an app on this device for one on the loopback or in a private-use scheme, and otherwise the redirect URI's host, followed by a colon and the port where the port is not 443.
+
+**Reason:** An app can list a website it has nothing to do with, so only the redirect URI this request uses says who receives the answer.
+
+**Tests:** `compliance/unverified-apps.test.ts › is said to send the person where this request goes, not to a website it also lists`, `› is marked unverified on the consent page, with where the request sends the person`, `› is marked unverified on the sign-in page, with where the request sends the person`, `compliance/claim-from-app.test.ts › names an unverified app with where it sends the person back to, an app on this device included`.
+
+### `keys-and-oauth/app-other-places`
+
+When the consent screen or the device approval page marks as unverified a native app that has a client ID metadata document or is registered for the authorization code grant, the server MUST name on it, apart from the mark, each place other than where the request's own redirect URI sends the person that a redirect URI the app registered sends them to, in the form `keys-and-oauth/app-sends-back` gives a place.
+
+**Reason:** An approval covers every redirect URI the app registered (`keys-and-oauth/consent-new-redirect`), so a place left out could receive a later answer without the owner having seen it. An app that registered itself without the authorization code grant can never ask to be answered at one, but a document can add the grant later, under the same approval. A web client's are all named by `keys-and-oauth/consent-names-page` and `keys-and-oauth/device-names-page`.
+
+**Tests:** `compliance/unverified-apps.test.ts › is said to have every other place its approval covers, each once, on the consent page and the device approval page`, `› is said to have no place on the device approval page when it registered itself without the authorization code grant`.
+
+### `keys-and-oauth/app-verified-not-reviewed`
+
+When the consent screen marks an app as verified, the server MUST say on it that the app's name comes from the website and that Marfa has not reviewed the app.
+
+**Tests:** `compliance/unverified-apps.test.ts › is verified for its website on the consent page and the sign-in page when its document and every redirect are on that website`.
+
 ### `keys-and-oauth/caution-consent`
 
-When the consent screen names an app, the server MUST mark the name, beside it, as unverified.
+When the consent screen names an app that `keys-and-oauth/app-verified` does not mark as verified, the server MUST mark it with the words `Unverified: any app can use this name.`
 
 **Reason:** Registration needs no credential, so any program can pick any name.
 
-**Tests:** `compliance/unverified-apps.test.ts › is marked unverified beside its name on the consent page`.
+**Tests:** `compliance/unverified-apps.test.ts › is marked unverified on the consent page, with where the request sends the person`, `› is unverified when it registered itself, though every redirect is on one website`, `› is unverified when its document also lists a redirect %s`.
 
 ### `keys-and-oauth/caution-device`
 
-When the device approval page names an app, the server MUST mark the name, beside it, as unverified.
+When the device approval page names an app, the server MUST mark it with the words `Unverified: any app can use this name.`, whether or not another page marks the same app as verified.
 
-**Reason:** The device flow is where a code from a stranger is likeliest to be typed in, and a caution on one page and not the other leaves the second as the way round the first.
+**Reason:** A device code has no redirect URI, so nothing shows who receives the access, and the device flow is where a code from a stranger is likeliest to be typed in.
 
-**Tests:** `compliance/unverified-apps.test.ts › is marked unverified beside its name on the device approval page`.
+**Tests:** `compliance/unverified-apps.test.ts › is marked unverified on the device approval page, an app its website verifies on the consent page included`.
 
 ### `keys-and-oauth/consent-names-page`
 
@@ -4538,6 +4592,14 @@ While an instance has an owner, when a sign-in through the form fails, the serve
 
 **Tests:** `compliance/sign-in-surface.test.ts › returns the typed username after a wrong password, and never the password`.
 
+### `keys-and-oauth/sign-in-prompt-kept`
+
+While an instance has an owner, when a sign-in with a password or a passkey fails on a sign-in page opened with `prompt=login`, the server MUST send the browser back to the sign-in page with `prompt=login`.
+
+**Reason:** A browser that holds a session is otherwise told that it is signed in, with no form and no word of the failure.
+
+**Tests:** `compliance/sign-in-surface.test.ts › keeps asking for the password after a wrong one where a signed-in browser was asked to sign in again`, `compliance/page-script.decision.test.ts › keeps the page asking for a sign-in where it was asked for again`.
+
 ### `keys-and-oauth/sign-in-username-shown`
 
 While an instance has an owner, when the sign-in page is opened carrying a username, the server MUST show that username in the username field.
@@ -4554,27 +4616,35 @@ The server MUST NOT carry a typed password in the sign-in form's redirect or sho
 
 ### `keys-and-oauth/sign-in-names-app`
 
-While an instance has an owner, when an authorization the instance signed, whose window is open, sends a person to the sign-in page, the server MUST name the app on it.
+While an instance has an owner, when the `return_to` of the sign-in page is an authorization request the instance signed, whose window is open, the server MUST name on it the app that request is for, and again on the page a failed sign-in leads to.
 
 **Reason:** A person signing in for an app should be able to see which app it is.
 
-**Tests:** `compliance/sign-in-surface.test.ts › names the app an authorization sent the person for, and no app for a link edited after signing`.
+**Tests:** `compliance/sign-in-surface.test.ts › names the app an authorization sent the person for, and no app for a link edited after signing`, `compliance/unverified-apps.test.ts › is named on the sign-in page, and again after a wrong password, only for the request the person goes on to`.
+
+### `keys-and-oauth/sign-in-app-elsewhere`
+
+If the address of the sign-in page carries an authorization request the instance signed anywhere but in `return_to`, then the server MUST NOT name that request's app for it.
+
+**Reason:** `return_to` is where the browser goes once the person signs in, so the app named is the one the person goes on to.
+
+**Tests:** `compliance/unverified-apps.test.ts › is named on the sign-in page, and again after a wrong password, only for the request the person goes on to`.
 
 ### `keys-and-oauth/sign-in-unverified-mark`
 
-When the sign-in page names an app, the server MUST mark the name unverified beside it.
+When the sign-in page names an app that `keys-and-oauth/app-verified` does not mark as verified, the server MUST mark it with the words `Unverified: any app can use this name.`
 
 **Reason:** The name is as unvetted on the page before the sign-in as on the page after it, and the mark says so where the person reads the name.
 
-**Tests:** `compliance/sign-in-surface.test.ts › names the app an authorization sent the person for, and no app for a link edited after signing`, `compliance/unverified-apps.test.ts › is marked unverified beside its name on the sign-in page`.
+**Tests:** `compliance/sign-in-surface.test.ts › names the app an authorization sent the person for, and no app for a link edited after signing`, `compliance/unverified-apps.test.ts › is marked unverified on the sign-in page, with where the request sends the person`, `› is unverified when it registered itself, though every redirect is on one website`.
 
 ### `keys-and-oauth/sign-in-unsigned-no-app`
 
-When the sign-in page is opened by a request that is not an authorization the instance signed, a link edited after it was signed or one carrying no signature included, the server MUST name no app.
+If the `return_to` of the sign-in page is not an authorization request the instance signed, one edited after it was signed or carrying no signature included, then the server MUST name no app.
 
 **Reason:** The name is whatever the app registered under, so one taken from an unsigned request would put a stranger's words on a page the real instance serves.
 
-**Tests:** `compliance/sign-in-surface.test.ts › names the app an authorization sent the person for, and no app for a link edited after signing`.
+**Tests:** `compliance/sign-in-surface.test.ts › names the app an authorization sent the person for, and no app for a link edited after signing`, `compliance/unverified-apps.test.ts › is named on the sign-in page, and again after a wrong password, only for the request the person goes on to`.
 
 ### `keys-and-oauth/signed-in-page`
 

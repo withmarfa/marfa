@@ -791,14 +791,11 @@ describe("approving an app", () => {
     );
     const added = new URL(url);
     added.searchParams.append("return_to", "https://elsewhere.example/");
-    const pointed = await signInThrough(
-      await signInLinkOf(
-        await decision(added, stale, scope.split(" "), BROWSER),
-      ),
-      stale,
+    const unverified = await decision(added, stale, scope.split(" "), BROWSER);
+    expect(unverified.status).toBe(400);
+    expect(await unverified.text()).toContain(
+      "Marfa couldn’t check this request",
     );
-    expect(pointed.location.origin).toBe(new URL(server.apiUrl).origin);
-    expect(pointed.location.pathname).toBe("/auth/consent");
     const { cookie, location } = await signInThrough(link, stale);
     expect(location.pathname).toBe("/auth/consent");
     expect([...location.searchParams]).toEqual([...url.searchParams]);

@@ -1,11 +1,18 @@
-import { postSignInForm, signInOutcome } from "../../client/owner-session.js";
+import { readControls, readRows } from "../../utils/approval-form.js";
 import {
-  readControls,
-  readRows,
-  visibleText,
-} from "../../utils/approval-form.js";
+  serveClientDocuments,
+  type ClientDocuments,
+} from "../../utils/client-documents.js";
 import { checkDeviceCode } from "../../utils/device-check.js";
-import { TEST_OWNER as OWNER } from "../../utils/target.js";
+import {
+  appMarks,
+  pageField,
+  pageFields,
+  visibleLines,
+  visibleText,
+} from "../../utils/page-html.js";
+import { approveAsDrawn, signIn } from "../../utils/signed-in.js";
+import { TEST_OWNER } from "../../utils/target.js";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import {
   bootFreshServer,
@@ -17,9 +24,15 @@ import {
 let server: FreshServer | undefined;
 let origin: string;
 let cookie: string;
+let documents: ClientDocuments | undefined;
 
 const CALLBACK = "http://127.0.0.1:9/callback";
-const SIGN_IN_CAUTION = "(unverified";
+const UNVERIFIED = "Unverified: any app can use this name.";
+const BACK_TO_THE_DEVICE = "It sends you back to an app on this device.";
+const NOT_REVIEWED =
+  "The app’s name comes from this website. Marfa hasn’t reviewed the app.";
+const HOST = "website.marked-apps.example";
+const DAY_MS = 24 * 60 * 60_000;
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 
 beforeAll(async () => {
@@ -29,16 +42,12 @@ beforeAll(async () => {
   );
   const { issuer } = (await discovery.json()) as { issuer: string };
   origin = new URL(issuer).origin;
-  const signedIn = await postSignInForm(server.apiUrl, origin, OWNER);
-  expect(signInOutcome(signedIn)).toBe("signed_in");
-  const session = /(?:^|,\s*)([\w.-]*marfa_session=[^;]+)/.exec(
-    signedIn.headers.get("set-cookie") ?? "",
-  )?.[1];
-  expect(session, "sign-in set no session cookie").toBeTruthy();
-  cookie = session!;
+  cookie = await signIn(server, origin);
+  documents = await serveClientDocuments(server, HOST);
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
+  await documents?.close();
   await server?.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
@@ -49,6 +58,7 @@ interface Registered {
 async function register(
   name: string,
   grantTypes: string[],
+  redirects: string[] = [CALLBACK],
 ): Promise<Registered> {
   const response = await fetch(`${server!.apiUrl}/oauth/register`, {
     method: "POST",
@@ -56,7 +66,7 @@ async function register(
     body: JSON.stringify({
       client_name: name,
       application_type: "native",
-      redirect_uris: [CALLBACK],
+      redirect_uris: redirects,
       grant_types: grantTypes,
       response_types: grantTypes.includes("authorization_code") ? ["code"] : [],
       token_endpoint_auth_method: "none",
@@ -67,11 +77,15 @@ async function register(
   return { clientId: body.client_id };
 }
 
-function authorizeUrl(clientId: string, scope = "core.note:read"): string {
+function authorizeUrl(
+  clientId: string,
+  scope = "core.note:read",
+  redirect = CALLBACK,
+): string {
   return `${server!.apiUrl}/oauth/authorize?${new URLSearchParams({
     response_type: "code",
     client_id: clientId,
-    redirect_uri: CALLBACK,
+    redirect_uri: redirect,
     scope,
     state: "unverified-apps",
     code_challenge: "0123456789012345678901234567890123456789012",
@@ -88,25 +102,68 @@ async function sentTo(response: Response): Promise<URL> {
   return new URL(where ?? "", server!.apiUrl);
 }
 
-async function consentPage(clientId: string, scope?: string): Promise<string> {
-  const authorize = await fetch(authorizeUrl(clientId, scope), {
+async function consentUrl(
+  clientId: string,
+  scope?: string,
+  redirect?: string,
+): Promise<URL> {
+  const authorize = await fetch(authorizeUrl(clientId, scope, redirect), {
     redirect: "manual",
     headers: { cookie },
   });
   const consent = await sentTo(authorize);
   expect(consent.pathname).toBe("/auth/consent");
+  return consent;
+}
+
+async function consentPage(
+  clientId: string,
+  scope?: string,
+  redirect?: string,
+): Promise<string> {
+  const consent = await consentUrl(clientId, scope, redirect);
   const page = await fetch(consent, { headers: { cookie } });
   expect(page.status).toBe(200);
   return page.text();
 }
 
-async function signInPage(clientId: string): Promise<string> {
-  const authorize = await fetch(authorizeUrl(clientId), { redirect: "manual" });
+async function signInUrl(clientId: string, redirect?: string): Promise<URL> {
+  const authorize = await fetch(authorizeUrl(clientId, undefined, redirect), {
+    redirect: "manual",
+  });
   const signIn = await sentTo(authorize);
   expect(signIn.pathname).toBe("/auth/sign-in");
-  const page = await fetch(signIn);
+  return signIn;
+}
+
+async function pageAt(url: URL): Promise<string> {
+  const page = await fetch(url);
   expect(page.status).toBe(200);
   return page.text();
+}
+
+async function signInPage(
+  clientId: string,
+  redirect?: string,
+): Promise<string> {
+  return pageAt(await signInUrl(clientId, redirect));
+}
+
+async function sendSignInForm(html: string, password: string): Promise<URL> {
+  const answer = await fetch(`${server!.apiUrl}/auth/sign-in`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin },
+    body: new URLSearchParams([
+      ...pageFields(html)
+        .filter(({ type }) => type === "hidden")
+        .map(({ name, value }): [string, string] => [name, value ?? ""]),
+      ["username", TEST_OWNER.username],
+      ["password", password],
+    ]),
+  });
+  expect(answer.status).toBe(302);
+  return new URL(answer.headers.get("location") ?? "", server!.apiUrl);
 }
 
 async function deviceApprovalPage(
@@ -129,24 +186,335 @@ async function deviceApprovalPage(
   return page.text();
 }
 
+interface Published {
+  clientId: string;
+  website: string;
+  back: string;
+}
+
+function placesLines(page: string): string[] {
+  return visibleLines(page).filter((line) => line.includes("lets it send you"));
+}
+
+function publish(
+  from: ClientDocuments,
+  name: string,
+  others: string[] = [],
+  grantTypes: string[] = ["authorization_code"],
+): Published {
+  const document = (back: string[]) => ({
+    client_name: name,
+    application_type: "native",
+    redirect_uris: back,
+    grant_types: grantTypes,
+    response_types: grantTypes.includes("authorization_code") ? ["code"] : [],
+    token_endpoint_auth_method: "none",
+    scope: "core.note:read",
+  });
+  const clientId = from.publish(document([]));
+  const { host: website, origin: own } = new URL(clientId);
+  const back = `${own}/callback`;
+  from.replace(clientId, document([...others, back]));
+  return { clientId, website, back };
+}
+
 describe("an app a person approves", () => {
-  it("is marked unverified beside its name on the consent page", async () => {
+  it("is marked unverified on the consent page, with where the request sends the person", async () => {
     const app = await register("Consent App", ["authorization_code"]);
-    const page = visibleText(await consentPage(app.clientId));
-    expect(page).toMatch(/Consent App \(unverified[,)]/);
+    const page = await consentPage(app.clientId);
+    expect(visibleLines(page)).toContain("Allow Consent App?");
+    expect(appMarks(page, "Consent App")).toEqual([
+      `${UNVERIFIED} ${BACK_TO_THE_DEVICE}`,
+    ]);
   });
 
-  it("is marked unverified beside its name on the sign-in page", async () => {
+  it("is marked unverified on the sign-in page, with where the request sends the person", async () => {
     const app = await register("Sign-In App", ["authorization_code"]);
-    const page = visibleText(await signInPage(app.clientId));
-    expect(page).toContain("Sign-In App");
-    expect(page).toContain(SIGN_IN_CAUTION);
+    const page = await signInPage(app.clientId);
+    expect(visibleLines(page)).toContain(
+      "Sign-In App wants to connect to your Marfa.",
+    );
+    expect(appMarks(page, "Sign-In App")).toEqual([
+      `${UNVERIFIED} ${BACK_TO_THE_DEVICE}`,
+    ]);
   });
 
-  it("is marked unverified beside its name on the device approval page", async () => {
+  it("is marked unverified on the device approval page, an app its website verifies on the consent page included", async () => {
     const app = await register("Device App", [DEVICE_GRANT]);
-    const page = visibleText(await deviceApprovalPage(app));
-    expect(page).toMatch(/Device App \(unverified[,)]/);
+    const page = await deviceApprovalPage(app);
+    expect(visibleLines(page)).toContain(
+      "Device App wants to connect to your Marfa.",
+    );
+    expect(appMarks(page, "Device App")).toEqual([UNVERIFIED]);
+
+    const published = publish(documents!, "Both Ways App", undefined, [
+      "authorization_code",
+      DEVICE_GRANT,
+    ]);
+    const { clientId, website, back } = published;
+    expect(
+      appMarks(await consentPage(clientId, undefined, back), "Both Ways App"),
+    ).toEqual([`Verified website: ${website} ${NOT_REVIEWED}`]);
+    expect(
+      appMarks(await deviceApprovalPage({ clientId }), "Both Ways App"),
+    ).toEqual([UNVERIFIED]);
+  });
+
+  it("is verified for its website on the consent page and the sign-in page when its document and every redirect are on that website", async () => {
+    const { clientId, website, back } = publish(documents!, "Website App");
+    expect(website).toMatch(new RegExp(`^${HOST}:\\d+$`));
+    const consent = await consentPage(clientId, undefined, back);
+    expect(visibleLines(consent)).toContain("Allow Website App?");
+    expect(appMarks(consent, "Website App")).toEqual([
+      `Verified website: ${website} ${NOT_REVIEWED}`,
+    ]);
+    const signInHtml = await signInPage(clientId, back);
+    expect(appMarks(signInHtml, "Website App")).toEqual([
+      `Verified website: ${website}`,
+    ]);
+    for (const page of [consent, signInHtml]) {
+      expect(page).not.toContain("sends you back");
+    }
+  });
+
+  it.each([
+    ["in a private-use scheme", "com.example.notes:/callback"],
+    ["on the loopback", CALLBACK],
+    ["on another host", "https://elsewhere.example/callback"],
+    ["on another port", `https://${HOST}/callback`],
+  ])(
+    "is unverified when its document also lists a redirect %s",
+    async (_, other) => {
+      const { clientId, website, back } = publish(documents!, "Mixed App", [
+        other,
+      ]);
+      const marked = [`${UNVERIFIED} It sends you back to ${website}.`];
+      expect(
+        appMarks(await consentPage(clientId, undefined, back), "Mixed App"),
+      ).toEqual(marked);
+      expect(appMarks(await signInPage(clientId, back), "Mixed App")).toEqual(
+        marked,
+      );
+    },
+  );
+
+  it("is unverified when it registered itself, though every redirect is on one website", async () => {
+    const back = `https://${HOST}/callback`;
+    const app = await register(
+      "Registered App",
+      ["authorization_code"],
+      [back],
+    );
+    const marked = [`${UNVERIFIED} It sends you back to ${HOST}.`];
+    expect(
+      appMarks(
+        await consentPage(app.clientId, undefined, back),
+        "Registered App",
+      ),
+    ).toEqual(marked);
+    expect(
+      appMarks(await signInPage(app.clientId, back), "Registered App"),
+    ).toEqual(marked);
+  });
+
+  it("is said to send the person where this request goes, not to a website it also lists", async () => {
+    const website = "https://trusted.example/callback";
+    const app = await register(
+      "Borrowing App",
+      ["authorization_code"],
+      [website, CALLBACK, "com.example.borrowing:/callback"],
+    );
+    const marks = async (redirect: string) =>
+      appMarks(
+        await consentPage(app.clientId, undefined, redirect),
+        "Borrowing App",
+      );
+    // The witness: the same app's request to the website names it.
+    expect(await marks(website)).toEqual([
+      `${UNVERIFIED} It sends you back to trusted.example.`,
+    ]);
+    for (const redirect of [CALLBACK, "com.example.borrowing:/callback"]) {
+      expect(await marks(redirect)).toEqual([
+        `${UNVERIFIED} ${BACK_TO_THE_DEVICE}`,
+      ]);
+    }
+  });
+
+  it("is said to have every other place its approval covers, each once, on the consent page and the device approval page", async () => {
+    const website = "https://first.example/callback";
+    const app = await register(
+      "Many Places App",
+      ["authorization_code", DEVICE_GRANT],
+      [
+        CALLBACK,
+        website,
+        "https://first.example/other",
+        "com.example.places:/callback",
+        "https://second.example:8443/callback",
+      ],
+    );
+    expect(placesLines(await consentPage(app.clientId))).toEqual([
+      "Allowing it also lets it send you to first.example and second.example:8443.",
+    ]);
+    expect(
+      placesLines(await consentPage(app.clientId, undefined, website)),
+    ).toEqual([
+      "Allowing it also lets it send you to second.example:8443 and an app on this device.",
+    ]);
+    expect(placesLines(await deviceApprovalPage(app))).toEqual([
+      "Allowing it also lets it send you to first.example, second.example:8443 and an app on this device.",
+    ]);
+
+    const hosts = Array.from({ length: 9 }, (_, n) => `site-${n}.example`);
+    const full = await register(
+      "Ten Places App",
+      ["authorization_code"],
+      [CALLBACK, ...hosts.map((host) => `https://${host}/callback`)],
+    );
+    const lines = visibleLines(await consentPage(full.clientId));
+    expect(lines.filter((line) => /^site-\d\.example$/.test(line))).toEqual(
+      hosts,
+    );
+
+    const single = await register("One Place App", ["authorization_code"]);
+    expect(placesLines(await consentPage(single.clientId))).toEqual([]);
+  });
+
+  it("is said to have no place on the device approval page when it registered itself without the authorization code grant", async () => {
+    const website = "https://unreachable.example/callback";
+    const places = async (grantTypes: string[]) => {
+      const app = await register("Device Places App", grantTypes, [
+        website,
+        CALLBACK,
+      ]);
+      return placesLines(await deviceApprovalPage(app));
+    };
+    // The witness: the same app with the grant.
+    expect(await places(["authorization_code", DEVICE_GRANT])).toEqual([
+      "Allowing it also lets it send you to unreachable.example and an app on this device.",
+    ]);
+    expect(await places([DEVICE_GRANT])).toEqual([]);
+
+    // A document can add the grant later, under the same approval.
+    const documented = publish(
+      documents!,
+      "Documented Device App",
+      [CALLBACK],
+      [DEVICE_GRANT],
+    );
+    expect(placesLines(await deviceApprovalPage(documented))).toEqual([
+      `Its details come from ${HOST}. Allowing it also lets it send you to ${documented.website} and an app on this device.`,
+    ]);
+  });
+
+  it("cannot write the mark itself, whatever name it picks", async () => {
+    const name = `Notes (Verified website: ${HOST})`;
+    const app = await register(name, ["authorization_code", DEVICE_GRANT]);
+    const marked = `${UNVERIFIED} ${BACK_TO_THE_DEVICE}`;
+    const consent = await consentPage(app.clientId);
+    expect(visibleLines(consent)).toContain(`Allow ${name}?`);
+    expect(appMarks(consent, name)).toEqual([marked]);
+    expect(appMarks(await signInPage(app.clientId), name)).toEqual([marked]);
+    expect(appMarks(await deviceApprovalPage(app), name)).toEqual([UNVERIFIED]);
+  });
+
+  it("is named on the sign-in page, and again after a wrong password, only for the request the person goes on to", async () => {
+    const { clientId, website, back } = publish(documents!, "Next App");
+    const verified = [`Verified website: ${website}`];
+    const signIn = await signInUrl(clientId, back);
+    // The witness: the page the instance sent the person to names the app.
+    const genuine = await pageAt(signIn);
+    expect(appMarks(genuine, "Next App")).toEqual(verified);
+    const retried = await sendSignInForm(genuine, "not the password");
+    const again = await pageAt(retried);
+    expect(retried.searchParams.get("error")).toBe("invalid_credentials");
+    expect(appMarks(again, "Next App")).toEqual(verified);
+    const landed = await sendSignInForm(again, TEST_OWNER.password);
+    expect(landed.pathname).toBe("/oauth/authorize");
+    expect(landed.searchParams.get("client_id")).toBe(clientId);
+    expect(landed.searchParams.get("redirect_uri")).toBe(back);
+
+    const request = signIn.searchParams.get("return_to") ?? "";
+    const other = await register("Other App", ["authorization_code"]);
+    const pathOf = (url: URL) => `${url.pathname}${url.search}`;
+    const edited = (name: string, value: string) => {
+      const url = new URL(request, server!.apiUrl);
+      url.searchParams.set(name, value);
+      return pathOf(url);
+    };
+    const otherRequest = pathOf(new URL(authorizeUrl(other.clientId)));
+    for (const elsewhere of [
+      otherRequest,
+      edited("client_id", other.clientId),
+      edited("redirect_uri", CALLBACK),
+      edited("scope", "core.note:write"),
+      edited("state", "another"),
+      "/auth/device/check?user_code=ABCD-EFGH",
+      `https://elsewhere.example${request}`,
+    ]) {
+      const swapped = new URL(signIn);
+      swapped.searchParams.set("return_to", elsewhere);
+      const signed = new URL(request, server!.apiUrl).search;
+      const beside = new URL(`/auth/sign-in${signed}`, server!.apiUrl);
+      beside.searchParams.set("authorization", signed.slice(1));
+      beside.searchParams.set("return_to", elsewhere);
+      for (const address of [swapped, beside]) {
+        const page = await pageAt(address);
+        expect(visibleText(page), elsewhere).not.toContain("Next App");
+        expect(appMarks(page, "Next App"), elsewhere).toEqual([]);
+        expect(pageField(page, "password"), elsewhere).toBeDefined();
+      }
+    }
+
+    const swapped = new URL(signIn);
+    swapped.searchParams.set("return_to", otherRequest);
+    const refused = await sendSignInForm(
+      await pageAt(swapped),
+      "not the password",
+    );
+    expect(refused.searchParams.get("error")).toBe("invalid_credentials");
+    const redrawn = await pageAt(refused);
+    expect(visibleText(redrawn)).not.toContain("Next App");
+    expect(pathOf(await sendSignInForm(redrawn, TEST_OWNER.password))).toBe(
+      otherRequest,
+    );
+  });
+
+  it("loses the mark once its document was fetched more than a day ago and its website no longer answers", async () => {
+    const site = await serveClientDocuments(
+      server!,
+      "gone.marked-apps.example",
+    );
+    const { clientId, website, back } = publish(site, "Gone App");
+    const marks = async () => [
+      ...appMarks(
+        await consentPage(clientId, "core.task:read", back),
+        "Gone App",
+      ),
+      ...appMarks(await signInPage(clientId, back), "Gone App"),
+    ];
+    try {
+      // Approved, because an app with no approval is removed before its document is a day old.
+      const asked = await consentUrl(clientId, undefined, back);
+      const approved = await approveAsDrawn(server!, origin, cookie, asked);
+      expect(approved?.searchParams.get("code")).toBeTruthy();
+      expect(await marks()).toEqual([
+        `Verified website: ${website} ${NOT_REVIEWED}`,
+        `Verified website: ${website}`,
+      ]);
+    } finally {
+      await site.close();
+    }
+    await server!.advanceClock(DAY_MS - 60 * 60_000);
+    cookie = await signIn(server!, origin);
+    expect(await marks()).toEqual([
+      `Verified website: ${website} ${NOT_REVIEWED}`,
+      `Verified website: ${website}`,
+    ]);
+    await server!.advanceClock(2 * 60 * 60_000);
+    cookie = await signIn(server!, origin);
+    const marked = `${UNVERIFIED} It sends you back to ${website}.`;
+    expect(await marks()).toEqual([marked, marked]);
   });
 });
 
