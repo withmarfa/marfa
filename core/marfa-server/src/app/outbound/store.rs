@@ -189,7 +189,7 @@ fn client(
     connect_timeout: Duration,
     names: Names,
 ) -> Result<reqwest::Client, Box<dyn Error + Send + Sync>> {
-    let tls = marfa_tls::client_config(&[b"h2", b"http/1.1"])?;
+    let tls = marfa_tls::client_config(&[b"h2", b"http/1.1"], connect_timeout)?;
     // No total limit: every call is bounded where it is made, and a transfer may be large.
     let client = reqwest::Client::builder()
         .tls_backend_preconfigured(tls)

@@ -6,9 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use ureq::Agent;
-use ureq::unversioned::transport::{
-    Buffers, ConnectionDetails, Connector, DefaultConnector, NextTimeout, Transport,
-};
+use ureq::unversioned::transport::{Buffers, ConnectionDetails, Connector, NextTimeout, Transport};
 use url::Url;
 
 use crate::contract::CONTRACT_VERSION;
@@ -31,6 +29,10 @@ fn connection_refused(cause: &(dyn std::error::Error + 'static)) -> bool {
         };
         kind == Some(std::io::ErrorKind::ConnectionRefused)
     })
+}
+
+fn certificate_unchecked(cause: &ureq::Error) -> bool {
+    matches!(cause, ureq::Error::Io(error) if error.get_ref().is_some_and(|cause| cause.is::<marfa_tls::Unchecked>()))
 }
 
 /// The page asked of the item listing (`search-and-filters/limit-listing`).
@@ -303,7 +305,7 @@ impl Agents {
         builder: impl Fn() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope>,
     ) -> Result<Self, CoreError> {
         let follow_none = |builder: ureq::config::ConfigBuilder<ureq::typestate::AgentScope>| {
-            with_provider(builder.max_redirects(0).build()).map(Agent::from)
+            with_provider(builder.max_redirects(0).build()).map(marfa_tls::agent)
         };
         Ok(Self {
             proxied: follow_none(builder())?,
@@ -751,7 +753,7 @@ impl Http {
             url,
         )
         .build();
-        Self::with_connector(url, key, config, DefaultConnector::default)
+        Self::with_connector(url, key, config, marfa_tls::connector)
     }
 
     /// Reaches the server through a caller-supplied connector, retaining the contract and response checks.
@@ -1281,6 +1283,7 @@ impl Http {
             cause,
             ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect)
         ) || connection_refused(&cause)
+            || certificate_unchecked(&cause)
         {
             return self.unreached(cause);
         }
@@ -3122,8 +3125,7 @@ mod tests {
     #[test]
     fn a_configuration_with_no_tls_provider_is_refused() {
         let url = "https://127.0.0.1:9";
-        let with =
-            |config| Http::with_connector(url, "marfa_k1_key", config, DefaultConnector::default);
+        let with = |config| Http::with_connector(url, "marfa_k1_key", config, marfa_tls::connector);
         assert!(with(marfa_tls::agent_config().build()).is_ok());
         assert!(matches!(
             with(ureq::config::Config::default()),
@@ -4601,6 +4603,20 @@ mod tests {
         };
         serving.join().unwrap();
         assert!(!plain.contains("may still be working"), "{plain}");
+    }
+
+    #[test]
+    fn a_certificate_the_system_never_checked_is_a_server_out_of_reach_that_was_sent_nothing() {
+        let http = Http::new("https://marfa.test/below", "k").unwrap();
+        let cause = || {
+            let unchecked = marfa_tls::Unchecked::Unanswered;
+            ureq::Error::from(std::io::Error::other(unchecked))
+        };
+        let plain = http.unreached(cause());
+        assert!(plain.is_unreachable(), "{plain:?}");
+        assert!(plain.to_string().contains("locked keychain"), "{plain}");
+        let waited = http.unanswered(cause(), "Check with the check.");
+        assert_eq!(waited.to_string(), plain.to_string());
     }
 
     #[test]

@@ -1356,6 +1356,14 @@ When a folder watch reports that its server cannot be reached, the CLI MUST iden
 
 **Tests:** `device/folders.test.ts › says once that a watch cannot reach the server, and once that it can again`, `device/folders.test.ts › waits out a gateway refusing its key, naming no contract, without stopping`.
 
+### `folder-sync/status-unavailable`
+
+While the last sync of a directory could not reach the folder's server, the CLI MUST say so in `folders status`.
+
+**Reason:** the files are compared with what the server last answered, so a person reading that they are in step would take a change made elsewhere since then to be here too.
+
+**Tests:** `device/folder-health.test.ts › says in the folder's status and its report that a watch cannot reach the server, and stops once it answers`.
+
 ### `folder-sync/watch-hydration-notice`
 
 While a folder watch retries an environmentally failed hydration, the CLI MUST say the failure once for that run of failures.

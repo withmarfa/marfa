@@ -3007,6 +3007,7 @@ dependencies = [
 name = "marfa-tls"
 version = "0.0.0"
 dependencies = [
+ "rcgen",
  "rustls",
  "rustls-platform-verifier",
  "ureq",
@@ -5834,7 +5835,6 @@ dependencies = [
  "percent-encoding",
  "rustls",
  "rustls-pki-types",
- "rustls-platform-verifier",
  "serde",
  "serde_json",
  "ureq-proto",

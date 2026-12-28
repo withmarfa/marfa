@@ -1,22 +1,15 @@
 //! The `trust:<host>` test fault: a connection to that host accepts one certificate, byte for byte.
 
-use std::io::{Read, Write};
 use std::sync::Arc;
 
+use marfa_tls::Handshake;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::verify_server_name;
 use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::server::ParsedCertificate;
-use rustls::{
-    CertificateError, ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme,
-    StreamOwned,
-};
-use ureq::unversioned::transport::time::{Duration, Instant};
-use ureq::unversioned::transport::{
-    Buffers, ConnectionDetails, Connector, LazyBuffers, NextTimeout, TcpConnector, Transport,
-    TransportAdapter,
-};
+use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, SignatureScheme};
+use ureq::unversioned::transport::{Connector, TcpConnector};
 use x509_parser::certificate::X509Certificate;
 use x509_parser::prelude::FromDer;
 
@@ -44,7 +37,7 @@ fn handshake(certificate: CertificateDer<'static>) -> Result<Handshake, ureq::Er
             algorithms,
         }))
         .with_no_client_auth();
-    Ok(Handshake(Arc::new(config)))
+    Ok(Handshake::with(config))
 }
 
 /// The certificate pin replaces the chain to a trusted root.
@@ -131,94 +124,6 @@ fn serves_now(end_entity: &CertificateDer<'_>, now: UnixTime) -> Result<(), Cert
         return Err(CertificateError::InvalidPurpose);
     }
     Ok(())
-}
-
-fn remaining(mut timeout: NextTimeout, started: Instant, now: Instant) -> NextTimeout {
-    if let (Duration::Exact(limit), Instant::Exact(started), Instant::Exact(now)) =
-        (timeout.after, started, now)
-    {
-        timeout.after =
-            Duration::Exact(limit.saturating_sub(now.saturating_duration_since(started)));
-    }
-    timeout
-}
-
-#[derive(Debug)]
-struct Handshake(Arc<ClientConfig>);
-
-impl<In: Transport> Connector<In> for Handshake {
-    type Out = Tls;
-
-    fn connect(
-        &self,
-        details: &ConnectionDetails,
-        chained: Option<In>,
-    ) -> Result<Option<Tls>, ureq::Error> {
-        let Some(transport) = chained else {
-            return Ok(None);
-        };
-        let host = details
-            .uri
-            .host()
-            .ok_or(ureq::Error::Tls("no host to connect to"))?;
-        let name = ServerName::try_from(host.to_string())
-            .map_err(|_| ureq::Error::Tls("not a host name"))?;
-        let mut connection = ClientConnection::new(self.0.clone(), name)?;
-        let mut socket = TransportAdapter::new(transport.boxed(), details.current_time.clone());
-        socket.set_timeout(remaining(
-            details.timeout,
-            details.now,
-            (details.current_time)(),
-        ));
-        connection.complete_io(&mut socket)?;
-        Ok(Some(Tls {
-            buffers: LazyBuffers::new(
-                details.config.input_buffer_size(),
-                details.config.output_buffer_size(),
-            ),
-            stream: StreamOwned::new(connection, socket),
-        }))
-    }
-}
-
-struct Tls {
-    buffers: LazyBuffers,
-    stream: StreamOwned<ClientConnection, TransportAdapter>,
-}
-
-impl std::fmt::Debug for Tls {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Tls").finish_non_exhaustive()
-    }
-}
-
-impl Transport for Tls {
-    fn buffers(&mut self) -> &mut dyn Buffers {
-        &mut self.buffers
-    }
-
-    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
-        self.stream.get_mut().set_timeout(timeout);
-        let output = &self.buffers.output()[..amount];
-        self.stream.write_all(output)?;
-        Ok(())
-    }
-
-    fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
-        self.stream.get_mut().set_timeout(timeout);
-        let input = self.buffers.input_append_buf();
-        let amount = self.stream.read(input)?;
-        self.buffers.input_appended(amount);
-        Ok(amount > 0)
-    }
-
-    fn is_open(&mut self) -> bool {
-        self.stream.get_mut().get_mut().is_open()
-    }
-
-    fn is_tls(&self) -> bool {
-        true
-    }
 }
 
 #[cfg(test)]

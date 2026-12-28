@@ -2807,6 +2807,8 @@ fn describe_status(report: &marfa_core::StatusReport) -> String {
             "{in_step} file(s) were in step when last read, but {} cannot be watched, so a change there is found only when the watch looks again",
             directories_words(report.unwatched)
         )
+    } else if report.unavailable {
+        format!("{in_step} file(s) were in step when the server last answered")
     } else {
         format!("{in_step} file(s) in step")
     };
@@ -2862,6 +2864,12 @@ fn describe_status(report: &marfa_core::StatusReport) -> String {
     if report.sync_paused {
         lines.push(
             "the sync is paused: nothing is sent or written until `folders resume` lets it go on"
+                .into(),
+        );
+    }
+    if report.unavailable {
+        lines.push(
+            "the last sync could not reach the folder's server: edits wait here, and changes made elsewhere are not written here; a watch tries again by itself, and `folders push` tries now and says why"
                 .into(),
         );
     }

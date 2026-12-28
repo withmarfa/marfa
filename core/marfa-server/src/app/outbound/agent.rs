@@ -12,7 +12,7 @@ use ureq::config::Config;
 use ureq::http::Uri;
 use ureq::tls::TlsConfig;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
-use ureq::unversioned::transport::{Connector, DefaultConnector, NextTimeout};
+use ureq::unversioned::transport::{Connector, NextTimeout};
 use url::Url;
 
 use super::Lookup;
@@ -54,7 +54,7 @@ impl UserAgent {
 }
 
 pub fn agent(policy: Policy) -> Agent {
-    assemble(policy, marfa_tls::for_ureq(), DefaultConnector::default())
+    assemble(policy, marfa_tls::for_ureq(), marfa_tls::connector())
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -75,7 +75,11 @@ pub fn agent_trusting(policy: Policy, trust: Trust) -> Result<Agent, ureq::Error
                 .root_certs(ureq::tls::RootCerts::new_with_certs(&[root]))
                 .unversioned_rustls_crypto_provider(marfa_tls::provider())
                 .build();
-            Ok(assemble(policy, tls, DefaultConnector::default()))
+            Ok(assemble(
+                policy,
+                tls,
+                ureq::unversioned::transport::DefaultConnector::default(),
+            ))
         }
         #[cfg(feature = "test-hooks")]
         Trust::Exactly(certificate) => Ok(assemble(

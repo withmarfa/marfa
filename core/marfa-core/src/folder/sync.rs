@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::health::Observing;
 use super::judge::Judging;
 use super::registry::{self, Reached, Registered};
 use super::{
@@ -92,17 +93,19 @@ impl Folder {
                     .err()
                     .cloned()
                     .or_else(|| stopped_by(&report.drain.report));
-                self.health_observe(
+                self.health_observed(Observing {
+                    reuse: false,
                     complete,
-                    true,
-                    report.pull.as_ref(),
-                    unavailable.as_ref(),
-                    report.settings.flagged.is_some()
+                    reached: unavailable.is_none(),
+                    refresh: true,
+                    pull: report.pull.as_ref(),
+                    error: unavailable.as_ref(),
+                    settings_problem: report.settings.flagged.is_some()
                         || report.settings.unwritten.is_some()
                         || report.pull.as_ref().is_some_and(|pull| {
                             pull.settings.flagged.is_some() || pull.settings.unwritten.is_some()
                         }),
-                );
+                });
             }
             Ok(Synced::Waiting(_)) => self.health_observe(false, true, None, None, false),
             Err(error) => self.health_observe(false, true, None, Some(error), false),

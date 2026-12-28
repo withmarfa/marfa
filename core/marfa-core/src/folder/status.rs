@@ -59,6 +59,8 @@ pub struct StatusReport {
     pub sync_paused: bool,
     /// How many directories a watch last found it could not watch. Read by `Folder::status_of` alone.
     pub unwatched: u64,
+    /// The last sync could not reach the folder's server, or the server answered it with trouble of its own. Read by `Folder::status_of` alone.
+    pub unavailable: bool,
     /// folder-documents/fingerprints-withheld-status: the server gives no fingerprints, so a restore on it is not told apart from the version a file was read from.
     pub fingerprints_withheld: bool,
 }
@@ -480,6 +482,7 @@ impl Folder {
             beneath_waiting_reason: self.beneath_waiting_reason()?,
             sync_paused: false,
             unwatched: 0,
+            unavailable: false,
             fingerprints_withheld: crate::store::fingerprints_withheld(&*self.core.conn()?)?,
         })
     }

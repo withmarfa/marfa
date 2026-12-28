@@ -5,6 +5,7 @@ use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use super::handover::{self, Requests};
+use super::health::Observing;
 use super::lists::Lists;
 use super::scoped::{Reading, Touched};
 use super::selective::Selection;
@@ -1028,16 +1029,18 @@ impl Folder {
             pull.clone(),
         );
         if full || event.is_some() || telling.health_changed {
-            self.health_observe_reusing(
+            self.health_observed(Observing {
+                reuse: true,
                 complete,
-                full,
-                Some(&pull),
-                problem.as_ref(),
-                settings.flagged.is_some()
+                reached: problem.is_none() && progress.checked,
+                refresh: full,
+                pull: Some(&pull),
+                error: problem.as_ref(),
+                settings_problem: settings.flagged.is_some()
                     || settings.unwritten.is_some()
                     || pull.settings.flagged.is_some()
                     || pull.settings.unwritten.is_some(),
-            );
+            });
             telling.health_changed = false;
         }
         if complete {

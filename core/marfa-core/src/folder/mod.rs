@@ -674,14 +674,15 @@ impl Folder {
         folder.refuse_if_restored()?;
         let mut report = folder.status()?;
         report.sync_paused = folder.is_paused()?;
-        report.unwatched = folder.observed_health().map_or(0, |observed| {
-            observed
-                .problems
-                .iter()
-                .filter(|problem| problem.code == health::Code::Unwatched)
-                .map(|problem| problem.count)
-                .sum()
-        });
+        let problems = folder
+            .observed_health()
+            .map_or_else(Vec::new, |observed| observed.problems);
+        let counted = |code| {
+            let counted = problems.iter().find(|problem| problem.code == code);
+            counted.map_or(0, |problem| problem.count)
+        };
+        report.unwatched = counted(health::Code::Unwatched);
+        report.unavailable = counted(health::Code::Unavailable) > 0;
         Ok(report)
     }
 

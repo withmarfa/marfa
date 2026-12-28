@@ -302,13 +302,15 @@ struct Inputs {
     disk: [u8; 32],
 }
 
-struct Observing<'a> {
-    reuse: bool,
-    complete: bool,
-    refresh: bool,
-    pull: Option<&'a PullReport>,
-    error: Option<&'a CoreError>,
-    settings_problem: bool,
+pub(super) struct Observing<'a> {
+    pub(super) reuse: bool,
+    pub(super) complete: bool,
+    /// The server answered what this observation is of. Without it, a server found out of reach before still is.
+    pub(super) reached: bool,
+    pub(super) refresh: bool,
+    pub(super) pull: Option<&'a PullReport>,
+    pub(super) error: Option<&'a CoreError>,
+    pub(super) settings_problem: bool,
 }
 
 #[derive(Debug)]
@@ -497,33 +499,18 @@ impl Folder {
         error: Option<&CoreError>,
         settings_problem: bool,
     ) {
-        let observing = Observing {
+        self.health_observed(Observing {
             reuse: false,
             complete,
+            reached: false,
             refresh,
             pull,
             error,
             settings_problem,
-        };
-        let _ = self.health_observe_inner(observing);
+        });
     }
 
-    pub(super) fn health_observe_reusing(
-        &self,
-        complete: bool,
-        refresh: bool,
-        pull: Option<&PullReport>,
-        error: Option<&CoreError>,
-        settings_problem: bool,
-    ) {
-        let observing = Observing {
-            reuse: true,
-            complete,
-            refresh,
-            pull,
-            error,
-            settings_problem,
-        };
+    pub(super) fn health_observed(&self, observing: Observing<'_>) {
         let _ = self.health_observe_inner(observing);
     }
 
@@ -531,6 +518,7 @@ impl Folder {
         let Observing {
             reuse,
             complete,
+            reached,
             refresh,
             pull,
             error,
@@ -643,7 +631,10 @@ impl Folder {
                 previous
                     .problems
                     .iter()
-                    .filter(|p| matches!(p.code, Code::Unavailable | Code::CredentialRefused))
+                    .filter(|p| {
+                        p.code == Code::CredentialRefused
+                            || (p.code == Code::Unavailable && !reached)
+                    })
                     .cloned(),
             );
         }
@@ -897,6 +888,7 @@ impl Folder {
         self.health_observe_inner(Observing {
             reuse: false,
             complete: false,
+            reached: false,
             refresh: true,
             pull: None,
             error: error.as_ref(),
@@ -1178,7 +1170,15 @@ pub(in crate::folder) mod tests {
         error: Option<&CoreError>,
     ) -> (Snapshot, Snapshot) {
         let before = State::load(&folder.core.conn().unwrap()).unwrap();
-        folder.health_observe_reusing(complete, true, None, error, false);
+        folder.health_observed(Observing {
+            reuse: true,
+            complete,
+            reached: false,
+            refresh: true,
+            pull: None,
+            error,
+            settings_problem: false,
+        });
         let reused = folder.observed_health().unwrap();
         assert_eq!(status_computed(), 0, "the status was not reused");
         before.save(&folder.core.conn().unwrap()).unwrap();
@@ -1562,6 +1562,7 @@ pub(in crate::folder) mod tests {
             beneath_waiting_reason: None,
             sync_paused: false,
             unwatched: 0,
+            unavailable: false,
             fingerprints_withheld: false,
         };
         let snapshot = local_snapshot(&status);

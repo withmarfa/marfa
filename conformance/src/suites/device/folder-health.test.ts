@@ -975,6 +975,46 @@ it("does not advance last full success after an offline push with an empty queue
   expect(failed?.last_success_at).toBe(successful.last_success_at);
 });
 
+it("says in the folder's status and its report that a watch cannot reach the server, and stops once it answers", async () => {
+  harness = await folderHarness("health-watch-away");
+  const folder = harness;
+  scriptFolderWrites(folder);
+  const status = async () => {
+    const [report, text] = [
+      await folder.folder.status(),
+      await folder.folder.statusText(),
+    ];
+    if (!report.ok || !text.ok) throw new Error("the status was refused");
+    return {
+      unavailable: report.value.unavailable,
+      said: text.value.includes("could not reach the folder's server"),
+    };
+  };
+  const wait = { timeout: 30_000, interval: 100 };
+  const watched = folder.folder.watch();
+  try {
+    await vi.waitFor(
+      () => expect(latest(folder).last_success_at).not.toBeNull(),
+      wait,
+    );
+    expect(await status()).toEqual({ unavailable: false, said: false });
+    await folder.server.offline();
+    await vi.waitFor(
+      async () =>
+        expect(await status()).toEqual({ unavailable: true, said: true }),
+      wait,
+    );
+    await folder.server.online();
+    // Well before the watch's next full pass, ten minutes after its first.
+    await vi.waitFor(async () => {
+      expect(await status()).toEqual({ unavailable: false, said: false });
+      expect(latest(folder).problems).toEqual([]);
+    }, wait);
+  } finally {
+    await watched.stop();
+  }
+});
+
 it("refreshes the newest local observation above a restored backup sequence", async () => {
   harness = await folderHarness("health-restored", {
     statusReport: [
