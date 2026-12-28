@@ -15,7 +15,7 @@ const REGISTRATION_TOTAL: usize = 8;
 const REGISTRATION_PER_MAKER: usize = 2;
 const CLIENT_DOCUMENT_TOTAL: usize = 4;
 const OWNER_CLIENT_DOCUMENT_TOTAL: usize = 1;
-const MCP_FETCH_TOTAL: usize = 4;
+const FILE_FETCH_TOTAL: usize = 4;
 const RELEASE_TOTAL: usize = 1;
 const SIGN_IN_ADDRESS_TOTAL: usize = 2;
 const CLOUD_TOTAL: usize = 1;
@@ -27,7 +27,7 @@ pub enum Asker<'a> {
     Registration(&'a str),
     ClientDocument,
     OwnerClientDocument,
-    McpFetch,
+    FileFetch,
     Release,
     SignInAddress,
     Cloud,
@@ -91,7 +91,7 @@ static CLIENT_DOCUMENT: LazyLock<Lane> =
     LazyLock::new(|| Lane::new(CLIENT_DOCUMENT_TOTAL, None, false));
 static OWNER_CLIENT_DOCUMENT: LazyLock<Lane> =
     LazyLock::new(|| Lane::new(OWNER_CLIENT_DOCUMENT_TOTAL, None, false));
-static MCP_FETCH: LazyLock<Lane> = LazyLock::new(|| Lane::new(MCP_FETCH_TOTAL, None, false));
+static FILE_FETCH: LazyLock<Lane> = LazyLock::new(|| Lane::new(FILE_FETCH_TOTAL, None, false));
 static RELEASE: LazyLock<Lane> = LazyLock::new(|| Lane::new(RELEASE_TOTAL, None, false));
 static SIGN_IN_ADDRESS: LazyLock<Lane> =
     LazyLock::new(|| Lane::new(SIGN_IN_ADDRESS_TOTAL, None, false));
@@ -106,7 +106,7 @@ impl<'a> Asker<'a> {
             Asker::Registration(_) => &REGISTRATION,
             Asker::ClientDocument => &CLIENT_DOCUMENT,
             Asker::OwnerClientDocument => &OWNER_CLIENT_DOCUMENT,
-            Asker::McpFetch => &MCP_FETCH,
+            Asker::FileFetch => &FILE_FETCH,
             Asker::Release => &RELEASE,
             Asker::SignInAddress => &SIGN_IN_ADDRESS,
             Asker::Cloud => &CLOUD,
@@ -119,7 +119,7 @@ impl<'a> Asker<'a> {
             Asker::Delivery(maker) | Asker::Registration(maker) => Some(maker),
             Asker::ClientDocument
             | Asker::OwnerClientDocument
-            | Asker::McpFetch
+            | Asker::FileFetch
             | Asker::Release
             | Asker::SignInAddress
             | Asker::Cloud

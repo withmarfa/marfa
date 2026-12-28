@@ -788,6 +788,8 @@ impl Document {
 }
 
 const MISSED: &[&str] = &[
+    // `blobs upload` with a web address: the walk gives it a file. Driven below.
+    "fetchBlob",
     // `transfers file` reads the transfer first, for the size it checks the file against.
     // Driven by the export walk below.
     "getTransferFile",
@@ -968,6 +970,39 @@ fn every_request_a_command_sends_is_one_the_document_publishes() {
         "{sent} requests reached {} operations",
         reached.len()
     );
+}
+
+#[test]
+fn an_upload_from_a_web_address_is_a_request_the_document_publishes() {
+    let server = Server::answering(
+        "400 Bad Request",
+        "",
+        r#"{"error":{"code":"validation_error","message":"refused"}}"#,
+        true,
+    );
+    let run = |more: &[&str]| {
+        let mut line = vec![
+            "marfa",
+            "--json",
+            "--url",
+            &server.url,
+            "--key",
+            "marfa_k1_x",
+        ];
+        line.extend(["blobs", "upload", "https://files.example/a.pdf"]);
+        line.extend(more);
+        crate::run(crate::Cli::try_parse_from(line).unwrap())
+    };
+    assert!(matches!(
+        run(&["--mime-type", "text/plain"]),
+        Err(crate::error::CliError::Usage(_))
+    ));
+    assert!(server.take().is_empty());
+    assert!(run(&[]).is_err());
+    let asked = server.take();
+    assert_eq!(asked.len(), 1);
+    let held = Document::read().held(&asked[0], true).unwrap();
+    assert!(held.starts_with("fetchBlob ("), "{held}");
 }
 
 const PAGES_ITSELF: &[(&str, &str)] = &[

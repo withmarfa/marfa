@@ -11,22 +11,25 @@ use url::Url;
 
 use crate::app::App;
 use crate::app::access::Caller;
-use crate::app::blobs::{Blob, DEFAULT_TYPE};
 use crate::app::limiter::{FILE_FETCHES, Lane, retry_seconds};
 use crate::app::outbound::{self, Asker, Policy, Reach, To, UserAgent};
 use crate::app::provenance;
 use crate::app::refusal::Refusal;
 use crate::settings::registry::{
-    MCP_FETCH_ENABLED, MCP_FETCH_MAX_BYTES, MCP_FETCH_TIMEOUT_SECONDS, RATE_LIMIT_ENABLED,
+    FILE_FETCH_ENABLED, FILE_FETCH_MAX_BYTES, FILE_FETCH_TIMEOUT_SECONDS, RATE_LIMIT_ENABLED,
 };
 
-pub const AT_ONCE: usize = 4;
-pub const PER_WINDOW: u64 = 30;
+use super::{Blob, DEFAULT_TYPE};
+
+pub(super) const AT_ONCE: usize = 4;
+const PER_WINDOW: u64 = 30;
 
 const CHUNK: usize = 64 * 1024;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MOST_ADDRESSES: usize = 16;
 const MAX_FILE_NAME: usize = 200;
+// The longest name DNS holds, RFC 1035 section 2.3.4.
+const MAX_HOST: usize = 253;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reason {
@@ -36,6 +39,7 @@ pub enum Reason {
     Timeout,
     Unreachable,
     TooLarge,
+    Empty,
     Status(u16),
     Busy,
     Disabled,
@@ -51,6 +55,7 @@ impl Reason {
             Reason::Timeout => "timeout",
             Reason::Unreachable => "unreachable",
             Reason::TooLarge => "too_large",
+            Reason::Empty => "empty",
             Reason::Status(_) => "status",
             Reason::Busy => "busy",
             Reason::Disabled => "disabled",
@@ -60,7 +65,7 @@ impl Reason {
 
     pub fn message(&self) -> String {
         match self {
-            Reason::BadUrl => "The address is not a public http or https address.".to_string(),
+            Reason::BadUrl => "The address must be http or https, with a host and no user name or password.".to_string(),
             Reason::NotPublic => {
                 "The address names a host that is not on the public internet, so it was not fetched."
                     .to_string()
@@ -70,14 +75,16 @@ impl Reason {
                     .to_string()
             }
             Reason::Timeout => "The host took too long to send the file.".to_string(),
-            Reason::Unreachable => "The host could not be reached.".to_string(),
+            Reason::Unreachable => "The host could not be reached, or stopped before the whole file arrived."
+                .to_string(),
             Reason::TooLarge => "The file is larger than this instance fetches.".to_string(),
+            Reason::Empty => "The host sent an empty file.".to_string(),
             Reason::Status(status) => format!("The host answered {status} instead of the file."),
             Reason::Busy => {
                 "The instance is already fetching as many files as it may at once. Try again shortly."
                     .to_string()
             }
-            Reason::Disabled => "This instance does not fetch files for tools. Save the item without the file, or ask the owner to turn fetching on."
+            Reason::Disabled => "This instance does not fetch files from web addresses. The owner can turn fetching on."
                 .to_string(),
             Reason::RateLimited(_) => {
                 "This credential has fetched as many files as it may for now.".to_string()
@@ -124,7 +131,7 @@ fn audited(raw: &str, parsed: Option<&Url>) -> serde_json::Value {
 fn checked(raw: &str) -> Result<Url, Reason> {
     let url = Url::parse(raw).map_err(|_| Reason::BadUrl)?;
     let plain = matches!(url.scheme(), "http" | "https")
-        && url.host().is_some()
+        && url.host_str().is_some_and(|host| host.len() <= MAX_HOST)
         && url.username().is_empty()
         && url.password().is_none();
     if plain { Ok(url) } else { Err(Reason::BadUrl) }
@@ -133,7 +140,7 @@ fn checked(raw: &str) -> Result<Url, Reason> {
 /// Every DNS answer must be public; only checked addresses may be reached.
 fn resolved(app: &App, handle: &Handle, url: &Url) -> Result<Vec<SocketAddr>, Reason> {
     let port = url.port_or_known_default().ok_or(Reason::BadUrl)?;
-    match handle.block_on(outbound::reach(&app.faults, url, false, Asker::McpFetch)) {
+    match handle.block_on(outbound::reach(&app.faults, url, false, Asker::FileFetch)) {
         Reach::Targets(targets) => Ok(targets
             .into_iter()
             .take(MOST_ADDRESSES)
@@ -159,8 +166,8 @@ fn file_name_in(disposition: &str) -> Option<String> {
         .filter(|at| !at.is_control())
         .take(MAX_FILE_NAME)
         .collect();
-    let name = name.trim().to_string();
-    (!name.is_empty()).then_some(name)
+    let name = name.trim();
+    (!matches!(name, "" | "." | "..")).then(|| name.to_string())
 }
 
 fn media_type_of(headers: &ureq::http::HeaderMap) -> Option<String> {
@@ -253,6 +260,7 @@ fn stream(
             }
         }
     };
+    let ended = ended.or((total == 0).then_some(Failed::Not(Reason::Empty)));
     if let Some(failed) = ended {
         handle.block_on(intake.discard());
         return Err(failed);
@@ -271,9 +279,10 @@ pub async fn file(
     let (app, caller, raw) = (app.clone(), caller.clone(), raw.to_string());
     tokio::spawn(provenance::carried(async move {
         let parsed = checked(&raw);
-        let outcome = match &parsed {
-            Ok(url) => attempt(&app, &caller, url, mime_hint).await,
-            Err(reason) => Err(Failed::Not(reason.clone())),
+        let outcome = match (app.check_upload(&caller).await, &parsed) {
+            (Err(refusal), _) => Err(refusal.into()),
+            (Ok(()), Ok(url)) => attempt(&app, &caller, url, mime_hint).await,
+            (Ok(()), Err(reason)) => Err(Failed::Not(reason.clone())),
         };
         record(&app, &caller, &raw, parsed.ok().as_ref(), &outcome).await;
         outcome
@@ -289,7 +298,7 @@ async fn attempt(
     mime_hint: Option<String>,
 ) -> Result<Fetched, Failed> {
     let live = app.settings.live();
-    if !live.get(MCP_FETCH_ENABLED) {
+    if !live.get(FILE_FETCH_ENABLED) {
         return Err(Failed::Not(Reason::Disabled));
     }
     if live.get(RATE_LIMIT_ENABLED) {
@@ -303,16 +312,12 @@ async fn attempt(
             return Err(Failed::Not(Reason::RateLimited(retry_seconds(wait))));
         }
     }
-    let permit = app
-        .mcp
-        .fetches
-        .clone()
+    let permit = (app.blobs.fetches.clone())
         .try_acquire_owned()
         .map_err(|_| Failed::Not(Reason::Busy))?;
-    app.check_upload(caller).await?;
     let limits = Limits {
-        max_bytes: live.get(MCP_FETCH_MAX_BYTES),
-        time: Duration::from_secs(live.get(MCP_FETCH_TIMEOUT_SECONDS)),
+        max_bytes: live.get(FILE_FETCH_MAX_BYTES),
+        time: Duration::from_secs(live.get(FILE_FETCH_TIMEOUT_SECONDS)),
     };
     let (app, caller, url) = (app.clone(), caller.clone(), url.clone());
     let handle = Handle::current();
@@ -354,10 +359,10 @@ async fn record(
         }
     }
     let written = app
-        .audit_attempt(caller, "mcp.file_fetch", "url", details)
+        .audit_attempt(caller, "blob.fetch", "url", details)
         .await;
     if written.is_err() {
-        tracing::warn!("A tool's file fetch could not be written to the audit log");
+        tracing::warn!("A file fetch could not be written to the audit log");
     }
 }
 
@@ -375,9 +380,11 @@ mod tests {
             "http://user:secret@files.example/a",
             "http://",
             "not an address",
+            &format!("http://{}/a", "a".repeat(MAX_HOST + 1)),
         ] {
             assert_eq!(checked(bad).unwrap_err(), Reason::BadUrl, "{bad}");
         }
+        assert!(checked(&format!("http://{}/a", "a".repeat(MAX_HOST))).is_ok());
     }
 
     #[test]
@@ -390,8 +397,11 @@ mod tests {
             file_name_in("inline; filename=../../etc/passwd").as_deref(),
             Some("passwd")
         );
+        for none in ["", "docs/", ".", "..", "docs/.."] {
+            let named = format!("attachment; filename=\"{none}\"");
+            assert_eq!(file_name_in(&named), None, "{none}");
+        }
         assert_eq!(file_name_in("attachment"), None);
-        assert_eq!(file_name_in("attachment; filename=\"\""), None);
     }
 
     #[test]

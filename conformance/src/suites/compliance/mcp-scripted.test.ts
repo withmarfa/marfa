@@ -49,7 +49,7 @@ beforeAll(async () => {
   const stored = await new MarfaClient({
     baseUrl: server.apiUrl,
     apiKey: server.workingKey,
-  }).patchConfig({ mcp_fetch_max_bytes: FETCH_MAX_BYTES });
+  }).patchConfig({ file_fetch_max_bytes: FETCH_MAX_BYTES });
   if (stored.status !== 200) {
     throw new Error(
       `the fetch limit was not stored: ${JSON.stringify(stored.error)}`,
@@ -191,7 +191,7 @@ describe("marfa_create with a file", () => {
     expect(inner.hits()).toBe(0);
   });
 
-  it("refuses a file larger than mcp_fetch_max_bytes with reason too_large and saves nothing", async () => {
+  it("refuses a file larger than file_fetch_max_bytes with reason too_large and saves nothing", async () => {
     const host = await fileHost((_req, res) => {
       res.writeHead(200, {
         "Content-Type": "video/mp4",
@@ -521,7 +521,7 @@ describe("marfa_create's fetches", () => {
     const audit = await new MarfaClient({
       baseUrl: server.apiUrl,
       apiKey: server.managementKey,
-    }).listAudit({ action: "mcp.file_fetch", q: "audit.test", limit: 10 });
+    }).listAudit({ action: "blob.fetch", q: "audit.test", limit: 10 });
     expect(audit.status, JSON.stringify(audit.error)).toBe(200);
     const entries = audit.data.data.reverse();
     expect(entries.map((entry) => entry.details)).toMatchObject([
@@ -607,7 +607,7 @@ describe("marfa_create's fetches", () => {
   });
 
   it(
-    "refuses url and file with reason disabled while mcp_fetch_enabled is false, without connecting",
+    "refuses url and file with reason disabled while file_fetch_enabled is false, without connecting",
     async () => {
       const host = await fileHost((_req, res) => {
         res.writeHead(200, { "Content-Type": "text/plain" });
@@ -622,7 +622,7 @@ describe("marfa_create's fetches", () => {
       const switched = await new MarfaClient({
         baseUrl: off.apiUrl,
         apiKey: off.workingKey,
-      }).patchConfig({ mcp_fetch_enabled: false });
+      }).patchConfig({ file_fetch_enabled: false });
       expect(switched.status, JSON.stringify(switched.error)).toBe(200);
       await off.setFault(`resolve:off.test=${PUBLIC_ADDRESS}>127.0.0.1`);
       const connection = await connectMcp(off.apiUrl, off.workingKey);
@@ -644,7 +644,7 @@ describe("marfa_create's fetches", () => {
     FRESH_SERVER_TIMEOUT_MS,
   );
 
-  it("applies a stored mcp_fetch_max_bytes and mcp_fetch_enabled to the next fetch without a restart", async () => {
+  it("applies a stored file_fetch_max_bytes and file_fetch_enabled to the next fetch without a restart", async () => {
     const host = await fileHost((_req, res) => {
       res.writeHead(200, { "Content-Type": "text/plain" });
       res.end("0123456789");
@@ -655,31 +655,31 @@ describe("marfa_create's fetches", () => {
       expect(patched.status, JSON.stringify(patched.error)).toBe(200);
     };
     try {
-      await change({ mcp_fetch_max_bytes: 5 });
+      await change({ file_fetch_max_bytes: 5 });
       expect(
         toolError(await callTool(mcp, "marfa_create", { url })),
       ).toMatchObject({ code: "file_not_fetched", reason: "too_large" });
-      await change({ mcp_fetch_max_bytes: FETCH_MAX_BYTES });
+      await change({ file_fetch_max_bytes: FETCH_MAX_BYTES });
       toolResult(await callTool(mcp, "marfa_create", { url }));
-      await change({ mcp_fetch_enabled: false });
+      await change({ file_fetch_enabled: false });
       expect(
         toolError(await callTool(mcp, "marfa_create", { url })),
       ).toMatchObject({ code: "file_not_fetched", reason: "disabled" });
-      await change({ mcp_fetch_enabled: true, mcp_fetch_timeout_seconds: 30 });
+      await change({ file_fetch_enabled: true, file_fetch_timeout_seconds: 30 });
       toolResult(await callTool(mcp, "marfa_create", { url }));
       for (const refused of [
-        { mcp_fetch_max_bytes: 0 },
-        { mcp_fetch_timeout_seconds: 0 },
-        { mcp_fetch_timeout_seconds: 3_601 },
-        { mcp_fetch_enabled: "sometimes" },
+        { file_fetch_max_bytes: 0 },
+        { file_fetch_timeout_seconds: 0 },
+        { file_fetch_timeout_seconds: 3_601 },
+        { file_fetch_enabled: "sometimes" },
       ]) {
         const patched = await owner().patchConfig(refused);
         expect(patched.status, JSON.stringify(refused)).toBe(400);
       }
     } finally {
       await owner().patchConfig({
-        mcp_fetch_max_bytes: FETCH_MAX_BYTES,
-        mcp_fetch_enabled: true,
+        file_fetch_max_bytes: FETCH_MAX_BYTES,
+        file_fetch_enabled: true,
       });
     }
   });

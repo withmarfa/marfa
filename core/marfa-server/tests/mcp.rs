@@ -1236,7 +1236,7 @@ async fn a_file_is_fetched_by_address_and_saved_with_its_bytes() {
         .await;
     assert_eq!(blob.status, StatusCode::OK);
 
-    let entries = instance.audited("mcp.file_fetch").await;
+    let entries = instance.audited("blob.fetch").await;
     assert_eq!(entries.len(), 1);
     let details = entries[0]["details"].to_string();
     assert!(details.contains(FILES_HOST), "{details}");
@@ -1312,7 +1312,7 @@ async fn a_redirect_is_not_followed() {
 async fn a_body_over_the_limit_is_refused_declared_or_not_and_nothing_is_stored() {
     let instance = Instance::start(&[]).await;
     instance
-        .stored(json!({ "mcp_fetch_max_bytes": 1000 }))
+        .stored(json!({ "file_fetch_max_bytes": 1000 }))
         .await;
     let token = instance.writer().await;
     let server = files().await;
@@ -1334,7 +1334,7 @@ async fn a_body_over_the_limit_is_refused_declared_or_not_and_nothing_is_stored(
 async fn a_body_that_stops_arriving_ends_at_the_time_limit() {
     let instance = Instance::start(&[]).await;
     instance
-        .stored(json!({ "mcp_fetch_timeout_seconds": 1 }))
+        .stored(json!({ "file_fetch_timeout_seconds": 1 }))
         .await;
     let token = instance.writer().await;
     let server = files().await;
@@ -1407,7 +1407,7 @@ async fn a_fetch_whose_key_is_revoked_while_it_runs_is_still_audited_and_stores_
     server.release.notify_one();
     let refused = fetching.await.unwrap();
     assert_eq!(refused.code(), "unauthorized", "{}", refused.value);
-    let entries = instance.audited("mcp.file_fetch").await;
+    let entries = instance.audited("blob.fetch").await;
     assert_eq!(entries.len(), 1, "{entries:?}");
     assert_eq!(entries[0]["key_id"], id.as_str());
     assert_eq!(entries[0]["details"]["outcome"], "error");
@@ -1427,7 +1427,7 @@ async fn a_fetch_whose_key_is_revoked_while_it_runs_is_still_audited_and_stores_
     // The witness: a key that stays live is audited the same way and its file is stored.
     assert!(!instance.fetch(&live, &server.url("/hello")).await.failed);
     assert_eq!(stored(&instance, live.clone()).await, Some(1));
-    assert_eq!(instance.audited("mcp.file_fetch").await.len(), 2);
+    assert_eq!(instance.audited("blob.fetch").await.len(), 2);
 }
 
 #[tokio::test]
@@ -1452,7 +1452,7 @@ async fn a_chat_file_is_fetched_under_the_same_rules_and_a_switched_off_instance
         .local(
             Method::PATCH,
             "/config",
-            Some(json!({ "mcp_fetch_enabled": false })),
+            Some(json!({ "file_fetch_enabled": false })),
         )
         .await;
     assert_eq!(off.status, StatusCode::OK, "{}", off.body);

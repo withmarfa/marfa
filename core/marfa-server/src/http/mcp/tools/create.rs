@@ -6,10 +6,10 @@ use url::Url;
 use super::{Definition, item_id, parsed, text};
 use crate::app::App;
 use crate::app::access::Caller;
+use crate::app::blobs::fetch::{self, Failed, Reason};
 use crate::app::edges::write::{Create, Op};
 use crate::app::items::write::{self, Change};
 use crate::app::items::{Door, captions, file_fields};
-use crate::app::mcp::fetch::{self, Failed, Reason};
 use crate::app::refusal::{Code, Refusal};
 use crate::http::items::put_from;
 use crate::http::mcp::results::{Outcome, Stop};
@@ -156,7 +156,8 @@ fn percent_decode(text: &str) -> String {
 }
 
 fn not_fetched(reason: &Reason, from_chat: bool) -> Stop {
-    let mut stop = Stop::coded("file_not_fetched", reason.message()).with("reason", reason.word());
+    let mut stop =
+        Stop::coded(Code::FileNotFetched.wire(), reason.message()).with("reason", reason.word());
     match reason {
         Reason::Status(status) => {
             stop = stop.with("status", *status);
@@ -168,6 +169,12 @@ fn not_fetched(reason: &Reason, from_chat: bool) -> Stop {
             }
         }
         Reason::RateLimited(seconds) => stop = stop.with("retry_after_seconds", *seconds),
+        Reason::Disabled => {
+            stop = stop.with(
+                "hint",
+                "Save the item without the file, or ask the owner to turn fetching on.",
+            );
+        }
         _ => {}
     }
     stop

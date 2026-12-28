@@ -1,6 +1,7 @@
 pub mod carry;
 mod digests;
 pub mod disk;
+pub mod fetch;
 pub mod files;
 pub mod folder;
 mod hash;
@@ -31,6 +32,7 @@ use futures_util::future::BoxFuture;
 use futures_util::{FutureExt, StreamExt};
 use marfa_rules::folder_access::{self, Access};
 use serde_json::json;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use super::App;
@@ -280,6 +282,7 @@ pub struct Blobs {
     altered: upkeep::Altered,
     faults: Arc<Faults>,
     signer: link::Signer,
+    fetches: Arc<Semaphore>,
 }
 
 fn started(error: impl std::fmt::Display) -> Failure {
@@ -629,6 +632,7 @@ impl Blobs {
             altered: upkeep::Altered::default(),
             faults,
             signer,
+            fetches: Arc::new(Semaphore::new(fetch::AT_ONCE)),
         })
     }
 

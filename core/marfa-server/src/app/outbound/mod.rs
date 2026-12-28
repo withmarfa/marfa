@@ -793,7 +793,7 @@ mod tests {
         })
         .await;
         let url = Url::parse(&format!("http://rebind.test:{}/", local.port().unwrap())).unwrap();
-        let Reach::Targets(targets) = reach(&faults, &url, false, Asker::McpFetch).await else {
+        let Reach::Targets(targets) = reach(&faults, &url, false, Asker::FileFetch).await else {
             panic!("the first answer is public");
         };
         let outcome = send(&url, &targets, Duration::from_secs(5)).await;
@@ -807,7 +807,7 @@ mod tests {
         );
         assert_eq!(faults.list()[0].fired, 1);
         assert_eq!(
-            reach(&faults, &url, false, Asker::McpFetch).await,
+            reach(&faults, &url, false, Asker::FileFetch).await,
             Reach::NotPublic
         );
     }
@@ -820,15 +820,15 @@ mod tests {
             .unwrap();
         let url = Url::parse("https://mixed.test/").unwrap();
         assert_eq!(
-            reach(&faults, &url, false, Asker::McpFetch).await,
+            reach(&faults, &url, false, Asker::FileFetch).await,
             Reach::NotPublic
         );
         assert!(
-            matches!(reach(&faults, &url, true, Asker::McpFetch).await, Reach::Targets(found) if found.len() == 2)
+            matches!(reach(&faults, &url, true, Asker::FileFetch).await, Reach::Targets(found) if found.len() == 2)
         );
         let literal = Url::parse("http://[::ffff:127.0.0.1]:9/").unwrap();
         assert_eq!(
-            reach(&faults, &literal, false, Asker::McpFetch).await,
+            reach(&faults, &literal, false, Asker::FileFetch).await,
             Reach::NotPublic
         );
     }

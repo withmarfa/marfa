@@ -119,6 +119,7 @@ codes! {
     EdgeTypeInUse = "edge_type_in_use", 409;
     EnforcementUnreadable = "enforcement_unreadable", 409;
     ExportEntryUnrestorable = "export_entry_unrestorable", 409;
+    FileNotFetched = "file_not_fetched", 409;
     HousekeepingJobRunning = "housekeeping_job_running", 409;
     IdReused = "id_reused", 409;
     IdempotencyKeyInFlight = "idempotency_key_in_flight", 409;

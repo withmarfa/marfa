@@ -2,7 +2,7 @@
 
 Content-addressed binary storage beside the items that reference it. A blob is bytes stored under the digest of their content, and an item references one by naming that digest. Where the bytes live, and the rules that keep them, are `stores.md`'s.
 
-A blob is read through `GET /blobs/{hash}`, `HEAD /blobs/{hash}`, `GET /blobs/{hash}/url` and `GET /blobs/{hash}/copies`, and is uploaded through `POST /blobs`.
+A blob is read through `GET /blobs/{hash}`, `HEAD /blobs/{hash}`, `GET /blobs/{hash}/url` and `GET /blobs/{hash}/copies`, and is uploaded through `POST /blobs` or fetched from a web address through `POST /blobs/fetch`.
 
 ## Download lifetime
 
@@ -203,6 +203,246 @@ When an app's access token sends `POST /blobs` and the server takes the upload, 
 When a caller authorized by `blobs.manage` or local authority sends `POST /blobs` with a body the server takes, the server MUST answer `201`.
 
 **Tests:** `compliance/blob-reach.test.ts › serves the management key every blob and takes its uploads`, `compliance/management-grants.test.ts › blobs.manage grants unreferenced bytes to keys and apps while preserving copy and restore boundaries`.
+
+## Fetching a blob from an address
+
+`POST /blobs/fetch` has the server fetch a file from a web address and store its bytes. `marfa_create` saves a file through the same fetch (`mcp.md`, "Saving a file"), so a rule here that names no operation holds at both.
+
+### `blobs/fetch-created`
+
+When a credential that may upload sends `POST /blobs/fetch` with the `url` of a file at a public address, the server MUST answer `201` with the `hash`, `mime_type` and `size_bytes` that `POST /blobs` answers for the file's bytes.
+
+**Tests:** `compliance/blob-fetch.test.ts › stores the file at a public address, and answers the hash, type and size an upload of the same bytes gets`.
+
+### `blobs/fetch-proof`
+
+When the server stores a file a credential asked it to fetch, the server MUST take the credential to have uploaded the bytes, as `blobs/proof-item` reads it.
+
+**Reason:** the caller asks for the file to save it in an item, which needs that proof.
+
+**Tests:** `compliance/blob-fetch.test.ts › lets the credential that asked name the bytes in an item, and no other credential`.
+
+### `blobs/fetch-type`
+
+When the server fetches bytes it does not yet hold, the server MUST record the media type of the host's `Content-Type` in lower case and without its parameters, or `application/octet-stream` where the host sends none.
+
+**Tests:** `compliance/blob-fetch.test.ts › records the host's media type without its parameters and in lower case, and octet-stream where the host names none`.
+
+### `blobs/fetch-filename`
+
+When the host names a file in the `filename` parameter of its `Content-Disposition`, the server MUST answer `POST /blobs/fetch` with a `filename` that is the part of that name after its last `/` or `\`, without control characters and cut to 200 characters.
+
+**Reason:** only the server sees the host's headers. A client may use the name for a file on disk, so it never holds a path.
+
+**Tests:** `compliance/blob-fetch.test.ts › answers the last part of the name the host gives the file, and no filename where it gives none`.
+
+### `blobs/fetch-filename-none`
+
+When the host names no file in the `filename` parameter of a `Content-Disposition`, or what `blobs/fetch-filename` leaves of the name is empty, `.` or `..`, the server MUST answer `POST /blobs/fetch` with no `filename`.
+
+**Tests:** `compliance/blob-fetch.test.ts › answers the last part of the name the host gives the file, and no filename where it gives none`.
+
+### `blobs/fetch-address`
+
+When the server fetches from an address that names a port, an internationalized host or a path of 8,192 bytes, the server MUST ask that host, at that port, for that whole path and query, without the address's fragment.
+
+**Tests:** `compliance/blob-fetch.test.ts › fetches from a port, an internationalized name and a path of eight kilobytes, and sends the host no fragment`.
+
+### `blobs/fetch-compressed`
+
+When the host sends the file compressed with `gzip` as its `Content-Encoding`, the server MUST store the decompressed bytes.
+
+**Reason:** `Content-Encoding` says how the bytes travel, not what the file is.
+
+**Tests:** `compliance/blob-fetch.test.ts › stores what the host compressed as the file it is, and counts the size after it is decompressed`.
+
+### `blobs/fetch-caller-gone`
+
+If the caller goes away while a fetch is running, then the server MUST finish the fetch and record it as `blobs/fetch-audited` states.
+
+**Reason:** the server has already connected to the host, and the owner can see each host it was asked to reach.
+
+**Tests:** `compliance/blob-fetch.test.ts › finishes and records a fetch whose caller went away, and keeps no part of a file that ends early`.
+
+## Who may ask for a fetch, and with what
+
+### `blobs/fetch-needs-write`
+
+If a credential that may not upload (`blobs/upload-needs-write`) sends `POST /blobs/fetch`, then the server MUST answer `403 type_not_permitted`, whatever address the body names, without connecting to it.
+
+**Tests:** `compliance/blob-fetch.test.ts › refuses a credential that may not upload 403, whatever it sends, without connecting`.
+
+### `blobs/fetch-no-cookie`
+
+If a request to `POST /blobs/fetch` carries the owner's browser session cookie and no credential, then the server MUST answer `401 unauthorized`, whatever origin it names, without connecting to the address.
+
+**Reason:** a page the owner visits can have their browser send the cookie along, and must not choose what the server fetches.
+
+**Tests:** `compliance/blob-fetch.test.ts › takes no session cookie for a credential, from the instance's own origin or another`.
+
+### `blobs/fetch-body`
+
+If a credential that may upload sends `POST /blobs/fetch` with a body that is not a JSON object holding `url`, a string, and no other member, then the server MUST answer `400`.
+
+**Tests:** `compliance/blob-fetch.test.ts › refuses a body that is not an object holding url alone`.
+
+### `blobs/fetch-address-form`
+
+If the `url` of `POST /blobs/fetch` is not an absolute `http` or `https` URL, or holds a user name or a password, or a host longer than 253 characters, then the server MUST answer `400 validation_error` with `details.field` `url`, without connecting to it.
+
+**Reason:** what stands before an `@` can make an address look as if it names another host, and DNS holds no longer name.
+
+**Tests:** `compliance/blob-fetch.test.ts › refuses an address that is not a plain http or https one 400, naming url, without connecting`.
+
+### `blobs/fetch-order`
+
+If a request to `POST /blobs/fetch` meets more than one refusal, then the server MUST answer the first in this order: no credential, or one it does not hold, `401 unauthorized`; a credential that may not upload, `403 type_not_permitted`; a query key the operation does not declare, `400 validation_error`; a body `blobs/fetch-body` refuses, `400`; an address `blobs/fetch-address-form` refuses, `400 validation_error`; fetching that is off, `409 file_not_fetched`; a spent allowance, `429 rate_limited`; four fetches already running, `409 file_not_fetched`; an address that is not public, `409 file_not_fetched`.
+
+**Tests:** `compliance/blob-fetch.test.ts › answers the first of two refusals`.
+
+## When a file is not fetched
+
+Every refusal of a fetch that this section states with a reason is `409 file_not_fetched` from `POST /blobs/fetch`, with the reason in `details.reason`, and a tool error with the same code and reason from `marfa_create`.
+
+### `blobs/fetch-not-public`
+
+If the host of the address is an IP address that is not public, in any notation a URL takes, then the server MUST refuse the fetch with reason `not_public`, without connecting to it.
+
+**Reason:** a caller must not reach the instance's own machine or network through the server, a cloud host's metadata service included.
+
+**Tests:** `compliance/blob-fetch.test.ts › refuses an address that is not public, however it is written, without connecting`.
+
+### `blobs/fetch-name-not-public`
+
+If any address the host's name resolves to is not public, then the server MUST refuse the fetch with reason `not_public`, without connecting to any of them.
+
+**Reason:** a name that answers one public and one private address would otherwise reach the private one on some attempts.
+
+**Tests:** `compliance/blob-fetch.test.ts › refuses a name when any address it resolves to is not public, without connecting`.
+
+### `blobs/fetch-judged-address`
+
+When the server fetches from a name, the server MUST connect only to the addresses it judged, whatever a later lookup of the name answers.
+
+**Reason:** a name can answer a public address when it is judged and a private one a moment later.
+
+**Tests:** `compliance/blob-fetch.test.ts › connects to the address it judged when a second lookup of the name would answer another`.
+
+### `blobs/fetch-redirect`
+
+If the host answers with a redirect, then the server MUST refuse the fetch with reason `redirect`, without following it.
+
+**Reason:** a host at a public address could send the server to a private one.
+
+**Tests:** `compliance/blob-fetch.test.ts › does not follow a redirect to a private address`.
+
+### `blobs/fetch-status`
+
+If the host answers a status that is neither a success nor a redirect, then the server MUST refuse the fetch with reason `status` and give the status, in `details.status` from `POST /blobs/fetch`.
+
+**Tests:** `compliance/blob-fetch.test.ts › answers the status of a host that answers no success`.
+
+### `blobs/fetch-timeout`
+
+If the whole file has not arrived `file_fetch_timeout_seconds` after the server began to connect, then the server MUST refuse the fetch with reason `timeout`.
+
+**Tests:** `compliance/blob-fetch.test.ts › gives up on a host that sends headers and then nothing, once the time is spent`.
+
+### `blobs/fetch-unreachable`
+
+If the host's name resolves to no address, the host takes no connection, or its answer ends before the whole file has arrived, then the server MUST refuse the fetch with reason `unreachable`.
+
+**Tests:** `compliance/blob-fetch.test.ts › answers unreachable for a name with no address, a closed port and a file that ends early`.
+
+### `blobs/fetch-too-large`
+
+If the file is larger than `file_fetch_max_bytes`, by the length the host declares or by the bytes that arrive once they are decompressed, then the server MUST refuse the fetch with reason `too_large`.
+
+**Reason:** a host can declare no length, or send a small file that decompresses into a large one.
+
+**Tests:** `compliance/blob-fetch.test.ts › refuses a file over the limit, whether or not the host declares its length, and stores nothing`, `› stores what the host compressed as the file it is, and counts the size after it is decompressed`.
+
+### `blobs/fetch-empty`
+
+If the host answers a success with no bytes, then the server MUST refuse the fetch with reason `empty`.
+
+**Reason:** an upload of no bytes is refused too (`blobs/upload-empty`).
+
+**Tests:** `compliance/blob-fetch.test.ts › refuses a file of no bytes with reason empty at both doors`.
+
+### `blobs/fetch-disabled`
+
+While `file_fetch_enabled` is false, if a caller asks for a fetch, then the server MUST refuse it with reason `disabled`, without connecting to the address.
+
+**Tests:** `compliance/blob-fetch.test.ts › refuses at both doors while fetching is off, without connecting`.
+
+### `blobs/fetch-busy`
+
+If a caller asks for a fetch while the server is running four, whichever operation asked for them, then the server MUST refuse it with reason `busy`, without connecting to the address.
+
+**Reason:** a fetch holds a connection and a file being written, so the instance bounds how many run at once.
+
+**Tests:** `compliance/blob-fetch.test.ts › refuses a fifth fetch at once at both doors, whichever door the four came through`.
+
+### `blobs/fetch-rate-limited`
+
+Where rate limiting is on, if a credential that has asked for 30 fetches within `rate_limit_window_seconds` sends `POST /blobs/fetch` in that window, then the server MUST answer `429 rate_limited` with `Retry-After`, without connecting to the address.
+
+**Tests:** `compliance/blob-fetch.test.ts › refuses a credential's 31st fetch in a window at both doors, and not another credential's`.
+
+### `blobs/fetch-allowance-shared`
+
+The server MUST count a credential's fetches through `POST /blobs/fetch` and through `marfa_create` in one count.
+
+**Reason:** a credential that used both would otherwise fetch twice as many.
+
+**Tests:** `compliance/blob-fetch.test.ts › refuses a credential's 31st fetch in a window at both doors, and not another credential's`.
+
+### `blobs/fetch-upload-refusals`
+
+If the server refuses to store the bytes of a fetched file as it would refuse them on `POST /blobs`, then the server MUST answer the refusal `POST /blobs` answers.
+
+**Tests:** `compliance/blob-fetch.test.ts › answers the refusals an upload of the bytes would meet`.
+
+### `blobs/fetch-refused-stores-nothing`
+
+When the server refuses a fetch, the server MUST keep none of the bytes that arrived.
+
+**Tests:** `compliance/blob-fetch.test.ts › refuses a file over the limit, whether or not the host declares its length, and stores nothing`, `› finishes and records a fetch whose caller went away, and keeps no part of a file that ends early`.
+
+## The settings and the record of a fetch
+
+### `blobs/fetch-settings`
+
+When an authorized caller replaces or updates the configuration, the server MUST accept `file_fetch_enabled` as true or false, `file_fetch_max_bytes` as a whole number of bytes of 1 or more, and `file_fetch_timeout_seconds` as a whole number of seconds from 1 to 3600.
+
+**Reason:** the owner decides whether the server fetches files, how large a file it fetches and how long it waits for one. Raising the largest file also needs a longer wait for it, so the time is a setting beside the size. They are stored in the instance and have no environment setting.
+
+**Tests:** `compliance/blob-fetch.test.ts › applies a changed setting to the next fetch without a restart, and refuses a value outside its rule`.
+
+### `blobs/fetch-settings-live`
+
+When a stored `file_fetch_enabled`, `file_fetch_max_bytes` or `file_fetch_timeout_seconds` changes, the server MUST apply the stored value to the next fetch without a restart.
+
+**Reason:** a fetch already running keeps the limits it started with, and the next one follows the owner's change.
+
+**Tests:** `compliance/blob-fetch.test.ts › applies a changed setting to the next fetch without a restart, and refuses a value outside its rule`.
+
+### `blobs/fetch-audited`
+
+When a fetch that a credential that may upload asked for succeeds or is refused, the server MUST record a `blob.fetch` audit entry naming the credential as `key_id`, whose `details` carry the outcome as `outcome`, which is `fetched`, the reason of the refusal, `bad_url`, `rate_limited` or, for another refusal, `error`, and, for an address `blobs/fetch-address-form` takes, its `scheme` and `host`, the length of its path as `path_length`, the SHA-256 hash of its path in hex as `path_sha256` and the length of its query as `query_length`.
+
+**Reason:** the instance connects to an address its caller chose, so the owner can see each host it was asked to reach, and match a path they know against its hash.
+
+**Tests:** `compliance/blob-fetch.test.ts › records a fetch the same way at both doors, with nothing of its path, query or user information`, `compliance/mcp-scripted.test.ts › records each fetch with its scheme, host and outcome, and its path and query only as lengths and a hash`.
+
+### `blobs/fetch-audit-secret`
+
+When the server records a `blob.fetch` audit entry, the server MUST NOT record the text of the address's path or query, or its user information.
+
+**Reason:** a link to a file can carry a token that grants access to the file, in its query or in its path.
+
+**Tests:** `compliance/blob-fetch.test.ts › records a fetch the same way at both doors, with nothing of its path, query or user information`, `compliance/mcp-scripted.test.ts › records each fetch with its scheme, host and outcome, and its path and query only as lengths and a hash`.
 
 ## Downloading a blob
 

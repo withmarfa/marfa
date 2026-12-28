@@ -10,17 +10,18 @@ use axum::response::Response;
 use futures_util::StreamExt;
 use http_body::{Frame, SizeHint};
 use http_body_util::BodyExt;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
 use super::answer::{Answer, Stopped, json_answer, refusal_answer};
-use super::body::linger;
+use super::body::{JsonBody, linger};
 use super::query;
 use super::trash::{limit_of, named_in};
 use crate::app::App;
 use crate::app::access::{Caller, Permission};
+use crate::app::blobs::fetch::{self, Failed, Reason};
 use crate::app::blobs::range::{self, Slice};
-use crate::app::blobs::{ByteStream, DEFAULT_TYPE, Found, Hash, Intake, link};
+use crate::app::blobs::{Blob, ByteStream, DEFAULT_TYPE, Found, Hash, Intake, link};
 use crate::app::refusal::{Code, Refusal};
 use crate::app::types::missing_field;
 
@@ -73,14 +74,57 @@ pub async fn upload(State(app): State<Arc<App>>, caller: Caller, request: Reques
         return Err(stopped);
     }
     let blob = app.finish_upload(&caller, intake).await?;
-    Ok(json_answer(
-        StatusCode::CREATED,
-        &json!({
-            "hash": blob.hash.as_str(),
-            "mime_type": blob.mime_type,
-            "size_bytes": blob.size_bytes,
-        }),
-    ))
+    Ok(json_answer(StatusCode::CREATED, &stored(&blob)))
+}
+
+fn stored(blob: &Blob) -> Value {
+    json!({
+        "hash": blob.hash.as_str(),
+        "mime_type": blob.mime_type,
+        "size_bytes": blob.size_bytes,
+    })
+}
+
+fn address_in(body: &Map<String, Value>) -> Result<&str, Refusal> {
+    body.get("url")
+        .ok_or_else(|| missing_field("url"))?
+        .as_str()
+        .ok_or_else(|| Refusal::validation("url must be a string.").with_detail("field", "url"))
+}
+
+fn not_fetched(reason: &Reason) -> Refusal {
+    let refused = |code| Refusal::new(code, reason.message());
+    let unfetched = || refused(Code::FileNotFetched).with_detail("reason", reason.word());
+    match reason {
+        Reason::BadUrl => refused(Code::ValidationError).with_detail("field", "url"),
+        Reason::RateLimited(seconds) => {
+            refused(Code::RateLimited).with_detail("retry_after_seconds", *seconds)
+        }
+        Reason::Status(status) => unfetched().with_detail("status", *status),
+        _ => unfetched(),
+    }
+}
+
+pub async fn upload_from_address(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    uri: Uri,
+    body: JsonBody,
+) -> Answer {
+    app.check_upload(&caller).await?;
+    query::only(&uri, &[])?;
+    let body = body.object(&["url"]).await?;
+    let fetched = fetch::file(&app, &caller, address_in(&body)?, None)
+        .await
+        .map_err(|failed| match failed {
+            Failed::Not(reason) => not_fetched(&reason),
+            Failed::Refused(refusal) => refusal,
+        })?;
+    let mut answer = stored(&fetched.blob);
+    if let Some(name) = fetched.file_name {
+        answer["filename"] = name.into();
+    }
+    Ok(json_answer(StatusCode::CREATED, &answer))
 }
 
 async fn received(body: &mut Body, intake: &mut Intake, idle: Duration) -> Result<(), Stopped> {
