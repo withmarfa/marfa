@@ -2148,7 +2148,7 @@ If a request that `keys-and-oauth/consent-recent-needed` refuses does not ask fo
 
 If a request that `keys-and-oauth/consent-recent-needed` refuses asks for HTML as `errors/html-page` reads `Accept`, then the server MUST answer a page whose Sign In link opens the sign-in form and, after a sign-in, returns the browser to the consent screen of the same authorization request.
 
-**Reason:** A browser posting the form without script has no dialog, so the link is its way to finish. The server builds the link from the authorization request it has verified, so a `return_to` added to the posted request does not decide where the link returns.
+**Reason:** A browser posting the form without script has no dialog, so the link is its way to finish.
 
 **Tests:** `compliance/recent-sign-in-consent.test.ts › offers a form posted without script from an old sign-in a Sign In link that returns to the same request, which the owner then approves`.
 

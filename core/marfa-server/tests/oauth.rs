@@ -1079,12 +1079,16 @@ async fn the_consent_page_never_loads_a_logo() {
 }
 
 #[tokio::test]
-async fn a_return_to_beside_a_link_never_leaves_this_server() {
+async fn a_link_with_a_return_to_added_is_refused_and_sign_in_never_leaves_this_server() {
     let instance = Instance::signed_in().await;
     let client = instance.register(NOTES).await;
     let link = instance.consent_link(&client, NOTES).await;
-    let forged = format!("/auth/consent?{link}&return_to=https%3A%2F%2Felsewhere.example%2F");
-    let reply = instance.send(get(&forged, None)).await;
+    let added = format!("/auth/consent?{link}&return_to=https%3A%2F%2Felsewhere.example%2F");
+    let refused = instance.send(get(&added, None)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
+    let reply = instance
+        .send(get(&format!("/auth/consent?{link}"), None))
+        .await;
     assert_eq!(reply.status, StatusCode::FOUND, "{}", reply.text);
     let landed = reply.location().unwrap();
     assert_eq!(landed.path(), "/auth/sign-in");

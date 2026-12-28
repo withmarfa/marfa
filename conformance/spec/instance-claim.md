@@ -434,7 +434,7 @@ When the `return_to` of the setup code page is an authorization request the inst
 
 ### `instance-claim/setup-page-app-elsewhere`
 
-If the `return_to` of the setup code page is anything but an authorization request the instance signed, exactly as it signed it, then the server MUST name no app on the page, whatever else its address carries.
+If the `return_to` of the setup code page is anything but an authorization request the instance signed, with no parameter added, removed or changed, then the server MUST name no app on the page, whatever else its address carries.
 
 **Reason:** `return_to` is where the browser goes once the account is made, so the app named is the one the person goes on to.
 

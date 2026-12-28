@@ -17,8 +17,6 @@ const EXP: &str = "exp";
 /// Only `resource` may repeat, since two readers of another repeat can take different values.
 const MAY_REPEAT: &str = "resource";
 
-const UNSIGNED: &str = "return_to";
-
 /// Keeps a signature made here from meaning anything to whatever else uses
 /// the instance's secret.
 const CONTEXT: &str = "marfa-signed-link\n";
@@ -89,7 +87,7 @@ fn signature(params: &[(String, String)], secret: &str) -> Result<String> {
 pub fn sign(params: &[(String, String)], exp: i64, secret: &str) -> Result<String> {
     let mut signed: Params = params
         .iter()
-        .filter(|(key, _)| ![SIG, EXP, UNSIGNED].contains(&key.as_str()))
+        .filter(|(key, _)| ![SIG, EXP].contains(&key.as_str()))
         .cloned()
         .collect();
     if has_repeat(&signed) {
@@ -108,7 +106,6 @@ pub fn verify(query: &str, now: i64, secret: &str) -> std::result::Result<Verifi
     for (key, value) in form_urlencoded::parse(query.as_bytes()).into_owned() {
         match key.as_str() {
             SIG => sigs.push(value),
-            UNSIGNED => {}
             _ => signed.push((key, value)),
         }
     }
@@ -186,14 +183,6 @@ mod tests {
     }
 
     #[test]
-    fn return_to_rides_beside_the_signature() {
-        let beside = format!("{}&return_to=%2Fauth%2Fauthorize", link());
-        let verified = verify(&beside, NOW, SECRET).expect("verified");
-        assert_eq!(verified.get("return_to"), None);
-        assert_eq!(verified.params, params());
-    }
-
-    #[test]
     fn a_link_past_its_time_is_expired_and_at_its_last_second_is_not() {
         assert!(verify(&link(), NOW + 600, SECRET).is_ok());
         assert_eq!(verify(&link(), NOW + 601, SECRET), Err(Refused::Expired));
@@ -259,6 +248,7 @@ mod tests {
             format!("{good}&prompt=none"),
             format!("{good}&scope=keys.mint"),
             format!("{good}&exp={}", NOW + 9),
+            format!("{good}&return_to=%2Felsewhere"),
             String::new(),
         ] {
             assert_eq!(
@@ -317,10 +307,10 @@ mod tests {
     }
 
     #[test]
-    fn signing_ignores_a_stale_sig_exp_and_return_to() {
+    fn signing_ignores_a_stale_sig_and_exp() {
         let mut stale = params();
         stale.extend(
-            [("sig", "old"), ("exp", "1"), ("return_to", "/x")]
+            [("sig", "old"), ("exp", "1")]
                 .map(|(key, value)| (key.to_string(), value.to_string())),
         );
         let query = sign(&stale, NOW + 600, SECRET).expect("a signature");
@@ -341,7 +331,7 @@ mod tests {
         ) {
             let params: Params = pairs
                 .into_iter()
-                .filter(|(key, _)| ![SIG, EXP, UNSIGNED].contains(&key.as_str()))
+                .filter(|(key, _)| ![SIG, EXP].contains(&key.as_str()))
                 .collect();
             let query = sign(&params, NOW, SECRET).expect("a signature");
             let verified = verify(&query, NOW, SECRET).expect("verified");
