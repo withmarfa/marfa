@@ -14,10 +14,28 @@ pub(crate) fn read_with_edges(
     http: &Http,
     id: &str,
 ) -> Result<Option<(WireItemWithMetadata, Vec<WireEdge>)>> {
-    if let Some(read) = read_with_edges_answered(http, id)?.row() {
-        return Ok(Some(read));
+    match read_with_edges_answered(http, id)?.row() {
+        Some(read) => Ok(Some(read)),
+        // A read by id answers an item in the bin as one that is gone (`items/get-missing`).
+        None => in_bin_with_edges(http, id),
     }
-    // A read by id answers an item in the bin as one that is gone (`items/get-missing`).
+}
+
+/// As `read_with_edges`, for an item last seen going to the bin: it can have come out since.
+pub(crate) fn read_binned_with_edges(
+    http: &Http,
+    id: &str,
+) -> Result<Option<(WireItemWithMetadata, Vec<WireEdge>)>> {
+    match in_bin_with_edges(http, id)? {
+        Some(read) => Ok(Some(read)),
+        None => Ok(read_with_edges_answered(http, id)?.row()),
+    }
+}
+
+fn in_bin_with_edges(
+    http: &Http,
+    id: &str,
+) -> Result<Option<(WireItemWithMetadata, Vec<WireEdge>)>> {
     let Some(row) = http.trashed_item_with_edges(id)? else {
         return Ok(None);
     };

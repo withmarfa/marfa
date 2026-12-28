@@ -338,6 +338,10 @@ fn entering_row(
         (held, pinned)
     };
     let http = context.http(core.http()?);
+    let read_whole = || match kind {
+        "item.trashed" => crate::hydrate::read_binned_with_edges(&http, &item.id),
+        _ => crate::hydrate::read_with_edges(&http, &item.id),
+    };
     let mut whole = None;
     let mut tags = None;
     if !pinned && let Some(query) = &slice.query {
@@ -353,7 +357,7 @@ fn entering_row(
                 return Ok(Entering::outside());
             }
             None => {
-                whole = crate::hydrate::read_with_edges(&http, &item.id)?;
+                whole = read_whole()?;
                 // Tags the server would not give leave the row out: a copy
                 // cannot take a row it cannot judge.
                 let Some((row, _)) = &whole else {
@@ -375,7 +379,7 @@ fn entering_row(
     }
     let read = match whole {
         Some(whole) => Some(whole),
-        None => crate::hydrate::read_with_edges(&http, &item.id)?,
+        None => read_whole()?,
     };
     if tags.is_none() && payload.metadata.is_none() {
         tags = read.as_ref().map(|(row, _)| row.metadata.tags.clone());
