@@ -3,9 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use marfa_core::http::{Http, direct_when_local};
-use ureq::unversioned::transport::{
-    Buffers, ConnectionDetails, Connector, DefaultConnector, NextTimeout, Transport,
-};
+use ureq::unversioned::transport::{Buffers, ConnectionDetails, Connector, NextTimeout, Transport};
 
 use super::{ANSWER_BUDGET, Remote};
 use crate::error::CliError;
@@ -34,7 +32,7 @@ pub fn door(url: &str) -> Result<(Remote, Sent), CliError> {
     .build();
     let marks = sent.clone();
     let http = Http::with_connector(url, "", config, move || {
-        DefaultConnector::default().chain(marks.clone())
+        marfa_tls::connector().chain(marks.clone())
     })?;
     let mut remote = Remote::public_at(url)?;
     remote.http = http;

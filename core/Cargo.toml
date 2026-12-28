@@ -5,7 +5,7 @@ exclude = ["bindings/swift"]
 
 # Every crate inherits these with `[lints] workspace = true`. `unsafe_code` in
 # marfa-rules, marfa-transfer and marfa-proof, `unwrap_used` and `expect_used`
-# in marfa-server and marfa-proof, `disallowed_types` in marfa-server, and
+# in marfa-server and marfa-proof, and `disallowed_types` and
 # `disallowed_methods` in marfa-server, marfa-core and marfa-cli are set in
 # those crates' own roots, because a crate that inherits cannot add lints of
 # its own. `clippy.toml` lists the methods and types the server may not use,

@@ -1,4 +1,4 @@
-# `disallowed_methods` is allowed workspace-wide and turned on in this crate's root, outside its tests.
+# `disallowed_methods` and `disallowed_types` are allowed workspace-wide and turned on in this crate's root, outside its tests.
 disallowed-macros = [
     { path = "std::println", reason = "text for a person goes through `output::stdout`, which shows control characters as escapes" },
     { path = "std::print", reason = "text for a person goes through `output::stdout`, which shows control characters as escapes" },
@@ -28,4 +28,8 @@ disallowed-methods = [
     { path = "ureq::connect", reason = "build it with marfa_tls::agent, from marfa_tls::agent_config" },
     { path = "ureq::patch", reason = "build it with marfa_tls::agent, from marfa_tls::agent_config" },
     { path = "ureq::trace", reason = "build it with marfa_tls::agent, from marfa_tls::agent_config" },
+]
+disallowed-types = [
+    { path = "ureq::unversioned::transport::DefaultConnector", reason = "connect through marfa_tls::connector, which checks certificates" },
+    { path = "ureq::unversioned::transport::RustlsConnector", reason = "connect through marfa_tls::connector, which checks certificates" },
 ]
