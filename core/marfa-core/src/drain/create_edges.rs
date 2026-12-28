@@ -58,6 +58,27 @@ pub(super) fn owe(conn: &rusqlite::Connection, row: &QueuedWrite, item: &WireIte
     store::meta_set(conn, &key(&item.id), &serde_json::to_string(&owed)?)
 }
 
+/// Owes the read of every edge of `types`, beside those `owe` recorded: an item the create landed on can hold edges the create did not draw, and the event that brings the item in reads none where the copy holds it.
+pub(super) fn owe_whole(conn: &rusqlite::Connection, item: &str, types: Vec<String>) -> Result<()> {
+    if types.is_empty() {
+        return Ok(());
+    }
+    let mut owed: Vec<Owed> = match store::meta_get(conn, &key(item))? {
+        Some(recorded) => serde_json::from_str(&recorded)?,
+        None => Vec::new(),
+    };
+    for edge_type in types {
+        if !owed.iter().any(|block| block.edge_type == edge_type) {
+            owed.push(Owed {
+                edge_type,
+                cursor: None,
+                targets: Vec::new(),
+            });
+        }
+    }
+    store::meta_set(conn, &key(item), &serde_json::to_string(&owed)?)
+}
+
 pub(super) fn read(core: &Core, pass: &ReachChange, stop: &AtomicBool, item: &str) -> Result<()> {
     let (recorded, context) = {
         let conn = core.conn()?;

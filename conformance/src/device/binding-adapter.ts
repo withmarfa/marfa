@@ -719,7 +719,11 @@ export class BindingDevice {
 
   updateEdge(
     id: string,
-    edit: { properties: Record<string, unknown>; baseVersion?: number },
+    edit: {
+      properties: Record<string, unknown>;
+      baseVersion?: number;
+      moves?: { end: "from" | "to"; to: string };
+    },
   ): Call<BindingQueuedWrite> {
     return this.call("updateEdge", id, edit);
   }

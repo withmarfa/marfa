@@ -3648,7 +3648,7 @@ If the read after the server's answer to a move of an edge's from item or to a c
 
 When the server takes a move of an edge's from item that a drain sent and the read after the answer finds the reach as it was, a device MUST leave the copy complete.
 
-**Reason:** a key that may send the move reads both from items, so the move alone leaves its reach as it was (`reach/keeps-edge-from-within`).
+**Reason:** a key that may send the move reads both from items, so the move alone leaves its reach as it was, except for a plugin's connector key or a key whose source filter names a type (`reach/keeps-edge-from-within`).
 
 **Tests:** `device/edge-move-live.test.ts › re-parents a note offline in one write a real server takes, never leaving it without a parent`, `› re-parents several notes in one drain a real server takes, and keeps the copy`, `› holds a move onto its own unanswered create, and sends it naming the item the create landed on`.
 

@@ -194,7 +194,8 @@ pub(super) fn take(
             if let Some(edge) = &payload.edge
                 && kind != "edge.created"
                 && core.late_edges.load(Ordering::SeqCst) > 0
-                && store::stamp(tx, Subject::Edge, &edge.id)?.is_none()
+                && (kind == "edge.deleted"
+                    || !store::keeps_edge(tx, &edge.from_id, &edge.edge_type, &slice.whole)?)
             {
                 store::note_edge_let_go(tx, edge, kind == "edge.deleted")?;
             }
@@ -490,10 +491,8 @@ pub(super) fn apply(
                 return Ok(false);
             }
             // Kept where it waits on this device's own write, until that is
-            // answered. A pin not filled yet is about to hold its item.
-            if store::item_held(tx, &edge.from_id)?
-                || store::pinned(tx, &edge.from_id)?
-                || slice.whole.contains(&edge.edge_type)
+            // answered.
+            if store::keeps_edge(tx, &edge.from_id, &edge.edge_type, &slice.whole)?
                 || store::edge_write_waits(tx, &edge.id)?
             {
                 if store::take_server_edge(tx, edge)?

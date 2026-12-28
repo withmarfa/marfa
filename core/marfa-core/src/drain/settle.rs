@@ -633,10 +633,14 @@ pub(super) fn settle_success(
     } else {
         None
     };
-    // Events have come and gone since an answer kept from an earlier pass, so its edges are read again (`create_edges::owe`).
-    if let (Seen::Before, Some(item)) = (&seen, &mut item) {
-        item.item.edges = None;
-    }
+    // Events have come and gone since an answer kept from an earlier pass, so its edges are read again.
+    let reread: Vec<String> = match (&seen, &mut item) {
+        (Seen::Before, Some(item)) => {
+            let edges = item.item.edges.take();
+            edges.into_iter().flatten().map(|(of, _)| of).collect()
+        }
+        _ => Vec::new(),
+    };
     let edge = if shape == Shape::Edge {
         serde_json::from_str::<WireEdgeAnswer>(&answer.body).ok()
     } else {
@@ -784,6 +788,11 @@ pub(super) fn settle_success(
             // only the read owed, for the pass after the copy is built again.
             if !matches!(read, ReadBack::Unread) {
                 store::settle_read_back(tx, owed.subject, &owed.id)?;
+            }
+            if row.kind == WriteKind::CreateItem
+                && let Some(parsed) = &item
+            {
+                create_edges::owe_whole(tx, &parsed.item.id, reread.clone())?;
             }
             store::meta_delete(tx, &receipt_key(&row.id))?;
             Ok(landed)
