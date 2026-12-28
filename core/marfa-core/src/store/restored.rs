@@ -1325,19 +1325,6 @@ pub(crate) fn answers_to(
     Ok(answers)
 }
 
-/// Each kept answer to a create that named a key, with the source and the source ID it named.
-pub(crate) fn keyed_creates(conn: &Connection) -> Result<Vec<(String, String, String)>, CoreError> {
-    Ok(conn
-        .prepare_cached(
-            "SELECT write_id, coalesce(body ->> 'source', ?1), body ->> 'source_id' FROM answer_receipts
-              WHERE kind = 'create_item' AND body ->> 'source_id' IS NOT NULL",
-        )?
-        .query_map([crate::model::UNGIVEN_SOURCE], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })?
-        .collect::<Result<_, _>>()?)
-}
-
 /// The person's own edits of the row that wait, each with what it names, earliest first. A whole edit says nothing of what it changes, and one a comparison queued is no later work of theirs.
 fn waiting_edits(
     conn: &Connection,
@@ -1374,13 +1361,13 @@ pub(crate) fn answers_judged(
     conn.prepare_cached(&format!(
         "SELECT subject, id, write_id FROM answer_receipts
           WHERE removal = 0 AND fingerprint IS NOT NULL AND NOT {WAITING_FOR_ITEM}
+            AND NOT EXISTS (SELECT 1 FROM meta WHERE key = '{PUT_BACK}' || write_id)
             AND (seen = 0
-                 OR (?1 AND NOT EXISTS (SELECT 1 FROM meta WHERE key = '{PUT_BACK}' || write_id)
-                     AND EXISTS (SELECT 1 FROM held_back h
-                                  WHERE h.subject = answer_receipts.subject
-                                    AND h.id = answer_receipts.id
-                                    AND (h.subject = 'edge'
-                                         OR h.row ->> 'version' <= answer_receipts.version))))
+                 OR (?1 AND EXISTS (SELECT 1 FROM held_back h
+                                     WHERE h.subject = answer_receipts.subject
+                                       AND h.id = answer_receipts.id
+                                       AND (h.subject = 'edge'
+                                            OR h.row ->> 'version' <= answer_receipts.version))))
           ORDER BY subject, id"
     ))?
     .query_map([restored], |row| {
@@ -1408,9 +1395,20 @@ pub(crate) fn unshown_before(conn: &Connection) -> Result<i64, CoreError> {
     millis(conn, META_UNSHOWN)
 }
 
-/// `note_put_back`, for one answer.
-pub(crate) fn note_answer_put_back(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
-    super::meta_set(conn, &format!("{PUT_BACK}{write_id}"), "true")
+/// `note_put_back`, for the creates that named this key, whatever item they landed on.
+pub(crate) fn note_create_put_back(
+    conn: &Connection,
+    source: &str,
+    source_id: &str,
+) -> Result<(), CoreError> {
+    conn.execute_cached(
+        "INSERT OR REPLACE INTO meta (key, value)
+         SELECT ?1 || write_id, 'true' FROM answer_receipts
+          WHERE kind = 'create_item' AND body ->> 'source_id' = ?3
+            AND coalesce(body ->> 'source', ?4) = ?2",
+        [PUT_BACK, source, source_id, crate::model::UNGIVEN_SOURCE],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn note_put_back(conn: &Connection, id: &str) -> Result<(), CoreError> {

@@ -14,12 +14,18 @@ pub(super) fn judge(
     let mut rows: BTreeMap<(bool, String), HashSet<String>> = BTreeMap::new();
     let (absent, held_at) = {
         let conn = core.conn()?;
-        let apart = kept_apart(&conn, &lost.items)?;
-        for (subject, id, write) in store::restored::answers_judged(&conn, restored)? {
-            if !apart.contains(&write) {
-                let row = (subject == Subject::Edge, id);
-                rows.entry(row).or_default().insert(write);
+        for item in &lost.items {
+            // A create the copy still shows under its own ID goes back from there.
+            if let LostItem::Create(held) = item
+                && held.version == 0
+                && let Some(key) = &held.source_id
+            {
+                store::restored::note_create_put_back(&conn, &held.source, key)?;
             }
+        }
+        for (subject, id, write) in store::restored::answers_judged(&conn, restored)? {
+            let row = (subject == Subject::Edge, id);
+            rows.entry(row).or_default().insert(write);
         }
         (
             store::restored::unshown_before(&conn)?,
@@ -55,27 +61,6 @@ pub(super) fn judge(
         }
     }
     Ok(())
-}
-
-/// The creates that landed on an item under their key and that the copy still shows, and puts back, under their own ID. Each is offered there, once.
-fn kept_apart(conn: &Connection, lost: &[LostItem]) -> Result<HashSet<String>> {
-    let shown: HashSet<(&str, &str)> = lost
-        .iter()
-        .filter_map(|item| match item {
-            LostItem::Create(held) if held.version == 0 => {
-                Some((&*held.source, held.source_id.as_deref()?))
-            }
-            _ => None,
-        })
-        .collect();
-    let mut apart = HashSet::new();
-    for (write, source, key) in store::restored::keyed_creates(conn)? {
-        if shown.contains(&(&*source, &*key)) {
-            store::restored::note_answer_put_back(conn, &write)?;
-            apart.insert(write);
-        }
-    }
-    Ok(apart)
 }
 
 struct Judged {
