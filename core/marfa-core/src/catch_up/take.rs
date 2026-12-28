@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use marfa_rules::catalog::Catalog;
 
@@ -191,6 +191,13 @@ pub(super) fn take(
                     entering.tags.as_deref(),
                     Some(&at),
                 )?;
+            if let Some(edge) = &payload.edge
+                && kind != "edge.created"
+                && core.late_edges.load(Ordering::SeqCst) > 0
+                && store::stamp(tx, Subject::Edge, &edge.id)?.is_none()
+            {
+                store::note_edge_let_go(tx, edge, kind == "edge.deleted")?;
+            }
             if applied {
                 for edge in &entering.edges {
                     store::take_server_edge(tx, edge)?;
@@ -483,8 +490,9 @@ pub(super) fn apply(
                 return Ok(false);
             }
             // Kept where it waits on this device's own write, until that is
-            // answered.
+            // answered. A pin not filled yet is about to hold its item.
             if store::item_held(tx, &edge.from_id)?
+                || store::pinned(tx, &edge.from_id)?
                 || slice.whole.contains(&edge.edge_type)
                 || store::edge_write_waits(tx, &edge.id)?
             {

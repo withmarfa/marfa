@@ -543,7 +543,7 @@ fn take_whole(conn: &rusqlite::Connection, read: &ReadBack) -> Result<()> {
             held: Some(edge),
             ..
         } => {
-            if store::take_server_edge(conn, edge)? {
+            if store::take_late_edge(conn, edge)? {
                 store::let_go_of_untaken_edge(conn, id)?;
             }
         }

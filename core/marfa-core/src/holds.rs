@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 
 use crate::files::unpin_held;
 use crate::streams::Mover;
+use crate::wire::{WireEdge, WireItemWithMetadata};
 use crate::{
     Core, CoreError, FillReport, Handle, HeldTables, NEVER_STOPPED, QueuedWrite, Result, RowsAsked,
     TableHold, WriteKind, busy, drain, http, hydrate, reach, row_writes, store, tables,
@@ -15,6 +16,7 @@ impl Core {
     pub fn pin(&self, id: &str) -> Result<bool> {
         self.lock.refuse_unless_writer()?;
         let http = self.http()?;
+        let _late = self.late_edges()?;
         let (added, context) = {
             let conn = self.conn()?;
             store::refuse_unless_hydrated(&conn)?;
@@ -45,8 +47,7 @@ impl Core {
             context.check(&tx)?;
             let held = match &read {
                 Some((row, edges)) => {
-                    let catalog = crate::catalog::load(&tx)?;
-                    hydrate::hold_row(&tx, &catalog, row, edges)?;
+                    hold_pinned(&tx, &crate::catalog::load(&tx)?, row, edges)?;
                     true
                 }
                 None if own_create(&tx)? => true,
@@ -113,6 +114,7 @@ impl Core {
     pub(crate) fn pin_page(&self, ids: &[String]) -> Result<Vec<bool>> {
         self.lock.refuse_unless_writer()?;
         let http = self.http()?;
+        let _late = self.late_edges()?;
         let (added, context) = {
             let mut conn = self.conn()?;
             store::refuse_unless_hydrated(&conn)?;
@@ -151,7 +153,7 @@ impl Core {
             for id in ids {
                 held.push(match whole.get(id) {
                     Some((row, edges)) => {
-                        hydrate::hold_row(&tx, &catalog, row, edges)?;
+                        hold_pinned(&tx, &catalog, row, edges)?;
                         true
                     }
                     None => false,
@@ -306,6 +308,19 @@ impl Core {
         tx.commit()?;
         Ok(())
     }
+}
+
+fn hold_pinned(
+    conn: &Connection,
+    catalog: &marfa_rules::catalog::Catalog,
+    row: &WireItemWithMetadata,
+    edges: &[WireEdge],
+) -> Result<()> {
+    hydrate::hold_row(conn, catalog, row, &[])?;
+    for edge in edges {
+        store::take_late_edge(conn, edge)?;
+    }
+    Ok(())
 }
 
 /// Whether a failed page of `pin_many` would fail every page after it. A

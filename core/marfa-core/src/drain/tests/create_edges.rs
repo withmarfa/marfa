@@ -234,6 +234,32 @@ fn a_create_another_client_moved_out_of_the_slice_leaves_none_of_the_edges_read_
 }
 
 #[test]
+fn an_answer_kept_from_an_earlier_drain_brings_in_no_edge_another_client_moved_since() {
+    let server = crate::scripted::Scripted::start();
+    let block = json!({ "data": [served_edge(0), served_edge(1)], "next_cursor": null });
+    let (_dir, core) = drawn_to(&server, 2, Some(json!({ "references": block })), false);
+    let made = crate::scripted::item_payload("item.created", "made", "core.note", 1);
+    let made = serde_json::from_str::<serde_json::Value>(&made).unwrap()["item"].clone();
+    let read = json!({"item": made, "metadata": {"tags": []}, "listed": true});
+    server.on(
+        "/items/made",
+        vec![
+            crate::scripted::unnamed(503, "unavailable"),
+            crate::scripted::certified(crate::scripted::json(200, &read.to_string())),
+        ],
+    );
+    let cut = core.drain().unwrap();
+    assert!(
+        accepted_create(&cut) && cut.unavailable.is_some(),
+        "{cut:?}"
+    );
+
+    server.on("/items/made/edges", vec![edge_page(0..1, None)]);
+    core.drain().unwrap();
+    assert_eq!(shown_ids(&core), [served_id(0)]);
+}
+
+#[test]
 fn an_offline_read_keeps_the_edge_shown_and_the_delete_held_until_the_next_drain() {
     let server = crate::scripted::Scripted::start();
     let (_dir, core) = drawn_to(&server, 2, None, false);

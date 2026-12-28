@@ -1488,13 +1488,13 @@ Where an edge's type is held whole, a device MUST apply an event for the edge wh
 
 ### `device/catch-up-edge-from`
 
-Where an edge's type is not held whole, a device MUST apply an event that creates or changes the edge only where the copy holds the edge's from item or a write of its own to the edge still waits.
+Where an edge's type is not held whole, a device MUST apply an event that creates or changes the edge only where the copy holds or pins the edge's from item or a write of its own to the edge still waits.
 
-**Tests:** `device/catch-up.test.ts › applies an edge of a type held whole whatever its from item`, `› moves an edge whose from item moved within the slice, and drops one whose from item moved outside it`, `› keeps an edge whose from item moved outside the slice while a move of its own waits`.
+**Tests:** `device/catch-up.test.ts › applies an edge of a type held whole whatever its from item`, `› moves an edge whose from item moved within the slice, and drops one whose from item moved outside it`, `› keeps an edge whose from item moved outside the slice while a move of its own waits`, `device/binding-late-answer.test.ts › brings in no edge an event moved away while the pin of its from item was read, and holds one moved to it`.
 
 ### `device/catch-up-edge-moved-out`
 
-When an event moves an edge whose type is not held whole to a from item the copy does not hold, a device MUST let the edge go, unless a write of its own to the edge still waits.
+When an event moves an edge whose type is not held whole to a from item the copy neither holds nor pins, a device MUST let the edge go, unless a write of its own to the edge still waits.
 
 **Reason:** an edge's frames name its new from item (`edges/move-from` and `edges/move-announced`), and no later frame would reach a copy that does not hold that from item.
 
@@ -1507,6 +1507,14 @@ When an edge moves between two from items whose types the copy's credential read
 **Reason:** a person who files a note under another parent sees one note move, however many the copy holds.
 
 **Tests:** `device/retype-live.test.ts › takes another client's move of a note to another parent from its event, reading no listing page`.
+
+### `device/late-edge-let-go`
+
+When a read, or the answer to a write, gives an edge as it stood before an event the device has taken that deleted the edge or moved it to a from item whose edges the copy does not hold, a device MUST leave the edge out of the copy.
+
+**Reason:** a held stream applies events while a drain's or a pin's read is out, so the event that let the edge go is behind the cursor, and nothing later would take the edge out again. The answer to a create, kept from an earlier drain, can be as old.
+
+**Tests:** `device/binding-late-answer.test.ts › brings back no edge an event moved away while the read after an edit of it was made`, `› brings back no edge an event deleted while the answer to the create that drew it was on its way`, `› brings in no edge an event moved away while the pin of its from item was read, and holds one moved to it`.
 
 ### `device/catch-up-edge-own-write`
 

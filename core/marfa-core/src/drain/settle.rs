@@ -628,11 +628,15 @@ pub(super) fn settle_success(
     pass: &mut ReachChange,
     seen: Seen,
 ) -> Result<Settled> {
-    let item = if shape == Shape::Item {
+    let mut item = if shape == Shape::Item {
         serde_json::from_str::<WireWriteAnswer>(&answer.body).ok()
     } else {
         None
     };
+    // Events have come and gone since an answer kept from an earlier pass, so its edges are read again (`create_edges::owe`).
+    if let (Seen::Before, Some(item)) = (&seen, &mut item) {
+        item.item.edges = None;
+    }
     let edge = if shape == Shape::Edge {
         serde_json::from_str::<WireEdgeAnswer>(&answer.body).ok()
     } else {
@@ -1020,7 +1024,7 @@ pub(super) fn drop_projected_edges(
 fn take_answered_edges(conn: &rusqlite::Connection, item: &WireItem) -> Result<()> {
     for block in item.edges.iter().flat_map(|edges| edges.values()) {
         for edge in &block.data {
-            store::take_server_edge(conn, edge)?;
+            store::take_late_edge(conn, edge)?;
         }
     }
     Ok(())
