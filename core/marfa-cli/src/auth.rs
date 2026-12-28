@@ -471,7 +471,6 @@ fn refresh_locked(origin: &str, refused: Option<&str>) -> Result<Kept, CliError>
     Ok(next)
 }
 
-/// Whether a renewal that was sent brought back nothing the server is known to have said of it: no answer, a success that is not a token set, or a `5xx` that is not in Marfa's error form.
 fn is_unread(error: &CliError) -> bool {
     match error {
         CliError::Core(CoreError::Network(_) | CoreError::Decoding(_)) | CliError::Invalid(_) => {
