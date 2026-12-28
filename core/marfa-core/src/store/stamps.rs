@@ -348,6 +348,16 @@ pub fn owed_read_backs(conn: &Connection) -> Result<Vec<Owed>, CoreError> {
     Ok(owed)
 }
 
+pub(super) fn read_back_owed(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+) -> Result<bool, CoreError> {
+    Ok(conn
+        .prepare_cached("SELECT EXISTS (SELECT 1 FROM read_backs WHERE subject = ?1 AND id = ?2)")?
+        .query_row(params![subject_name(subject), id], |row| row.get(0))?)
+}
+
 pub fn settle_read_back(conn: &Connection, subject: Subject, id: &str) -> Result<(), CoreError> {
     conn.prepare_cached("DELETE FROM read_backs WHERE subject = ?1 AND id = ?2")?
         .execute(params![subject_name(subject), id])?;

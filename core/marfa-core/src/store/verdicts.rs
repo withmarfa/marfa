@@ -9,7 +9,7 @@ use super::laying::{put_back, record_refusal, replaces_properties};
 use super::marks::removal_accepted;
 use super::meta::{meta_delete, meta_get, meta_keys, meta_set, meta_under, prefix_end};
 use super::queue::{QUEUE_SEQ_GIVEN, queued_write, queued_writes, read_writes, rows_reached_by};
-use super::reach::{edge_write_ends, let_go_of_ends};
+use super::reach::{kept_by_write, let_go_of_kept};
 use super::removing::refuse_removing;
 use super::rows::WAITING;
 use super::time::{now_iso, now_millis};
@@ -115,7 +115,7 @@ fn record_verdict_inner(
         let apart = super::KeptApart::by(conn, answered)?;
         super::own_text::note_own_text(conn, row, apart.as_ref())?;
     }
-    let ends = edge_write_ends(conn, id)?;
+    let kept = kept_by_write(conn, id)?;
     let changed = conn.execute_cached(
         &format!(
             "UPDATE queue
@@ -186,7 +186,7 @@ fn record_verdict_inner(
         super::restored::forget_undone(conn, &row, answered.reason)?;
     }
     if !matches!(answered.verdict, Verdict::Blocked | Verdict::Dead) {
-        let_go_of_ends(conn, &ends)?;
+        let_go_of_kept(conn, &kept)?;
     }
     Ok(())
 }
@@ -857,7 +857,7 @@ pub fn withdraw_landed(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreE
 }
 
 fn remove(conn: &Connection, row: &QueuedWrite, put: bool) -> Result<(), CoreError> {
-    let ends = edge_write_ends(conn, &row.id)?;
+    let kept = kept_by_write(conn, &row.id)?;
     super::own_text::note_own_text(conn, row, None)?;
     conn.execute_cached("DELETE FROM queue WHERE id = ?1", [&row.id])?;
     meta_delete(conn, &effect_key(&row.id))?;
@@ -865,7 +865,7 @@ fn remove(conn: &Connection, row: &QueuedWrite, put: bool) -> Result<(), CoreErr
     if put {
         put_back(conn, row)?;
     }
-    let_go_of_ends(conn, &ends)
+    let_go_of_kept(conn, &kept)
 }
 
 pub fn record_read(conn: &Connection, id: &str, read: &Value) -> Result<(), CoreError> {

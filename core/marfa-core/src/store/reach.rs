@@ -2,9 +2,10 @@ use super::completeness::{
     hydration_complete, is_hidden, let_go_unless_kept, refilling, slice, slice_keeps_held,
     slice_query,
 };
-use super::marks::{item_held, pinned};
+use super::marks::item_held;
 use super::meta::{META_REFILL, meta_delete, meta_delete_under, meta_get, meta_set};
 use super::rows::{WAITING, evict_item, forget_edge, whole_edge_types};
+use super::stamps::read_back_owed;
 use crate::error::CoreError;
 use crate::model::{Subject, Tier};
 use rusqlite::Connection;
@@ -248,14 +249,16 @@ pub fn waiting_write_names(conn: &Connection, id: &str) -> Result<bool, CoreErro
     )?)
 }
 
-pub(super) fn edge_write_ends(conn: &Connection, id: &str) -> Result<Vec<String>, CoreError> {
+// A write to an item itself is left out: its answer has the item read again, and that read lets it go.
+pub(super) fn kept_by_write(conn: &Connection, id: &str) -> Result<Vec<String>, CoreError> {
     let mut statement = conn.prepare_cached(
         "SELECT queue.item_id, queue.to_id,
                 CASE WHEN json_valid(queue.payload) THEN json_extract(queue.payload, '$.from_id') END,
                 CASE WHEN json_valid(queue.payload) THEN json_extract(queue.payload, '$.to_id') END,
                 edges.from_id, edges.to_id
            FROM queue LEFT JOIN edges ON edges.id = queue.edge_id
-          WHERE queue.id = ?1 AND queue.edge_id IS NOT NULL",
+          WHERE queue.id = ?1
+            AND (queue.edge_id IS NOT NULL OR queue.kind IN ('write_rows', 'undo_rows'))",
     )?;
     let mut ends = Vec::new();
     let mut rows = statement.query([id])?;
@@ -281,34 +284,22 @@ pub(super) fn edge_write_ends(conn: &Connection, id: &str) -> Result<Vec<String>
     Ok(ends)
 }
 
-pub(super) fn let_go_of_ends(conn: &Connection, ends: &[String]) -> Result<(), CoreError> {
-    if ends.is_empty() {
+// Until a read, an event or a sweep has said whether the server lists the item, only its fill can judge it. While a read of it is owed, the copy can show an edit the server refused, and the read judges it.
+pub(super) fn let_go_of_kept(conn: &Connection, items: &[String]) -> Result<(), CoreError> {
+    if items.is_empty() || slice(conn)?.is_none() {
         return Ok(());
     }
-    if slice_query(conn)?.is_none() {
-        for end in ends {
-            let_go_if_sweep_kept(conn, end)?;
-        }
-        return Ok(());
-    }
-    let catalog = crate::catalog::load(conn)?;
-    for end in ends {
-        if item_held(conn, end)? {
-            let_go_unless_kept(conn, &catalog, end)?;
+    for id in items {
+        let mark = sweep_kept(Subject::Item, id);
+        if (crate::reach::answered(conn, id)? || meta_get(conn, &mark)?.is_some())
+            && item_held(conn, id)?
+            && !read_back_owed(conn, Subject::Item, id)?
+            && let_go_unless_kept(conn, &crate::catalog::load(conn)?, id)?
+        {
+            meta_delete(conn, &mark)?;
         }
     }
     Ok(())
-}
-
-fn let_go_if_sweep_kept(conn: &Connection, id: &str) -> Result<(), CoreError> {
-    if !left_by_a_sweep(conn, Subject::Item, id)?
-        || pinned(conn, id)?
-        || waiting_write_names(conn, id)?
-    {
-        return Ok(());
-    }
-    evict_item(conn, id, &whole_edge_types(conn)?)?;
-    meta_delete(conn, &sweep_kept(Subject::Item, id))
 }
 
 pub(crate) fn held_hidden(

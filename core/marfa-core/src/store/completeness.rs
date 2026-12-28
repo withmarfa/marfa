@@ -121,23 +121,22 @@ pub fn keeps_held(
     catalog: &marfa_rules::catalog::Catalog,
     id: &str,
 ) -> Result<bool, CoreError> {
-    if pinned(conn, id)? || waiting_write_names(conn, id)? {
+    if pinned(conn, id)? {
         return Ok(true);
     }
-    let Some((types, tier)) = slice(conn)? else {
-        return Ok(false);
+    let takes = match (slice(conn)?, crate::reach::listed(conn, id)?) {
+        (Some((types, tier)), true) => items_by_ids(conn, &[id.to_string()])?
+            .pop()
+            .is_some_and(|held| slice_keeps_held(catalog, &types, tier, &held.r#type, held.tier)),
+        _ => false,
     };
-    if !crate::reach::listed(conn, id)? {
-        return Ok(false);
+    let query = slice_query(conn)?;
+    // The scan of the queue grows with it, so it comes after what the item alone can say.
+    if takes && query.is_none() || waiting_write_names(conn, id)? {
+        return Ok(true);
     }
-    let Some(held) = items_by_ids(conn, &[id.to_string()])?.pop() else {
-        return Ok(false);
-    };
-    if !slice_keeps_held(catalog, &types, tier, &held.r#type, held.tier) {
-        return Ok(false);
-    }
-    match slice_query(conn)? {
-        Some(query) => crate::slice::judge_held(
+    match query {
+        Some(query) if takes => crate::slice::judge_held(
             conn,
             catalog,
             &query,
@@ -145,7 +144,7 @@ pub fn keeps_held(
             crate::slice::Scope::default(),
             id,
         ),
-        None => Ok(true),
+        _ => Ok(false),
     }
 }
 
