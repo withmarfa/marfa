@@ -854,6 +854,12 @@ fn advance(
         })
     };
     let gone = || write(&|tx| drop_gone(tx, item, table));
+    let lacks = || {
+        write(&|tx| {
+            crate::restored_rows::keep_absent(tx, item, table)?;
+            drop_gone(tx, item, table)
+        })
+    };
     let judged = |whole: bool| match whole {
         true => crate::restored_rows::judged(core, &http, stop, item, table),
         false => Ok(Log::default()),
@@ -885,7 +891,7 @@ fn advance(
             .iter()
             .find(|summary| summary.get("name").and_then(Value::as_str) == Some(table));
         let Some(summary) = summary else {
-            return gone();
+            return lacks();
         };
         let count = summary
             .get("row_count")

@@ -1383,11 +1383,16 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str, log: &Log) -
     unmark(conn, item, table)
 }
 
-/// For a hydration that ends: a table the catalog lacks holds no row on the server, and no fill will come to compare it (`device/restored-rows-kept`).
-pub(crate) fn keep_undeclared(conn: &Connection, catalog: &Catalog) -> Result<()> {
-    if store::restored::in_folder(conn)? {
-        return Ok(());
+/// For a table the server does not have of the item, so it holds no row (`device/restored-rows-undeclared`).
+pub(crate) fn keep_absent(conn: &Connection, item: &str, table: &str) -> Result<()> {
+    match store::restored::in_folder(conn)? {
+        true => Ok(()),
+        false => keep_lost(conn, item, table, &Log::default()),
     }
+}
+
+/// For a hydration that ends: no fill will come to compare a table the catalog lacks.
+pub(crate) fn keep_undeclared(conn: &Connection, catalog: &Catalog) -> Result<()> {
     let held: Vec<(String, String, String)> = conn
         .prepare_cached(
             "SELECT h.item_id, h.name, i.type FROM held_tables h JOIN items i ON i.id = h.item_id",
@@ -1396,7 +1401,7 @@ pub(crate) fn keep_undeclared(conn: &Connection, catalog: &Catalog) -> Result<()
         .collect::<rusqlite::Result<_>>()?;
     for (item, table, type_id) in held {
         if !crate::tables::declares(conn, catalog, &type_id, &table)? {
-            keep_lost(conn, &item, &table, &Log::default())?;
+            keep_absent(conn, &item, &table)?;
         }
     }
     Ok(())

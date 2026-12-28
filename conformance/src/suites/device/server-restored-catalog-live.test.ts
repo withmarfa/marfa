@@ -146,6 +146,43 @@ describe("a server restored to before a type gained a table this device wrote to
   );
 });
 
+describe("a server restored to before an item had the type that declares a table", () => {
+  it(
+    "keeps the row this device wrote to the table of an item it had moved to the type",
+    async () => {
+      const w = await world("table-retyped");
+      const type = "user.table-retyped";
+      await register(w.client(), type, TABLES);
+      const slice = [type, "core.note"];
+      value(await w.device.hydrate(slice, "library"));
+      value(await w.device.holdTable(type, "steps"));
+      const { id, version } = await note(w.client(), "a note before");
+      value(await w.device.catchUp());
+      const image = await w.image();
+      value(await w.device.update(id, { type, properties: {}, version }));
+      expect((await sent(w.device)).answered).toBe(1);
+      if (!(await w.device.catchUp()).ok)
+        value(await w.device.hydrate(slice, "library"));
+      const row = uuidv7();
+      value(await w.device.writeRows(id, "steps", [put(row, 1)]));
+      expect((await sent(w.device)).answered).toBe(1);
+      value(await w.device.catchUp());
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(slice, "library"));
+      value(await w.device.catchUp());
+      expect(await keptBlocked(w.device)).toEqual([
+        ["update_item", id],
+        ["write_rows", id],
+      ]);
+      expect(await released(w)).toEqual([]);
+      expect(await serverSteps(w.client(), id)).toEqual({ [row]: 1 });
+    },
+    TIMEOUT,
+  );
+});
+
 describe("a server restored to before a type and an edge type were registered", () => {
   it.each([
     ["every type", ["*"], ["*"]],
@@ -214,15 +251,16 @@ describe("a server restored to before a type and an edge type were registered", 
         ["write_rows", "awaiting_dependency"],
       ]);
       await register(w.client(), type, TABLES);
+      value(await w.device.hydrate(slice, "library"));
       expect(await released(w)).toEqual([["create_edge", "server_restored"]]);
       await link();
+      value(await w.device.hydrate(slice, "library"));
       expect(await released(w)).toEqual([]);
 
       expect(await title(w.client(), mine)).toBe("edited");
       expect(await serverSteps(w.client(), mine)).toEqual({ [row]: 7 });
       const links = await w.client().listItemEdges(mine);
       expect(links.data.data.map((edge) => edge.to_id)).toEqual([beside]);
-      value(await w.device.hydrate(slice, "library"));
       value(await w.device.catchUp());
       expect(await copySteps(w.device, mine)).toEqual({ [row]: 7 });
     },
