@@ -340,7 +340,7 @@ impl Axis {
         }
     }
 
-    /// A namespace no scope can name is reached through `extension.*`.
+    // A namespace no scope can name is reached through `extension.*`.
     pub fn scope(self, name: &str, level: Level) -> String {
         let name = match self {
             Axis::Extension if !extension_scopable(name) => "*",

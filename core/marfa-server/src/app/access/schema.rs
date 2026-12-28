@@ -32,7 +32,6 @@ pub(super) fn grant(axis: Axis, name: &str, level: Level) -> serde_json::Value {
     json!({ "kind": axis.kind(), "name": name, "level": level.word() })
 }
 
-/// The scope that would give a refusal's `details.grant`.
 pub fn grant_scope(grant: &serde_json::Value) -> Option<String> {
     let text = |field| grant.get(field).and_then(serde_json::Value::as_str);
     let (kind, name) = (text("kind")?, text("name")?);

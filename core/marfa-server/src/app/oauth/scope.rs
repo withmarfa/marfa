@@ -542,7 +542,7 @@ pub struct Narrowed {
     pub dropped: Vec<String>,
 }
 
-/// A vendor's wildcard or an extension namespace, which nothing registers before it is granted.
+// A vendor's wildcard or an extension namespace, which nothing registers before it is granted.
 fn grantable_unlisted(literal: &str) -> bool {
     match Scope::parse(literal) {
         Some(Scope::Type { pattern, .. } | Scope::Edge { pattern, .. }) => {

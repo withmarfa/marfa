@@ -129,7 +129,7 @@ pub struct LevelRow {
     pub covers: Vec<String>,
     pub nothing_there: bool,
     pub yes_or_no: bool,
-    /// The patterns of the rows that give this row's access when it is itself at its lowest.
+    // The patterns of the rows that give this row's access when it is itself at its lowest.
     pub within: Vec<String>,
 }
 
