@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 
+use marfa_rules::catalog::Catalog;
 use marfa_rules::number;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value};
@@ -220,6 +221,19 @@ pub(crate) fn seen_by(conn: &Connection, event: &RowsEvent) -> Result<()> {
             .execute(params![item, table, row.id])?;
     }
     Ok(())
+}
+
+/// Whether an answered row write that changed something, or one that waits for its answer, has no event that shows it.
+pub(crate) fn any_unshown(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row_cached(
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM row_receipts WHERE seen = 0)
+                 OR EXISTS (SELECT 1 FROM queue q WHERE q.kind = 'write_rows' AND {})",
+            row_writes::UNANSWERED
+        ),
+        [],
+        |row| row.get(0),
+    )?)
 }
 
 /// The rows each kept answer names, and the items of the row writes that wait for one: of any other event, [`seen_by`] has nothing to record.
@@ -1367,6 +1381,25 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str, log: &Log) -
         }
     }
     unmark(conn, item, table)
+}
+
+/// For a hydration that ends: a table the catalog lacks holds no row on the server, and no fill will come to compare it (`device/restored-rows-kept`).
+pub(crate) fn keep_undeclared(conn: &Connection, catalog: &Catalog) -> Result<()> {
+    if store::restored::in_folder(conn)? {
+        return Ok(());
+    }
+    let held: Vec<(String, String, String)> = conn
+        .prepare_cached(
+            "SELECT h.item_id, h.name, i.type FROM held_tables h JOIN items i ON i.id = h.item_id",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (item, table, type_id) in held {
+        if !crate::tables::declares(conn, catalog, &type_id, &table)? {
+            keep_lost(conn, &item, &table, &Log::default())?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

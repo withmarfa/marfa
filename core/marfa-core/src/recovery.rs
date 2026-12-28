@@ -570,7 +570,10 @@ pub(crate) fn answered(
         return lifecycle_or_edge(core, http, stop, row, answer, code);
     }
     let conn = core.conn()?;
-    // A kept create is judged as any create but where an item holds its ID or key.
+    if row.kind == WriteKind::CreateItem && recovery.phase == Phase::Create && undeclared(answer) {
+        return Ok(Answered::Blocked);
+    }
+    // Otherwise a kept create is judged as any create but where an item holds its ID or key.
     if row.kind == WriteKind::CreateItem
         && recovery.phase == Phase::Create
         && !matches!(
@@ -633,6 +636,15 @@ pub(crate) fn answered(
         }
         _ => Ok(Answered::Ordinary),
     }
+}
+
+/// `device/restored-undeclared-kept`
+pub(crate) fn undeclared(answer: &Answer) -> bool {
+    !answer.is_environmental()
+        && matches!(
+            (answer.status, answer.code.as_str()),
+            (400, _) | (404, "edge_type_not_found" | "table_not_found")
+        )
 }
 
 /// The answer to a create that asks for a conflicted copy: `device/conflicted-copy-id-reused` and `device/conflicted-copy-refused`.
@@ -796,6 +808,9 @@ fn lifecycle_or_edge(
         }
         _ => false,
     };
+    if matches!(row.kind, WriteKind::CreateEdge | WriteKind::UpdateEdge) && undeclared(answer) {
+        return Ok(Answered::Blocked);
+    }
     if !changed {
         if answer.is_success() {
             store::restored::forget_recovery(&*core.conn()?, &row.id)?;

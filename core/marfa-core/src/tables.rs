@@ -158,6 +158,17 @@ pub(crate) fn of_item(conn: &Connection, item: &str) -> Result<Map<String, Value
     crate::catalog::item_tables(conn, &type_id, &properties)
 }
 
+pub(crate) fn declares(
+    conn: &Connection,
+    catalog: &Catalog,
+    type_id: &str,
+    table: &str,
+) -> Result<bool> {
+    Ok(type_tables(conn, catalog, type_id)?
+        .iter()
+        .any(|declared| declared == table))
+}
+
 fn wanted(
     conn: &Connection,
     catalog: &Catalog,
@@ -300,7 +311,8 @@ pub(crate) fn reconcile_item(conn: &Connection, item: &str) -> Result<()> {
         None => Vec::new(),
     };
     for table in held.iter().filter(|table| !wanted.contains(table)) {
-        drop_table(conn, item, table)?;
+        // The item's own type can have changed, or a restored server's catalog can lack the table.
+        drop_gone(conn, item, table)?;
     }
     for table in wanted.iter().filter(|table| !held.contains(table)) {
         conn.execute(
@@ -336,25 +348,7 @@ pub(crate) fn reconcile_all(conn: &Connection) -> Result<()> {
         }
         return Ok(());
     }
-    let catalog = crate::catalog::load(conn)?;
-    let types: Vec<String> = {
-        let mut query = conn.prepare("SELECT DISTINCT type FROM items")?;
-        let rows = query.query_map([], |row| row.get(0))?;
-        rows.collect::<rusqlite::Result<_>>()?
-    };
-    let mut pairs: Vec<String> = Vec::new();
-    for type_id in &types {
-        for table in wanted(conn, &catalog, &chosen, type_id)? {
-            pairs.push(type_id.clone());
-            pairs.push(table);
-        }
-    }
-    let wanted_sql = if pairs.is_empty() {
-        "SELECT NULL AS type, NULL AS name WHERE 0".to_string()
-    } else {
-        let values = vec!["(?, ?)"; pairs.len() / 2].join(", ");
-        format!("SELECT column1 AS type, column2 AS name FROM (VALUES {values})")
-    };
+    let (wanted_sql, pairs) = all_wanted(conn, &chosen)?;
     conn.execute(
         &format!(
             "DELETE FROM table_rows WHERE NOT EXISTS (
@@ -383,6 +377,44 @@ pub(crate) fn reconcile_all(conn: &Connection) -> Result<()> {
             WHERE t.item_id = rows_beneath.item_id AND t.name = rows_beneath.name)",
         [],
     )?;
+    owe_wanted(conn, &wanted_sql, &pairs)
+}
+
+/// What the catalog adds. The rows of a table it lacks stay until a stream has reached the log's head with nothing lost, since a server restored to before the table was declared lacks it too (`device/table-gone`).
+pub(crate) fn owe_declared(conn: &Connection) -> Result<()> {
+    let chosen = choices(conn)?;
+    if chosen.is_empty() {
+        return Ok(());
+    }
+    let (wanted_sql, pairs) = all_wanted(conn, &chosen)?;
+    owe_wanted(conn, &wanted_sql, &pairs)
+}
+
+/// The type and name of each table to hold, as a query and what it binds.
+fn all_wanted(conn: &Connection, chosen: &[(String, String)]) -> Result<(String, Vec<String>)> {
+    let catalog = crate::catalog::load(conn)?;
+    let types: Vec<String> = {
+        let mut query = conn.prepare("SELECT DISTINCT type FROM items")?;
+        let rows = query.query_map([], |row| row.get(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let mut pairs: Vec<String> = Vec::new();
+    for type_id in &types {
+        for table in wanted(conn, &catalog, chosen, type_id)? {
+            pairs.push(type_id.clone());
+            pairs.push(table);
+        }
+    }
+    let wanted_sql = if pairs.is_empty() {
+        "SELECT NULL AS type, NULL AS name WHERE 0".to_string()
+    } else {
+        let values = vec!["(?, ?)"; pairs.len() / 2].join(", ");
+        format!("SELECT column1 AS type, column2 AS name FROM (VALUES {values})")
+    };
+    Ok((wanted_sql, pairs))
+}
+
+fn owe_wanted(conn: &Connection, wanted_sql: &str, pairs: &[String]) -> Result<()> {
     conn.execute(
         &format!(
             "INSERT INTO item_tables (item_id, name, state)
@@ -414,7 +446,7 @@ pub(crate) fn choose(conn: &mut Connection, type_id: &str, table: &str) -> Resul
         "INSERT OR IGNORE INTO table_choices (type, name) VALUES (?1, ?2)",
         params![type_id, table],
     )? > 0;
-    reconcile_all(&tx)?;
+    owe_declared(&tx)?;
     tx.commit()?;
     Ok(!added)
 }
@@ -952,7 +984,8 @@ fn advance(
 // The caller holds the stream, excluding events between a page's read and write.
 pub(crate) fn fill(core: &Core, context: &Context, stop: &AtomicBool) -> Result<FillReport> {
     let mut pass = Pass::default();
-    pass_over(core, context, stop, &mut pass)
+    // No stream was read, so a table the catalog lacks can be one a restored server lost.
+    pass_over(core, context, stop, &mut pass, owe_declared)
         .map(|()| pass.report)
         .map_err(|error| context.failed(core, error).unwrap_or_else(|error| error))
 }
@@ -964,7 +997,7 @@ pub(crate) fn fill_after_events(
     stop: &AtomicBool,
 ) -> Result<FillReport> {
     let mut pass = Pass::default();
-    let Err(error) = pass_over(core, context, stop, &mut pass) else {
+    let Err(error) = pass_over(core, context, stop, &mut pass, reconcile_all) else {
         return Ok(pass.report);
     };
     let error = context.failed(core, error).unwrap_or_else(|error| error);
@@ -984,9 +1017,15 @@ pub(crate) fn fill_after_events(
     Ok(report)
 }
 
-fn pass_over(core: &Core, context: &Context, stop: &AtomicBool, pass: &mut Pass) -> Result<()> {
+fn pass_over(
+    core: &Core,
+    context: &Context,
+    stop: &AtomicBool,
+    pass: &mut Pass,
+    reconcile: fn(&Connection) -> Result<()>,
+) -> Result<()> {
     crate::busy::transaction(core, context, stop, |tx| {
-        reconcile_all(tx)?;
+        reconcile(tx)?;
         crate::restored_rows::let_go_unheld(tx)
     })?;
     loop {
