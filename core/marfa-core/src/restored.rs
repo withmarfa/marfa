@@ -1435,6 +1435,9 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
             {
                 store::restored::item_unproven(&conn, &held.id)?;
             }
+            if against == Against::Later {
+                crate::folder::descent_shown(&conn, &held)?;
+            }
             store::restored::row_judged(&conn, &held.id)?;
         }
         match (against, server) {

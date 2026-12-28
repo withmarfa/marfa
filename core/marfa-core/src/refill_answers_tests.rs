@@ -373,6 +373,7 @@ fn a_log_longer_than_one_opening_is_read_on_from_the_last_event() {
         vec![
             head("60"),
             replay(vec![last_taken()], "60"),
+            replay(vec![last_taken()], "60"),
             replay(vec![], "60"),
             cut,
             replay(vec![other], "60"),
@@ -381,7 +382,7 @@ fn a_log_longer_than_one_opening_is_read_on_from_the_last_event() {
     listed(&server, vec![titled(0, 3, "theirs")]);
     hydrate(&core).unwrap();
     assert_eq!(read_alone(&server), Vec::<String>::new());
-    let from: Vec<_> = server.seen("/events")[3..]
+    let from: Vec<_> = server.seen("/events")[4..]
         .iter()
         .map(|seen| seen.last_event_id.clone())
         .collect();

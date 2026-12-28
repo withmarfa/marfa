@@ -12,6 +12,19 @@ pub fn conn() -> Connection {
     conn
 }
 
+/// As `put_server_item`, for a row whose event the copy has taken.
+pub(crate) fn put_event_item(
+    conn: &Connection,
+    item: &WireItem,
+    tags: Option<&[String]>,
+    catalog: &marfa_rules::catalog::Catalog,
+) -> crate::Result<bool> {
+    let put = put_server_item(conn, item, tags, catalog)?;
+    restored::read_ahead_passed(conn, i64::MAX)?;
+    crate::reach::set_listed(conn, &item.id, true)?;
+    Ok(put)
+}
+
 pub fn queue_admitting(conn: &Connection, kind: &str) {
     let made: String = conn
         .query_row(

@@ -211,12 +211,15 @@ pub struct PullReport {
     /// The pull marked a file for the next scan to send, which nothing else asks a watch to run.
     #[serde(skip)]
     pub marked: bool,
+    /// The pull left files until the server says which version of their item it holds.
+    #[serde(skip)]
+    pub unasked: bool,
     /// Why the pull wrote nothing, where the folder's directory is gone.
     pub root_gone: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
-enum NotWritten {
+pub(super) enum NotWritten {
     Unwritten,
     Busy,
     Outside,
@@ -242,7 +245,13 @@ impl PullReport {
         super::turns::tell_first(&mut self.flagged, other.told_once());
     }
 
-    fn not_written(&mut self, why: NotWritten, item: &str, path: &str, reason: impl Into<String>) {
+    pub(super) fn not_written(
+        &mut self,
+        why: NotWritten,
+        item: &str,
+        path: &str,
+        reason: impl Into<String>,
+    ) {
         let (count, flag) = match why {
             NotWritten::Unwritten => (&mut self.unwritten, "unwritten"),
             NotWritten::Busy => (&mut self.busy, "busy"),
@@ -639,6 +648,10 @@ impl Folder {
             (state::item_ids(&conn)?, carried)
         };
         // Before any file is written: one disproven file stops the whole folder.
+        let unasked = match planning {
+            Some(_) => HashSet::new(),
+            None => self.ask_descents(&context, report)?,
+        };
         for item in items.iter().filter(|item| bound_items.contains(&item.id)) {
             let record = state::records_of(&*self.core.conn()?, &item.id)?
                 .into_iter()
@@ -1079,13 +1092,17 @@ impl Folder {
             pick: pick.as_ref(),
             in_place: InPlace::of(&self.core),
         };
-        let mut refused = HashSet::new();
+        let mut refused: HashSet<String> = HashSet::new();
         let removing: HashSet<String> = state::taken(&*self.core.conn()?)?
             .into_iter()
             .map(|(path, _)| marfa_rules::names::folded(&path))
             .collect();
         for entry in placing {
             context.same_copy(&*self.core.conn()?)?;
+            if unasked.contains(&entry.item.id) {
+                refused.insert(marfa_rules::names::folded(&entry.want));
+                continue;
+            }
             // folder-guards/unmatched-remove-held-unwritten
             if let Some(path) = std::iter::once(entry.want.as_str())
                 .chain(entry.bound.as_ref().map(|bound| bound.path.as_str()))
@@ -1119,7 +1136,14 @@ impl Folder {
             }
         }
         context.same_copy(&*self.core.conn()?)?;
-        self.remove_departed(&members, &settings, &lists, &refused, &rendering, report)?;
+        self.remove_departed(
+            &members,
+            &settings,
+            &lists,
+            (&refused, &unasked),
+            &rendering,
+            report,
+        )?;
         if crate::fault::named("copy-changes-after-pull-effects").is_some() {
             static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             if CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
@@ -2146,7 +2170,7 @@ impl Folder {
         members: &HashSet<String>,
         settings: &Settings,
         lists: &Lists,
-        refused: &HashSet<String>,
+        (refused, unasked): (&HashSet<String>, &HashSet<String>),
         rendering: &Rendering<'_>,
         report: &mut PullReport,
     ) -> Result<()> {
@@ -2158,6 +2182,7 @@ impl Folder {
         let mut going: Vec<state::Bound> = Vec::new();
         for row in bound {
             if refused.contains(&marfa_rules::names::folded(&row.path))
+                || unasked.contains(&row.item_id)
                 || rendering.pick.is_some_and(|pick| pick.leaves(&row.item_id))
             {
                 continue;
@@ -2449,6 +2474,9 @@ impl Folder {
     ) -> Result<TakenAway> {
         if !plainly_inside(&self.root_dir, &row.path) {
             return Ok(TakenAway::Refused(NOT_INSIDE.into()));
+        }
+        if let Some(why) = super::descent::unasked(&*self.core.conn()?, &row.item_id)? {
+            return Ok(TakenAway::Held(why.into()));
         }
         let ended = self.end_placement(&row.item_id, &row.path)?;
         #[cfg(debug_assertions)]

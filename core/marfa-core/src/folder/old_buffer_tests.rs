@@ -77,7 +77,7 @@ impl World {
         let mut item = store::testing::note(id, title, body, "2026-01-01T00:00:00Z");
         item.version = 1;
         crate::reach::set_listed(&conn, id, true).unwrap();
-        store::put_server_item(&conn, &item, None, &catalog).unwrap();
+        store::testing::put_event_item(&conn, &item, None, &catalog).unwrap();
         let mut placed =
             store::testing::wire_edge(&edge_of(id), id, &self.folder.folder, PLACEMENT_EDGE);
         placed.properties.insert("path".into(), json!(path));
@@ -153,7 +153,7 @@ impl World {
         {
             let conn = self.folder.core.conn().unwrap();
             let catalog = crate::catalog::load(&conn).unwrap();
-            store::put_server_item(&conn, &item, None, &catalog).unwrap();
+            store::testing::put_event_item(&conn, &item, None, &catalog).unwrap();
         }
     }
 
@@ -1384,7 +1384,7 @@ fn a_file_of_a_note_another_folder_holds_saved_over_a_notes_file_is_taken_only_b
                     item.state = "archived".into();
                 }
                 crate::reach::set_listed(&conn, X, true).unwrap();
-                store::put_server_item(&conn, &item, None, &catalog).unwrap();
+                store::testing::put_event_item(&conn, &item, None, &catalog).unwrap();
             }
             let theirs = elsewhere.read("Other.md").unwrap();
             // A member's file showing X's text is judged X's in the scan that holds it.

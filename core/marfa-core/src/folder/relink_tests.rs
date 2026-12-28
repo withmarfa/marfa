@@ -26,13 +26,23 @@ fn linked_folder_with(hosts: &[(&str, &str, &str)]) -> (ScannedDir, Folder) {
         store::meta_set(&conn, store::META_SLICE_TIER, "library").unwrap();
         let catalog = crate::catalog::load(&conn).unwrap();
         let at = "2026-01-01T00:00:00Z";
-        store::put_server_item(&conn, &testing::note(TARGET, "Old", "", at), None, &catalog)
-            .unwrap();
+        store::testing::put_event_item(
+            &conn,
+            &testing::note(TARGET, "Old", "", at),
+            None,
+            &catalog,
+        )
+        .unwrap();
         let folder_id = "01a00000-0000-7000-8000-000000000001";
         let mut placed = vec![(TARGET, "Old.md")];
         for (id, path, body) in hosts {
-            store::put_server_item(&conn, &testing::note(id, "Host", body, at), None, &catalog)
-                .unwrap();
+            store::testing::put_event_item(
+                &conn,
+                &testing::note(id, "Host", body, at),
+                None,
+                &catalog,
+            )
+            .unwrap();
             store::put_server_edge(
                 &conn,
                 &testing::wire_edge(&format!("references-{id}"), id, TARGET, LINK_EDGE),
@@ -60,7 +70,7 @@ fn retitle(folder: &Folder, id: &str, title: &str, version: i64) {
     let mut item = testing::note(id, title, "", "2026-01-01T00:00:00Z");
     item.version = version;
     item.updated_at = format!("2026-01-0{version}T00:00:00Z");
-    store::put_server_item(&conn, &item, None, &catalog).unwrap();
+    store::testing::put_event_item(&conn, &item, None, &catalog).unwrap();
 }
 
 fn read(dir: &ScannedDir, path: &str) -> String {
@@ -126,7 +136,7 @@ fn a_title_another_item_answers_to_names_the_item_by_its_id() {
     {
         let conn = folder.core.conn().unwrap();
         let catalog = crate::catalog::load(&conn).unwrap();
-        store::put_server_item(
+        store::testing::put_event_item(
             &conn,
             &testing::note(NAMESAKE, "New", "", "2026-01-01T00:00:00Z"),
             None,
@@ -182,7 +192,7 @@ fn a_retitle_this_copy_has_not_heard_the_server_take_rewrites_nothing() {
 fn add_namesake(folder: &Folder) {
     let conn = folder.core.conn().unwrap();
     let catalog = crate::catalog::load(&conn).unwrap();
-    store::put_server_item(
+    store::testing::put_event_item(
         &conn,
         &testing::note(NAMESAKE, "New", "", "2026-01-01T00:00:00Z"),
         None,

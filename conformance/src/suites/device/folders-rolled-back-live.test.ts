@@ -1152,6 +1152,327 @@ describe("a folder that still owes the read of an edit the server answered", () 
       expect(files(a.dir)["Note.md"]).toContain("after the image");
     },
   );
+
+  /** Another client purges the note. */
+  async function purged(w: World, id: string): Promise<void> {
+    expect((await w.client().deleteItem(id)).ok).toBe(true);
+    const version = (await w.client().getItem(id, "any")).data?.item.version;
+    expect((await ownerOf(w).purgeItem(id, { version })).ok).toBe(true);
+  }
+
+  /** The owner restores the archive, and another client edits the note twice, past the version the folder's file has. */
+  async function broughtBack(
+    w: World,
+    id: string,
+    archive: Uint8Array,
+  ): Promise<void> {
+    const restored = await ownerOf(w).restoreArchive(archive);
+    expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
+    await editedElsewhere(w, id, 2);
+  }
+
+  /** Runs each step, and answers what the last one said. */
+  async function ran(a: CliFolder, steps: string): Promise<string> {
+    let said = "";
+    for (const step of steps.split(" then ")) {
+      if (step === "watch") {
+        const watch = a.watch();
+        await watch.exited();
+        said = watch.stderr + watch.stdout;
+        continue;
+      }
+      const answer: Outcome<unknown> = await (step === "push"
+        ? a.push()
+        : step === "pull"
+          ? a.pullCatchingUp()
+          : a.pushSendOnly());
+      said = answer.ok ? "" : answer.refusal.raw;
+    }
+    return said;
+  }
+
+  const histories = (w: World, id: string): number =>
+    w.sent.filter((line) => line === `GET /items/${id}/versions`).length;
+
+  it.each([
+    ["pull", "same"],
+    ["push", "same"],
+    ["watch", "same"],
+    ["push then push", "moved"],
+  ] as const)(
+    "stops at %s, with the key's reach %s, where an archive from before an edit the folder had read back brought the purged note back, and keeps the edit",
+    async (steps, reach) => {
+      const w = await world("read-back-purged");
+      const { a } = await followed(w, "read-back-purged");
+      const archive = await w.client().exportArchive();
+      edit(a, "before the image", "after the archive");
+      value(await a.push());
+      value(await a.push());
+      await purged(w, idOf(a));
+      await broughtBack(w, idOf(a), archive.data);
+      if (reach === "moved") await reachMoved(w);
+      expect(await ran(a, steps)).toContain("server_restored");
+      expect(files(a.dir)["Note.md"]).toContain("after the archive");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "stops at a push that sends a tag and then cannot catch up, where an archive from before an edit the folder had read back brought the purged note back, and keeps the edit",
+    async () => {
+      const w = await world("read-back-ahead");
+      const { a } = await followed(w, "read-back-ahead");
+      const archive = await w.client().exportArchive();
+      edit(a, "before the image", "after the archive");
+      value(await a.push());
+      value(await a.push());
+      await purged(w, idOf(a));
+      await broughtBack(w, idOf(a), archive.data);
+      edit(a, "title: Note", "title: Note\ntags: [red]");
+      let tagged = false;
+      w.answerInstead((method, path) => {
+        tagged ||= method !== "GET" && path.includes("/tags");
+        return tagged && path === "/events" ? OUT_OF_REACH : undefined;
+      });
+      expect(await ran(a, "push")).toContain("server_restored");
+      expect(tagged, "the push sent no tag").toBe(true);
+      expect(files(a.dir)["Note.md"]).toContain("after the archive");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "takes another client's edit after one question, where an archive that holds the folder's edit brought the purged note back",
+    async () => {
+      const w = await world("read-back-kept");
+      const { a } = await followed(w, "read-back-kept");
+      const id = idOf(a);
+      edit(a, "before the image", "in the archive");
+      value(await a.push());
+      value(await a.push());
+      const archive = await w.client().exportArchive();
+      await purged(w, id);
+      await broughtBack(w, id, archive.data);
+      value(await a.pullCatchingUp());
+      expect(files(a.dir)["Note.md"]).toContain("theirs 1");
+      value(await a.push());
+      expect(histories(w, id)).toBe(1);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps an edit the folder had read back as a conflicted copy, where an archive from before it brought the purged note back and the history was thinned",
+    async () => {
+      const w = await world("read-back-thinned");
+      const { a } = await followed(w, "read-back-thinned");
+      const id = idOf(a);
+      const archive = await w.client().exportArchive();
+      edit(a, "before the image", "after the archive");
+      value(await a.push());
+      value(await a.push());
+      await purged(w, id);
+      await broughtBack(w, id, archive.data);
+      await thinned(w, id);
+      value(await a.pullCatchingUp());
+      expect(files(a.dir)["Note.md"]).toContain("after the archive");
+      value(await a.push());
+      value(await a.push());
+      const texts = Object.values(files(a.dir)).join("\n");
+      expect(texts).toContain("after the archive");
+      expect(texts).toContain("theirs 3");
+    },
+    TIMEOUT,
+  );
+
+  // The server's clock moves on and its log loses events, which a second run against the same image could not undo.
+  it.for(["push", "push --send-only then pull", "watch"])(
+    "stops at %s, where a tag is sent first and the log had aged past an edit the folder had read back, and keeps the edit",
+    { retry: 0, timeout: TIMEOUT },
+    async (steps, { signal }) => {
+      const w = await world("read-back-aged");
+      const { a } = await followed(w, "read-back-aged");
+      const image = await w.original.image();
+      edit(a, "before the image", "after the image");
+      value(await a.push());
+      const cursor = value(await a.push()).catch_up.caught_up?.cursor;
+      expect(cursor).toBeDefined();
+      await w.restore(image);
+      await editedElsewhere(w, idOf(a), 3);
+      await ageLogPast(w, image, cursor!, signal);
+      edit(a, "title: Note", "title: Note\ntags: [red]");
+      expect(await ran(a, steps)).toContain("server_restored");
+      expect(files(a.dir)["Note.md"]).toContain("after the image");
+    },
+  );
+
+  // The clock moves on and the log loses events, which a second run could not undo.
+  it(
+    "leaves a file until the server answers for its history, and then takes another client's edit, where the log aged and the server was not put back",
+    { retry: 0, timeout: TIMEOUT },
+    async ({ signal }) => {
+      const w = await world("aged-goes-on");
+      const { a } = await followed(w, "aged-goes-on");
+      const id = idOf(a);
+      // The folder's own last edit is asked about by the fill itself, and the file shows a later one.
+      const theirs = await w.client().updateItem(id, {
+        properties: { body: "theirs, and in the folder\n" },
+        version: 1,
+      });
+      expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+      const cursor = value(await a.push()).catch_up.caught_up?.cursor;
+      expect(cursor).toBeDefined();
+      await editedElsewhere(w, id, 2);
+      await ageLogPast(w, w.original.stateDir, cursor!, signal);
+      const on = files(a.dir)["Note.md"];
+      w.answerInstead((_, path) =>
+        path.endsWith("/versions") ? OUT_OF_REACH : undefined,
+      );
+      const left = value(await a.pullCatchingUp());
+      expect(files(a.dir)["Note.md"]).toBe(on);
+      expect(left.flagged).toContainEqual(
+        expect.objectContaining({ path: "Note.md", flag: "unwritten" }),
+      );
+      w.answerInstead(() => undefined);
+      const before = histories(w, id);
+      value(await a.pullCatchingUp());
+      value(await a.push());
+      expect(histories(w, id) - before).toBe(1);
+      expect(files(a.dir)["Note.md"]).toContain("theirs 1");
+      const listed = await w.client().listItems({ type: "core.note" });
+      expect(
+        listed.data.data.filter((item) => item.properties.title === "Note"),
+      ).toHaveLength(1);
+    },
+  );
+
+  const TAKEN = "taken from another client";
+
+  /** The folder writes another client's edit of the note into its file, and answers its place in the log. A receipt of the folder's own edit would have the refill itself ask about the note. */
+  async function takenIn(w: World, a: CliFolder): Promise<string> {
+    const edited = await w.client().updateItem(idOf(a), {
+      properties: { body: `${TAKEN}\n` },
+      version: 1,
+    });
+    expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+    value(await a.push());
+    expect(files(a.dir)["Note.md"]).toContain(TAKEN);
+    return placeOf(a);
+  }
+
+  async function placeOf(a: CliFolder): Promise<string> {
+    const cursor = value(await a.push()).catch_up.caught_up?.cursor;
+    expect(cursor).toBeDefined();
+    return cursor!;
+  }
+
+  // The clock moves on and the log loses events, which a second run could not undo.
+  // A note written before the text is the witness that only a later one shows what the server kept.
+  it.for(["later", "earlier"])(
+    "takes another client's edit of a note whose history was thinned while the log aged only where a note the server wrote %s than the text in the file stands as it was",
+    { retry: 0, timeout: TIMEOUT },
+    async (written, { signal }) => {
+      const w = await world(`thinned-beside-${written}`);
+      const { a } = await followed(w, `thinned-beside-${written}`);
+      const id = idOf(a);
+      const idle = (): void => {
+        writeFileSync(join(a.dir, "Idle.md"), note("Idle", "left alone"));
+      };
+      if (written === "earlier") {
+        idle();
+        value(await a.push());
+      }
+      let cursor = await takenIn(w, a);
+      if (written === "later") {
+        idle();
+        value(await a.push());
+        cursor = await placeOf(a);
+      }
+      await thinned(w, id);
+      await ageLogPast(w, w.original.stateDir, cursor, signal);
+      value(await a.pullCatchingUp());
+      value(await a.push());
+      value(await a.push());
+      const texts = Object.values(files(a.dir));
+      expect(texts.join("\n")).toContain("theirs 3");
+      expect(texts.filter((text) => text.includes(TAKEN))).toHaveLength(
+        written === "later" ? 0 : 1,
+      );
+    },
+  );
+
+  // The clock moves on and the log loses events, which a second run could not undo.
+  it.for(["tags", "edits"])(
+    "keeps the text in a file as a conflicted copy, where the folder first %s another note on a server put back to before that text, whose log aged and whose history was thinned",
+    { retry: 0, timeout: TIMEOUT },
+    async (first, { signal }) => {
+      const w = await world(`sent-beside-${first}`);
+      const { a } = await followed(w, `sent-beside-${first}`);
+      const id = idOf(a);
+      const other = join(a.dir, "Other.md");
+      writeFileSync(other, note("Other", "other"));
+      value(await a.push());
+      value(await a.push());
+      const image = await w.original.image();
+      const cursor = await takenIn(w, a);
+      await w.restore(image);
+      await thinned(w, id);
+      await ageLogPast(w, image, cursor, signal);
+      const text = readFileSync(other, "utf8");
+      writeFileSync(
+        other,
+        first === "tags"
+          ? text.replace("title: Other", "title: Other\ntags: [red]")
+          : text.replace("\nother\n", "\nother, edited\n"),
+      );
+      expect(value(await a.push()).drain.answered).toBeGreaterThan(0);
+      value(await a.push());
+      value(await a.push());
+      const texts = Object.values(files(a.dir)).join("\n");
+      expect(texts).toContain(TAKEN);
+      expect(texts).toContain("theirs 3");
+    },
+  );
+
+  // The clock moves on and the log loses events, which a second run could not undo.
+  it(
+    "removes the file of a note another client edited and moved to the bin while the log aged, and makes no copy of it",
+    { retry: 0, timeout: TIMEOUT },
+    async ({ signal }) => {
+      const w = await world("binned-in-gap");
+      const { a } = await followed(w, "binned-in-gap");
+      const id = idOf(a);
+      const cursor = await takenIn(w, a);
+      await editedElsewhere(w, id, 2);
+      expect((await w.client().deleteItem(id)).ok).toBe(true);
+      await ageLogPast(w, w.original.stateDir, cursor, signal);
+      value(await a.pullCatchingUp());
+      expect(files(a.dir)["Note.md"]).toBeUndefined();
+      value(await a.push());
+      value(await a.push());
+      expect(Object.values(files(a.dir)).join("\n")).not.toContain(TAKEN);
+    },
+  );
+
+  // The clock moves on and the log loses events, which a second run could not undo.
+  it(
+    "stops at the pull that takes a note back, where the log aged past its purge and the owner then restored an archive from before the text in the file, and keeps the text",
+    { retry: 0, timeout: TIMEOUT },
+    async ({ signal }) => {
+      const w = await world("purged-in-gap");
+      const { a } = await followed(w, "purged-in-gap");
+      const id = idOf(a);
+      const archive = await w.client().exportArchive();
+      const cursor = await takenIn(w, a);
+      await purged(w, id);
+      await ageLogPast(w, w.original.stateDir, cursor, signal);
+      value(await a.pullCatchingUp());
+      expect(files(a.dir)["Note.md"]).toContain(TAKEN);
+      await broughtBack(w, id, archive.data);
+      expect(await ran(a, "pull")).toContain("server_restored");
+      expect(files(a.dir)["Note.md"]).toContain(TAKEN);
+    },
+  );
 });
 
 describe("a folder whose server did not go back", () => {

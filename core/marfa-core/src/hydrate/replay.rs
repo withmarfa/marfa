@@ -82,6 +82,42 @@ pub(super) fn logged_since(
     Ok(read.map(|_| rows))
 }
 
+/// The items purged between the last event a folder's copy took and `head`. `None` where the log does not show every event between them.
+pub(super) fn purged_since(
+    core: &Core,
+    http: &Http,
+    head: &str,
+    stop: &AtomicBool,
+) -> Result<Option<Vec<String>>> {
+    let position = {
+        let conn = core.conn()?;
+        match store::place_in_log(&conn)? {
+            Some(place) => Some(place),
+            None => store::log_position(&conn)?,
+        }
+    };
+    let Some(position) = position else {
+        return Ok(None);
+    };
+    let position = LogPosition {
+        progress: None,
+        ..position
+    };
+    let mut purged = Vec::new();
+    let read = read_on(core, http, position, head, stop, &mut |kind, payload, _| {
+        if kind == "item.purged" {
+            purged.extend(payload.item.as_ref().map(|item| item.id.clone()));
+        }
+        Ok(())
+    });
+    match read {
+        Ok(Ok(true)) => Ok(Some(purged)),
+        // An event this release cannot read may be a purge.
+        Ok(_) | Err(CoreError::Decoding(_) | CoreError::CopyExpired { .. }) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Tells `keep` each event after `position`, with how far it read.
 fn read_on(
     core: &Core,
