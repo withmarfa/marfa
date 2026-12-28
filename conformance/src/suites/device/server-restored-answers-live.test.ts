@@ -569,6 +569,35 @@ describe("an answered write the copy never read back", () => {
   );
 
   it(
+    "offers an edit of a link the server still held when it offered a later one back, once another restore loses both",
+    async () => {
+      const w = await world("answer-held-beside");
+      const a = (await note(w.client(), "a")).id;
+      const b = (await note(w.client(), "b")).id;
+      const edge = await linked(w, a, b, "references");
+      value(await w.device.catchUp());
+      const before = await w.original.image();
+      await editLink(w, edge, { properties: { note: "mine" } });
+      value(await w.device.drain());
+      value(await w.device.catchUp());
+      const between = await w.original.image();
+      await editLink(w, edge, { properties: { weight: 2 } });
+      value(await w.device.drain());
+      value(await w.device.catchUp());
+      await w.restore(between);
+      await filled(w);
+      expect(await offered(w)).toEqual([["update_edge", { weight: 2 }]]);
+      await released(w);
+      await w.restore(before);
+      await filled(w);
+      expect(await offered(w)).toEqual([
+        ["update_edge", { note: "mine", weight: 2 }],
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "keeps a lost edit of a title made after one that still waits, where an older offer was released in between",
     async () => {
       const w = await world("answer-waiting-older");

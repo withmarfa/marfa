@@ -90,8 +90,12 @@ impl Judged {
     }
 }
 
-/// The writes the server lost, earliest first. One it holds shows each it was made from.
-fn unheld(answers: &[Answer], holds: impl Fn(&Receipt, (i64, &str)) -> bool) -> Vec<&Answer> {
+/// The writes the server lost, earliest first. One it holds shows each it was made from, as one not judged does where no restore was found.
+fn unheld<'a>(
+    answers: &'a [Answer],
+    judged: &Judged,
+    holds: impl Fn(&Receipt, (i64, &str)) -> bool,
+) -> Vec<&'a Answer> {
     let mut leads: HashSet<(i64, &str)> = HashSet::new();
     let mut gone = Vec::new();
     // An edit kept as a conflicted copy left the item as it was.
@@ -100,14 +104,27 @@ fn unheld(answers: &[Answer], holds: impl Fn(&Receipt, (i64, &str)) -> bool) -> 
         let Some(at) = answer.receipt.content_answered() else {
             continue;
         };
-        if !leads.contains(&at) && !holds(&answer.receipt, at) {
-            gone.push(answer);
-        } else {
+        let asked = judged.writes.contains(&answer.receipt.write_id);
+        let shown = !asked && !judged.restored;
+        if shown || leads.contains(&at) || holds(&answer.receipt, at) {
             leads.extend(answer.receipt.base.proven());
+        } else if asked {
+            gone.push(answer);
         }
     }
     gone.reverse();
     gone
+}
+
+/// The answers judged that the server holds, given which it lost.
+fn held(answers: &[Answer], judged: &Judged, gone: &[&Answer]) -> Vec<String> {
+    let edits = answers.iter().filter(|answer| answer.copy_id.is_none());
+    let writes = edits.map(|answer| &answer.receipt.write_id);
+    writes
+        .filter(|write| judged.writes.contains(*write))
+        .filter(|write| gone.iter().all(|lost| lost.receipt.write_id != **write))
+        .cloned()
+        .collect()
 }
 
 /// The version and fingerprint the edit laid on the server's own row was made from. Without a fingerprint the release proves no base, and keeps a conflicted copy.
@@ -216,10 +233,7 @@ fn item(
         lost.items
             .extend(copies(core, http, stop, of, answers, judged)?);
     }
-    let gone = unheld(answers, |receipt, at| {
-        if !judged.writes.contains(&receipt.write_id) {
-            return true;
-        }
+    let gone = unheld(answers, judged, |receipt, at| {
         let Some(server) = &server else {
             return !judged.absent(receipt);
         };
@@ -277,6 +291,7 @@ fn item(
             if all {
                 let base = made_from(&conn, &first.receipt, &server, set_aside.as_ref())?;
                 lost.laid.insert(id.to_string(), base);
+                lost.held.extend(self::held(answers, judged, &gone));
             }
             LostItem::Update {
                 held,
@@ -317,10 +332,7 @@ fn link(
         },
     };
     let set_aside = store::restored::held_edge(&*core.conn()?, id)?.map(|edge| edge.version);
-    let gone = unheld(answers, |receipt, (version, print)| {
-        if !judged.writes.contains(&receipt.write_id) {
-            return true;
-        }
+    let gone = unheld(answers, judged, |receipt, (version, print)| {
         match &server {
             Some(server) if server.fingerprint() == print => true,
             Some(server) if server.version <= version => false,
@@ -354,6 +366,7 @@ fn link(
             store::lay_edge_edit(&mut held, body);
         }
     }
+    lost.held.extend(self::held(answers, judged, &gone));
     let back = match server {
         Some(server) => LostEdge::Update {
             held,

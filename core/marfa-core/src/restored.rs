@@ -878,6 +878,8 @@ pub(crate) struct Lost {
     unproven: HashSet<String>,
     /// Items put back as lost writes laid on what the server holds, with the version and fingerprint the earliest was made from.
     laid: HashMap<String, (i64, Option<String>)>,
+    /// Answers of a row put back that the server holds and what is put back does not carry.
+    held: Vec<String>,
     edges: Vec<LostEdge>,
     uploads: Vec<(String, String)>,
     taken_items: Vec<Item>,
@@ -933,6 +935,7 @@ impl Lost {
             items: items.into_iter().map(LostItem::Create).collect(),
             unproven: HashSet::new(),
             laid: HashMap::new(),
+            held: Vec::new(),
             edges: Vec::new(),
             uploads: Vec::new(),
             taken_items: Vec::new(),
@@ -1452,6 +1455,7 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
         items: Vec::new(),
         unproven: HashSet::new(),
         laid: HashMap::new(),
+        held: Vec::new(),
         edges: Vec::new(),
         uploads: Vec::new(),
         taken_items: Vec::new(),
@@ -1729,6 +1733,9 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
     }
     for edge in lost.edges.iter().filter_map(LostEdge::content) {
         store::restored::note_put_back(tx, &edge.id)?;
+    }
+    for write in &lost.held {
+        store::restored::forget_put_back(tx, write)?;
     }
     // Before the loop, which writes into the copy the order reads.
     let (steps, order, waits) = order::of(tx, lost.items, lost.edges)?;

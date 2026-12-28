@@ -1423,6 +1423,11 @@ pub(crate) fn note_put_back(conn: &Connection, id: &str) -> Result<(), CoreError
     Ok(())
 }
 
+/// The next restore can lose it.
+pub(crate) fn forget_put_back(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+    super::meta_delete(conn, &format!("{PUT_BACK}{write_id}"))
+}
+
 /// A conflicted copy deleted for good is not offered again; the answer that made it still says what an open editor sent.
 pub(super) fn copy_purged(conn: &Connection, id: &str) -> Result<(), CoreError> {
     if in_folder(conn)? || !is_answered_copy(conn, id)? {
