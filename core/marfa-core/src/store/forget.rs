@@ -227,7 +227,7 @@ fn forget_answered_once(
             ":dead": Verdict::Dead.as_str(),
         },
     )?;
-    let mut needed: Vec<String> = answered_uploads_needed(conn)?.into_keys().collect();
+    let mut needed: Vec<String> = answered_uploads_needed(conn)?;
     // A count of what is unsent lists no answered write, and is also made of a store whose queue names the ends of an edge otherwise.
     if clearing {
         needed.extend(edge_writes_judged_by(conn)?);
