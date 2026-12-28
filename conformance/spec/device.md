@@ -1510,11 +1510,11 @@ When an edge moves between two from items whose types the copy's credential read
 
 ### `device/late-edge-let-go`
 
-When a read, or the answer to a write, gives an edge as it stood before an event the device has taken that deleted the edge or moved it to a from item whose edges the copy does not hold, a device MUST leave the edge out of the copy.
+When a read, or the answer to a write, one the server replays under the write's idempotency key included, gives an edge as it stood before an event the device has taken that deleted the edge or moved it to a from item whose edges the copy does not hold, a device MUST leave the edge out of the copy.
 
-**Reason:** a held stream applies events while a drain's or a pin's read is out, so the event that let the edge go is behind the cursor, and nothing later would take the edge out again. The answer to a create, kept from an earlier drain, can be as old.
+**Reason:** a held stream applies events while a drain's or a pin's read is out, so the event that let the edge go is behind the cursor, and nothing later would take the edge out again. The answer to a create, kept from an earlier drain or replayed by the server once the first was lost, can be as old.
 
-**Tests:** `device/binding-late-answer.test.ts › brings back no edge an event moved away while the read after an edit of it was made`, `› brings back no edge an event deleted while the answer to the create that drew it was on its way`, `› brings in no edge an event moved away while the pin of its from item was read, and holds one moved to it`, `› brings back no edge the device's own move took away while the pin of its from item was read`, `device/binding-folders-placement.test.ts › brings back no placement an event deleted while the give-way read it`.
+**Tests:** `device/binding-late-answer.test.ts › brings back no edge an event moved away while the read after an edit of it was made`, `› brings back no edge an event deleted while the answer to the create that drew it was on its way`, `› brings in no edge an event moved away while the pin of its from item was read, and holds one moved to it`, `› brings back no edge the device's own move took away while the pin of its from item was read`, `device/binding-folders-placement.test.ts › brings back no placement an event deleted while the give-way read it`, `device/create-edges-read-live.test.ts › brings back no link another client removed, and shows the one it put in its place, where the lost answer to a create is replayed`.
 
 ### `device/catch-up-edge-own-write`
 

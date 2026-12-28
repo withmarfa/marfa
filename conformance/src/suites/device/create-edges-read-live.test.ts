@@ -1187,6 +1187,58 @@ it("sends a create by natural key whose answer was lost again as it first went, 
   });
 });
 
+it("brings back no link another client removed, and shows the one it put in its place, where the lost answer to a create is replayed", async () => {
+  let lose = true;
+  const { url, sent } = await proxied(apiUrl, () => (lose ? "lose" : "pass"));
+  // An item holds one link of this type.
+  const type = "excerpt-of";
+  for (const keyed of [false, true])
+    for (const next of [[], [b]]) {
+      const at = `keyed ${String(keyed)}, ${String(next.length)} put in its place`;
+      const key = `replayed-${randomUUID()}`;
+      const held = keyed ? await note({ source_id: key }) : undefined;
+      const device = await deviceOf(url);
+      lose = true;
+      const saved = value(
+        await device.create({
+          type: "core.note",
+          source: ctx.source,
+          ...(keyed ? { sourceId: key } : {}),
+          properties: { title: "saved here" },
+          edges: { [type]: [a] },
+        }),
+      );
+      value(await device.drain());
+      const id = held ?? saved.item_id ?? "";
+      trackItem(ctx, id);
+      const links = async () =>
+        (await client.listItemEdges(id, { edge_type: type })).data.data;
+      const [drawn] = await links();
+      expect(drawn?.to_id, at).toBe(a);
+      const removed = await client.deleteEdge(drawn?.id ?? "");
+      expect(removed.ok, JSON.stringify(removed.error)).toBe(true);
+      for (const to of next) {
+        const put = await client.createEdge({
+          from_id: id,
+          to_id: to,
+          edge_type: type,
+        });
+        expect(put.ok, JSON.stringify(put.error)).toBe(true);
+      }
+      value(await device.catchUp());
+      lose = false;
+      value(await device.drain());
+
+      expect(sent.at(-1)?.replayed, at).toBe(true);
+      expect(await verdictOf(device, saved.id), at).toEqual(ACCEPTED);
+      expect((await links()).map((edge) => edge.to_id)).toEqual(next);
+      expect(
+        value(await device.edgesFrom(id)).map((edge) => edge.to_id),
+        at,
+      ).toEqual(next);
+    }
+}, 60_000);
+
 it(
   "accepts a create by natural key sent again once the server keeps no answer under its key, where the item holds what the create sent, and refuses one another writer overtook",
   async ({ signal }) => {
