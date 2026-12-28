@@ -3640,9 +3640,17 @@ When the server refuses a move of an edge, a device MUST hold the edge where the
 
 If the read after the server's answer to a move of an edge's from item or to a change of an item's type finds the reach changed, then a device MUST expire the copy, whatever items the copy holds.
 
-**Reason:** a move of a from item changes the reach by itself (`reach/moves-edge-from`), as a change of type does under a source filter (`reach/moves-retype-filtered`), and another client can change it before the read. Nothing the server answers tells a device which items the change touched, so the next hydration holds each where the server does. An edit that names the type the item already has moves nothing, and a device queues none (`queue-and-verdicts/move-same-not-sent`, `reach/keeps-same-type`).
+**Reason:** under a source filter each changes the reach by itself (`reach/moves-edge-from-filtered`, `reach/moves-retype-filtered`), and another client can change it before the read. Nothing the server answers tells a device which items the change touched, so the next hydration holds each where the server does. An edit that names the type the item already has moves nothing, and a device queues none (`queue-and-verdicts/move-same-not-sent`, `reach/keeps-same-type`).
 
-**Tests:** `device/edge-move-live.test.ts › re-parents a note offline in one write a real server takes, never leaving it without a parent`, `› holds a move onto its own unanswered create, and sends it naming the item the create landed on`, `› re-parents several notes in one drain a real server takes, and one hydration covers them`, `device/edge-move.test.ts › sends every move queued and expires the copy once, at the end`, `device/retype-drain.test.ts › sends the writes queued behind it and expires the copy once, at the end`.
+**Tests:** `device/edge-move-live.test.ts › re-parents several notes in one drain a real server takes, and one hydration covers them where the key has a source filter`, `device/edge-move.test.ts › sends every move queued and expires the copy once, at the end`, `device/retype-drain.test.ts › sends the writes queued behind it and expires the copy once, at the end`.
+
+### `queue-and-verdicts/edge-from-move-keeps-copy`
+
+When the server takes a move of an edge's from item that a drain sent and the read after the answer finds the reach as it was, a device MUST leave the copy complete.
+
+**Reason:** a key that may send the move reads both from items, so the move alone leaves its reach as it was (`reach/keeps-edge-from-within`).
+
+**Tests:** `device/edge-move-live.test.ts › re-parents a note offline in one write a real server takes, never leaving it without a parent`, `› re-parents several notes in one drain a real server takes, and keeps the copy`, `› holds a move onto its own unanswered create, and sends it naming the item the create landed on`.
 
 ### `queue-and-verdicts/retype-keeps-copy`
 
@@ -3658,7 +3666,7 @@ When a device expires the copy for a move of an edge's from item or a change of 
 
 **Reason:** only the copy is stale; the writes are the person's, and each is judged by the server on the version it names, so stopping at the write would cost a hydration for every move or retype a batch holds.
 
-**Tests:** `device/edge-move.test.ts › sends every move queued and expires the copy once, at the end`, `› judges each write behind the move as it would have been`, `device/edge-move-live.test.ts › re-parents several notes in one drain a real server takes, and one hydration covers them`, `device/retype-drain.test.ts › sends the writes queued behind it and expires the copy once, at the end`.
+**Tests:** `device/edge-move.test.ts › sends every move queued and expires the copy once, at the end`, `› judges each write behind the move as it would have been`, `device/edge-move-live.test.ts › re-parents several notes in one drain a real server takes, and one hydration covers them where the key has a source filter`, `device/retype-drain.test.ts › sends the writes queued behind it and expires the copy once, at the end`.
 
 ### `queue-and-verdicts/edge-from-move-reads-owed`
 
@@ -3674,7 +3682,7 @@ When a drain has expired the copy under `queue-and-verdicts/edge-from-move-expir
 
 **Reason:** one hydration then covers the batch (`device/reach-changed`).
 
-**Tests:** `device/edge-move.test.ts › sends every move queued and expires the copy once, at the end`, `device/edge-move-live.test.ts › re-parents several notes in one drain a real server takes, and one hydration covers them`, `device/retype-drain.test.ts › sends the writes queued behind it and expires the copy once, at the end`.
+**Tests:** `device/edge-move.test.ts › sends every move queued and expires the copy once, at the end`, `device/edge-move-live.test.ts › re-parents several notes in one drain a real server takes, and one hydration covers them where the key has a source filter`, `device/retype-drain.test.ts › sends the writes queued behind it and expires the copy once, at the end`.
 
 ### `queue-and-verdicts/edge-from-move-report-kept`
 
@@ -3696,7 +3704,7 @@ If a drain that expired the copy for a move of an edge's from item or a change o
 
 If the server refuses every move of an edge's from item and every change of an item's type a drain sends, then a device MUST NOT expire the copy on account of those writes.
 
-**Reason:** a refused write changes nothing on the server, so its reach stands (`reach/moves-edge-from`, `reach/keeps-on-rollback`). A change made by another client is met by the rule that ends the drain (`queue-and-verdicts/reach-change-ends-drain`).
+**Reason:** a refused write changes nothing on the server, so its reach stands (`reach/keeps-on-rollback`). A change made by another client is met by the rule that ends the drain (`queue-and-verdicts/reach-change-ends-drain`).
 
 **Tests:** `device/edge-move.test.ts › leaves the copy current where the server refuses every move`, `device/retype-drain.test.ts › leaves the copy current where the server refuses every retype`.
 

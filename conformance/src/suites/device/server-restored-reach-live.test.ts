@@ -63,12 +63,12 @@ describe("a server restored behind work this device sent it, where the reach cha
       value(await w.device.catchUp());
       const image = await w.original.image();
 
-      // `reach/moves-edge-from`.
       const moved = await w.client().updateEdge(linked.data.edge.id, {
         from_id: c.id,
         version: linked.data.edge.version,
       });
       expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+      await reachMoved(w.client());
       await expiredByReach(w.device);
       value(await w.device.hydrate(["core.note"], "library"));
 
@@ -523,7 +523,7 @@ describe("a server not restored, where the reach changed", () => {
       expect(bookmark.ok, JSON.stringify(bookmark.error)).toBe(true);
       const held = await w.client().getEdge(edge.edge_id ?? "");
       expect(held.ok, JSON.stringify(held.error)).toBe(true);
-      // `reach/moves-edge-from`.
+      // `reach/moves-edge-from-across`.
       const moved = await w.client().updateEdge(edge.edge_id ?? "", {
         from_id: bookmark.data.item.id,
         version: held.data.edge.version,

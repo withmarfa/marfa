@@ -1500,6 +1500,14 @@ When an event moves an edge whose type is not held whole to a from item the copy
 
 **Tests:** `device/catch-up.test.ts › moves an edge whose from item moved within the slice, and drops one whose from item moved outside it`, `› keeps an edge whose from item moved outside the slice while a move of its own waits`.
 
+### `device/catch-up-edge-moved`
+
+When an edge moves between two from items whose types the copy's credential reads, and its reach stands, a device MUST take the move from its event, reading no listing page.
+
+**Reason:** a person who files a note under another parent sees one note move, however many the copy holds.
+
+**Tests:** `device/retype-live.test.ts › takes another client's move of a note to another parent from its event, reading no listing page`.
+
 ### `device/catch-up-edge-own-write`
 
 While a write of its own to an edge still waits, a device MUST show that write over the server's change to the edge.
@@ -6744,7 +6752,7 @@ If the server says the copy's reach has changed, other than in the read after th
 
 **Reason:** an item moved out of what the key reads, a narrowed grant or a changed source filter cannot then leave old items readable as current. The copy keeps the cursor it held, so the next hydration can find a restore behind it (`device/hydrate-log-checked`).
 
-**Tests:** `device/reach-live.test.ts › expires on real %s and rebuilds without losing unsent work`, `› ends a real held stream when grants narrow, keeping unsent work`, `device/tables-live.test.ts › expires its copy when its key narrows between two pages of a fill, and holds the rows withheld once it fills again`.
+**Tests:** `device/reach-live.test.ts › expires on real %s and rebuilds without losing unsent work`, `› ends a real held stream when grants narrow, keeping unsent work`, `device/retype-live.test.ts › expires where its key reads only one of an edge's two from items, and fills again without the edge or with it`, `device/tables-live.test.ts › expires its copy when its key narrows between two pages of a fill, and holds the rows withheld once it fills again`.
 
 ### `device/listed-membership`
 
