@@ -109,6 +109,12 @@ pub enum CoreError {
         reason: RenewalFailure,
         message: String,
     },
+    /// The renewal was sent and brought back nothing the renewer can read, so the server may have spent the refresh token. `message` says so; everything else is the cause's.
+    #[error("{message}")]
+    RenewalUnsure {
+        cause: Box<CoreError>,
+        message: String,
+    },
     #[error("signed out of {origin}: sign in again")]
     SignedOut { origin: String },
     #[error("credential storage is unavailable: {0}")]
@@ -264,7 +270,8 @@ macro_rules! codes {
         impl CoreError {
             pub fn kind(&self) -> CoreErrorKind {
                 match self {
-                    CoreError::RenewalFailed(cause) => cause.kind(),
+                    CoreError::RenewalFailed(cause)
+                    | CoreError::RenewalUnsure { cause, .. } => cause.kind(),
                     $($pattern => CoreErrorKind::$kind,)*
                 }
             }
@@ -384,7 +391,9 @@ impl CoreError {
     /// The device's code and details, where no server sent that code.
     pub fn local(&self) -> Option<(&str, Option<&serde_json::Value>)> {
         let (code, details) = match self {
-            CoreError::RenewalFailed(cause) => return cause.local(),
+            CoreError::RenewalFailed(cause) | CoreError::RenewalUnsure { cause, .. } => {
+                return cause.local();
+            }
             CoreError::NotFound { code, .. }
             | CoreError::Unauthorized { code, .. }
             | CoreError::Forbidden { code, .. } => (code.as_str(), None),
@@ -399,7 +408,9 @@ impl CoreError {
     /// The server's answer, independent of the device's classification.
     pub fn answer(&self) -> Option<ServerAnswer> {
         match self {
-            CoreError::RenewalFailed(cause) => cause.answer(),
+            CoreError::RenewalFailed(cause) | CoreError::RenewalUnsure { cause, .. } => {
+                cause.answer()
+            }
             CoreError::NotFound { server, .. }
             | CoreError::Unauthorized { server, .. }
             | CoreError::Forbidden { server, .. }
@@ -455,7 +466,9 @@ impl CoreError {
     /// from a server that is not Marfa's.
     pub fn is_environmental(&self) -> bool {
         match self {
-            CoreError::RenewalFailed(cause) => cause.is_environmental(),
+            CoreError::RenewalFailed(cause) | CoreError::RenewalUnsure { cause, .. } => {
+                cause.is_environmental()
+            }
             CoreError::Io(_)
             | CoreError::StorageFull(_)
             | CoreError::Network(_)
@@ -478,7 +491,9 @@ impl CoreError {
     /// Whether the server could not be reached or answered with its own trouble: network, timeout, rate limit or `5xx`. A full disk or a failed local read is environmental but not the server being unavailable.
     pub fn is_unreachable(&self) -> bool {
         match self {
-            CoreError::RenewalFailed(cause) => cause.is_unreachable(),
+            CoreError::RenewalFailed(cause) | CoreError::RenewalUnsure { cause, .. } => {
+                cause.is_unreachable()
+            }
             CoreError::Network(_)
             | CoreError::ConnectionRefused { .. }
             | CoreError::RateLimited { .. } => true,
@@ -513,7 +528,9 @@ impl CoreError {
 
     pub fn retry_after(&self) -> Option<Duration> {
         match self {
-            CoreError::RenewalFailed(cause) => cause.retry_after(),
+            CoreError::RenewalFailed(cause) | CoreError::RenewalUnsure { cause, .. } => {
+                cause.retry_after()
+            }
             CoreError::RateLimited {
                 retry_after_seconds: Some(seconds),
                 ..

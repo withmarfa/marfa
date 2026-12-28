@@ -756,6 +756,14 @@ If a `SIGINT`, `SIGTERM` or `SIGHUP` that would end the CLI arrives after the CL
 
 **Tests:** `cli/renewal-signals.test.ts › keeps the renewed sign-in before it ends by SIGINT, SIGTERM or SIGHUP, so the next command works and no refresh token is replayed`.
 
+### `cli/credential-refresh-signal-said`
+
+When the CLI first holds a signal back under `cli/credential-refresh-signal`, the CLI MUST print one line on standard error, with `--json` too, that says it is saving the sign-in, that this can take up to 90 seconds, and that a second signal ends it at once and may mean running `marfa login`.
+
+**Reason:** a command that waits in silence looks stuck, and a person who then asks it to stop again can lose the sign-in the wait protects.
+
+**Tests:** `cli/renewal-signals.test.ts › says why it waits once a signal is held for a renewal, and nothing without one`.
+
 ### `cli/credential-refresh-second-signal`
 
 While the CLI holds a signal back under `cli/credential-refresh-signal`, if another `SIGINT`, `SIGTERM` or `SIGHUP` arrives a tenth of a second or more after the first, then the CLI MUST end at once by the later signal.
@@ -766,11 +774,11 @@ While the CLI holds a signal back under `cli/credential-refresh-signal`, if anot
 
 ### `cli/credential-refresh-cut`
 
-If the connection for the refresh of a kept sign-in fails, then the CLI MUST say that the sign-in may have ended and name `marfa login` when it had begun to send the refresh, and only then.
+If the refresh of a kept sign-in fails, then the CLI MUST say that the sign-in may have ended and name `marfa login` when it had begun to send the refresh and got back no answer, a success it cannot read or a `5xx` that is not in Marfa's error form, and only then.
 
-**Reason:** once the refresh was sent, the server may have spent the refresh token without the CLI reading the new one. A connection that was never made spent nothing.
+**Reason:** once the refresh was sent, the server may have spent the refresh token without the CLI reading the new one, as when a proxy loses the server's answer. A connection that was never made spent nothing, and a refusal of the server's own says what became of the refresh.
 
-**Tests:** `cli/renewal-signals.test.ts › says the sign-in may have ended and names marfa login when the connection fails after the renewal was sent, and not when none was made`.
+**Tests:** `cli/renewal-signals.test.ts › says the sign-in may have ended and names marfa login when a renewal that was sent brings back no answer, one it cannot read or a gateway's 5xx, and not when no connection was made`.
 
 ### `cli/credential-refresh-then-logout`
 

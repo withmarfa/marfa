@@ -12,7 +12,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use marfa_core::CoreError;
+use marfa_core::{CoreError, UNREAD_CODE};
 use marfa_rules::sign_in::OWNER_SCOPES;
 
 use crate::cleartext;
@@ -20,7 +20,7 @@ use crate::credentials::{self, Kept};
 use crate::error::CliError;
 use crate::held_signals::HeldSignals;
 use crate::remote::request::Request;
-use crate::remote::{Remote, renewal};
+use crate::remote::{Remote, renewal, renewal_error};
 
 pub const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
@@ -410,14 +410,14 @@ fn refresh_locked(origin: &str, refused: Option<&str>) -> Result<Kept, CliError>
     let (door, sent) = renewal::door(&token_endpoint)?;
     // The server spends the kept refresh token when it answers, so a signal
     // waits until what it answered is kept.
-    let _signals = HeldSignals::hold();
+    let _signals = HeldSignals::hold_for_renewal();
     let answer = door.json(&Request::post(&[]).public().reading().form(&[
         ("grant_type", "refresh_token"),
         ("refresh_token", &refresh_token),
         ("client_id", &client_id),
     ]));
-    let token = match answer {
-        Ok(value) => token_set(value)?,
+    let token = match answer.and_then(token_set) {
+        Ok(token) => token,
         // Only a dead grant, or a token endpoint that is no longer served,
         // drops the token; a 429 or any other refusal leaves it. The origin
         // stays current so the next command names the server and
@@ -428,10 +428,13 @@ fn refresh_locked(origin: &str, refused: Option<&str>) -> Result<Kept, CliError>
             credentials::drop(origin)?;
             return Err(signed_out(origin));
         }
-        Err(CliError::Core(CoreError::Network(reason))) if sent.get() => {
-            return Err(CliError::Core(CoreError::Network(format!(
-                "{reason}. The server may already have renewed the sign-in, so your sign-in may have ended: if the next command says you are signed out, run marfa login"
-            ))));
+        Err(error) if sent.get() && is_unread(&error) => {
+            return Err(CliError::Core(CoreError::RenewalUnsure {
+                message: format!(
+                    "{error}. The server may already have renewed the sign-in, so your sign-in may have ended: if the next command says you are signed out, run marfa login"
+                ),
+                cause: Box::new(renewal_error(error)),
+            }));
         }
         Err(error) => return Err(error),
     };
@@ -466,6 +469,22 @@ fn refresh_locked(origin: &str, refused: Option<&str>) -> Result<Kept, CliError>
         });
     }
     Ok(next)
+}
+
+/// Whether a renewal that was sent brought back nothing the server is known to have said of it: no answer, a success that is not a token set, or a `5xx` that is not in Marfa's error form.
+fn is_unread(error: &CliError) -> bool {
+    match error {
+        CliError::Core(CoreError::Network(_) | CoreError::Decoding(_)) | CliError::Invalid(_) => {
+            true
+        }
+        CliError::Core(CoreError::Unnamed { status, .. })
+        | CliError::ContractMismatch {
+            status: Some(status),
+            ..
+        } => matches!(status, 200..=299 | 500..=599),
+        CliError::Refused { status, code, .. } => *status >= 500 && code == UNREAD_CODE,
+        _ => false,
+    }
 }
 
 /// The operation must not acquire this lock again, including by resolving a credential that might need a refresh.

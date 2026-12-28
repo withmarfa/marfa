@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createServer } from "node:http";
 import type { Server, ServerResponse } from "node:http";
@@ -13,13 +13,13 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
-import { ownKeychain } from "../../utils/keychain.js";
+import { keepInKeychain, ownKeychain } from "../../utils/keychain.js";
 import { ON_MACOS } from "../../utils/platform.js";
 import { stopChildAtCleanup, tempFolder } from "../../utils/temp-folder.js";
 import { pollUntil } from "../../utils/wait.js";
 import { requireBinary } from "./harness.js";
 
-type Fate = "answer" | "hold" | "cut";
+type Fate = "answer" | "hold" | "cut" | "garble" | "gateway";
 
 /** Stands before the real server and decides what becomes of the answer to a renewal once the server has given it. */
 class Relay {
@@ -58,6 +58,9 @@ class Relay {
         relay.renewals += 1;
         if (relay.fate === "answer") answer();
         else if (relay.fate === "cut") request.socket.destroy();
+        else if (relay.fate === "garble") pass(response, upstream, "<html>");
+        else if (relay.fate === "gateway")
+          response.writeHead(502, { "content-type": "text/html" }).end("lost");
         else relay.held.push(answer);
       })();
     });
@@ -143,31 +146,25 @@ describe("a renewal of the kept sign-in", ON_MACOS, () => {
     const app = await approvedApp(server, ["*:read", "offline_access"]);
     const { clientId, refreshToken } = app;
     if (refreshToken === undefined) throw new Error("no refresh token");
-    execFileSync("security", [
-      "add-generic-password",
-      "-A",
-      "-s",
-      "marfa",
-      "-a",
-      relay.url,
-      "-w",
-      JSON.stringify({
-        kind: "token",
-        access_token: app.token,
-        refresh_token: refreshToken,
-        // Long past, so the next command renews it.
-        expires_at: 1,
-        client_id: clientId,
-        scope: "*:read offline_access",
-        token_endpoint: tokenEndpoint ?? `${relay.url}/oauth/token`,
-        revocation_endpoint: null,
-      }),
-      keychain.path,
-    ]);
+    keepInKeychain(keychain.path, relay.url, {
+      kind: "token",
+      access_token: app.token,
+      refresh_token: refreshToken,
+      // Long past, so the next command renews it.
+      expires_at: 1,
+      client_id: clientId,
+      scope: "*:read offline_access",
+      token_endpoint: tokenEndpoint ?? `${relay.url}/oauth/token`,
+      revocation_endpoint: null,
+    });
     return { clientId, refreshToken };
   }
 
-  function list(): { child: ChildProcess; ended: Promise<Ended> } {
+  function list(): {
+    child: ChildProcess;
+    said: () => string;
+    ended: Promise<Ended>;
+  } {
     const env = Object.fromEntries(
       Object.entries(process.env).filter(
         ([name]) => !name.startsWith("MARFA_"),
@@ -190,7 +187,7 @@ describe("a renewal of the kept sign-in", ON_MACOS, () => {
         resolve({ code, signal, stderr });
       });
     });
-    return { child, ended };
+    return { child, said: () => stderr, ended };
   }
 
   async function replays(): Promise<number> {
@@ -264,19 +261,55 @@ describe("a renewal of the kept sign-in", ON_MACOS, () => {
     }
   });
 
-  it("says the sign-in may have ended and names marfa login when the connection fails after the renewal was sent, and not when none was made", async () => {
-    await signedIn();
-    relay.fate = "cut";
-    const cut = await list().ended;
-    expect(relay.renewals).toBe(1);
-    expect(cut.code, cut.stderr).toBe(3);
-    const lost = JSON.parse(cut.stderr) as {
-      error: { code: string; message: string };
-    };
-    expect(lost.error.code).toBe("network");
-    expect(lost.error.message).toContain("sign-in may have ended");
-    expect(lost.error.message).toContain("marfa login");
-    await relay.stop();
+  it("says why it waits once a signal is held for a renewal, and nothing without one", async ({
+    signal,
+  }) => {
+    for (const sent of [null, "SIGINT"] as const) {
+      await signedIn();
+      relay.fate = "hold";
+      const { child, said, ended } = list();
+      await relay.holding(signal);
+      expect(said()).toBe("");
+      if (sent !== null) {
+        child.kill(sent);
+        await pollUntil(
+          "the line that says why the command waits",
+          () => (said().endsWith("\n") ? true : undefined),
+          signal,
+          10,
+        );
+      }
+      relay.release();
+      const { stderr } = await ended;
+      if (sent === null) expect(stderr).toBe("");
+      else {
+        expect(stderr).toMatch(/^[^\n]+\n$/);
+        for (const part of ["sign-in", "90 seconds", "again", "marfa login"])
+          expect(stderr).toContain(part);
+      }
+      await relay.stop();
+    }
+  });
+
+  it("says the sign-in may have ended and names marfa login when a renewal that was sent brings back no answer, one it cannot read or a gateway's 5xx, and not when no connection was made", async () => {
+    for (const [fate, code, exit] of [
+      ["cut", "network", 3],
+      ["garble", "decoding", 3],
+      ["gateway", "unnamed_answer", 3],
+    ] as const) {
+      await signedIn();
+      relay.fate = fate;
+      const failed = await list().ended;
+      expect(relay.renewals, fate).toBe(1);
+      expect(failed.code, failed.stderr).toBe(exit);
+      const { error } = JSON.parse(failed.stderr) as {
+        error: { code: string; message: string };
+      };
+      expect(error.code).toBe(code);
+      expect(error.message).toContain("sign-in may have ended");
+      expect(error.message).toContain("marfa login");
+      await relay.stop();
+    }
 
     await signedIn(
       `http://127.0.0.1:${String(await closedPort())}/oauth/token`,

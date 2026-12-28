@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 const SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
@@ -6,6 +6,9 @@ const SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
 // One request to stop can arrive twice: `timeout` signals its child and then the child's group, a closing terminal sends `SIGHUP` as the shell does, and a wrapper passes on the Ctrl-C the terminal also sent.
 const ONE_REQUEST_MILLIS: u64 = 100;
 
+const RENEWAL_NOTICE: &str = "Saving your renewed sign-in before stopping, which can take up to 90 seconds. Press Ctrl-C again to stop now; you may then need to run marfa login.\n";
+
+static RENEWING: AtomicBool = AtomicBool::new(false);
 static ARRIVED: AtomicI32 = AtomicI32::new(0);
 static ARRIVED_AT: AtomicU64 = AtomicU64::new(0);
 
@@ -34,6 +37,24 @@ fn now_millis() -> u64 {
     now.tv_sec as u64 * 1000 + now.tv_nsec as u64 / 1_000_000
 }
 
+fn say_why_it_waits() {
+    // SAFETY: `write` is async-signal-safe and reads only the constant. The
+    // code the handler interrupted may not have read its `errno` yet.
+    unsafe {
+        #[cfg(target_os = "macos")]
+        let errno = libc::__error();
+        #[cfg(not(target_os = "macos"))]
+        let errno = libc::__errno_location();
+        let before = *errno;
+        libc::write(
+            libc::STDERR_FILENO,
+            RENEWAL_NOTICE.as_ptr().cast(),
+            RENEWAL_NOTICE.len(),
+        );
+        *errno = before;
+    }
+}
+
 // Does only what a handler may: atomics and async-signal-safe calls.
 extern "C" fn arrived(signal: libc::c_int) {
     if ARRIVED
@@ -41,6 +62,9 @@ extern "C" fn arrived(signal: libc::c_int) {
         .is_ok()
     {
         ARRIVED_AT.store(now_millis(), Ordering::SeqCst);
+        if RENEWING.load(Ordering::SeqCst) {
+            say_why_it_waits();
+        }
         return;
     }
     let first = ARRIVED_AT.load(Ordering::SeqCst);
@@ -88,6 +112,12 @@ impl HeldSignals {
         HeldSignals(())
     }
 
+    /// The first signal held says on stderr why the command does not end yet.
+    pub fn hold_for_renewal() -> HeldSignals {
+        RENEWING.store(true, Ordering::SeqCst);
+        HeldSignals::hold()
+    }
+
     pub fn arrived(&self) -> bool {
         ARRIVED.load(Ordering::SeqCst) != 0
     }
@@ -104,6 +134,7 @@ impl Drop for HeldSignals {
             // SAFETY: `old` is the action `sigaction` handed back.
             unsafe { libc::sigaction(signal, &old, std::ptr::null_mut()) };
         }
+        RENEWING.store(false, Ordering::SeqCst);
         ARRIVED_AT.store(0, Ordering::SeqCst);
         let signal = ARRIVED.swap(0, Ordering::SeqCst);
         if signal != 0 {
@@ -174,6 +205,7 @@ mod tests {
         assert_eq!(signal, Some(libc::SIGTERM), "{said}");
         assert!(said.contains("one hold left"), "{said}");
         assert!(!said.contains("outlived the signal"), "{said}");
+        assert!(!said.contains(RENEWAL_NOTICE), "{said}");
     }
 
     #[test]
@@ -213,7 +245,8 @@ mod tests {
         let ran = in_a_child(
             "a_request_delivered_twice_counts_once_and_a_second_one_ends_the_process",
             || {
-                let _held = HeldSignals::hold();
+                let _held = HeldSignals::hold_for_renewal();
+                crate::errln!("held");
                 raise(libc::SIGTERM);
                 raise(libc::SIGHUP);
                 crate::errln!("still held");
@@ -224,7 +257,10 @@ mod tests {
         );
         let Some((signal, said)) = ran else { return };
         assert_eq!(signal, Some(libc::SIGINT), "{said}");
-        assert!(said.contains("still held"), "{said}");
+        assert!(
+            said.contains(&format!("held\n{RENEWAL_NOTICE}still held\n")),
+            "{said}"
+        );
         assert!(!said.contains("outlived the signal"), "{said}");
     }
 }

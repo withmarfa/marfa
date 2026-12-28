@@ -462,7 +462,9 @@ impl CliError {
             | CliError::InstalledUnassigned { error, .. }
             | CliError::ReleaseCheckOff { error } => error.exit(),
             CliError::Core(core) => match core {
-                CoreError::RenewalFailed(cause) => CliError::from(*cause.clone()).exit(),
+                CoreError::RenewalFailed(cause) | CoreError::RenewalUnsure { cause, .. } => {
+                    CliError::from(*cause.clone()).exit()
+                }
                 CoreError::Redirected { .. }
                 | CoreError::NotFound { .. }
                 | CoreError::Forbidden { .. }
