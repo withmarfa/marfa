@@ -28,6 +28,7 @@ import {
   token as exchange,
   type App,
 } from "../../utils/signed-in.js";
+import { collectUntil, withStream } from "../../utils/stream.js";
 
 // Boots a server of its own: approval needs the instance's one owner.
 let server: FreshServer;
@@ -139,6 +140,46 @@ async function namespacesRead(client: MarfaClient): Promise<string[]> {
   const listed = await client.listItemExtensions(note);
   expect(listed.status, JSON.stringify(listed.error)).toBe(200);
   return listed.data.data.map((one) => one.namespace);
+}
+
+async function narrow(app: App, scopes: string[]): Promise<void> {
+  const headers = {
+    authorization: `Bearer ${server.managementKey}`,
+    "content-type": "application/json",
+  };
+  const grants = (await (
+    await fetch(`${server.apiUrl}/grants`, { headers })
+  ).json()) as { data: { id: string; client_id: string; scopes: string[] }[] };
+  const grant = grants.data.find((one) => one.client_id === app.clientId)!;
+  const narrowed = await fetch(`${server.apiUrl}/grants/${grant.id}`, {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify({ scopes, expected_scopes: grant.scopes }),
+  });
+  expect(narrowed.status, await narrowed.text()).toBe(200);
+}
+
+async function reachOf(token: string, signal: AbortSignal): Promise<string> {
+  return withStream(
+    server.apiUrl,
+    token,
+    {
+      query: [
+        ["edges", "all"],
+        ["copy", "true"],
+      ],
+    },
+    async (stream) => {
+      const { events } = await collectUntil(
+        stream,
+        (frames) => frames.some((frame) => frame.event === "stream_live"),
+        "the copy stream's live marker",
+        signal,
+      );
+      const live = events.find((frame) => frame.event === "stream_live");
+      return (live!.data as { reach: string }).reach;
+    },
+  );
 }
 
 const EVERY = "Details apps keep on your items";
@@ -359,6 +400,28 @@ describe("what an extension scope gives", () => {
   });
 });
 
+describe("the reach of an app's access tokens", () => {
+  it("differs once the app's extension reads widen or narrow, and is the same where only extension writes differ", async ({
+    signal,
+  }) => {
+    const base = ["core.note:read", "extension.app.cursor:read"];
+    const app = await registerApp(server, base.join(" "));
+    const reachWith = async (scopes: string[]) => {
+      const scope = scopes.join(" ");
+      const answer = await connect(server, origin, cookie, app, scope);
+      expect(answer.scope?.split(" ").sort()).toEqual([...scopes].sort());
+      return reachOf(answer.access_token!, signal);
+    };
+    const named = await reachWith(base);
+    expect(await reachWith([...base, "extension.*:read"])).not.toBe(named);
+    expect(await reachWith([...base, "extension.app.cursor:write"])).toBe(
+      named,
+    );
+    await narrow(app, ["core.note:read"]);
+    expect(await reachWith(["core.note:read"])).not.toBe(named);
+  });
+});
+
 describe("the form of an extension scope", () => {
   it("drops an extension scope that names no namespace a scope can name", async () => {
     const longest = `extension.${"n".repeat(128)}:read`;
@@ -486,25 +549,11 @@ describe("the keys of an app that holds extension access", () => {
     const bare = await holding({});
     expect((await wide.getCurrentKey()).status).toBe(200);
 
-    const headers = {
-      authorization: `Bearer ${server.managementKey}`,
-      "content-type": "application/json",
-    };
-    const grants = (await (
-      await fetch(`${server.apiUrl}/grants`, { headers })
-    ).json()) as {
-      data: { id: string; client_id: string; scopes: string[] }[];
-    };
-    const grant = grants.data.find((one) => one.client_id === app.clientId)!;
-    const narrowed = await fetch(`${server.apiUrl}/grants/${grant.id}`, {
-      method: "PATCH",
-      headers,
-      body: JSON.stringify({
-        scopes: ["core.note:read", "extension.app.cursor:read", "keys.mint"],
-        expected_scopes: grant.scopes,
-      }),
-    });
-    expect(narrowed.status, await narrowed.text()).toBe(200);
+    await narrow(app, [
+      "core.note:read",
+      "extension.app.cursor:read",
+      "keys.mint",
+    ]);
     expect((await wide.getCurrentKey()).status).toBe(401);
     expect(await namespacesRead(cursor)).toEqual([CURSOR]);
     expect((await bare.getCurrentKey()).status).toBe(200);
