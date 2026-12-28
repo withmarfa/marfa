@@ -1208,6 +1208,14 @@ When a device fills a folder's copy again and the server's log no longer holds t
 
 **Tests:** `device/folders-rolled-back-live.test.ts › writes no other text over an edit the folder read back at %s, where the log then aged past it and the history was thinned`.
 
+### `folder-setup/restored-last-event-gone`
+
+When a device resumes the event stream for a folder's copy with the fingerprint of the last event the copy took, and the server's log no longer holds that event (`events/resume-fingerprint-retired`), a device MUST fill the copy again, as after `device/expire-aged-cursor`, before it takes a later event, also where the log still holds the next one.
+
+**Reason:** a server put back from a backup that then wrote as many events as it had lost sends the same events as one that went on, so nothing in them shows that it lost what the folder took. A fill reads the items a page at a time, goes on from the last page after a read that failed, and leaves a device to ask about each file whose item changed (`folder-setup/restored-descent-asked`). It takes the head of the log as its cursor, which the next stream proves, so one such gap costs one fill. A copy with no fingerprint of its last event compares that event itself (`device/fingerprint-missing-last-event-other`).
+
+**Tests:** `device/folders-rolled-back-live.test.ts › %s at %s, with the key's reach %s, where the log let go of the event that gave the folder its text and still holds the next one, on a server %s`.
+
 ### `folder-setup/restored-descent-asked`
 
 While the copy holds an item with other content at a later version than a file of it was last known as, and the device has not read every event of the item between the two, or has read a purge of it among them, a device MUST NOT write over, move or remove the file before the server answers a read of the item's history.
