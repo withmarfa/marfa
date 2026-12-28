@@ -4490,7 +4490,7 @@ When a caller asks a device to remove fetched files, a device MUST answer the by
 
 While a device cannot read the folder of the file cache or an entry in it, or cannot read its queue or the attachments its copy holds, when a caller asks it to remove fetched files, a device MUST take away no bytes and answer an error.
 
-**Reason:** a device that cannot read these cannot tell which files a queued upload or an attachment needs, and an answer of no bytes taken would tell the person the files were removed.
+**Reason:** a device that cannot read these cannot tell which files the queue or an attachment needs, and an answer of no bytes taken would tell the person the files were removed.
 
 **Tests:** `device/binding-remove-fetched.test.ts › takes nothing from a cache it cannot read, and answers an error`.
 

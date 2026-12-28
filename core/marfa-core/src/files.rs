@@ -606,7 +606,7 @@ impl Core {
             http,
             hash,
             stated,
-            || self.kept_blobs(),
+            || self.kept_uploads(),
             || self.attachments_held(),
         );
         if let Some(mark) = cache.staged_mark() {
@@ -741,11 +741,7 @@ impl Core {
         }
         let _held = cache.hold();
         // The folder holds these on its own disk, so a write that only names them needs no second copy.
-        let kept = self.conn().and_then(|conn| {
-            let uploads = store::uploads_queue_needs(&conn)?;
-            self.with_set_asides(&conn, uploads)
-        });
-        if let Ok(kept) = kept {
+        if let Some(kept) = self.kept_uploads() {
             for hash in held {
                 cache.let_go(hash, &kept);
             }
@@ -756,8 +752,10 @@ impl Core {
         write_down_renewals(conn, &self.renewals)
     }
 
-    fn kept_blobs(&self) -> Option<HashSet<String>> {
-        self.queue_keeps(&*self.conn().ok()?).ok()
+    fn kept_uploads(&self) -> Option<HashSet<String>> {
+        let conn = self.conn().ok()?;
+        let uploads = store::uploads_queue_needs(&conn).ok()?;
+        self.with_set_asides(&conn, uploads).ok()
     }
 
     fn queue_keeps(&self, conn: &Connection) -> Result<HashSet<String>> {

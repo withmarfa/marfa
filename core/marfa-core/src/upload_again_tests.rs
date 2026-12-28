@@ -643,3 +643,32 @@ fn a_purge_refusal_names_the_upload_a_deleted_file_waits_on_and_its_exits() {
         "the refusal names a drain, which cannot move a write set aside: {message}"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn bytes_fetched_for_a_waiting_write_stay_out_of_backups() {
+    let server = Scripted::start();
+    // The system excludes its own temporary folders from backups.
+    let dir = tempfile::Builder::new()
+        .prefix(".marfa-backup-test-")
+        .tempdir_in(std::env::var_os("HOME").expect("HOME"))
+        .unwrap();
+    let core = copy_in_keyed(&server, dir.path(), "k");
+    holding_a_catalog(&core);
+    let bytes = "a photo the server holds";
+    let hash = crate::blob::name_of(bytes.as_bytes());
+    let link = format!(r#"{{"url":"{}/bytes/photo"}}"#, server.url());
+    server.on(
+        &format!("/blobs/{hash}/url"),
+        vec![scripted::json(200, &link)],
+    );
+    server.on("/bytes/photo", vec![scripted::json(200, bytes)]);
+    core.create_item(&crate::Draft {
+        r#type: "core.file".into(),
+        properties: naming(&hash),
+        ..Default::default()
+    })
+    .unwrap();
+    let held = core.blob(&hash).unwrap();
+    assert!(crate::file_cache::tests::excluded(&held.path));
+}
