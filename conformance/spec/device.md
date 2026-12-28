@@ -212,7 +212,7 @@ When a device takes the pin off an item its slice does not take while a write of
 
 When the write that kept an unpinned item its slice does not take is answered, a device MUST let the item go.
 
-**Tests:** `device/catch-up.test.ts › keeps an item it unpins while a write to it still waits, and lets it go once answered`.
+**Tests:** `device/catch-up.test.ts › keeps an item it unpins while a write to it still waits, and lets it go once answered`, `› lets an item it unpins go once a link that waits on it is answered`.
 
 ### `device/unpin-hydration`
 
@@ -1054,11 +1054,11 @@ When a refill completes, a device MUST remove each item and edge of the copy tha
 
 ### `device/refill-sweep-link-answered`
 
-When the last queued write whose edge a refill kept an item for (`device/refill-sweep`) is answered or withdrawn, a device MUST remove the item, except one that is pinned, that another waiting write names, or that an event or a read has brought since the refill.
+When the last queued write that a refill or an event kept an item for (`device/refill-sweep`, `device/catch-up-query-takes`) is answered or withdrawn, a device MUST remove the item, except one that is pinned or that the last event or read of it since then shows in the slice.
 
-**Reason:** the item was kept so that the waiting link showed both its ends. The server no longer lists it, so with nothing waiting it is what the refill would have removed. A blocked or dead write still waits for the person.
+**Reason:** the item was kept so that the waiting write could be shown and sent. With nothing waiting it is what the refill or the event would have removed. A blocked or dead write still waits for the person.
 
-**Tests:** `device/refill.test.ts › lets go of an item it kept only for a link once the link's last write is answered or withdrawn`.
+**Tests:** `device/refill.test.ts › lets go of an item it kept only for a link once the link's last write is answered or withdrawn`, `› lets go of an item it kept only for a row write once the last write that waits on it is answered or withdrawn`, `device/folders-copy-shrink.test.ts › keeps the to item of a waiting edge write when an event takes it out of the query`.
 
 ### `device/refill-no-early-sweep`
 

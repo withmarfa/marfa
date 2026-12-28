@@ -890,6 +890,99 @@ describe("a refill's sweep", () => {
       [true, false, false, false],
     ]);
   });
+
+  it("lets go of an item it kept only for a row write once the last write that waits on it is answered or withdrawn", async () => {
+    const left = {
+      accepted: uuidv7(),
+      refused: uuidv7(),
+      withdrawn: uuidv7(),
+      edited: uuidv7(),
+      waiting: uuidv7(),
+    };
+    const pinned = uuidv7();
+    const all = [...Object.values(left), pinned];
+    const log = (id: string): WireItemOptions => ({ id, type: "user.log" });
+    const rows: Rows = { "core.note": all.map((id) => ({ item: log(id) })) };
+    const { h } = await agedOut("refill-lets-go-of-rows", rows, {
+      catalog: () =>
+        typeCatalog([
+          wireType("user.log", {
+            parent: "core.note",
+            tables: { lines: { columns: { text: { type: "string" } } } },
+          }),
+        ]),
+      before: async ({ device }) => {
+        const edited = await device.update(left.edited, {
+          properties: { title: "mine" },
+          version: 1,
+        });
+        expect(edited.ok, JSON.stringify(edited)).toBe(true);
+        for (const id of [pinned, ...Object.values(left)]) {
+          const wrote = await device.writeRows(id, "lines", [
+            { op: "put", id: uuidv7(), values: { text: "mine" } },
+          ]);
+          expect(wrote.ok, JSON.stringify(wrote)).toBe(true);
+        }
+      },
+    });
+    // Another client moved each to the feed, which the slice leaves out.
+    const moved = (id: string): Record<string, unknown> =>
+      wireItem({ ...log(id), version: 2, tier: "feed" });
+    h.server.copyAnswer("GET", /^\/items\/[^/]+$/, (request) =>
+      answers.updated(moved(request.pathname.split("/").at(-1) ?? "")),
+    );
+    rows["core.note"] = [];
+    const refilled = await h.device.hydrate(["core.note"], "library");
+    expect(refilled.ok && refilled.value.in_place).toBe(true);
+    expect((await h.device.pin(pinned)).ok).toBe(true);
+
+    let reached = false;
+    scriptWrites(h.server, {
+      update: [refusal(400, "validation_error", "Not a title it takes")],
+    });
+    h.server.answer("POST", /\/tables\/lines\/rows$/, (request) => {
+      const id = request.pathname.split("/")[2];
+      if (id === left.refused)
+        return refusal(400, "validation_error", "Not a row it takes");
+      if (id === left.withdrawn) return answers.keyReused();
+      if (id === left.waiting && !reached) return answers.serverFault();
+      const { operations } = JSON.parse(request.body) as {
+        operations: { id: string }[];
+      };
+      return {
+        kind: "json",
+        status: 200,
+        body: {
+          batch: uuidv7(),
+          last_activity_at: "2026-01-02T00:00:00.000Z",
+          results: operations.map((row) => ({
+            id: row.id,
+            outcome: "created",
+            version: 1,
+          })),
+        },
+      };
+    });
+    const held = async (): Promise<string[]> => {
+      const kept = [];
+      for (const [name, id] of Object.entries({ ...left, pinned }))
+        if ((await h.device.get(id)).ok) kept.push(name);
+      return kept;
+    };
+    // The witness: the refill kept each while its write waited.
+    expect(await held()).toEqual([...Object.keys(left), "pinned"]);
+    expect((await h.device.drain()).ok).toBe(true);
+    expect(await held()).toEqual(["withdrawn", "waiting", "pinned"]);
+
+    const queued = await h.device.queue();
+    const blocked = queued.ok
+      ? queued.value.find((write) => write.verdict === "blocked")
+      : undefined;
+    expect((await h.device.withdraw(blocked?.id ?? "")).ok).toBe(true);
+    reached = true;
+    expect((await h.device.drain()).ok).toBe(true);
+    expect(await held()).toEqual(["pinned"]);
+  });
 });
 
 describe("a stale copy before its refill reads a page", () => {
