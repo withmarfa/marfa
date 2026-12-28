@@ -40,7 +40,7 @@ pub fn sign_in_then(app: &App, path: &str) -> String {
     through_sign_in(&kept(path, &origin))
 }
 
-// The sign-in page shows its form to a browser already signed in only under `prompt=login`.
+// Without `prompt=login`, a browser already signed in gets the form only while `path` is a signed request whose window is open.
 pub fn sign_in_again(app: &App, path: &str) -> String {
     format!("{}&prompt=login", sign_in_then(app, path))
 }
