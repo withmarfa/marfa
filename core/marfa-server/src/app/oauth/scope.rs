@@ -1664,7 +1664,7 @@ mod tests {
         prop_oneof![
             any::<String>(),
             "[a-z.*:_-]{0,24}",
-            "(core|edge|metadata|profile|content|keys|schema|space)(\\.[a-zA-Z*_]{0,8}){0,3}:(read|write|none)",
+            "(core|edge|extension|metadata|profile|content|keys|schema|space)(\\.[a-zA-Z*_]{0,8}){0,3}:(read|write|none)",
         ]
     }
 
