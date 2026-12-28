@@ -2422,7 +2422,7 @@ When a person releases the writes queued under `device/restored-kept` for an ite
 
 **Reason:** the server merges the edit against the base it holds (`versions/base-fingerprint-match`), so a field only one side changed takes that side's value. The edit carries the change of every kept write, so it names the base of the earliest, not the outcome an earlier write answered that each later write names when it is sent in turn (`device/receipt-dependent-base`). A field both sides changed is refused with `409 version_conflict` (`versions/stale-collision`) whatever its type's `merge_policy`, so that neither side's value is lost to a `last_writer_wins` resolution. This is the one update a drain sends without `conflict=auto` (`queue-and-verdicts/update-asks-auto`).
 
-**Tests:** `device/server-restored-live.test.ts › sends a merge of an edit the restored server lost without asking the server to resolve`.
+**Tests:** `device/server-restored-live.test.ts › sends a merge of an edit the restored server lost without asking the server to resolve`, `device/server-restored-answers-live.test.ts › keeps what the person typed since where the copy of a first lost edit lands ahead of a second one, which is released after`.
 
 ### `device/restored-release-collision`
 

@@ -502,6 +502,52 @@ describe("an answered write the copy never read back", () => {
   );
 
   it(
+    "keeps what the person typed since where the copy of a first lost edit lands ahead of a second one, which is released after",
+    async () => {
+      const w = await world("answer-behind-copy");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      await edit(w, id, { title: "second" });
+      expect(await answered(w)).toBe("accepted");
+      await w.restore(image);
+      const again = await w.image();
+      expect((await w.device.catchUp()).ok).toBe(false);
+      await filled(w);
+      await edit(w, id, { title: "third" });
+      value(await w.device.drain());
+      value(await w.device.catchUp());
+      value(await w.device.release({ reason: "server_restored" }));
+      w.answerInstead((method, path) =>
+        method === "POST" && path === "/items"
+          ? { status: 503, body: {} }
+          : undefined,
+      );
+      await w.device.drain();
+      w.answerInstead(() => undefined);
+      await w.restore(again);
+      expect((await w.device.catchUp()).ok).toBe(false);
+      await filled(w);
+      value(await w.device.drain());
+      expect(await offered(w)).toEqual([["update_item", { title: "third" }]]);
+      await edit(w, id, { title: "fourth" });
+      value(await w.device.drain());
+      value(await w.device.catchUp());
+      await released(w);
+      const held = value(await w.device.list()).map((item) => [
+        item.id === id,
+        item.properties.title,
+      ]);
+      expect(held.sort()).toEqual([
+        [false, "second"],
+        [false, "third"],
+        [true, "fourth"],
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "keeps what the person typed over two lost edits of a body the note never had, where both are released at once",
     async () => {
       const w = await world("answer-two-offers");
