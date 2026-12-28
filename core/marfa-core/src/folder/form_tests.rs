@@ -67,7 +67,7 @@ impl Two {
             let mut wire = item.as_wire();
             wire.version = 1;
             crate::reach::set_listed(&conn, &item.id, true).unwrap();
-            store::put_server_item(&conn, &wire, Some(&item.tags), &catalog).unwrap();
+            store::testing::put_event_item(&conn, &wire, Some(&item.tags), &catalog).unwrap();
         }
         for held in edges {
             let mut wire = held.as_wire();
@@ -258,7 +258,8 @@ fn a_form_changed_alone_rewrites_no_file() {
     changed.version += 1;
     let conn = pair.b.core.conn().unwrap();
     let catalog = crate::catalog::load(&conn).unwrap();
-    store::put_server_item(&conn, &changed.as_wire(), Some(&changed.tags), &catalog).unwrap();
+    store::testing::put_event_item(&conn, &changed.as_wire(), Some(&changed.tags), &catalog)
+        .unwrap();
     drop(conn);
     let pulled = pair.b.pull().unwrap();
     assert_eq!(pulled.rewritten, 1, "{pulled:?}");

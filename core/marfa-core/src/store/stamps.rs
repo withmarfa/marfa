@@ -89,9 +89,8 @@ pub(crate) fn put_server_item(
         note_refused_older(conn, Subject::Item, &item.id)?;
         return Ok(false);
     }
-    note_read_ahead(conn, Subject::Item, &item.id, item.version, || {
-        item.fingerprint()
-    })?;
+    let at = (item.version, item.updated_at.as_str());
+    note_read_ahead(conn, Subject::Item, &item.id, at, || item.fingerprint())?;
     place_server_item(conn, item, tags, catalog)?;
     Ok(true)
 }
@@ -133,7 +132,8 @@ pub(crate) fn put_server_edge(conn: &Connection, edge: &WireEdge) -> Result<bool
         note_refused_older(conn, Subject::Edge, &edge.id)?;
         return Ok(false);
     }
-    note_read_ahead(conn, Subject::Edge, &edge.id, edge.version, || {
+    let at = (edge.version, edge.updated_at.as_str());
+    note_read_ahead(conn, Subject::Edge, &edge.id, at, || {
         Some(edge.fingerprint())
     })?;
     place_server_edge(conn, edge)?;

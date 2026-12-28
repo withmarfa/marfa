@@ -103,7 +103,7 @@ fn setup() -> (super::test_support::ScannedDir, Folder) {
             &Default::default(),
         )
         .unwrap();
-        crate::store::put_server_item(
+        crate::store::testing::put_event_item(
             &conn,
             &crate::store::testing::note(NOTE, "n", "first\n", "2026-01-01T00:00:00Z"),
             None,
@@ -349,7 +349,7 @@ fn a_copy_takes_no_line_its_originals_record_shows_a_pull_took_out() {
     assert!(!read(dir.path(), "n.md").unwrap().contains(SHELF));
     {
         let conn = folder.core.conn().unwrap();
-        crate::store::put_server_item(
+        crate::store::testing::put_event_item(
             &conn,
             &crate::store::testing::note(COPY, "c", "first, mine\n", "2026-01-01T00:00:00Z"),
             None,
@@ -396,7 +396,7 @@ fn a_copy_takes_a_line_its_file_shows_that_no_pull_took_out() {
     let stale = read(dir.path(), "n.md").unwrap();
     {
         let conn = folder.core.conn().unwrap();
-        crate::store::put_server_item(
+        crate::store::testing::put_event_item(
             &conn,
             &crate::store::testing::note(COPY, "c", "first, mine\n", "2026-01-01T00:00:00Z"),
             None,
@@ -603,7 +603,7 @@ fn ask_copy(folder: &Folder, snapshot: Option<shown::EdgeRecord>) {
 // `stale`, kept as a conflicted copy of the note asked for with `ask_copy`, which has landed.
 fn bound_as_copy(folder: &Folder, dir: &std::path::Path, stale: &str) {
     let conn = folder.core.conn().unwrap();
-    crate::store::put_server_item(
+    crate::store::testing::put_event_item(
         &conn,
         &crate::store::testing::note(COPY, "c", "first, mine\n", "2026-01-01T00:00:00Z"),
         None,
@@ -855,7 +855,7 @@ fn an_item_made_after_the_upgrade_proves_the_line_its_first_pull_writes() {
     upgraded(&folder);
     {
         let conn = folder.core.conn().unwrap();
-        crate::store::put_server_item(
+        crate::store::testing::put_event_item(
             &conn,
             &crate::store::testing::note(LATER, "m", "later\n", &crate::store::now_iso()),
             None,
