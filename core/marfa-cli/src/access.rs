@@ -24,7 +24,7 @@ pub const ROWS: [(&str, &str); 16] = [
     ("metadata", "Definitions on your server"),
     ("metadata.types", "Custom data types"),
     ("metadata.edge_types", "Custom relationship types"),
-    ("extension *", "Every extension"),
+    ("extension.*", "Details apps keep on your items"),
 ];
 
 pub const POWERS: [(&str, &str); 14] = [
@@ -117,10 +117,8 @@ impl Held {
             .rows
             .iter()
             .map(|(group, pattern, level)| {
-                let title = word(&ROWS, pattern)
-                    .filter(|_| group_of(pattern) == *group)
-                    .unwrap_or(pattern);
-                (crate::output::printable(title), level.word())
+                let title = title_of(*group, pattern);
+                (crate::output::printable(&title), level.word())
             })
             .collect();
         let width = rows.iter().map(|(title, _)| title.chars().count()).max();
@@ -155,6 +153,18 @@ pub fn indented(first: &str, lines: &[String]) -> String {
     text
 }
 
+fn title_of(group: Group, pattern: &str) -> String {
+    if let Some(title) = word(&ROWS, pattern).filter(|_| group_of(pattern) == group) {
+        return title.to_string();
+    }
+    match pattern.strip_prefix("extension.") {
+        Some(namespace) if group == Group::Extensions => {
+            format!("Details kept under {namespace}")
+        }
+        _ => pattern.to_string(),
+    }
+}
+
 fn group_of(pattern: &str) -> Group {
     if pattern == "*" || pattern == "content" {
         Group::AllData
@@ -164,7 +174,7 @@ fn group_of(pattern: &str) -> Group {
         Group::Metadata
     } else if pattern == "profile" || pattern.starts_with("profile.") {
         Group::Profile
-    } else if pattern.starts_with("extension ") {
+    } else if pattern.starts_with("extension.") {
         Group::Extensions
     } else {
         Group::Types
@@ -208,7 +218,7 @@ pub fn lines_for_key(key: &Value) -> Vec<String> {
             )
         }),
         ("extension_permissions", |name| {
-            (Group::Extensions, format!("extension {name}"))
+            (Group::Extensions, format!("extension.{name}"))
         }),
     ];
     for (field, pattern_of) in maps {
@@ -273,16 +283,16 @@ mod tests {
         assert_eq!(
             lines_for_key(&key),
             [
-                "core.note             Read and Edit",
-                "core.task             Read Only",
-                "core.event            No Access",
-                "edge.parent-of        Read Only",
-                "Links between items   Read and Edit",
-                "Custom data types     Read and Edit",
-                "Name                  Read and Edit",
-                "Username              Read Only",
-                "Email address         Read Only",
-                "extension app.cursor  Read and Edit",
+                "core.note                      Read and Edit",
+                "core.task                      Read Only",
+                "core.event                     No Access",
+                "edge.parent-of                 Read Only",
+                "Links between items            Read and Edit",
+                "Custom data types              Read and Edit",
+                "Name                           Read and Edit",
+                "Username                       Read Only",
+                "Email address                  Read Only",
+                "Details kept under app.cursor  Read and Edit",
                 "Powers: Make keys; Read the activity log",
             ]
         );
@@ -309,8 +319,8 @@ mod tests {
         assert_eq!(
             lines_for_key(&key),
             [
-                "Your items       Read Only",
-                "Every extension  Read and Edit"
+                "Your items                       Read Only",
+                "Details apps keep on your items  Read and Edit"
             ]
         );
     }
@@ -343,29 +353,36 @@ mod tests {
             (
                 json!({ "type_permissions": { "app.cursor": "read" }, "extension_permissions": { "app.cursor": "write" } }),
                 vec![
-                    "app.cursor            Read Only",
-                    "extension app.cursor  Read and Edit",
+                    "app.cursor                     Read Only",
+                    "Details kept under app.cursor  Read and Edit",
                 ],
             ),
             (
                 json!({ "edge_permissions": { "*": "read" }, "extension_permissions": { "edge.*": "write" } }),
                 vec![
-                    "Links between items  Read Only",
-                    "extension edge.*     Read and Edit",
+                    "Links between items        Read Only",
+                    "Details kept under edge.*  Read and Edit",
                 ],
             ),
             (
                 json!({ "metadata_permissions": { "*": "read" }, "extension_permissions": { "metadata": "write" } }),
                 vec![
-                    "Definitions on your server  Read Only",
-                    "extension metadata          Read and Edit",
+                    "Definitions on your server   Read Only",
+                    "Details kept under metadata  Read and Edit",
+                ],
+            ),
+            (
+                json!({ "type_permissions": { "extension.*": "read" }, "extension_permissions": { "my notes": "write" } }),
+                vec![
+                    "extension.*                  Read Only",
+                    "Details kept under my notes  Read and Edit",
                 ],
             ),
             (
                 json!({ "profile_permissions": { "*": "read" }, "extension_permissions": { "profile": "write" } }),
                 vec![
-                    "Your profile       Read Only",
-                    "extension profile  Read and Edit",
+                    "Your profile                Read Only",
+                    "Details kept under profile  Read and Edit",
                 ],
             ),
         ];
@@ -392,6 +409,19 @@ mod tests {
         assert_eq!(
             lines_for_scope("offline_access *:read"),
             ["Your items  Read Only"]
+        );
+    }
+
+    #[test]
+    fn an_app_scope_for_extensions_reads_in_words_after_the_types_and_links() {
+        assert_eq!(
+            lines_for_scope("extension.app.cursor:read extension.*:write *:read edge.*:read"),
+            [
+                "Your items                       Read Only",
+                "Links between items              Read Only",
+                "Details kept under app.cursor    Read Only",
+                "Details apps keep on your items  Read and Edit",
+            ]
         );
     }
 

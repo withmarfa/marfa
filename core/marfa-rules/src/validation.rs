@@ -22,6 +22,18 @@ pub fn extension_reserved(namespace: &str) -> bool {
     RESERVED_EXTENSION_NAMESPACES.contains(&namespace)
 }
 
+/// Whether a scope can name the namespace: dotted segments of `[A-Za-z0-9_-]`, 128 bytes at most, and none the server keeps.
+pub fn extension_scopable(namespace: &str) -> bool {
+    namespace.len() <= 128
+        && !extension_reserved(namespace)
+        && namespace.split('.').all(|segment| {
+            !segment.is_empty()
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+        })
+}
+
 pub fn extension_too_long(text: &str) -> bool {
     text.chars().count() > MAX_EXTENSION_LENGTH
 }

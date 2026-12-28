@@ -290,7 +290,7 @@ impl Caller {
                     level.word()
                 ),
             )
-            .with_detail("grant", super::schema::grant("type", &pattern, level)));
+            .with_detail("grant", super::schema::grant(Axis::Type, &pattern, level)));
         }
         if removing && deletes_types {
             self.require(Permission::SchemaWrite)?;

@@ -35,7 +35,7 @@ pub use jobs::Setting;
 pub use levers::{Holding, Levers, OwnLevers, Standing, report_unread};
 pub use maps::{Axis, Level, Map};
 pub use overview::Described;
-pub use schema::{Door, SchemaKind};
+pub use schema::{Door, SchemaKind, grant_scope};
 pub use tools::AdminTask;
 pub use transfers::{Holder, Shown, standing_transfer_holder};
 pub use vendors::{
@@ -134,7 +134,7 @@ impl Part {
                     Axis::Edge => gives(Reach::Edge),
                     Axis::Metadata => gives(Reach::Metadata),
                     Axis::Profile => gives(Reach::Profile),
-                    Axis::Extension => oauth::words::extension_gives(name, *level),
+                    Axis::Extension => gives(Reach::Extension),
                 };
                 format!("{verb} {object}")
             }
@@ -596,29 +596,24 @@ impl Caller {
             Beyond::Source(source) => return source_refused(source),
         };
         let then = match self {
-            Caller::App { .. }
-                if matches!(
-                    part,
-                    Part::Map {
-                        axis: Axis::Extension,
-                        ..
-                    }
-                ) =>
-            {
-                "Ask for less: a sign-in gives no extension access."
-            }
             Caller::App { .. } => "Ask for less, or sign in again asking for it.",
             Caller::Key(_) => "Ask for less, or use a key that holds it.",
             Caller::Local(_) | Caller::Owner(_) | Caller::Server => "Ask for less.",
         };
-        Refusal::new(
+        let refusal = Refusal::new(
             Code::Forbidden,
             format!(
                 "This reaches {}, which you do not hold. {then}",
                 part.named()
             ),
         )
-        .with_detail("required_scope", part.scope())
+        .with_detail("required_scope", part.scope());
+        match part {
+            Part::Map { axis, name, level } => {
+                refusal.with_detail("grant", schema::grant(axis, &name, level))
+            }
+            Part::Permission(_) => refusal,
+        }
     }
 
     pub fn check_life(&self, wanted: Option<&str>) -> Result<()> {
@@ -1053,7 +1048,11 @@ mod tests {
     #[test]
     fn an_entry_that_covers_no_type_gives_a_key_an_app_made_nothing_under_app() {
         let own = ["app.mine".to_string()];
-        let odd = grants_of(json!({ "core.note?": "write" }));
+        let mut odd = Grants::default();
+        odd.maps[Axis::Type as usize] = Map::from_stored(serde_json::Map::from_iter([(
+            "core.note?".to_string(),
+            json!("write"),
+        )]));
         let writer = grants_of(json!({ "*": "write" }));
         for grant in [Some(&writer), None] {
             let reach = key_reach(&odd, grant, &own);
@@ -1379,53 +1378,65 @@ mod tests {
             permissions: vec![Permission::KeysMint],
             ..Grants::default()
         };
-        for (wanted, named, scope, from_an_app) in [
+        for (wanted, named, scope, grant) in [
             (
                 wanting(Axis::Type, "app.*"),
                 "\"Read and edit every app’s own data\" (app.*:write)",
                 "app.*:write",
-                "Ask for less, or sign in again asking for it.",
+                json!({ "kind": "type", "name": "app.*", "level": "write" }),
             ),
             (
                 wanting(Axis::Type, "*"),
                 "\"Read and edit all your items\" (*:write)",
                 "*:write",
-                "Ask for less, or sign in again asking for it.",
+                json!({ "kind": "type", "name": "*", "level": "write" }),
             ),
             (
                 wanting(Axis::Edge, "*"),
                 "\"Read and edit links between items\" (edge.*:write)",
                 "edge.*:write",
-                "Ask for less, or sign in again asking for it.",
+                json!({ "kind": "edge_type", "name": "*", "level": "write" }),
             ),
             (
                 wanting(Axis::Extension, "*"),
-                "\"Read and edit every extension\" (*:write)",
-                "*:write",
-                "Ask for less: a sign-in gives no extension access.",
+                "\"Read and edit details apps keep on your items\" (extension.*:write)",
+                "extension.*:write",
+                json!({ "kind": "extension", "name": "*", "level": "write" }),
+            ),
+            (
+                wanting(Axis::Extension, "app.cursor"),
+                "\"Read and edit details kept under app.cursor\" (extension.app.cursor:write)",
+                "extension.app.cursor:write",
+                json!({ "kind": "extension", "name": "app.cursor", "level": "write" }),
+            ),
+            (
+                wanting(Axis::Extension, "my notes"),
+                "\"Read and edit details kept under my notes\" (extension.*:write)",
+                "extension.*:write",
+                json!({ "kind": "extension", "name": "my notes", "level": "write" }),
             ),
             (
                 wanting(Axis::Metadata, "*"),
                 "\"Read and edit definitions on your server\" (metadata:write)",
                 "metadata:write",
-                "Ask for less, or sign in again asking for it.",
+                json!({ "kind": "metadata", "name": "*", "level": "write" }),
             ),
             (
                 wanting(Axis::Profile, "*"),
                 "\"See and edit your name\" (profile.name:write)",
                 "profile.name:write",
-                "Ask for less, or sign in again asking for it.",
+                json!({ "kind": "profile", "name": "name", "level": "write" }),
             ),
             (
                 make_keys,
                 "\"Make keys\" (keys.mint)",
                 "keys.mint",
-                "Ask for less, or sign in again asking for it.",
+                Value::Null,
             ),
         ] {
             for (caller, then) in [
                 (&as_key, "Ask for less, or use a key that holds it."),
-                (&as_app, from_an_app),
+                (&as_app, "Ask for less, or sign in again asking for it."),
             ] {
                 let refused = caller.check_ceiling(&wanted).unwrap_err();
                 assert_eq!(
@@ -1436,6 +1447,7 @@ mod tests {
                     refusal_detail(&refused, "required_scope"),
                     Some(json!(scope))
                 );
+                assert_eq!(refusal_detail(&refused, "grant").unwrap_or_default(), grant);
                 let stored = caller.check_stored_ceiling(&wanted).unwrap_err();
                 assert_eq!(stored.message, refused.message);
             }

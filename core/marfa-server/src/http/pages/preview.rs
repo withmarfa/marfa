@@ -290,6 +290,19 @@ fn links() -> LevelRow {
     )
 }
 
+fn extensions() -> LevelRow {
+    level_row(
+        Reach::Extension,
+        "extension.*",
+        None,
+        &[
+            (Level::Read, "extension.*:read"),
+            (Level::Write, "extension.*:write"),
+        ],
+        Level::None,
+    )
+}
+
 fn definitions() -> LevelRow {
     level_row(
         Reach::Metadata,
@@ -402,7 +415,7 @@ fn offer() -> Offer {
 
 fn everything() -> Offer {
     Offer {
-        data: vec![all_data(), links(), definitions()],
+        data: vec![all_data(), links(), extensions(), definitions()],
         profile: vec![profile_edit_row()],
         ..offer()
     }

@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use marfa_rules::builtin;
 use marfa_rules::grammar::{platform_root, type_pattern};
+use marfa_rules::validation::extension_scopable;
 use serde_json::{Map as Entries, Value};
 
 use crate::app::access::{Axis, Grants, Level, Map, Permission, key_reach, sign_in_reach};
@@ -16,6 +17,7 @@ pub const OFFLINE_ACCESS: &str = "offline_access";
 const ALL: &str = "*";
 const CONTENT: &str = "content";
 const EDGE: &str = "edge";
+const EXTENSION: &str = "extension";
 const METADATA: &str = "metadata";
 const PROFILE: &str = "profile";
 const MOST_NAME_BYTES: usize = 128;
@@ -148,6 +150,10 @@ pub enum Scope {
         pattern: String,
         verb: Verb,
     },
+    Extension {
+        namespace: String,
+        verb: Verb,
+    },
     Metadata {
         part: Option<MetadataPart>,
         verb: Verb,
@@ -191,7 +197,13 @@ impl Scope {
                 pattern: pattern.to_string(),
                 verb,
             }),
-            (CONTENT | EDGE, _) => None,
+            (EXTENSION, Some(namespace)) if namespace == ALL || extension_scopable(namespace) => {
+                Some(Scope::Extension {
+                    namespace: namespace.to_string(),
+                    verb,
+                })
+            }
+            (CONTENT | EDGE | EXTENSION, _) => None,
             (root, _) if CLAIMED_ROOTS.contains(&root) => None,
             (ALL, None) => Some(Scope::Type {
                 pattern: ALL.to_string(),
@@ -208,6 +220,9 @@ impl Scope {
         match self {
             Scope::Type { pattern, verb } => format!("{pattern}:{}", verb.word()),
             Scope::Edge { pattern, verb } => format!("{EDGE}.{pattern}:{}", verb.word()),
+            Scope::Extension { namespace, verb } => {
+                format!("{EXTENSION}.{namespace}:{}", verb.word())
+            }
             Scope::Metadata { part: None, verb } => format!("{METADATA}:{}", verb.word()),
             Scope::Metadata {
                 part: Some(part),
@@ -416,6 +431,10 @@ impl Registries {
                 pattern: ALL.to_string(),
                 verb,
             });
+            add(Scope::Extension {
+                namespace: ALL.to_string(),
+                verb,
+            });
             for root in self.roots() {
                 add(Scope::Type {
                     pattern: format!("{root}.*"),
@@ -454,7 +473,7 @@ impl Registries {
         let (kept, dropped): (Vec<&String>, Vec<&String>) = asked
             .literals()
             .iter()
-            .partition(|literal| allowed.contains(literal) || names_vendor(literal));
+            .partition(|literal| allowed.contains(literal) || grantable_unlisted(literal));
         Narrowed {
             kept: kept.into_iter().map(String::as_str).collect(),
             dropped: dropped.into_iter().cloned().collect(),
@@ -502,6 +521,7 @@ impl Registries {
             .map(String::as_str)
             .filter(|id| !platform_root(id).is_some_and(|root| NOT_CONTENT.contains(&root)))
             .filter(|id| id.split('.').next() != Some(APP))
+            .filter(|id| type_pattern(id).unwrap_or(false))
             .collect()
     }
 
@@ -522,13 +542,15 @@ pub struct Narrowed {
     pub dropped: Vec<String>,
 }
 
-/// A vendor's wildcard can be granted before anything sits under the vendor. It is never listed.
-fn names_vendor(literal: &str) -> bool {
-    matches!(
-        Scope::parse(literal),
-        Some(Scope::Type { pattern, .. } | Scope::Edge { pattern, .. })
-            if pattern.strip_suffix(".*").is_some_and(is_vendor)
-    )
+// A vendor's wildcard or an extension namespace, which nothing registers before it is granted.
+fn grantable_unlisted(literal: &str) -> bool {
+    match Scope::parse(literal) {
+        Some(Scope::Type { pattern, .. } | Scope::Edge { pattern, .. }) => {
+            pattern.strip_suffix(".*").is_some_and(is_vendor)
+        }
+        Some(Scope::Extension { .. }) => true,
+        _ => false,
+    }
 }
 
 fn raise(entries: &mut Entries<String, Value>, name: &str, verb: Verb) {
@@ -559,6 +581,7 @@ pub fn to_grants(granted: &ScopeSet) -> Grants {
         types.insert(format!("{APP}.*"), Value::from(Level::None.word()));
     }
     let mut edges = Entries::new();
+    let mut extensions = Entries::new();
     let mut metadata = Entries::new();
     let mut profile = Entries::new();
     let mut permissions = Vec::new();
@@ -566,6 +589,7 @@ pub fn to_grants(granted: &ScopeSet) -> Grants {
         match scope {
             Scope::Type { pattern, verb } => raise(&mut types, &pattern, verb),
             Scope::Edge { pattern, verb } => raise(&mut edges, &pattern, verb),
+            Scope::Extension { namespace, verb } => raise(&mut extensions, &namespace, verb),
             Scope::Metadata { part, verb } => {
                 raise(&mut metadata, part.map_or(ALL, MetadataPart::word), verb);
             }
@@ -585,6 +609,7 @@ pub fn to_grants(granted: &ScopeSet) -> Grants {
     for (axis, entries) in [
         (Axis::Type, types),
         (Axis::Edge, edges),
+        (Axis::Extension, extensions),
         (Axis::Metadata, metadata),
         (Axis::Profile, profile),
     ] {
@@ -905,6 +930,11 @@ mod tests {
             "profile.username:write",
             "profile.email:read",
             "profile.avatar:read",
+            "extension.*:read",
+            "extension.*:write",
+            "extension.app.cursor:read",
+            "extension.App_1.2-x:write",
+            "extension.core.notes:read",
             "offline_access",
         ] {
             let scope = Scope::parse(literal).unwrap_or_else(|| panic!("{literal} did not parse"));
@@ -968,6 +998,18 @@ mod tests {
             "edge.A:read",
             "edge.1a:read",
             "edge.a..b:read",
+            "extension:read",
+            "extension.:read",
+            "extension.app.cursor.*:read",
+            "extension.app.*:write",
+            "extension.*.*:read",
+            "extension.*:delete",
+            "extension.a..b:read",
+            "extension.my notes:read",
+            "extension.caf\u{e9}:read",
+            "extension.core:read",
+            "extension.marfa:write",
+            "extension.system:read",
             "notes",
             "profile",
             "core.*:read core.*:write",
@@ -976,6 +1018,67 @@ mod tests {
         ] {
             assert_eq!(Scope::parse(literal), None, "{literal:?}");
         }
+    }
+
+    #[test]
+    fn an_extension_scope_fills_the_extension_map_and_no_other() {
+        let granted = "extension.*:read extension.app.cursor:write";
+        assert_eq!(level(granted, Axis::Extension, "app.cursor"), Level::Write);
+        assert_eq!(level(granted, Axis::Extension, "other"), Level::Read);
+        assert_eq!(level(granted, Axis::Extension, "my notes"), Level::Read);
+        let grants = to_grants(&set(granted));
+        for axis in [Axis::Type, Axis::Edge, Axis::Metadata, Axis::Profile] {
+            assert!(!grants.map(axis).grants_any(), "{axis:?}");
+        }
+        assert_eq!(
+            level(
+                "*:write content:write app.*:write",
+                Axis::Extension,
+                "app.cursor"
+            ),
+            Level::None
+        );
+        assert!(covers(
+            &set("extension.*:write"),
+            "extension.app.cursor:read"
+        ));
+        assert!(!covers(
+            &set("extension.app.cursor:write"),
+            "extension.*:read"
+        ));
+        assert!(!covers(
+            &set("extension.app:write"),
+            "extension.app.cursor:read"
+        ));
+        let lowered = "extension.*:write extension.app.cursor:read";
+        assert_eq!(level(lowered, Axis::Extension, "app.cursor"), Level::Read);
+    }
+
+    #[test]
+    fn a_namespace_is_grantable_by_name_and_never_listed() {
+        let held = registries();
+        let longest = format!("extension.{}:read", "n".repeat(128));
+        let asked = set(&format!(
+            "extension.app.cursor:read extension.*:write {longest}"
+        ));
+        assert_eq!(held.narrow(&asked).kept, asked);
+        let longer = format!("extension.{}:read", "n".repeat(129));
+        assert_eq!(held.narrow(&set(&longer)).dropped, [longer.as_str()]);
+        for listed in [held.allowed(), held.published()] {
+            let named: Vec<&String> = listed
+                .literals()
+                .iter()
+                .filter(|literal| literal.starts_with("extension."))
+                .collect();
+            assert_eq!(named, ["extension.*:read", "extension.*:write"]);
+        }
+        assert!(!data_alone(true).to_text().contains("extension"));
+    }
+
+    #[test]
+    fn a_type_kept_under_a_root_no_type_can_take_is_not_offered() {
+        let held = Registries::new(["extension.widget", "core.note"], []);
+        assert_eq!(held.choosable_types(), ["core.note"]);
     }
 
     #[test]
@@ -1561,7 +1664,7 @@ mod tests {
         prop_oneof![
             any::<String>(),
             "[a-z.*:_-]{0,24}",
-            "(core|edge|metadata|profile|content|keys|schema|space)(\\.[a-zA-Z*_]{0,8}){0,3}:(read|write|none)",
+            "(core|edge|extension|metadata|profile|content|keys|schema|space)(\\.[a-zA-Z*_]{0,8}){0,3}:(read|write|none)",
         ]
     }
 
@@ -1608,7 +1711,7 @@ mod tests {
                     .kept
                     .literals()
                     .iter()
-                    .all(|l| allowed.contains(l) || names_vendor(l))
+                    .all(|l| allowed.contains(l) || grantable_unlisted(l))
             );
             prop_assert_eq!(
                 narrowed.kept.literals().len() + narrowed.dropped.len(),

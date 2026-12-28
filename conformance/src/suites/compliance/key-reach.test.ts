@@ -365,6 +365,9 @@ describe("a key reaches only the keys it could have minted", () => {
         });
         expect(mintedNamespace.status).toBe(403);
         expect(mintedNamespace.error?.error.code).toBe("forbidden");
+        expect(mintedNamespace.error?.error.details?.required_scope).toBe(
+          "extension.notes:read",
+        );
 
         const made = await app.createKey({
           label: "app-made",

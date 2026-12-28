@@ -518,9 +518,25 @@ When the server answers `403 edge_type_not_permitted`, the server MUST carry `de
 
 ### `errors/grant-extension`
 
-When the server answers `403 forbidden` to an extension operation because a key holds no grant, or too low a grant, on the namespace at the level the operation asks, the server MUST carry `details.grant` with a `kind` of `extension` and a `name` that is the namespace.
+When the server answers `403 forbidden` to an extension operation because a credential holds no grant, or too low a grant, on the namespace at the level the operation asks, the server MUST carry `details.grant` with a `kind` of `extension` and a `name` that is the namespace.
 
 **Tests:** `compliance/write-refusal-details.test.ts › names the type, edge type or extension namespace and the level the key lacks`.
+
+### `errors/grant-ceiling`
+
+When the server refuses a mint or an update of a key `403 forbidden` because it reaches past the caller in one of the five maps, the server MUST carry `details.grant` with a `kind` of `type`, `edge_type`, `extension`, `metadata` or `profile` for the map, and a `name` that is the first name in that map the caller does not hold at that level.
+
+**Reason:** a client can tell which of the five maps was refused without reading the message, and learns the exact name where `details.required_scope` can name only a wildcard (`keys-and-oauth/namespace-ceiling-unnamed`).
+
+**Tests:** `compliance/write-refusal-details.test.ts › names the map, the entry and the level a mint or an update reaches past, and no grant for a permission`.
+
+### `errors/grant-ceiling-permission`
+
+If the server refuses a mint or an update of a key `403 forbidden` because it names a permission the caller does not hold, then the server MUST NOT carry `details.grant`.
+
+**Reason:** a permission is in no map, and `details.required_scope` is the permission itself.
+
+**Tests:** `compliance/write-refusal-details.test.ts › names the map, the entry and the level a mint or an update reaches past, and no grant for a permission`.
 
 ### `errors/read-type-unregistered`
 
@@ -556,11 +572,11 @@ When a `POST /items/bulk` or `POST /edges/bulk` page under `atomic: true` is rol
 
 ### `errors/grant-absent`
 
-If a `403` is not caused by a grant that the key could be given, such as the reserved `system.*` fence, a key whose type map reaches no type, a reserved extension namespace or a blob upload by a key whose map grants write on no type, or is the refusal of a natural key that resolves an item of a type the key may not read (`items/natural-key-unreadable`) or of a row write that names a value the key may not see (`tables/rows-withheld-write`), then the server MUST NOT carry `details.grant`.
+If a `403` is not caused by a grant that the key could be given, such as the reserved `system.*` fence, a key whose type map reaches no type, a reserved extension namespace, an update that may only narrow a key (`keys-and-oauth/manage-narrows-says-why`) or a blob upload by a key whose map grants write on no type, or is the refusal of a natural key that resolves an item of a type the key may not read (`items/natural-key-unreadable`) or of a row write that names a value the key may not see (`tables/rows-withheld-write`), then the server MUST NOT carry `details.grant`.
 
 **Reason:** where no grant could let the request through, a grant named would send the client to ask for one that cannot be had. Where the natural key resolves an item the key may not read, or a row names one, a grant named would disclose the item's type.
 
-**Tests:** `compliance/write-refusal-details.test.ts › names no grant where no grant would open the door`, `compliance/claimed-sources.test.ts › tells a key its natural key is taken, and nothing of an item it may not read`, `compliance/table-rows.test.ts › refuses a put or patch naming a column whose value the key may not read, and writes nothing of its batch`.
+**Tests:** `compliance/write-refusal-details.test.ts › names no grant where no grant would open the door`, `compliance/keys-update.test.ts › only narrows a key for a caller acting through keys.manage`, `compliance/claimed-sources.test.ts › tells a key its natural key is taken, and nothing of an item it may not read`, `compliance/table-rows.test.ts › refuses a put or patch naming a column whose value the key may not read, and writes nothing of its batch`.
 
 ## An item in the bin, or no item at all
 

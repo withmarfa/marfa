@@ -20,7 +20,7 @@ use super::caller::{forget, identify, refused};
 use super::query;
 use super::room::{BodyRoom, before_answer, until_sent};
 use crate::app::App;
-use crate::app::access::{Caller, unauthorized};
+use crate::app::access::{Caller, grant_scope, unauthorized};
 use crate::app::auth::Visit;
 use crate::app::oauth::clients::page_approved;
 use crate::app::oauth::scope::{Registries, ScopeSet};
@@ -149,16 +149,7 @@ fn missing_scope(app: &App, stop: &Stop) -> Option<String> {
     let details = stop.refusal.as_ref()?.details.as_ref()?;
     let scope = match details.get("required_scope").and_then(Value::as_str) {
         Some(scope) => scope.to_string(),
-        None => {
-            let grant = details.get("grant")?;
-            let name = grant.get("name").and_then(Value::as_str)?;
-            let level = grant.get("level").and_then(Value::as_str)?;
-            match grant.get("kind").and_then(Value::as_str)? {
-                "type" => format!("{name}:{level}"),
-                "edge_type" => format!("edge.{name}:{level}"),
-                _ => return None,
-            }
-        }
+        None => grant_scope(details.get("grant")?)?,
     };
     Registries::of(&app.catalog_handle().load())
         .narrow(&ScopeSet::from_iter([scope.as_str()]))

@@ -91,6 +91,7 @@ describe("namespace grammar", () => {
     "content",
     "metadata",
     "edge",
+    "extension",
     "profile",
     "space",
   ];

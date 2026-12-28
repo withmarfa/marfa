@@ -1261,6 +1261,68 @@ mod consent_pages {
     }
 
     #[test]
+    fn a_row_a_wider_one_covers_says_at_which_of_that_rows_choices() {
+        let asked = [
+            row(
+                Reach::Type,
+                "*",
+                None,
+                &[(Level::Read, "*:read"), (Level::Write, "*:write")],
+            ),
+            row(
+                Reach::Type,
+                "core.*",
+                None,
+                &[(Level::Read, "core.*:read"), (Level::Write, "core.*:write")],
+            ),
+            row(Reach::Type, "user.*", None, &[(Level::Read, "user.*:read")]),
+            row(
+                Reach::Profile,
+                "profile",
+                None,
+                &[(Level::Read, "profile:read")],
+            ),
+            row(
+                Reach::Profile,
+                "profile.email",
+                None,
+                &[(Level::Read, "profile.email:read")],
+            ),
+            row(
+                Reach::Profile,
+                "profile.username",
+                None,
+                &[(Level::Write, "profile.username:write")],
+            ),
+        ];
+        let mut wide = offer();
+        let [all, built_in, custom, profile @ ..] = asked;
+        wide.data = vec![all, built_in, custom];
+        wide.data[0].types = vec![row(
+            Reach::Type,
+            "core.note",
+            None,
+            &[(Level::Read, "core.note:read")],
+        )];
+        wide.profile = profile.into();
+        let html = without_code(&page_of(Answering::Authorization("q".into()), wide));
+        let said: Vec<&str> = html
+            .split(['<', '>'])
+            .filter(|text| text.contains("ncluded in “"))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "Included in “Built-in types” when that’s Read Only or Read and Edit.",
+                "Included in “Your items” when that’s Read and Edit, and only reading when that’s Read Only.",
+                "Included in “Your items” when that’s Read Only or Read and Edit.",
+                "Included in “Your profile” when that’s Allow.",
+                "Reading is included in “Your profile” when that’s Allow.",
+            ]
+        );
+    }
+
+    #[test]
     fn the_app_name_is_marked_unverified_with_where_it_sends_you() {
         let mut view = offer();
         view.returning = false;

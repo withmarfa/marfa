@@ -290,6 +290,81 @@ describe("a refusal caused by a missing grant names it", () => {
     );
   });
 
+  it("names the map, the entry and the level a mint or an update reaches past, and no grant for a permission", async () => {
+    const minted = await client.createKey({
+      label: `${ctx.source}-minter`,
+      source: `${ctx.source}-minter`,
+      permissions: ["keys.mint"],
+      type_permissions: { "core.note": "read" },
+    });
+    expect(minted.status, JSON.stringify(minted.error)).toBe(201);
+    trackKey(ctx, minted.data.id);
+    const minter = new MarfaClient({
+      baseUrl: apiUrl,
+      apiKey: minted.data.key,
+    });
+    const every = { "*": "write" };
+    for (const [asked, scope, grant] of [
+      [{ type_permissions: every }, "*:write", ["type", "*"]],
+      [
+        { extension_permissions: every },
+        "extension.*:write",
+        ["extension", "*"],
+      ],
+      [
+        { extension_permissions: { "app.cursor": "write" } },
+        "extension.app.cursor:write",
+        ["extension", "app.cursor"],
+      ],
+      [
+        { extension_permissions: { "my notes": "write" } },
+        "extension.*:write",
+        ["extension", "my notes"],
+      ],
+      [
+        { extension_permissions: { café: "write" } },
+        "extension.*:write",
+        ["extension", "café"],
+      ],
+      [
+        { edge_permissions: { about: "write" } },
+        "edge.about:write",
+        ["edge_type", "about"],
+      ],
+      [
+        { metadata_permissions: { types: "write" } },
+        "metadata.types:write",
+        ["metadata", "types"],
+      ],
+      [
+        { profile_permissions: { email: "write" } },
+        "profile.email:write",
+        ["profile", "email"],
+      ],
+      [{ permissions: ["audit.read"] }, "audit.read", undefined],
+    ] as const) {
+      for (const [door, refused] of [
+        [
+          "a mint",
+          await minter.createKey({
+            label: "past the minter",
+            source: `${ctx.source}-past`,
+            ...asked,
+          } as never),
+        ],
+        ["an update", await minter.updateKey(minted.data.id, asked as never)],
+      ] as const) {
+        expect(refused.status, `${door}: ${scope}`).toBe(403);
+        expect(refused.error?.error.details, `${door}: ${scope}`).toEqual({
+          required_scope: scope,
+          ...(grant && {
+            grant: { kind: grant[0], name: grant[1], level: "write" },
+          }),
+        });
+      }
+    }
+  });
+
   it("names no grant where no grant would open the door", async () => {
     const wide = await keyWith("wide", { type_permissions: { "*": "write" } });
     const fenced = await wide.createItem({

@@ -86,7 +86,7 @@ Write American English. Where Marfa has no rule of its own, the API's names and 
 - **access token**: The credential an app holds once the owner signs in to it, issued by the OAuth provider and limited to what the owner granted. Not a key.
 - **app**: A program a person signs in to the instance through the OAuth provider. Its registration, a `client_id` with its redirect URIs and the scopes it is registered for, is its **client**. An app holds an access token, and a refresh token where it asked for `offline_access`, and acts within its grant. "Client" keeps its ordinary sense of a program that calls the API where the sentence says which.
 - **web page**: An app registered as a web client, whose redirect URIs are `https` addresses off the loopback. While the owner's grant to it stands, a browser page at those addresses may call the instance.
-- **scope**: One literal an app asks for and a grant holds, such as `core.note:read`, `keys.mint` or `offline_access`: a type, edge or profile pattern at a level, a permission, or `offline_access`. A key holds the same reach through its permissions and maps, never through scopes.
+- **scope**: One literal an app asks for and a grant holds, such as `core.note:read`, `keys.mint` or `offline_access`: a type, edge, extension, metadata or profile pattern at a level, a permission, or `offline_access`. A key holds the same reach through its permissions and maps, never through scopes.
 - **consent**: A person's standing decision to let one app have some scopes, made on the consent screen or the device approval page. It outlives the browser session it was made in.
 - **grant**: What a person's consent gives one app: the scopes it may use for that person. Not a permission, which a key holds.
 - **refresh token**: The credential an app exchanges for a new access token without the person, issued only to an authorization that asked for `offline_access`.
@@ -107,26 +107,27 @@ Access is read the same way wherever a person sees it: on the pages where they a
 | `read`  | Read Only     |
 | `write` | Read and Edit |
 
-| Row                   | The title                  |
-| --------------------- | -------------------------- |
-| `*`                   | Your items                 |
-| `content`             | Your content               |
-| `user.*`              | Your custom types          |
-| `core.*`              | Built-in types             |
-| `common.*`            | Shared types               |
-| `app.*`               | Every app’s own data       |
-| `edge.*`              | Links between items        |
-| `profile`             | Your profile               |
-| `profile.name`        | Name                       |
-| `profile.username`    | Username                   |
-| `profile.email`       | Email address              |
-| `profile.avatar`      | Avatar                     |
-| `metadata`            | Definitions on your server |
-| `metadata.types`      | Custom data types          |
-| `metadata.edge_types` | Custom relationship types  |
-| `extension *`         | Every extension            |
+| Row                     | The title                       |
+| ----------------------- | ------------------------------- |
+| `*`                     | Your items                      |
+| `content`               | Your content                    |
+| `user.*`                | Your custom types               |
+| `core.*`                | Built-in types                  |
+| `common.*`              | Shared types                    |
+| `app.*`                 | Every app’s own data            |
+| `edge.*`                | Links between items             |
+| `profile`               | Your profile                    |
+| `profile.name`          | Name                            |
+| `profile.username`      | Username                        |
+| `profile.email`         | Email address                   |
+| `profile.avatar`        | Avatar                          |
+| `metadata`              | Definitions on your server      |
+| `metadata.types`        | Custom data types               |
+| `metadata.edge_types`   | Custom relationship types       |
+| `extension.*`           | Details apps keep on your items |
+| `extension.{namespace}` | Details kept under {namespace}  |
 
-A scope carries no extension map, so only the CLI prints an extension row: `extension *` for the map's wildcard, and `extension` and the namespace for any other entry (`extension app.cursor`). The space keeps the row apart from an item type, an edge type and a scope, none of which holds one.
+An access word never says "extension", which an owner would take for a browser extension.
 
 | Power               | The title                    |
 | ------------------- | ---------------------------- |
