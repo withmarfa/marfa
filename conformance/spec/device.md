@@ -1946,7 +1946,7 @@ When a person releases an edit laid on the server's row of an item under `device
 
 **Reason:** the server merges the edit with what other clients changed since that base. It refuses a field that both changed (`versions/stale-collision`), and the device then keeps a conflicted copy (`device/restored-release-collision`), so neither value is lost. The other fields are the server's own, and sent from that base each would be refused the same way (`versions/collision-same-value`).
 
-**Tests:** `device/server-restored-answers-live.test.ts › keeps an edit the server lost where another client edited the item since, filled again %s`, `› keeps both titles where another client set it too %s`, `› puts back only what a whole edit changed, beside another client's newer body`, `› offers once, %s, what a create changed in the item %s had made under its key, and keeps another client's newer title, where the copy %s`.
+**Tests:** `device/server-restored-answers-live.test.ts › keeps an edit the server lost where another client edited the item since, filled again %s`, `› keeps both titles where another client set it too %s`, `› puts back only what a whole edit changed, beside another client's newer body`, `› offers once, %s, what a create changed in the item %s had made under its key, and keeps another client's newer title, where the copy %s`, `› keeps what the person typed over two lost edits of a body the note never had, where both are released at once`.
 
 ### `device/restored-copy-again`
 

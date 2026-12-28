@@ -502,6 +502,47 @@ describe("an answered write the copy never read back", () => {
   );
 
   it(
+    "keeps what the person typed over two lost edits of a body the note never had, where both are released at once",
+    async () => {
+      const w = await world("answer-two-offers");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      const again = await w.original.image();
+      for (const [body, back] of [
+        ["one", image],
+        ["two", again],
+      ] as const) {
+        await edit(w, id, { body });
+        // The first goes back whole, and the second laid on the server's item.
+        if (body === "two") expect(await answered(w)).toBe("accepted");
+        else {
+          value(await w.device.drain());
+          value(await w.device.catchUp());
+        }
+        value(await w.device.forget());
+        await w.restore(back);
+        expect((await w.device.catchUp()).ok).toBe(false);
+        await filled(w);
+      }
+      expect(await offered(w)).toEqual([
+        ["update_item", { title: "first", body: "one" }],
+        ["update_item", { body: "two" }],
+      ]);
+      await edit(w, id, { body: "typed over" });
+      value(await w.device.drain());
+      for (let release = 1; release <= 2; release += 1) {
+        value(await w.device.release({ reason: "server_restored" }));
+        value(await w.device.drain());
+      }
+      expect((await w.client().getItem(id)).data.item.properties.body).toBe(
+        "typed over",
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "takes a conflicted copy that another client deleted for good before its answer came for no restore",
     async () => {
       const w = await world("answer-copy-late");

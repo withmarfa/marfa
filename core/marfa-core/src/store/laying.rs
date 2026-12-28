@@ -747,7 +747,7 @@ pub(crate) fn follow_to_copy(conn: &Connection, id: &str, copy: &str) -> Result<
 }
 
 /// Only edits never sent: a sent body is fixed by the key it went under, and
-/// a changed one is refused as that key reused. Nor one whose body asks for a conflicted copy, which names no base.
+/// a changed one is refused as that key reused. Nor one whose body asks for a conflicted copy, which names no base, or one laid on the server's item, which keeps the base its release proves.
 pub fn edits_behind(
     conn: &Connection,
     answered: &QueuedWrite,
@@ -774,7 +774,7 @@ pub fn unsent_writes_behind(
           WHERE kind = ?1 AND {column} = ?2 AND sent = 0
             AND (verdict IS NULL OR verdict = ?3)
             AND seq > (SELECT seq FROM queue WHERE id = ?4)
-            AND id NOT IN (SELECT write_id FROM recoveries WHERE phase = 'copy')
+            AND id NOT IN (SELECT write_id FROM recoveries WHERE phase IN ('copy', 'merge'))
           ORDER BY seq"
     ))?;
     let behind = statement
