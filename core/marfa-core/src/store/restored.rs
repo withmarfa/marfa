@@ -2227,7 +2227,7 @@ pub(crate) fn release_held_states(conn: &Connection) -> Result<(), CoreError> {
 
 // The copy filled from a restored server holds nothing of what undid the removal, so the next comparison would put it back.
 fn let_go_of_undone(conn: &Connection) -> Result<(), CoreError> {
-    if in_folder(conn)? {
+    if in_folder(conn)? || super::meta_get(conn, META_HELD_AT)?.is_none() {
         return Ok(());
     }
     for receipt in removal_receipts(conn)? {

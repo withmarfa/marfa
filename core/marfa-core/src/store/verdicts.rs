@@ -48,18 +48,15 @@ pub fn mark_sent(conn: &Connection, id: &str) -> Result<(), CoreError> {
     // A row at version 0 carries this device's clock.
     conn.execute_cached(
         "UPDATE queue
-            SET known_at_send = (
-                  SELECT max(updated_at) FROM (
-                    SELECT updated_at FROM items WHERE id = queue.item_id AND version > 0
-                    UNION ALL
-                    SELECT updated_at FROM answer_receipts
-                     WHERE subject = 'item' AND id = queue.item_id))
-          WHERE id = ?1 AND sent = 0 AND kind IN ('delete_item', 'trash_named_item')",
-        [id],
-    )?;
-    conn.execute_cached(
-        "UPDATE queue
             SET sent = 1,
+                known_at_send = CASE
+                  WHEN sent = 0 AND kind IN ('delete_item', 'trash_named_item') THEN (
+                    SELECT max(updated_at) FROM (
+                      SELECT updated_at FROM items WHERE id = queue.item_id AND version > 0
+                      UNION ALL
+                      SELECT updated_at FROM answer_receipts
+                       WHERE subject = 'item' AND id = queue.item_id))
+                  ELSE known_at_send END,
                 last_sent_seq = (SELECT COALESCE(MAX(last_sent_seq), 0) + 1 FROM queue),
                 claim_anchor = COALESCE(unanswered_sent_at, claim_anchor),
                 unanswered_sent_at = ?2
