@@ -870,6 +870,8 @@ pub(crate) struct Lost {
     unproven: HashSet<String>,
     /// Items put back as lost writes laid on what the server holds, with the version and fingerprint the earliest was made from.
     laid: HashMap<String, (i64, Option<String>)>,
+    /// Creates that landed on an item under their key and go back under their own ID.
+    apart: Vec<String>,
     edges: Vec<LostEdge>,
     uploads: Vec<(String, String)>,
     taken_items: Vec<Item>,
@@ -925,6 +927,7 @@ impl Lost {
             items: items.into_iter().map(LostItem::Create).collect(),
             unproven: HashSet::new(),
             laid: HashMap::new(),
+            apart: Vec::new(),
             edges: Vec::new(),
             uploads: Vec::new(),
             taken_items: Vec::new(),
@@ -1444,6 +1447,7 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
         items: Vec::new(),
         unproven: HashSet::new(),
         laid: HashMap::new(),
+        apart: Vec::new(),
         edges: Vec::new(),
         uploads: Vec::new(),
         taken_items: Vec::new(),
@@ -1716,6 +1720,9 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
     for item in lost.items.iter().filter_map(LostItem::content) {
         store::restored::note_put_back(tx, &item.id)?;
         store::restored::let_go_of_owed(tx, &item.id)?;
+    }
+    for write in &lost.apart {
+        store::restored::note_answer_put_back(tx, write)?;
     }
     for edge in lost.edges.iter().filter_map(LostEdge::content) {
         store::restored::note_put_back(tx, &edge.id)?;

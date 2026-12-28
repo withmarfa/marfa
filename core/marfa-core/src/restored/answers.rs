@@ -87,9 +87,9 @@ impl Judged<'_> {
     }
 
     /// Whether a create that landed on this item goes back under its own ID.
-    fn put_back(&self, server: &Item) -> bool {
-        server.source_id.as_ref().is_some_and(|key| {
-            [&server.source, UNGIVEN_SOURCE]
+    fn put_back(&self, item: &Item) -> bool {
+        item.source_id.as_ref().is_some_and(|key| {
+            [&item.source, UNGIVEN_SOURCE]
                 .iter()
                 .any(|source| self.created.contains(&(source.to_string(), key.clone())))
         })
@@ -222,20 +222,24 @@ fn item(
         },
     };
     let set_aside = store::restored::held_item(&*core.conn()?, id)?;
+    let mut apart: HashSet<&str> = HashSet::new();
     if let Some(of) = server.as_ref().or(set_aside.as_ref()) {
         lost.items
             .extend(copies(core, http, stop, of, answers, judged)?);
+        if judged.put_back(of) {
+            let creates = answers.iter().map(|answer| &answer.receipt);
+            let creates = creates.filter(|made| made.kind == Some(WriteKind::CreateItem));
+            apart.extend(creates.map(|made| made.write_id.as_str()));
+        }
     }
+    lost.apart.extend(apart.iter().map(ToString::to_string));
     let gone = unheld(answers, |receipt, at| {
-        if !judged.writes.contains(&receipt.write_id) {
+        if !judged.writes.contains(&receipt.write_id) || apart.contains(&*receipt.write_id) {
             return true;
         }
         let Some(server) = &server else {
             return !judged.absent(receipt);
         };
-        if receipt.kind == Some(WriteKind::CreateItem) && judged.put_back(server) {
-            return true;
-        }
         match asked.iter().position(|asked| *asked == at) {
             Some(n) => history[n].unwrap_or(!judged.absent(receipt)),
             None => (server.version, server.fingerprint().as_deref()) == (at.0, Some(at.1)),

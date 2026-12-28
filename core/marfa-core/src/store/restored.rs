@@ -1390,6 +1390,11 @@ pub(crate) fn unshown_before(conn: &Connection) -> Result<i64, CoreError> {
     millis(conn, META_UNSHOWN)
 }
 
+/// `note_put_back`, for one answer.
+pub(crate) fn note_answer_put_back(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+    super::meta_set(conn, &format!("{PUT_BACK}{write_id}"), "true")
+}
+
 pub(crate) fn note_put_back(conn: &Connection, id: &str) -> Result<(), CoreError> {
     conn.execute_cached(
         "INSERT OR REPLACE INTO meta (key, value)

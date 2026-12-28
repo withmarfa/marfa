@@ -749,6 +749,36 @@ describe("an answered write the copy never read back", () => {
   );
 
   it(
+    "offers what a create changed in the item its key already named no second time after another restore",
+    async () => {
+      const w = await world("answer-keyed-again");
+      await keyed(w, { title: "first" });
+      value(await w.device.drain());
+      value(await w.device.catchUp());
+      value(await w.device.forget());
+      const image = await w.original.image();
+      await keyed(w, { title: "second" });
+      expect(await answered(w)).toBe("accepted");
+      await w.restore(image);
+      expect((await w.device.catchUp()).ok).toBe(false);
+      await filled(w);
+      const first = await offered(w);
+      expect(first).toEqual([["create_item", { title: "second" }]]);
+      const again = await w.image();
+      await note(w.client(), "lost");
+      value(await w.device.catchUp());
+      await w.restore(again);
+      expect((await w.device.catchUp()).ok).toBe(false);
+      await filled(w);
+      expect(await offered(w)).toEqual([
+        ...first,
+        ["create_item", { title: "lost" }],
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "offers a create with tags once, where the item its key already named never took it",
     async () => {
       const w = await world("answer-keyed-tags");
