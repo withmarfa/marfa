@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,7 +18,11 @@ import {
   type WireItemOptions,
 } from "../../device/marfa-answers.js";
 import { Cli } from "../cli/harness.js";
-import { forgetKeptSignIn, keychainEnv } from "../../utils/keychain.js";
+import {
+  forgetKeptSignIn,
+  keepInKeychain,
+  keychainEnv,
+} from "../../utils/keychain.js";
 import { ON_MACOS } from "../../utils/platform.js";
 import type { Outcome } from "../../device/protocol.js";
 import {
@@ -704,26 +707,16 @@ describe("a request repeated after a credential renewal", ON_MACOS, () => {
       };
     });
     const keychain = keychainEnv().MARFA_KEYCHAIN!;
-    execFileSync("security", [
-      "add-generic-password",
-      "-A",
-      "-s",
-      "marfa",
-      "-a",
-      server.url,
-      "-w",
-      JSON.stringify({
-        kind: "token",
-        access_token: "marfa_at_fixture",
-        refresh_token: "marfa_rt_fixture",
-        expires_at: null,
-        client_id: "fixture",
-        scope: "*:read",
-        token_endpoint: `${server.url}/token`,
-        revocation_endpoint: null,
-      }),
-      keychain,
-    ]);
+    keepInKeychain(keychain, server.url, {
+      kind: "token",
+      access_token: "marfa_at_fixture",
+      refresh_token: "marfa_rt_fixture",
+      expires_at: null,
+      client_id: "fixture",
+      scope: "*:read",
+      token_endpoint: `${server.url}/token`,
+      revocation_endpoint: null,
+    });
     const before = server.requests.length;
     try {
       const result = await new Cli(requireBinary(), server.url, KEY)

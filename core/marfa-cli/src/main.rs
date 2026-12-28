@@ -12,6 +12,7 @@ mod door;
 mod environment;
 mod error;
 mod folders;
+mod held_signals;
 mod hint;
 mod interrupt;
 mod keyfile;

@@ -53,12 +53,14 @@ pub(crate) fn describe(
 ) -> (String, Vec<(&'static str, serde_json::Value)>) {
     use marfa_core::CoreError as E;
     use serde_json::json;
-    if let E::RenewalFailed(cause) = error {
+    if let E::RenewalFailed(cause) | E::RenewalUnsure { cause, .. } = error {
         return describe(cause);
     }
     let code = error.code();
     let detail = match error {
-        E::RenewalFailed(_) => unreachable!("renewal cause was unwrapped"),
+        E::RenewalFailed(_) | E::RenewalUnsure { .. } => {
+            unreachable!("renewal cause was unwrapped")
+        }
         E::NotFound { code, message, .. }
         | E::Unauthorized { code, message, .. }
         | E::Forbidden { code, message, .. }
@@ -185,6 +187,7 @@ pub(crate) fn describe(
             vec![("served", json!(served)), ("oldest", json!(oldest))]
         }
         E::RenewalFailed(_)
+        | E::RenewalUnsure { .. }
         | E::RenewalRefused { .. }
         | E::Io(_)
         | E::Network(_)

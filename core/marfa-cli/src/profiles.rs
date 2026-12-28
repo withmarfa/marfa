@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 
 use crate::error::CliError;
+use crate::held_signals::HeldSignals;
 
 pub const FILE_NAME: &str = "profiles.toml";
 pub const ENVIRONMENT: &str = "MARFA_PROFILE";
@@ -429,65 +430,6 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The command is in a process group of its own, so the terminal's Ctrl-C never reaches it, and marfa stops the group before the signal ends marfa.
-static CAUGHT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
-
-const CAUGHT_SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
-
-extern "C" fn note_signal(signal: libc::c_int) {
-    CAUGHT.store(signal, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Dropping puts each signal's own disposition back and raises a signal that arrived again, so it ends marfa as it would have with no key command running.
-struct Interrupts {
-    before: Vec<(libc::c_int, libc::sigaction)>,
-}
-
-impl Interrupts {
-    fn catch() -> Interrupts {
-        CAUGHT.store(0, std::sync::atomic::Ordering::Relaxed);
-        let mut before = Vec::new();
-        for signal in CAUGHT_SIGNALS {
-            // SAFETY: both actions are initialized, and the handler only
-            // stores to an atomic, which is async-signal-safe.
-            unsafe {
-                let mut old: libc::sigaction = std::mem::zeroed();
-                if libc::sigaction(signal, std::ptr::null(), &mut old) != 0
-                    || old.sa_sigaction == libc::SIG_IGN
-                {
-                    continue;
-                }
-                let mut action: libc::sigaction = std::mem::zeroed();
-                action.sa_sigaction = note_signal as extern "C" fn(libc::c_int) as usize;
-                action.sa_flags = libc::SA_RESTART;
-                libc::sigemptyset(&mut action.sa_mask);
-                if libc::sigaction(signal, &action, std::ptr::null_mut()) == 0 {
-                    before.push((signal, old));
-                }
-            }
-        }
-        Interrupts { before }
-    }
-
-    fn arrived(&self) -> bool {
-        CAUGHT.load(std::sync::atomic::Ordering::Relaxed) != 0
-    }
-}
-
-impl Drop for Interrupts {
-    fn drop(&mut self) {
-        for (signal, old) in &self.before {
-            // SAFETY: `old` is the action `sigaction` handed back.
-            unsafe { libc::sigaction(*signal, old, std::ptr::null_mut()) };
-        }
-        let signal = CAUGHT.swap(0, std::sync::atomic::Ordering::Relaxed);
-        if signal != 0 {
-            // SAFETY: raising a signal has no memory effects of its own.
-            unsafe { libc::raise(signal) };
-        }
-    }
-}
-
 const STOPPED_SCAN: Duration = Duration::from_millis(50);
 
 const TERMINAL_STOP: &str = "tried to read from or write to the terminal, so it was stopped: a key command must print the key without asking for anything";
@@ -574,7 +516,9 @@ fn stopped_in(stat: &str, group: libc::pid_t) -> bool {
 pub fn run_key_command(profile: &str, argv: &[String], limit: Duration) -> Result<Secret, String> {
     let program = argv.first().map(String::as_str).unwrap_or_default();
     let failed = |why: String| format!("the key command of profile {profile} ({program}) {why}");
-    let interrupts = Interrupts::catch();
+    // The command is in a process group of its own, so the terminal's Ctrl-C
+    // never reaches it: marfa stops the group before the signal ends marfa.
+    let signals = HeldSignals::hold();
     let mut child = Command::new(program)
         .args(&argv[1..])
         .stdin(Stdio::null())
@@ -647,7 +591,7 @@ pub fn run_key_command(profile: &str, argv: &[String], limit: Duration) -> Resul
                 return Err(failed(format!("could not be waited for: {error}")));
             }
         }
-        if interrupts.arrived() {
+        if signals.arrived() {
             stop();
             return Err(failed("was stopped by a signal to marfa".into()));
         }

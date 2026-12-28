@@ -178,7 +178,7 @@ unsafe fn sender_of(info: &libc::siginfo_t) -> i32 {
     unsafe { info.si_pid() }
 }
 
-/// Ctrl-C raises the stop and does not interrupt what the process is doing: a handler would fail a request in flight with `EINTR`, which reads as the network failing. The signal is blocked here, which every thread made afterwards inherits, and one thread takes it in `sigsuspend`, so call this before making any thread bar those that `spawn_apart`.
+/// Ctrl-C raises the stop and does not interrupt what the process is doing: a handler can fail a call in flight with `EINTR`, which reads as the network failing where the caller does not try again. The signal is blocked here, which every thread made afterwards inherits, and one thread takes it in `sigsuspend`, so call this before making any thread bar those that `spawn_apart`.
 /// A second Ctrl-C ends the process at once, with the status a shell gives one that died of it.
 pub fn stop_on_interrupt() {
     block_in_this_thread();

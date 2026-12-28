@@ -21,7 +21,7 @@ import type { HeldCommand, FolderSettings } from "../../device/cli-adapter.js";
 import { pastSilentTurns, pastTheGrace } from "../../utils/core-waits.js";
 import type { Answer, RecordedRequest } from "../../device/scripted-server.js";
 import { put, scriptFolderWrites, sentTitles } from "./folders.shared.js";
-import { ownKeychain } from "../../utils/keychain.js";
+import { keepInKeychain, ownKeychain } from "../../utils/keychain.js";
 import { ON_MACOS } from "../../utils/platform.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { withFault } from "../../utils/device-faults.js";
@@ -872,17 +872,10 @@ describe("a watch's credential", ON_MACOS, () => {
     const harness = await oneFolder("handover-keychain");
     const keychain = ownKeychain("marfa-handover-keychain-");
     cleanups.push(keychain.remove);
-    execFileSync("security", [
-      "add-generic-password",
-      "-A",
-      "-s",
-      "marfa",
-      "-a",
-      harness.server.url,
-      "-w",
-      JSON.stringify({ kind: "key", key: "device-fixture-key-kept" }),
-      keychain.path,
-    ]);
+    keepInKeychain(keychain.path, harness.server.url, {
+      kind: "key",
+      key: "device-fixture-key-kept",
+    });
     const kept = new CliFolder(harness.dir, {
       binary: requireBinary(),
       url: harness.server.url,

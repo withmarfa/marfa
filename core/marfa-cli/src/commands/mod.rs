@@ -54,6 +54,16 @@ use serde_json::{Map, Value};
 
 use crate::error::CliError;
 
+/// What a server may hand to the system's opener: one address in a scheme the command expects, with nothing in it to hide or split it.
+pub(crate) fn is_link(link: &str, schemes: &[&str]) -> bool {
+    url::Url::parse(link).is_ok_and(|parsed| schemes.contains(&parsed.scheme()))
+        && !link
+            .chars()
+            .any(|c| c.is_whitespace() || crate::output::needs_escape(c))
+}
+
+pub(crate) const WEB: &[&str] = &["http", "https"];
+
 pub(crate) fn open_link(link: &str) -> bool {
     let opener = if cfg!(target_os = "macos") {
         "open"
