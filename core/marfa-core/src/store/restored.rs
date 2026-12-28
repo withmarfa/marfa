@@ -2220,8 +2220,50 @@ const PARTS: &str = "JOIN edge_types ON edge_types.id = edges.edge_type
         THEN json_extract(edge_types.json, '$.cascade_on_delete') END = 'with-hosts'";
 
 pub(crate) fn release_held_states(conn: &Connection) -> Result<(), CoreError> {
+    let_go_of_undone(conn)?;
     conn.execute_batch("DELETE FROM held_states; DELETE FROM held_reaches;")?;
     super::meta_delete(conn, META_HELD_AT)
+}
+
+// The copy filled from a restored server holds nothing of what undid the removal, so the next comparison would put it back.
+fn let_go_of_undone(conn: &Connection) -> Result<(), CoreError> {
+    if in_folder(conn)? {
+        return Ok(());
+    }
+    for receipt in removal_receipts(conn)? {
+        if receipt.subject == Subject::Item && taken_out_since(conn, &receipt)? {
+            conn.execute_cached(
+                "DELETE FROM answer_receipts WHERE subject = 'item' AND id = ?1 AND removal = 1",
+                [&receipt.id],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn taken_out_since(conn: &Connection, removal: &Receipt) -> Result<bool, CoreError> {
+    Ok(matches!(
+        held_since(conn, &removal.id, removal.changed_at())?,
+        Some((false, true))
+    ))
+}
+
+/// Whether the record of `device/restored-held-states` has the item in the bin, and at a time later than `since`.
+fn held_since(
+    conn: &Connection,
+    id: &str,
+    since: Option<&str>,
+) -> Result<Option<(bool, bool)>, CoreError> {
+    let row: Option<(String, String)> = conn
+        .prepare_cached("SELECT state, updated_at FROM held_states WHERE id = ?1")?
+        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    let since = since.and_then(|at| marfa_rules::time::read(at).ok());
+    Ok(row.map(|(state, at)| {
+        let later = since
+            .is_some_and(|since| marfa_rules::time::read(&at).is_ok_and(|changed| changed > since));
+        (state == ItemState::Trashed.as_str(), later)
+    }))
 }
 
 /// How this device's own trash of an item that a restored server lost goes back.
@@ -2262,26 +2304,12 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
     let Some(receipt) = receipt.filter(|receipt| receipt.answered_at <= taken_at) else {
         return Ok(whole);
     };
-    let held = |id: &str, since: Option<&str>| -> Result<Option<(bool, bool)>, CoreError> {
-        let row: Option<(String, String)> = conn
-            .prepare_cached("SELECT state, updated_at FROM held_states WHERE id = ?1")?
-            .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
-            .optional()?;
-        let since = since.and_then(|at| marfa_rules::time::read(at).ok());
-        Ok(row.map(|(state, at)| {
-            let later = since.is_some_and(|since| {
-                marfa_rules::time::read(&at).is_ok_and(|changed| changed > since)
-            });
-            (state == ItemState::Trashed.as_str(), later)
-        }))
-    };
-    let own = held(id, receipt.changed_at())?;
-    if matches!(own, Some((false, true))) || leaving_bin(conn, id)? {
+    if taken_out_since(conn, &receipt)? || leaving_bin(conn, id)? {
         return Ok(TrashBack::Nothing);
     }
     // The time known at the send comes before the trash itself, and says nothing of what the trash took.
     let trashed_at = receipt.updated_at.as_deref();
-    match held(id, trashed_at)? {
+    match held_since(conn, id, trashed_at)? {
         Some((true, true)) => return Ok(TrashBack::Alone),
         _ if alone => return Ok(TrashBack::Alone),
         _ => {}
@@ -2317,7 +2345,7 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
                 if !judged.insert(child.clone()) {
                     continue;
                 }
-                if matches!(held(&child, trashed_at)?, Some((false, true)))
+                if matches!(held_since(conn, &child, trashed_at)?, Some((false, true)))
                     || leaving_bin(conn, &child)?
                 {
                     kept = true;
@@ -2353,7 +2381,8 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
         waiting.retain(|part| !ready.contains(part));
         for part in ready {
             judged.insert(part.clone());
-            if matches!(held(&part, trashed_at)?, Some((false, true))) || leaving_bin(conn, &part)?
+            if matches!(held_since(conn, &part, trashed_at)?, Some((false, true)))
+                || leaving_bin(conn, &part)?
             {
                 kept = true;
                 continue;

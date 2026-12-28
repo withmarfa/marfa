@@ -2028,6 +2028,14 @@ If the record of `device/restored-held-states` holds an item out of the bin with
 
 **Tests:** `device/server-restored-live.test.ts › puts back nothing of this device's delete of an item another client restored since`, `device/server-restored-answers-live.test.ts › %s a note another client took out of the bin before the device heard its own move there, where the server went back to before it %s and %s showed the note`, `device/server-restored-fingerprints-live.test.ts › puts back this device's delete whose read-back the restored server answered with the row from before it, with what it took`.
 
+### `device/restored-trash-undone-kept`
+
+When a device has compared its copy with a restored server while the record of `device/restored-held-states` held an item out of the bin with an `updated_at` later than the time of a removal of it (`device/receipt-bin-time`) that this device had made, a device MUST NOT queue that removal under `device/restored-kept` after a later restore.
+
+**Reason:** the copy filled from the restored server holds the item as it was before the removal, so nothing in it tells the next comparison that another client had taken the item out of the bin.
+
+**Tests:** `device/server-restored-answers-live.test.ts › leaves out of the bin through a second restore a note another client took out of it`.
+
 ### `device/restored-trash-retrashed`
 
 When a device puts back under `device/restored-kept` a removal of an item that this device made before the record of `device/restored-held-states` was taken, and that record holds the item in the bin with an `updated_at` later than the time the server gave the removal, a device MUST queue it as a `trash_named_item` naming that item alone.

@@ -789,6 +789,34 @@ describe("an answered write the copy never read back", () => {
   );
 
   it(
+    "leaves out of the bin through a second restore a note another client took out of it",
+    async () => {
+      const w = await world("answer-unbinned-twice");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      const again = await w.original.image();
+      value(await w.device.deleteItem(id));
+      value(await w.device.drain());
+      expect((await w.client().restoreItem(id)).ok).toBe(true);
+      value(await w.device.catchUp());
+      for (const back of [image, again]) {
+        // The witness: a note made since the image is offered, so the comparison ran.
+        const lost = await note(w.client(), "lost");
+        value(await w.device.catchUp());
+        await w.restore(back);
+        await filled(w);
+        const offers = (await queue(w.device)).filter(
+          (write) => write.reason === "server_restored",
+        );
+        expect(offers.map((write) => write.item_id)).toContain(lost.id);
+        expect(offers.map((write) => write.item_id)).not.toContain(id);
+      }
+    },
+    TIMEOUT,
+  );
+
+  it(
     "leaves out of the bin a note another client took out of a folder's trash before the device heard its own delete of the folder",
     async () => {
       const w = await world("answer-binned-folder");
