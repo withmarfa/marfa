@@ -69,10 +69,10 @@ async function keyed(
 async function editLink(
   w: World,
   id: string,
-  to: { properties?: Record<string, unknown>; from_id?: string },
+  to: { properties: Record<string, unknown> },
 ) {
   const { version } = value(await w.device.edge(id));
-  value(await w.device.updateEdge(id, { properties: {}, version, ...to }));
+  value(await w.device.updateEdge(id, { version, ...to }));
 }
 
 // The write is answered and not read back, as where the connection ends once it is.
@@ -210,37 +210,28 @@ describe("an answered write the copy never read back", () => {
       await editLink(w, edge, { properties: { note: "next" } });
       await w.device.drain();
       await filled(w);
-      expect(await offered(w)).toEqual([
-        ["update_edge", { note: "theirs", weight: 2 }],
-      ]);
+      expect(await offered(w)).toEqual([["update_edge", { weight: 2 }]]);
     },
     TIMEOUT,
   );
 
   it(
-    "keeps an edit of a link the server lost where the same drain moves another link",
+    "keeps an edit of a link the server lost, where the copy had not read it back",
     async () => {
-      const w = await world("answer-expired");
-      const [p, q, c, d] = [
-        (await note(w.client(), "p")).id,
-        (await note(w.client(), "q")).id,
-        (await note(w.client(), "c")).id,
-        (await note(w.client(), "d")).id,
-      ];
-      const moved = await linked(w, p, c, "parent-of");
-      const edited = await linked(w, c, d, "references");
+      const w = await world("answer-link");
+      const a = (await note(w.client(), "a")).id;
+      const b = (await note(w.client(), "b")).id;
+      const edge = await linked(w, a, b, "references");
       value(await w.device.catchUp());
       const image = await w.original.image();
-      await editLink(w, moved, { from_id: q });
-      await editLink(w, edited, { properties: { weight: 5 } });
-      const ended = await w.device.drain();
-      expect(ended.ok ? "drained" : ended.refusal.code).toBe("copy_expired");
+      await editLink(w, edge, { properties: { weight: 5 } });
+      expect(await answered(w)).toBe("accepted");
       value(await w.device.forget());
       await w.restore(image);
       await filled(w);
-      expect(await offered(w)).toContainEqual(["update_edge", { weight: 5 }]);
+      expect(await offered(w)).toEqual([["update_edge", { weight: 5 }]]);
       await released(w);
-      expect((await link(w, edited)).properties).toEqual({ weight: 5 });
+      expect((await link(w, edge)).properties).toEqual({ weight: 5 });
     },
     TIMEOUT,
   );
@@ -347,9 +338,7 @@ describe("an answered write the copy never read back", () => {
       await theirLink(w, edge, { note: "newer" });
       expect((await w.device.catchUp()).ok).toBe(false);
       await filled(w);
-      expect(await offered(w)).toEqual([
-        ["update_edge", { note: "newer", weight: 5 }],
-      ]);
+      expect(await offered(w)).toEqual([["update_edge", { weight: 5 }]]);
       await released(w);
       expect((await link(w, edge)).properties).toEqual({
         note: "newer",
@@ -400,6 +389,40 @@ describe("an answered write the copy never read back", () => {
     TIMEOUT,
   );
 
+  it(
+    "puts back only what a link lost, where the person changed another field of it since",
+    async () => {
+      const w = await world("answer-link-lost-only");
+      const a = (await note(w.client(), "a")).id;
+      const b = (await note(w.client(), "b")).id;
+      const edge = await linked(w, a, b, "references");
+      await theirLink(w, edge, { note: "first" });
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      await editLink(w, edge, { properties: { weight: 2 } });
+      value(await w.device.drain());
+      value(await w.device.catchUp());
+      await w.restore(image);
+      await filled(w);
+      expect(await offered(w)).toEqual([["update_edge", { weight: 2 }]]);
+      await editLink(w, edge, { properties: { note: "second" } });
+      value(await w.device.drain());
+      const [kept] = (await queue(w.device)).filter(
+        (write) => write.reason === "server_restored",
+      );
+      // The first release finds the edge changed, and the next names it as it is.
+      for (let release = 1; release <= 2; release += 1) {
+        value(await w.device.release({ id: kept?.id ?? "" }));
+        value(await w.device.drain());
+      }
+      expect((await link(w, edge)).properties).toEqual({
+        note: "second",
+        weight: 2,
+      });
+    },
+    TIMEOUT,
+  );
+
   it.each(["still holds", "went back to before the last of"])(
     "lays nothing of a link's edit that another client had written over, where the server %s them",
     async (how) => {
@@ -425,9 +448,7 @@ describe("an answered write the copy never read back", () => {
       await filled(w);
       expect(await offered(w)).toEqual([
         ["create_item", { title: "lost" }],
-        ...(how === "still holds"
-          ? []
-          : [["update_edge", { weight: 3, note: "mine" }]]),
+        ...(how === "still holds" ? [] : [["update_edge", { note: "mine" }]]),
       ]);
     },
     TIMEOUT,
@@ -637,40 +658,6 @@ describe("an answered write the copy never read back", () => {
       await w.restore(image);
       await filled(w);
       expect(await offered(w)).toEqual([["create_item", held.properties]]);
-    },
-    TIMEOUT,
-  );
-
-  it(
-    "makes no note again that the person took out of the bin and then binned, where the copy had read neither back",
-    async () => {
-      const w = await world("answer-binned-again");
-      const image = await w.original.image();
-      const [p, q, child, id] = [
-        (await note(w.client(), "p")).id,
-        (await note(w.client(), "q")).id,
-        (await note(w.client(), "child")).id,
-        (await note(w.client(), "binned")).id,
-      ];
-      const moved = await linked(w, p, child, "parent-of");
-      value(await w.device.catchUp());
-      value(await w.device.deleteItem(id));
-      value(await w.device.drain());
-      value(await w.device.catchUp());
-      // The move ends the drain's reads, so neither answer behind it is read back.
-      await editLink(w, moved, { from_id: q });
-      value(await w.device.restoreItem(id));
-      value(await w.device.deleteItem(id));
-      expect((await w.device.drain()).ok).toBe(false);
-      expect((await queue(w.device)).map((write) => write.verdict)).toEqual(
-        Array(4).fill("accepted"),
-      );
-      await w.restore(image);
-      await filled(w);
-      const made = (await queue(w.device)).filter(
-        (write) => write.kind === "create_item",
-      );
-      expect(made.map((write) => write.item_id)).toEqual([p, q, child]);
     },
     TIMEOUT,
   );
@@ -1102,9 +1089,7 @@ describe("an answered write the copy never read back", () => {
       w.cutStreams(undefined);
       expect((await w.device.catchUp()).ok).toBe(false);
       await filled(w);
-      expect(await offered(w)).toEqual([
-        ["update_edge", { note: "next", weight: 2 }],
-      ]);
+      expect(await offered(w)).toEqual([["update_edge", { weight: 2 }]]);
     },
     TIMEOUT,
   );

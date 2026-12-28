@@ -2236,13 +2236,16 @@ fn keep_edge_create(tx: &Connection, held: &Edge) -> Result<String> {
 }
 
 fn keep_edge_update(tx: &Connection, held: &Edge, server: &Edge) -> Result<Option<String>> {
+    // `device/restored-edge-lost-only`
+    let mut lost = held.properties.clone();
+    lost.retain(|key, value| server.properties.get(key) != Some(value));
     let edit = EdgeEdit {
-        properties: held.properties.clone(),
+        properties: lost,
         base_version: Some(server.version),
         from_id: (held.from_id != server.from_id).then(|| held.from_id.clone()),
         to_id: (held.to_id != server.to_id).then(|| held.to_id.clone()),
     };
-    if edit.properties == server.properties && edit.from_id.is_none() && edit.to_id.is_none() {
+    if edit.is_empty() {
         if store::refused_older(tx, Subject::Edge, &server.id)? {
             store::place_server_edge(tx, &server.as_wire())?;
         }
