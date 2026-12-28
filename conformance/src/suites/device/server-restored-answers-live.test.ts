@@ -5,6 +5,7 @@ import {
   TIMEOUT,
   value,
   world,
+  writesTo,
   type World,
 } from "./server-restored.shared.js";
 
@@ -508,6 +509,38 @@ describe("an answered write the copy never read back", () => {
     TIMEOUT,
   );
 
+  it(
+    "takes a conflicted copy that another client deleted for good before its answer came for no restore",
+    async () => {
+      const w = await world("answer-copy-late");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      await edit(w, id, { title: "mine" });
+      value(await w.device.drain());
+      value(await w.device.catchUp());
+      value(await w.device.forget());
+      await w.restore(image);
+      await theirs(w, id, { title: "theirs" });
+      expect((await w.device.catchUp()).ok).toBe(false);
+      await filled(w);
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      w.loseAnswers((method) => method !== "GET");
+      await w.device.drain();
+      w.loseAnswers(() => false);
+      const copy = writesTo(w, "POST /items").at(-1)?.body.id as string;
+      expect((await w.client().getItem(copy)).ok).toBe(true);
+      expect((await w.client().deleteItem(copy)).ok).toBe(true);
+      expect((await w.client().purgeItem(copy)).ok).toBe(true);
+      value(await w.device.catchUp());
+      const [late] = value(await w.device.drain()).verdicts;
+      expect(late?.conflicted_copy_id).toBe(copy);
+      expect((await w.device.catchUp()).ok).toBe(true);
+    },
+    TIMEOUT,
+  );
+
   it.each(["took it out", "took it out and edited it"])(
     "makes again a note the person binned where another client then %s, and the copy had read only that",
     async (how) => {
@@ -559,6 +592,47 @@ describe("an answered write the copy never read back", () => {
         (write) => write.kind === "create_item",
       );
       expect(made.map((write) => write.item_id)).toEqual([p, q, child]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "sends the next save of an open editor on the one the restored server took, where the server had lost an edit of the item",
+    async () => {
+      const w = await world("answer-typed-behind");
+      const { id, version } = await note(w.client(), "first");
+      const save = async (body: string) =>
+        value(
+          await w.device.update(id, {
+            version,
+            properties: { body },
+            asRead: true,
+          }),
+        );
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      await edit(w, id, { title: "mine" });
+      value(await w.device.drain());
+      value(await w.device.catchUp());
+      value(await w.device.forget());
+      await w.restore(image);
+      await save("one");
+      await save("two");
+      await answered(w);
+      expect((await queue(w.device)).map((write) => write.verdict)).toEqual([
+        "accepted",
+        null,
+      ]);
+      await filled(w);
+      expect(await offered(w)).toEqual([["update_item", { title: "mine" }]]);
+      const [typed] = value(await w.device.drain()).verdicts;
+      expect([typed?.verdict, typed?.conflicted_copy_id]).toEqual([
+        "accepted",
+        null,
+      ]);
+      expect((await w.client().getItem(id)).data.item.properties.body).toBe(
+        "two",
+      );
     },
     TIMEOUT,
   );
@@ -705,13 +779,25 @@ describe("an answered write the copy never read back", () => {
   );
 
   it.each([
-    ["as the create", "never read the item back"],
-    ["as an edit of the item", "read the item back from the restored server"],
+    ["as the create", "this device", "never read the item back"],
+    ["as an edit of the item", "this device", "read the item back since"],
+    ["as an edit of the item", "another client", "read the item back since"],
   ])(
-    "offers once, %s, what a create changed in the item its key already named, and keeps another client's newer title, where the copy %s",
-    async (_, how) => {
+    "offers once, %s, what a create changed in the item %s had made under its key, and keeps another client's newer title, where the copy %s",
+    async (_, who, how) => {
       const w = await world("answer-keyed-once");
-      await keyed(w, { title: "first" });
+      if (who === "this device") await keyed(w, { title: "first" });
+      else {
+        const { source } = (await w.client().getCurrentKey()).data;
+        const made = await w.client().createItem({
+          type: "core.note",
+          tier: "library",
+          properties: { title: "first" },
+          source,
+          source_id: "one",
+        });
+        expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      }
       value(await w.device.drain());
       value(await w.device.catchUp());
       value(await w.device.forget());

@@ -434,7 +434,11 @@ pub(crate) fn take_filled_edges(conn: &Connection) -> Result<(), CoreError> {
 const KEYED_CREATES: &str = "SELECT payload ->> 'source_id' FROM queue INDEXED BY queue_sent_seq
   WHERE last_sent_seq > 0 AND sent = 1 AND kind = 'create_item'";
 
-/// Finds a sent write to the row `?1` that waits for its answer, or a create under its `source_id`, `?2`.
+// An edit sent to be kept as a conflicted copy names the item it was made of, and the copy's ID in its body.
+const COPIES_SENT: &str = "SELECT payload ->> 'id' FROM queue INDEXED BY queue_sent_seq
+  WHERE last_sent_seq > 0 AND sent = 1 AND kind = 'update_item'";
+
+/// Finds a sent write to the row `?1` that waits for its answer, one that makes it, or a create under its `source_id`, `?2`.
 pub(super) fn sent_write_waiting(subject: Subject) -> String {
     let column = match subject {
         Subject::Item => "item_id",
@@ -444,6 +448,7 @@ pub(super) fn sent_write_waiting(subject: Subject) -> String {
         "SELECT 1 FROM queue WHERE {column} = ?1 AND sent = 1 AND {WAITING}
          UNION ALL {KEYED_CREATES} AND {WAITING}
            AND ?2 IS NOT NULL AND payload ->> 'source_id' = ?2
+         UNION ALL {COPIES_SENT} AND {WAITING} AND payload ->> 'id' = ?1
          LIMIT 1"
     )
 }
@@ -905,7 +910,8 @@ pub(crate) fn asked_of_the_log(conn: &Connection) -> Result<HashSet<String>, Cor
             "SELECT id FROM answer_receipts WHERE seen = 0
              UNION SELECT coalesce(edge_id, item_id) FROM queue
               WHERE sent = 1 AND {WAITING} AND kind NOT IN ('write_rows', 'undo_rows')
-             UNION {KEYED_CREATES} AND {WAITING}"
+             UNION {KEYED_CREATES} AND {WAITING}
+             UNION {COPIES_SENT} AND {WAITING}"
         ))?
         .query_map([], |row| row.get(0))?
         .filter_map(Result::transpose)
@@ -1319,7 +1325,20 @@ pub(crate) fn answers_to(
     Ok(answers)
 }
 
-/// The person's own edits of the row that wait, each with what it changes, earliest first. One a comparison queued is no later work of theirs.
+/// Each kept answer to a create that named a key, with the source and the source ID it named.
+pub(crate) fn keyed_creates(conn: &Connection) -> Result<Vec<(String, String, String)>, CoreError> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT write_id, coalesce(body ->> 'source', ?1), body ->> 'source_id' FROM answer_receipts
+              WHERE kind = 'create_item' AND body ->> 'source_id' IS NOT NULL",
+        )?
+        .query_map([crate::model::UNGIVEN_SOURCE], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<Result<_, _>>()?)
+}
+
+/// The person's own edits of the row that wait, each with what it names, earliest first. A whole edit says nothing of what it changes, and one a comparison queued is no later work of theirs.
 fn waiting_edits(
     conn: &Connection,
     subject: Subject,
@@ -1332,13 +1351,11 @@ fn waiting_edits(
     let mut edits = Vec::new();
     for row in rows {
         if matches!(row.kind, WriteKind::UpdateItem | WriteKind::UpdateEdge)
+            && !super::laying::replaces_properties(&row.body)
             && recovery(conn, &row.id)?.is_none()
         {
-            let body = match super::laying::replaces_properties(&row.body) {
-                true => super::as_merge(conn, &row)?,
-                false => row.body,
-            };
-            edits.push((row.id, super::covered::fields_named(row.kind, &body)));
+            let named = super::covered::fields_named(row.kind, &row.body);
+            edits.push((row.id, named));
         }
     }
     Ok(edits)
@@ -1420,14 +1437,15 @@ pub(super) fn copy_purged(conn: &Connection, id: &str) -> Result<(), CoreError> 
     Ok(())
 }
 
-/// The fill read the row, and an answer the server lost would move a later edit onto the version it gave.
-pub(crate) fn let_go_of_owed(conn: &Connection, id: &str) -> Result<(), CoreError> {
-    conn.execute_cached(
-        "DELETE FROM meta WHERE key IN (
-           SELECT ?1 || write_id FROM answer_receipts
-            WHERE id = ?2 AND conflicted_copy_id IS NULL)",
-        [super::verdicts::RECEIPT_PENDING, id],
-    )?;
+/// An answer the server lost and the copy has yet to take would move a later edit onto the version it gave.
+pub(crate) fn let_go_of_owed(conn: &Connection, lost: &[&Answer]) -> Result<(), CoreError> {
+    for answer in lost {
+        let write = &answer.receipt.write_id;
+        super::meta_delete(
+            conn,
+            &format!("{}{write}", super::verdicts::RECEIPT_PENDING),
+        )?;
+    }
     Ok(())
 }
 

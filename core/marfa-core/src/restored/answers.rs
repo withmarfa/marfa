@@ -1,7 +1,6 @@
 //! `device/restored-answer-judged` and `device/restored-answer-laid`: each write of this device the server answered, judged by itself.
 
 use super::*;
-use crate::model::UNGIVEN_SOURCE;
 use crate::store::restored::Answer;
 
 /// Adds to `lost` what the answered writes the server lost had changed: laid, in the order it answered them, over the row the comparison puts back, or over the server's own.
@@ -15,9 +14,12 @@ pub(super) fn judge(
     let mut rows: BTreeMap<(bool, String), HashSet<String>> = BTreeMap::new();
     let (absent, held_at) = {
         let conn = core.conn()?;
+        let apart = kept_apart(&conn, &lost.items)?;
         for (subject, id, write) in store::restored::answers_judged(&conn, restored)? {
-            let row = (subject == Subject::Edge, id);
-            rows.entry(row).or_default().insert(write);
+            if !apart.contains(&write) {
+                let row = (subject == Subject::Edge, id);
+                rows.entry(row).or_default().insert(write);
+            }
         }
         (
             store::restored::unshown_before(&conn)?,
@@ -36,17 +38,6 @@ pub(super) fn judge(
             places.insert((true, held.id.clone()), at);
         }
     }
-    // A create the copy still shows under its own ID goes back from there.
-    let created: HashSet<(String, String)> = lost
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            LostItem::Create(held) if held.version == 0 => {
-                Some((held.source.clone(), held.source_id.clone()?))
-            }
-            _ => None,
-        })
-        .collect();
     for ((edge, id), judged) in rows {
         let kept = places.get(&(edge, id.clone())).copied();
         let subject = if edge { Subject::Edge } else { Subject::Item };
@@ -57,7 +48,6 @@ pub(super) fn judge(
             absent,
             held_at,
             kept,
-            created: &created,
         };
         match subject {
             Subject::Item => item(core, http, stop, lost, &id, &answers, &judged)?,
@@ -67,7 +57,28 @@ pub(super) fn judge(
     Ok(())
 }
 
-struct Judged<'a> {
+/// The creates that landed on an item under their key and that the copy still shows, and puts back, under their own ID. Each is offered there, once.
+fn kept_apart(conn: &Connection, lost: &[LostItem]) -> Result<HashSet<String>> {
+    let shown: HashSet<(&str, &str)> = lost
+        .iter()
+        .filter_map(|item| match item {
+            LostItem::Create(held) if held.version == 0 => {
+                Some((&*held.source, held.source_id.as_deref()?))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut apart = HashSet::new();
+    for (write, source, key) in store::restored::keyed_creates(conn)? {
+        if shown.contains(&(&*source, &*key)) {
+            store::restored::note_answer_put_back(conn, &write)?;
+            apart.insert(write);
+        }
+    }
+    Ok(apart)
+}
+
+struct Judged {
     /// The writes to the row still to be judged.
     writes: HashSet<String>,
     restored: bool,
@@ -76,23 +87,12 @@ struct Judged<'a> {
     held_at: i64,
     /// The place of the row in what is put back, where the comparison found it lost.
     kept: Option<usize>,
-    /// The source and the source ID of each create put back under its own ID.
-    created: &'a HashSet<(String, String)>,
 }
 
-impl Judged<'_> {
+impl Judged {
     /// The server's log, read whole, holds no event of the write.
     fn absent(&self, receipt: &Receipt) -> bool {
         self.restored || !receipt.seen && receipt.answered_at < self.absent
-    }
-
-    /// Whether a create that landed on this item goes back under its own ID.
-    fn put_back(&self, item: &Item) -> bool {
-        item.source_id.as_ref().is_some_and(|key| {
-            [&item.source, UNGIVEN_SOURCE]
-                .iter()
-                .any(|source| self.created.contains(&(source.to_string(), key.clone())))
-        })
     }
 
     /// The latest version answered since the fill began, which can have read the row before it.
@@ -125,20 +125,25 @@ fn unheld(answers: &[Answer], holds: impl Fn(&Receipt, (i64, &str)) -> bool) -> 
     gone
 }
 
-/// The version the server made this one from, where this device knows its content.
-fn made_over(
+/// The version and fingerprint the edit laid on the server's own row was made from. Without a fingerprint the release proves no base, and keeps a conflicted copy.
+fn made_from(
     conn: &Connection,
     receipt: &Receipt,
+    server: &Item,
     set_aside: Option<&Item>,
-) -> Result<Option<(i64, Option<String>)>> {
-    let Some(version) = receipt.version.map(|version| version - 1) else {
-        return Ok(None);
+) -> Result<(i64, Option<String>)> {
+    if let Some((version, print)) = receipt.base.proven() {
+        return Ok((version, Some(print.to_string())));
+    }
+    let made = receipt.version.map(|version| version - 1);
+    let Some(version) = made.filter(|version| *version < server.version) else {
+        return Ok((server.version, server.fingerprint()));
     };
     let print = match set_aside.filter(|held| held.version == version) {
         Some(held) => held.fingerprint(),
         None => store::restored::receipt_fingerprint(conn, Subject::Item, &receipt.id, version)?,
     };
-    Ok(print.map(|print| (version, Some(print))))
+    Ok((version, print))
 }
 
 /// Whether a row the copy held already had what this answer left.
@@ -160,7 +165,7 @@ fn copies(
     stop: &AtomicBool,
     of: &Item,
     answers: &[Answer],
-    judged: &Judged<'_>,
+    judged: &Judged,
 ) -> Result<Vec<LostItem>> {
     let mut lost = Vec::new();
     for answer in answers {
@@ -193,7 +198,7 @@ fn item(
     lost: &mut Lost,
     id: &str,
     answers: &[Answer],
-    judged: &Judged<'_>,
+    judged: &Judged,
 ) -> Result<()> {
     let newest = judged.newest(answers);
     let filled = filled_item(&*core.conn()?, id)?.filter(|item| Some(item.version) >= newest);
@@ -222,19 +227,12 @@ fn item(
         },
     };
     let set_aside = store::restored::held_item(&*core.conn()?, id)?;
-    let mut apart: HashSet<&str> = HashSet::new();
     if let Some(of) = server.as_ref().or(set_aside.as_ref()) {
         lost.items
             .extend(copies(core, http, stop, of, answers, judged)?);
-        if judged.put_back(of) {
-            let creates = answers.iter().map(|answer| &answer.receipt);
-            let creates = creates.filter(|made| made.kind == Some(WriteKind::CreateItem));
-            apart.extend(creates.map(|made| made.write_id.as_str()));
-        }
     }
-    lost.apart.extend(apart.iter().map(ToString::to_string));
     let gone = unheld(answers, |receipt, at| {
-        if !judged.writes.contains(&receipt.write_id) || apart.contains(&*receipt.write_id) {
+        if !judged.writes.contains(&receipt.write_id) {
             return true;
         }
         let Some(server) = &server else {
@@ -248,6 +246,7 @@ fn item(
     let Some(first) = gone.first() else {
         return Ok(());
     };
+    store::restored::let_go_of_owed(&*core.conn()?, &gone)?;
     // An item that was in the bin when the server lost it, say, is not made again (`device/restored-kept`).
     let binned = answers.last().is_some_and(|answer| answer.receipt.removal);
     if server.is_none() && judged.kept.is_none() && (set_aside.is_some() || binned) {
@@ -291,11 +290,7 @@ fn item(
     let back = match server {
         Some(server) => {
             if all {
-                let base = match first.receipt.base.proven() {
-                    Some((version, print)) => (version, Some(print.to_string())),
-                    None => made_over(&conn, &first.receipt, set_aside.as_ref())?
-                        .unwrap_or((server.version, server.fingerprint())),
-                };
+                let base = made_from(&conn, &first.receipt, &server, set_aside.as_ref())?;
                 lost.laid.insert(id.to_string(), base);
             }
             LostItem::Update {
@@ -320,7 +315,7 @@ fn link(
     lost: &mut Lost,
     id: &str,
     answers: &[Answer],
-    judged: &Judged<'_>,
+    judged: &Judged,
 ) -> Result<()> {
     let removed = answers.iter().rposition(|answer| answer.receipt.removal);
     let answers = &answers[removed.map_or(0, |at| at + 1)..];
@@ -352,6 +347,7 @@ fn link(
     let Some(first) = gone.first() else {
         return Ok(());
     };
+    store::restored::let_go_of_owed(&*core.conn()?, &gone)?;
     let kept = judged.kept.and_then(|at| lost.edges[at].content().cloned());
     let made_there = |server: &Edge| {
         first.receipt.base.proven() == Some((server.version, server.fingerprint().as_str()))
