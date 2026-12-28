@@ -68,8 +68,8 @@ pub(crate) use confirm::{
 pub(crate) use follow::{FollowAs, Stream, follow};
 pub(crate) use request::{Pending, ask_unless_stopped, refuse_if_stopped, unless_stopped};
 pub(crate) use stream_end::{
-    CATCHUP_TOO_OLD, RESTORED, credential_ended_the_stream, diverged, divergence, log_went_back,
-    renew_for_ended_stream, resume_unchecked, stream_ended,
+    CATCHUP_TOO_OLD, RESTORED, credential_ended_the_stream, diverged, divergence, log_aged_past,
+    log_went_back, renew_for_ended_stream, resume_unchecked, stream_ended,
 };
 use take::{pinned_row, take, unexplained};
 
@@ -456,7 +456,7 @@ fn probe(core: &Core, http: &Http, cursor: &str, stop: &AtomicBool) -> Result<()
         let mut opening = match &reached {
             Some(reached) => {
                 let (from, fingerprint, anchor) = reached.reading();
-                crate::restored::Opening::compared(&from, fingerprint, anchor)?
+                crate::restored::Opening::compared(&*core.conn()?, &from, fingerprint, anchor)?
             }
             None => crate::restored::Opening::read(&*core.conn()?, cursor, true)?,
         };
@@ -473,8 +473,8 @@ fn probe(core: &Core, http: &Http, cursor: &str, stop: &AtomicBool) -> Result<()
                     connected = true;
                     let payload = reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
                     let kind = name.as_deref().unwrap_or(&payload.event_type);
-                    match opening.heard(kind, id.as_deref(), &payload) {
-                        Heard::Went(reason) => return Err(CoreError::expired(reason)),
+                    let went = match opening.heard(kind, id.as_deref(), &payload) {
+                        Heard::Went(reason) => Some(reason),
                         Heard::Unchecked => return Err(resume_unchecked()),
                         // The log no longer holds the anchor, which the catch-up's fill compares instead.
                         Heard::AgedOut => break 'openings opening,
@@ -488,10 +488,10 @@ fn probe(core: &Core, http: &Http, cursor: &str, stop: &AtomicBool) -> Result<()
                             took = true;
                             continue;
                         }
-                        Heard::Take | Heard::Again => {}
-                    }
+                        Heard::Take | Heard::Again => None,
+                    };
                     let from = reached.as_ref().map_or(cursor, |reached| &reached.cursor);
-                    if let Some(reason) = diverged(kind, &payload, from) {
+                    if let Some(reason) = went.or_else(|| diverged(kind, &payload, from)) {
                         if divergence(&reason) == Some(crate::model::HydrateRestart::HeadPastLog) {
                             return Err(CoreError::expired(reason));
                         }

@@ -179,7 +179,7 @@ pub(super) fn position_checked(
     if !position.reads_on() {
         return Ok(unproven);
     }
-    let mut opening = Opening::compared(&cursor, fingerprint, anchor)?;
+    let mut opening = Opening::compared(&*core.conn()?, &cursor, fingerprint, anchor)?;
     let read = if replays {
         super::replay::replayed(core, http, head, stop)?
     } else {
@@ -349,7 +349,9 @@ pub(super) fn refill_compared(
         }
         let (fingerprint, anchor) = (refill.fingerprint, store::restored::anchor(&conn)?);
         // A refill owed because the log aged past the cursor compares nothing.
-        if !Opening::compared(&refill.cursor, fingerprint.clone(), anchor.clone())?.compares() {
+        if !Opening::compared(&conn, &refill.cursor, fingerprint.clone(), anchor.clone())?
+            .compares()
+        {
             return Ok(None);
         }
         // The position goes once the fill begins, which then replays the log from its own cursor.
@@ -358,7 +360,7 @@ pub(super) fn refill_compared(
             None => ((refill.cursor, fingerprint, anchor), false),
         }
     };
-    let mut opening = Opening::compared(&cursor, fingerprint, anchor)?;
+    let mut opening = Opening::compared(&*core.conn()?, &cursor, fingerprint, anchor)?;
     let went = match asks {
         true => {
             let read = super::replay::replayed(core, http, head, stop)?;

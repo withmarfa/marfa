@@ -136,7 +136,8 @@ fn read_on(
     'reads: loop {
         catch_up::refuse_if_stopped(stop)?;
         let (held, fingerprint, anchor) = position.reading();
-        let mut opening = crate::restored::Opening::compared(&held, fingerprint, anchor)?;
+        let mut opening =
+            crate::restored::Opening::compared(&*core.conn()?, &held, fingerprint, anchor)?;
         let (from, sent) = (opening.from(), opening.fingerprint().map(str::to_string));
         let checked = sent.is_some();
         let frames = match refused(catch_up::ask_unless_stopped(stop, http, move |http| {
