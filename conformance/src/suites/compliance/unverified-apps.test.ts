@@ -160,7 +160,6 @@ interface Published {
   back: string;
 }
 
-/** Publishes a document that lists a callback on its own origin beside `others`. */
 function publish(
   from: ClientDocuments,
   name: string,
