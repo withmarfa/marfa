@@ -17,7 +17,6 @@ use crate::app::auth::return_to::{HOME, encoded, kept};
 use crate::app::oauth::authorize::app_named;
 use crate::app::oauth::device::CHECK_PATH;
 use crate::app::oauth::naming::AppNamed;
-use crate::app::oauth::redirect::shown_destination;
 use crate::app::oauth::reprompt::Prompt;
 use crate::app::oauth::signed_link::{self, Verified};
 use crate::app::refusal::{Code, Refusal, Result};
@@ -57,12 +56,7 @@ fn authorization(app: &App, link: &str) -> Option<Verified> {
 }
 
 async fn asking_app(app: &App, sent: Option<&Verified>) -> Result<Option<AppNamed>> {
-    let off_the_loopback = |link: &&Verified| {
-        link.get("redirect_uri")
-            .and_then(shown_destination)
-            .is_some()
-    };
-    match sent.filter(off_the_loopback) {
+    match sent {
         Some(link) => app_named(app, link).await,
         None => Ok(None),
     }
@@ -119,10 +113,7 @@ async fn sign_in_page(app: &Arc<App>, parts: &Parts, recovered: Option<u64>) -> 
             return Ok(pages::signed_in(&view)?.into_response());
         }
     }
-    let named = match &sent {
-        Some(link) => app_named(app, link).await?,
-        None => None,
-    };
+    let named = asking_app(app, sent.as_ref()).await?;
     let view = SignIn {
         username: shown(field("username")),
         return_to,

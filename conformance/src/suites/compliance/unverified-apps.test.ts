@@ -289,19 +289,62 @@ describe("an app a person approves", () => {
       ["authorization_code"],
       [website, CALLBACK, "com.example.borrowing:/callback"],
     );
-    const said = async (redirect: string) => {
-      const page = await consentPage(app.clientId, undefined, redirect);
-      return { page, marks: appMarks(page, "Borrowing App") };
-    };
+    const marks = async (redirect: string) =>
+      appMarks(
+        await consentPage(app.clientId, undefined, redirect),
+        "Borrowing App",
+      );
     // The witness: the same app's request to the website names it.
-    expect((await said(website)).marks).toEqual([
+    expect(await marks(website)).toEqual([
       `${UNVERIFIED} It sends you back to trusted.example.`,
     ]);
     for (const redirect of [CALLBACK, "com.example.borrowing:/callback"]) {
-      const { page, marks } = await said(redirect);
-      expect(marks).toEqual([`${UNVERIFIED} ${BACK_TO_THE_DEVICE}`]);
-      expect(page).not.toContain("trusted.example");
+      expect(await marks(redirect)).toEqual([
+        `${UNVERIFIED} ${BACK_TO_THE_DEVICE}`,
+      ]);
     }
+  });
+
+  it("is said to have every other place its approval covers, each once, on the consent page and the device approval page", async () => {
+    const website = "https://first.example/callback";
+    const app = await register(
+      "Many Places App",
+      ["authorization_code", DEVICE_GRANT],
+      [
+        CALLBACK,
+        website,
+        "https://first.example/other",
+        "com.example.places:/callback",
+        "https://second.example:8443/callback",
+      ],
+    );
+    const places = (page: string) =>
+      visibleLines(page).filter((line) => line.includes("lets it send you"));
+    expect(places(await consentPage(app.clientId))).toEqual([
+      "Allowing it also lets it send you to first.example and second.example:8443.",
+    ]);
+    expect(places(await consentPage(app.clientId, undefined, website))).toEqual(
+      [
+        "Allowing it also lets it send you to second.example:8443 and an app on this device.",
+      ],
+    );
+    expect(places(await deviceApprovalPage(app))).toEqual([
+      "Allowing it also lets it send you to first.example, second.example:8443 and an app on this device.",
+    ]);
+
+    const hosts = Array.from({ length: 9 }, (_, n) => `site-${n}.example`);
+    const full = await register(
+      "Ten Places App",
+      ["authorization_code"],
+      [CALLBACK, ...hosts.map((host) => `https://${host}/callback`)],
+    );
+    const lines = visibleLines(await consentPage(full.clientId));
+    expect(lines.filter((line) => /^site-\d\.example$/.test(line))).toEqual(
+      hosts,
+    );
+
+    const single = await register("One Place App", ["authorization_code"]);
+    expect(places(await consentPage(single.clientId))).toEqual([]);
   });
 
   it("cannot write the mark itself, whatever name it picks", async () => {

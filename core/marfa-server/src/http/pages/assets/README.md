@@ -59,6 +59,7 @@ One page, `consent.html`, asks for an app's access and for a device's, so a chan
 - **Rows count only under their choice.** The rows under Each Type and Custom count only while the pop-up above them is set to that choice. A page without its script shows every row with a line after them saying so, and a page with its script shows the rows only under that choice. The line under the items says whether types added later are included, by the level chosen with the script and for each level offered without it.
 - **A level is a word in title case,** from `src/app/oauth/words.rs`, which also holds the other words of the page. The command line and `GLOSSARY.md` use the same words for the levels, and `ci/access-words.test.ts` holds the three equal.
 - **The mark stands apart from the name.** An app picks its own name, so whether that name is verified is said in a row of its own under the head, never in the same run of text. The app's name is in `bdi` so a long or right-to-left name wraps and keeps its place. The words are in `words.rs`, and `src/app/oauth/naming.rs` decides which mark an app gets.
+- **An approval names every place it covers.** A line under the summary names the places besides the one in the mark, or a web app’s addresses. More than three are a list, one to a line, so none is lost in running text.
 - **Confirm it’s you** is the shared dialog, a sheet at the bottom on a phone. Its password comes first and "Use a passkey" sits under it.
 
 ## Preview

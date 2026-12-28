@@ -22,6 +22,17 @@ impl SendsBack {
         }
         website_of(&Url::parse(redirect_uri).ok()?).map(SendsBack::Website)
     }
+
+    pub fn every(redirect_uris: &[String]) -> Vec<SendsBack> {
+        let mut places = Vec::new();
+        for place in redirect_uris.iter().filter_map(|uri| SendsBack::of(uri)) {
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        }
+        places.sort_by_key(|place| *place == SendsBack::ThisDevice);
+        places
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -194,6 +205,27 @@ mod tests {
         assert!(!judged(Some(at(0)), at(VERIFIED_FOR_MS + 1)));
         assert!(!judged(Some(at(1)), at(0)));
         assert!(!judged(None, at(0)));
+    }
+
+    #[test]
+    fn every_place_is_given_once_with_this_device_last() {
+        let uris = [
+            "http://127.0.0.1/callback",
+            "https://b.example/callback",
+            "com.example.notes:/callback",
+            "https://a.example:8443/callback",
+            "https://B.example:443/other",
+        ]
+        .map(str::to_string);
+        let website = |text: &str| SendsBack::Website(text.to_string());
+        assert_eq!(
+            SendsBack::every(&uris),
+            [
+                website("b.example"),
+                website("a.example:8443"),
+                SendsBack::ThisDevice
+            ]
+        );
     }
 
     #[test]

@@ -63,30 +63,52 @@ pub fn mark(mark: &Mark) -> String {
     }
 }
 
-pub fn sends_back(sends_back: &SendsBack) -> String {
-    match sends_back {
-        SendsBack::Website(website) => format!("It sends you back to {website}."),
-        SendsBack::ThisDevice => "It sends you back to an app on this device.".to_string(),
+fn place(place: &SendsBack) -> &str {
+    match place {
+        SendsBack::Website(website) => website,
+        SendsBack::ThisDevice => "an app on this device",
     }
 }
 
-pub fn app_line(app: &AppShown) -> Option<String> {
+pub fn sends_back(sends_back: &SendsBack) -> String {
+    format!("It sends you back to {}.", place(sends_back))
+}
+
+const MOST_IN_A_SENTENCE: usize = 3;
+
+pub struct AppLine {
+    pub text: String,
+    pub listed: Vec<String>,
+}
+
+pub fn app_line(app: &AppShown) -> Option<AppLine> {
     let mut sentences = Vec::new();
     if let (Mark::Unverified { .. }, Some(host)) = (&app.mark, &app.document_host) {
         sentences.push(format!("Its details come from {host}."));
     }
-    if !app.web_origins.is_empty() {
-        let origins: Vec<&str> = app
-            .web_origins
-            .iter()
-            .map(|origin| origin.strip_prefix("https://").unwrap_or(origin))
-            .collect();
-        sentences.push(format!(
-            "Allowing it also lets {} reach Marfa from your browser.",
-            and_list(&origins)
-        ));
+    let others: Vec<&str> = app.other_places().into_iter().map(place).collect();
+    let origins: Vec<&str> = app
+        .web_origins
+        .iter()
+        .map(|origin| origin.strip_prefix("https://").unwrap_or(origin))
+        .collect();
+    let web = !origins.is_empty();
+    let named = if web { origins } else { others };
+    let long = named.len() > MOST_IN_A_SENTENCE;
+    if !named.is_empty() {
+        let allowed = match (web, long) {
+            (false, false) => format!("it send you to {}.", and_list(&named)),
+            (false, true) => "it send you to these places:".to_string(),
+            (true, false) => format!("{} reach Marfa from your browser.", and_list(&named)),
+            (true, true) => "these websites reach Marfa from your browser:".to_string(),
+        };
+        sentences.push(format!("Allowing it also lets {allowed}"));
     }
-    (!sentences.is_empty()).then(|| sentences.join(" "))
+    let listed = if long { named } else { Vec::new() };
+    (!sentences.is_empty()).then(|| AppLine {
+        text: sentences.join(" "),
+        listed: listed.into_iter().map(str::to_string).collect(),
+    })
 }
 
 pub fn vendors_line(vendors: &[String]) -> Option<String> {

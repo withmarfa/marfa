@@ -396,6 +396,7 @@ fn app(name: &str) -> AppShown {
         mark: from_this_device(),
         client_id: "marfa-mac".into(),
         document_host: None,
+        places: vec![SendsBack::ThisDevice],
         web_origins: Vec::new(),
     }
 }
@@ -403,7 +404,19 @@ fn app(name: &str) -> AppShown {
 fn web_app(name: &str) -> AppShown {
     AppShown {
         mark: from_website("cardigan.app"),
+        places: vec![SendsBack::Website("cardigan.app".into())],
         ..app(name)
+    }
+}
+
+fn going_to(places: &[&str]) -> AppShown {
+    AppShown {
+        places: places
+            .iter()
+            .map(|place| SendsBack::Website((*place).into()))
+            .chain([SendsBack::ThisDevice])
+            .collect(),
+        ..app("Cardigan")
     }
 }
 
@@ -1055,6 +1068,14 @@ fn states() -> Vec<State> {
             }),
         ),
         State::new(
+            "claim-for-an-app-on-this-device",
+            "Claim, on the way to an app that goes back to this device",
+            setup_code(&SetupCode {
+                app: named("Marfa for Mac", from_this_device()),
+                ..claim_for_an_app()
+            }),
+        ),
+        State::new(
             "claim-for-a-verified-app",
             "Claim, on the way to an app verified for its website",
             setup_code(&SetupCode {
@@ -1259,7 +1280,60 @@ fn states() -> Vec<State> {
                 ..offer()
             }),
         ),
+        State::new(
+            "device-allow-other-places",
+            "A device, allowing an app that also registered places to send you",
+            device_consent_page(Offer {
+                app: AppShown {
+                    mark: Mark::Unverified { sends_back: None },
+                    ..going_to(&["cardigan.app", "login.cardigan.app"])
+                },
+                ..offer()
+            }),
+        ),
         State::new("allow", "Allow an app", consent_page(offer())),
+        State::new(
+            "allow-other-places",
+            "Allow an app on this device that also registered two websites",
+            consent_page(Offer {
+                app: going_to(&["cardigan.app", "login.cardigan.app"]),
+                ..offer()
+            }),
+        ),
+        State::new(
+            "allow-most-addresses",
+            "Allow a web app that registered the most addresses it can",
+            consent_page(Offer {
+                app: AppShown {
+                    web_origins: (0..10)
+                        .map(|n| format!("https://team-{n}.cardigan.app"))
+                        .collect(),
+                    ..web_app("Cardigan")
+                },
+                ..offer()
+            }),
+        ),
+        State::new(
+            "allow-most-places",
+            "Allow an app that registered the most places it can",
+            consent_page(Offer {
+                app: AppShown {
+                    document_host: Some("cardigan.dev".into()),
+                    ..going_to(&[
+                        "cardigan.app",
+                        "login.cardigan.app",
+                        "accounts.cardigan.app",
+                        "staging.cardigan.app:8443",
+                        "cardigan.dev",
+                        "cardigan-notes.example",
+                        "sign-in.cardigan-notes.example",
+                        LONG_WEBSITE,
+                        "evil.example",
+                    ])
+                },
+                ..offer()
+            }),
+        ),
         State::new(
             "allow-verified",
             "Allow an app verified for its website",

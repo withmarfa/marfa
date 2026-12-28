@@ -297,12 +297,13 @@ async function claimThrough(
   instance: Instance,
   signIn: string,
   back: string,
+  connects: string,
 ): Promise<Response> {
   const codePage = await browser.get(signIn);
   expect(codePage.status).toBe(200);
   const codeHtml = await codePage.text();
   expect(visibleText(codeHtml)).toContain(CODE_PLACE);
-  expect(visibleText(codeHtml)).toContain(APP_CONNECTS);
+  expect(visibleText(codeHtml)).toContain(connects);
   expect(carried(codeHtml)).toEqual([back]);
 
   const exchanged = await browser.post("/setup/exchange", [
@@ -372,7 +373,13 @@ describe("claiming in the sign-in page an app opens", () => {
         expect(back).toBe(request);
         expect(new URL(signIn, instance.url).pathname).toBe("/auth/sign-in");
 
-        const claimed = await claimThrough(browser, instance, signIn, request);
+        const claimed = await claimThrough(
+          browser,
+          instance,
+          signIn,
+          request,
+          "Then claiming client can connect.",
+        );
         expect(claimed.status).toBe(303);
         expect(location(claimed)).toBe(request);
         expect(browser.holds("marfa_session")).toBe(true);
@@ -431,7 +438,13 @@ describe("claiming in the sign-in page an app opens", () => {
         const signIn = await deviceSignIn(browser, flow);
         expect(signIn).toBe(throughSignIn(back));
 
-        const claimed = await claimThrough(browser, instance, signIn, back);
+        const claimed = await claimThrough(
+          browser,
+          instance,
+          signIn,
+          back,
+          APP_CONNECTS,
+        );
         expect(claimed.status).toBe(303);
         expect(location(claimed)).toBe(back);
         expect(browser.holds("marfa_session")).toBe(true);
@@ -607,7 +620,7 @@ describe("the setup code page an app opens", () => {
   }
 
   it(
-    "names an unverified app with where it sends the person back to, and names no app that sends them to the loopback",
+    "names an unverified app with where it sends the person back to, an app on this device included",
     async () => {
       await withInstance({}, async (instance) => {
         const signInFor = async (
@@ -629,6 +642,7 @@ describe("the setup code page an app opens", () => {
         for (const [name, redirect, place] of [
           ["Web Notes", "https://notes.example/callback", "notes.example"],
           ["Mac Notes", "com.example.notes:/callback", "an app on this device"],
+          ["Local Notes", CALLBACK, "an app on this device"],
         ] as const) {
           const page = await signInFor(name, redirect);
           expect(visibleText(page)).toContain(`Then ${name} can connect.`);
@@ -637,11 +651,6 @@ describe("the setup code page an app opens", () => {
             `Unverified: any app can use this name. It sends you back to ${place}.`,
           ]);
         }
-
-        const loopback = await signInFor("Local Notes", CALLBACK);
-        expect(visibleText(loopback)).not.toContain("Local Notes");
-        expect(appMarks(loopback, "Local Notes")).toEqual([]);
-        expect(visibleText(loopback)).toContain(APP_CONNECTS);
       });
     },
     BUDGET_MS,

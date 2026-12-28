@@ -4424,7 +4424,15 @@ When the consent screen, the sign-in page or the setup code page marks an app as
 
 **Reason:** An app can list a website it has nothing to do with, so only the redirect URI this request uses says who receives the answer.
 
-**Tests:** `compliance/unverified-apps.test.ts › is said to send the person where this request goes, not to a website it also lists`, `› is marked unverified on the consent page, with where the request sends the person`, `› is marked unverified on the sign-in page, with where the request sends the person`, `compliance/claim-from-app.test.ts › names an unverified app with where it sends the person back to, and names no app that sends them to the loopback`.
+**Tests:** `compliance/unverified-apps.test.ts › is said to send the person where this request goes, not to a website it also lists`, `› is marked unverified on the consent page, with where the request sends the person`, `› is marked unverified on the sign-in page, with where the request sends the person`, `compliance/claim-from-app.test.ts › names an unverified app with where it sends the person back to, an app on this device included`.
+
+### `keys-and-oauth/app-other-places`
+
+When the consent screen or the device approval page marks a native app as unverified, the server MUST name on it, apart from the mark, each place other than where the request's own redirect URI sends the person that a redirect URI the app registered sends them to, in the form `keys-and-oauth/app-sends-back` gives a place.
+
+**Reason:** An approval covers every redirect URI the app registered (`keys-and-oauth/consent-new-redirect`), so a place left out could receive a later answer without the owner having seen it. A web client's are all named by `keys-and-oauth/consent-names-page` and `keys-and-oauth/device-names-page`.
+
+**Tests:** `compliance/unverified-apps.test.ts › is said to have every other place its approval covers, each once, on the consent page and the device approval page`.
 
 ### `keys-and-oauth/app-verified-not-reviewed`
 

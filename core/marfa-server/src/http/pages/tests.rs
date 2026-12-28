@@ -882,6 +882,7 @@ mod consent_pages {
                 mark: sent_to(HOSTILE, HOSTILE).mark,
                 client_id: "client".into(),
                 document_host: Some(HOSTILE.into()),
+                places: vec![SendsBack::Website(HOSTILE.into())],
                 web_origins: vec![format!("https://{HOSTILE}")],
             },
             asks_new: true,
@@ -1305,6 +1306,7 @@ mod consent_pages {
             mark: Mark::Unverified { sends_back: None },
             client_id: "https://cardigan.dev/app.json".into(),
             document_host: None,
+            places: Vec::new(),
             web_origins: Vec::new(),
         };
         let page = |view: &Offer| {
@@ -1337,6 +1339,64 @@ mod consent_pages {
         assert!(verified.contains(
             "<p class=\"note\">Allowing it also lets cardigan.dev reach Marfa from your browser.</p>"
         ));
+    }
+
+    #[test]
+    fn the_page_names_every_other_place_an_unverified_app_registered() {
+        let website = |host: &str| SendsBack::Website(host.into());
+        let mut view = offer();
+        view.app.document_host = None;
+        view.app.web_origins = Vec::new();
+        view.app.places = vec![
+            website("a.example"),
+            website("b.example"),
+            SendsBack::ThisDevice,
+        ];
+        let line = |view: &Offer, answering: Answering| {
+            let html = without_code(&page_of(answering, view.clone()));
+            html.split_once("<p class=\"note\">Allowing it also lets ")
+                .map(|(_, rest)| rest.split_once("</p>").unwrap().0.to_string())
+        };
+        let consent = || Answering::Authorization("q".into());
+        for (sends_back, others) in [
+            (
+                Some(SendsBack::ThisDevice),
+                "it send you to a.example and b.example.",
+            ),
+            (
+                Some(website("a.example")),
+                "it send you to b.example and an app on this device.",
+            ),
+        ] {
+            view.app.mark = Mark::Unverified { sends_back };
+            assert_eq!(line(&view, consent()).as_deref(), Some(others));
+        }
+        view.app.mark = Mark::Unverified { sends_back: None };
+        assert_eq!(
+            line(&view, Answering::Device("q".into())).as_deref(),
+            Some("it send you to a.example, b.example and an app on this device.")
+        );
+
+        view.app.places.pop();
+        view.app.web_origins = vec!["https://a.example".into(), "https://b.example".into()];
+        assert_eq!(
+            line(&view, consent()).as_deref(),
+            Some("a.example and b.example reach Marfa from your browser.")
+        );
+
+        view.app.web_origins = Vec::new();
+        view.app.places = ["a", "b", "c", "d"]
+            .map(|name| website(&format!("{name}.example")))
+            .to_vec();
+        let listed = without_code(&page_of(consent(), view.clone()));
+        assert!(listed.contains(
+            "Allowing it also lets it send you to these places:</p>\n<ul class=\"holders\">\n\
+             <li>a.example</li>\n<li>b.example</li>\n<li>c.example</li>\n<li>d.example</li>\n</ul>"
+        ));
+
+        view.app.places = vec![website("a.example")];
+        view.app.mark = verified_for("Cardigan", "a.example").mark;
+        assert_eq!(line(&view, consent()), None);
     }
 
     #[test]

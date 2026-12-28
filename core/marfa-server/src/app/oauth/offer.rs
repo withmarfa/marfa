@@ -10,7 +10,7 @@ use url::Url;
 
 use super::grants::{COMMAND_LINE_SOFTWARE_ID, sign_in_name};
 use super::metadata_document::is_url;
-use super::naming::Mark;
+use super::naming::{Mark, SendsBack};
 use super::redirect::{shown_destination, web_origins};
 use super::scope::{
     OFFLINE_ACCESS, Scope, ScopeSet, Verb, chosen_within, covers, needs_recent_sign_in,
@@ -261,7 +261,22 @@ pub struct AppShown {
     pub mark: Mark,
     pub client_id: String,
     pub document_host: Option<String>,
+    pub places: Vec<SendsBack>,
     pub web_origins: Vec<String>,
+}
+
+impl AppShown {
+    // A web client's places are all among its `web_origins`.
+    pub fn other_places(&self) -> Vec<&SendsBack> {
+        match &self.mark {
+            Mark::Unverified { sends_back } if self.web_origins.is_empty() => self
+                .places
+                .iter()
+                .filter(|place| sends_back.as_ref() != Some(place))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -452,6 +467,7 @@ fn app_shown(client: &Client) -> AppShown {
             .then(|| Url::parse(&client.id).ok())
             .flatten()
             .and_then(|url| url.host_str().map(str::to_string)),
+        places: SendsBack::every(&registration.redirect_uris),
         web_origins: web_origins(registration.application_type, &registration.redirect_uris),
     }
 }

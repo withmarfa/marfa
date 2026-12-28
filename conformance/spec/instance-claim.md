@@ -426,25 +426,17 @@ When the server answers the setup code page while an instance has no owner, the 
 
 ### `instance-claim/setup-page-app-host`
 
-When an authorization the instance signed, whose window is open and whose redirect URI is not on the loopback, sends a person to the setup code page, the server MUST name the app on it together with the website it is verified for (`keys-and-oauth/app-verified`) or, for an app that is not verified, where that redirect URI sends the person (`keys-and-oauth/app-sends-back`).
+When an authorization the instance signed, whose window is open, sends a person to the setup code page, the server MUST name the app on it together with the website it is verified for (`keys-and-oauth/app-verified`) or, for an app that is not verified, where its redirect URI sends the person (`keys-and-oauth/app-sends-back`).
 
 **Reason:** An app picks its own name. Where the approval will go is what the person can check before they make the account the app will ask to use.
 
-**Tests:** `compliance/claim-from-app.test.ts › names an unverified app with where it sends the person back to, and names no app that sends them to the loopback`, `› names an app verified for its website when its document and every redirect are on that website`.
-
-### `instance-claim/setup-page-app-loopback`
-
-When an authorization whose redirect URI is on the loopback sends a person to the setup code page, the server MUST NOT name the app on it.
-
-**Reason:** A loopback address names no place the person can check.
-
-**Tests:** `compliance/claim-from-app.test.ts › names an unverified app with where it sends the person back to, and names no app that sends them to the loopback`.
+**Tests:** `compliance/claim-from-app.test.ts › names an unverified app with where it sends the person back to, an app on this device included`, `› names an app verified for its website when its document and every redirect are on that website`.
 
 ### `instance-claim/setup-page-app-unverified-mark`
 
 When the setup code page names an app that `keys-and-oauth/app-verified` does not mark as verified, the server MUST mark it with the words `Unverified: any app can use this name.`
 
-**Tests:** `compliance/claim-from-app.test.ts › names an unverified app with where it sends the person back to, and names no app that sends them to the loopback`.
+**Tests:** `compliance/claim-from-app.test.ts › names an unverified app with where it sends the person back to, an app on this device included`.
 
 ### `instance-claim/setup-page-app-connects-after`
 
@@ -452,7 +444,7 @@ When the setup code page carries a `return_to` whose path is `/oauth/authorize` 
 
 **Reason:** A person who came from an app should know the account comes first and the app follows.
 
-**Tests:** `compliance/claim-from-app.test.ts › takes an authorization-code client from 401 through setup to consent and a token listed every admin tool`, `› takes a device-code client from 401 through setup to consent and a token listed every admin tool`, `› names an unverified app with where it sends the person back to, and names no app that sends them to the loopback`.
+**Tests:** `compliance/claim-from-app.test.ts › takes an authorization-code client from 401 through setup to consent and a token listed every admin tool`, `› takes a device-code client from 401 through setup to consent and a token listed every admin tool`, `› names an unverified app with where it sends the person back to, an app on this device included`.
 
 ### `instance-claim/setup-return-to-pages`
 

@@ -366,7 +366,7 @@ struct ConsentBody<'a> {
     heading_name: &'a str,
     heading_after: &'static str,
     mark: MarkShown,
-    app_line: Option<String>,
+    app_line: Option<words::AppLine>,
     vendors_line: Option<String>,
     holders_line: &'static str,
     holders: Vec<HolderRow>,

@@ -9,8 +9,11 @@
 {% endfor %}{% endcall %}{% endcall %}
 {% endif %}{% if !held.is_empty() %}{% call parts::section("allowed-title", allowed_heading) %}{% call parts::box_of_rows(true) %}{% for line in held %}<li class="quiet">{% call parts::icon(line.symbol) %}{% endcall %}<span class="t">{% if line.verb.is_empty() %}{{ line.object }}{% else %}{{ line.verb }} <bdi>{{ line.object }}</bdi>{% endif %}</span></li>
 {% endfor %}{% endcall %}{% endcall %}
-{% endif %}{% if let Some(line) = app_line %}<p class="note">{{ line }}</p>
-{% endif %}{% if let Some(line) = vendors_line %}<p class="note">{{ line }}</p>
+{% endif %}{% if let Some(line) = app_line %}<p class="note">{{ line.text }}</p>
+{% if !line.listed.is_empty() %}<ul class="holders">
+{% for place in line.listed %}<li>{{ place }}</li>
+{% endfor %}</ul>
+{% endif %}{% endif %}{% if let Some(line) = vendors_line %}<p class="note">{{ line }}</p>
 {% if !holders.is_empty() %}<p class="note">{{ holders_line }}</p>
 <ul class="holders">
 {% for holder in holders %}<li><bdi>{{ holder.name }}</bdi> ({{ holder.place }})</li>
