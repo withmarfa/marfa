@@ -206,7 +206,7 @@ describe("an answered write the copy never read back", () => {
       value(await w.device.catchUp());
       await w.restore(image);
       await theirLink(w, edge, { note: "theirs" });
-      await editLink(w, edge, { properties: { weight: 3 } });
+      await editLink(w, edge, { properties: { note: "next" } });
       await w.device.drain();
       await filled(w);
       expect(await offered(w)).toEqual([
