@@ -157,6 +157,21 @@ impl Instance {
         work.await;
         self.reach().await != before
     }
+
+    async fn reach_of(&self, reader: &Reader) -> String {
+        let (events, _) = frames(self.copy_stream(&reader.key, None).await, &["stream_live"]).await;
+        events[0].1["reach"].as_str().unwrap().to_string()
+    }
+
+    async fn moves_for(
+        &self,
+        reader: &Reader,
+        work: impl std::future::Future<Output = ()>,
+    ) -> bool {
+        let before = self.reach_of(reader).await;
+        work.await;
+        self.reach_of(reader).await != before
+    }
 }
 
 fn simple(id: &str, parent: Option<&str>) -> Value {
@@ -183,15 +198,16 @@ async fn a_reach_is_sixty_four_lowercase_hexadecimal_characters_that_one_instanc
 }
 
 #[tokio::test]
-async fn a_retype_moves_the_reach_and_a_write_that_keeps_the_type_does_not() {
+async fn a_retype_out_of_a_keys_reads_moves_its_reach_and_one_to_the_same_type_does_not() {
     let instance = Instance::start().await;
+    let reader = instance.reader().await;
     let note = instance.note("first").await;
     let id = note["id"].as_str().unwrap().to_string();
     let path = format!("/items/{id}");
 
     assert!(
         !instance
-            .moves(async {
+            .moves_for(&reader, async {
                 let kept = instance
                     .local(
                         Method::PATCH,
@@ -222,7 +238,7 @@ async fn a_retype_moves_the_reach_and_a_write_that_keeps_the_type_does_not() {
     let current = instance.local(Method::GET, &path, None).await.body["item"]["version"].clone();
     assert!(
         instance
-            .moves(async {
+            .moves_for(&reader, async {
                 let moved = instance
                     .local(
                         Method::PATCH,
@@ -243,12 +259,13 @@ async fn a_retype_moves_the_reach_and_a_write_that_keeps_the_type_does_not() {
 }
 
 #[tokio::test]
-async fn a_retype_in_a_bulk_write_moves_the_reach() {
+async fn a_retype_in_a_bulk_write_moves_the_reach_of_a_key_that_loses_the_item() {
     let instance = Instance::start().await;
+    let reader = instance.reader().await;
     let note = instance.note("bulk").await;
     assert!(
         instance
-            .moves(async {
+            .moves_for(&reader, async {
                 let moved = instance
                     .local(
                         Method::POST,
@@ -447,25 +464,27 @@ async fn an_edge_type_registered_or_deleted_moves_the_reach_and_one_widened_does
 #[tokio::test]
 async fn a_write_that_is_refused_leaves_the_reach_as_it_was() {
     let instance = Instance::start().await;
+    let reader = instance.reader().await;
     let note = instance.note("refused").await;
-    let before = instance.reach().await;
+    let before = instance.reach_of(&reader).await;
     let refused = send(
         &instance.public,
         request(
             Method::PATCH,
             &format!("/items/{}", note["id"].as_str().unwrap()),
             Some(&instance.owner),
-            Some(json!({ "version": note["version"], "type": "core.task", "retype": true, "properties": { "body": "no title" } })),
+            Some(json!({ "version": note["version"], "type": "core.bookmark", "retype": true, "properties": { "url": 7 } })),
         ),
     )
     .await;
     assert!(refused.status.is_client_error(), "{}", refused.body);
-    assert_eq!(before, instance.reach().await);
+    assert_eq!(before, instance.reach_of(&reader).await);
 }
 
 #[tokio::test]
 async fn the_reach_is_the_same_after_a_restart() {
     let instance = Instance::start().await;
+    let reader = instance.reader().await;
     let note = instance.note("durable").await;
     instance
         .local(
@@ -479,9 +498,9 @@ async fn the_reach_is_the_same_after_a_restart() {
             })),
         )
         .await;
-    let before = instance.reach().await;
+    let before = (instance.reach().await, instance.reach_of(&reader).await);
     let again = instance.restart().await;
-    assert_eq!(before, again.reach().await);
+    assert_eq!(before, (again.reach().await, again.reach_of(&reader).await));
 }
 
 struct Reader {

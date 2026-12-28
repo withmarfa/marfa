@@ -540,9 +540,7 @@ describe("links", () => {
       (await unsent(events)).map((write) => write.kind),
       "a body the retype only moved changed its edges",
     ).toEqual(["update_item"]);
-    // The witness: the event's description is its body now. Neither write
-    // is sent: a retype the server takes changes the reach, which
-    // expires the copy.
+    // The witness: the event's description is its body now.
     held = value(await events.get(host.id));
     expect(held.type).toBe("core.event");
     value(

@@ -1473,12 +1473,32 @@ impl Http {
 
     /// The row the server holds in the bin under `id`, which a read by id answers `404` (`items/get-missing`).
     pub fn trashed_item(&self, id: &str) -> Result<Option<WireItemWithMetadata>, CoreError> {
+        self.trashed_item_including(id, "metadata,hidden")
+    }
+
+    pub(crate) fn trashed_item_with_edges(
+        &self,
+        id: &str,
+    ) -> Result<Option<WireItemWithMetadata>, CoreError> {
+        self.trashed_item_including(id, "edges,metadata,hidden")
+    }
+
+    fn trashed_item_including(
+        &self,
+        id: &str,
+        include: &str,
+    ) -> Result<Option<WireItemWithMetadata>, CoreError> {
         let filter = format!("id eq {}", serde_json::Value::String(id.to_string()));
-        Ok(self
-            .bin_page(None, Some(&filter), None, 1)?
-            .data
-            .into_iter()
-            .find(|row| row.item.id == id && row.item.state == "trashed"))
+        let page: WirePage<WireItemWithMetadata> = self.get_json(
+            &["items"],
+            &[
+                ("state", "trashed"),
+                ("include", include),
+                ("limit", "1"),
+                ("filter", &filter),
+            ],
+        )?;
+        Ok((page.data.into_iter()).find(|row| row.item.id == id && row.item.state == "trashed"))
     }
 
     /// At most `BIN_READ_IDS` ids: a filter takes ten conditions joined by `OR`.

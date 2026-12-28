@@ -517,6 +517,8 @@ pub(super) fn remove_item(
         changed |= forget_edge(conn, &edge)?;
     }
     let removed = conn.execute_cached("DELETE FROM items WHERE id = ?1", [id])? > 0;
+    // Even an unheld row may be on its way in a read that is out.
+    crate::reach::let_go(conn)?;
     super::forget_made(conn, id)?;
     crate::tables::drop_item(conn, id)?;
     attachments_changed(conn, &[id], before)?;

@@ -49,7 +49,8 @@ pub(crate) use queue::lay_queue_over;
 pub(crate) use reached::listing;
 use reached::{Phase, Reached};
 pub(crate) use rows::{
-    drawn_edges, fetch_overflow, hold_row, read_with_edges, read_with_edges_answered, walk_listing,
+    drawn_edges, fetch_overflow, hold_row, read_binned_with_edges, read_with_edges,
+    read_with_edges_answered, walk_listing,
 };
 use rows::{walk, with_overflow};
 pub(crate) use start::NOT_STALE;
