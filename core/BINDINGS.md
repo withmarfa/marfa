@@ -157,7 +157,7 @@ Each binding takes a `Stop` on the calls that can be stopped, such as a hydratio
 
 ## Show what clearing the opened files frees
 
-`fileCache` gives `removable`, the bytes that `removeFetchedFiles` would take now, for an app that shows a figure beside that action. `held` is higher, because it counts attachments and uploads still waiting (`device/file-removable-reported`).
+`fileCache` gives `removable`, the bytes that `removeFetchedFiles` would take now, for an app that shows a figure beside that action. `held` is higher, because it counts attachments and the bytes that a queued write uploads or names until the server takes the write or the person discards it (`device/file-removable-reported`, `device/file-trim-keeps-queued`).
 
 ## Refuse an edit where the item has moved
 

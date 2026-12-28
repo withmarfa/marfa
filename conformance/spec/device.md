@@ -4398,7 +4398,7 @@ A device MUST report in its state report the setting, the budget in force, which
 
 A device MUST report in its state report the bytes that a removal of fetched files (`device/file-remove-fetched`) would take then.
 
-**Reason:** an app shows the figure beside the action. The bytes the cache holds are too high for it, since they count those of attachments and of uploads still waiting.
+**Reason:** an app shows the figure beside the action. The bytes the cache holds are too high for it, since they count those of attachments and those the queue needs (`device/file-trim-keeps-queued`).
 
 **Tests:** `device/binding-remove-fetched.test.ts › reports beforehand the bytes a removal takes, counting no attachment and no waiting upload`.
 
@@ -4508,11 +4508,11 @@ When a device takes bytes away to fit the file budget, a device MUST NOT take an
 
 ### `device/file-trim-keeps-queued`
 
-When a device takes bytes away to fit the file budget, a device MUST NOT take bytes a queued upload names while that upload has not been taken, or while a write in the queue that the server has not taken, whatever its verdict or reason, depends on that upload or names those bytes in its body.
+When a device takes bytes away to fit the file budget, a device MUST NOT take bytes that a write in the queue uploads, names or waits on the upload of, while the server has not taken that write, whatever its verdict or reason, and whether or not an upload of those bytes is in the queue.
 
-**Reason:** an upload can outlive the server's orphan grace before the write naming it lands, so that write may need the bytes again even after the upload was taken. A write the server refused leaves no item naming the bytes there, so the device can hold the only copy until a person discards the write.
+**Reason:** an upload can outlive the server's orphan grace before the write naming it lands, so that write may need the bytes again even after the upload was taken and cleared from the queue. A write the server refused leaves no item naming the bytes there, so the device can hold the only copy until a person discards the write.
 
-**Tests:** `device/file-cache.test.ts › keeps the bytes a queued upload names, under a budget of zero`, `device/upload-again-live.test.ts › keeps the bytes of a file whose item the server refused, through a clearing and a budget of zero, until the item is discarded`.
+**Tests:** `device/file-cache.test.ts › keeps the bytes a queued upload names, under a budget of zero`, `device/upload-again-live.test.ts › keeps the bytes of a file whose item the server refused, through a clearing and a budget of zero, until the item is discarded`, `› keeps the bytes an item names when their upload was cleared before it was queued, waiting and refused, until the item is discarded`.
 
 ### `device/file-trim-keeps-read`
 
@@ -4532,9 +4532,9 @@ When a device takes bytes away to fit the file budget, a device MUST take bytes 
 
 ### `device/file-trim-protected-oversize-uncounted`
 
-When a device takes bytes away to fit the file budget, a device MUST NOT count against the budget the bytes of a file larger than the budget that a caller is reading or a queued upload names.
+When a device takes bytes away to fit the file budget, a device MUST NOT count against the budget the bytes of a file larger than the budget that a caller is reading or the queue needs (`device/file-trim-keeps-queued`).
 
-**Reason:** the bytes are read, or a queued upload names them, so no trim can take them. Counting them would take every other file for bytes that stay, and the next trim, once nothing protects them, takes them first.
+**Reason:** the bytes are read, or the queue needs them, so no trim can take them. Counting them would take every other file for bytes that stay, and the next trim, once nothing protects them, takes them first.
 
 **Tests:** `device/large-files.test.ts › keeps the other files the budget holds, and takes the large one first at the next trim`.
 
