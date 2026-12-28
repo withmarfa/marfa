@@ -221,7 +221,6 @@ function keepInKeychain(
 ): void {
   execFileSync("security", [
     "add-generic-password",
-    "-U",
     "-A",
     "-s",
     "marfa",

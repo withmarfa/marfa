@@ -1084,7 +1084,6 @@ function keepSignIn(keychain: string, origin: string): void {
 function keepKey(keychain: string, origin: string, key: string): void {
   execFileSync("security", [
     "add-generic-password",
-    "-U",
     "-A",
     "-s",
     "marfa",
