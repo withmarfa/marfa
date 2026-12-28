@@ -25,6 +25,8 @@ type Fate = "answer" | "hold" | "cut" | "garble" | "gateway";
 class Relay {
   fate: Fate = "answer";
   renewals = 0;
+  /** Takes the body of each renewal the server granted, whatever becomes of it on the way back. */
+  renewed: (body: string) => void = () => {};
   private readonly held: (() => void)[] = [];
 
   private constructor(
@@ -56,6 +58,7 @@ class Relay {
           return;
         }
         relay.renewals += 1;
+        relay.renewed(body);
         if (relay.fate === "answer") answer();
         else if (relay.fate === "cut") request.socket.destroy();
         else if (relay.fate === "garble") pass(response, upstream, "<html>");
@@ -123,6 +126,8 @@ describe("a renewal of the kept sign-in", ON_MACOS, () => {
   let relay: Relay;
   let keychain: ReturnType<typeof ownKeychain>;
   let home: string;
+  // One sign-in serves many renewals: the server refuses an owner's eleventh device code lookup in fifteen minutes.
+  let app: { clientId: string; refreshToken: string } | undefined;
 
   beforeAll(async () => {
     server = await bootFreshServer("cli-renewal-signals");
@@ -143,12 +148,22 @@ describe("a renewal of the kept sign-in", ON_MACOS, () => {
     tokenEndpoint?: string,
   ): Promise<{ clientId: string; refreshToken: string }> {
     relay = await Relay.before(server.apiUrl);
-    const app = await approvedApp(server, ["*:read", "offline_access"]);
+    if (app === undefined) {
+      const { clientId, refreshToken } = await approvedApp(server, [
+        "*:read",
+        "offline_access",
+      ]);
+      if (refreshToken === undefined) throw new Error("no refresh token");
+      app = { clientId, refreshToken };
+    }
     const { clientId, refreshToken } = app;
-    if (refreshToken === undefined) throw new Error("no refresh token");
+    relay.renewed = (body) => {
+      const { refresh_token } = JSON.parse(body) as { refresh_token: string };
+      app = { clientId, refreshToken: refresh_token };
+    };
     keepInKeychain(keychain.path, relay.url, {
       kind: "token",
-      access_token: app.token,
+      access_token: "marfa_at_expired",
       refresh_token: refreshToken,
       // Long past, so the next command renews it.
       expires_at: 1,
@@ -234,6 +249,8 @@ describe("a renewal of the kept sign-in", ON_MACOS, () => {
       });
       expect(spent.status).toBe(400);
       expect(await replays(), String(sent)).toBe(before + 1);
+      // The replay ended the sign-in.
+      app = undefined;
       await relay.stop();
     }
   });
@@ -292,16 +309,16 @@ describe("a renewal of the kept sign-in", ON_MACOS, () => {
   });
 
   it("says the sign-in may have ended and names marfa login when a renewal that was sent brings back no answer, one it cannot read or a gateway's 5xx, and not when no connection was made", async () => {
-    for (const [fate, code, exit] of [
-      ["cut", "network", 3],
-      ["garble", "decoding", 3],
-      ["gateway", "unnamed_answer", 3],
+    for (const [fate, code] of [
+      ["cut", "network"],
+      ["garble", "decoding"],
+      ["gateway", "unnamed_answer"],
     ] as const) {
       await signedIn();
       relay.fate = fate;
       const failed = await list().ended;
       expect(relay.renewals, fate).toBe(1);
-      expect(failed.code, failed.stderr).toBe(exit);
+      expect(failed.code, failed.stderr).toBe(3);
       const { error } = JSON.parse(failed.stderr) as {
         error: { code: string; message: string };
       };
