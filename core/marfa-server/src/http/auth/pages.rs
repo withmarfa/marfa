@@ -99,7 +99,8 @@ async fn sign_in_page(app: &Arc<App>, parts: &Parts, recovered: Option<u64>) -> 
         return Ok(setup_code_page(app, None, return_to).await?.into_response());
     }
     let sent = request_at(app, &return_to);
-    if !Prompt::parse(field("prompt")).asks_login() && sent.is_none() {
+    let asks_login = Prompt::parse(field("prompt")).asks_login();
+    if !asks_login && sent.is_none() {
         let caller = browser_owner(parts, app).await?;
         if caller.as_ref().and_then(Caller::session).is_some()
             && let Some(found) = owner::find(app).await?
@@ -115,6 +116,7 @@ async fn sign_in_page(app: &Arc<App>, parts: &Parts, recovered: Option<u64>) -> 
     let view = SignIn {
         username: shown(field("username")),
         return_to,
+        asks_login,
         app: named,
         recovered: recovered.is_some(),
         passkeys: recovered.unwrap_or(0),

@@ -4478,6 +4478,14 @@ While an instance has an owner, when a sign-in through the form fails, the serve
 
 **Tests:** `compliance/sign-in-surface.test.ts › returns the typed username after a wrong password, and never the password`.
 
+### `keys-and-oauth/sign-in-prompt-kept`
+
+While an instance has an owner, when a sign-in with a password or a passkey fails on a sign-in page opened with `prompt=login`, the server MUST send the browser back to the sign-in page with `prompt=login`.
+
+**Reason:** A browser that holds a session is otherwise told that it is signed in, with no form and no word of the failure.
+
+**Tests:** `compliance/sign-in-surface.test.ts › keeps asking for the password after a wrong one where a signed-in browser was asked to sign in again`, `compliance/page-script.decision.test.ts › keeps the page asking for a sign-in where it was asked for again`.
+
 ### `keys-and-oauth/sign-in-username-shown`
 
 While an instance has an owner, when the sign-in page is opened carrying a username, the server MUST show that username in the username field.

@@ -368,3 +368,30 @@ describe("the page script's problem line after a form is sent", () => {
     expect(line.textContent).toBe("Same problem.");
   });
 });
+
+const SIGN_IN = `<main><form><input type="hidden" name="return_to" value="/auth/owner/passkeys"><input type="hidden" name="prompt" value="login"></form>
+<button type="button" data-passkey="sign-in" hidden>Use Passkey</button></main>`;
+
+// The script looks for these as it runs, and happy-dom offers no passkeys.
+const PASSKEY_BROWSER = `Object.defineProperty(window, "isSecureContext", { value: true });
+window.PublicKeyCredential = function () {};
+`;
+
+describe("the page script's way back to sign-in after a refused passkey", () => {
+  it("keeps the page asking for a sign-in where it was asked for again", async () => {
+    const page = openPageWithScript(
+      SIGN_IN,
+      PASSKEY_BROWSER + SCRIPT,
+      async () => answer(401),
+    );
+    const sent: string[] = [];
+    page.window.location.assign = (to: string) => void sent.push(to);
+    (
+      page.document.querySelector("[data-passkey]") as unknown as HTMLElement
+    ).click();
+    await page.settled();
+    expect(sent).toEqual([
+      "/auth/sign-in?error=passkey&return_to=%2Fauth%2Fowner%2Fpasskeys&prompt=login",
+    ]);
+  });
+});

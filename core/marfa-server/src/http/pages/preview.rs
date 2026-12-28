@@ -207,6 +207,7 @@ fn sign_in_view() -> SignIn {
     SignIn {
         username: String::new(),
         return_to: "/".into(),
+        asks_login: false,
         app: None,
         problem: None,
         recovered: false,

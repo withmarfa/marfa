@@ -118,6 +118,7 @@ async fn form(app: &Arc<App>, headers: &HeaderMap, visit: Visit, body: JsonBody)
                 ("missing", missing[1]),
                 ("username", username),
                 ("return_to", shown_return),
+                ("prompt", field("prompt")),
             ]),
         )
     };

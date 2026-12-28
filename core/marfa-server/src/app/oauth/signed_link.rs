@@ -310,8 +310,7 @@ mod tests {
     fn signing_ignores_a_stale_sig_and_exp() {
         let mut stale = params();
         stale.extend(
-            [("sig", "old"), ("exp", "1")]
-                .map(|(key, value)| (key.to_string(), value.to_string())),
+            [("sig", "old"), ("exp", "1")].map(|(key, value)| (key.to_string(), value.to_string())),
         );
         let query = sign(&stale, NOW + 600, SECRET).expect("a signature");
         let verified = verify(&query, NOW, SECRET).expect("verified");
