@@ -4,7 +4,9 @@ use rusqlite::Connection;
 use serde_json::{Map, Value};
 
 use crate::files::unpin_held;
+use crate::model::Edge;
 use crate::streams::Mover;
+use crate::wire::{WireEdge, WireItemWithMetadata};
 use crate::{
     Core, CoreError, FillReport, Handle, HeldTables, NEVER_STOPPED, QueuedWrite, Result, RowsAsked,
     TableHold, WriteKind, busy, drain, http, hydrate, reach, row_writes, store, tables,
@@ -15,11 +17,13 @@ impl Core {
     pub fn pin(&self, id: &str) -> Result<bool> {
         self.lock.refuse_unless_writer()?;
         let http = self.http()?;
-        let (added, context) = {
+        let _late = self.late_edges()?;
+        let (added, context, drawn) = {
             let conn = self.conn()?;
             store::refuse_unless_hydrated(&conn)?;
             let added = store::pin(&conn, id)?;
-            (added, reach::Context::capture(&conn)?)
+            let drawn = store::edges_from(&conn, id)?;
+            (added, reach::Context::capture(&conn)?, drawn)
         };
         let mut trashed = false;
         let mut gone = None;
@@ -45,8 +49,7 @@ impl Core {
             context.check(&tx)?;
             let held = match &read {
                 Some((row, edges)) => {
-                    let catalog = crate::catalog::load(&tx)?;
-                    hydrate::hold_row(&tx, &catalog, row, edges)?;
+                    hold_pinned(&tx, &crate::catalog::load(&tx)?, row, edges)?;
                     true
                 }
                 None if own_create(&tx)? => true,
@@ -61,9 +64,11 @@ impl Core {
             Ok(held)
         });
         if !matches!(held, Ok(true)) && added {
-            let conn = self.conn()?;
-            if context.check(&conn).is_ok() {
-                store::unpin(&conn, id)?;
+            let mut conn = self.conn()?;
+            let tx = conn.transaction()?;
+            if context.check(&tx).is_ok() {
+                unpin_unfilled(&tx, id, &drawn)?;
+                tx.commit()?;
             }
         }
         match held.map_err(|error| context.failed(self, error).unwrap_or_else(|error| error))? {
@@ -113,17 +118,20 @@ impl Core {
     pub(crate) fn pin_page(&self, ids: &[String]) -> Result<Vec<bool>> {
         self.lock.refuse_unless_writer()?;
         let http = self.http()?;
-        let (added, context) = {
+        let _late = self.late_edges()?;
+        let (added, context, drawn) = {
             let mut conn = self.conn()?;
             store::refuse_unless_hydrated(&conn)?;
             let tx = conn.transaction()?;
             let mut added = Vec::with_capacity(ids.len());
+            let mut drawn = Vec::with_capacity(ids.len());
             for id in ids {
                 added.push(store::pin(&tx, id)?);
+                drawn.push(store::edges_from(&tx, id)?);
             }
             let context = reach::Context::capture(&tx)?;
             tx.commit()?;
-            (added, context)
+            (added, context, drawn)
         };
         let read = (|| -> Result<Vec<bool>> {
             let http = context.http(http);
@@ -151,7 +159,7 @@ impl Core {
             for id in ids {
                 held.push(match whole.get(id) {
                     Some((row, edges)) => {
-                        hydrate::hold_row(&tx, &catalog, row, edges)?;
+                        hold_pinned(&tx, &catalog, row, edges)?;
                         true
                     }
                     None => false,
@@ -167,7 +175,7 @@ impl Core {
                 for (at, id) in ids.iter().enumerate() {
                     if added[at]
                         && !matches!(&read, Ok(held) if held[at])
-                        && let Err(error) = store::unpin(&conn, id)
+                        && let Err(error) = unpin_unfilled(&conn, id, &drawn[at])
                     {
                         unpin_failed.get_or_insert(error);
                     }
@@ -306,6 +314,30 @@ impl Core {
         tx.commit()?;
         Ok(())
     }
+}
+
+// The events taken while the pin was read can have brought the item, and edges from it.
+fn unpin_unfilled(conn: &Connection, id: &str, drawn: &[Edge]) -> Result<()> {
+    unpin_held(conn, id)?;
+    for edge in store::edges_from(conn, id)? {
+        if !drawn.iter().any(|before| before.id == edge.id) {
+            store::let_go_of_untaken_edge(conn, &edge.id)?;
+        }
+    }
+    Ok(())
+}
+
+fn hold_pinned(
+    conn: &Connection,
+    catalog: &marfa_rules::catalog::Catalog,
+    row: &WireItemWithMetadata,
+    edges: &[WireEdge],
+) -> Result<()> {
+    hydrate::hold_row(conn, catalog, row, &[])?;
+    for edge in edges {
+        store::take_late_edge(conn, edge)?;
+    }
+    Ok(())
 }
 
 /// Whether a failed page of `pin_many` would fail every page after it. A

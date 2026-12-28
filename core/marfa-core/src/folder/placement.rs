@@ -600,6 +600,7 @@ impl Folder {
             .is_some_and(|bound| bound.bases.placement_due);
         let mut refusals = due.then(|| self.refusal_record()).transpose()?;
         let through = (answered.kind != WriteKind::CreateEdge).then_some(answered.id.as_str());
+        let _late = self.core.late_edges()?;
         let (context, known) = {
             let conn = self.core.conn()?;
             let context = crate::reach::Context::capture(&conn)?;

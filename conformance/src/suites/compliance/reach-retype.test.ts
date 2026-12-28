@@ -359,3 +359,117 @@ describe("a move of an item to another type", () => {
     );
   });
 });
+
+/** An edge from an item of the type, and its move to another from item. */
+async function drawn(type: string) {
+  const item = async (of: string) => {
+    const made = await client.createItem({
+      type: of,
+      properties: { name: "an end" },
+    });
+    expect(made.ok, JSON.stringify(made.error)).toBe(true);
+    return made.data.item.id;
+  };
+  const made = await client.createEdge({
+    from_id: await item(type),
+    to_id: await item(DEAL),
+    edge_type: "supersedes",
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  const { id } = made.data.edge;
+  let { version } = made.data.edge;
+  const move = async (end: "from_id" | "to_id", of: string) => {
+    const moved = await client.updateEdge(id, {
+      version,
+      [end]: await item(of),
+    });
+    expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+    version = moved.data.edge.version;
+  };
+  return { id, move };
+}
+
+describe("a move of an edge to another from item", () => {
+  const edges = { edge_permissions: { "*": "read" } } as const;
+
+  it("changes the reach of a key that reads the type of only one of the two from items, as the key loses the edge or gains it", async ({
+    signal,
+  }) => {
+    for (const [reads, before, after] of [
+      [DEAL, 200, 404],
+      [CONTRACT, 404, 200],
+    ] as const) {
+      const key = await reader([reads], edges);
+      const by = new MarfaClient({ baseUrl: server.apiUrl, apiKey: key.key });
+      const { id, move } = await drawn(DEAL);
+      expect((await by.getEdge(id)).status).toBe(before);
+      expect(
+        await refused(key, signal, () => move("from_id", CONTRACT)),
+        `for a key that reads ${reads}`,
+      ).toBe(true);
+      expect((await by.getEdge(id)).status).toBe(after);
+    }
+  });
+
+  it("keeps the reach of a key that reads both from items and of one that reads neither, between two types and within one", async ({
+    signal,
+  }) => {
+    // The witness is the test above.
+    for (const types of [[DEAL, CONTRACT], ["core.note"]]) {
+      const key = await reader(types, edges);
+      const { move } = await drawn(DEAL);
+      for (const to of [DEAL, CONTRACT])
+        expect(
+          await refused(key, signal, () => move("from_id", to)),
+          `to a ${to}, for a key that reads ${types.join()}`,
+        ).toBe(false);
+    }
+  });
+
+  it("changes the reach of a key under a source filter and of a plugin's connector key, though both from items have one type", async ({
+    signal,
+  }) => {
+    const filtered = await reader([DEAL], {
+      ...edges,
+      enforcement_override: {
+        source_filter: { types: [CONTRACT], sources: ["elsewhere"] },
+      },
+    });
+    const { key: connector } = await mapped();
+    const { move } = await drawn(DEAL);
+    for (const [key, whose] of [
+      [filtered, "under a source filter"],
+      [connector, "a connector's"],
+    ] as const) {
+      expect(
+        await refused(key, signal, () => move("to_id", DEAL)),
+        `${whose}, a move of the to item`,
+      ).toBe(false);
+      expect(
+        await refused(key, signal, () => move("from_id", DEAL)),
+        whose,
+      ).toBe(true);
+    }
+  });
+
+  it("sends a key that reads both from items the move on its open copy stream", async ({
+    signal,
+  }) => {
+    const { id, move } = await drawn(DEAL);
+    const both = await reader([DEAL, CONTRACT, "core.note"], edges);
+    await withStream(server.apiUrl, both.key, COPY, async (stream) => {
+      await collectUntil(stream, live, "stream_live", signal);
+      await move("from_id", CONTRACT);
+      const sentinel = await writeSentinel(server.apiUrl, server.workingKey);
+      const { events } = await collectToSentinel(stream, sentinel, signal);
+      expect(
+        events
+          .filter(({ event }) => event.startsWith("edge."))
+          .map(({ event, data }) => ({ event, ...(data as object) })),
+      ).toMatchObject([
+        { event: "edge.updated", edge: { id }, from_type: CONTRACT },
+      ]);
+      expect(events.map(({ event }) => event)).not.toContain("reach_changed");
+    });
+  });
+});

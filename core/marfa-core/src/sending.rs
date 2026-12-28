@@ -196,6 +196,7 @@ impl Core {
                 message: format!("{id} is not a write this queue holds"),
             });
         }
+        let _late = self.late_edges()?;
         let batch = row_writes::batch_of(&*self.conn()?, id)?;
         let mut taken = Vec::with_capacity(batch.len());
         for write in &batch {
@@ -245,6 +246,7 @@ impl Core {
         if !row.withdrawable() {
             return Ok(false);
         }
+        let _late = self.late_edges()?;
         let read = drain::read_back(self, &row)?;
         let mut conn = self.conn()?;
         let tx = conn.transaction()?;

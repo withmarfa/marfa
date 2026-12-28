@@ -110,11 +110,11 @@ If the server answers a pin's read that it holds no such item and its bin holds 
 
 ### `device/pin-absent-unpinned`
 
-If a device refuses a pin of an item it did not hold pinned, then a device MUST leave the item unpinned.
+If a device refuses a pin of an item it did not hold pinned, then a device MUST leave the item unpinned, and let go what events brought for the pin while it was read: the item, where its slice does not take it, and the edges the item draws, but those of a type its slice holds whole.
 
 **Reason:** a pin left behind would have every hydration ask for an item the server does not hold.
 
-**Tests:** `device/catch-up.test.ts › refuses to pin an item the server does not hold`, `device/bin-live.test.ts › refuses to pin an item in the bin, saying so`.
+**Tests:** `device/catch-up.test.ts › refuses to pin an item the server does not hold`, `device/bin-live.test.ts › refuses to pin an item in the bin, saying so`, `device/binding-late-answer.test.ts › holds no edge an event moved to an item whose pin then failed`, `› holds no item outside the slice an event brought while its pin was read and then failed`.
 
 ### `device/pin-own-create`
 
@@ -1488,17 +1488,33 @@ Where an edge's type is held whole, a device MUST apply an event for the edge wh
 
 ### `device/catch-up-edge-from`
 
-Where an edge's type is not held whole, a device MUST apply an event that creates or changes the edge only where the copy holds the edge's from item or a write of its own to the edge still waits.
+Where an edge's type is not held whole, a device MUST apply an event that creates or changes the edge only where the copy holds or pins the edge's from item or a write of its own to the edge still waits.
 
-**Tests:** `device/catch-up.test.ts › applies an edge of a type held whole whatever its from item`, `› moves an edge whose from item moved within the slice, and drops one whose from item moved outside it`, `› keeps an edge whose from item moved outside the slice while a move of its own waits`.
+**Tests:** `device/catch-up.test.ts › applies an edge of a type held whole whatever its from item`, `› moves an edge whose from item moved within the slice, and drops one whose from item moved outside it`, `› keeps an edge whose from item moved outside the slice while a move of its own waits`, `device/binding-late-answer.test.ts › brings in no edge an event moved away while the pin of its from item was read, and holds one moved to it`, `› holds an edge the device's own move took to an item whose pin was being read`, `› holds no edge an event moved to an item whose pin then failed`.
 
 ### `device/catch-up-edge-moved-out`
 
-When an event moves an edge whose type is not held whole to a from item the copy does not hold, a device MUST let the edge go, unless a write of its own to the edge still waits.
+When an event moves an edge whose type is not held whole to a from item the copy neither holds nor pins, a device MUST let the edge go, unless a write of its own to the edge still waits.
 
 **Reason:** an edge's frames name its new from item (`edges/move-from` and `edges/move-announced`), and no later frame would reach a copy that does not hold that from item.
 
 **Tests:** `device/catch-up.test.ts › moves an edge whose from item moved within the slice, and drops one whose from item moved outside it`, `› keeps an edge whose from item moved outside the slice while a move of its own waits`.
+
+### `device/catch-up-edge-moved`
+
+When an edge moves between two from items whose types the copy's credential reads, and its reach stands, a device MUST take the move from its event, reading no listing page.
+
+**Reason:** a person who files a note under another parent sees one note move, however many the copy holds.
+
+**Tests:** `device/retype-live.test.ts › takes another client's move of a note to another parent from its event, reading no listing page`.
+
+### `device/late-edge-let-go`
+
+When a read, or the answer to a write, gives an edge as it stood before an event the device has taken that deleted the edge or moved it to a from item whose edges the copy does not hold, a device MUST leave the edge out of the copy.
+
+**Reason:** a held stream applies events while a drain's or a pin's read is out, so the event that let the edge go is behind the cursor, and nothing later would take the edge out again. The answer to a create, kept from an earlier drain, can be as old.
+
+**Tests:** `device/binding-late-answer.test.ts › brings back no edge an event moved away while the read after an edit of it was made`, `› brings back no edge an event deleted while the answer to the create that drew it was on its way`, `› brings in no edge an event moved away while the pin of its from item was read, and holds one moved to it`, `› brings back no edge the device's own move took away while the pin of its from item was read`, `device/binding-folders-placement.test.ts › brings back no placement an event deleted while the give-way read it`.
 
 ### `device/catch-up-edge-own-write`
 
@@ -1712,7 +1728,7 @@ When a device opens the event stream, a device MUST send in `X-Marfa-Cursor-Fing
 
 If a device sent an event fingerprint and the stream's `stream_cursor` carries no `resume_checked`, then a device MUST end the catch-up, the held stream or the hydration whose log read (`device/hydrate-log-checked`) opened it `stream_incomplete` before it takes an event from that stream or clears the copy.
 
-**Reason:** a proxy that drops the header leaves a server that compared nothing (`events/resume-checked-absent`), which would read a restored log as the same log. A `resume_checked` of `false` says the log no longer holds the event at the cursor (`events/resume-fingerprint-retired`), and the stream is taken as any other, so a log aged past the cursor ends it as `device/expire-aged-cursor` says.
+**Reason:** a proxy that drops the header leaves a server that compared nothing (`events/resume-checked-absent`), which would read a restored log as the same log. A `resume_checked` of `false` says the log no longer holds the event at the cursor (`events/resume-fingerprint-retired`). For a copy outside a folder, the stream is taken as any other, so a log aged past the cursor ends it as `device/expire-aged-cursor` says. For a folder's copy, a device takes no event from it (`folder-setup/restored-last-event-gone`).
 
 **Tests:** `device/server-restored.test.ts › ends the catch-up and keeps the copy where the stream does not say it compared the fingerprint`, `› ends the held stream and keeps the copy where the stream does not say it compared the fingerprint`, `device/server-restored-live.test.ts › reports no restore where retention has removed the event at the copy's cursor`, `device/server-restored-reach-live.test.ts › ends the hydration and keeps the copy where something on the way strips the fingerprint header from the log check`.
 
@@ -6744,7 +6760,7 @@ If the server says the copy's reach has changed, other than in the read after th
 
 **Reason:** an item moved out of what the key reads, a narrowed grant or a changed source filter cannot then leave old items readable as current. The copy keeps the cursor it held, so the next hydration can find a restore behind it (`device/hydrate-log-checked`).
 
-**Tests:** `device/reach-live.test.ts › expires on real %s and rebuilds without losing unsent work`, `› ends a real held stream when grants narrow, keeping unsent work`, `device/tables-live.test.ts › expires its copy when its key narrows between two pages of a fill, and holds the rows withheld once it fills again`.
+**Tests:** `device/reach-live.test.ts › expires on real %s and rebuilds without losing unsent work`, `› ends a real held stream when grants narrow, keeping unsent work`, `device/retype-live.test.ts › expires where its key reads only one of an edge's two from items, and fills again without the edge or with it`, `device/tables-live.test.ts › expires its copy when its key narrows between two pages of a fill, and holds the rows withheld once it fills again`.
 
 ### `device/listed-membership`
 

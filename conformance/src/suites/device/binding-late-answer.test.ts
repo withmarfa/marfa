@@ -18,12 +18,17 @@ import {
   copyHeadRead,
   copyItemEvent,
   copyReplay,
+  edgeEvent,
   typeCatalog,
   wireEdge,
   wireItem,
   wireType,
 } from "../../device/marfa-answers.js";
-import { BUILT_FOR, StreamFeed } from "../../device/scripted-server.js";
+import {
+  BUILT_FOR,
+  StreamFeed,
+  type Answer,
+} from "../../device/scripted-server.js";
 
 /** The command holds the copy for a call's whole run; a binding runs the next call while the first waits on the server, which is where an answer comes late. */
 
@@ -357,5 +362,309 @@ describe("a read that comes late", () => {
     const left = await device.status();
     expect(left.ok && left.value.edges, JSON.stringify(left)).toBe(0);
     await follow.stop();
+  });
+});
+
+describe("a read or an answer that gives an edge late", () => {
+  const to = uuidv7();
+  const drawn = (id: string, from: string, version = 1) =>
+    wireEdge({
+      id,
+      from_id: from,
+      to_id: to,
+      edge_type: "parent-of",
+      version,
+    });
+  const blocks = (...edges: Record<string, unknown>[]) => ({
+    "parent-of": { data: edges, next_cursor: null },
+  });
+
+  async function followed(
+    label: string,
+    notes: { id: string; edges?: Record<string, unknown> }[],
+  ) {
+    const feed = new StreamFeed();
+    const started = await bindingHarness(label, {
+      items: { "core.note": notes.map((item) => ({ item })) },
+      streams: [heldBy(feed)],
+    });
+    harness = started;
+    const { server, device } = started;
+    const late = { asked: 0, release: () => {} };
+    const gate = new Promise<void>((resolve) => {
+      late.release = resolve;
+    });
+    /** Answers with what the server held when it was asked, once released. */
+    const held = (then: Answer) => () => {
+      late.asked += 1;
+      return { kind: "gated" as const, until: gate, then };
+    };
+    const asked = () =>
+      vi.waitFor(() => {
+        expect(late.asked, "nothing asked for what is held").toBe(1);
+      });
+    const from = async (id: string) => {
+      const read = await device.edgesFrom(id);
+      expect(read.ok, JSON.stringify(read)).toBe(true);
+      return read.ok ? read.value.map((edge) => edge.id) : [];
+    };
+    const until = (id: string, edges: string[]) =>
+      vi.waitFor(async () => expect(await from(id)).toEqual(edges), {
+        timeout: 10_000,
+        interval: 20,
+      });
+    const follow = await device.follow();
+    await untilOpen(feed);
+    return { server, device, feed, follow, late, held, asked, from, until };
+  }
+
+  it("brings back no edge an event moved away while the read after an edit of it was made", async () => {
+    const world = await followed("binding-late-edge-read", [
+      { id: "first", edges: blocks(drawn("drawn", "first")) },
+      { id: to },
+    ]);
+    const { server, device, feed, late } = world;
+    const answer: Answer = {
+      kind: "json",
+      status: 200,
+      body: { edge: drawn("drawn", "first", 2) },
+    };
+    scriptWrites(server, { edges: [answer] });
+    server.copyAnswer("GET", /^\/edges\/[^/]+$/, world.held(answer));
+
+    const edit = { properties: { note: "mine" }, baseVersion: 1 };
+    expect(await device.updateEdge("drawn", edit)).toMatchObject({ ok: true });
+    const drain = device.drain();
+    await world.asked();
+    expect(await world.from("first")).toEqual(["drawn"]);
+    feed.push(edgeEvent("11", "edge.updated", drawn("drawn", "outside", 3)));
+    await world.until("first", []);
+
+    late.release();
+    expect(await drain).toMatchObject({ ok: true });
+    expect(await world.from("first")).toEqual([]);
+    await world.follow.stop();
+  });
+
+  it("brings back no edge an event deleted while the answer to the create that drew it was on its way", async () => {
+    const world = await followed("binding-late-edge-answer", [{ id: to }]);
+    const { server, device, feed, late } = world;
+    const id = uuidv7();
+    const made = wireItem({ id });
+    const edges = blocks(drawn("drawn", id));
+    scriptWrites(server, {
+      create: [world.held(answers.created({ ...made, edges }))],
+      read: [answers.updated(made)],
+    });
+
+    const draft = {
+      id,
+      type: "core.note",
+      properties: { title: id },
+      edges: { "parent-of": [to] },
+    };
+    expect(await device.createItem(draft)).toMatchObject({ ok: true });
+    const drain = device.drain();
+    await world.asked();
+    feed.push(copyItemEvent("11", "item.created", made));
+    feed.push(edgeEvent("12", "edge.created", drawn("drawn", id)));
+    await world.until(id, ["drawn"]);
+    feed.push(edgeEvent("13", "edge.deleted", drawn("drawn", id)));
+    await world.until(id, []);
+
+    late.release();
+    expect(await drain).toMatchObject({ ok: true });
+    expect(await world.from(id)).toEqual([]);
+    await world.follow.stop();
+  });
+
+  it("brings in no edge an event moved away while the pin of its from item was read, and holds one moved to it", async () => {
+    const world = await followed("binding-late-edge-pin", [
+      { id: "first", edges: blocks(drawn("moved here", "first")) },
+      { id: to },
+    ]);
+    const { server, device, feed, late } = world;
+    const edges = blocks(
+      drawn("moved away", "pinned"),
+      drawn("kept", "pinned"),
+    );
+    const pinned = wireItem({ id: "pinned", tier: "feed", edges });
+    scriptWrites(server, { read: [world.held(answers.updated(pinned))] });
+
+    const pin = device.pin("pinned");
+    await world.asked();
+    feed.push(
+      edgeEvent("11", "edge.updated", drawn("moved away", "outside", 2)),
+    );
+    feed.push(
+      edgeEvent("12", "edge.updated", drawn("moved here", "pinned", 2)),
+    );
+    await world.until("first", []);
+
+    late.release();
+    expect(await pin).toMatchObject({ ok: true });
+    expect((await world.from("pinned")).sort()).toEqual(["kept", "moved here"]);
+    await world.follow.stop();
+  });
+
+  it("holds no edge an event moved to an item whose pin then failed", async () => {
+    const world = await followed("binding-pin-failed", [
+      { id: "first", edges: blocks(drawn("moved here", "first")) },
+      { id: to },
+    ]);
+    const { server, device, feed, late } = world;
+    const gone: Answer = {
+      kind: "json",
+      status: 503,
+      body: { error: { code: "unavailable", message: "busy" } },
+    };
+    scriptWrites(server, { read: [world.held(gone)] });
+    const pin = device.pin("pinned");
+    await world.asked();
+    feed.push(
+      edgeEvent("11", "edge.updated", drawn("moved here", "pinned", 2)),
+    );
+    await world.until("first", []);
+    late.release();
+    const ended = await pin;
+    expect(ended.ok).toBe(false);
+    expect(await world.from("pinned")).toEqual([]);
+    await world.follow.stop();
+  });
+
+  it("brings back no edge the device's own move took away while the pin of its from item was read", async () => {
+    const world = await followed("binding-pin-own-move", [
+      { id: "first", edges: blocks(drawn("drawn", "first")) },
+      { id: to },
+    ]);
+    const { server, device, feed, late } = world;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let sent = 0;
+    const moved: Answer = {
+      kind: "json",
+      status: 200,
+      body: { edge: drawn("drawn", "outside", 2) },
+    };
+    scriptWrites(server, {
+      edges: [
+        () => {
+          sent += 1;
+          return { kind: "gated" as const, until: gate, then: moved };
+        },
+      ],
+      read: [
+        world.held(
+          answers.updated(
+            wireItem({ id: "first", edges: blocks(drawn("drawn", "first")) }),
+          ),
+        ),
+      ],
+    });
+    server.copyAnswer("GET", /^\/edges\/[^/]+$/, moved);
+    const pin = device.pin("first");
+    await world.asked();
+    await device.updateEdge("drawn", {
+      properties: {},
+      baseVersion: 1,
+      moves: { end: "from", to: "outside" },
+    });
+    const drain = device.drain();
+    await vi.waitFor(() => expect(sent).toBe(1));
+    feed.push(edgeEvent("11", "edge.updated", drawn("drawn", "outside", 2)));
+    await vi.waitFor(async () => {
+      const status = await device.status();
+      expect(JSON.stringify(status)).toContain('"11"');
+    });
+    release();
+    expect(await drain).toMatchObject({ ok: true });
+    expect(await world.from("first")).toEqual([]);
+    late.release();
+    expect(await pin).toMatchObject({ ok: true });
+    expect(await world.from("first")).toEqual([]);
+    await world.follow.stop();
+  });
+
+  it("holds an edge the device's own move took to an item whose pin was being read", async () => {
+    const world = await followed("binding-pin-own-move-in2", [
+      { id: "first", edges: blocks(drawn("drawn", "first")) },
+      { id: to },
+    ]);
+    const { server, device, feed, late } = world;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let sent = 0;
+    const moved: Answer = {
+      kind: "json",
+      status: 200,
+      body: { edge: drawn("drawn", "pinned", 2) },
+    };
+    scriptWrites(server, {
+      edges: [
+        () => {
+          sent += 1;
+          return { kind: "gated" as const, until: gate, then: moved };
+        },
+      ],
+      read: [
+        world.held(answers.updated(wireItem({ id: "pinned", tier: "feed" }))),
+      ],
+    });
+    server.copyAnswer("GET", /^\/edges\/[^/]+$/, moved);
+    const pin = device.pin("pinned");
+    await world.asked();
+    await device.updateEdge("drawn", {
+      properties: {},
+      baseVersion: 1,
+      moves: { end: "from", to: "pinned" },
+    });
+    const drain = device.drain();
+    await vi.waitFor(() => expect(sent).toBe(1));
+    feed.push(edgeEvent("11", "edge.updated", drawn("drawn", "pinned", 2)));
+    await vi.waitFor(async () => {
+      const status = await device.status();
+      expect(JSON.stringify(status)).toContain('"11"');
+    });
+    release();
+    expect(await drain).toMatchObject({ ok: true });
+    late.release();
+    expect(await pin).toMatchObject({ ok: true });
+    expect(await world.from("pinned")).toEqual(["drawn"]);
+    await world.follow.stop();
+  });
+
+  it("holds no item outside the slice an event brought while its pin was read and then failed", async () => {
+    const world = await followed("binding-pin-failed-item", [{ id: to }]);
+    const { server, device, feed, late } = world;
+    const at = (version: number) =>
+      wireItem({ id: "pinned", tier: "feed", version });
+    const failed: Answer = {
+      kind: "json",
+      status: 503,
+      body: { error: { code: "unavailable", message: "busy" } },
+    };
+    scriptWrites(server, {
+      read: [world.held(failed), answers.updated(at(2))],
+    });
+    const holds = async () => {
+      const read = await device.get("pinned");
+      expect(read.ok, JSON.stringify(read)).toBe(true);
+      return read.ok && read.value !== null;
+    };
+    const pin = device.pin("pinned");
+    await world.asked();
+    feed.push(copyItemEvent("11", "item.updated", at(2)));
+    await vi.waitFor(async () => expect(await holds()).toBe(true), {
+      timeout: 10_000,
+      interval: 20,
+    });
+    late.release();
+    expect((await pin).ok).toBe(false);
+    expect(await holds()).toBe(false);
+    await world.follow.stop();
   });
 });

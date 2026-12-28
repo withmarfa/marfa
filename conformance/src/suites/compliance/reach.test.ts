@@ -1381,7 +1381,8 @@ describe("what a reach is bound to", () => {
 });
 
 describe("what moves a reach", () => {
-  it("changes the reach when an edge moves to another from item, and keeps it when only the to item moves", async () => {
+  it("keeps the reach when an edge is created or deleted, and when either end of it moves among items the key reads", async () => {
+    // `compliance/reach-retype.test.ts` has the moves that change it.
     const from = await seed("move source");
     const to = await seed("move target");
     const farther = await seed("move farther target");
@@ -1404,7 +1405,7 @@ describe("what moves a reach", () => {
     });
     expect(resourced.ok, JSON.stringify(resourced.error)).toBe(true);
     expect(resourced.data.edge.from_id).toBe(elsewhere.id);
-    await moves(proof);
+    await holds(proof);
   });
 
   it("changes the reach when a custom type is created, re-parented or deleted, and keeps it when an update keeps the parent", async () => {

@@ -120,6 +120,7 @@ fn drain_checked(core: &Core, stop: &AtomicBool) -> std::result::Result<DrainRep
     // Each answer is read back under the copy's reach, so a copy without
     // one would send a write and then fail to settle it, on every pass.
     crate::catch_up::refuse_unless_current(&mut *core.conn()?)?;
+    let _late = core.late_edges()?;
     let result = drain_inner(core, stop);
     // An answer that came in is settled before a stop raised during its
     // request is honored, including for the last write in the queue.

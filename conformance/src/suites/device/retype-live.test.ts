@@ -38,14 +38,18 @@ function value<T>(answer: Outcome<T>): T {
 }
 
 /** The witness of every count after it: the hydration's own pages are in the log. */
-async function hydrated(label: string, types: string[]): Promise<CliDevice> {
+async function hydrated(
+  label: string,
+  types: string[],
+  key = server.workingKey,
+): Promise<CliDevice> {
   const store = newStore(label);
   stores.push(store);
   const device = new CliDevice({
     binary: requireBinary(),
     store,
     url: server.apiUrl,
-    key: server.workingKey,
+    key,
   });
   const before = await listingPages();
   value(await device.hydrate(types, "library"));
@@ -62,9 +66,9 @@ async function listingPages(): Promise<number> {
     .length;
 }
 
-async function note(title: string): Promise<string> {
+async function note(title: string, type = "core.note"): Promise<string> {
   const made = await elsewhere.createItem({
-    type: "core.note",
+    type,
     tier: "library",
     tags: ["kept"],
     properties: { title, body: "as written" },
@@ -167,11 +171,15 @@ it("takes it on a held stream", async () => {
   }
 });
 
-async function linked(from: string, to: string): Promise<string> {
+async function linked(
+  from: string,
+  to: string,
+  type = "references",
+): Promise<string> {
   const edge = await elsewhere.createEdge({
     from_id: from,
     to_id: to,
-    edge_type: "references",
+    edge_type: type,
   });
   expect(edge.status, JSON.stringify(edge.error)).toBe(201);
   return edge.data.edge.id;
@@ -236,4 +244,84 @@ it("brings an item its own write returned to the slice back by the event, with i
   value(await device.catchUp());
   expect(await held(device)).toMatchObject({ [id]: "core.note" });
   expect(await drawnTo(device, target)).toEqual([edge]);
+});
+
+async function filedUnder(edge: string, parent: string): Promise<void> {
+  const { version } = (await elsewhere.getEdge(edge)).data.edge;
+  const moved = await elsewhere.updateEdge(edge, { version, from_id: parent });
+  expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+}
+
+it("takes another client's move of a note to another parent from its event, reading no listing page", async () => {
+  const [first, second, child] = [
+    await note("first parent"),
+    await note("second parent"),
+    await note("child"),
+  ];
+  const project = await note("a parent outside the slice", "core.task");
+  const edge = await linked(first, child, "parent-of");
+  const device = await hydrated("moved-parent", ["core.note"]);
+  const parents = async () => {
+    expect(value(await device.status()).hydration).toBe("complete");
+    return value(await device.edgesTo(child)).map((held) => held.from_id);
+  };
+  expect(await parents()).toEqual([first]);
+  const { version } = value(await device.get(child));
+  value(
+    await device.update(child, {
+      version,
+      properties: { body: "an edit not sent yet" },
+    }),
+  );
+
+  const before = await listingPages();
+  for (const [parent, held] of [
+    [second, [second]],
+    [project, []],
+    [first, [first]],
+  ] as const) {
+    await filedUnder(edge, parent);
+    value(await device.catchUp());
+    expect(await parents()).toEqual(held);
+  }
+  value(await device.drain());
+  expect((await elsewhere.getItem(child)).data.item.properties).toMatchObject({
+    title: "child",
+    body: "an edit not sent yet",
+  });
+  expect(await listingPages()).toBe(before);
+});
+
+it("expires where its key reads only one of an edge's two from items, and fills again without the edge or with it", async () => {
+  const [parent, child] = [await note("a note"), await note("a child")];
+  const project = await note("unread by the key", "core.task");
+  const edge = await linked(parent, child, "parent-of");
+  const owner = new MarfaClient({
+    baseUrl: server.apiUrl,
+    controlSocket: server.controlSocket,
+  });
+  const minted = await owner.createKey({
+    label: "reads notes",
+    source: "reads-notes",
+    permissions: [],
+    type_permissions: { "core.note": "read" },
+    edge_permissions: { "*": "read" },
+  });
+  expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
+  const types = ["core.note"];
+  const device = await hydrated("moved-across", types, minted.data.key);
+  expect(await drawnTo(device, child)).toEqual([edge]);
+
+  for (const [to, held] of [
+    [project, []],
+    [parent, [edge]],
+  ] as const) {
+    await filedUnder(edge, to);
+    expect(await device.catchUp()).toMatchObject({
+      ok: false,
+      refusal: { code: "copy_expired" },
+    });
+    value(await device.hydrate(types, "library"));
+    expect(await drawnTo(device, child)).toEqual(held);
+  }
 });

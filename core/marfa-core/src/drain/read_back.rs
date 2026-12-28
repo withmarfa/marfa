@@ -283,7 +283,7 @@ impl ReachChange {
     }
 }
 
-/// A move of an edge's from end (`reach/moves-edge-from`) or a retype (`reach/moves-retype-filtered`); a write queued with an unchanged type carries no `retype` (`reach/keeps-same-type`). Only one answered in the pass at hand is taken to have changed the reach.
+/// A move of an edge's from end (`reach/moves-edge-from-filtered`) or a retype (`reach/moves-retype-filtered`); a write queued with an unchanged type carries no `retype` (`reach/keeps-same-type`). Only one answered in the pass at hand is taken to have changed the reach.
 pub(super) fn changes_reach(row: &QueuedWrite) -> bool {
     match row.kind {
         WriteKind::UpdateEdge => row.body.get("from_id").is_some(),
@@ -543,7 +543,7 @@ fn take_whole(conn: &rusqlite::Connection, read: &ReadBack) -> Result<()> {
             held: Some(edge),
             ..
         } => {
-            if store::take_server_edge(conn, edge)? {
+            if store::take_late_edge(conn, edge)? {
                 store::let_go_of_untaken_edge(conn, id)?;
             }
         }
