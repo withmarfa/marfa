@@ -186,26 +186,67 @@ describe("a subtree wildcard covers its root", () => {
   });
 });
 
-describe("a type map entry matches by exact characters", () => {
-  it("covers no type with an entry in another case", async () => {
-    const granted = await keyWith("case-grant", {
-      "Core.Note": "read",
-      "core.bookmark": "read",
+describe("a type map names only what a type can match", () => {
+  it("refuses a name no type can have, on a mint and an update, naming the entry", async () => {
+    const held = await client.createKey({
+      label: "type-map-ranking-names",
+      source: `${ctx.source}-names`,
+      type_permissions: { "core.bookmark": "read" },
     });
-    expect(await seen(granted)).toEqual(everyDoor(["core.bookmark"]));
-    const withheld = await keyWith("case-withhold", {
-      "*": "read",
-      "CORE.MEDIA.*": "none",
-    });
-    expect(await seen(withheld)).toEqual(everyDoor([...TYPES]));
+    expect(held.status, JSON.stringify(held.error)).toBe(201);
+    trackKey(ctx, held.data.id);
+    const refused = [
+      "Core.Note",
+      "CORE.MEDIA.*",
+      "core.note?",
+      "core.*.note",
+      "note",
+      "app.cursor",
+      "extension app.cursor",
+      "edge.x",
+      "edge.*",
+      "extension.*",
+      "keys.*",
+      "profile.name",
+    ];
+    const body = {
+      type_permissions: Object.fromEntries([
+        // The witness: names a type can match are not among those refused.
+        ...["*", "core.note", "core.media.*", "app.*", "app.acme.*"].map(
+          (name) => [name, "read"],
+        ),
+        ...refused.map((name) => [name, "read"]),
+      ]),
+    };
+    for (const answer of [
+      await client.createKey({
+        label: "type-map-ranking-refused",
+        source: `${ctx.source}-refused`,
+        ...body,
+      }),
+      await client.updateKey(held.data.id, body),
+    ]) {
+      expect(answer.status).toBe(400);
+      expect(answer.error?.error.code).toBe("validation_error");
+      const errors = answer.error?.error.details?.errors as { path: string }[];
+      expect(errors.map((one) => one.path).sort()).toEqual(
+        refused.map((name) => `/type_permissions/${name}`).sort(),
+      );
+    }
+    const listed = await client.listKeys();
+    expect(
+      listed.data.data.find((one) => one.id === held.data.id)?.type_permissions,
+    ).toEqual({ "core.bookmark": "read" });
   });
 
-  it("covers no type with an entry holding a ?", async () => {
-    const key = await keyWith("question-mark", {
-      "core.note?": "read",
-      "core.media.*?": "read",
+  it("takes a valid name nothing registers", async () => {
+    const names = {
+      "user.nothing-registers-this": "read",
+      "unheard-of.thing": "read",
       "core.bookmark": "read",
-    });
+    };
+    const key = await keyWith("unregistered", names);
+    expect((await key.getCurrentKey()).data.type_permissions).toEqual(names);
     expect(await seen(key)).toEqual(everyDoor(["core.bookmark"]));
   });
 });

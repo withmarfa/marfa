@@ -982,7 +982,7 @@ describe("what a key an app made reaches", () => {
 });
 
 describe("an app minting past its sign-in", () => {
-  it("tells an app minting past its sign-in what it lacks, to ask for less or sign in again, and that a sign-in gives no extension access", async () => {
+  it("tells an app minting past its sign-in what it lacks, an extension namespace included, and to ask for less or sign in again", async () => {
     const app = await signedIn("content:read keys.mint");
     const mint = (asked: Record<string, unknown>) =>
       answer(app.token, "/keys", {
@@ -1009,9 +1009,9 @@ describe("an app minting past its sign-in", () => {
     );
     expect(extensions.code).toBe("forbidden");
     expect(extensions.message).toBe(
-      'This reaches "Read every extension" (*:read), which you do not hold. Ask for less: a sign-in gives no extension access.',
+      'This reaches "Read details apps keep on your items" (extension.*:read), which you do not hold. Ask for less, or sign in again asking for it.',
     );
-    expect(extensions.details?.required_scope).toBe("*:read");
+    expect(extensions.details?.required_scope).toBe("extension.*:read");
   });
 });
 
@@ -1579,7 +1579,7 @@ describe("vendors from the owner's browser", () => {
 });
 
 describe("vendor bindings an export judges", () => {
-  it("decides a binding on the vendor's wildcard, never on an entry for the bare namespace", async () => {
+  it("decides a binding on the vendor's wildcard, never on an entry for a type nothing registers under it", async () => {
     const vQ = freshVendor();
     const vP = freshVendor();
     const app = await signedIn(REGISTERS);
@@ -1599,14 +1599,14 @@ describe("vendor bindings an export judges", () => {
     // The witness: an entry for a type under the vendor carries its binding.
     const typed = await ownersKey({ [`${vQ}.setting`]: "read" });
     expect(await exportedBindings(typed, vQ)).toHaveLength(1);
-    const bare = await ownersKey({
+    const unregistered = await ownersKey({
       "core.note": "read",
-      [vQ]: "read",
+      [`${vQ}.other`]: "read",
     });
-    expect(await exportedBindings(bare, vQ)).toEqual([]);
+    expect(await exportedBindings(unregistered, vQ)).toEqual([]);
     const wildcard = await ownersKey({
       [`${vP}.*`]: "read",
-      [vP]: "none",
+      [`${vP}.other`]: "none",
     });
     expect(await exportedBindings(wildcard, vP)).toEqual([
       expect.objectContaining({ vendor: vP, client_id: null }),

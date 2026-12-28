@@ -377,8 +377,22 @@ fn a_declaration_refuses_reserved_type_roots() {
     let core = Core::open_in_memory(None).unwrap();
     let mut taken = Vec::new();
     for root in [
-        "schema", "keys", "items", "webhooks", "config", "audit", "grants", "content", "metadata",
-        "edge", "profile", "space", "marfa", "backups", "sign_ins",
+        "schema",
+        "keys",
+        "items",
+        "webhooks",
+        "config",
+        "audit",
+        "grants",
+        "content",
+        "metadata",
+        "edge",
+        "extension",
+        "profile",
+        "space",
+        "marfa",
+        "backups",
+        "sign_ins",
     ] {
         let id = format!("{root}.entry");
         if !matches!(

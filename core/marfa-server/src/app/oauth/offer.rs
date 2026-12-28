@@ -106,6 +106,7 @@ pub enum Reach {
     Type,
     Content,
     Edge,
+    Extension,
     Metadata,
     Profile,
 }
@@ -130,6 +131,12 @@ pub struct LevelRow {
     pub covers: Vec<String>,
     pub nothing_there: bool,
     pub yes_or_no: bool,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct Included {
+    pub whole: Vec<Level>,
+    pub reading: Vec<Level>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -309,6 +316,7 @@ fn level_of(literal: &str) -> Option<(Reach, &str, Verb)> {
         Scope::Type { verb, .. } => (Reach::Type, verb),
         Scope::Content(verb) => (Reach::Content, verb),
         Scope::Edge { verb, .. } => (Reach::Edge, verb),
+        Scope::Extension { verb, .. } => (Reach::Extension, verb),
         Scope::Metadata { verb, .. } => (Reach::Metadata, verb),
         Scope::Profile { verb, .. } => (Reach::Profile, verb),
         Scope::Permission(_) | Scope::OfflineAccess => return None,
@@ -395,6 +403,22 @@ fn row_for(ask: &Ask, held: &ScopeSet) -> Option<LevelRow> {
         nothing_there: false,
         yes_or_no: ask.reach == Reach::Profile && top == Level::Read,
     })
+}
+
+pub fn included_at(row: &LevelRow, wider: &LevelRow) -> Option<Included> {
+    let top = row.choices.last()?.level;
+    let (mut whole, mut reading) = (Vec::new(), Vec::new());
+    for choice in &wider.choices {
+        let alone: ScopeSet = [choice.value.as_str()].into_iter().collect();
+        let given = level_held(&alone, &row.pattern);
+        if given >= top {
+            whole.push(choice.level);
+        } else if given > row.held {
+            reading.push(choice.level);
+        }
+    }
+    let gives = wider.pattern != row.pattern && !(whole.is_empty() && reading.is_empty());
+    gives.then_some(Included { whole, reading })
 }
 
 fn offers_types(literal: &str) -> bool {
@@ -845,8 +869,9 @@ mod tests {
 
     use super::super::client::{Registration, ResponseType};
     use super::super::redirect::AppKind;
-    use super::super::scope::{Narrowed, Registries, combined, first_uncovered};
+    use super::super::scope::{Narrowed, Registries, combined, first_uncovered, to_grants};
     use super::*;
+    use crate::app::access::Axis;
 
     const CHOOSABLE: [&str; 3] = ["core.bookmark", "core.note", "user.recipe"];
 
@@ -1181,6 +1206,130 @@ mod tests {
         assert!(offer("profile.email:read", "").profile[0].yes_or_no);
         assert!(!offer("profile:read profile:write", "").profile[0].yes_or_no);
         assert!(!offer("edge.*:read", "").data[0].yes_or_no);
+    }
+
+    #[test]
+    fn a_row_names_each_choice_of_a_wider_row_that_still_gives_its_access() {
+        const NOTHING: [&[Level]; 2] = [&[], &[]];
+        const EITHER: &[Level] = &[Level::Read, Level::Write];
+        for (named, held, of, wider, [whole, reading]) in [
+            (
+                "*:read *:write core.note:read",
+                "",
+                "core.note",
+                "*",
+                [EITHER, &[]],
+            ),
+            (
+                "*:read *:write core.note:write",
+                "",
+                "core.note",
+                "*",
+                [&[Level::Write], &[Level::Read]],
+            ),
+            (
+                "*:read core.note:write",
+                "",
+                "core.note",
+                "*",
+                [&[], &[Level::Read]],
+            ),
+            (
+                "*:write core.note:read",
+                "",
+                "core.note",
+                "*",
+                [&[Level::Write], &[]],
+            ),
+            (
+                "*:read content:read",
+                "",
+                "content",
+                "*",
+                [&[Level::Read], &[]],
+            ),
+            ("*:read content:read", "", "*", "content", NOTHING),
+            ("*:read *:write app.*:read", "", "app.*", "*", NOTHING),
+            (
+                "app.*:read app.acme.*:read",
+                "",
+                "app.acme.*",
+                "app.*",
+                [&[Level::Read], &[]],
+            ),
+            (
+                "profile:read profile:write profile.username:write",
+                "",
+                "profile.username",
+                "profile",
+                [&[], EITHER],
+            ),
+            (
+                "extension.*:write extension.app.cursor:write",
+                "extension.*:read",
+                "extension.app.cursor",
+                "extension.*",
+                [&[Level::Write], &[]],
+            ),
+            (
+                "extension.*:write extension.app.cursor:write",
+                "extension.app.cursor:read",
+                "extension.app.cursor",
+                "extension.*",
+                [&[Level::Write], &[]],
+            ),
+            (
+                "extension.*:read extension.app.cursor:write",
+                "extension.app.cursor:read",
+                "extension.app.cursor",
+                "extension.*",
+                NOTHING,
+            ),
+        ] {
+            let offered = offer(named, held);
+            let row = |pattern: &str| {
+                offered
+                    .data
+                    .iter()
+                    .chain(&offered.profile)
+                    .find(|row| row.pattern == pattern)
+                    .unwrap()
+            };
+            let said = included_at(row(of), row(wider));
+            let (said_whole, said_reading) =
+                said.map(|at| (at.whole, at.reading)).unwrap_or_default();
+            assert_eq!(
+                [said_whole.as_slice(), said_reading.as_slice()],
+                [whole, reading],
+                "{of} in {wider} of {named}, holding {held:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_namespace_and_the_wildcard_beside_it_are_each_granted_as_chosen() {
+        let named = "extension.*:write extension.app.cursor:read";
+        for (chosen, cursor, other) in [
+            (&["extension.*:write"][..], Level::Write, Level::Write),
+            (&["extension.app.cursor:read"][..], Level::Read, Level::None),
+            (
+                &["extension.*:write", "extension.app.cursor:read"][..],
+                Level::Read,
+                Level::Write,
+            ),
+        ] {
+            let Decision::Approved(scopes) = decide(named, "", &post(chosen)) else {
+                panic!("{chosen:?} was not approved");
+            };
+            let map = to_grants(&scopes).map(Axis::Extension).clone();
+            assert_eq!(
+                Axis::Extension.level(&map, "app.cursor"),
+                cursor,
+                "{chosen:?}"
+            );
+            assert_eq!(Axis::Extension.level(&map, "other"), other, "{chosen:?}");
+        }
+        assert_eq!(decide(named, "", &post(&[])), Decision::Denied);
     }
 
     #[test]

@@ -136,6 +136,9 @@ describe("PATCH /keys/{id}", () => {
     });
     expect(namespace.status).toBe(403);
     expect(namespace.error?.error.code).toBe("forbidden");
+    expect(namespace.error?.error.details?.required_scope).toBe(
+      "extension.ku-widen:read",
+    );
 
     const unchanged = await client.listKeys();
     const row = unchanged.data.data.find((k) => k.id === key.id);
@@ -163,6 +166,11 @@ describe("PATCH /keys/{id}", () => {
     expect(widened.status).toBe(403);
     expect(widened.error?.error.code).toBe("forbidden");
     expect(widened.error?.error.details?.required_scope).toBe("audit.read");
+    const typed = await manager.updateKey(target.id, {
+      type_permissions: { "*": "read" },
+    });
+    expect(typed.status).toBe(403);
+    expect(typed.error?.error.details).toEqual({ required_scope: "*:read" });
     // The witness: the same caller narrows it, and relabels it.
     const narrowed = await manager.updateKey(target.id, {
       label: "ku-managed-narrowed",

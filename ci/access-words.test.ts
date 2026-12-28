@@ -43,10 +43,17 @@ function cliPairs(name: string): Pairs {
     `pub const ${name}: \\[\\(&str, &str\\); \\d+\\] = \\[([\\s\\S]*?)\\];`,
   ).exec(source)?.[1];
   expect(body, `access.rs declares ${name}`).toBeDefined();
-  return Array.from(
+  const pairs = Array.from(
     body!.matchAll(/\(\s*"([^"]*)"\s*,\s*"([^"]*)"\s*,?\s*\)/g),
     (match): [string, string] => [match[1]!, match[2]!],
   );
+  return name === "ROWS" ? [...pairs, namespaceRow(source)] : pairs;
+}
+
+function namespaceRow(source: string): [string, string] {
+  const title = /format!\("([^"]*\{namespace\})"\)/.exec(source)?.[1];
+  expect(title, "a title for one extension namespace").toBeDefined();
+  return ["extension.{namespace}", title!];
 }
 
 function serverWords(): {
@@ -79,6 +86,7 @@ function serverWords(): {
       ],
     ),
   );
+  rows.set(...namespaceRow(source));
   return { levels, powers, rows };
 }
 
@@ -99,17 +107,13 @@ describe("the words access is read in", () => {
 
   it("are the server's, character for character", () => {
     const server = serverWords();
-    // A scope carries no extension map, so the pages draw no extension row.
-    const drawn = glossary.rows.filter(
-      ([pattern]) => !pattern.startsWith("extension "),
-    );
     expect(server.levels).toHaveLength(3);
     expect(server.powers).toHaveLength(14);
     expect(glossary.levels).toEqual(
       glossary.levels.map(([level]) => [level, server.levels.get(level)]),
     );
-    expect(drawn).toEqual(
-      drawn.map(([pattern]) => [pattern, server.rows.get(pattern)]),
+    expect(glossary.rows).toEqual(
+      glossary.rows.map(([pattern]) => [pattern, server.rows.get(pattern)]),
     );
     expect(glossary.powers).toEqual(
       glossary.powers.map(([permission]) => [

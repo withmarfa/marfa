@@ -281,7 +281,6 @@ describe("a file an archive an app sends lists as lent", () => {
     const caller = await app(
       "core.note:write edge.*:write metadata:write backups.manage",
     );
-    // No scope names an extension's namespace, so a key reads through one.
     const reader = (
       await mint(
         server,

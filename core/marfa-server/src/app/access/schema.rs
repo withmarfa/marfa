@@ -28,8 +28,18 @@ impl SchemaKind {
 /// Each item names an app the owner approved and what it holds, so it is read as the grants are.
 pub(super) const SIGN_IN_TYPE: &str = "system.connection";
 
-pub(super) fn grant(kind: &str, name: &str, level: Level) -> serde_json::Value {
-    json!({ "kind": kind, "name": name, "level": level.word() })
+pub(super) fn grant(axis: Axis, name: &str, level: Level) -> serde_json::Value {
+    json!({ "kind": axis.kind(), "name": name, "level": level.word() })
+}
+
+pub fn grant_scope(grant: &serde_json::Value) -> Option<String> {
+    let text = |field| grant.get(field).and_then(serde_json::Value::as_str);
+    let (kind, name) = (text("kind")?, text("name")?);
+    let axis = Axis::ALL.into_iter().find(|axis| axis.kind() == kind)?;
+    let level = [Level::Read, Level::Write]
+        .into_iter()
+        .find(|level| text("level") == Some(level.word()))?;
+    Some(axis.scope(name, level))
 }
 
 impl Caller {
@@ -141,7 +151,7 @@ impl Caller {
             format!("Write access to type \"{name}\" denied")
         };
         Err(Refusal::new(Code::TypeNotPermitted, message)
-            .with_detail("grant", grant("type", name, level)))
+            .with_detail("grant", grant(Axis::Type, name, level)))
     }
 
     pub fn require_edge(&self, name: &str, level: Level) -> Result<()> {
@@ -154,7 +164,7 @@ impl Caller {
         )
         .with_detail("edge_type", name)
         .with_detail("required", level.word())
-        .with_detail("grant", grant("edge_type", name, level)))
+        .with_detail("grant", grant(Axis::Edge, name, level)))
     }
 
     pub fn require_dependency(&self, name: &str, shipped: bool) -> Result<()> {
@@ -162,6 +172,33 @@ impl Caller {
             Ok(())
         } else {
             self.require_type(name, Level::Write)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_grant_a_refusal_names_reads_back_as_the_scope_that_gives_it() {
+        for (axis, name, scope) in [
+            (Axis::Type, "core.note", "core.note:write"),
+            (Axis::Edge, "about", "edge.about:write"),
+            (Axis::Extension, "app.cursor", "extension.app.cursor:write"),
+            (Axis::Extension, "my notes", "extension.*:write"),
+            (Axis::Metadata, "types", "metadata.types:write"),
+            (Axis::Profile, "email", "profile.email:write"),
+        ] {
+            let named = grant(axis, name, Level::Write);
+            assert_eq!(grant_scope(&named).as_deref(), Some(scope));
+        }
+        for unknown in [
+            json!({ "kind": "table", "name": "x", "level": "read" }),
+            json!({ "kind": "type", "name": "core.note", "level": "none" }),
+            json!({ "kind": "type", "level": "read" }),
+        ] {
+            assert_eq!(grant_scope(&unknown), None, "{unknown}");
         }
     }
 }

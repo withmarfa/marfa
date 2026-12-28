@@ -29,6 +29,10 @@ describe("the access a key holds, as the terminal prints it", () => {
       "core.task=read",
       "--edge-permission",
       "references=read",
+      "--extension-permission",
+      "*=read",
+      "--extension-permission",
+      "app.cursor=write",
       "--permission",
       "keys.mint",
       "--permission",
@@ -44,6 +48,14 @@ describe("the access a key holds, as the terminal prints it", () => {
     expect(row("core.note", "Read and Edit"), outcome.stdout).toBe(true);
     expect(row("core.task", "Read Only"), outcome.stdout).toBe(true);
     expect(row("edge.references", "Read Only"), outcome.stdout).toBe(true);
+    expect(
+      row("Details apps keep on your items", "Read Only"),
+      outcome.stdout,
+    ).toBe(true);
+    expect(
+      row("Details kept under app.cursor", "Read and Edit"),
+      outcome.stdout,
+    ).toBe(true);
     expect(lines).toContain("Powers: Make keys; Empty the trash");
     expect(outcome.stdout).toMatch(/^ {2}source /m);
     expect(outcome.stdout).toMatch(/^ {2}claims /m);

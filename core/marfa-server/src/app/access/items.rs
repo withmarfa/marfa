@@ -1,5 +1,3 @@
-use serde_json::json;
-
 use super::levers::Holding;
 use super::{Axis, Caller, Level, Permission};
 use crate::app::items::Writer;
@@ -160,7 +158,7 @@ impl Caller {
         )
         .with_detail(
             "grant",
-            json!({ "kind": "extension", "name": namespace, "level": level.word() }),
+            super::schema::grant(Axis::Extension, namespace, level),
         ))
     }
 

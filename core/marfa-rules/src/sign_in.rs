@@ -1,7 +1,7 @@
 //! What a sign-in asks the server for.
 
 /// What `marfa login` asks for when no scope is named.
-pub const OWNER_SCOPES: [&str; 26] = [
+pub const OWNER_SCOPES: [&str; 28] = [
     "offline_access",
     "*:read",
     "*:write",
@@ -9,6 +9,8 @@ pub const OWNER_SCOPES: [&str; 26] = [
     "app.*:write",
     "edge.*:read",
     "edge.*:write",
+    "extension.*:read",
+    "extension.*:write",
     "metadata:read",
     "metadata:write",
     "profile:read",

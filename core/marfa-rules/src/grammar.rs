@@ -26,13 +26,19 @@ pub fn type_pattern(name: &str) -> Result<bool, RuleError> {
     if segments.len() < 2 || !segments.iter().all(|part| segment(part)) {
         return Ok(false);
     }
-    Ok(match segments[0] {
-        "app" => segments.len() == 3,
-        "core" | "system" | "user" | "marfa" | COMMON_ROOT => true,
-        root => !crate::builtin::reserved_type_roots()?
-            .iter()
-            .any(|reserved| reserved == root),
-    })
+    Ok(holds_types(segments[0]) && (segments[0] != "app" || segments.len() == 3))
+}
+
+fn holds_types(root: &str) -> bool {
+    matches!(
+        root,
+        "app" | "core" | "system" | "user" | "marfa" | COMMON_ROOT
+    ) || !crate::builtin::RESERVED_TYPE_ROOTS.contains(&root)
+}
+
+/// Whether a type map may name it: `*`, a type identifier, or a wildcard over a root a type can take.
+pub fn type_map_name(name: &str) -> Result<bool, RuleError> {
+    Ok(name == "*" || (type_pattern(name)? && name.split('.').next().is_some_and(holds_types)))
 }
 
 pub fn type_id(name: &str) -> Result<bool, RuleError> {
@@ -73,6 +79,45 @@ mod tests {
         }
         assert_eq!(type_id("common.ticket"), Ok(true));
         assert_eq!(type_id("common.*"), Ok(false));
+    }
+
+    #[test]
+    fn a_type_map_names_only_what_an_item_type_can_match() {
+        for name in [
+            "*",
+            "core.note",
+            "core.media.*",
+            "system.*",
+            "app.*",
+            "app.acme.*",
+            "app.acme.widget",
+            "common.*",
+            "user.nothing-here",
+            "acme.*",
+        ] {
+            assert_eq!(type_map_name(name), Ok(true), "{name}");
+        }
+        for name in [
+            "",
+            "note",
+            "write",
+            "Core.Note",
+            "core.*.x",
+            "**",
+            "app.acme",
+            "app.cursor notes",
+            "extension app.cursor",
+            "edge.x",
+            "edge.*",
+            "extension.*",
+            "extension.app.cursor",
+            "keys.*",
+            "space.*",
+            "profile.name",
+            "metadata",
+        ] {
+            assert_eq!(type_map_name(name), Ok(false), "{name}");
+        }
     }
 
     #[test]

@@ -222,6 +222,20 @@ When two access tokens of one app that hold the same scopes open a copy stream, 
 
 **Tests:** `compliance/reach-order.test.ts › is the same for the access tokens an app holds before and after a refresh, and differs for another app`.
 
+### `reach/per-app-extension-reads`
+
+When two access tokens of one app whose scopes read different extension namespaces each open a copy stream, the server MUST give them different reaches.
+
+**Reason:** the working copy filled under one holds extension data the other may not read, or lacks data it may.
+
+**Tests:** `compliance/extension-scopes.test.ts › differs once the app's extension reads widen or narrow, and is the same where only extension writes differ`.
+
+### `reach/per-app-extension-writes`
+
+When two access tokens of one app whose scopes differ only in which extension namespaces they write each open a copy stream, the server MUST give them one reach.
+
+**Tests:** `compliance/extension-scopes.test.ts › differs once the app's extension reads widen or narrow, and is the same where only extension writes differ`.
+
 ### `reach/moves-type-reach`
 
 When a key's read reach over item types narrows or widens, the server MUST give the key a different reach.

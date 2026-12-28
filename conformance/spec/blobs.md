@@ -566,19 +566,19 @@ While the from item of an edge is in the bin, the server MUST go on serving a wo
 
 ### `blobs/lend-extension`
 
-While a working key may read an extension namespace by its extension map and may read the type of the item it sits on, in any lifecycle state, the server MUST serve it each blob the namespace references through a reference that lends, on `GET /blobs/{hash}`, `HEAD /blobs/{hash}`, `GET /blobs/{hash}/url` and `GET /blobs/{hash}/copies`.
+While a working key or an app's access token may read an extension namespace by its extension map and may read the type of the item it sits on, in any lifecycle state, the server MUST serve it each blob the namespace references through a reference that lends, on `GET /blobs/{hash}`, `HEAD /blobs/{hash}`, `GET /blobs/{hash}/url` and `GET /blobs/{hash}/copies`.
 
 **Reason:** otherwise no working credential can read a blob named only in an extension, and a working key's export archive would leave its bytes out.
 
-**Tests:** `compliance/blob-reach.test.ts › serves a blob named only in an extension to a key that reads the namespace, and to no other`, `› serves a blob an extension names through an item in the bin, and stops once the item is purged`.
+**Tests:** `compliance/blob-reach.test.ts › serves a blob named only in an extension to a key that reads the namespace, and to no other`, `› serves a blob an extension names through an item in the bin, and stops once the item is purged`, `compliance/blob-reach-app.test.ts › serves a blob named only in an extension to an app that reads the namespace and the item, and to no other`.
 
 ### `blobs/lend-extension-unread`
 
 If a working key or an app's access token lacking `blobs.manage` may not read an extension namespace by its extension map, or may not read the type of the item it sits on, then the server MUST answer `404 blob_not_found` for a blob that only that namespace references.
 
-**Reason:** a key's label names no namespace, and an app holds no extension map, since no scope names a namespace (`keys-and-oauth/extension-map-only` and `keys-and-oauth/app-no-namespace`).
+**Reason:** a key's label names no namespace, and an app reaches one only through a scope that names it or every namespace (`keys-and-oauth/extension-map-only` and `keys-and-oauth/extension-scope`).
 
-**Tests:** `compliance/blob-reach.test.ts › serves a blob named only in an extension to a key that reads the namespace, and to no other`, `› does not serve a blob an extension names to a key whose label is the namespace and whose extension map does not reach it`, `compliance/blob-reach-app.test.ts › is not served a blob named only in an extension, since no scope reaches a namespace`.
+**Tests:** `compliance/blob-reach.test.ts › serves a blob named only in an extension to a key that reads the namespace, and to no other`, `› does not serve a blob an extension names to a key whose label is the namespace and whose extension map does not reach it`, `compliance/blob-reach-app.test.ts › is not served a blob named only in an extension without a scope for the namespace`, `› serves a blob named only in an extension to an app that reads the namespace and the item, and to no other`.
 
 ### `blobs/lend-copy-edges`
 
@@ -658,9 +658,9 @@ When a working key or an app's access token writes an edge's properties through 
 
 ### `blobs/proof-extension`
 
-When a working key writes an extension namespace through `PUT /items/{id}/extensions/{namespace}` and names a digest the namespace did not name before, the server MUST make the reference lend if and only if the credential had uploaded the bytes or could read the blob as it wrote.
+When a working key or an app's access token writes an extension namespace through `PUT /items/{id}/extensions/{namespace}` and names a digest the namespace did not name before, the server MUST make the reference lend if and only if the credential had uploaded the bytes or could read the blob as it wrote.
 
-**Tests:** `compliance/blob-reach.test.ts › lends through an edge or an extension only a digest its writer proved`.
+**Tests:** `compliance/blob-reach.test.ts › lends through an edge or an extension only a digest its writer proved`, `compliance/blob-reach-app.test.ts › lends through an extension only a digest the app proved`.
 
 ### `blobs/proof-dead-stays`
 
@@ -778,9 +778,9 @@ When a working key sends `GET /export?format=archive`, the server MUST list on e
 
 ### `blobs/export-line-extensions`
 
-When a working key sends `GET /export?format=archive`, the server MUST list on each item line, in `lending_extensions`, each extension namespace of the line that holds a digest that lends, with those digests, and no namespace that lends none.
+When a working key or an app's access token sends `GET /export?format=archive`, the server MUST list on each item line, in `lending_extensions`, each extension namespace of the line that holds a digest that lends, with those digests, and no namespace that lends none.
 
-**Tests:** `compliance/blob-reach.test.ts › writes on each export line the digests that lend, and no namespace that lends none`.
+**Tests:** `compliance/blob-reach.test.ts › writes on each export line the digests that lend, and no namespace that lends none`, `compliance/blob-reach-app.test.ts › lists on an app's export line the digests that lend under the namespaces it reads`.
 
 ### `blobs/export-edge-line-lending`
 

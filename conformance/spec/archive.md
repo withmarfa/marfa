@@ -512,9 +512,9 @@ When the credential requesting `GET /export?format=archive` holds `connectors.ma
 
 When a credential sends `GET /export?format=archive`, the server MUST write an `app_vendor` line in `instance.ndjson.gz` for each vendor an app or the owner holds where the credential reads the vendor's wildcard `app.<vendor>.*` or a type then registered under it, both when the export selects the line and when it sends it, with its `vendor`, `client_id` (`null` while the owner holds it), `software_id` (`null` where it is bound to none) and `claimed_at`, and count them in the manifest's `app_vendor_count`.
 
-**Reason:** a type map entry for the bare name `app.<vendor>` is no wildcard and names no type under it, so it neither carries a binding nor masks a wildcard that reads the vendor. At send, the types registered then decide, so a binding whose only readable type was removed meanwhile is not sent.
+**Reason:** a type map entry for a type under `app.<vendor>` that nothing registers is no wildcard and reads no type there, so it neither carries a binding nor masks a wildcard that reads the vendor. At send, the types registered then decide, so a binding whose only readable type was removed meanwhile is not sent.
 
-**Tests:** `compliance/app-vendors.test.ts › carries each vendor binding to a credential that reads the vendor, and none to one that does not`, `› decides a binding on the vendor's wildcard, never on an entry for the bare namespace`, `› ends an export whose credential reads no type under a vendor by the time it sends the vendor's binding`.
+**Tests:** `compliance/app-vendors.test.ts › carries each vendor binding to a credential that reads the vendor, and none to one that does not`, `› decides a binding on the vendor's wildcard, never on an entry for a type nothing registers under it`, `› ends an export whose credential reads no type under a vendor by the time it sends the vendor's binding`.
 
 ### `archive/restore-app-vendor`
 

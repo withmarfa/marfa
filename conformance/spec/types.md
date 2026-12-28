@@ -64,7 +64,7 @@ If an item write, or a listing filter whose credential's type map reads the name
 
 ### `types/id-reserved-scope-root`
 
-If a type identifier's first segment is `schema`, `keys`, `items`, `webhooks`, `config`, `audit`, `grants`, `instance`, `connectors`, `blobs`, `backups`, `sign_ins`, `content`, `metadata`, `edge`, `profile` or `space`, then the server MUST refuse it as `types/id-malformed` refuses an identifier the grammar refuses.
+If a type identifier's first segment is `schema`, `keys`, `items`, `webhooks`, `config`, `audit`, `grants`, `instance`, `connectors`, `blobs`, `backups`, `sign_ins`, `content`, `metadata`, `edge`, `extension`, `profile` or `space`, then the server MUST refuse it as `types/id-malformed` refuses an identifier the grammar refuses.
 
 **Reason:** each heads a permission or scope family, so a type under it could be written and never granted.
 

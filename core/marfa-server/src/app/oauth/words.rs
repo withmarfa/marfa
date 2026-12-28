@@ -279,6 +279,7 @@ pub fn title(reach: Reach, pattern: &str, label: Option<&str>) -> String {
         (Reach::Type, "app.*") => Some("Every app’s own data"),
         (Reach::Content, _) => Some("Your content"),
         (Reach::Edge, "edge.*") => Some("Links between items"),
+        (Reach::Extension, "extension.*") => Some("Details apps keep on your items"),
         (Reach::Metadata, "metadata") => Some("Definitions on your server"),
         (Reach::Metadata, "metadata.types") => Some("Custom data types"),
         (Reach::Metadata, "metadata.edge_types") => Some("Custom relationship types"),
@@ -305,7 +306,26 @@ pub fn title(reach: Reach, pattern: &str, label: Option<&str>) -> String {
         (Reach::Edge, Some(root)) => {
             format!("Links under {}", root.strip_prefix("edge.").unwrap_or(root))
         }
+        (Reach::Extension, _) => {
+            let namespace = namespace_of(pattern);
+            format!("Details kept under {namespace}")
+        }
         _ => pattern.to_string(),
+    }
+}
+
+fn namespace_of(pattern: &str) -> &str {
+    pattern.strip_prefix("extension.").unwrap_or(pattern)
+}
+
+pub fn included_line(wider: &str, whole: &[&str], reading: &[&str]) -> String {
+    let (at, reads_at) = (whole.join(" or "), reading.join(" or "));
+    match (whole, reading) {
+        (_, []) => format!("Included in “{wider}” when that’s {at}."),
+        ([], _) => format!("Reading is included in “{wider}” when that’s {reads_at}."),
+        _ => format!(
+            "Included in “{wider}” when that’s {at}, and only reading when that’s {reads_at}."
+        ),
     }
 }
 
@@ -357,6 +377,23 @@ pub fn description(row: &LevelRow) -> Option<String> {
         });
     }
     match (row.reach, row.pattern.as_str()) {
+        (Reach::Extension, pattern) => {
+            let (verb, needs) = if writes {
+                (
+                    "Read, change and delete",
+                    "Needs the same access to the item.",
+                )
+            } else {
+                ("Read", "Needs access to the item.")
+            };
+            let kept = match namespace_of(pattern) {
+                "*" => "details any app keeps on your items".to_string(),
+                namespace => {
+                    format!("details kept on your items under {namespace}, whoever added them")
+                }
+            };
+            return Some(format!("{verb} {kept}. {needs}"));
+        }
         (Reach::Type, "app.*") => {
             return Some(format!("{verb} what other apps keep for themselves"));
         }
@@ -429,14 +466,6 @@ pub fn gives(
     (verb, object)
 }
 
-pub fn extension_gives(name: &str, level: Level) -> (&'static str, String) {
-    let object = match name {
-        "*" => "every extension".to_string(),
-        _ => format!("the {name} extension"),
-    };
-    (reads(level), object)
-}
-
 fn reads(level: Level) -> &'static str {
     if level == Level::Write {
         "Read and edit"
@@ -449,7 +478,7 @@ pub fn symbol(reach: Reach) -> &'static str {
     match reach {
         Reach::Edge => "link",
         Reach::Profile => "person",
-        Reach::Type | Reach::Content | Reach::Metadata => "items",
+        Reach::Type | Reach::Content | Reach::Extension | Reach::Metadata => "items",
     }
 }
 
@@ -495,6 +524,32 @@ mod tests {
             read_only_line(&[Permission::AuditRead]),
             "Read Only is the activity log."
         );
+    }
+
+    #[test]
+    fn an_extension_is_titled_and_summed_up_as_details_an_app_keeps() {
+        for (pattern, titled, given) in [
+            (
+                "extension.*",
+                "Details apps keep on your items",
+                "details apps keep on your items",
+            ),
+            (
+                "extension.app.cursor",
+                "Details kept under app.cursor",
+                "details kept under app.cursor",
+            ),
+        ] {
+            assert_eq!(title(Reach::Extension, pattern, None), titled);
+            assert_eq!(
+                gives(Reach::Extension, pattern, None, Level::Write),
+                ("Read and edit", given.to_string())
+            );
+            assert_eq!(
+                gives(Reach::Extension, pattern, None, Level::Read),
+                ("Read", given.to_string())
+            );
+        }
     }
 
     #[test]
