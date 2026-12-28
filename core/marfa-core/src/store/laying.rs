@@ -246,7 +246,7 @@ pub fn lay_waiting_writes_over(
     upsert_item(conn, &item.as_wire(), Some(&tags), &indexing(&item.r#type))
 }
 
-fn retain_edit_fields(body: &mut Value, fields: &HashSet<EditField>) {
+pub(super) fn retain_edit_fields(body: &mut Value, fields: &HashSet<EditField>) {
     if let Some(body) = body.as_object_mut() {
         body.retain(|key, _| {
             matches!(
@@ -277,6 +277,78 @@ fn retain_cleared(body: &mut Map<String, Value>, keep: impl Fn(&str) -> bool) {
             body.shift_remove("clear_properties");
         }
     }
+}
+
+pub(crate) fn lay_item_edit(
+    conn: &Connection,
+    item: &mut Item,
+    payload: &Value,
+    base_version: Option<i64>,
+    read: Option<&Value>,
+) -> Result<(), CoreError> {
+    let read = read
+        .and_then(|read| read.get("properties"))
+        .and_then(Value::as_object);
+    // A body that asks for a conflicted copy names the whole item, of which the edit changed what it read.
+    let copy = payload.get("conflicted_copy_of").is_some();
+    let whole = copy || replaces_properties(payload);
+    // `queue-and-verdicts/laid-update-unchanged`
+    let over_its_base = base_version == Some(item.version);
+    let sent_back = |key: &str, sent: &Value| {
+        !whole
+            && !over_its_base
+            && read
+                .and_then(|read| read.get(key))
+                .is_some_and(|was| same(was, sent))
+    };
+    if let Some(Value::Object(properties)) = payload.get("properties") {
+        let mut properties = properties.clone();
+        if let Some(read) = read.filter(|_| copy) {
+            properties.retain(|key, _| read.contains_key(key));
+        }
+        properties.retain(|key, sent| !sent_back(key, sent));
+        let properties = &properties;
+        if let Some(read) = read.filter(|_| whole) {
+            lay_changes(&mut item.properties, properties, read);
+            if over_its_base {
+                item.properties = in_sent_order(&item.properties, properties);
+            }
+        } else {
+            let projected = if properties.values().any(Value::is_null) {
+                crate::catalog::load(conn)?.projected_properties(
+                    payload
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&item.r#type),
+                    properties,
+                    replaces_properties(payload),
+                )
+            } else {
+                properties.clone()
+            };
+            item.properties.extend(projected);
+        }
+    }
+    for name in cleared(payload) {
+        if !sent_back(name, &Value::Null) {
+            item.properties.shift_remove(name);
+        }
+    }
+    if let Some(Value::String(key)) = payload.get("source_id") {
+        item.source_id = Some(key.clone());
+    }
+    if payload.get("retype") == Some(&Value::Bool(true))
+        && let Some(Value::String(r#type)) = payload.get("type")
+    {
+        item.r#type = r#type.clone();
+    }
+    if let Some(tier) = payload.get("tier").and_then(Value::as_str) {
+        item.tier = Tier::parse_wire(Some(tier))?;
+    }
+    if let Some(occurred_at) = payload.get("occurred_at").and_then(Value::as_str) {
+        item.occurred_at = marfa_rules::time::projected(occurred_at);
+    }
+    Ok(())
 }
 
 pub(super) fn lay_write(
@@ -325,70 +397,7 @@ pub(super) fn lay_write(
                 item.capture_longitude = draft.capture_longitude;
             }
         }
-        WriteKind::UpdateItem => {
-            let read = read
-                .and_then(|read| read.get("properties"))
-                .and_then(Value::as_object);
-            // A body that asks for a conflicted copy names the whole item, of which the edit changed what it read.
-            let copy = payload.get("conflicted_copy_of").is_some();
-            let whole = copy || replaces_properties(payload);
-            // `queue-and-verdicts/laid-update-unchanged`
-            let over_its_base = row.base_version == Some(item.version);
-            let sent_back = |key: &str, sent: &Value| {
-                !whole
-                    && !over_its_base
-                    && read
-                        .and_then(|read| read.get(key))
-                        .is_some_and(|was| same(was, sent))
-            };
-            if let Some(Value::Object(properties)) = payload.get("properties") {
-                let mut properties = properties.clone();
-                if let Some(read) = read.filter(|_| copy) {
-                    properties.retain(|key, _| read.contains_key(key));
-                }
-                properties.retain(|key, sent| !sent_back(key, sent));
-                let properties = &properties;
-                if let Some(read) = read.filter(|_| whole) {
-                    lay_changes(&mut item.properties, properties, read);
-                    if over_its_base {
-                        item.properties = in_sent_order(&item.properties, properties);
-                    }
-                } else {
-                    let projected = if properties.values().any(Value::is_null) {
-                        crate::catalog::load(conn)?.projected_properties(
-                            payload
-                                .get("type")
-                                .and_then(Value::as_str)
-                                .unwrap_or(&item.r#type),
-                            properties,
-                            replaces_properties(payload),
-                        )
-                    } else {
-                        properties.clone()
-                    };
-                    item.properties.extend(projected);
-                }
-            }
-            for name in cleared(payload) {
-                if !sent_back(name, &Value::Null) {
-                    item.properties.shift_remove(name);
-                }
-            }
-            if let Some(Value::String(key)) = payload.get("source_id") {
-                item.source_id = Some(key.clone());
-            }
-            if payload.get("retype") == Some(&Value::Bool(true))
-                && let Some(Value::String(r#type)) = payload.get("type")
-            {
-                item.r#type = r#type.clone();
-            }
-            if let Some(tier) = payload.get("tier").and_then(Value::as_str) {
-                item.tier = Tier::parse_wire(Some(tier))?;
-            }
-            if let Some(occurred_at) = payload.get("occurred_at").and_then(Value::as_str) {
-                item.occurred_at = marfa_rules::time::projected(occurred_at);
-            }
-        }
+        WriteKind::UpdateItem => lay_item_edit(conn, item, payload, row.base_version, read)?,
         // `queue-and-verdicts/laid-transition-from`
         WriteKind::TransitionItem => {
             let from = payload.get("from").and_then(Value::as_str);
@@ -747,7 +756,7 @@ pub(crate) fn follow_to_copy(conn: &Connection, id: &str, copy: &str) -> Result<
 }
 
 /// Only edits never sent: a sent body is fixed by the key it went under, and
-/// a changed one is refused as that key reused. Nor one whose body asks for a conflicted copy, which names no base.
+/// a changed one is refused as that key reused. Nor one whose body asks for a conflicted copy, which names no base, or one laid on the server's item, which keeps the base its release proves.
 pub fn edits_behind(
     conn: &Connection,
     answered: &QueuedWrite,
@@ -774,7 +783,7 @@ pub fn unsent_writes_behind(
           WHERE kind = ?1 AND {column} = ?2 AND sent = 0
             AND (verdict IS NULL OR verdict = ?3)
             AND seq > (SELECT seq FROM queue WHERE id = ?4)
-            AND id NOT IN (SELECT write_id FROM recoveries WHERE phase = 'copy')
+            AND id NOT IN (SELECT write_id FROM recoveries WHERE phase IN ('copy', 'merge'))
           ORDER BY seq"
     ))?;
     let behind = statement

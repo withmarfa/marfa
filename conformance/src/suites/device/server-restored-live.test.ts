@@ -9,6 +9,7 @@ import { ownerOf } from "../../utils/backups.js";
 import { controlRequest } from "../../utils/control-request.js";
 import { Gate } from "../../utils/device-faults.js";
 import { DAY_MS } from "../../utils/moved-clock.js";
+import { collectUntil, withStream } from "../../utils/stream.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { pollUntil } from "../../utils/wait.js";
 import {
@@ -1876,6 +1877,56 @@ describe("a write a restored server lost, released after another writer changed 
       expect(value(await w.device.get(held.id)).properties.title).toBe(
         "after the backup",
       );
+    },
+  );
+
+  // The server's clock moves on and its log loses events, which a second
+  // run against the same image could not undo.
+  it(
+    "puts back an edit the stream showed where another writer moved the item on after the restore and the log starts right after the copy's cursor, when the copy is filled again",
+    { retry: 0, timeout: TIMEOUT },
+    async ({ signal }) => {
+      const w = await world("restored-aged-gap");
+      const held = await note(w.client(), "before the backup");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(
+        await w.device.update(held.id, {
+          properties: { title: "after the backup" },
+          version: held.version,
+        }),
+      );
+      expect((await sent(w.device)).answered).toBe(1);
+      for (const n of [1, 2, 3]) await note(w.client(), `lost ${String(n)}`);
+      const cursor = value(await w.device.catchUp()).cursor;
+
+      await w.restore(image);
+      const edited = await w.client().updateItem(held.id, {
+        properties: { title: "theirs" },
+        version: held.version,
+      });
+      expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+      // The edit and the three notes it writes bring the log to the copy's cursor again.
+      await ageLogPast(w, image, String(Number(cursor) - 1), signal);
+      const next = await withStream(
+        w.upstream(),
+        w.original.workingKey,
+        { lastEventId: cursor },
+        (stream) =>
+          collectUntil(
+            stream,
+            (seen) => seen.length > 1,
+            "the event after the cursor",
+            signal,
+          ),
+      );
+      expect(next.events[1]?.event).toBe("item.created");
+
+      value(await w.device.refill());
+      expect(await keptBlocked(w.device)).toContainEqual([
+        "update_item",
+        held.id,
+      ]);
     },
   );
 

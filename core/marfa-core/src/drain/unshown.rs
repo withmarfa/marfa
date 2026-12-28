@@ -52,7 +52,10 @@ pub(super) fn place(
     if !covers_shown(conn, id, stands, held)? {
         return unshown.name_in(conn, id);
     }
-    store::restored::forget_recovery(conn, id)?;
+    // `device/restored-release-merge`: an edit a restore keeps is still released on the base its answers prove.
+    if !store::restored::kept_otherwise(conn, id)? {
+        store::restored::forget_recovery(conn, id)?;
+    }
     store::note_exact_unshown(conn, id, false)?;
     store::move_edit_printed(
         conn,

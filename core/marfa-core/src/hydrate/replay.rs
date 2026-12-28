@@ -63,14 +63,14 @@ pub(super) fn replayed(core: &Core, http: &Http, head: &str, stop: &AtomicBool) 
     )
 }
 
-/// The rows of the events that name an item or an edge asked about, for a copy that holds its cursor. A catch-up can start from that cursor again, so only the transaction that replaces it may record them.
+/// Whether every event could be read, and the rows of those that name an item or an edge asked about, for a copy that holds its cursor. A catch-up can start from that cursor again, so only the transaction that replaces it may record them.
 pub(super) fn logged_since(
     core: &Core,
     http: &Http,
     position: LogPosition,
     head: &str,
     stop: &AtomicBool,
-) -> Result<std::result::Result<Vec<CarriedRow>, HydrateRestart>> {
+) -> Result<std::result::Result<(bool, Vec<CarriedRow>), HydrateRestart>> {
     let asked = store::restored::asked_of_the_log(&*core.conn()?)?;
     let mut rows = Vec::new();
     let read = read_on(core, http, position, head, stop, &mut |kind, payload, _| {
@@ -79,7 +79,7 @@ pub(super) fn logged_since(
         }
         Ok(())
     })?;
-    Ok(read.map(|_| rows))
+    Ok(read.map(|whole| (whole, rows)))
 }
 
 /// The items purged between the last event a folder's copy took and `head`. `None` where the log does not show every event between them.

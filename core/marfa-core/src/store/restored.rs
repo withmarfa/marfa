@@ -38,6 +38,18 @@ pub(crate) enum Base {
     Unproven,
 }
 
+impl Base {
+    pub(crate) fn proven(&self) -> Option<(i64, &str)> {
+        match self {
+            Base::Proven {
+                version,
+                fingerprint,
+            } => Some((*version, fingerprint)),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Receipt {
     pub(crate) write_id: String,
@@ -391,11 +403,42 @@ fn take_event(
     let_go_of_old_events(conn, now)
 }
 
+/// Takes each edge a fill brought as an event of a sent write to it that waits for its answer: the write's own is behind the cursor the fill left, and an edge has no history to show it.
+pub(crate) fn take_filled_edges(conn: &Connection) -> Result<(), CoreError> {
+    let waiting: Vec<String> = conn
+        .prepare_cached(&format!(
+            "SELECT DISTINCT edge_id FROM queue WHERE edge_id IS NOT NULL AND sent = 1 AND {WAITING}"
+        ))?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for id in waiting {
+        if let Some(edge) = beneath_edge(conn, &id)? {
+            take_event(
+                conn,
+                &Taken {
+                    subject: Subject::Edge,
+                    id: &id,
+                    created_at: Some(&edge.created_at),
+                    version: edge.version,
+                    fingerprint: Some(&edge.fingerprint()),
+                },
+                None,
+                false,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 // A create under a natural key can land on an item of another ID, which only the key tells.
 const KEYED_CREATES: &str = "SELECT payload ->> 'source_id' FROM queue INDEXED BY queue_sent_seq
   WHERE last_sent_seq > 0 AND sent = 1 AND kind = 'create_item'";
 
-/// Finds a sent write to the row `?1` that waits for its answer, or a create under its `source_id`, `?2`.
+// An edit sent to be kept as a conflicted copy names the item it was made of, and the copy's ID in its body.
+const COPIES_SENT: &str = "SELECT payload ->> 'id' FROM queue INDEXED BY queue_sent_seq
+  WHERE last_sent_seq > 0 AND sent = 1 AND kind = 'update_item'";
+
+/// Finds a sent write to the row `?1` that waits for its answer, one that makes it, or a create under its `source_id`, `?2`.
 pub(super) fn sent_write_waiting(subject: Subject) -> String {
     let column = match subject {
         Subject::Item => "item_id",
@@ -405,6 +448,7 @@ pub(super) fn sent_write_waiting(subject: Subject) -> String {
         "SELECT 1 FROM queue WHERE {column} = ?1 AND sent = 1 AND {WAITING}
          UNION ALL {KEYED_CREATES} AND {WAITING}
            AND ?2 IS NOT NULL AND payload ->> 'source_id' = ?2
+         UNION ALL {COPIES_SENT} AND {WAITING} AND payload ->> 'id' = ?1
          LIMIT 1"
     )
 }
@@ -793,6 +837,9 @@ fn row_seen(
     }
     if row.subject == Subject::Item {
         judge_after(conn, &row.id, gone)?;
+        if gone {
+            copy_purged(conn, &row.id)?;
+        }
     }
     for receipt in shown_to(conn, row, life, whole_log)? {
         if receipt.removal {
@@ -863,7 +910,8 @@ pub(crate) fn asked_of_the_log(conn: &Connection) -> Result<HashSet<String>, Cor
             "SELECT id FROM answer_receipts WHERE seen = 0
              UNION SELECT coalesce(edge_id, item_id) FROM queue
               WHERE sent = 1 AND {WAITING} AND kind NOT IN ('write_rows', 'undo_rows')
-             UNION {KEYED_CREATES} AND {WAITING}"
+             UNION {KEYED_CREATES} AND {WAITING}
+             UNION {COPIES_SENT} AND {WAITING}"
         ))?
         .query_map([], |row| row.get(0))?
         .filter_map(Result::transpose)
@@ -1113,7 +1161,7 @@ pub(crate) fn mark_seen(conn: &Connection, write_id: &str) -> Result<(), CoreErr
     Ok(())
 }
 
-/// An edge write a later write of this device to the same edge followed is held where that one is, so only the latest is read (`device/lost-edge-write`).
+/// An edge write a later write of this device was made from is held where that one is, so only the latest is read (`device/lost-edge-write`). In a folder, and where the later one's base is unproven, any later write to the edge tells.
 pub(crate) fn edge_write_followed(conn: &Connection, receipt: &Receipt) -> Result<bool, CoreError> {
     if receipt.subject != Subject::Edge {
         return Ok(false);
@@ -1123,10 +1171,19 @@ pub(crate) fn edge_write_followed(conn: &Connection, receipt: &Receipt) -> Resul
             "SELECT 1 FROM answer_receipts
               WHERE subject = 'edge' AND id = ?1 AND write_id <> ?2
                 AND (answered_at > ?3 OR (answered_at = ?3 AND write_id > ?2))
+                AND (?4 OR base IS NOT 'proven'
+                     OR (base_version = ?5 AND base_fingerprint = ?6))
               LIMIT 1",
         )?
         .query_row(
-            params![receipt.id, receipt.write_id, receipt.answered_at],
+            params![
+                receipt.id,
+                receipt.write_id,
+                receipt.answered_at,
+                in_folder(conn)?,
+                receipt.version,
+                receipt.fingerprint
+            ],
             |_| Ok(()),
         )
         .optional()?
@@ -1214,6 +1271,199 @@ fn receipts_where(
         .collect()
 }
 
+/// A kept answer, with what the write sent and the conflicted copy the server kept it as, if any.
+pub(crate) struct Answer {
+    pub(crate) receipt: Receipt,
+    pub(crate) body: serde_json::Value,
+    pub(crate) copy_id: Option<String>,
+}
+
+/// This device's kept answers to one row, a removal included, earliest first, each edit cut to what no later write of this device changed, answered or not.
+pub(crate) fn answers_to(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+) -> Result<Vec<Answer>, CoreError> {
+    let mut answers = Vec::new();
+    for receipt in receipts_where(
+        conn,
+        "WHERE subject = ?1 AND id = ?2 AND kind IS NOT NULL ORDER BY answered_at, write_id",
+        params![subject_name(subject), id],
+    )? {
+        let (body, copy_id): (Option<String>, Option<String>) = conn.query_row_cached(
+            "SELECT body, conflicted_copy_id FROM answer_receipts WHERE write_id = ?1",
+            [&receipt.write_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        answers.push(Answer {
+            receipt,
+            body: serde_json::from_str(body.as_deref().unwrap_or("{}"))?,
+            copy_id,
+        });
+    }
+    let waiting = waiting_edits(conn, subject, id)?;
+    let mut later = HashSet::new();
+    // An edit kept as a conflicted copy changed another item.
+    for answer in answers
+        .iter_mut()
+        .rev()
+        .filter(|answer| answer.copy_id.is_none())
+    {
+        if let Some(
+            kind @ (WriteKind::CreateItem | WriteKind::UpdateItem | WriteKind::UpdateEdge),
+        ) = answer.receipt.kind
+        {
+            let named = super::covered::fields_named(kind, &answer.body);
+            let mut left: HashSet<_> = named.difference(&later).cloned().collect();
+            // Judged for each answer: an offer released since is answered last, though queued before what the person typed.
+            for (write, typed) in &waiting {
+                left.retain(|field| *write < answer.receipt.write_id || !typed.contains(field));
+            }
+            super::laying::retain_edit_fields(&mut answer.body, &left);
+            later.extend(named);
+        }
+    }
+    Ok(answers)
+}
+
+/// The person's own edits of the row that wait, each with what it names, earliest first. A whole edit says nothing of what it changes, and one a comparison queued is no later work of theirs.
+fn waiting_edits(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+) -> Result<Vec<(String, HashSet<super::covered::EditField>)>, CoreError> {
+    let rows = match subject {
+        Subject::Item => super::queue::waiting_writes_for_item(conn, id)?,
+        Subject::Edge => super::queue::waiting_writes_for_edge(conn, id)?,
+    };
+    let mut edits = Vec::new();
+    for row in rows {
+        if matches!(row.kind, WriteKind::UpdateItem | WriteKind::UpdateEdge)
+            && !super::laying::replaces_properties(&row.body)
+            && recovery(conn, &row.id)?.is_none()
+        {
+            let named = super::covered::fields_named(row.kind, &row.body);
+            edits.push((row.id, named));
+        }
+    }
+    Ok(edits)
+}
+
+const META_UNSHOWN: &str = "restore_check_unshown";
+
+/// Names each answer to a row a comparison put back: the write it queued holds what they changed, so no later comparison offers it again.
+const PUT_BACK: &str = "restore_put_back/";
+
+/// The answers a comparison judges by themselves: those no event has shown and, once a restore is found, those at or after the version of the row set aside, which can hold another client's content there.
+pub(crate) fn answers_judged(
+    conn: &Connection,
+    restored: bool,
+) -> Result<Vec<(Subject, String, String)>, CoreError> {
+    conn.prepare_cached(&format!(
+        "SELECT subject, id, write_id FROM answer_receipts
+          WHERE removal = 0 AND fingerprint IS NOT NULL AND NOT {WAITING_FOR_ITEM}
+            AND NOT EXISTS (SELECT 1 FROM meta WHERE key = '{PUT_BACK}' || write_id)
+            AND (seen = 0
+                 OR (?1 AND EXISTS (SELECT 1 FROM held_back h
+                                     WHERE h.subject = answer_receipts.subject
+                                       AND h.id = answer_receipts.id
+                                       AND (h.subject = 'edge'
+                                            OR h.row ->> 'version' <= answer_receipts.version))))
+          ORDER BY subject, id"
+    ))?
+    .query_map([restored], |row| {
+        Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?))
+    })?
+    .map(|row| {
+        let (subject, id, write) = row?;
+        Ok((subject_named(&subject)?, id, write))
+    })
+    .collect()
+}
+
+/// Says from when an answer no event has shown is one the log lacks: those given before `asked`, where the log was read whole from a proven position after it. A fill that begins before an earlier one was compared adds to what that one's log showed.
+pub(crate) fn log_read(conn: &Connection, asked: Option<i64>) -> Result<(), CoreError> {
+    let passed = super::meta_get(conn, META_CHECKING)?.is_some()
+        && super::meta_get(conn, META_UNSHOWN)?.is_none();
+    match asked.filter(|_| !passed) {
+        Some(asked) => super::meta_set(conn, META_UNSHOWN, &asked.to_string()),
+        None => super::meta_delete(conn, META_UNSHOWN),
+    }
+}
+
+/// An unseen answer given before this is one the server's log lacks (`log_read`).
+pub(crate) fn unshown_before(conn: &Connection) -> Result<i64, CoreError> {
+    millis(conn, META_UNSHOWN)
+}
+
+/// `note_put_back`, for the creates that named this key, whatever item they landed on.
+pub(crate) fn note_create_put_back(
+    conn: &Connection,
+    source: &str,
+    source_id: &str,
+) -> Result<(), CoreError> {
+    conn.execute_cached(
+        "INSERT OR REPLACE INTO meta (key, value)
+         SELECT ?1 || write_id, 'true' FROM answer_receipts
+          WHERE kind = 'create_item' AND body ->> 'source_id' = ?3
+            AND coalesce(body ->> 'source', ?4) = ?2",
+        [PUT_BACK, source, source_id, crate::model::UNGIVEN_SOURCE],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn note_put_back(conn: &Connection, id: &str) -> Result<(), CoreError> {
+    conn.execute_cached(
+        "INSERT OR REPLACE INTO meta (key, value)
+         SELECT ?1 || write_id, 'true' FROM answer_receipts
+          WHERE conflicted_copy_id = ?2
+             OR (conflicted_copy_id IS NULL AND id = ?2 AND subject IN ('item', 'edge'))",
+        [PUT_BACK, id],
+    )?;
+    Ok(())
+}
+
+/// The next restore can lose it.
+pub(crate) fn forget_put_back(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+    super::meta_delete(conn, &format!("{PUT_BACK}{write_id}"))
+}
+
+/// A conflicted copy deleted for good is not offered again; the answer that made it still says what an open editor sent.
+pub(super) fn copy_purged(conn: &Connection, id: &str) -> Result<(), CoreError> {
+    if in_folder(conn)? || !is_answered_copy(conn, id)? {
+        return Ok(());
+    }
+    note_put_back(conn, id)?;
+    conn.execute_cached(
+        "UPDATE answer_receipts SET seen = 1 WHERE conflicted_copy_id = ?1",
+        [id],
+    )?;
+    Ok(())
+}
+
+/// An answer the server lost and the copy has yet to take would move a later edit onto the version it gave.
+pub(crate) fn let_go_of_owed(conn: &Connection, lost: &[&Answer]) -> Result<(), CoreError> {
+    for answer in lost {
+        let write = &answer.receipt.write_id;
+        super::meta_delete(
+            conn,
+            &format!("{}{write}", super::verdicts::RECEIPT_PENDING),
+        )?;
+    }
+    Ok(())
+}
+
+/// When the first set-aside before the fill under way was taken; 0 where none was.
+pub(crate) fn held_at(conn: &Connection) -> Result<i64, CoreError> {
+    millis(conn, META_HELD_AT)
+}
+
+fn millis(conn: &Connection, key: &str) -> Result<i64, CoreError> {
+    Ok(super::meta_get(conn, key)?
+        .and_then(|at| at.parse().ok())
+        .unwrap_or_default())
+}
+
 /// When the server answered the last write of this device that changed the row's ends, state or type, or else its last write; 0 where it keeps none.
 pub(crate) fn placed_at(
     conn: &Connection,
@@ -1241,25 +1491,32 @@ pub(super) fn forget_undone(
     reason: Option<&str>,
 ) -> Result<(), CoreError> {
     let undone = match (row.kind, reason) {
-        (_, Some("item_not_found")) if row.trashes() => "true",
-        (WriteKind::RestoreItem, Some("invalid_transition")) => "removal = 1",
+        (_, Some("item_not_found")) if row.trashes() => {
+            "subject = 'item' AND id = ?1
+             OR subject = 'edge' AND ?1 IN (body ->> 'from_id', body ->> 'to_id')"
+        }
+        (WriteKind::RestoreItem, Some("invalid_transition")) => {
+            "subject = 'item' AND id = ?1 AND removal = 1"
+        }
+        (WriteKind::DeleteEdge, Some("edge_not_found")) => "subject = 'edge' AND id = ?1",
         _ => return Ok(()),
     };
     if !in_folder(conn)? {
         conn.execute_cached(
-            &format!("DELETE FROM answer_receipts WHERE subject = 'item' AND id = ?1 AND {undone}"),
-            [&row.item_id],
+            &format!("DELETE FROM answer_receipts WHERE {undone}"),
+            [row.subject_id()],
         )?;
     }
     Ok(())
 }
 
-/// The source a create of the item names again: none where this device's own create named none, since the copy then holds a source only the server gives.
+/// The source a create of the item names again: none where the server gave it one, as a create of this device that named none and a conflicted copy are.
 pub(crate) fn source_named(conn: &Connection, item: &Item) -> Result<Option<String>, CoreError> {
     let unnamed: bool = conn.query_row_cached(
         "SELECT EXISTS (SELECT 1 FROM answer_receipts
                          WHERE subject = 'item' AND id = ?1 AND kind = 'create_item'
-                           AND body ->> 'source' IS NULL)",
+                           AND body ->> 'source' IS NULL
+                        UNION ALL SELECT 1 FROM answer_receipts WHERE conflicted_copy_id = ?1)",
         [&item.id],
         |row| row.get(0),
     )?;
@@ -1772,6 +2029,12 @@ pub(crate) fn forget_change_receipts(conn: &Connection) -> Result<(), CoreError>
         &format!("UPDATE answer_receipts SET seen = 1 WHERE seen = 0 AND NOT {WAITING_FOR_ITEM}"),
         [],
     )?;
+    conn.execute(
+        "DELETE FROM meta
+          WHERE key >= ?1 AND key < ?2
+            AND substr(key, length(?1) + 1) NOT IN (SELECT write_id FROM answer_receipts)",
+        params![PUT_BACK, super::meta::prefix_end(PUT_BACK)],
+    )?;
     super::meta_delete_under(conn, READ_AHEAD)?;
     crate::restored_rows::passed(conn)
 }
@@ -2153,6 +2416,12 @@ pub(crate) fn hold_unseen(
             None => true,
         } {
             readable.push((subject, id));
+        } else if !in_folder(conn)? {
+            // A row this reach does not read answers as one the server lost.
+            conn.execute_cached(
+                "UPDATE answer_receipts SET seen = 1 WHERE subject = ?1 AND id = ?2",
+                params![subject_name(subject), id],
+            )?;
         }
     }
     hold_named(conn, &readable)?;
@@ -2254,10 +2523,15 @@ pub(crate) fn restore_held(conn: &Connection) -> Result<bool, CoreError> {
     Ok(super::meta_get(conn, META_RESTORE_FOUND)?.is_some())
 }
 
+/// Whether a fill with no restore found compares the answers no event has shown.
+pub(crate) fn checking(conn: &Connection) -> Result<bool, CoreError> {
+    Ok(super::meta_get(conn, META_CHECKING)?.is_some())
+}
+
 pub(crate) fn comparing(conn: &Connection) -> Result<bool, CoreError> {
     Ok(restore_held(conn)?
         || holds_back(conn)?
-        || super::meta_get(conn, META_CHECKING)?.is_some()
+        || checking(conn)?
         || !super::reach::refused_older_rows(conn)?.is_empty())
 }
 
@@ -2484,6 +2758,7 @@ pub(crate) fn release_held_back(conn: &Connection) -> Result<(), CoreError> {
     release_held_states(conn)?;
     super::meta_delete(conn, META_LOG_CHECK)?;
     super::meta_delete(conn, META_KEEPS_VERSION)?;
+    super::meta_delete(conn, META_UNSHOWN)?;
     super::meta_delete(conn, META_RESTORE_FOUND)
 }
 
@@ -3647,7 +3922,20 @@ mod tests {
     }
 }
 
-/// The state this device's last kept restore or transition out of the bin gave an item, and when the server answered it.
+/// The version this device binned the item at with no event to show it yet, and when the server answered that.
+pub(crate) fn binned_unshown(conn: &Connection, id: &str) -> Result<Option<(i64, i64)>, CoreError> {
+    Ok(conn
+        .query_row_cached(
+            "SELECT coalesce(version, 0), answered_at FROM answer_receipts
+              WHERE subject = 'item' AND id = ?1 AND removal = 1 AND seen = 0
+              ORDER BY answered_at DESC LIMIT 1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
+/// The state this device's last kept restore or transition out of the bin gave an item, and when the server answered it; `None` where it binned the item again since.
 pub(crate) fn own_state_change(
     conn: &Connection,
     id: &str,
@@ -3657,6 +3945,8 @@ pub(crate) fn own_state_change(
             "SELECT kind, body, updated_at FROM answer_receipts
               WHERE subject = 'item' AND id = ?1 AND removal = 0 AND {}
                 AND kind IN ('restore_item', 'transition_item')
+                AND NOT EXISTS (SELECT 1 FROM answer_receipts
+                                 WHERE subject = 'item' AND id = ?1 AND removal = 1)
               ORDER BY answered_at DESC, write_id DESC LIMIT 1",
             kept("answer_receipts", 2)
         ))?
