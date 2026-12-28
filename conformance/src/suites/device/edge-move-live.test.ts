@@ -7,12 +7,13 @@ import { dirname } from "node:path";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
 import { CliDevice, newStore } from "../../device/cli-adapter.js";
-import type { Outcome } from "../../device/protocol.js";
+import type { DrainReport, Outcome } from "../../device/protocol.js";
 import {
   createTestContext,
   cleanup,
   trackEdge,
   trackItem,
+  trackKey,
 } from "../../utils/setup.js";
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import { queuedEdit, requireBinary } from "./harness.js";
@@ -185,10 +186,7 @@ it("re-parents a note offline in one write a real server takes, never leaving it
 
     proxy.setOnline(true);
     await withStreamAtCursor(apiUrl, apiKey, { signal }, async (stream) => {
-      // A move of an edge's source changes the server's reach: the move is answered, and the copy expires.
-      const drained = await device().drain();
-      expect(drained.ok).toBe(false);
-      if (!drained.ok) expect(drained.refusal.code).toBe("copy_expired");
+      value(await device().drain());
       const sentinel = await note("after the move");
       const { events } = await collectUntil(
         stream,
@@ -226,7 +224,7 @@ it("re-parents a note offline in one write a real server takes, never leaving it
     ]);
     expect(await serverParents(child)).toEqual([second]);
 
-    value(await device().hydrate(["core.note"], "library"));
+    expect(value(await device().status()).hydration).toBe("complete");
     expect(value(await device().edgesFrom(first))).toEqual([]);
     expect(
       value(await device().edgesTo(child)).map((held) => [
@@ -241,7 +239,15 @@ it("re-parents a note offline in one write a real server takes, never leaving it
   }
 });
 
-it("re-parents several notes in one drain a real server takes, and one hydration covers them", async () => {
+/** Moves three notes to another parent in one drain, under `key`. */
+async function reparented(
+  key: string,
+  then: (
+    drained: Outcome<DrainReport>,
+    device: CliDevice,
+    inPlace: () => Promise<void>,
+  ) => Promise<void>,
+): Promise<void> {
   const store = newStore("edge-move-live-batch");
   try {
     const first = await note("first project");
@@ -257,7 +263,7 @@ it("re-parents several notes in one drain a real server takes, and one hydration
       binary: requireBinary(),
       store,
       url: apiUrl,
-      key: apiKey,
+      key,
     });
     value(await device.hydrate(["core.note"], "library"));
     const queued = [];
@@ -275,35 +281,62 @@ it("re-parents several notes in one drain a real server takes, and one hydration
       );
     }
 
-    // Each move changes the server's reach, and the drain goes on to send the ones behind the first, ending once with the copy expired.
     const drained = await device.drain();
-    expect(drained.ok).toBe(false);
-    if (!drained.ok) expect(drained.refusal.code).toBe("copy_expired");
     expect(
       value(await device.queue()).map((row) => [row.id, row.verdict]),
-      "a move behind the one that changed the reach was not sent",
+      "a move behind the first was not sent",
     ).toEqual(queued.map((row) => [row.id, "accepted"]));
-    expect(value(await device.status()).hydration).toBe("expired");
     for (const child of children) {
       expect(await serverParents(child)).toEqual([second]);
     }
-
-    value(await device.hydrate(["core.note"], "library"));
-    expect(value(await device.status()).hydration).toBe("complete");
-    for (const child of children) {
+    await then(drained, device, async () => {
+      expect(value(await device.status()).hydration).toBe("complete");
+      for (const child of children) {
+        expect(
+          value(await device.edgesTo(child)).map((held) => held.from_id),
+        ).toEqual([second]);
+      }
+      expect(value(await device.edgesFrom(first))).toEqual([]);
+      const settled = value(await device.drain());
       expect(
-        value(await device.edgesTo(child)).map((held) => held.from_id),
-      ).toEqual([second]);
-    }
-    expect(value(await device.edgesFrom(first))).toEqual([]);
-    const settled = value(await device.drain());
-    expect(
-      [settled.answered, settled.verdicts],
-      "a drain after the hydration had something left to do",
-    ).toEqual([0, []]);
+        [settled.answered, settled.verdicts],
+        "a later drain had something left to do",
+      ).toEqual([0, []]);
+    });
   } finally {
     rmSync(dirname(store), { recursive: true, force: true });
   }
+}
+
+it("re-parents several notes in one drain a real server takes, and keeps the copy", async () => {
+  await reparented(apiKey, async (drained, _, inPlace) => {
+    value(drained);
+    await inPlace();
+  });
+});
+
+it("re-parents several notes in one drain a real server takes, and one hydration covers them where the key has a source filter", async () => {
+  const minted = await client.createKey({
+    label: "a source filter",
+    source: `${ctx.source}-filtered`,
+    permissions: [],
+    type_permissions: { "*": "write" },
+    edge_permissions: { "*": "write" },
+    enforcement_override: {
+      source_filter: { types: ["core.bookmark"], sources: ["elsewhere"] },
+    },
+  });
+  expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
+  trackKey(ctx, minted.data.id);
+  await reparented(minted.data.key, async (drained, device, inPlace) => {
+    expect(drained).toMatchObject({
+      ok: false,
+      refusal: { code: "copy_expired" },
+    });
+    expect(value(await device.status()).hydration).toBe("expired");
+    value(await device.hydrate(["core.note"], "library"));
+    await inPlace();
+  });
 });
 
 it("puts the edge back at its old parent when the server refuses the move for a cycle", async () => {
@@ -410,9 +443,7 @@ it("holds a move onto its own unanswered create, and sends it naming the item th
     ).toEqual([minted]);
 
     proxy.setOnline(true);
-    const drained = await device().drain();
-    expect(drained.ok).toBe(false);
-    if (!drained.ok) expect(drained.refusal.code).toBe("copy_expired");
+    value(await device().drain());
     expect(
       value(await device().queue()).map((row) => [row.kind, row.verdict]),
     ).toEqual([
@@ -425,7 +456,7 @@ it("holds a move onto its own unanswered create, and sends it naming the item th
       moved.data.edge.from_id,
       "the move named the id the device minted, not the item its create landed on",
     ).toBe(landing);
-    value(await device().hydrate(["core.note"], "library"));
+    expect(value(await device().status()).hydration).toBe("complete");
     expect(
       value(await device().edgesTo(child)).map((held) => held.from_id),
     ).toEqual([landing]);

@@ -3,7 +3,7 @@ use super::covered::{
     EditField, covered_effect, is_tag_write, tag_field, tag_targets, uncovered_fields,
 };
 use super::forget::forget_row;
-use super::marks::{item_held, removal_read, removal_unsent};
+use super::marks::{edge_let_go_since, item_held, removal_read, removal_unsent};
 use super::queue::{
     current_edge_writes, current_item_writes, edge_write_waits, read_writes, row_writes_wait,
 };
@@ -38,9 +38,18 @@ pub fn take_server_item(
 }
 
 pub fn take_server_edge(conn: &Connection, edge: &WireEdge) -> Result<bool, CoreError> {
+    take_edge(conn, edge, true)
+}
+
+// As `take_server_edge`, for an edge from a read or an answer that events can have overtaken while `Core::late_edges` is held.
+pub fn take_late_edge(conn: &Connection, edge: &WireEdge) -> Result<bool, CoreError> {
+    take_edge(conn, edge, !edge_let_go_since(conn, edge)?)
+}
+
+fn take_edge(conn: &Connection, edge: &WireEdge, news: bool) -> Result<bool, CoreError> {
     let shown = crate::model::projected_edge_id(&edge.from_id, &edge.edge_type, &edge.to_id);
     let moved = shown != edge.id && readdress_edge_writes(conn, &shown, &edge.id, Some(edge))?;
-    let taken = put_server_edge(conn, edge)?;
+    let taken = news && put_server_edge(conn, edge)?;
     if shown != edge.id {
         forget_edge(conn, &shown)?;
     }

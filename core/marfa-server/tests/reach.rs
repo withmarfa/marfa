@@ -284,8 +284,9 @@ async fn a_retype_in_a_bulk_write_moves_the_reach_of_a_key_that_loses_the_item()
 }
 
 #[tokio::test]
-async fn an_edge_moves_the_reach_when_its_source_moves_and_not_when_only_its_target_does() {
+async fn an_edge_moves_a_keys_reach_only_when_its_source_moves_out_of_what_the_key_reads() {
     let instance = Instance::start().await;
+    let reader = instance.reader().await;
     let (a, b, c) = (
         instance.note("a").await,
         instance.note("b").await,
@@ -309,10 +310,21 @@ async fn an_edge_moves_the_reach_when_its_source_moves_and_not_when_only_its_tar
             })),
         )
         .await;
+    let bookmark = instance
+        .local(
+            Method::POST,
+            "/items",
+            Some(json!({
+                "type": "core.bookmark",
+                "properties": { "url": "https://example.com/source" },
+            })),
+        )
+        .await;
+    let bookmark = bookmark.body["item"]["id"].as_str().unwrap();
     let mut edge = None;
     assert!(
         !instance
-            .moves(async {
+            .moves_for(&reader, async {
                 edge = Some(instance.edge(a, b).await);
             })
             .await,
@@ -321,37 +333,22 @@ async fn an_edge_moves_the_reach_when_its_source_moves_and_not_when_only_its_tar
     let edge = edge.unwrap();
     let path = format!("/edges/{}", edge["id"].as_str().unwrap());
     let mut version = edge["version"].clone();
-    assert!(
-        !instance
-            .moves(async {
-                let moved = instance
-                    .local(
-                        Method::PATCH,
-                        &path,
-                        Some(json!({ "version": version, "to_id": c })),
-                    )
-                    .await;
+    for (end, to, moves) in [
+        ("to_id", c, false),
+        ("from_id", b, false),
+        ("from_id", bookmark, true),
+        ("from_id", a, true),
+    ] {
+        let moved = instance
+            .moves_for(&reader, async {
+                let body = json!({ "version": version, end: to });
+                let moved = instance.local(Method::PATCH, &path, Some(body)).await;
                 assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
                 version = moved.body["edge"]["version"].clone();
             })
-            .await,
-        "a target move leaves the reach"
-    );
-    assert!(
-        instance
-            .moves(async {
-                let moved = instance
-                    .local(
-                        Method::PATCH,
-                        &path,
-                        Some(json!({ "version": version, "from_id": b })),
-                    )
-                    .await;
-                assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
-            })
-            .await,
-        "a source move changes it"
-    );
+            .await;
+        assert_eq!(moved, moves, "{end} {to}");
+    }
 }
 
 #[tokio::test]

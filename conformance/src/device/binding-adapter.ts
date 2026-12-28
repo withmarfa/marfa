@@ -717,6 +717,21 @@ export class BindingDevice {
     return this.call("updateItem", id, edit);
   }
 
+  updateEdge(
+    id: string,
+    edit: {
+      properties: Record<string, unknown>;
+      baseVersion?: number;
+      moves?: { end: "from" | "to"; to: string };
+    },
+  ): Call<BindingQueuedWrite> {
+    return this.call("updateEdge", id, edit);
+  }
+
+  edgesFrom(id: string): Call<{ id: string }[]> {
+    return this.call("edgesFrom", id);
+  }
+
   pin(id: string): Call<{ pinned: boolean; wasPinned: boolean }> {
     return this.call("pin", id);
   }
