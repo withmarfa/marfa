@@ -402,6 +402,33 @@ describe("give-way snapshots", () => {
       ).toEqual(changed ? [[old.version + 1, "Newer/Plan.md"]] : []);
     },
   );
+
+  it("brings back no placement an event deleted while the give-way read it", async () => {
+    const moved = await movedApart("binding-folder-give-way-deleted");
+    harness = moved.own;
+    expect((await harness.bound.testOpen()).ok).toBe(true);
+    await harness.device.hooks.hold("folder-give-way-read");
+    const draining = harness.bound.testDrain();
+    await untilHeld(harness.device, "folder-give-way-read");
+    const old = [...moved.edges.edges.values()][0]!;
+    moved.edges.edges.delete(old.id);
+    moved.edges.listing = () => edgesPage([wireEdge(old)]);
+    moved.edges.events.push(
+      edgeEvent(
+        String(moved.edges.events.length + 2),
+        "edge.deleted",
+        wireEdge(old),
+      ),
+    );
+    const caught = await harness.bound.testCatchUp();
+    expect(caught.ok, JSON.stringify(caught)).toBe(true);
+    const between = await harness.folder.device().edgesFrom(moved.id);
+    expect(between.ok && between.value).toEqual([]);
+    await harness.device.hooks.release("folder-give-way-read");
+    expect((await draining).ok).toBe(true);
+    const held = await harness.folder.device().edgesFrom(moved.id);
+    expect(held.ok && held.value, JSON.stringify(held)).toEqual([]);
+  });
 });
 
 describe("placement identity across a rename", () => {

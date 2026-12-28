@@ -873,11 +873,13 @@ impl<'c> Writing<'_, '_, 'c> {
                 ));
             }
         }
-        let mut stands = from;
-        if let Some(id) = &new_from {
-            stands = self.row_as_from(id)?;
-            self.require_row_write(&stands)?;
+        let moved_to = (new_from.as_deref())
+            .map(|id| self.row_as_from(id))
+            .transpose()?;
+        if let Some(row) = &moved_to {
+            self.require_row_write(row)?;
         }
+        let stands = moved_to.as_ref().unwrap_or(&from);
         let to_id = new_to.as_deref().unwrap_or(&edge.to_id).to_string();
         if let (true, Some(kind)) = (moved, kind) {
             if lifecycle::bin_refuses(&stands.state, BinWrite::EdgeFrom) {
@@ -897,7 +899,7 @@ impl<'c> Writing<'_, '_, 'c> {
         match kind {
             Some(kind) if moved => self.judge(&Stands {
                 kind,
-                from: &stands,
+                from: stands,
                 to_id: &to_id,
                 properties: &properties,
                 moving: Some(&edge.id),
@@ -926,10 +928,10 @@ impl<'c> Writing<'_, '_, 'c> {
             },
         )?;
         decided.apply(self.tx(), Referencing::Edge(written.seq))?;
-        if new_from.is_some() {
-            instance::raise_reach(self.tx())?;
+        if let Some(row) = &moved_to {
+            instance::count_type_move(self.tx(), &from.type_id, &row.type_id)?;
         }
-        announce(self.unit, "edge.updated", &written, &stands, None)?;
+        announce(self.unit, "edge.updated", &written, stands, None)?;
         let details = if moved {
             json!({
                 "edge_type": written.edge_type,
@@ -941,7 +943,7 @@ impl<'c> Writing<'_, '_, 'c> {
         };
         self.record("edge.update", &written.id, details)?;
         if let (true, Some(kind)) = (moved, kind) {
-            self.settle(kind, &stands, &written.to_id)?;
+            self.settle(kind, stands, &written.to_id)?;
         }
         Ok(Wrote::Updated(written))
     }

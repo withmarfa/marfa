@@ -628,10 +628,18 @@ pub(super) fn settle_success(
     pass: &mut ReachChange,
     seen: Seen,
 ) -> Result<Settled> {
-    let item = if shape == Shape::Item {
+    let mut item = if shape == Shape::Item {
         serde_json::from_str::<WireWriteAnswer>(&answer.body).ok()
     } else {
         None
+    };
+    // Events have come and gone since an answer kept from an earlier pass, so its edges are read again.
+    let reread: Vec<String> = match (&seen, &mut item) {
+        (Seen::Before, Some(item)) => {
+            let edges = item.item.edges.take();
+            edges.into_iter().flatten().map(|(of, _)| of).collect()
+        }
+        _ => Vec::new(),
     };
     let edge = if shape == Shape::Edge {
         serde_json::from_str::<WireEdgeAnswer>(&answer.body).ok()
@@ -780,6 +788,11 @@ pub(super) fn settle_success(
             // only the read owed, for the pass after the copy is built again.
             if !matches!(read, ReadBack::Unread) {
                 store::settle_read_back(tx, owed.subject, &owed.id)?;
+            }
+            if row.kind == WriteKind::CreateItem
+                && let Some(parsed) = &item
+            {
+                create_edges::owe_whole(tx, &parsed.item.id, reread.clone())?;
             }
             store::meta_delete(tx, &receipt_key(&row.id))?;
             Ok(landed)
@@ -1020,7 +1033,7 @@ pub(super) fn drop_projected_edges(
 fn take_answered_edges(conn: &rusqlite::Connection, item: &WireItem) -> Result<()> {
     for block in item.edges.iter().flat_map(|edges| edges.values()) {
         for edge in &block.data {
-            store::take_server_edge(conn, edge)?;
+            store::take_late_edge(conn, edge)?;
         }
     }
     Ok(())

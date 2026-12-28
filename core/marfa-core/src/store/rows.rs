@@ -540,11 +540,21 @@ pub fn takes_edge(
     Ok(whole.iter().any(|held| held == edge_type) || item_held(conn, from_id)?)
 }
 
+// As `takes_edge`, and a pin not filled yet is about to hold its item.
+pub(crate) fn keeps_edge(
+    conn: &Connection,
+    from_id: &str,
+    edge_type: &str,
+    whole: &[String],
+) -> Result<bool, CoreError> {
+    Ok(takes_edge(conn, from_id, edge_type, whole)? || pinned(conn, from_id)?)
+}
+
 pub fn let_go_of_untaken_edge(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     let Some(edge) = edge_ends(conn, id)? else {
         return Ok(false);
     };
-    if takes_edge(
+    if keeps_edge(
         conn,
         &edge.from_id,
         &edge.edge_type,
