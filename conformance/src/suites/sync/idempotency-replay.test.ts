@@ -521,6 +521,43 @@ describe("a retained answer after its credential is narrowed", () => {
     expectReplay(await ask(), first);
   });
 
+  it.each(["PUT", "DELETE"] as const)(
+    "refuses the replay of a namespace %s that lists another namespace the key can no longer read",
+    async (method) => {
+      const actor = await mint();
+      const item = await note();
+      const marker = "Listed marker";
+      for (const namespace of ["replay-own", "replay-private"])
+        expect(
+          (await client.setItemExtension(item.id, namespace, { is: marker }))
+            .ok,
+        ).toBe(true);
+      const ask = keyed(
+        actor,
+        method,
+        `/items/${item.id}/extensions/replay-own`,
+        method === "PUT" ? { is: "written" } : undefined,
+      );
+      const first = await ask();
+      expectFirst(first, 200);
+      expect(text(first), "the answer lists the other").toContain(marker);
+      expectReplay(await ask(), first);
+
+      await grant(actor, { extension_permissions: { "replay-own": "write" } });
+      const refused = await ask();
+      expectRefused(refused, 403, "forbidden");
+      expect(text(refused)).not.toContain(marker);
+
+      await grant(actor, {
+        extension_permissions: {
+          "replay-own": "write",
+          "replay-private": "read",
+        },
+      });
+      expectReplay(await ask(), first);
+    },
+  );
+
   it("refuses a replay disclosing hydrated edges the key can no longer read", async () => {
     const actor = await mint();
     const item = await note();

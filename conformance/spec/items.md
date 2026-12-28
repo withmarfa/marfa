@@ -1758,7 +1758,7 @@ If a replay's credential no longer holds a grant the first request needed, such 
 
 If a kept answer discloses a conflict snapshot, an extension namespace, a hydrated edge, a cascade mark or a bulk-action match that the replay's credential may no longer read, then the server MUST refuse the replay.
 
-**Tests:** `sync/idempotency-replay.test.ts › refuses the replay of a conflict envelope once the key cannot read the item it disclosed`, `› refuses a replay disclosing an extension namespace the key can no longer read`, `› refuses a replay disclosing hydrated edges the key can no longer read`, `› reauthorizes a retained cascade mark after the item it names is purged`, `› refuses a bulk-action replay once the key may no longer write the matched items, naming none of them`.
+**Tests:** `sync/idempotency-replay.test.ts › refuses the replay of a conflict envelope once the key cannot read the item it disclosed`, `› refuses a replay disclosing an extension namespace the key can no longer read`, `› refuses the replay of a namespace %s that lists another namespace the key can no longer read`, `› refuses a replay disclosing hydrated edges the key can no longer read`, `› reauthorizes a retained cascade mark after the item it names is purged`, `› refuses a bulk-action replay once the key may no longer write the matched items, naming none of them`.
 
 ### `items/replay-current-state`
 

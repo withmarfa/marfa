@@ -660,6 +660,17 @@ fn visit(tx: &Transaction<'_>, claim: &Claim, value: &Value) -> Result<()> {
             write: false,
         });
     }
+    if let (Some(namespace), true, true) = (
+        row.get("namespace").and_then(Value::as_str),
+        row.contains_key("document"),
+        row.contains_key("revision"),
+    ) {
+        claim.note(Need::Extension {
+            namespace: namespace.to_string(),
+            write: false,
+        });
+        return Ok(());
+    }
     for (field, child) in row {
         match (field.as_str(), child) {
             ("properties", _) => continue,
