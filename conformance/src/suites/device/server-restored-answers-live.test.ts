@@ -789,6 +789,25 @@ describe("an answered write the copy never read back", () => {
   );
 
   it(
+    "takes a note another client took out of the bin before the device heard its own move there for no restore",
+    async () => {
+      const w = await world("answer-binned-no-restore");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      value(await w.device.deleteItem(id));
+      w.loseAnswers((method) => method === "DELETE");
+      await w.device.drain();
+      w.loseAnswers(() => false);
+      expect((await w.client().restoreItem(id)).ok).toBe(true);
+      value(await w.device.catchUp());
+      value(await w.device.drain());
+      value(await w.device.catchUp());
+      expect(value(await w.device.get(id)).state).toBe("active");
+    },
+    TIMEOUT,
+  );
+
+  it(
     "leaves out of the bin through a second restore a note another client took out of it",
     async () => {
       const w = await world("answer-unbinned-twice");
