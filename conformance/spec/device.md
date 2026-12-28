@@ -1058,7 +1058,7 @@ When the last queued write that a refill or an event kept an item for (`device/r
 
 **Reason:** the item was kept so that the waiting write could be shown and sent. With nothing waiting it is what the refill or the event would have removed. A blocked or dead write still waits for the person.
 
-**Tests:** `device/refill.test.ts › lets go of an item it kept only for a link once the link's last write is answered or withdrawn`, `› lets go of an item it kept only for a row write once the last write that waits on it is answered or withdrawn`, `device/folders-copy-shrink.test.ts › keeps the to item of a waiting edge write when an event takes it out of the query`.
+**Tests:** `device/refill.test.ts › lets go of an item it kept only for a link once the link's last write is answered or withdrawn`, `› lets go of an item it kept only for a row write once the last write that waits on it is answered or withdrawn`, `device/folders-copy-shrink.test.ts › keeps the to item of a waiting edge write when an event takes it out of the query`, `device/catch-up.test.ts › keeps an item shown under a refused edit whose read is still owed when the last link that names it is withdrawn`.
 
 ### `device/refill-no-early-sweep`
 
