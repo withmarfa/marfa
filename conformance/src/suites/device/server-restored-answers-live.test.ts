@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { advanceClock } from "../../../scripts/marfa-server.js";
 import {
   note,
+  parentOf,
   queue,
   TIMEOUT,
   value,
@@ -502,16 +504,28 @@ describe("an answered write the copy never read back", () => {
     TIMEOUT,
   );
 
-  it(
-    "makes no note again that the person binned, where the copy had not read that back",
-    async () => {
+  it.each(["nothing", "an edit", "a tag"])(
+    "makes no note again that the person binned after %s, where the copy had not read that back",
+    async (before) => {
       const w = await world("answer-binned");
+      // Ahead of the device's clock by more than the test takes.
+      await advanceClock(w.original.stateDir, 5 * 60_000);
       const image = await w.original.image();
       const kept = (await note(w.client(), "kept")).id;
       const { id } = await note(w.client(), "binned");
       value(await w.device.catchUp());
+      if (before === "an edit") await edit(w, id, { title: "mine" });
+      if (before === "a tag") value(await w.device.addTag(id, "mine"));
       value(await w.device.deleteItem(id));
-      expect(await answered(w)).toBe("accepted");
+      // Each write before it is read back, and the move to the bin is not.
+      w.answerInstead((method) =>
+        method === "GET" && w.sent.includes(`DELETE /items/${id}`)
+          ? { status: 503, body: {} }
+          : undefined,
+      );
+      await w.device.drain();
+      w.answerInstead(() => undefined);
+      expect((await queue(w.device)).at(-1)?.verdict).toBe("accepted");
       await w.restore(image);
       await filled(w);
       const offers = (await queue(w.device)).filter(
@@ -729,6 +743,80 @@ describe("an answered write the copy never read back", () => {
       await w.restore(image);
       await filled(w);
       expect(await offered(w)).toEqual([["create_item", held.properties]]);
+    },
+    TIMEOUT,
+  );
+
+  it.each([
+    ["makes again", "was made", "the answer's read"],
+    ["makes again", "was made", "the stream"],
+    ["leaves out of the bin", "was binned", "the answer's read"],
+    ["leaves out of the bin", "was binned", "the stream"],
+  ])(
+    "%s a note another client took out of the bin before the device heard its own move there, where the server went back to before it %s and %s showed the note",
+    async (_, point, shownBy) => {
+      const w = await world("answer-binned-late");
+      const before = await w.original.image();
+      const { id } = await note(w.client(), "first");
+      const image = point === "was made" ? before : await w.original.image();
+      const lost = await note(w.client(), "lost");
+      value(await w.device.catchUp());
+      value(await w.device.deleteItem(id));
+      w.loseAnswers((method) => method === "DELETE");
+      await w.device.drain();
+      w.loseAnswers(() => false);
+      expect((await w.client().restoreItem(id)).ok).toBe(true);
+      if (shownBy === "the stream") {
+        value(await w.device.catchUp());
+        expect(await answered(w)).toBe("accepted");
+      } else {
+        value(await w.device.drain());
+        expect(value(await w.device.get(id)).state).toBe("active");
+      }
+      await w.restore(image);
+      await filled(w);
+      const offers = (await queue(w.device)).filter(
+        (write) => write.reason === "server_restored",
+      );
+      expect(offers.map((write) => [write.kind, write.item_id]).sort()).toEqual(
+        [
+          ...(point === "was made" ? [["create_item", id]] : []),
+          ["create_item", lost.id],
+        ].sort(),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "leaves out of the bin a note another client took out of a folder's trash before the device heard its own delete of the folder",
+    async () => {
+      const w = await world("answer-binned-folder");
+      const folder = (await note(w.client(), "folder")).id;
+      const { id } = await note(w.client(), "taken along");
+      const { id: other } = await note(w.client(), "taken along too");
+      for (const child of [id, other])
+        await parentOf(w.client(), folder, child);
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(await w.device.deleteItem(folder));
+      w.loseAnswers((method) => method === "DELETE");
+      await w.device.drain();
+      w.loseAnswers(() => false);
+      expect((await w.client().restoreItem(id)).ok).toBe(true);
+      value(await w.device.catchUp());
+      expect(await answered(w)).toBe("accepted");
+      await w.restore(image);
+      await filled(w);
+      const offers = (await queue(w.device)).filter(
+        (write) => write.reason === "server_restored",
+      );
+      expect(offers.map((write) => [write.kind, write.item_id]).sort()).toEqual(
+        [
+          ["trash_named_item", folder],
+          ["trash_named_item", other],
+        ].sort(),
+      );
     },
     TIMEOUT,
   );

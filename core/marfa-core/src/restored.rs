@@ -1069,9 +1069,8 @@ fn missing_tags(held: &Item, server: &Item) -> Vec<String> {
 
 /// The state of an item set aside, or the one this device gave it since where the copy had not read that back.
 fn own_state_since(conn: &Connection, held: &Item) -> Result<ItemState> {
-    if let Some((version, answered)) = store::restored::binned_unshown(conn, &held.id)?
-        && held.version <= version
-        && !later(&held.updated_at, &marfa_rules::time::written(answered))
+    if store::restored::binned_unshown(conn, &held.id)?
+        .is_some_and(|binned| (binned.changed_at()).is_some_and(|at| !later(&held.updated_at, at)))
     {
         return Ok(ItemState::Trashed);
     }
@@ -2301,6 +2300,7 @@ mod tests {
             id: "i".into(),
             version,
             updated_at: at.map(str::to_string),
+            known_at_send: None,
             removal,
             answered_at: 0,
             seen: false,
@@ -2758,5 +2758,58 @@ mod tests {
         assert_eq!(queued.body["source"], "claimed");
         assert_eq!(queued.body["source_id"], "k");
         assert_eq!(queued.body["id"], "i");
+    }
+
+    #[test]
+    fn an_item_is_binned_last_only_where_nothing_the_device_learned_after_the_first_send_changed_it()
+     {
+        let conn = store::testing::conn();
+        let put = |at: &str| {
+            let item = store::testing::note("i", "i", "", at);
+            store::upsert_item(&conn, &item, None, &Default::default()).unwrap();
+        };
+        let state_at = |at: &str| {
+            put(at);
+            let held = store::items_by_ids(&conn, &["i".into()]).unwrap().remove(0);
+            own_state_since(&conn, &held).unwrap()
+        };
+        put(TEN);
+        let delete = store::enqueue(
+            &conn,
+            &store::NewWrite {
+                kind: WriteKind::DeleteItem,
+                item_id: Some("i"),
+                to_id: None,
+                edge_id: None,
+                namespace: None,
+                tag: None,
+                blob: None,
+                base_version: Some(1),
+                payload: "{}",
+                depends_on: &[],
+            },
+        )
+        .unwrap();
+        let answered = || store::restored::keep_receipt(&conn, &delete, None).unwrap();
+        store::mark_sent(&conn, &delete.id).unwrap();
+        put(PAST_TEN);
+        store::mark_sent(&conn, &delete.id).unwrap();
+        answered();
+        // The device's own clock, behind the server's and ahead of it.
+        for answered_at in [0, i64::MAX] {
+            conn.execute("UPDATE answer_receipts SET answered_at = ?1", [answered_at])
+                .unwrap();
+            assert_eq!(state_at(TEN), ItemState::Trashed);
+            assert_eq!(state_at(PAST_TEN), ItemState::Active);
+        }
+        // The first attempt was proved to have binned nothing.
+        store::mark_unsent(&conn, &delete.id).unwrap();
+        store::mark_sent(&conn, &delete.id).unwrap();
+        answered();
+        assert_eq!(state_at(PAST_TEN), ItemState::Trashed);
+        // As a store from before the time was kept has it.
+        conn.execute("UPDATE answer_receipts SET known_at_send = NULL", [])
+            .unwrap();
+        assert_eq!(state_at(TEN), ItemState::Active);
     }
 }
