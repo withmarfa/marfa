@@ -569,6 +569,48 @@ describe("an answered write the copy never read back", () => {
   );
 
   it(
+    "keeps a lost edit of a title made after one that still waits, where an older offer was released in between",
+    async () => {
+      const w = await world("answer-waiting-older");
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      await edit(w, id, { body: "mine" });
+      expect(await answered(w)).toBe("accepted");
+      await w.restore(image);
+      const again = await w.image();
+      await filled(w);
+      expect(await offered(w)).toEqual([["update_item", { body: "mine" }]]);
+      await edit(w, id, { title: "second" });
+      value(await w.device.drain());
+      value(await w.device.catchUp());
+      await w.restore(again);
+      const last = await w.image();
+      await edit(w, id, { title: "waits" });
+      value(await w.device.drain());
+      expect((await queue(w.device)).at(-1)?.reason).toBe(
+        "ancestor_unavailable",
+      );
+      expect((await w.device.catchUp()).ok).toBe(false);
+      await filled(w);
+      await edit(w, id, { title: "newest" });
+      value(await w.device.drain());
+      value(await w.device.catchUp());
+      await w.restore(last);
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect((await w.client().getItem(id)).data.item.properties).toEqual({
+        title: "first",
+        body: "mine",
+      });
+      expect((await w.device.catchUp()).ok).toBe(false);
+      await filled(w);
+      expect(await offered(w)).toEqual([["update_item", { title: "newest" }]]);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "keeps what the person typed over two lost edits of a body the note never had, where both are released at once",
     async () => {
       const w = await world("answer-two-offers");

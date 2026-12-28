@@ -1301,7 +1301,7 @@ pub(crate) fn answers_to(
             copy_id,
         });
     }
-    let mut waiting = waiting_edits(conn, subject, id)?;
+    let waiting = waiting_edits(conn, subject, id)?;
     let mut later = HashSet::new();
     // An edit kept as a conflicted copy changed another item.
     for answer in answers
@@ -1309,15 +1309,16 @@ pub(crate) fn answers_to(
         .rev()
         .filter(|answer| answer.copy_id.is_none())
     {
-        while let Some((_, named)) = waiting.pop_if(|(id, _)| *id > answer.receipt.write_id) {
-            later.extend(named);
-        }
         if let Some(
             kind @ (WriteKind::CreateItem | WriteKind::UpdateItem | WriteKind::UpdateEdge),
         ) = answer.receipt.kind
         {
             let named = super::covered::fields_named(kind, &answer.body);
-            let left = named.difference(&later).cloned().collect();
+            let mut left: HashSet<_> = named.difference(&later).cloned().collect();
+            // Judged for each answer: an offer released since is answered last, though queued before what the person typed.
+            for (write, typed) in &waiting {
+                left.retain(|field| *write < answer.receipt.write_id || !typed.contains(field));
+            }
             super::laying::retain_edit_fields(&mut answer.body, &left);
             later.extend(named);
         }
