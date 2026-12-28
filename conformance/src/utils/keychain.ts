@@ -31,6 +31,8 @@ const PATH = "MARFA_CONFORMANCE_KEYCHAIN";
 const PASSWORD = "MARFA_CONFORMANCE_KEYCHAIN_PASSWORD";
 const AUTOSTART = "MARFA_CONFORMANCE_AUTOSTART_ROOT";
 
+const ownPasswords = new Map<string, string>();
+
 let unlockedAt = 0;
 
 /** A key in the environment is used before any kept sign-in and cannot be renewed, so the shell's server, key and profile are set to `undefined`, which a spawn leaves out. */
@@ -61,6 +63,32 @@ export function forgetKeptSignIn(origin: string): void {
   }
 }
 
+/** Adds what the binary would keep for `account` to the run's keychain or one from `ownKeychain`. It is unlocked every time, since a `securityd` that restarted has locked it and would ask a person for its password. */
+export function keepInKeychain(
+  path: string,
+  account: string,
+  kept: Record<string, unknown>,
+): void {
+  const password =
+    ownPasswords.get(path) ??
+    (path === process.env[PATH] ? process.env[PASSWORD] : undefined);
+  if (password === undefined) {
+    throw new Error(`${path} is not a keychain this run made`);
+  }
+  execFileSync("security", ["unlock-keychain", "-p", password, path]);
+  execFileSync("security", [
+    "add-generic-password",
+    "-A",
+    "-s",
+    "marfa",
+    "-a",
+    account,
+    "-w",
+    JSON.stringify(kept),
+    path,
+  ]);
+}
+
 export function emptyKeychain(): string {
   return ownKeychain("marfa-conformance-empty-keychain-").path;
 }
@@ -83,6 +111,7 @@ export function ownKeychain(prefix = "marfa-conformance-own-keychain-"): {
   const path = join(folder, "credentials.keychain-db");
   const password = randomUUID();
   execFileSync("security", ["create-keychain", "-p", password, path]);
+  ownPasswords.set(path, password);
   execFileSync("security", ["unlock-keychain", "-p", password, path]);
   // Automatic locking would require a dialog the binary must refuse.
   execFileSync("security", ["set-keychain-settings", path]);
