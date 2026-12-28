@@ -4,7 +4,8 @@ use super::{Needs, Page, document, render_body};
 use super::{messages, words};
 use crate::app::access::{Level, Permission};
 use crate::app::oauth::offer::{
-    Admin, AdminLevel, Choice, LevelRow, Offer, Post, Reach, choose_types, powers_at, types_field,
+    Admin, AdminLevel, Choice, LevelRow, Offer, Post, Reach, choose_types, included_at, powers_at,
+    types_field, types_parent,
 };
 use crate::app::refusal::Result;
 
@@ -150,23 +151,18 @@ fn chosen_of(row: &LevelRow, posted: Option<&[String]>) -> String {
     String::new()
 }
 
-fn denial(yes_or_no: bool) -> &'static str {
-    if yes_or_no {
-        words::DONT_ALLOW
-    } else {
-        words::level(Level::None)
+fn level_word(level: Level, yes_or_no: bool) -> &'static str {
+    match (yes_or_no, level) {
+        (true, Level::None) => words::DONT_ALLOW,
+        (true, _) => words::ALLOW,
+        (false, level) => words::level(level),
     }
 }
 
 fn option_of(choice: &Choice, selected: &str, yes_or_no: bool) -> Pick {
-    let word = match (yes_or_no, choice.level) {
-        (_, Level::None) => denial(yes_or_no),
-        (true, _) => words::ALLOW,
-        (false, level) => words::level(level),
-    };
     Pick {
         value: choice.value.clone(),
-        word,
+        word: level_word(choice.level, yes_or_no),
         selected: choice.value == selected,
     }
 }
@@ -198,8 +194,21 @@ impl Numbering<'_> {
         lines.extend(
             self.drawn
                 .iter()
-                .filter(|wider| row.within.contains(&wider.pattern))
-                .map(|wider| words::included_line(&titled(wider).title, denial(wider.yes_or_no))),
+                .filter(|wider| types_parent(field) != Some(&wider.pattern))
+                .filter_map(|wider| {
+                    let at = included_at(row, wider)?;
+                    let words_of = |levels: &[Level]| -> Vec<&str> {
+                        levels
+                            .iter()
+                            .map(|level| level_word(*level, wider.yes_or_no))
+                            .collect()
+                    };
+                    Some(words::included_line(
+                        &titled(wider).title,
+                        &words_of(&at.whole),
+                        &words_of(&at.reading),
+                    ))
+                }),
         );
         let chosen = chosen_of(row, posted);
         let mut options: Vec<Pick> = row

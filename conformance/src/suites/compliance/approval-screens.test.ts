@@ -2431,7 +2431,7 @@ describe("what the approval pages say of one item type shown in two rows", () =>
     for (const row of tasks)
       expect(row.text.slice(row.text.lastIndexOf("Task") + 4).trim()).toBe(
         row.control.name === "scopes"
-          ? "Included in “Your items” unless that’s No Access."
+          ? "Reading is included in “Your items” when that’s Read Only."
           : "",
       );
   });

@@ -836,7 +836,6 @@ mod consent_pages {
             covers: Vec::new(),
             nothing_there: false,
             yes_or_no: reach == Reach::Profile && levels.len() == 1,
-            within: Vec::new(),
         }
     }
 
@@ -1262,44 +1261,64 @@ mod consent_pages {
     }
 
     #[test]
-    fn a_row_a_wider_one_covers_says_so_in_the_words_that_row_is_refused_with() {
-        let mut wide = offer();
-        let mut cursor = row(
-            Reach::Extension,
-            "extension.app.cursor",
-            None,
-            &[(Level::Read, "extension.app.cursor:read")],
-        );
-        cursor.within = vec!["extension.*".into()];
-        wide.data = vec![
+    fn a_row_a_wider_one_covers_says_at_which_of_that_rows_choices() {
+        let asked = [
             row(
-                Reach::Extension,
-                "extension.*",
+                Reach::Type,
+                "*",
                 None,
-                &[(Level::Write, "extension.*:write")],
+                &[(Level::Read, "*:read"), (Level::Write, "*:write")],
             ),
-            cursor,
+            row(
+                Reach::Type,
+                "core.*",
+                None,
+                &[(Level::Read, "core.*:read"), (Level::Write, "core.*:write")],
+            ),
+            row(Reach::Type, "user.*", None, &[(Level::Read, "user.*:read")]),
+            row(
+                Reach::Profile,
+                "profile",
+                None,
+                &[(Level::Read, "profile:read")],
+            ),
+            row(
+                Reach::Profile,
+                "profile.email",
+                None,
+                &[(Level::Read, "profile.email:read")],
+            ),
+            row(
+                Reach::Profile,
+                "profile.username",
+                None,
+                &[(Level::Write, "profile.username:write")],
+            ),
         ];
-        let mut email = row(
-            Reach::Profile,
-            "profile.email",
+        let mut wide = offer();
+        let [all, built_in, custom, profile @ ..] = asked;
+        wide.data = vec![all, built_in, custom];
+        wide.data[0].types = vec![row(
+            Reach::Type,
+            "core.note",
             None,
-            &[(Level::Read, "profile.email:read")],
-        );
-        email.within = vec!["profile".into()];
-        wide.profile.push(email);
+            &[(Level::Read, "core.note:read")],
+        )];
+        wide.profile = profile.into();
         let html = without_code(&page_of(Answering::Authorization("q".into()), wide));
-        for line in [
-            "Included in “Details apps keep on your items” unless that’s No Access.",
-            "Included in “Your profile” unless that’s Don’t Allow.",
-        ] {
-            assert_eq!(html.matches(line).count(), 1, "{line}: {html}");
-        }
-        assert_eq!(html.matches("Included in").count(), 2);
+        let said: Vec<&str> = html
+            .split(['<', '>'])
+            .filter(|text| text.contains("ncluded in “"))
+            .collect();
         assert_eq!(
-            html.matches("Covers what exists today, and anything added later")
-                .count(),
-            1
+            said,
+            [
+                "Included in “Built-in types” when that’s Read Only or Read and Edit.",
+                "Included in “Your items” when that’s Read and Edit, and only reading when that’s Read Only.",
+                "Included in “Your items” when that’s Read Only or Read and Edit.",
+                "Included in “Your profile” when that’s Allow.",
+                "Reading is included in “Your profile” when that’s Allow.",
+            ]
         );
     }
 

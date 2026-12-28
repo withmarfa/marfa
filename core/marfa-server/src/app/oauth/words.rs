@@ -289,8 +289,15 @@ fn namespace_of(pattern: &str) -> &str {
     pattern.strip_prefix("extension.").unwrap_or(pattern)
 }
 
-pub fn included_line(wider: &str, denied: &str) -> String {
-    format!("Included in “{wider}” unless that’s {denied}.")
+pub fn included_line(wider: &str, whole: &[&str], reading: &[&str]) -> String {
+    let (at, reads_at) = (whole.join(" or "), reading.join(" or "));
+    match (whole, reading) {
+        (_, []) => format!("Included in “{wider}” when that’s {at}."),
+        ([], _) => format!("Reading is included in “{wider}” when that’s {reads_at}."),
+        _ => format!(
+            "Included in “{wider}” when that’s {at}, and only reading when that’s {reads_at}."
+        ),
+    }
 }
 
 pub const NOTHING_THERE: &str = "Nothing is kept there yet";

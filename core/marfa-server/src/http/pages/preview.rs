@@ -226,7 +226,6 @@ fn level_row(
         covers: Vec::new(),
         nothing_there: false,
         yes_or_no: false,
-        within: Vec::new(),
     }
 }
 

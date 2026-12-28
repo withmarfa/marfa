@@ -376,7 +376,7 @@ When a `POST /keys` body names any of `permissions`, the five maps or `sources`,
 
 ### `keys-and-oauth/mint-ceiling`
 
-If a working key's mint names a permission, or an entry in any of the five maps, that the caller does not hold, then the server MUST answer `403 forbidden` with `details.required_scope` naming it.
+If a working key's mint names a permission, or an entry in any of the five maps, that the caller does not hold, then the server MUST answer `403 forbidden` with `details.required_scope` naming the scope that gives it.
 
 **Tests:** `compliance/key-management.test.ts › refuses a mint reaching past what the caller holds`.
 
@@ -558,7 +558,7 @@ If a `PATCH /keys/{id}` body names `source`, then the server MUST answer `400 va
 
 ### `keys-and-oauth/update-ceiling`
 
-If a working key's update gives a key a permission, or an entry in any of the five maps, that the caller does not hold, then the server MUST answer `403 forbidden` with `details.required_scope` naming it.
+If a working key's update gives a key a permission, or an entry in any of the five maps, that the caller does not hold, then the server MUST answer `403 forbidden` with `details.required_scope` naming the scope that gives it.
 
 **Tests:** `compliance/keys-update.test.ts › refuses a key widening itself past what it holds`.
 
@@ -2002,7 +2002,7 @@ If an access token holding `extension.*` or `extension.<namespace>` asks for the
 
 ### `keys-and-oauth/extension-scope-form`
 
-If a request names a scope `extension.<namespace>` whose namespace is not `*` or dotted segments of ASCII letters, digits, hyphens and underscores of at most 128 bytes in all, or is `core`, `marfa` or `system`, then the server MUST drop that scope.
+If an authorization request names a scope `extension.<namespace>` whose namespace is not `*` or dotted segments of ASCII letters, digits, hyphens and underscores of at most 128 bytes in all, or is `core`, `marfa` or `system`, then the server MUST drop that scope.
 
 **Reason:** a scope is a space-separated word (RFC 6749 section 3.3), and an extension map knows an exact namespace or `*`, so `extension.app.cursor.*` would name neither. A namespace of any other form is reached through `extension.*`.
 
@@ -2082,11 +2082,17 @@ When an approval page offers `extension.*`, the server MUST say on the row that 
 
 ### `keys-and-oauth/approval-row-included`
 
-Where an approval page offers a scope that the scope of another row covers, and the app holds nothing of that other row, the server MUST say on the covered row that it is included in the other row, by its title, unless that row is set to its lowest choice.
+Where a choice of a wider row on an approval page gives all that a narrower row outside its own Each Type list asks for, the server MUST say on the narrower row that it is included in the wider row, by that row's title, when the wider row is at any such choice, naming each of them.
 
-**Reason:** setting the covered row to No Access while the other row is allowed still gives the app what the covered row names, which the owner cannot tell from the row alone.
+**Reason:** setting a row to No Access while a wider row is allowed still gives the app what the row names, which the owner cannot tell from the row alone. Each Type is never such a choice, because it gives only the types chosen under it.
 
-**Tests:** `compliance/extension-scopes.test.ts › says of a row another row covers that it is included there, for every kind of row, and not of one it does not cover`, `› grants the wildcard and a name beside it as each is chosen`.
+**Tests:** `compliance/extension-scopes.test.ts › says on a row another row covers at which of that row's choices it is included, for every kind of row, and not on one it does not cover`, `› says that a row is included in a wider row already held at Read Only when that is set higher, and a token has it`, `› grants the wildcard and a name beside it as each is chosen`.
+
+### `keys-and-oauth/approval-row-reading-included`
+
+Where a choice of a wider row on an approval page gives only the read of a narrower row, outside its own Each Type list, that asks for a write, and the app does not hold that read, the server MUST say on the narrower row that reading is included in the wider row, by that row's title, when the wider row is at any such choice, naming each of them.
+
+**Tests:** `compliance/extension-scopes.test.ts › says on a row another row covers at which of that row's choices it is included, for every kind of row, and not on one it does not cover`, `› says on the page of a sign-in for every scope only that reading the username is included in the profile, drawn once or again`, `compliance/approval-screens.test.ts › shows no identifier under either row, because both are the same type`.
 
 ### `keys-and-oauth/authorize-narrowed-types`
 
@@ -3766,7 +3772,7 @@ The server MUST NOT write a device code it issued, as the code itself, to the da
 
 If a client asks `POST /oauth/device-authorization` for a scope the instance cannot grant, then the server MUST answer `400 invalid_scope`.
 
-**Tests:** `compliance/device-grant.test.ts › is refused 400 invalid_scope for a scope the instance cannot grant`, `compliance/oauth-authorize.test.ts › is offered on a device code for app.<vendor>.*, with or without a type or a registration for it, and refused for a name that is no vendor`.
+**Tests:** `compliance/device-grant.test.ts › is refused 400 invalid_scope for a scope the instance cannot grant`, `compliance/extension-scopes.test.ts › refuses a device code request that names one`, `compliance/oauth-authorize.test.ts › is offered on a device code for app.<vendor>.*, with or without a type or a registration for it, and refused for a name that is no vendor`.
 
 ### `keys-and-oauth/device-permission-scope-closed`
 

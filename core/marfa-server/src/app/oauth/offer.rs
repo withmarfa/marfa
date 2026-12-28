@@ -129,8 +129,12 @@ pub struct LevelRow {
     pub covers: Vec<String>,
     pub nothing_there: bool,
     pub yes_or_no: bool,
-    // The patterns of the rows that give this row's access when it is itself at its lowest.
-    pub within: Vec<String>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct Included {
+    pub whole: Vec<Level>,
+    pub reading: Vec<Level>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -381,24 +385,23 @@ fn row_for(ask: &Ask, held: &ScopeSet) -> Option<LevelRow> {
         covers: Vec::new(),
         nothing_there: false,
         yes_or_no: ask.reach == Reach::Profile && top == Level::Read,
-        within: Vec::new(),
     })
 }
 
-fn wider_rows(ask: &Ask, asked: &[Ask], held: &ScopeSet) -> Vec<String> {
-    let read = format!("{}:{}", ask.pattern, Verb::Read.word());
-    asked
-        .iter()
-        .filter(|wider| {
-            wider.pattern != ask.pattern
-                && level_held(held, &wider.pattern) == Level::None
-                && [&wider.read, &wider.write]
-                    .into_iter()
-                    .flatten()
-                    .any(|literal| covers(&[literal.as_str()].into_iter().collect(), &read))
-        })
-        .map(|wider| wider.pattern.clone())
-        .collect()
+pub fn included_at(row: &LevelRow, wider: &LevelRow) -> Option<Included> {
+    let top = row.choices.last()?.level;
+    let (mut whole, mut reading) = (Vec::new(), Vec::new());
+    for choice in &wider.choices {
+        let alone: ScopeSet = [choice.value.as_str()].into_iter().collect();
+        let given = level_held(&alone, &row.pattern);
+        if given >= top {
+            whole.push(choice.level);
+        } else if given > row.held {
+            reading.push(choice.level);
+        }
+    }
+    let gives = wider.pattern != row.pattern && !(whole.is_empty() && reading.is_empty());
+    gives.then_some(Included { whole, reading })
 }
 
 fn offers_types(literal: &str) -> bool {
@@ -588,14 +591,12 @@ pub fn build(client: &Client, request: &Request<'_>) -> Offer {
     let mut data = Vec::new();
     let mut profile = Vec::new();
     let mut offers_edit = false;
-    let asked = asks(named);
-    for ask in &asked {
-        let Some(mut row) = row_for(ask, held) else {
+    for ask in asks(named) {
+        let Some(mut row) = row_for(&ask, held) else {
             continue;
         };
-        row.within = wider_rows(ask, &asked, held);
-        if is_wide(ask) {
-            row.types = type_rows(ask, request);
+        if is_wide(&ask) {
+            row.types = type_rows(&ask, request);
         }
         offers_edit |= matches!(ask.reach, Reach::Type | Reach::Content)
             && row
@@ -1178,57 +1179,101 @@ mod tests {
     }
 
     #[test]
-    fn a_row_names_each_wider_row_that_still_gives_its_access() {
-        let within = |named: &str, held: &str| -> Vec<String> {
-            let offered = offer(named, held);
-            offered
-                .data
-                .iter()
-                .chain(&offered.profile)
-                .map(|row| format!("{} < {}", row.pattern, row.within.join(" ")))
-                .collect()
-        };
-        assert_eq!(
-            within("extension.*:write extension.app.cursor:read", ""),
-            ["extension.* < ", "extension.app.cursor < extension.*"]
-        );
-        assert_eq!(
-            within("extension.app.cursor:write extension.*:read", ""),
-            ["extension.app.cursor < extension.*", "extension.* < "]
-        );
-        assert_eq!(
-            within(
-                "*:read core.*:read core.note:write app.*:read edge.*:read",
-                ""
+    fn a_row_names_each_choice_of_a_wider_row_that_still_gives_its_access() {
+        const NOTHING: [&[Level]; 2] = [&[], &[]];
+        const EITHER: &[Level] = &[Level::Read, Level::Write];
+        for (named, held, of, wider, [whole, reading]) in [
+            (
+                "*:read *:write core.note:read",
+                "",
+                "core.note",
+                "*",
+                [EITHER, &[]],
             ),
-            [
-                "* < ",
-                "core.* < *",
-                "core.note < * core.*",
-                "app.* < ",
-                "edge.* < "
-            ]
-        );
-        assert_eq!(
-            within(
-                "profile:read profile.email:read metadata:read metadata.types:write",
-                ""
+            (
+                "*:read *:write core.note:write",
+                "",
+                "core.note",
+                "*",
+                [&[Level::Write], &[Level::Read]],
             ),
-            [
-                "metadata < ",
-                "metadata.types < metadata",
-                "profile < ",
-                "profile.email < profile"
-            ]
-        );
-        // A wider row the app holds a read of cannot go to No Access.
-        assert_eq!(
-            within(
+            (
+                "*:read core.note:write",
+                "",
+                "core.note",
+                "*",
+                [&[], &[Level::Read]],
+            ),
+            (
+                "*:write core.note:read",
+                "",
+                "core.note",
+                "*",
+                [&[Level::Write], &[]],
+            ),
+            (
+                "*:read content:read",
+                "",
+                "content",
+                "*",
+                [&[Level::Read], &[]],
+            ),
+            ("*:read content:read", "", "*", "content", NOTHING),
+            ("*:read *:write app.*:read", "", "app.*", "*", NOTHING),
+            (
+                "app.*:read app.acme.*:read",
+                "",
+                "app.acme.*",
+                "app.*",
+                [&[Level::Read], &[]],
+            ),
+            (
+                "profile:read profile:write profile.username:write",
+                "",
+                "profile.username",
+                "profile",
+                [&[], EITHER],
+            ),
+            (
                 "extension.*:write extension.app.cursor:write",
-                "extension.*:read"
+                "extension.*:read",
+                "extension.app.cursor",
+                "extension.*",
+                [&[Level::Write], &[]],
             ),
-            ["extension.* < ", "extension.app.cursor < "]
-        );
+            (
+                "extension.*:write extension.app.cursor:write",
+                "extension.app.cursor:read",
+                "extension.app.cursor",
+                "extension.*",
+                [&[Level::Write], &[]],
+            ),
+            (
+                "extension.*:read extension.app.cursor:write",
+                "extension.app.cursor:read",
+                "extension.app.cursor",
+                "extension.*",
+                NOTHING,
+            ),
+        ] {
+            let offered = offer(named, held);
+            let row = |pattern: &str| {
+                offered
+                    .data
+                    .iter()
+                    .chain(&offered.profile)
+                    .find(|row| row.pattern == pattern)
+                    .unwrap()
+            };
+            let said = included_at(row(of), row(wider));
+            let (said_whole, said_reading) =
+                said.map(|at| (at.whole, at.reading)).unwrap_or_default();
+            assert_eq!(
+                [said_whole.as_slice(), said_reading.as_slice()],
+                [whole, reading],
+                "{of} in {wider} of {named}, holding {held:?}"
+            );
+        }
     }
 
     #[test]

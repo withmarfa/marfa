@@ -136,6 +136,14 @@ function rowText(html: string, title: string): string {
   return visibleText(row!.text);
 }
 
+function includedLines(html: string): [string | undefined, string][] {
+  return readRows(html).flatMap(({ control, text }) =>
+    (text.match(/(?:Included|Reading is included) in “[^.]*\./g) ?? []).map(
+      (line): [string | undefined, string] => [control.label, line],
+    ),
+  );
+}
+
 async function namespacesRead(client: MarfaClient): Promise<string[]> {
   const listed = await client.listItemExtensions(note);
   expect(listed.status, JSON.stringify(listed.error)).toBe(200);
@@ -228,44 +236,143 @@ describe("an extension scope on the approval pages", () => {
     }
   });
 
-  it("says of a row another row covers that it is included there, for every kind of row, and not of one it does not cover", async () => {
-    const included = (wider: string, denied = "No Access") =>
-      `Included in “${wider}” unless that’s ${denied}.`;
-    const scope =
-      "*:read core.note:write app.*:read edge.*:read edge.about:read " +
-      "extension.*:read extension.app.cursor:write metadata:read " +
-      "metadata.types:write profile:read profile.email:read";
+  it("says on a row another row covers at which of that row's choices it is included, for every kind of row, and not on one it does not cover", async () => {
     const titled = await owner.getType("core.note");
     expect(titled.ok, JSON.stringify(titled.error)).toBe(true);
     const about = (await owner.listEdgeTypes()).data.data.find(
       (one) => one.id === "about",
     );
-    for (const [page, html] of await bothPages(scope)) {
-      for (const [title, line] of [
-        [String(titled.data.label), included("Your items")],
-        [String(about?.label), included("Links between items")],
-        [CURSOR_TITLE, included(EVERY)],
-        ["Custom data types", included("Definitions on your server")],
-        ["Email address", included("Your profile", "Don’t Allow")],
-      ] as const) {
-        const row = readRows(html).find(
-          (one) => one.control.label === title && one.control.name === "scopes",
-        );
-        expect(visibleText(row?.text ?? ""), `${page}: ${title}`).toContain(
-          line,
-        );
-      }
-      for (const title of [
-        "Your items",
-        "Every app’s own data",
-        "Links between items",
-        EVERY,
-      ]) {
-        expect(rowText(html, title), `${page}: ${title}`).not.toContain(
-          "Included in",
-        );
-      }
+    const noteTitle = String(titled.data.label);
+    for (const [page, html] of await bothPages(
+      "*:read *:write core.note:read core.note:write app.*:read edge.*:read " +
+        "edge.about:read extension.*:read extension.app.cursor:write " +
+        "metadata:read metadata:write metadata.types:read profile:read " +
+        "profile.email:read",
+    )) {
+      expect(includedLines(html), page).toEqual([
+        [
+          noteTitle,
+          "Included in “Your items” when that’s Read and Edit, and only reading when that’s Read Only.",
+        ],
+        [
+          String(about?.label),
+          "Included in “Links between items” when that’s Read Only.",
+        ],
+        [
+          CURSOR_TITLE,
+          `Reading is included in “${EVERY}” when that’s Read Only.`,
+        ],
+        [
+          "Custom data types",
+          "Included in “Definitions on your server” when that’s Read Only or Read and Edit.",
+        ],
+        ["Email address", "Included in “Your profile” when that’s Allow."],
+      ]);
     }
+    for (const [page, html] of await bothPages("*:read core.*:read"))
+      expect(includedLines(html), page).toContainEqual([
+        noteTitle,
+        "Included in “Built-in types” when that’s Read Only.",
+      ]);
+  });
+
+  it("says on the page of a sign-in for every scope only that reading the username is included in the profile, drawn once or again", async () => {
+    const scope =
+      "offline_access *:read *:write app.*:read app.*:write edge.*:read " +
+      "edge.*:write extension.*:read extension.*:write metadata:read " +
+      "metadata:write profile:read profile:write profile.username:write";
+    const username = [
+      [
+        "Username",
+        "Reading is included in “Your profile” when that’s Read Only or Read and Edit.",
+      ],
+    ];
+    for (const [page, html] of await bothPages(scope)) {
+      expect(includedLines(html), page).toEqual(username);
+      const [path, link] = html.includes('name="user_code"')
+        ? ["/auth/device/consent", "user_code"]
+        : ["/auth/consent", "authorization_request"];
+      const again = await fetch(`${server.apiUrl}${path}`, {
+        method: "POST",
+        headers: {
+          cookie,
+          origin,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams([
+          [link, defaultSubmission(html, link)[0] ?? ""],
+          ["decision", "approve"],
+          ["held", "other access"],
+          ["scopes", "profile:write"],
+        ]),
+      });
+      expect(again.status, page).toBe(409);
+      expect(includedLines(await again.text()), page).toEqual(username);
+    }
+
+    const usernameWith = async (granted: string) => {
+      const { token } = await signedIn(granted);
+      const headers = {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      };
+      const read = await fetch(`${server.apiUrl}/profile`, { headers });
+      const { username: held } = (await read.json()) as { username?: string };
+      const written = await fetch(`${server.apiUrl}/profile`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ username: held }),
+      });
+      return { held, status: written.status };
+    };
+    const profileAlone = await usernameWith("profile:write");
+    expect(profileAlone.held).toBeTruthy();
+    expect(profileAlone.status).toBe(403);
+    expect(
+      (await usernameWith("profile:write profile.username:write")).status,
+    ).toBe(200);
+  });
+
+  it("says that a row is included in a wider row already held at Read Only when that is set higher, and a token has it", async () => {
+    const asked =
+      "core.note:write extension.*:write extension.app.cursor:write";
+    const app = await registerApp(server, asked);
+    await connect(
+      server,
+      origin,
+      cookie,
+      app,
+      "core.note:write extension.*:read",
+    );
+    const proof = pkce();
+    const { html, consent } = await consentScreen(app, asked, proof);
+    expect(includedLines(html)).toEqual([
+      [CURSOR_TITLE, `Included in “${EVERY}” when that’s Read and Edit.`],
+    ]);
+    const sent = await decide(
+      server,
+      origin,
+      cookie,
+      consent,
+      true,
+      ["extension.*:write"],
+      [],
+      heldOn(html),
+    );
+    const answer = await exchange(server, {
+      grant_type: "authorization_code",
+      code: sent?.searchParams.get("code") ?? "",
+      redirect_uri: CALLBACK,
+      code_verifier: proof.verifier,
+      client_id: app.clientId,
+    });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    const written = await as(answer.body.access_token!).setItemExtension(
+      note,
+      CURSOR,
+      { kept: CURSOR },
+    );
+    expect(written.status, JSON.stringify(written.error)).toBe(200);
   });
 });
 
@@ -450,6 +557,31 @@ describe("the form of an extension scope", () => {
       [...kept, ...malformed].join(" "),
     );
     expect(consent.searchParams.get("scope")).toBe(kept.join(" "));
+  });
+
+  it("refuses a device code request that names one", async () => {
+    const app = await registerApp(server, "core.note:read", {
+      grant_types: [DEVICE_GRANT],
+      response_types: [],
+      redirect_uris: [],
+    });
+    const asking = (scope: string) =>
+      fetch(`${server.apiUrl}/oauth/device-authorization`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ client_id: app.clientId, scope }),
+      });
+    expect((await asking("extension.app.cursor:read")).status).toBe(200);
+    for (const scope of [
+      "extension.app.cursor.*:read",
+      "extension.core:read",
+    ]) {
+      const refused = await asking(`core.note:read ${scope}`);
+      expect(refused.status, scope).toBe(400);
+      expect(((await refused.json()) as { error: string }).error).toBe(
+        "invalid_scope",
+      );
+    }
   });
 
   it("publishes the wildcard and no namespace by name", async () => {
