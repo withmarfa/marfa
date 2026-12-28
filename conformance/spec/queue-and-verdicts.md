@@ -2736,7 +2736,7 @@ Where a store follows no folder, when a caller queues an update of an item while
 
 **Reason:** an app that saves a whole form sends back what its person left alone. That is no change of theirs, and sent as one it would put this device's text over the server's.
 
-**Tests:** `device/behind-a-create-live.test.ts › lands only what a save of the whole form changed while the copy shows text waiting to become a conflicted copy`, `device/open-editor-live.test.ts › sends no own text back over the text it hid when an editor saves the whole form`.
+**Tests:** `device/behind-a-create-live.test.ts › lands only what a save of the whole form changed while the copy shows text waiting to become a conflicted copy`, `device/open-editor-live.test.ts › sends no own text back over the text it hid when an editor saves the whole form`, `› makes no conflicted copy again once it is purged, when an editor saves the whole form after its answered writes were cleared`.
 
 ### `queue-and-verdicts/refused-copy-holds-edits`
 
@@ -2946,7 +2946,7 @@ Where a store follows no folder, when a caller queues an update that is not exac
 
 **Reason:** the person never saw the server's value at that version, so on that version the server would take the update over it without a word. The earlier edit can have been answered without that value, refused, withdrawn or blocked since, and an editor goes on naming the version it opened the item at. Based where the text was typed, the server keeps both. A restored server uses its version numbers again, for other text.
 
-**Tests:** `device/queue.test.ts › bases what is typed over text the server did not take on the version that text was typed on, where it hides another device's`, `device/open-editor-live.test.ts › keeps another writer's text from what is typed over an older value a whole-form save showed in its place`, `device/grant-recovery.test.ts › holds a later edit while an earlier receipt lacks a grant after catch-up to %s`, `device/server-restored-live.test.ts › keeps what is typed over a restored edit's text in a conflicted copy where another writer changed the text since, and sends it to the item otherwise`, `› lands what is typed on the text a restored server holds at a version that showed this device's own text before`.
+**Tests:** `device/queue.test.ts › bases what is typed over text the server did not take on the version that text was typed on, where it hides another device's`, `device/open-editor-live.test.ts › keeps another writer's text from what is typed over an older value a whole-form save showed in its place`, `device/grant-recovery.test.ts › holds a later edit while an earlier receipt lacks a grant after catch-up to %s`, `device/server-restored-live.test.ts › keeps what is typed over a restored edit's text in a conflicted copy where another writer changed the text since, and sends it to the item otherwise`, `› lands what is typed on the text a restored server holds at a version that showed this device's own text before`, `device/server-restored-answers-live.test.ts › sends what the person types over an edit offered back, where %s had changed the item since`.
 
 ### `queue-and-verdicts/own-text-copy`
 

@@ -150,6 +150,9 @@ impl fmt::Display for ItemState {
     }
 }
 
+/// What a row shows as its source until the server gives it one, where its create named none.
+pub(crate) const UNGIVEN_SOURCE: &str = "device";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub id: String,
@@ -811,7 +814,7 @@ impl Draft {
             tier: Some(self.tier.unwrap_or(Tier::Library).as_str().into()),
             version: 0,
             schema_version: 1,
-            source: self.source.clone().unwrap_or_else(|| "device".into()),
+            source: self.source.clone().unwrap_or_else(|| UNGIVEN_SOURCE.into()),
             source_id: self.source_id.clone(),
             occurred_at: at.clone(),
             created_at: at.clone(),

@@ -453,6 +453,7 @@ pub fn purge_item(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     if unpinned || super::restored::is_answered_copy(conn, id)? {
         meta_set(conn, &purged_key(id), "true")?;
     }
+    super::restored::copy_purged(conn, id)?;
     crate::folder::shown::forget(conn, id)?;
     super::own_text::forget_own_text_of(conn, id)?;
     let removed = remove_item(conn, id, "from_id = ?1 OR to_id = ?1", &[])?;

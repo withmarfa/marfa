@@ -216,7 +216,7 @@ fn asks_the_log(conn: &rusqlite::Connection) -> Result<bool> {
 }
 
 pub(super) struct LogSince {
-    /// The log still holds the copy's cursor.
+    /// The log holds the event at the copy's cursor.
     pub(super) proven: bool,
     /// Set where the log was read on to the head: what the transaction that replaces the cursor has yet to record of it.
     pub(super) shown: Option<Vec<CarriedRow>>,
@@ -282,7 +282,7 @@ pub(super) fn start_compared(
         },
         None => log_held(http, &mut opening, &cursor, stop)?,
     };
-    log.proven = went.is_none();
+    log.proven = went.is_none() && (log.shown.is_some() || opening.proven());
     Ok(match (went, planned) {
         (None, planned) => planned,
         (Some(HydrateRestart::ReachChanged), _) => Start::Reread(HydrateRestart::ReachChanged),
@@ -362,7 +362,7 @@ pub(super) fn refill_compared(
         }
         false => log_held(http, &mut opening, &cursor, stop)?,
     };
-    log.proven = went.is_none();
+    log.proven = went.is_none() && (asks || opening.proven());
     log.shown = (asks && log.proven).then(Vec::new);
     Ok(match went {
         Some(HydrateRestart::ReachChanged) => Some(Start::Reread(HydrateRestart::ReachChanged)),

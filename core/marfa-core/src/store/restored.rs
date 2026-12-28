@@ -831,11 +831,8 @@ fn row_seen(
     }
     if row.subject == Subject::Item {
         judge_after(conn, &row.id, gone)?;
-        if gone && !in_folder(conn)? {
-            conn.execute_cached(
-                "DELETE FROM answer_receipts WHERE conflicted_copy_id = ?1",
-                [&row.id],
-            )?;
+        if gone {
+            copy_purged(conn, &row.id)?;
         }
     }
     for receipt in shown_to(conn, row, life, whole_log)? {
@@ -1138,7 +1135,6 @@ pub(crate) fn release_purged(
         ),
         _ => return Ok(false),
     };
-    let at = held.as_ref().map(|held| held.version);
     let released = match (held, RowAt::carried(payload)) {
         (Some(held), Some(purged)) => {
             purged_as_held(&held, &purged, held_shown) && !keeps_its_version(conn, subject, id)?
@@ -1148,14 +1144,6 @@ pub(crate) fn release_purged(
     if released {
         conn.prepare_cached("DELETE FROM held_back WHERE subject = ?1 AND id = ?2")?
             .execute(params![subject_name(subject), id])?;
-        // The log shows the row, so it shows the answers the row was made by.
-        if !in_folder(conn)? {
-            conn.execute_cached(
-                "UPDATE answer_receipts SET seen = 1
-                  WHERE subject = ?1 AND id = ?2 AND removal = 0 AND version <= ?3",
-                params![subject_name(subject), id, at],
-            )?;
-        }
     }
     Ok(released)
 }
@@ -1283,7 +1271,7 @@ pub(crate) struct Answer {
     pub(crate) copy_id: Option<String>,
 }
 
-/// This device's kept answers to one row, a removal included, earliest first, each edit cut to what no later one of them changed.
+/// This device's kept answers to one row, a removal included, earliest first, each edit cut to what no later write of this device changed, answered or not.
 pub(crate) fn answers_to(
     conn: &Connection,
     subject: Subject,
@@ -1306,6 +1294,7 @@ pub(crate) fn answers_to(
             copy_id,
         });
     }
+    let mut waiting = waiting_edits(conn, subject, id)?;
     let mut later = HashSet::new();
     // An edit kept as a conflicted copy changed another item.
     for answer in answers
@@ -1313,6 +1302,9 @@ pub(crate) fn answers_to(
         .rev()
         .filter(|answer| answer.copy_id.is_none())
     {
+        while let Some((_, named)) = waiting.pop_if(|(id, _)| *id > answer.receipt.write_id) {
+            later.extend(named);
+        }
         if let Some(
             kind @ (WriteKind::CreateItem | WriteKind::UpdateItem | WriteKind::UpdateEdge),
         ) = answer.receipt.kind
@@ -1324,6 +1316,31 @@ pub(crate) fn answers_to(
         }
     }
     Ok(answers)
+}
+
+/// The person's own edits of the row that wait, each with what it changes, earliest first. One a comparison queued is no later work of theirs.
+fn waiting_edits(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+) -> Result<Vec<(String, HashSet<super::covered::EditField>)>, CoreError> {
+    let rows = match subject {
+        Subject::Item => super::queue::waiting_writes_for_item(conn, id)?,
+        Subject::Edge => super::queue::waiting_writes_for_edge(conn, id)?,
+    };
+    let mut edits = Vec::new();
+    for row in rows {
+        if matches!(row.kind, WriteKind::UpdateItem | WriteKind::UpdateEdge)
+            && recovery(conn, &row.id)?.is_none()
+        {
+            let body = match super::laying::replaces_properties(&row.body) {
+                true => super::as_merge(conn, &row)?,
+                false => row.body,
+            };
+            edits.push((row.id, super::covered::fields_named(row.kind, &body)));
+        }
+    }
+    Ok(edits)
 }
 
 const META_UNSHOWN: &str = "restore_check_unshown";
@@ -1380,6 +1397,30 @@ pub(crate) fn note_put_back(conn: &Connection, id: &str) -> Result<(), CoreError
           WHERE conflicted_copy_id = ?2
              OR (conflicted_copy_id IS NULL AND id = ?2 AND subject IN ('item', 'edge'))",
         [PUT_BACK, id],
+    )?;
+    Ok(())
+}
+
+/// A conflicted copy deleted for good is not offered again; the answer that made it still says what an open editor sent.
+pub(super) fn copy_purged(conn: &Connection, id: &str) -> Result<(), CoreError> {
+    if in_folder(conn)? || !is_answered_copy(conn, id)? {
+        return Ok(());
+    }
+    note_put_back(conn, id)?;
+    conn.execute_cached(
+        "UPDATE answer_receipts SET seen = 1 WHERE conflicted_copy_id = ?1",
+        [id],
+    )?;
+    Ok(())
+}
+
+/// The fill read the row, and an answer the server lost would move a later edit onto the version it gave.
+pub(crate) fn let_go_of_owed(conn: &Connection, id: &str) -> Result<(), CoreError> {
+    conn.execute_cached(
+        "DELETE FROM meta WHERE key IN (
+           SELECT ?1 || write_id FROM answer_receipts
+            WHERE id = ?2 AND conflicted_copy_id IS NULL)",
+        [super::verdicts::RECEIPT_PENDING, id],
     )?;
     Ok(())
 }
@@ -3841,14 +3882,17 @@ mod tests {
     }
 }
 
-/// Whether this device binned the item with no event to show it yet, so a row out of the bin is from before.
-pub(crate) fn binned_unshown(conn: &Connection, id: &str) -> Result<bool, CoreError> {
-    Ok(conn.query_row_cached(
-        "SELECT EXISTS (SELECT 1 FROM answer_receipts
-                         WHERE subject = 'item' AND id = ?1 AND removal = 1 AND seen = 0)",
-        [id],
-        |row| row.get(0),
-    )?)
+/// The version this device binned the item at with no event to show it yet, and when the server answered that.
+pub(crate) fn binned_unshown(conn: &Connection, id: &str) -> Result<Option<(i64, i64)>, CoreError> {
+    Ok(conn
+        .query_row_cached(
+            "SELECT coalesce(version, 0), answered_at FROM answer_receipts
+              WHERE subject = 'item' AND id = ?1 AND removal = 1 AND seen = 0
+              ORDER BY answered_at DESC LIMIT 1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
 }
 
 /// The state this device's last kept restore or transition out of the bin gave an item, and when the server answered it; `None` where it binned the item again since.

@@ -1058,7 +1058,10 @@ fn missing_tags(held: &Item, server: &Item) -> Vec<String> {
 
 /// The state of an item set aside, or the one this device gave it since where the copy had not read that back.
 fn own_state_since(conn: &Connection, held: &Item) -> Result<ItemState> {
-    if store::restored::binned_unshown(conn, &held.id)? {
+    if let Some((version, answered)) = store::restored::binned_unshown(conn, &held.id)?
+        && held.version <= version
+        && !later(&held.updated_at, &marfa_rules::time::written(answered))
+    {
         return Ok(ItemState::Trashed);
     }
     let since = match held.state {
@@ -1712,9 +1715,11 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
     let mut made_print: HashMap<String, Option<String>> = HashMap::new();
     for item in lost.items.iter().filter_map(LostItem::content) {
         store::restored::note_put_back(tx, &item.id)?;
+        store::restored::let_go_of_owed(tx, &item.id)?;
     }
     for edge in lost.edges.iter().filter_map(LostEdge::content) {
         store::restored::note_put_back(tx, &edge.id)?;
+        store::restored::let_go_of_owed(tx, &edge.id)?;
     }
     // Before the loop, which writes into the copy the order reads.
     let (steps, order, waits) = order::of(tx, lost.items, lost.edges)?;
