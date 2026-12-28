@@ -145,7 +145,7 @@ fn next_test(
                     standing.answers,
                     &ahead,
                     standing.landing,
-                    held_back(&*core.conn()?, candidate)?,
+                    held_back(&*core.conn()?, candidate, all)?,
                 ),
                 Readiness::Ready
             )

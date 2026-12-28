@@ -846,7 +846,7 @@ it("sends every edit behind a keyed create that made its item on the version it 
   });
 });
 
-it("keeps the properties another writer gave a link where an edit of that link, drawn with a keyed create, waits behind the create", async () => {
+it("keeps the properties another writer gave a link where an edit of that link, drawn with a keyed create, waits behind the create, and lays the edit over them once it is released", async () => {
   const target = await client.createItem({
     type: "core.note",
     tier: "library",
@@ -896,6 +896,13 @@ it("keeps the properties another writer gave a link where an edit of that link, 
     expect(links.data.data).toMatchObject([
       { to_id: to, properties: { note: note ?? "my note" } },
     ]);
+    if (note === undefined) continue;
+    const blocked = await lastWrite(device);
+    value(await device.release({ id: blocked.id }));
+    await drained(device);
+    expect(await lastWrite(device)).toMatchObject({ verdict: "accepted" });
+    const edge = await client.getEdge(drawn.data.edge.id);
+    expect(edge.data.edge.properties).toEqual({ note: "my note" });
   }
 }, 60_000);
 

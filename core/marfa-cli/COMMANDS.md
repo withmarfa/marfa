@@ -4871,7 +4871,7 @@ Take a write that is `dead`, or blocked `key_spent`, `ancestor_unavailable`, `co
 
 A write released from `server_restored` that waits behind another, blocked `awaiting_dependency`, can still be withdrawn until it is sent.
 
-A release sends a write again on the version it already names. A write blocked `conflict_unresolved` is refused the same way each time, and one blocked `ancestor_unavailable` too, unless the credential it is sent with has come to read the snapshot it names. A write blocked `key_spent` goes again only under a fresh key. A `dead` write has failed five times in a way that counts. The writes held for the withdrawn write are refused unsent; the writes queued behind it that do not wait for it go as they stand. A row write goes with every write sent in its batch.
+A release sends a write again on the version it already names, but a delete or an edit of an edge, released by its ID, on the version its refusal showed. Any other write blocked `conflict_unresolved` is refused the same way each time, and one blocked `ancestor_unavailable` too, unless the credential it is sent with has come to read the snapshot it names. A write blocked `key_spent` goes again only under a fresh key. A `dead` write has failed five times in a way that counts. The writes held for the withdrawn write are refused unsent; the writes queued behind it that do not wait for it go as they stand. A row write goes with every write sent in its batch.
 
 Prints the id of every write withdrawn. With `--json` it answers the list of those ids, which is empty where nothing was withdrawn.
 

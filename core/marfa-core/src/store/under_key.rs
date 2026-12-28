@@ -1,15 +1,18 @@
 //! What the copy showed under a create's natural key when it was queued, kept as what the create read. `queue-and-verdicts/keyed-create-keeps-edges` and `queue-and-verdicts/keyed-create-edit-shown` judge by it.
 
+use super::Cached;
 use super::queue::read_writes;
+use super::reads::edge_ends;
 use super::rows::WAITING;
+use super::stamps::beneath_edge;
 use super::verdicts::{payload_of, read_of, record_read};
 use crate::error::CoreError;
 use crate::folder::placement::is_duplicate;
-use crate::model::{Draft, QueuedWrite, Verdict};
+use crate::model::{Draft, Edge, QueuedWrite, Verdict, WriteKind};
 use crate::wire::WireEdge;
 use marfa_rules::catalog::End;
 use marfa_rules::conflict::same;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
@@ -219,7 +222,9 @@ pub(crate) fn decide_edges(
             .collect();
         let (mut known, mut unseen): (Vec<&WireEdge>, Vec<&WireEdge>) = (Vec::new(), Vec::new());
         for edge in served.iter().filter(|edge| edge.edge_type == *edge_type) {
-            if targets.iter().any(|to| *to == *edge.to_id) || was_shown(conn, create, &shown, edge)?
+            if targets.iter().any(|to| *to == *edge.to_id)
+                || was_shown(conn, create, &shown, edge)?
+                    && (!written_behind(conn, create, &edge.id)? || one_from_each(conn, edge_type)?)
             {
                 known.push(edge);
             } else {
@@ -252,6 +257,18 @@ pub(crate) fn decide_edges(
     }))
 }
 
+// An edge that an edit queued before `write` left as the server holds it was shown so too: the edit named the version it read.
+fn left_by_own_edit(conn: &Connection, write: &str, edge: &WireEdge) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (SELECT 1 FROM queue
+          WHERE edge_id = ?2 AND kind = 'update_edge' AND verdict = 'accepted'
+            AND seq < (SELECT seq FROM queue WHERE id = ?1)
+            AND answer ->> '$.edge.version' = ?3)",
+        params![write, edge.id, edge.version],
+        |row| row.get(0),
+    )?)
+}
+
 // An edge under another ID is another edge, though it joins the same items. The queue can have let an edge's create go, so it is asked only about one shown with no ID.
 fn was_shown(
     conn: &Connection,
@@ -266,7 +283,21 @@ fn was_shown(
         .map(|shown| &shown["id"])
         .collect();
     Ok(alike.iter().any(|id| **id == *edge.id)
-        || alike.iter().any(|id| id.is_null()) && !made_behind(conn, create, edge)?)
+        || alike.iter().any(|id| id.is_null()) && !made_behind(conn, create, edge)?
+        || left_by_own_edit(conn, create, edge)?
+        || edge.properties.is_empty() && removal_settled(conn, create, edge)?)
+}
+
+// `queue-and-verdicts/removal-beside-edit` leaves the server an edge the person had removed before `write`.
+fn removal_settled(conn: &Connection, write: &str, edge: &WireEdge) -> Result<bool, CoreError> {
+    let drawn = crate::model::projected_edge_id(&edge.from_id, &edge.edge_type, &edge.to_id);
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (SELECT 1 FROM queue
+          WHERE edge_id IN (?2, ?3) AND kind = 'delete_edge' AND verdict = 'accepted' AND sent = 0
+            AND seq < (SELECT seq FROM queue WHERE id = ?1))",
+        [write, &edge.id, &drawn],
+        |row| row.get(0),
+    )?)
 }
 
 // Whether a create queued after `write` made `edge`, or may have met it and still stands: refused as its duplicate or unanswered, and neither deleted nor moved since.
@@ -301,8 +332,182 @@ pub(super) fn made_behind(
     }))
 }
 
-// The answered writes of edges that `made_behind` can still be asked of: a write queued ahead can still be sent, over an edge to the same item the server had not answered for.
-pub(super) fn edge_writes_judged_by(conn: &Connection) -> Result<Vec<String>, CoreError> {
+fn written_behind(conn: &Connection, create: &str, edge: &str) -> Result<bool, CoreError> {
+    Ok(conn.query_row_cached(
+        "SELECT EXISTS (SELECT 1 FROM queue
+          WHERE edge_id = ?2 AND kind IN ('update_edge', 'delete_edge')
+            AND verdict IS NOT 'refused'
+            AND seq > (SELECT seq FROM queue WHERE id = ?1))",
+        [create, edge],
+        |row| row.get(0),
+    )?)
+}
+
+// The answered creates by natural key that named the edge `served`, each with the edges of its type the copy showed when it was queued.
+fn creates_naming(
+    conn: &Connection,
+    served: &WireEdge,
+) -> Result<Vec<(QueuedWrite, Vec<Value>)>, CoreError> {
+    let mut creates = read_writes(
+        conn,
+        "WHERE item_id = ?1 AND kind = 'create_item'
+           AND verdict IN ('accepted', 'merged', 'conflicted')",
+        [&served.from_id],
+    )?;
+    creates.retain(|create| {
+        create.body.get("read_edges").is_some()
+            && of_type(create, "edges", served).any(|to| *to == *served.to_id)
+    });
+    let shown = |create: QueuedWrite| {
+        let read = read_value(conn, &create.id)?;
+        let shown = listed(read.get("held"))
+            .flat_map(|held| listed(held["edges"].get(&served.edge_type)))
+            .cloned()
+            .collect();
+        Ok((create, shown))
+    };
+    creates.into_iter().map(shown).collect()
+}
+
+fn of_type<'a>(
+    create: &'a QueuedWrite,
+    key: &str,
+    served: &WireEdge,
+) -> impl Iterator<Item = &'a Value> {
+    listed(create.body[key].get(&served.edge_type))
+}
+
+// `device/create-edge-edit-base`. An edge has no history to merge over, so one with properties the copy never showed is refused by a base that shows none.
+pub(super) fn drawn_base(
+    conn: &Connection,
+    write: &str,
+    served: &WireEdge,
+) -> Result<(i64, String), CoreError> {
+    let properties = Value::Object(served.properties.clone());
+    let mut read = served.properties.is_empty() || left_by_own_edit(conn, write, served)?;
+    for (_, shown) in creates_naming(conn, served)? {
+        read |= shown.iter().any(|edge| {
+            same(&edge["properties"], &properties)
+                && (edge["id"] == *served.id
+                    || edge["id"].is_null() && edge["to_id"] == *served.to_id)
+        });
+    }
+    Ok(if read {
+        (served.version, served.fingerprint())
+    } else {
+        let bare = crate::fingerprints::of_edge(
+            &served.edge_type,
+            &served.from_id,
+            &served.to_id,
+            &Map::new(),
+        );
+        (1, bare)
+    })
+}
+
+pub(super) struct Beside {
+    pub(super) id: String,
+    pub(super) properties: Map<String, Value>,
+    // The unsent ones queued behind the create.
+    pub(super) writes: Vec<QueuedWrite>,
+}
+
+// The edges the copy showed beside the one a create by natural key drew that are now the edge `served`, or gone for it where an item holds one of the type.
+pub(super) fn shown_beside(conn: &Connection, served: &WireEdge) -> Result<Vec<Beside>, CoreError> {
+    let mut beside: Vec<Beside> = Vec::new();
+    // The copy can take it from its event before the answer.
+    let itself = json!({ "id": served.id });
+    for (create, shown) in creates_naming(conn, served)? {
+        let one = one_from_each(conn, &served.edge_type)?;
+        let read = of_type(&create, "read_edges", served);
+        for edge in shown.iter().chain(read).chain([&itself]) {
+            let Some(id) = edge["id"].as_str() else {
+                continue;
+            };
+            if !(one || id == served.id) || beside.iter().any(|edge| edge.id == id) {
+                continue;
+            }
+            let held = match beneath_edge(conn, id)? {
+                Some(edge) => Some(edge),
+                None => edge_ends(conn, id)?,
+            };
+            let writes = read_writes(
+                conn,
+                &format!(
+                    "WHERE edge_id = ?1 AND kind IN ('update_edge', 'delete_edge')
+                       AND sent = 0 AND {WAITING}
+                       AND seq > (SELECT seq FROM queue WHERE id = ?2)
+                       AND id NOT IN (SELECT write_id FROM recoveries)"
+                ),
+                [id, &create.id],
+            )?;
+            // Moved to another item, by another writer or by the person, it is not this item's.
+            let elsewhere = (held.as_ref()).is_some_and(|edge| edge.from_id != served.from_id)
+                || writes.iter().any(|row| row.body.get("from_id").is_some());
+            if elsewhere && id != served.id {
+                continue;
+            }
+            let shown = edge["properties"].as_object().cloned();
+            beside.push(Beside {
+                id: id.to_string(),
+                properties: shown
+                    .or(held.map(|edge| edge.properties))
+                    .unwrap_or_default(),
+                writes,
+            });
+        }
+    }
+    Ok(beside)
+}
+
+// `queue-and-verdicts/replacing-create-first`. `all` is the queue in order.
+pub(crate) fn behind_replacing(
+    conn: &Connection,
+    row: &QueuedWrite,
+    all: &[QueuedWrite],
+) -> Result<bool, CoreError> {
+    let (WriteKind::UpdateEdge, Some(item), Some(edge)) = (row.kind, &row.item_id, &row.edge_id)
+    else {
+        return Ok(false);
+    };
+    let key: Option<(String, Option<String>)> = conn
+        .query_row_cached(
+            "SELECT source, source_id FROM items WHERE id = ?1",
+            [item],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((source, Some(source_id))) = key else {
+        return Ok(false);
+    };
+    // One the person then removed changes nothing the create leaves.
+    if (all.iter()).any(|write| write.kind == WriteKind::DeleteEdge && write.edge_id == row.edge_id)
+    {
+        return Ok(false);
+    }
+    let Some(Edge { edge_type, .. }) = edge_ends(conn, edge)? else {
+        return Ok(false);
+    };
+    let ahead = all.iter().take_while(|write| write.id != row.id);
+    for create in ahead.filter(|write| write.kind == WriteKind::CreateItem) {
+        let named = |key: &str| create.body.get(key);
+        if named("source_id").is_some_and(|named| *named == *source_id)
+            && named("source").is_none_or(|named| *named == *source)
+            && named("edges").is_some_and(|edges| edges.get(&edge_type).is_some())
+            && conn.query_row_cached(
+                &format!("SELECT EXISTS (SELECT 1 FROM queue WHERE id = ?1 AND {WAITING})"),
+                [&create.id],
+                |row| row.get(0),
+            )?
+        {
+            return one_from_each(conn, &edge_type);
+        }
+    }
+    Ok(false)
+}
+
+// The answered writes that settling a create by natural key still asks of. One queued ahead of an edge write can be sent after it, over an edge to the same item the server had not answered for (`made_behind`). An edit of the item's edge, or a removal settled unsent, says what this device left there (`left_by_own_edit`, `written_behind`, `removal_settled`), and an answered create whose edges are still to be read says which they replace (`creates_naming`).
+pub(super) fn writes_judged_by(conn: &Connection) -> Result<Vec<String>, CoreError> {
     let mut statement = conn.prepare_cached(&format!(
         "WITH shown AS MATERIALIZED (
            SELECT removal.to_id, removal.seq
@@ -318,10 +523,23 @@ pub(super) fn edge_writes_judged_by(conn: &Connection) -> Result<Vec<String>, Co
                   json_each(create_item.read, '$.held') AS held,
                   json_each(held.value, '$.edges') AS types, json_each(types.value) AS edge
             WHERE edge.value ->> '$.id' IS NULL
+         ),
+         owing AS MATERIALIZED (
+           SELECT id FROM queue WHERE kind = 'create_item'
+             AND EXISTS (SELECT 1 FROM meta WHERE key = 'create_edges/' || queue.item_id)
+         ),
+         keys AS MATERIALIZED (
+           SELECT payload ->> '$.source_id' AS source_id FROM queue
+            WHERE kind = 'create_item' AND payload -> '$.edges' IS NOT NULL
+              AND ({WAITING} OR (verdict = 'refused' AND sent = 0) OR id IN (SELECT id FROM owing))
          )
          SELECT id FROM queue
-          WHERE (kind = 'create_edge' AND verdict = 'accepted' OR kind IN ('update_edge', 'delete_edge'))
-            AND EXISTS (SELECT 1 FROM shown WHERE shown.to_id = queue.to_id AND shown.seq < queue.seq)"
+          WHERE id IN (SELECT id FROM owing)
+             OR (kind = 'create_edge' AND verdict = 'accepted' OR kind IN ('update_edge', 'delete_edge'))
+            AND EXISTS (SELECT 1 FROM shown WHERE shown.to_id = queue.to_id AND shown.seq < queue.seq)
+             OR (kind = 'update_edge' OR kind = 'delete_edge' AND sent = 0) AND verdict = 'accepted'
+            AND EXISTS (SELECT 1 FROM items WHERE items.id = queue.item_id
+                          AND items.source_id IN (SELECT source_id FROM keys))"
     ))?;
     let writes = statement
         .query_map([], |row| row.get(0))?

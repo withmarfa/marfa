@@ -87,8 +87,13 @@ pub(super) enum Readiness {
     RefusedWith(String),
 }
 
-pub(super) fn held_back(conn: &rusqlite::Connection, row: &QueuedWrite) -> Result<bool> {
+pub(super) fn held_back(
+    conn: &rusqlite::Connection,
+    row: &QueuedWrite,
+    all: &[QueuedWrite],
+) -> Result<bool> {
     Ok(super::create_edges::waits(conn, row)?
+        || store::behind_replacing(conn, row, all)?
         || crate::restored_rows::holds_back(conn, row)?
         || store::restored::behind_refused_copy(conn, row)?
         || store::restored::behind_kept(conn, &row.id)?)
