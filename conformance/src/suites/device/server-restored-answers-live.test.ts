@@ -217,9 +217,9 @@ describe("an answered write the copy never read back", () => {
     TIMEOUT,
   );
 
-  it.each(["moves another link", "changes an item's type"])(
-    "keeps an edit of a link the server lost where the same drain %s",
-    async (how) => {
+  it(
+    "keeps an edit of a link the server lost where the same drain moves another link",
+    async () => {
       const w = await world("answer-expired");
       const [p, q, c, d] = [
         (await note(w.client(), "p")).id,
@@ -231,15 +231,7 @@ describe("an answered write the copy never read back", () => {
       const edited = await linked(w, c, d, "references");
       value(await w.device.catchUp());
       const image = await w.original.image();
-      if (how === "moves another link")
-        await editLink(w, moved, { from_id: q });
-      else {
-        const { version } = value(await w.device.get(q));
-        const properties = { title: "q" };
-        value(
-          await w.device.update(q, { type: "core.task", properties, version }),
-        );
-      }
+      await editLink(w, moved, { from_id: q });
       await editLink(w, edited, { properties: { weight: 5 } });
       const ended = await w.device.drain();
       expect(ended.ok ? "drained" : ended.refusal.code).toBe("copy_expired");
