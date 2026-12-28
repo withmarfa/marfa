@@ -39,6 +39,7 @@ pub(crate) struct Opening {
     /// The log holds the event at the cursor, or the last the copy took.
     proven: bool,
     checked: bool,
+    folder: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -62,12 +63,13 @@ impl Opening {
         Ok(Self {
             generation: crate::reach::generation(conn)?,
             whole: crate::restored_rows::aside::whole(conn)?,
-            ..Self::compared(cursor, store::cursor_fingerprint(conn)?, anchor)?
+            ..Self::compared(conn, cursor, store::cursor_fingerprint(conn)?, anchor)?
         })
     }
 
     /// Compares a cursor with the fingerprint or anchor kept beside it, as an expiry keeps them.
     pub(crate) fn compared(
+        conn: &Connection,
         cursor: &str,
         fingerprint: Option<String>,
         anchor: Option<(u64, String)>,
@@ -84,6 +86,7 @@ impl Opening {
             whole: Vec::new(),
             proven: false,
             checked: false,
+            folder: store::restored::in_folder(conn)?,
         })
     }
 
@@ -99,6 +102,7 @@ impl Opening {
             whole: Vec::new(),
             proven: false,
             checked: true,
+            folder: false,
         }
     }
 
@@ -137,10 +141,14 @@ impl Opening {
 
     pub(crate) fn heard(&mut self, kind: &str, id: Option<&str>, payload: &EventPayload) -> Heard {
         if kind == "stream_cursor" && self.fingerprint.is_some() {
-            if payload.resume_checked.is_none() {
-                return Heard::Unchecked;
-            }
-            self.proven = payload.resume_checked == Some(true);
+            self.proven = match payload.resume_checked {
+                None => return Heard::Unchecked,
+                // `folder-setup/restored-last-event-gone`
+                Some(false) if self.folder => {
+                    return Heard::Went(crate::catch_up::log_aged_past(self.cursor));
+                }
+                Some(proven) => proven,
+            };
         }
         let Some((anchor, print)) = &self.anchor else {
             return match id.and_then(crate::reach::cursor) {
@@ -2461,6 +2469,7 @@ mod tests {
             whole: Vec::new(),
             proven: false,
             checked: false,
+            folder: false,
         }
     }
 
@@ -2505,6 +2514,13 @@ mod tests {
             retired.heard("stream_cursor", None, &checked(Some(false))),
             Heard::Take
         );
+        store::meta_set(&conn, crate::folder::settings_file::META_FOLDER, "f").unwrap();
+        let mut followed = Opening::read(&conn, "7", true).unwrap();
+        assert!(matches!(
+            followed.heard("stream_cursor", None, &checked(Some(false))),
+            Heard::Went(reason) if crate::catch_up::divergence(&reason)
+                == Some(crate::model::HydrateRestart::HeadAgedOut)
+        ));
 
         store::set_cursor(&conn, "7", None).unwrap();
         let unprinted = Opening::read(&conn, "7", true).unwrap();

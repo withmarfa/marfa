@@ -17,6 +17,10 @@ pub(crate) fn log_went_back() -> String {
     format!("the server's event log holds another event at the cursor this copy holds, {RESTORED}")
 }
 
+pub(crate) fn log_aged_past(held: impl std::fmt::Display) -> String {
+    format!("{AGED_OUT} {held}")
+}
+
 /// `device/resume-checked-required`.
 pub(crate) fn resume_unchecked() -> CoreError {
     CoreError::StreamIncomplete {
@@ -39,7 +43,8 @@ pub(crate) fn diverged(kind: &str, payload: &EventPayload, held: &str) -> Option
     };
     match kind {
         "catchup_too_old" => Some(format!(
-            "{AGED_OUT} {held} (oldest retained id {})",
+            "{} (oldest retained id {})",
+            log_aged_past(held),
             payload.min_retained_id.as_deref().unwrap_or("unknown")
         )),
         "cursor_ahead" => Some(behind(payload.head.as_deref()).unwrap_or_else(|| {

@@ -16,8 +16,11 @@ import { CliFolder } from "../../device/cli-adapter.js";
 import type { Outcome } from "../../device/protocol.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { withFault } from "../../utils/device-faults.js";
+import { DAY_MS } from "../../utils/moved-clock.js";
 import { runJob } from "../../utils/own-blob-server.js";
+import { collectUntil, withStream } from "../../utils/stream.js";
 import { pollUntil } from "../../utils/wait.js";
+import { advanceClock } from "../../../scripts/marfa-server.js";
 import { requireBinary } from "./harness.js";
 import { TIMEOUT, ageLogPast, value, world } from "./server-restored.shared.js";
 import type { World } from "./server-restored.shared.js";
@@ -1185,7 +1188,9 @@ describe("a folder that still owes the read of an edit the server answered", () 
         ? a.push()
         : step === "pull"
           ? a.pullCatchingUp()
-          : a.pushSendOnly());
+          : step === "hydrate"
+            ? a.hydrate()
+            : a.pushSendOnly());
       said = answer.ok ? "" : answer.refusal.raw;
     }
     return said;
@@ -1431,6 +1436,102 @@ describe("a folder that still owes the read of an edit the server answered", () 
       const texts = Object.values(files(a.dir)).join("\n");
       expect(texts).toContain(TAKEN);
       expect(texts).toContain("theirs 3");
+    },
+  );
+
+  /** Ages the log until it begins with the event after `cursor`, which another client's edits of the note write. */
+  async function loggedAfter(
+    w: World,
+    state: string,
+    cursor: string,
+    id: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const config = (await w.operator().getConfig()).data as Record<
+      string,
+      unknown
+    >;
+    const set = await w
+      .operator()
+      .updateConfig({ ...config, event_log_retention_days: 1 });
+    expect(set.status, JSON.stringify(set.error)).toBe(200);
+    await advanceClock(state, 2 * DAY_MS);
+    await editedElsewhere(w, id, 3);
+    const next = String(Number(cursor) + 1);
+    // The cleanup keeps an event until the webhook sender has passed it.
+    await pollUntil(
+      `the log to begin at ${next}`,
+      async () => {
+        await runJob(w.operator(), "event-log-cleanup", signal);
+        const { events } = await withStream(
+          w.upstream(),
+          w.original.workingKey,
+          { lastEventId: "1" },
+          (stream) =>
+            collectUntil(
+              stream,
+              (seen) =>
+                seen.some((e) =>
+                  ["catchup_too_old", "stream_live"].includes(e.event),
+                ),
+              "the oldest event the log holds",
+              signal,
+            ),
+        );
+        const tooOld = events.find((e) => e.event === "catchup_too_old");
+        const oldest = tooOld?.data as { min_retained_id?: string } | undefined;
+        return oldest?.min_retained_id === next || undefined;
+      },
+      signal,
+    );
+  }
+
+  // The clock moves on and the log loses events, which a second run could not undo.
+  it.for([
+    ["stops", "pull", "same", "put back to before that text"],
+    ["stops", "watch", "same", "put back to before that text"],
+    ["stops", "hydrate then pull", "same", "put back to before that text"],
+    ["stops", "push then push", "moved", "put back to before that text"],
+    ["goes on", "pull", "same", "not put back"],
+  ] as const)(
+    "%s at %s, with the key's reach %s, where the log let go of the event that gave the folder its text and still holds the next one, on a server %s",
+    { retry: 0, timeout: TIMEOUT },
+    async ([outcome, steps, reach], { signal }) => {
+      const w = await world("log-after-last");
+      const { a } = await followed(w, "log-after-last");
+      const id = idOf(a);
+      const before = Number(await placeOf(a));
+      const image = await w.original.image();
+      const cursor = await takenIn(w, a);
+      let state = w.original.stateDir;
+      if (outcome === "stops") {
+        await w.restore(image);
+        state = image;
+        // As many events as the server lost, so that its log goes on from the folder's last one.
+        for (let lost = Number(cursor) - before; lost > 0; lost -= 1) {
+          const made = await w.client().createItem({
+            type: "core.note",
+            properties: { title: `Made ${String(lost)}` },
+          });
+          expect(made.ok, JSON.stringify(made.error)).toBe(true);
+        }
+      }
+      await loggedAfter(w, state, cursor, id, signal);
+      if (reach === "moved") await reachMoved(w);
+      const fills = (): number =>
+        w.sent.filter((line) => line === "GET /items").length;
+      const filled = fills();
+      const said = await ran(a, steps);
+      if (outcome === "stops") {
+        expect(said).toContain("server_restored");
+        expect(files(a.dir)["Note.md"]).toContain(TAKEN);
+        return;
+      }
+      expect(said).toBe("");
+      expect(files(a.dir)["Note.md"]).toContain("theirs 2");
+      expect(fills() - filled).toBe(1);
+      expect(await ran(a, "pull then push")).toBe("");
+      expect(fills() - filled).toBe(1);
     },
   );
 
