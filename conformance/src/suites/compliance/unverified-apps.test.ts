@@ -4,8 +4,15 @@ import {
   type ClientDocuments,
 } from "../../utils/client-documents.js";
 import { checkDeviceCode } from "../../utils/device-check.js";
-import { appMarks, visibleLines } from "../../utils/page-html.js";
+import {
+  appMarks,
+  pageField,
+  pageFields,
+  visibleLines,
+  visibleText,
+} from "../../utils/page-html.js";
 import { approveAsDrawn, signIn } from "../../utils/signed-in.js";
+import { TEST_OWNER } from "../../utils/target.js";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import {
   bootFreshServer,
@@ -120,18 +127,43 @@ async function consentPage(
   return page.text();
 }
 
-async function signInPage(
-  clientId: string,
-  redirect?: string,
-): Promise<string> {
+async function signInUrl(clientId: string, redirect?: string): Promise<URL> {
   const authorize = await fetch(authorizeUrl(clientId, undefined, redirect), {
     redirect: "manual",
   });
   const signIn = await sentTo(authorize);
   expect(signIn.pathname).toBe("/auth/sign-in");
-  const page = await fetch(signIn);
+  return signIn;
+}
+
+async function pageAt(url: URL): Promise<string> {
+  const page = await fetch(url);
   expect(page.status).toBe(200);
   return page.text();
+}
+
+async function signInPage(
+  clientId: string,
+  redirect?: string,
+): Promise<string> {
+  return pageAt(await signInUrl(clientId, redirect));
+}
+
+async function sendSignInForm(html: string, password: string): Promise<URL> {
+  const answer = await fetch(`${server!.apiUrl}/auth/sign-in`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin },
+    body: new URLSearchParams([
+      ...pageFields(html)
+        .filter(({ type }) => type === "hidden")
+        .map(({ name, value }): [string, string] => [name, value ?? ""]),
+      ["username", TEST_OWNER.username],
+      ["password", password],
+    ]),
+  });
+  expect(answer.status).toBe(302);
+  return new URL(answer.headers.get("location") ?? "", server!.apiUrl);
 }
 
 async function deviceApprovalPage(
@@ -160,6 +192,10 @@ interface Published {
   back: string;
 }
 
+function placesLines(page: string): string[] {
+  return visibleLines(page).filter((line) => line.includes("lets it send you"));
+}
+
 function publish(
   from: ClientDocuments,
   name: string,
@@ -171,7 +207,7 @@ function publish(
     application_type: "native",
     redirect_uris: back,
     grant_types: grantTypes,
-    response_types: ["code"],
+    response_types: grantTypes.includes("authorization_code") ? ["code"] : [],
     token_endpoint_auth_method: "none",
     scope: "core.note:read",
   });
@@ -317,17 +353,15 @@ describe("an app a person approves", () => {
         "https://second.example:8443/callback",
       ],
     );
-    const places = (page: string) =>
-      visibleLines(page).filter((line) => line.includes("lets it send you"));
-    expect(places(await consentPage(app.clientId))).toEqual([
+    expect(placesLines(await consentPage(app.clientId))).toEqual([
       "Allowing it also lets it send you to first.example and second.example:8443.",
     ]);
-    expect(places(await consentPage(app.clientId, undefined, website))).toEqual(
-      [
-        "Allowing it also lets it send you to second.example:8443 and an app on this device.",
-      ],
-    );
-    expect(places(await deviceApprovalPage(app))).toEqual([
+    expect(
+      placesLines(await consentPage(app.clientId, undefined, website)),
+    ).toEqual([
+      "Allowing it also lets it send you to second.example:8443 and an app on this device.",
+    ]);
+    expect(placesLines(await deviceApprovalPage(app))).toEqual([
       "Allowing it also lets it send you to first.example, second.example:8443 and an app on this device.",
     ]);
 
@@ -343,7 +377,34 @@ describe("an app a person approves", () => {
     );
 
     const single = await register("One Place App", ["authorization_code"]);
-    expect(places(await consentPage(single.clientId))).toEqual([]);
+    expect(placesLines(await consentPage(single.clientId))).toEqual([]);
+  });
+
+  it("is said to have no place on the device approval page when it registered itself without the authorization code grant", async () => {
+    const website = "https://unreachable.example/callback";
+    const places = async (grantTypes: string[]) => {
+      const app = await register("Device Places App", grantTypes, [
+        website,
+        CALLBACK,
+      ]);
+      return placesLines(await deviceApprovalPage(app));
+    };
+    // The witness: the same app with the grant.
+    expect(await places(["authorization_code", DEVICE_GRANT])).toEqual([
+      "Allowing it also lets it send you to unreachable.example and an app on this device.",
+    ]);
+    expect(await places([DEVICE_GRANT])).toEqual([]);
+
+    // A document can add the grant later, under the same approval.
+    const documented = publish(
+      documents!,
+      "Documented Device App",
+      [CALLBACK],
+      [DEVICE_GRANT],
+    );
+    expect(placesLines(await deviceApprovalPage(documented))).toEqual([
+      `Its details come from ${HOST}. Allowing it also lets it send you to ${documented.website} and an app on this device.`,
+    ]);
   });
 
   it("cannot write the mark itself, whatever name it picks", async () => {
@@ -355,6 +416,68 @@ describe("an app a person approves", () => {
     expect(appMarks(consent, name)).toEqual([marked]);
     expect(appMarks(await signInPage(app.clientId), name)).toEqual([marked]);
     expect(appMarks(await deviceApprovalPage(app), name)).toEqual([UNVERIFIED]);
+  });
+
+  it("is named on the sign-in page, and again after a wrong password, only for the request the person goes on to", async () => {
+    const { clientId, website, back } = publish(documents!, "Next App");
+    const verified = [`Verified website: ${website}`];
+    const signIn = await signInUrl(clientId, back);
+    // The witness: the page the instance sent the person to names the app.
+    const genuine = await pageAt(signIn);
+    expect(appMarks(genuine, "Next App")).toEqual(verified);
+    const retried = await sendSignInForm(genuine, "not the password");
+    const again = await pageAt(retried);
+    expect(retried.searchParams.get("error")).toBe("invalid_credentials");
+    expect(appMarks(again, "Next App")).toEqual(verified);
+    const landed = await sendSignInForm(again, TEST_OWNER.password);
+    expect(landed.pathname).toBe("/oauth/authorize");
+    expect(landed.searchParams.get("client_id")).toBe(clientId);
+    expect(landed.searchParams.get("redirect_uri")).toBe(back);
+
+    const request = signIn.searchParams.get("return_to") ?? "";
+    const other = await register("Other App", ["authorization_code"]);
+    const pathOf = (url: URL) => `${url.pathname}${url.search}`;
+    const edited = (name: string, value: string) => {
+      const url = new URL(request, server!.apiUrl);
+      url.searchParams.set(name, value);
+      return pathOf(url);
+    };
+    const otherRequest = pathOf(new URL(authorizeUrl(other.clientId)));
+    for (const elsewhere of [
+      otherRequest,
+      edited("client_id", other.clientId),
+      edited("redirect_uri", CALLBACK),
+      edited("scope", "core.note:write"),
+      edited("state", "another"),
+      "/auth/device/check?user_code=ABCD-EFGH",
+      `https://elsewhere.example${request}`,
+    ]) {
+      const swapped = new URL(signIn);
+      swapped.searchParams.set("return_to", elsewhere);
+      const signed = new URL(request, server!.apiUrl).search;
+      const beside = new URL(`/auth/sign-in${signed}`, server!.apiUrl);
+      beside.searchParams.set("authorization", signed.slice(1));
+      beside.searchParams.set("return_to", elsewhere);
+      for (const address of [swapped, beside]) {
+        const page = await pageAt(address);
+        expect(visibleText(page), elsewhere).not.toContain("Next App");
+        expect(appMarks(page, "Next App"), elsewhere).toEqual([]);
+        expect(pageField(page, "password"), elsewhere).toBeDefined();
+      }
+    }
+
+    const swapped = new URL(signIn);
+    swapped.searchParams.set("return_to", otherRequest);
+    const refused = await sendSignInForm(
+      await pageAt(swapped),
+      "not the password",
+    );
+    expect(refused.searchParams.get("error")).toBe("invalid_credentials");
+    const redrawn = await pageAt(refused);
+    expect(visibleText(redrawn)).not.toContain("Next App");
+    expect(pathOf(await sendSignInForm(redrawn, TEST_OWNER.password))).toBe(
+      otherRequest,
+    );
   });
 
   it("loses the mark once its document was fetched more than a day ago and its website no longer answers", async () => {

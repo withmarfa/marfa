@@ -207,7 +207,6 @@ fn sign_in_view() -> SignIn {
     SignIn {
         username: String::new(),
         return_to: "/".into(),
-        authorization: None,
         app: None,
         problem: None,
         recovered: false,
@@ -739,7 +738,6 @@ fn states() -> Vec<State> {
             "Sign in, on the way to an app",
             sign_in(&SignIn {
                 app: named("Marfa for Mac", from_this_device()),
-                authorization: Some("client_id=marfa-for-mac&state=1".into()),
                 return_to: "/oauth/authorize?client_id=marfa-for-mac".into(),
                 ..sign_in_view()
             }),
@@ -749,7 +747,6 @@ fn states() -> Vec<State> {
             "Sign in, on the way to a web app, which says where it sends you back",
             sign_in(&SignIn {
                 app: named("Cardigan", from_website("cardigan.example")),
-                authorization: Some("client_id=cardigan&state=1".into()),
                 return_to: "/oauth/authorize?client_id=cardigan".into(),
                 ..sign_in_view()
             }),
@@ -759,7 +756,6 @@ fn states() -> Vec<State> {
             "Sign in, on the way to an app verified for its website",
             sign_in(&SignIn {
                 app: named("Cardigan", verified("cardigan.example")),
-                authorization: Some("client_id=cardigan&state=1".into()),
                 return_to: "/oauth/authorize?client_id=cardigan".into(),
                 ..sign_in_view()
             }),
@@ -1369,6 +1365,18 @@ fn states() -> Vec<State> {
                     mark: from_website("cardigan-login.example"),
                     ..app("Cardigan (Verified website: cardigan.app)")
                 },
+                ..one_thing()
+            }),
+        ),
+        State::new(
+            "allow-stacked-marks",
+            "Allow an app whose name stacks vowel signs under and over its letters",
+            consent_page(Offer {
+                app: app(&format!(
+                    "ก{}ก{}",
+                    "\u{e38}".repeat(48),
+                    "\u{e35}".repeat(48)
+                )),
                 ..one_thing()
             }),
         ),

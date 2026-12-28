@@ -367,21 +367,25 @@ describe("claiming in the sign-in page an app opens", () => {
 
         const browser = new Browser(instance, "192.0.2.10");
         const signIn = location(await browser.get(request));
-        const back = new URL(signIn, instance.url).searchParams.get(
-          "return_to",
-        );
-        expect(back).toBe(request);
+        const back =
+          new URL(signIn, instance.url).searchParams.get("return_to") ?? "";
+        const goesOn = new URL(back, instance.url);
+        expect(goesOn.pathname).toBe("/oauth/authorize");
+        for (const [name, value] of new URL(request, instance.url)
+          .searchParams) {
+          expect(goesOn.searchParams.getAll(name), name).toEqual([value]);
+        }
         expect(new URL(signIn, instance.url).pathname).toBe("/auth/sign-in");
 
         const claimed = await claimThrough(
           browser,
           instance,
           signIn,
-          request,
+          back,
           "Then claiming client can connect.",
         );
         expect(claimed.status).toBe(303);
-        expect(location(claimed)).toBe(request);
+        expect(location(claimed)).toBe(back);
         expect(browser.holds("marfa_session")).toBe(true);
         expect(browser.holds("marfa_setup")).toBe(false);
 
@@ -599,13 +603,22 @@ describe("the setup code page an app opens", () => {
     scope: "core.note:read",
   });
 
-  async function setupPage(
+  async function register(
     instance: Instance,
-    clientId: string,
+    name: string,
     redirect: string,
   ): Promise<string> {
-    const browser = new Browser(instance, "192.0.2.80");
-    const request = `/oauth/authorize?${new URLSearchParams({
+    const registered = await fetch(`${instance.url}/oauth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(document(name, redirect)),
+    });
+    expect(registered.status).toBe(201);
+    return ((await registered.json()) as { client_id: string }).client_id;
+  }
+
+  function requestFor(clientId: string, redirect: string): string {
+    return `/oauth/authorize?${new URLSearchParams({
       response_type: "code",
       client_id: clientId,
       redirect_uri: redirect,
@@ -614,6 +627,15 @@ describe("the setup code page an app opens", () => {
       code_challenge: pkce().challenge,
       code_challenge_method: "S256",
     }).toString()}`;
+  }
+
+  async function setupPage(
+    instance: Instance,
+    clientId: string,
+    redirect: string,
+  ): Promise<string> {
+    const browser = new Browser(instance, "192.0.2.80");
+    const request = requestFor(clientId, redirect);
     const page = await browser.get(location(await browser.get(request)));
     expect(page.status).toBe(200);
     return page.text();
@@ -623,28 +645,13 @@ describe("the setup code page an app opens", () => {
     "names an unverified app with where it sends the person back to, an app on this device included",
     async () => {
       await withInstance({}, async (instance) => {
-        const signInFor = async (
-          name: string,
-          redirect: string,
-        ): Promise<string> => {
-          const registered = await fetch(`${instance.url}/oauth/register`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(document(name, redirect)),
-          });
-          expect(registered.status).toBe(201);
-          const { client_id: clientId } = (await registered.json()) as {
-            client_id: string;
-          };
-          return setupPage(instance, clientId, redirect);
-        };
-
         for (const [name, redirect, place] of [
           ["Web Notes", "https://notes.example/callback", "notes.example"],
           ["Mac Notes", "com.example.notes:/callback", "an app on this device"],
           ["Local Notes", CALLBACK, "an app on this device"],
         ] as const) {
-          const page = await signInFor(name, redirect);
+          const clientId = await register(instance, name, redirect);
+          const page = await setupPage(instance, clientId, redirect);
           expect(visibleText(page)).toContain(`Then ${name} can connect.`);
           expect(visibleText(page)).not.toContain(APP_CONNECTS);
           expect(appMarks(page, name)).toEqual([
@@ -681,6 +688,65 @@ describe("the setup code page an app opens", () => {
         } finally {
           await documents.close();
         }
+      });
+    },
+    BUDGET_MS,
+  );
+
+  it(
+    "names an app, and again after a wrong code, only for the request the person goes on to",
+    async () => {
+      await withInstance({}, async (instance) => {
+        const website = "https://next.example/callback";
+        const clientId = await register(instance, "Next Notes", website);
+        const browser = new Browser(instance, "192.0.2.82");
+        const signIn = new URL(
+          location(await browser.get(requestFor(clientId, website))),
+          instance.url,
+        );
+        const opened = async () =>
+          (await browser.get(`${signIn.pathname}${signIn.search}`)).text();
+        const wrongCode = async (html: string): Promise<string> => {
+          const answer = await browser.post("/setup/exchange", [
+            ...hiddenFields(html),
+            ["code", "WRONG-CODE-0000"],
+          ]);
+          expect(answer.status).toBe(401);
+          const page = await answer.text();
+          expect(describedWords(page, "code")).toEqual([WRONG_CODE]);
+          return page;
+        };
+        const named = (page: string) => {
+          expect(visibleText(page)).toContain("Then Next Notes can connect.");
+          expect(appMarks(page, "Next Notes")).toEqual([
+            "Unverified: any app can use this name. It sends you back to next.example.",
+          ]);
+        };
+        const other = await register(instance, "Other Notes", CALLBACK);
+        const elsewhere = requestFor(other, CALLBACK);
+        const unnamed = (page: string) => {
+          expect(visibleText(page)).not.toContain("Next Notes");
+          expect(appMarks(page, "Next Notes")).toEqual([]);
+          expect(visibleText(page)).toContain(APP_CONNECTS);
+          expect(carried(page)).toEqual([elsewhere]);
+        };
+
+        // The witness: the page the instance sent the person to names the app.
+        const genuine = await opened();
+        named(genuine);
+        signIn.searchParams.set("return_to", elsewhere);
+        const swapped = await opened();
+        unnamed(swapped);
+        named(await wrongCode(genuine));
+        unnamed(await wrongCode(swapped));
+
+        const exchanged = await browser.post("/setup/exchange", [
+          ...hiddenFields(swapped),
+          ["code", await instance.code()],
+        ]);
+        expect(location(exchanged)).toBe(
+          `/setup?return_to=${encodeURIComponent(elsewhere)}`,
+        );
       });
     },
     BUDGET_MS,

@@ -35,20 +35,28 @@ pub const REQUEST_PATH: &str = "/oauth/authorize";
 const NO_DESTINATION: &str = "/auth/error?error=invalid_redirect";
 const NO_CLIENT: &str = "/auth/error?error=invalid_client";
 
-/// A signed link carries `return_to` outside its signature.
 pub fn sign_in_then(app: &App, path: &str) -> String {
     let origin = app.addresses().sign_in().origin().to_string();
     through_sign_in(&kept(path, &origin))
 }
 
-/// `return_to` goes first, so one riding in `link` is never the one read.
-fn sign_in_for(app: &App, link: &str, path: &str) -> String {
-    format!("{}&{link}", sign_in_then(app, path))
+// The sign-in page shows its form to a browser already signed in only under `prompt=login`.
+pub fn sign_in_again(app: &App, path: &str) -> String {
+    format!("{}&prompt=login", sign_in_then(app, path))
 }
 
-/// `link` is a verified one.
 pub fn sign_in_to_consent(app: &App, link: &str) -> String {
-    sign_in_for(app, link, &format!("{CONSENT_PATH}?{link}"))
+    sign_in_then(app, &format!("{CONSENT_PATH}?{link}"))
+}
+
+pub fn request_at(app: &App, return_to: &str) -> Option<Verified> {
+    let (path, query) = return_to.split_once('?')?;
+    // A browser sends nothing after a `#`, so the page there would read another request.
+    if ![REQUEST_PATH, CONSENT_PATH].contains(&path) || query.contains('#') {
+        return None;
+    }
+    let now = app.clock.now_ms() / MS_PER_SECOND;
+    signed_link::verify(query, now, &app.settings.start.auth_secret).ok()
 }
 
 struct Asked {
@@ -220,19 +228,18 @@ pub async fn begin(
             let params = asked.link_params(&asked.scope);
             let prompt = asked.prompt.with_login();
             let signed = reprompt::signed_request(app, params, &prompt, session)?;
-            let back = format!("{REQUEST_PATH}?{signed}");
-            return Ok(Ok(sign_in_for(app, &signed, &back)));
+            return Ok(Ok(sign_in_again(app, &format!("{REQUEST_PATH}?{signed}"))));
         }
         asked.prompt = asked.prompt.without_login();
     }
     let Some(owner) = owner else {
-        return signed_out(app, &client, &asked, query).map(Ok);
+        return signed_out(app, &client, &asked).map(Ok);
     };
     answer_signed_in(app, &owner, asked).await.map(Ok)
 }
 
 /// With nobody signed in there is no consent to read, so a refusal stays here.
-fn signed_out(app: &App, client: &Client, asked: &Asked, query: &str) -> Result<String> {
+fn signed_out(app: &App, client: &Client, asked: &Asked) -> Result<String> {
     if asked.prompt.asks_none() {
         return Ok(asked.refused(
             false,
@@ -243,9 +250,13 @@ fn signed_out(app: &App, client: &Client, asked: &Asked, query: &str) -> Result<
         return Ok(asked.refused(false, &nothing_grantable()));
     }
     let exp = app.clock.now_ms() / MS_PER_SECOND + CODE_SECONDS;
-    let params = asked.link_params(&asked.scope);
+    let mut params = asked.link_params(&asked.scope);
+    let prompt = asked.prompt.to_text();
+    if !prompt.is_empty() {
+        params.push(("prompt".to_string(), prompt));
+    }
     let link = signed_link::sign(&params, exp, &app.settings.start.auth_secret)?;
-    Ok(sign_in_for(app, &link, &format!("{REQUEST_PATH}?{query}")))
+    Ok(sign_in_then(app, &format!("{REQUEST_PATH}?{link}")))
 }
 
 fn grantable(app: &App, client: &Client, asked: &Asked) -> bool {
@@ -382,11 +393,7 @@ async fn answer_signed_in(app: &Arc<App>, owner: &Caller, asked: Asked) -> Resul
                     &prompt.with_login(),
                     unit.caller.session(),
                 )?;
-                Ok(sign_in_for(
-                    &shared,
-                    &signed,
-                    &format!("{REQUEST_PATH}?{signed}"),
-                ))
+                Ok(sign_in_again(&shared, &format!("{REQUEST_PATH}?{signed}")))
             }
             (Some(consent), _) if !prompt.asks_consent() && !unshown => {
                 unit.audit_also(

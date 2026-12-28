@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use url::Url;
 
+use super::client::GrantType;
 use super::grants::{COMMAND_LINE_SOFTWARE_ID, sign_in_name};
 use super::metadata_document::is_url;
 use super::naming::{Mark, SendsBack};
@@ -459,6 +460,9 @@ fn destinations_of(client: &Client) -> Vec<String> {
 
 fn app_shown(client: &Client) -> AppShown {
     let registration = &client.registration;
+    // A document can add the grant later, under the same approval.
+    let reaches_places =
+        is_url(&client.id) || registration.names_grant(GrantType::AuthorizationCode);
     AppShown {
         name: client.name(),
         mark: Mark::Unverified { sends_back: None },
@@ -467,7 +471,11 @@ fn app_shown(client: &Client) -> AppShown {
             .then(|| Url::parse(&client.id).ok())
             .flatten()
             .and_then(|url| url.host_str().map(str::to_string)),
-        places: SendsBack::every(&registration.redirect_uris),
+        places: if reaches_places {
+            SendsBack::every(&registration.redirect_uris)
+        } else {
+            Vec::new()
+        },
         web_origins: web_origins(registration.application_type, &registration.redirect_uris),
     }
 }
@@ -835,7 +843,7 @@ mod tests {
         shares_new: false,
     };
 
-    use super::super::client::{GrantType, Registration, ResponseType};
+    use super::super::client::{Registration, ResponseType};
     use super::super::redirect::AppKind;
     use super::super::scope::{Narrowed, Registries, combined, first_uncovered};
     use super::*;

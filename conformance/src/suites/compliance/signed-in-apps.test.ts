@@ -74,6 +74,10 @@ async function sentTo(response: Response): Promise<URL> {
   return new URL(body.url ?? "", origin);
 }
 
+function requestIn(signIn: URL): URL {
+  return new URL(signIn.searchParams.get("return_to") ?? "", origin);
+}
+
 async function token(form: Record<string, string>) {
   const response = await fetch(`${server!.apiUrl}/oauth/token`, {
     method: "POST",
@@ -110,13 +114,13 @@ describe("an app signing in", () => {
     const asked = `${REGISTERED} ${PUBLISHED}`;
     const toSignIn = await sentTo(await get(authorizePath(asked), false));
     expect(toSignIn.pathname).toBe("/auth/sign-in");
-    const back = new URL(toSignIn.searchParams.get("return_to") ?? "", origin);
+    const back = requestIn(toSignIn);
     expect(back.pathname).toBe("/oauth/authorize");
     expect(back.searchParams.get("scope")).toBe(asked);
 
     const omitted = await sentTo(await get(authorizePath(undefined), false));
     expect(omitted.pathname).toBe("/auth/sign-in");
-    expect(omitted.searchParams.get("scope")).toBe(REGISTERED);
+    expect(requestIn(omitted).searchParams.get("scope")).toBe(REGISTERED);
   });
 
   it("is caught up to a published scope once a person is signed in, and the grant carries it", async () => {
@@ -154,7 +158,8 @@ describe("an app signing in", () => {
   it("keeps the published scope it was caught up to, so a request naming none carries it", async () => {
     const omitted = await sentTo(await get(authorizePath(undefined), false));
     expect(omitted.pathname).toBe("/auth/sign-in");
-    expect(omitted.searchParams.get("scope")?.split(" ").sort()).toEqual(
+    const scope = requestIn(omitted).searchParams.get("scope");
+    expect(scope?.split(" ").sort()).toEqual(
       `${REGISTERED} ${PUBLISHED}`.split(" ").sort(),
     );
   });
@@ -187,7 +192,7 @@ describe("an app signing in", () => {
       await get(authorizePath(undefined, silent), false),
     );
     expect(omitted.pathname).toBe("/auth/sign-in");
-    expect(omitted.searchParams.get("scope")).toBe(REGISTERED);
+    expect(requestIn(omitted).searchParams.get("scope")).toBe(REGISTERED);
   });
 });
 
@@ -220,7 +225,8 @@ describe("a device signing in", () => {
       await get(authorizePath(undefined, deviceClient), false),
     );
     expect(toSignIn.pathname).toBe("/auth/sign-in");
-    return (toSignIn.searchParams.get("scope") ?? "").split(" ").sort();
+    const scope = requestIn(toSignIn).searchParams.get("scope") ?? "";
+    return scope.split(" ").sort();
   }
 
   async function approve(userCode: string, ticked: string[]): Promise<void> {
@@ -362,7 +368,8 @@ describe("an app signing in again for a type the owner made", () => {
       await get(authorizePath(undefined, forClient), false),
     );
     expect(toSignIn.pathname).toBe("/auth/sign-in");
-    return (toSignIn.searchParams.get("scope") ?? "").split(" ").sort();
+    const scope = requestIn(toSignIn).searchParams.get("scope") ?? "";
+    return scope.split(" ").sort();
   }
 
   it("is offered the type on the consent screen, and is registered for it only once the person approves it", async () => {

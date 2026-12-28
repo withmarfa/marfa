@@ -2,8 +2,7 @@
 {% if let Some(mark) = mark %}{% call parts::app_mark(mark) %}{% endcall %}
 {% endif %}<form method="post" action="/auth/sign-in" novalidate>
 <input type="hidden" name="return_to" value="{{ view.return_to }}">
-{% if let Some(authorization) = view.authorization %}<input type="hidden" name="authorization" value="{{ authorization }}">
-{% endif %}<div class="fields">
+<div class="fields">
 {% call parts::group(note="sign-in-problem", problem=problem_message.as_deref().unwrap_or_default(), problem_end=".", advice=passkey_advice, link_href="/auth/forgot-password", link_label="Forgot password?") %}
 {% call parts::field("username", "Username", name="username", value=view.username.as_str(), autocomplete="username webauthn", capitalize="none", invalid=username_invalid, note="sign-in-problem", described=has_problem) %}{% endcall %}
 {% call parts::field("password", "Password", name="password", kind="password", autocomplete="current-password", invalid=password_invalid, note="sign-in-problem", described=has_problem) %}{% endcall %}

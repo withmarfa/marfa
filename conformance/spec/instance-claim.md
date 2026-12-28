@@ -426,11 +426,19 @@ When the server answers the setup code page while an instance has no owner, the 
 
 ### `instance-claim/setup-page-app-host`
 
-When an authorization the instance signed, whose window is open, sends a person to the setup code page, the server MUST name the app on it together with the website it is verified for (`keys-and-oauth/app-verified`) or, for an app that is not verified, where its redirect URI sends the person (`keys-and-oauth/app-sends-back`).
+When the `return_to` of the setup code page is an authorization request the instance signed, whose window is open, the server MUST name on it, and again on the page a wrong code is answered with, the app that request is for together with the website it is verified for (`keys-and-oauth/app-verified`) or, for an app that is not verified, where its redirect URI sends the person (`keys-and-oauth/app-sends-back`).
 
 **Reason:** An app picks its own name. Where the approval will go is what the person can check before they make the account the app will ask to use.
 
-**Tests:** `compliance/claim-from-app.test.ts › names an unverified app with where it sends the person back to, an app on this device included`, `› names an app verified for its website when its document and every redirect are on that website`.
+**Tests:** `compliance/claim-from-app.test.ts › names an unverified app with where it sends the person back to, an app on this device included`, `› names an app verified for its website when its document and every redirect are on that website`, `› names an app, and again after a wrong code, only for the request the person goes on to`.
+
+### `instance-claim/setup-page-app-elsewhere`
+
+If the `return_to` of the setup code page is anything but an authorization request the instance signed, exactly as it signed it, then the server MUST name no app on the page, whatever else its address carries.
+
+**Reason:** `return_to` is where the browser goes once the account is made, so the app named is the one the person goes on to.
+
+**Tests:** `compliance/claim-from-app.test.ts › names an app, and again after a wrong code, only for the request the person goes on to`.
 
 ### `instance-claim/setup-page-app-unverified-mark`
 

@@ -435,9 +435,6 @@ function consentLink(signInUrl: URL): URL {
     signInUrl.searchParams.get("return_to") ?? "",
     server!.apiUrl,
   );
-  const signed = new URLSearchParams(signInUrl.search);
-  signed.delete("return_to");
-  authorize.search = signed.toString();
   authorize.pathname = "/auth/consent";
   return authorize;
 }
@@ -614,16 +611,26 @@ describe("the pages a person reads at sign-in", () => {
     expect(named).toContain("Conformance Notes");
     expect(named).toContain("Unverified: any app can use this name.");
 
-    const edited = new URL(signInUrl);
-    edited.searchParams.set("scope", "core.note:write");
-    expect(visibleText(await (await fetch(edited)).text())).not.toContain(
-      "Conformance Notes",
-    );
-    const unsigned = new URL(signInUrl);
-    unsigned.searchParams.delete("sig");
-    expect(visibleText(await (await fetch(unsigned)).text())).not.toContain(
-      "Conformance Notes",
-    );
+    for (const edit of [
+      (request: URLSearchParams) => request.set("scope", "core.note:write"),
+      (request: URLSearchParams) => request.delete("sig"),
+    ]) {
+      const request = new URL(
+        signInUrl.searchParams.get("return_to") ?? "",
+        server!.apiUrl,
+      );
+      const signed = request.search;
+      edit(request.searchParams);
+      expect(request.search).not.toBe(signed);
+      const edited = new URL(signInUrl);
+      edited.searchParams.set(
+        "return_to",
+        `${request.pathname}${request.search}`,
+      );
+      expect(visibleText(await (await fetch(edited)).text())).not.toContain(
+        "Conformance Notes",
+      );
+    }
   });
 
   it("tells a person who is signed in so, and shows the form to one an authorization sent to sign in again", async () => {

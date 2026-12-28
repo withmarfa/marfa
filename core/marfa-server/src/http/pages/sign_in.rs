@@ -73,7 +73,6 @@ pub struct SignIn {
     pub username: String,
     /// A path on the instance. The caller has already replaced anything else.
     pub return_to: String,
-    pub authorization: Option<String>,
     pub app: Option<AppNamed>,
     pub problem: Option<SignInProblem>,
     pub recovered: bool,

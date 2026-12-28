@@ -2163,29 +2163,83 @@ fn hidden_field(page: &str, name: &str) -> Option<String> {
 const APP_NAME: &str = "a fixture app";
 const CAUTION: &str = "Unverified: any app can use this name.";
 
+fn request_in(sign_in: &Url) -> String {
+    sign_in
+        .query_pairs()
+        .find(|(name, _)| name == "return_to")
+        .map(|(_, back)| back.into_owned())
+        .unwrap()
+}
+
 #[tokio::test]
-async fn the_sign_in_page_names_the_app_only_for_a_link_the_instance_signed() {
+async fn the_sign_in_page_names_the_app_only_for_the_signed_request_it_goes_on_to() {
     let instance = Instance::signed_in().await;
     let client = instance.register(NOTES).await;
     let reply = instance.asks_a_new_sign_in(&client, "consent", None).await;
     let sent = reply.location().unwrap();
     assert_eq!(sent.path(), "/auth/sign-in", "{sent}");
-    let page = instance.send(get(&target_of(&sent), None)).await.text;
-    assert!(page.contains(APP_NAME), "{page}");
-    assert!(page.contains(CAUTION), "{page}");
+    let request = request_in(&sent);
+    let (path, query) = request.split_once('?').unwrap();
+    let page_for = async |back: &str| {
+        let target = format!("/auth/sign-in?{}", encoded(&[("return_to", back)]));
+        instance.send(get(&target, None)).await.text
+    };
+    let origin = instance.app.addresses().sign_in().origin().to_string();
+    for same in [&request, &format!("{origin}{request}"), &request[1..]] {
+        let page = page_for(same).await;
+        assert!(page.contains(APP_NAME), "{same}: {page}");
+        assert!(page.contains(CAUTION), "{same}: {page}");
+        assert_eq!(hidden_field(&page, "return_to").unwrap(), request);
+    }
 
-    let unsigned = target_of(&sent).replace("sig=", "unsigned=");
-    let edited = target_of(&sent).replace("state=the-state", "state=another");
-    assert_ne!(edited, target_of(&sent));
-    for link in [unsigned, edited] {
-        let page = instance.send(get(&link, None)).await.text;
-        assert!(!page.contains(APP_NAME), "{page}");
-        assert!(!page.contains(CAUTION), "{page}");
+    let other = instance.register(NOTES).await;
+    for elsewhere in [
+        request.replace("sig=", "unsigned="),
+        request.replace("state=the-state", "state=another"),
+        request.replace(&client, &other),
+        format!("{request}&client_id={other}"),
+        format!("{path}?client_id={other}&{query}"),
+        format!("{path}?client_id={other}#?{query}"),
+        format!("{path}#?{query}"),
+        request.replace("&", "#&"),
+        format!("{path}/?{query}"),
+        format!("/oauth/%61uthorize?{query}"),
+        format!("/auth/device/check?{query}"),
+        format!("https://elsewhere.example{request}"),
+        format!("//elsewhere.example{request}"),
+    ] {
+        assert_ne!(elsewhere, request);
+        let page = page_for(&elsewhere).await;
+        assert!(!page.contains(APP_NAME), "{elsewhere}: {page}");
+        assert!(!page.contains(CAUTION), "{elsewhere}: {page}");
+        assert!(page.contains("name=\"password\""), "{elsewhere}: {page}");
     }
 
     instance.app.clock.advance(11 * 60_000).unwrap();
-    let page = instance.send(get(&target_of(&sent), None)).await.text;
+    let page = page_for(&request).await;
     assert!(!page.contains(APP_NAME), "{page}");
+}
+
+#[tokio::test]
+async fn a_signed_out_request_comes_back_with_everything_it_asked_for() {
+    let instance = Instance::signed_in().await;
+    let client = instance.register(NOTES).await;
+    let approved = instance.consent_link(&client, NOTES).await;
+    let approved = instance.decide(&approved, &[NOTES]).await;
+    assert!(code_in(&approved).is_some(), "{}", approved.text);
+    for (prompt, landing) in [("", "/callback"), ("consent", "/auth/consent")] {
+        let reply = instance.asks_a_new_sign_in(&client, prompt, None).await;
+        let back = request_in(&reply.location().unwrap());
+        let reply = instance.send(get(&back, Some(&instance.cookie))).await;
+        let landed = reply.location().unwrap();
+        assert_eq!(landed.path(), landing, "{prompt}: {landed}");
+        assert!(
+            landed
+                .query_pairs()
+                .any(|(name, value)| name == "state" && value == "the-state"),
+            "{landed}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -2221,7 +2275,6 @@ async fn a_wrong_password_keeps_the_app_on_the_sign_in_page() {
     let sent = target_of(&reply.location().unwrap());
     let page = instance.send(get(&sent, Some(&instance.cookie))).await.text;
     let return_to = hidden_field(&page, "return_to").unwrap();
-    let authorization = hidden_field(&page, "authorization").unwrap();
     let wrong = instance
         .send(post_form(
             "/auth/sign-in",
@@ -2230,7 +2283,6 @@ async fn a_wrong_password_keeps_the_app_on_the_sign_in_page() {
                 ("username", USERNAME),
                 ("password", "not the password"),
                 ("return_to", &return_to),
-                ("authorization", &authorization),
             ],
         ))
         .await;
@@ -2243,7 +2295,7 @@ async fn a_wrong_password_keeps_the_app_on_the_sign_in_page() {
     assert!(page.contains("That username or password"), "{page}");
     assert!(page.contains(APP_NAME), "{page}");
     assert!(page.contains("name=\"password\""), "{page}");
-    assert!(hidden_field(&page, "authorization").is_some(), "{page}");
+    assert_eq!(hidden_field(&page, "return_to").unwrap(), return_to);
 }
 
 #[tokio::test]
@@ -2532,7 +2584,8 @@ async fn a_request_naming_no_scope_asks_for_what_the_client_registered() {
         let signed_out = instance.send(get(&path, None)).await;
         let sign_in = signed_out.location().unwrap();
         assert_eq!(sign_in.path(), "/auth/sign-in", "{sign_in}");
-        assert_eq!(named_scope(&sign_in).as_deref(), Some(NOTES), "{sign_in}");
+        let request = sign_in.join(&request_in(&sign_in)).unwrap();
+        assert_eq!(named_scope(&request).as_deref(), Some(NOTES), "{sign_in}");
 
         let back = instance.send(get(&path, Some(&instance.cookie))).await;
         let screen = back.location().unwrap();

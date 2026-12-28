@@ -12,7 +12,6 @@ fn sign_in_view() -> SignIn {
     SignIn {
         username: String::new(),
         return_to: "/".into(),
-        authorization: None,
         app: None,
         problem: None,
         recovered: false,
@@ -151,7 +150,6 @@ fn a_hostile_value_is_text_in_text_and_in_an_attribute() {
     let page = sign_in(&SignIn {
         username: HOSTILE.into(),
         return_to: HOSTILE.into(),
-        authorization: None,
         app: Some(sent_to(HOSTILE, HOSTILE)),
         problem: None,
         recovered: false,
