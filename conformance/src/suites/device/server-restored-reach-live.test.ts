@@ -12,6 +12,7 @@ import {
   note,
   put,
   queue,
+  reachMoved,
   sent,
   serverSteps,
   steps,
@@ -21,15 +22,6 @@ import {
   world,
   type World,
 } from "./server-restored.shared.js";
-
-// `reach/moves-type-topology`: every key's reach moves.
-async function reachMoved(client: MarfaClient): Promise<void> {
-  const registered = await client.registerType({
-    id: `user.reach-${randomUUID().slice(0, 8)}`,
-    fields: { title: { type: "string" } },
-  } as never);
-  expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-}
 
 async function expiredByReach(device: CliDevice): Promise<void> {
   const caught = await device.catchUp();

@@ -13,6 +13,7 @@ import {
   note,
   put,
   queue,
+  reachMoved,
   sent,
   serverRows,
   serverSteps,
@@ -828,30 +829,14 @@ async function landed(w: World): Promise<string> {
   return id;
 }
 
-/** Loses the answer to what `does` queues, has a catch-up take its event, and expires the copy: another client moves a note to another folder, which changes the reach. */
+/** Loses the answer to what `does` queues, has a catch-up take its event, and expires the copy: a type is registered, which changes the reach. */
 async function takenThenExpired(
   w: World,
   does: () => Promise<unknown>,
 ): Promise<void> {
-  const [one, other, filed] = [
-    await note(w.client(), "one folder"),
-    await note(w.client(), "another folder"),
-    await note(w.client(), "filed"),
-  ];
-  const parent = await w.client().createEdge({
-    from_id: one.id,
-    to_id: filed.id,
-    edge_type: "parent-of",
-  });
-  expect(parent.ok, JSON.stringify(parent.error)).toBe(true);
   await answerLost(w, does);
   value(await w.device.catchUp());
-  const moved = await w.client().updateEdge(parent.data.edge.id, {
-    properties: {},
-    version: 1,
-    from_id: other.id,
-  });
-  expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+  await reachMoved(w.client());
   expect(expired(await w.device.catchUp())).toBe("copy_expired");
 }
 

@@ -690,3 +690,12 @@ export async function edgeKeptAfterRestore(label: string): Promise<{
   w.writes.splice(0);
   return { w, from, to, edgeId };
 }
+
+// `reach/moves-type-topology`: every key's reach moves.
+export async function reachMoved(client: MarfaClient): Promise<void> {
+  const registered = await client.registerType({
+    id: `user.reach-${randomUUID().slice(0, 8)}`,
+    fields: { title: { type: "string" } },
+  } as never);
+  expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+}
