@@ -252,6 +252,14 @@ When the source filter that applies to a key changes, whether the instance's or 
 
 **Tests:** `compliance/reach.test.ts › classifies source-excluded direct items and neighbors without admitting them to a listed page`, `› changes the reach when a key's own source filter narrows, widens or clears`.
 
+### `reach/moves-mapping-reads`
+
+When the types a plugin's connector key reads through its connector's mapping change, or the sources whose items count as the owner's there (`plugins/reach-owner-source`), the server MUST give the key a different reach.
+
+**Reason:** items leave or enter what the key reads with no write to them, so no event tells the key.
+
+**Tests:** `compliance/reach-retype.test.ts › changes the reach of a plugin's connector key when what its mapping reads changes, and keeps it at a save that changes only a tier`.
+
 ### `reach/keeps-write-reach`
 
 When a key's write reach changes and its read reach does not, the server MUST leave the key's reach as it was.
@@ -270,13 +278,37 @@ When a write that moves no item to another type changes an item's tier or state,
 
 **Tests:** `compliance/reach.test.ts › keeps the reach across a tier change, a state change, a trash and a restore`.
 
-### `reach/moves-retype`
+### `reach/moves-retype-across`
 
-When `PATCH /items/{id}` or a `POST /items/bulk` entry moves an item to another type, the server MUST change the reach.
+When a write or a `POST /types/{id}/move` job moves an item from a type a credential may read to one it may not, or from one it may not to one it may, the server MUST give the credential a different reach.
 
-**Reason:** the item may leave or enter what a key reads, which no event the key reads announces.
+**Reason:** the item leaves or enters what the credential reads, with the edges drawn from it (`edges/read-id-from`) and the table values that name it (`tables/rows-item-withheld`), and no event tells a credential that lost the item, since the event of the move names a type it may not read.
 
-**Tests:** `compliance/reach.test.ts › refuses stale HTTP and resume proofs before resource lookup after retype, read narrowing or read widening`, `› ends an open copy stream with a no-id detail-free terminal after a structural change`, `› changes the reach when a bulk write retypes an item, and keeps it when the type is unchanged`, `compliance/reach-order.test.ts › changes the reach for a PATCH that moves the item to another type and writes properties, and keeps it for one that writes properties alone`.
+**Tests:** `compliance/reach-retype.test.ts › changes the reach of a key that reads only the type an item leaves, and of one that reads only the type it enters`, `› changes the reach of a key narrowed before a move and widened again after it`, `compliance/reach.test.ts › refuses stale HTTP and resume proofs before resource lookup after retype, read narrowing or read widening`, `› ends an open copy stream with a no-id detail-free terminal after a structural change`, `› changes the reach when a bulk write retypes an item, and keeps it when the type is unchanged`, `compliance/reach-order.test.ts › changes the reach for a PATCH that moves the item to another type and writes properties, and keeps it for one that writes properties alone`, `device/reach-live.test.ts › expires on real %s and rebuilds without losing unsent work`.
+
+### `reach/moves-retype-filtered`
+
+Where the source filter that applies to a credential names a type, when a write or a `POST /types/{id}/move` job moves an item to another type, the server MUST give the credential a different reach.
+
+**Reason:** the move can take the item out of what the filter hides, and the listing then gives the edges drawn from it (`edges/read-source-filter`), which no event announces.
+
+**Tests:** `compliance/reach-retype.test.ts › changes the reach of a key under a source filter when an item moves between two types it reads`.
+
+### `reach/moves-retype-mapped`
+
+When a write or a `POST /types/{id}/move` job moves an item to another type, the server MUST give a plugin's connector key a different reach.
+
+**Reason:** the key's mapping decides by an item's source as well as its type (`plugins/reach-target-own-source`, `plugins/reach-owner-source`), so its type map alone does not tell whether the move took the item out of what the key reads or brought it in.
+
+**Tests:** `compliance/reach-retype.test.ts › changes the reach of a plugin's connector key at every move, its own item's out of the type its mapping reads included`.
+
+### `reach/keeps-retype-within`
+
+Where a credential is not a plugin's connector key and no source filter that names a type applies to it, when a write or a `POST /types/{id}/move` job moves an item between two types the credential may read, or between two it may not, the server MUST leave the credential's reach as it was.
+
+**Reason:** a credential that reads both types is sent the move as `item.updated` (`events/update-announced`, `types/move-announced`), from which a device holds the item at its new type, lets it go (`device/catch-up-leaves-slice`) or brings it in (`device/catch-up-entering-edges`). A credential that reads neither could not read the item before the move or after it.
+
+**Tests:** `compliance/reach-retype.test.ts › keeps the reach of a key that reads both types and of one that reads neither, by PATCH, by a bulk write and by a type move`, `› sends a key that reads both types the move on its open copy stream`, `device/retype-live.test.ts › takes another client's change of type from its event, reading no listing page`.
 
 ### `reach/keeps-same-type`
 
@@ -284,19 +316,43 @@ When a write names the type the item already has, the server MUST leave the reac
 
 **Tests:** `compliance/reach.test.ts › changes the reach when a bulk write retypes an item, and keeps it when the type is unchanged`.
 
-### `reach/moves-edge-from`
+### `reach/moves-edge-from-across`
 
-When `PATCH /edges/{id}` moves the from item of an edge, the server MUST change the reach.
+When `PATCH /edges/{id}` moves an edge from an item whose type a credential may read to one whose type it may not, or from one whose type it may not to one whose type it may, the server MUST give the credential a different reach.
 
-**Reason:** the server makes the change on the move alone and never from the items a copy holds, so a copy cannot tell a move that leaves its items as they were from one that does, and a device expires its copy for every move it sends (`queue-and-verdicts/edge-from-move-expires`).
+**Reason:** the edge leaves or enters what the credential reads (`edges/read-id-from`), and no event tells a credential that lost it, since the event of the move names the new from item alone (`edges/move-announced-no-old-end`).
 
-**Tests:** `compliance/reach.test.ts › changes the reach when an edge moves to another from item, and keeps it when only the to item moves`.
+**Tests:** `compliance/reach-retype.test.ts › changes the reach of a key that reads the type of only one of the two from items, as the key loses the edge or gains it`, `device/retype-live.test.ts › expires where its key reads only one of an edge's two from items, and fills again without the edge or with it`.
+
+### `reach/moves-edge-from-filtered`
+
+Where the source filter that applies to a credential names a type, when `PATCH /edges/{id}` moves the from item of an edge, the server MUST give the credential a different reach.
+
+**Reason:** the filter decides by an item's source as well as its type, so the move can bring the edge into what the listing gives, or take it out, though both from items have one type (`edges/read-source-filter`).
+
+**Tests:** `compliance/reach-retype.test.ts › changes the reach of a key under a source filter and of a plugin's connector key, though both from items have one type`.
+
+### `reach/moves-edge-from-mapped`
+
+When `PATCH /edges/{id}` moves the from item of an edge, the server MUST give a plugin's connector key a different reach.
+
+**Reason:** the key's mapping decides by an item's source as well as its type (`plugins/reach-target-own-source`, `plugins/reach-owner-source`), so its type map alone does not tell whether the edge left what the key reads or entered it.
+
+**Tests:** `compliance/reach-retype.test.ts › changes the reach of a key under a source filter and of a plugin's connector key, though both from items have one type`.
+
+### `reach/keeps-edge-from-within`
+
+Where a credential is not a plugin's connector key and no source filter that names a type applies to it, when `PATCH /edges/{id}` moves an edge between two from items whose types the credential may read, or between two whose types it may not, the server MUST leave the credential's reach as it was.
+
+**Reason:** a credential that reads both is sent the move as `edge.updated` (`edges/move-announced`), from which a device holds the edge at its new from item (`device/catch-up-edge-from`) or lets it go (`device/catch-up-edge-moved-out`). A note filed under another parent moves between two items of one type.
+
+**Tests:** `compliance/reach-retype.test.ts › keeps the reach of a key that reads both from items and of one that reads neither, between two types and within one`, `› sends a key that reads both from items the move on its open copy stream`, `compliance/reach.test.ts › keeps the reach when an edge is created or deleted, and when either end of it moves among items the key reads`, `device/retype-live.test.ts › takes another client's move of a note to another parent from its event, reading no listing page`.
 
 ### `reach/keeps-edge-writes`
 
 When a write that moves no item to another type creates or deletes an edge, or `PATCH /edges/{id}` moves only the to item of an edge, the server MUST leave the reach as it was.
 
-**Tests:** `compliance/reach.test.ts › changes the reach when an edge moves to another from item, and keeps it when only the to item moves`.
+**Tests:** `compliance/reach.test.ts › keeps the reach when an edge is created or deleted, and when either end of it moves among items the key reads`.
 
 ### `reach/moves-type-topology`
 

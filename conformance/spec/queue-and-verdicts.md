@@ -274,7 +274,7 @@ When a drain finds 50 or more item creates, or 50 or more edge creates, each nev
 
 When a drain with no move of an edge's from item and no change of an item's type to send finds 50 or more edge creates that would go in a page but for waiting on writes the drain has not answered yet, or that are ready and not yet sent, and that have no write queued after them that names them, follows them, waits on them, names either of their ends, deletes or trashes any item, or makes an item under a source key with edges of their type, a device MUST send them through `POST /edges/bulk` in the same drain, after the writes they wait for are answered.
 
-**Reason:** an edge from or to an item whose create goes on its own door, such as a note created in a state a page entry cannot carry, waits for that create. Left to its own door, each such edge is a write and a read back against the server's request limit, so a first sync of linked notes would send every link alone. An edge with a write behind it that names it or an end, such as an edit of the edge or the delete of an end, goes in queue order, so that write never reaches the server first: the server refuses an edge to an end already deleted (`edges/create-end-in-bin`). So does an edge with a delete, or a move into the bin, of any item behind it, even one that names neither end: that write takes into the bin every item a cascading edge reaches from the item, at every depth (`items/trash-cascade`), which may be an end. So does an edge with the create of an item under a source key behind it that names edges of its type: that create can land on the row the edge is from, whose edges of those types it replaces. The create of another edge between other ends names neither, so the links of one note page together. Where fewer than 50 would go in a page after the answers, a page saves too little, and each goes in queue order on its own door (`queue-and-verdicts/queue-sends-in-order`). A move of an edge's from item or a change of a type leaves the copy expired at the end of its drain (`queue-and-verdicts/edge-from-move-one-expiry`), and creates held back past one would wait for the next drain, so a drain with one to send holds none back.
+**Reason:** an edge from or to an item whose create goes on its own door, such as a note created in a state a page entry cannot carry, waits for that create. Left to its own door, each such edge is a write and a read back against the server's request limit, so a first sync of linked notes would send every link alone. An edge with a write behind it that names it or an end, such as an edit of the edge or the delete of an end, goes in queue order, so that write never reaches the server first: the server refuses an edge to an end already deleted (`edges/create-end-in-bin`). So does an edge with a delete, or a move into the bin, of any item behind it, even one that names neither end: that write takes into the bin every item a cascading edge reaches from the item, at every depth (`items/trash-cascade`), which may be an end. So does an edge with the create of an item under a source key behind it that names edges of its type: that create can land on the row the edge is from, whose edges of those types it replaces. The create of another edge between other ends names neither, so the links of one note page together. Where fewer than 50 would go in a page after the answers, a page saves too little, and each goes in queue order on its own door (`queue-and-verdicts/queue-sends-in-order`). A move of an edge's from item or a change of a type can leave the copy expired at the end of its drain (`queue-and-verdicts/edge-from-move-one-expiry`), and creates held back past one would wait for the next drain, so a drain with one to send holds none back.
 
 **Tests:** `device/pages.test.ts › sends the edges of creates it sent on their own doors in pages, once those creates are answered, in the same drain`, `› sends an edge with an edit queued behind it on its own door, ahead of the edit, and pages the rest`, `› sends the delete of an end queued after its links after those links, and creates every link`, `› sends the delete of an item no link names after every link, as the delete takes an end into the bin with it`, `› sends the edges of a deferred page whose answer was lost again one at a time, under each write's key, and writes none twice`, `device/pages-live.test.ts › lands an item made with links to a file waiting on its upload and to an older note, and each kind of write queued behind it`.
 
@@ -2736,7 +2736,7 @@ Where a store follows no folder, when a caller queues an update of an item while
 
 **Reason:** an app that saves a whole form sends back what its person left alone. That is no change of theirs, and sent as one it would put this device's text over the server's.
 
-**Tests:** `device/behind-a-create-live.test.ts › lands only what a save of the whole form changed while the copy shows text waiting to become a conflicted copy`, `device/open-editor-live.test.ts › sends no own text back over the text it hid when an editor saves the whole form`.
+**Tests:** `device/behind-a-create-live.test.ts › lands only what a save of the whole form changed while the copy shows text waiting to become a conflicted copy`, `device/open-editor-live.test.ts › sends no own text back over the text it hid when an editor saves the whole form`, `› makes no conflicted copy again once it is purged, when an editor saves the whole form after its answered writes were cleared`.
 
 ### `queue-and-verdicts/refused-copy-holds-edits`
 
@@ -2792,7 +2792,7 @@ When this device's edit of an item is answered `accepted` or `merged` at version
 
 **Reason:** the item at N is then exactly what the later edit was made against: the version it read with the earlier edit laid over it. The version is the one the earlier edit was answered with, not the one the server holds when the later edit goes, so a change another device makes between the two sends is merged or conflicted as N says.
 
-**Tests:** `device/queue.test.ts › sends a second edit of an item on the version the first was answered with`, `› rebases a chain of three edits one answer at a time`, `› sends an edit on the answer to one merged over another device's write where that write left what it carries alone`, `› sends an edit on the answer to one the server answered merged, where the collision left what it carries alone`, `› sends each of three edits on the answer ahead of it, the first merged over another device's write`, `› sends an edit made after a catch-up on the version the edit ahead of it was answered with`, `› leaves a change another device makes between two edits for the server to merge or conflict`, `› sends the edit made after one said to be read on that one's answer`, `device/folders-placement.test.ts › sends a file edited twice before a push as two edits, not a conflict with itself`.
+**Tests:** `device/queue.test.ts › sends a second edit of an item on the version the first was answered with`, `› rebases a chain of three edits one answer at a time`, `› sends an edit on the answer to one merged over another device's write where that write left what it carries alone`, `› sends an edit on the answer to one the server answered merged, where the collision left what it carries alone`, `› sends each of three edits on the answer ahead of it, the first merged over another device's write`, `› sends an edit made after a catch-up on the version the edit ahead of it was answered with`, `› leaves a change another device makes between two edits for the server to merge or conflict`, `› sends the edit made after one said to be read on that one's answer`, `device/folders-placement.test.ts › sends a file edited twice before a push as two edits, not a conflict with itself`, `device/server-restored-answers-live.test.ts › sends the next save of an open editor on the one the restored server took, where the server had lost an edit of the item`.
 
 ### `queue-and-verdicts/edit-not-on-unheld-answer`
 
@@ -2946,7 +2946,7 @@ Where a store follows no folder, when a caller queues an update that is not exac
 
 **Reason:** the person never saw the server's value at that version, so on that version the server would take the update over it without a word. The earlier edit can have been answered without that value, refused, withdrawn or blocked since, and an editor goes on naming the version it opened the item at. Based where the text was typed, the server keeps both. A restored server uses its version numbers again, for other text.
 
-**Tests:** `device/queue.test.ts › bases what is typed over text the server did not take on the version that text was typed on, where it hides another device's`, `device/open-editor-live.test.ts › keeps another writer's text from what is typed over an older value a whole-form save showed in its place`, `device/grant-recovery.test.ts › holds a later edit while an earlier receipt lacks a grant after catch-up to %s`, `device/server-restored-live.test.ts › keeps what is typed over a restored edit's text in a conflicted copy where another writer changed the text since, and sends it to the item otherwise`, `› lands what is typed on the text a restored server holds at a version that showed this device's own text before`.
+**Tests:** `device/queue.test.ts › bases what is typed over text the server did not take on the version that text was typed on, where it hides another device's`, `device/open-editor-live.test.ts › keeps another writer's text from what is typed over an older value a whole-form save showed in its place`, `device/grant-recovery.test.ts › holds a later edit while an earlier receipt lacks a grant after catch-up to %s`, `device/server-restored-live.test.ts › keeps what is typed over a restored edit's text in a conflicted copy where another writer changed the text since, and sends it to the item otherwise`, `› lands what is typed on the text a restored server holds at a version that showed this device's own text before`, `device/server-restored-answers-live.test.ts › sends what the person types over an edit offered back, where %s had changed the item since`.
 
 ### `queue-and-verdicts/own-text-copy`
 
@@ -3584,7 +3584,7 @@ While its copy is expired and not stale, when a caller restores an item its copy
 
 When a caller restores an item the copy does not hold, a device MUST NOT enter the item on the restore alone.
 
-**Reason:** an item entered before the answer would be one the copy holds no read of, and a refusal would leave nothing to put it back to. The item enters as any item does, by the read after the answer or its `item.restored` event where the slice or a pin takes it.
+**Reason:** an item entered before the answer would be one the copy holds no read of, and a refusal would leave nothing to put it back to. The item enters by its `item.restored` event where the slice or a pin takes it, and not by the read after the answer (`device/read-back-not-held`).
 
 **Tests:** `device/bin-live.test.ts › restores an item read from the bin that the copy does not hold`, `device/refill.test.ts › queues a restore of an item it does not hold part way through a first fill, sending it once the copy is whole`, `› queues a restore of an item it does not hold while the copy is stale, sending it once the copy is whole`.
 
@@ -3638,11 +3638,27 @@ When the server refuses a move of an edge, a device MUST hold the edge where the
 
 ### `queue-and-verdicts/edge-from-move-expires`
 
-When the server takes a write that changes the reach, a move of an edge's from item or a change of an item's type, a device MUST expire the copy, whatever items the copy holds.
+If the read after the server's answer to a move of an edge's from item or to a change of an item's type finds the reach changed, then a device MUST expire the copy, whatever items the copy holds.
 
-**Reason:** each changes the reach (`reach/moves-edge-from`, `reach/moves-retype`) on the write alone, and nothing the server answers tells a device whether the write touched an item its copy holds, so the next hydration holds the item where the server does. An edit that names the type the item already has moves nothing, and a device queues none (`queue-and-verdicts/move-same-not-sent`, `reach/keeps-same-type`).
+**Reason:** under a source filter each changes the reach by itself (`reach/moves-edge-from-filtered`, `reach/moves-retype-filtered`), and another client can change it before the read. Nothing the server answers tells a device which items the change touched, so the next hydration holds each where the server does. An edit that names the type the item already has moves nothing, and a device queues none (`queue-and-verdicts/move-same-not-sent`, `reach/keeps-same-type`).
 
-**Tests:** `device/edge-move-live.test.ts › re-parents a note offline in one write a real server takes, never leaving it without a parent`, `› holds a move onto its own unanswered create, and sends it naming the item the create landed on`, `› re-parents several notes in one drain a real server takes, and one hydration covers them`, `device/edge-move.test.ts › sends every move queued and expires the copy once, at the end`, `device/retype-drain.test.ts › sends the writes queued behind it and expires the copy once, at the end`, `device/reach-live.test.ts › sends the writes queued behind a retype in one drain a real server takes, and one hydration covers it`.
+**Tests:** `device/edge-move-live.test.ts › re-parents several notes in one drain a real server takes, and one hydration covers them where the key has a source filter`, `device/edge-move.test.ts › sends every move queued and expires the copy once, at the end`, `device/retype-drain.test.ts › sends the writes queued behind it and expires the copy once, at the end`.
+
+### `queue-and-verdicts/edge-from-move-keeps-copy`
+
+When the server takes a move of an edge's from item that a drain sent and the read after the answer finds the reach as it was, a device MUST leave the copy complete.
+
+**Reason:** a key that may send the move reads both from items, so the move alone leaves its reach as it was, except for a plugin's connector key or a key whose source filter names a type (`reach/keeps-edge-from-within`).
+
+**Tests:** `device/edge-move-live.test.ts › re-parents a note offline in one write a real server takes, never leaving it without a parent`, `› re-parents several notes in one drain a real server takes, and keeps the copy`, `› holds a move onto its own unanswered create, and sends it naming the item the create landed on`.
+
+### `queue-and-verdicts/retype-keeps-copy`
+
+When the server takes a change of an item's type that a drain sent and the read after the answer finds the reach as it was, a device MUST leave the copy complete.
+
+**Reason:** a key that may send the change reads both types, so the change alone leaves its reach as it was (`reach/keeps-retype-within`).
+
+**Tests:** `device/reach-live.test.ts › sends the writes queued behind a retype in one drain a real server takes, and keeps the copy`.
 
 ### `queue-and-verdicts/edge-from-move-carries-on`
 
@@ -3650,7 +3666,7 @@ When a device expires the copy for a move of an edge's from item or a change of 
 
 **Reason:** only the copy is stale; the writes are the person's, and each is judged by the server on the version it names, so stopping at the write would cost a hydration for every move or retype a batch holds.
 
-**Tests:** `device/edge-move.test.ts › sends every move queued and expires the copy once, at the end`, `› judges each write behind the move as it would have been`, `device/edge-move-live.test.ts › re-parents several notes in one drain a real server takes, and one hydration covers them`, `device/retype-drain.test.ts › sends the writes queued behind it and expires the copy once, at the end`, `device/reach-live.test.ts › sends the writes queued behind a retype in one drain a real server takes, and one hydration covers it`.
+**Tests:** `device/edge-move.test.ts › sends every move queued and expires the copy once, at the end`, `› judges each write behind the move as it would have been`, `device/edge-move-live.test.ts › re-parents several notes in one drain a real server takes, and one hydration covers them where the key has a source filter`, `device/retype-drain.test.ts › sends the writes queued behind it and expires the copy once, at the end`.
 
 ### `queue-and-verdicts/edge-from-move-reads-owed`
 
@@ -3662,11 +3678,11 @@ While a drain goes on after a move of an edge's from item or a change of an item
 
 ### `queue-and-verdicts/edge-from-move-one-expiry`
 
-When a drain has sent a move of an edge's from item or a change of an item's type that the server took, and ends with no wait, no unavailable server, no credential stop and no write left undelivered, a device MUST end the drain `copy_expired` once, after the last write it sent.
+When a drain has expired the copy under `queue-and-verdicts/edge-from-move-expires`, and ends with no wait, no unavailable server, no credential stop and no write left undelivered, a device MUST end the drain `copy_expired` once, after the last write it sent.
 
 **Reason:** one hydration then covers the batch (`device/reach-changed`).
 
-**Tests:** `device/edge-move.test.ts › sends every move queued and expires the copy once, at the end`, `device/edge-move-live.test.ts › re-parents several notes in one drain a real server takes, and one hydration covers them`, `device/retype-drain.test.ts › sends the writes queued behind it and expires the copy once, at the end`, `device/reach-live.test.ts › sends the writes queued behind a retype in one drain a real server takes, and one hydration covers it`.
+**Tests:** `device/edge-move.test.ts › sends every move queued and expires the copy once, at the end`, `device/edge-move-live.test.ts › re-parents several notes in one drain a real server takes, and one hydration covers them where the key has a source filter`, `device/retype-drain.test.ts › sends the writes queued behind it and expires the copy once, at the end`.
 
 ### `queue-and-verdicts/edge-from-move-report-kept`
 
@@ -3688,7 +3704,7 @@ If a drain that expired the copy for a move of an edge's from item or a change o
 
 If the server refuses every move of an edge's from item and every change of an item's type a drain sends, then a device MUST NOT expire the copy on account of those writes.
 
-**Reason:** a refused write changes nothing on the server, so its reach stands (`reach/moves-edge-from`, `reach/moves-retype`). A change made by another client is met by the rule that ends the drain (`queue-and-verdicts/reach-change-ends-drain`).
+**Reason:** a refused write changes nothing on the server, so its reach stands (`reach/keeps-on-rollback`). A change made by another client is met by the rule that ends the drain (`queue-and-verdicts/reach-change-ends-drain`).
 
 **Tests:** `device/edge-move.test.ts › leaves the copy current where the server refuses every move`, `device/retype-drain.test.ts › leaves the copy current where the server refuses every retype`.
 
@@ -3696,7 +3712,7 @@ If the server refuses every move of an edge's from item and every change of an i
 
 If a drain meets a changed reach anywhere but in the read after the answer it has just had to a move of an edge's from item or to a change of an item's type, then a device MUST end the drain `copy_expired` at once, sending no further write.
 
-**Reason:** only a move of a from item or a change of type answered in the drain at hand is known to have changed the reach (`reach/moves-edge-from`, `reach/moves-retype`); a change from any other cause, or met by a read an earlier drain left owed, is news the drain had no part in, and the caller learns of it before more is sent.
+**Reason:** a change met in the read after such a write is taken as that write's, so the writes behind it still go; a change from any other cause, or met by a read an earlier drain left owed, is news the drain had no part in, and the caller learns of it before more is sent.
 
 **Tests:** `device/edge-move.test.ts › ends at once where the read of a write that moves no from item meets a changed reach`, `› ends at once where a read owed from an earlier drain meets a changed reach`, `› expires the copy where another client changed the reach during a drain whose moves were all refused`, `device/retype-drain.test.ts › ends at once where the read of an edit that retypes nothing meets a changed reach`, `› expires the copy where another client changed the reach during a drain whose retypes were all refused`.
 

@@ -1,7 +1,8 @@
 use super::bases::{Generation, PutBack};
+use super::disk::named_as;
 use super::{
-    Directory, Folder, Rows, carries_frontmatter, device, document, identity, in_state, joined,
-    landing, line_of, outside_reason, state, writers,
+    Directory, Folder, Rows, WalkRoute, carries_frontmatter, device, document, identity, in_state,
+    joined, landing, line_of, outside_reason, state, writers,
 };
 use std::collections::HashMap;
 use std::path::Path;
@@ -169,6 +170,11 @@ fn left_without_record(left: &str) -> String {
 }
 
 pub(super) fn retained_reason(path: &str, retained: &landing::Retained) -> String {
+    if retained.chosen() {
+        return format!(
+            "it holds the text {path} had before the file took its item's text, and Marfa keeps it until you discard it"
+        );
+    }
     let set_aside =
         format!("Marfa replaced or removed {path} and set the file it held aside under this name");
     match retained.writers {
@@ -185,6 +191,29 @@ pub(super) fn retained_reason(path: &str, retained: &landing::Retained) -> Strin
             format!("{set_aside} until it looks again at whether a program still writes to it")
         }
     }
+}
+
+// Lets go of a kept file whose directory left the folder, once it is as old as Marfa keeps one.
+fn forget_unreached(conn: &rusqlite::Connection, row: &state::Retained, now: u64) -> Result<()> {
+    if now < row.retained.since.saturating_add(landing::RETAINED_FOR) {
+        return Ok(());
+    }
+    let from = joined(&row.dir, &row.retained.target);
+    let kept = match row.retained.chosen() {
+        true => format!("Marfa kept the text {from} had"),
+        false => format!("Marfa set {from} aside while a program might still write to it"),
+    };
+    let tx = conn.unchecked_transaction()?;
+    state::put_kept(
+        &tx,
+        &joined(&row.aside, &row.retained.kept),
+        &format!(
+            "{kept}, and its directory is no longer in the folder; the file stays under this name wherever the directory now is"
+        ),
+    )?;
+    state::clear_retained(&tx, &row.retained.id)?;
+    tx.commit()?;
+    Ok(())
 }
 
 // Each kept file in a batch stays open until the census, under launchd's default limit of 256.
@@ -605,6 +634,23 @@ impl Folder {
         Ok(done)
     }
 
+    // `walked` is a whole walk: one that stopped short proves no text gone.
+    pub(super) fn forget_unwalked(&self, walked: &[(WalkRoute, String)]) -> Result<()> {
+        let conn = self.core.conn()?;
+        let now = landing::seconds(crate::clock::system_time());
+        for row in state::retained(&conn)?.into_iter().flatten() {
+            let found = |(_, path): &(WalkRoute, String)| named_as(path, &row.retained.kept);
+            let gone = || {
+                let place = self.displaced_dir(&row.dir, row.dir_at);
+                place.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            };
+            if row.retained.chosen() && !walked.iter().any(found) && gone() {
+                forget_unreached(&conn, &row, now)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Each file is opened before the look, which then sees every program that opened it before.
     pub(super) fn settle_retained(&self) -> Result<()> {
         self.settle_retained_as(false).map(|_| ())
@@ -634,7 +680,9 @@ impl Folder {
                             state::put_kept(&conn, &file.path, &file.reason)?;
                         }
                         Ok(row) => {
-                            if let Some(open) = self.retained_open(&conn, row, now, &mut places)? {
+                            if let Some(open) = self.retained_open(&conn, row, now, &mut places)?
+                                && (discard || !row.retained.chosen())
+                            {
                                 opened.push((row, open));
                             }
                         }
@@ -926,18 +974,9 @@ impl Folder {
         let (dir, aside) = match found {
             Ok(places) => places,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                if now >= retained.since.saturating_add(landing::RETAINED_FOR) {
-                    let tx = conn.unchecked_transaction()?;
-                    state::put_kept(
-                        &tx,
-                        &joined(&row.aside, &retained.kept),
-                        &format!(
-                            "Marfa set {} aside while a program might still write to it, and its directory is no longer in the folder; the file stays under this name wherever the directory now is",
-                            joined(&row.dir, &retained.target)
-                        ),
-                    )?;
-                    state::clear_retained(&tx, &retained.id)?;
-                    tx.commit()?;
+                // Only a walk tells where a chosen text's directory was moved to.
+                if !retained.chosen() {
+                    forget_unreached(conn, row, now)?;
                 }
                 return Ok(None);
             }
@@ -1873,6 +1912,49 @@ mod tests {
         assert_eq!(refused[1].0, "Notes/missing.md");
         assert!(root.join(&path).is_file());
         assert_eq!(listed(&root, &folder.kept_files().unwrap()), [(path, true)]);
+    }
+
+    #[test]
+    fn a_text_the_person_chose_to_keep_stays_listed_until_its_directory_leaves_the_folder() {
+        let (dir, folder) = scanned_folder();
+        let root = dir.path();
+        std::fs::create_dir(root.join("Work")).unwrap();
+        let place = folder.place_dir("Work").unwrap();
+        let at = landing::identity(&place.metadata().unwrap());
+        let mut retained = landing::keep_text(&place, "Note.md", b"mine\n").unwrap();
+        retained.since -= landing::RETAINED_FOR + 60;
+        let name = retained.kept.clone();
+        super::super::state::set_retained(
+            &folder.core.conn().unwrap(),
+            &super::super::state::Retained {
+                dir: "Work".into(),
+                dir_at: at,
+                aside: "Work".into(),
+                aside_at: at,
+                retained,
+                base: None,
+            },
+        )
+        .unwrap();
+        let listed = || -> Vec<String> {
+            let kept = folder.kept_files().unwrap();
+            kept.into_iter().map(|file| file.path).collect()
+        };
+
+        std::fs::rename(root.join("Work"), root.join("Archive")).unwrap();
+        folder.scan().unwrap();
+        assert_eq!(listed(), [format!("Archive/{name}")]);
+        assert_eq!(
+            std::fs::read(root.join("Archive").join(&name)).unwrap(),
+            b"mine\n"
+        );
+
+        let away = tempfile::tempdir().unwrap();
+        std::fs::rename(root.join("Archive"), away.path().join("Archive")).unwrap();
+        let report = folder.scan().unwrap();
+        assert_eq!(listed(), Vec::<String>::new());
+        let said = &report.flagged[0].reason;
+        assert!(said.contains("no longer in the folder"), "{said}");
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]

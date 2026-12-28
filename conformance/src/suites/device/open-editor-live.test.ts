@@ -278,6 +278,31 @@ it("sends no own text back over the text it hid when an editor saves the whole f
   }
 }, 60_000);
 
+it("makes no conflicted copy again once it is purged, when an editor saves the whole form after its answered writes were cleared", async () => {
+  const open = await opened();
+  await theirs(open.id, { body: "theirs" });
+  value(await open.device.catchUp());
+  await save(open, { body: "mine" });
+  await drained(open.device);
+  const [first] = value(await open.device.queue());
+  const copy = first?.conflicted_copy_id ?? "";
+  trackItem(ctx, copy);
+  expect((await served(copy)).properties.body).toBe("mine");
+  expect((await client.deleteItem(copy)).ok).toBe(true);
+  expect((await client.purgeItem(copy)).ok).toBe(true);
+  value(await open.device.catchUp());
+  value(await open.device.forget());
+
+  await save(open, { title: "my title", body: "mine" });
+  await drained(open.device);
+
+  expect(await copies(open.device)).toEqual([]);
+  expect((await served(open.id)).properties).toEqual({
+    title: "my title",
+    body: "theirs",
+  });
+}, 60_000);
+
 it("keeps another writer's text from what is typed over an older value a whole-form save showed in its place", async () => {
   const open = await opened();
   await theirs(open.id, { body: "theirs" });

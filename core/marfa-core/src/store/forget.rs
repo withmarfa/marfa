@@ -4,7 +4,7 @@ use super::laying::put_back;
 use super::marks::{item_held, pinned, unpin};
 use super::meta::{meta_delete, meta_get, prefix_end};
 use super::queue::{queued_write, read_writes};
-use super::reach::{edge_write_ends, let_go_of_ends};
+use super::reach::{kept_by_write, let_go_of_kept};
 use super::rows::remove_item;
 use super::stamps::{Owed, owe_read_back, settle_read_back};
 use super::under_key::edge_writes_judged_by;
@@ -374,9 +374,9 @@ pub fn withdraw_edge_writes(
             through,
         ],
     )?;
-    let mut ends = Vec::new();
+    let mut kept = Vec::new();
     for row in &rows {
-        ends.extend(edge_write_ends(conn, &row.id)?);
+        kept.extend(kept_by_write(conn, &row.id)?);
         conn.execute("DELETE FROM queue WHERE id = ?1", [&row.id])?;
         meta_delete(conn, &effect_key(&row.id))?;
         forget_write_state(conn, &row.id)?;
@@ -384,9 +384,9 @@ pub fn withdraw_edge_writes(
     for row in &rows {
         put_back(conn, row)?;
     }
-    ends.sort();
-    ends.dedup();
-    let_go_of_ends(conn, &ends)?;
+    kept.sort();
+    kept.dedup();
+    let_go_of_kept(conn, &kept)?;
     Ok(rows.into_iter().map(|row| row.id).collect())
 }
 

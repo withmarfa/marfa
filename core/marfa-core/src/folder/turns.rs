@@ -37,6 +37,7 @@ pub struct Progress {
     owed_reads: usize,
     unchecked_writes: usize,
     judged: usize,
+    descents_broken: usize,
 }
 
 impl Folder {
@@ -49,6 +50,7 @@ impl Folder {
             owed_reads: store::owed_read_backs(&conn)?.len(),
             unchecked_writes: store::restored::unseen_count(&conn)?,
             judged: store::restored::judged_count(&conn)?,
+            descents_broken: super::descent::broken_count(&conn)?,
         })
     }
 }

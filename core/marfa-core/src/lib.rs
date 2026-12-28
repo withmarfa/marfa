@@ -210,12 +210,13 @@ pub use filter::{
     FilterOperator, FilterValue, SystemField,
 };
 pub use folder::{
-    CaughtPull, CaughtUp, Confirmed, CopyReport, Drained, FOLDER_TYPE, FileStatus, FirstSync,
-    Folder, Forgotten, ForgottenIn, HeldFile, KeptDiscarded, KeptFile, KeptForgotten, Limited,
-    NotForgotten, NotRead, Paused, PullReport, Remembered, Remembering, Removal, Restored,
-    ScanReport, SendReport, Settings, SettingsFileReport, Settle, Settled, StatusReport, StillHeld,
-    StorageCause, SyncReport, Synced, Unmatched, UnmatchedRemoved, WaitingHold, WatchEnd,
-    WatchError, WatchEvent, WatchPass,
+    CaughtPull, CaughtUp, Confirmed, ConflictSettled, ConflictText, ConflictedFile,
+    ConflictsSettled, CopyReport, Drained, FOLDER_TYPE, FileStatus, FirstSync, Folder, Forgotten,
+    ForgottenIn, HeldFile, KeptDiscarded, KeptFile, KeptForgotten, Limited, NotForgotten, NotRead,
+    Paused, PullReport, Remembered, Remembering, Removal, Restored, ScanReport, SendReport,
+    Settings, SettingsFileReport, Settle, Settled, StatusReport, StillHeld, StorageCause,
+    SyncReport, Synced, Unmatched, UnmatchedRemoved, WaitingHold, WatchEnd, WatchError, WatchEvent,
+    WatchPass,
 };
 pub use folder_settings::FolderRow;
 pub use instance::{InstanceDescription, instance_description};
@@ -354,6 +355,8 @@ pub struct Core {
     reclaim_held_until: Mutex<Option<std::time::Instant>>,
     // Changed only while `conn` is held.
     long_logs: AtomicUsize,
+    // Raised only while `conn` is held.
+    late_edges: AtomicUsize,
     // Taken while `conn` is held.
     flushed: Mutex<drain::Flushed>,
     tables_owed: AtomicBool,
@@ -477,6 +480,16 @@ impl Core {
         Ok(LongLog(self))
     }
 
+    // Events note the edges they let go for as long as any answer to this is held, for `store::take_late_edge`.
+    pub(crate) fn late_edges(&self) -> Result<LateEdges<'_>> {
+        let conn = self.conn()?;
+        if self.late_edges.load(Ordering::SeqCst) == 0 {
+            store::forget_edges_let_go(&conn)?;
+        }
+        self.late_edges.fetch_add(1, Ordering::SeqCst);
+        Ok(LateEdges(self))
+    }
+
     pub(crate) fn conn(&self) -> Result<MutexGuard<'_, Connection>> {
         let mut conn = self.conn.lock().map_err(|_| CoreError::poisoned())?;
         if self.handle() == Handle::Writer && store::lapsed(&conn)? {
@@ -498,6 +511,15 @@ impl Drop for LongLog<'_> {
         {
             store::restore_log_interval(&conn);
         }
+    }
+}
+
+#[must_use]
+pub(crate) struct LateEdges<'a>(&'a Core);
+
+impl Drop for LateEdges<'_> {
+    fn drop(&mut self) {
+        self.0.late_edges.fetch_sub(1, Ordering::SeqCst);
     }
 }
 

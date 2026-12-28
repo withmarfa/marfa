@@ -111,17 +111,11 @@ describe("a purge", () => {
       expect(await reach()).toBe(proof);
 
       // The witness: a write that changes the reach refuses the same proof.
-      const retyped = await writer.createItem({
-        type: "core.note",
-        properties: { title: "moved", body: "a note moved to another type" },
+      const registered = await writer.registerType({
+        id: "acme.reach_sweep",
+        fields: { name: { type: "string" } },
       });
-      expect(retyped.status, JSON.stringify(retyped.error)).toBe(201);
-      const moved = await writer.updateItem(retyped.data.item.id, {
-        type: "core.task",
-        retype: true,
-        version: retyped.data.item.version,
-      });
-      expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+      expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
       expect(await answer(proof)).toEqual({
         status: 409,
         code: "reach_changed",

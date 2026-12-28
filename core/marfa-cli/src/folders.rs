@@ -7,8 +7,8 @@ use clap::Subcommand;
 use marfa_core::Confirmed;
 use marfa_core::folder::{AddAgain, Registry, Turn};
 use marfa_core::{
-    CopyReport, CoreError, FirstSync, Folder, Limited, Removal, Restored, SendReport, Settled,
-    SyncReport, Synced,
+    ConflictText, ConflictedFile, CopyReport, CoreError, FirstSync, Folder, Limited, Removal,
+    Restored, SendReport, Settled, SyncReport, Synced,
 };
 
 use crate::autostart::{self, AutostartCommand};
@@ -259,9 +259,11 @@ pub enum FoldersCommand {
     /// `--forget` clears the record once Marfa can see that nothing is at its
     /// path. A file whose record names a place outside the directory is listed
     /// with no date, and Marfa, `--discard` and `--forget` leave it and its
-    /// record as they are. With `--discard` or `--forget`, a watch holding the
-    /// directory lets it go while this runs, and this is refused if the process
-    /// holding the directory does not let it go within 10 seconds.
+    /// record as they are. The list also holds the text that
+    /// `folders conflicts --use-item` kept, which only `--discard` deletes. With
+    /// `--discard` or `--forget`, a watch holding the directory lets it go while
+    /// this runs, and this is refused if the process holding the directory does
+    /// not let it go within 10 seconds.
     Kept {
         /// The directory.
         dir: PathBuf,
@@ -328,6 +330,42 @@ pub enum FoldersCommand {
         /// asks at a terminal, and is refused with `--json` or anywhere else.
         #[arg(long, requires = "trash")]
         yes: bool,
+    },
+    /// List the files in conflict, and choose the text each one takes.
+    ///
+    /// A file is in conflict when its item changed somewhere else too and
+    /// Marfa can't keep both texts, as where the item's type requires its
+    /// link. The item keeps the other text and the file keeps yours, and no
+    /// change of the file is sent over the other text, until you choose.
+    ///
+    /// With `--use-item`, each named file takes its item's text, as the server
+    /// holds it now. Marfa first keeps the file's own text under a name that
+    /// starts with `.marfa-kept-`. `folders kept` lists it, and it stays until
+    /// you delete it with `folders kept --discard`. `--use-item` also takes
+    /// the path of a file in no conflict whose latest save was refused.
+    ///
+    /// With `--use-file`, each named file's text replaces its item's. Only
+    /// what you changed is sent. Where Marfa can't tell which version you
+    /// edited, it sends everything the file shows. If the item changed after
+    /// you listed the file, your text replaces that change too, and the item's
+    /// versions keep it.
+    ///
+    /// No other file changes. The command says why a file isn't settled, and
+    /// exits 3 if one isn't or if a later push still has to finish one. A
+    /// watch holding the directory lets it go while this runs.
+    Conflicts {
+        /// The directory.
+        dir: PathBuf,
+        /// Write its item's text to each of these files, by their paths in the
+        /// directory. A subdirectory means every file in conflict beneath it,
+        /// and `.` every one.
+        #[arg(long, num_args = 1.., value_name = "PATH", conflicts_with = "use_file")]
+        use_item: Vec<String>,
+        /// Send the text of each of these files to its item, by their paths in
+        /// the directory. A subdirectory means every file in conflict beneath
+        /// it, and `.` every one.
+        #[arg(long, num_args = 1.., value_name = "PATH")]
+        use_file: Vec<String>,
     },
     /// Forget a directory that other folders on this computer remember.
     ///
@@ -490,6 +528,7 @@ pub fn run(
         | FoldersCommand::Unmatched { dir, .. }
         | FoldersCommand::Kept { dir, .. }
         | FoldersCommand::Held { dir, .. }
+        | FoldersCommand::Conflicts { dir, .. }
         | FoldersCommand::Watch { dir: Some(dir), .. } => Some(dir.clone()),
         _ => None,
     };
@@ -1145,6 +1184,11 @@ fn run_command(
             yes,
         } => held_files(&dir, &trash, &keep, write_back, yes, named, json)
             .map(|limited| exit = limited_exit(Exit::Done, limited)),
+        FoldersCommand::Conflicts {
+            dir,
+            use_item,
+            use_file,
+        } => conflicts(&dir, &use_item, &use_file, named, json).map(|ended| exit = ended),
         FoldersCommand::Forget { dir, yes } => forget_remembered(&dir, yes, json).map(|left| {
             if left {
                 exit = Exit::Environment;
@@ -1545,6 +1589,62 @@ fn held_files(
     )
     .and_then(|()| ended(stopped))
     .map(|()| done.limited)
+}
+
+fn conflicts(
+    dir: &Path,
+    use_item: &[String],
+    use_file: &[String],
+    named: &Named,
+    json: bool,
+) -> Result<Exit, CliError> {
+    let (paths, text) = match (use_item, use_file) {
+        ([], []) => {
+            let files = Folder::conflicts_of(dir)?;
+            let said =
+                |file: &ConflictedFile| said_of(&file.path, &format!("is held: {}", file.reason));
+            return output::report(
+                &serde_json::json!({ "conflicts": files }),
+                json,
+                || match files.is_empty() {
+                    true => "no files in conflict".into(),
+                    false => files.iter().map(said).collect::<Vec<_>>().join("\n"),
+                },
+            )
+            .map(|()| Exit::Done);
+        }
+        (paths, []) => (paths, ConflictText::Item),
+        (_, paths) => (paths, ConflictText::File),
+    };
+    let folder = working(dir, named.session_if_named()?)?;
+    let done = folder.settle_conflicts(paths, text)?;
+    let waits = done.settled.iter().any(|file| file.waits.is_some());
+    let exit = match waits || !done.not_settled.is_empty() {
+        true => Exit::Environment,
+        false => Exit::Done,
+    };
+    output::report(&done, json, || {
+        let settled = done.settled.iter().map(|file| {
+            let mut said = match (&file.waits, text) {
+                (Some(waits), _) => format!("is settled, but not finished: {waits}"),
+                (None, ConflictText::Item) => "is settled: it holds its item's text".into(),
+                (None, ConflictText::File) => "is settled: its item holds your changes".into(),
+            };
+            if let Some(kept) = &file.kept {
+                said = format!("{said}. The text it had is in {kept}");
+            }
+            said_of(&file.path, &said)
+        });
+        let left = done.not_settled.iter();
+        let left =
+            left.map(|file| said_of(&file.path, &format!("is not settled: {}", file.reason)));
+        settled.chain(left).collect::<Vec<_>>().join("\n")
+    })
+    .map(|()| exit)
+}
+
+fn said_of(path: &str, said: &str) -> String {
+    format!("{} {}", printable(path), printable(said))
 }
 
 fn forget_remembered(dir: &Path, yes: bool, json: bool) -> Result<bool, CliError> {

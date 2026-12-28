@@ -188,6 +188,13 @@ fn unread(server: &Scripted, ids: &[&str]) {
             vec![certified(scripted::refusal(404, "item_not_found"))],
         );
     }
+    server.on(
+        "/items",
+        vec![certified(scripted::json(
+            200,
+            r#"{"data":[],"next_cursor":null}"#,
+        ))],
+    );
 }
 
 fn tags_of(core: &Core, id: &str) -> Vec<String> {
@@ -317,11 +324,11 @@ fn catch_up_reads_the_tags_a_delete_does_not_carry() {
         json!({"title": "member"}),
     );
     catalog_answers(&server, &[]);
+    unread(&server, &["tagged", "bare"]);
     server.on(
         "/items",
         vec![in_bin("tagged", &["work"]), in_bin("bare", &[])],
     );
-    unread(&server, &["tagged", "bare"]);
     server.on(
         "/events",
         vec![replay(&[
@@ -352,13 +359,7 @@ fn catch_up_leaves_out_a_row_whose_tags_it_cannot_read() {
     let dir = tempfile::tempdir().unwrap();
     let core = following(&server, dir.path(), Some(&active_work()));
     catalog_answers(&server, &[]);
-    server.on(
-        "/items",
-        vec![certified(scripted::json(
-            200,
-            r#"{"data":[],"next_cursor":null}"#,
-        ))],
-    );
+    unread(&server, &["unread"]);
     server.on(
         "/events",
         vec![replay(&[("11", "item.trashed", binned("unread"))])],

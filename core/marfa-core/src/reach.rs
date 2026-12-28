@@ -9,6 +9,7 @@ pub(crate) const FENCE: &str = "reach";
 const GENERATION: &str = "copy_generation";
 const PINS: &str = "pin_revision";
 const PURGES: &str = "purge_revision";
+const LET_GO: &str = "let_go_revision";
 
 pub(crate) fn valid_fence(value: &str) -> bool {
     value.len() == 64
@@ -131,10 +132,15 @@ pub(crate) fn purged(conn: &Connection) -> Result<()> {
     advance(conn, PURGES)
 }
 
+pub(crate) fn let_go(conn: &Connection) -> Result<()> {
+    advance(conn, LET_GO)
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Context {
     pub(crate) generation: u64,
     pins: u64,
+    let_go: u64,
     pub(crate) fence: String,
     pub(crate) instance: String,
     declaration: [Option<String>; 3],
@@ -158,6 +164,7 @@ impl Context {
         Ok(Self {
             generation: revision(conn, GENERATION)?,
             pins: revision(conn, PINS)?,
+            let_go: revision(conn, LET_GO)?,
             fence,
             confirmation: Confirmation::new(&instance),
             instance,
@@ -199,6 +206,11 @@ impl Context {
             return Err(Self::changed());
         }
         Ok(())
+    }
+
+    /// Whether the copy has let any item go since.
+    pub(crate) fn let_go_since(&self, conn: &Connection) -> Result<bool> {
+        Ok(self.let_go != revision(conn, LET_GO)?)
     }
 
     pub(crate) fn check(&self, conn: &Connection) -> Result<()> {

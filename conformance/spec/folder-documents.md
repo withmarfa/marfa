@@ -1052,15 +1052,15 @@ When a device writes a document whose `type` line is empty and whose item carrie
 
 ### `folder-documents/refused-edit-kept`
 
-When the server refuses a document edit, tag change, or state change, a device MUST preserve the person's file.
+When the server refuses a document edit, new bytes of a file item, a tag change, or a state change, a device MUST preserve the person's file.
 
-**Tests:** `device/folders-frontmatter.test.ts › flags a refused retype and keeps the file`.
+**Tests:** `device/folders-frontmatter.test.ts › flags a refused retype and keeps the file`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`.
 
 ### `folder-documents/refused-edit-report`
 
-When a document write is refused, a device MUST flag the held file `refused` with the server's code and message.
+When a document write, or the upload or the update of a bound file item's new bytes, is refused, a device MUST flag the held file `refused` with the server's code and message.
 
-**Tests:** `device/folders-frontmatter.test.ts › flags a refused retype and keeps the file`.
+**Tests:** `device/folders-frontmatter.test.ts › flags a refused retype and keeps the file`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`.
 
 ### `folder-documents/refused-edit-follow`
 
@@ -1070,9 +1070,9 @@ When a held file is renamed, reformatted, or changed without replacing its refus
 
 ### `folder-documents/refused-edit-no-repeat`
 
-While a refused document remains unchanged, a device MUST NOT send the same change again.
+While a document or a file item's file that holds a refused change remains unchanged, a device MUST NOT send the same change again.
 
-**Tests:** `device/folders-frontmatter.test.ts › flags a refused retype and keeps the file`.
+**Tests:** `device/folders-frontmatter.test.ts › flags a refused retype and keeps the file`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`.
 
 ### `folder-documents/refused-state-binding`
 
@@ -1082,9 +1082,17 @@ While an item is in the bin and its file holds a refused state change, a device 
 
 ### `folder-documents/refused-edit-replaced`
 
-When a later save lands an edit replacing a refused edit, a device MUST release the file's refusal hold.
+When a later save lands an edit replacing a refused edit, on the item or in a conflicted copy, a device MUST release the file's refusal hold.
 
-**Tests:** `device/folders-frontmatter.test.ts › lets a file go once a later save lands after a refused one`.
+**Tests:** `device/folders-frontmatter.test.ts › lets a file go once a later save lands after a refused one`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`, `› keeps the next save of a $kind as a conflicted copy and lets the file go, renamed first: $renamed`.
+
+### `folder-documents/refused-edit-released`
+
+When a caller releases a write for whose refusal a folder's file is flagged `refused` (`queue-and-verdicts/release-unsent-refused`), a device MUST settle the file by the write's next answer.
+
+**Reason:** the released write is sent again, so an answer that takes it ends the flag, and one that refuses it gives the new reason.
+
+**Tests:** `device/folders-refused-bytes-live.test.ts › settles a picture by the answer the server gives once its dead upload is released, which $answer the change`, `› settles a note by the answers once its dead create and the edit behind it are released`.
 
 ### `folder-documents/refused-tag-mended`
 
@@ -1446,11 +1454,19 @@ If the conflicted copy that held what a document shows is in the bin or purged, 
 
 ### `folder-documents/version-merged-diff`
 
-When a file that shows a field otherwise than its item holds it is saved from the buffer the device last recorded, a device MUST send only the fields that the save changes from the recorded text, or that an earlier edit from the file changed and the server has not taken, under `properties_mode: merge`, with each property removed from the file named in `clear_properties`.
+When a file that shows a field otherwise than its item holds it is saved from the buffer the device last recorded, a device MUST send only the fields that the save changes from the recorded text, or that an earlier save of the file changed and the server has not taken, under `properties_mode: merge`, with each property removed from the file named in `clear_properties`.
 
-**Reason:** the item can hold another writer's change that the file does not show, so a save sent whole would read as removing or replacing it, and only what the person changed is theirs to send. From `v1 {x:0,y:0}`, another writer sets `y:1`, the file sets `x:1` and is merged to `v3 {x:1,y:1}`, and the person sets `x` back to `0`: the device sends `x:0` on `v3`, and the item holds `{x:0,y:1}`. A property the person removed is a change, so it is cleared (`items/update-clear`) rather than left out. An earlier edit the server refused, holds for a conflict or never took would otherwise keep what it changed from the item.
+**Reason:** the item can hold another writer's change that the file does not show, so a save sent whole would read as removing or replacing it, and only what the person changed is theirs to send. From `v1 {x:0,y:0}`, another writer sets `y:1`, the file sets `x:1` and is merged to `v3 {x:1,y:1}`, and the person sets `x` back to `0`: the device sends `x:0` on `v3`, and the item holds `{x:0,y:1}`. A property the person removed is a change, so it is cleared (`items/update-clear`) rather than left out. An earlier edit the server refused, holds for a conflict or never took would otherwise keep what it changed from the item. So would a part of a save that the device refused, such as one that removes a required link, and the next pull would write the item's values over it.
 
-**Tests:** `device/folders-placement.test.ts › sends only what changed since an edit merged over another machine's change`, `device/folders-second-save-live.test.ts › makes no copy where the only other edit is one of its own that is stuck`, `› sends with the next save what of a held edit met no other change`, `› keeps a new name and what another writer added, once the save that carried the name met the person's own earlier one`.
+**Tests:** `device/folders-placement.test.ts › sends only what changed since an edit merged over another machine's change`, `device/folders-second-save-live.test.ts › makes no copy where the only other edit is one of its own that is stuck`, `› sends with the next save what of a held edit met no other change`, `› keeps a new name and what another writer added, once the save that carried the name met the person's own earlier one`, `› carries again what the device refused of the save before it, once the required link is back in the file`, `› carries again what the device refused of a save made while the save before it waited for the server`.
+
+### `folder-documents/version-held-reread`
+
+When a device reads a file again with its bytes unchanged and its own checks refuse part of what it would send of them, a device MUST NOT queue an edit of an item's fields from that reading unless the file has a new name to send.
+
+**Reason:** a file held for such a refusal is read at every pass of a watch. An edit queued at each of those readings would fill the queue while the server gives no answer, and would send again, at every pass, an edit that the server had refused.
+
+**Tests:** `device/folders-second-save-live.test.ts › queues the edit of a save that the device refuses in part once, however often the file is read`, `› sends a corrected name while the device still refuses another part of the save`.
 
 ### `folder-documents/version-merged-unproven`
 
@@ -1490,7 +1506,7 @@ If the server answers an edit from a file `409 ancestor_unavailable`, then a dev
 
 **Reason:** a thinned version, a restore and a second server on a copy of the data all answer the same, and sending the edit again on the copy's version would overwrite content the file was never made from.
 
-**Tests:** `device/folders-placement.test.ts › keeps a file as a conflicted copy once the server no longer holds the version its edit names`, `device/folders-open-writer.test.ts › holds what a program wrote to a .txt note it set aside whose version the server no longer holds, and keeps it as a copy rather than send it on another version`.
+**Tests:** `device/folders-placement.test.ts › keeps a file as a conflicted copy once the server no longer holds the version its edit names`, `device/folders-refused-bytes-live.test.ts › keeps a picture's new bytes as a conflicted copy once the server no longer holds the version they were saved over`, `device/folders-open-writer.test.ts › holds what a program wrote to a .txt note it set aside whose version the server no longer holds, and keeps it as a copy rather than send it on another version`.
 
 ### `folder-documents/fingerprints-withheld-version-only`
 

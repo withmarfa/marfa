@@ -145,7 +145,7 @@ it.each(["retyping", "grant narrowing"])(
   },
 );
 
-it("sends the writes queued behind a retype in one drain a real server takes, and one hydration covers it", async () => {
+it("sends the writes queued behind a retype in one drain a real server takes, and keeps the copy", async () => {
   const notes: { id: string; version: number }[] = [];
   for (const title of ["retyped", "behind one", "behind two"]) {
     const made = await client.createItem({
@@ -191,17 +191,13 @@ it("sends the writes queued behind a retype in one drain a real server takes, an
       );
     }
 
-    // The retype changes the server's reach (`reach/moves-retype`), and the
-    // drain goes on to send the writes behind it, ending once with the
-    // copy expired.
-    const drained = await device.drain();
-    expect(drained.ok).toBe(false);
-    if (!drained.ok) expect(drained.refusal.code).toBe("copy_expired");
+    value(await device.drain());
     expect(
       value(await device.queue()).map((row) => [row.id, row.verdict]),
       "a write behind the retype was not sent in the same drain",
     ).toEqual(queued.map((row) => [row.id, "accepted"]));
-    expect(value(await device.status()).hydration).toBe("expired");
+    expect(value(await device.status()).hydration).toBe("complete");
+    expect(value(await device.get(retyped.id)).type).toBe("core.task");
     const held = await client.getItem(retyped.id);
     expect(held.ok, JSON.stringify(held.error)).toBe(true);
     expect(held.data.item.type).toBe("core.task");
@@ -213,13 +209,12 @@ it("sends the writes queued behind a retype in one drain a real server takes, an
       );
     }
 
-    value(await device.hydrate(["core.note", "core.task"], "library"));
-    expect(value(await device.status()).hydration).toBe("complete");
+    value(await device.catchUp());
     expect(value(await device.get(retyped.id)).type).toBe("core.task");
     const settled = value(await device.drain());
     expect(
       [settled.answered, settled.verdicts],
-      "a drain after the hydration had something left to do",
+      "a drain after the catch-up had something left to do",
     ).toEqual([0, []]);
   } finally {
     rmSync(dirname(store), { recursive: true, force: true });

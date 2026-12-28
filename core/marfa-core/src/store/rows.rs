@@ -453,8 +453,10 @@ pub fn purge_item(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     if unpinned || super::restored::is_answered_copy(conn, id)? {
         meta_set(conn, &purged_key(id), "true")?;
     }
+    super::restored::copy_purged(conn, id)?;
     crate::folder::shown::forget(conn, id)?;
     super::own_text::forget_own_text_of(conn, id)?;
+    crate::folder::descent_broken(conn, id)?;
     let removed = remove_item(conn, id, "from_id = ?1 OR to_id = ?1", &[])?;
     Ok(removed || unpinned)
 }
@@ -515,6 +517,8 @@ pub(super) fn remove_item(
         changed |= forget_edge(conn, &edge)?;
     }
     let removed = conn.execute_cached("DELETE FROM items WHERE id = ?1", [id])? > 0;
+    // Even an unheld row may be on its way in a read that is out.
+    crate::reach::let_go(conn)?;
     super::forget_made(conn, id)?;
     crate::tables::drop_item(conn, id)?;
     attachments_changed(conn, &[id], before)?;
@@ -537,11 +541,21 @@ pub fn takes_edge(
     Ok(whole.iter().any(|held| held == edge_type) || item_held(conn, from_id)?)
 }
 
+// As `takes_edge`, and a pin not filled yet is about to hold its item.
+pub(crate) fn keeps_edge(
+    conn: &Connection,
+    from_id: &str,
+    edge_type: &str,
+    whole: &[String],
+) -> Result<bool, CoreError> {
+    Ok(takes_edge(conn, from_id, edge_type, whole)? || pinned(conn, from_id)?)
+}
+
 pub fn let_go_of_untaken_edge(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     let Some(edge) = edge_ends(conn, id)? else {
         return Ok(false);
     };
-    if takes_edge(
+    if keeps_edge(
         conn,
         &edge.from_id,
         &edge.edge_type,

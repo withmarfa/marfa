@@ -638,6 +638,7 @@ pub(super) fn answered(
         names.extend(held.keys());
     }
     let changed = named_by(answer.sent);
+    let owed = bound.bases.owed();
     let mut apart = BTreeMap::new();
     for field in names {
         let value = held.get(field);
@@ -655,7 +656,8 @@ pub(super) fn answered(
         {
             continue;
         }
-        let own = answer.conflicts_with_own && changed.contains(field);
+        let carried = changed.contains(field);
+        let own = answer.conflicts_with_own && carried;
         let at = |at: Option<At>| {
             let held = at.is_none().then(|| print_of(value));
             let (version, fingerprint) = at.unwrap_or_else(|| answer.at.clone());
@@ -668,9 +670,14 @@ pub(super) fn answered(
             }
         };
         let before = sent.and_then(|sent| sent.apart.get(field));
-        let shows = match (before, since) {
+        let sent_value = answer.sent["properties"].get(field);
+        // The device refused a save after this edit that changed the field again.
+        let later = owed
+            .get(field)
+            .filter(|_| !carried || !same(present(sent_value), present(shown.get(field))));
+        let shows = match (later, before, since) {
             _ if own => at(None),
-            _ if changed.contains(field) => Apart {
+            _ if carried => Apart {
                 copy: match &answer.copy {
                     Some((copy, holds)) if holds.contains(field) => {
                         Some(InCopy::at(copy.clone(), 1, None))
@@ -679,17 +686,17 @@ pub(super) fn answered(
                 },
                 ..at(answer.base.clone())
             },
-            (Some(before), _) if before.owed => before.clone(),
-            (_, Some(known)) => match known.apart.get(field) {
+            (Some(later), ..) => later.clone(),
+            (_, _, Some(known)) => match known.apart.get(field) {
                 Some(apart) => apart.clone(),
                 None => at(Some((known.version, known.fingerprint.clone()))),
             },
-            (Some(before), None) => before.clone(),
-            (None, None) => at(answer.base.clone()),
+            (_, Some(before), None) => before.clone(),
+            (_, None, None) => at(answer.base.clone()),
         };
         // The item holds the value it held at the version `shows` names, so the change would be judged alike on this one.
-        let stands = match changed.contains(field) {
-            true => same(answer.sent["properties"].get(field), value),
+        let stands = match carried {
+            true => same(sent_value, value),
             false => {
                 shows
                     .held
@@ -701,8 +708,11 @@ pub(super) fn answered(
                         .is_some_and(|(base, _)| *base == shows.version && base + 1 == answer.at.0)
             }
         };
-        let moves = answer.item.is_some() && stands && !shows.owed && shows.copy.is_none();
-        apart.insert(field.clone(), if moves { at(None) } else { shows });
+        let moves =
+            answer.item.is_some() && stands && (carried || later.is_none()) && shows.copy.is_none();
+        let mut shows = if moves { at(None) } else { shows };
+        shows.owed |= later.is_some();
+        apart.insert(field.clone(), shows);
     }
     Ok(apart)
 }
@@ -714,6 +724,21 @@ pub(super) fn named_by(body: &Value) -> BTreeSet<String> {
         .cloned()
         .chain(crate::store::cleared(body).map(str::to_string))
         .collect()
+}
+
+// The fields an edit changes. What it changed them from is what it recorded, or else what `held_at` says the item held at its version.
+pub(super) fn asked(
+    conn: &Connection,
+    row: &QueuedWrite,
+    held_at: &BTreeMap<i64, Map<String, Value>>,
+) -> Result<Vec<String>> {
+    let edit = Waiting::of(conn, row)?;
+    let held = held_at.get(&edit.version).filter(|_| !edit.known);
+    let own = |field: &&String| {
+        held.is_none_or(|held| !same(present(held.get(*field)), present(edit.changes.get(*field))))
+    };
+    let fields = edit.changes.keys().chain(&edit.clears);
+    Ok(fields.filter(own).cloned().collect())
 }
 
 // What a refused edit changed, for the next save to carry again.
@@ -751,4 +776,37 @@ pub(super) fn bytes_base(
         Ground::of(conn, item, (&bound.path, &bound.bases), catalog)?
             .base(BYTES_FIELD, shown.as_ref()),
     )
+}
+
+// What a new name alone records of a file item's refused bytes: the file doesn't show what the item holds now.
+pub(super) fn bytes_apart(
+    conn: &Connection,
+    bound: &state::Bound,
+    item: &Item,
+    catalog: &Catalog,
+) -> Result<BTreeMap<String, Apart>> {
+    let shown = bound.blob.clone().map(Value::String);
+    let ground = Ground::of(conn, item, (&bound.path, &bound.bases), catalog)?;
+    if ground.shows(BYTES_FIELD, shown.as_ref()) {
+        return Ok(BTreeMap::new());
+    }
+    let apart = match ground.apart.get(BYTES_FIELD) {
+        Some(apart) => apart.clone(),
+        None => {
+            let at = ground
+                .known
+                .clone()
+                .filter(|(version, _)| *version < ground.item.version);
+            ground.apart(BYTES_FIELD, at, false)
+        }
+    };
+    Ok(BTreeMap::from([(BYTES_FIELD.to_string(), apart)]))
+}
+
+// The newest version whose bytes the file showed.
+pub(super) fn bytes_known_at(known: &super::bases::Generation) -> i64 {
+    known
+        .apart
+        .get(BYTES_FIELD)
+        .map_or(known.version, |apart| apart.version)
 }

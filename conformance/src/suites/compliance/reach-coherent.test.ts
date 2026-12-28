@@ -12,6 +12,7 @@ import { tapStream } from "../../utils/stream-tap.js";
 
 let server: FreshServer;
 let working: MarfaClient;
+let reader: string;
 
 beforeAll(async () => {
   server = await bootFreshServer("reach-coherent");
@@ -19,6 +20,22 @@ beforeAll(async () => {
     baseUrl: server.apiUrl,
     apiKey: server.workingKey,
   });
+  // A source filter that hides nothing here: every move changes the key's reach, and the key still
+  // lists the item before it and after it.
+  const minted = await new MarfaClient({
+    baseUrl: server.apiUrl,
+    controlSocket: server.controlSocket,
+  }).createKey({
+    label: "coherent",
+    source: "coherent",
+    permissions: [],
+    type_permissions: { "*": "read" },
+    enforcement_override: {
+      source_filter: { types: ["core.event"], sources: [] },
+    },
+  });
+  expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
+  reader = minted.data.key;
 }, FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
@@ -26,7 +43,7 @@ afterAll(async () => {
 }, FRESH_SERVER_TIMEOUT_MS);
 
 async function reach(): Promise<string> {
-  const tap = await tapStream(server.apiUrl, server.workingKey, {
+  const tap = await tapStream(server.apiUrl, reader, {
     query: [
       ["edges", "all"],
       ["copy", "true"],
@@ -59,7 +76,7 @@ function conditionalList(reachHeader: string, tag: string): Promise<Response> {
     `${server.apiUrl}/items?include=metadata&tags=${tag}&limit=100`,
     {
       headers: {
-        Authorization: `Bearer ${server.workingKey}`,
+        Authorization: `Bearer ${reader}`,
         "X-Marfa-Reach": reachHeader,
       },
     },

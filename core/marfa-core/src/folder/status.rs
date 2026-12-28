@@ -507,7 +507,16 @@ impl Folder {
                 "its item left elsewhere with more files than the removal threshold lets go at once, so the file stays: `folders confirm` takes it away, and `folders restore` brings its item back",
             ));
         }
-        if items.of(self, &bound.item_id, catalog)?.is_none() {
+        let in_copies = bound.bases.sent_to_copies();
+        let edits_file = |row: &&QueuedWrite| {
+            row.item_id.as_deref() == Some(bound.item_id.as_str()) || in_copies.contains(&row.id)
+        };
+        let conflict = waiting
+            .iter()
+            .filter(edits_file)
+            .find_map(super::conflicts::stands_off)
+            .map(|why| self.in_conflict_said(&bound.path, &why));
+        if conflict.is_none() && items.of(self, &bound.item_id, catalog)?.is_none() {
             if changed {
                 return Ok(waits(entry, vec!["scan"]));
             }
@@ -534,8 +543,21 @@ impl Folder {
                 },
             });
         }
+        let refused = super::conflicts::refused_save(&*self.core.conn()?, bound)?;
+        // The person can settle a conflict whatever else keeps the latest save back.
+        let over = |entry: FileStatus| match (&conflict, &entry.reason) {
+            (Some(said), Some(reason)) => {
+                let said = format!("{said}. Another change of the file is held too: {reason}");
+                entry.because(super::CONFLICT, said)
+            }
+            (None, Some(reason)) if refused.as_ref() == Some(reason) => FileStatus {
+                reason: Some(self.refused_said(&bound.path, reason)),
+                ..entry
+            },
+            _ => entry,
+        };
         if let Some(held) = &bound.held {
-            return Ok(entry.flagged(Flagged::of(&bound.path, held)));
+            return Ok(over(entry.flagged(Flagged::of(&bound.path, held))));
         }
         if let Some(refused) = bound
             .writes
@@ -544,24 +566,16 @@ impl Folder {
             .rev()
             .find(|refused| !matches!(refused.change, state::Change::DefaultEdge { .. }))
         {
-            return Ok(entry.because(refused_flag(refused), refused.reason.clone()));
+            return Ok(over(
+                entry.because(refused_flag(refused), refused.reason.clone()),
+            ));
         }
         let mut named: Vec<&'static str> = Vec::new();
         if changed || bound.writes.misread {
             named.push("scan");
         }
-        let in_copies = bound.bases.sent_to_copies();
-        let edits_file = |row: &&QueuedWrite| {
-            row.item_id.as_deref() == Some(bound.item_id.as_str()) || in_copies.contains(&row.id)
-        };
-        let held: Vec<String> = waiting
-            .iter()
-            .filter(edits_file)
-            .filter(|row| super::conflicts::in_conflict(row))
-            .map(|row| row.id.clone())
-            .collect();
-        if !held.is_empty() {
-            entry = entry.because(super::CONFLICT, self.in_conflict_said(&held));
+        if let Some(said) = conflict {
+            entry = entry.because(super::CONFLICT, said);
         } else if let Some((flag, said)) = self.copied_said(&*self.core.conn()?, bound)? {
             entry = entry.because(flag, said);
         }

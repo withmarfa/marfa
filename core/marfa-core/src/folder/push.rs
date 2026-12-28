@@ -260,7 +260,9 @@ fn own_changes(
     let proven = record.is_some_and(|record| record.at(file_line).is_some());
     let behind = match standing {
         Standing::Current(_) => !proven && file_line != Some(held.version),
-        Standing::Waiting | Standing::Apart(_) => !proven,
+        Standing::Waiting | Standing::Apart(_) => {
+            !proven && !record.is_some_and(|record| record.asks(file_line))
+        }
         Standing::Behind(_) | Standing::Lineless(_) | Standing::Unproven(_) => true,
     };
     let unproven = || match record {
@@ -924,9 +926,13 @@ impl Folder {
             _ => None,
         };
         // A save nothing takes leaves what it changed to the next one.
-        let owing = bound.zip(changed.as_ref()).map(|(bound, changed)| {
+        let mut owed = changed
+            .as_ref()
+            .map(basing::Changed::owed)
+            .unwrap_or_default();
+        let owing = bound.filter(|_| changed.is_some()).map(|bound| {
             let mut bound = bound.clone();
-            bound.bases.owe(changed.owed());
+            bound.bases.owe(owed.clone());
             bound
         });
         let changed = changed.filter(|changed| changed.apart);
@@ -1104,6 +1110,10 @@ impl Folder {
                     other => queued.extend(other?.map(|id| (id, None))),
                 }
             }
+            // A held file is read again at every pass, and would queue each time what the first read of these bytes did.
+            let reread = !fresh && retitle.is_none();
+            let before = queued.len();
+            tx.execute_batch("SAVEPOINT folder_save")?;
             for (at, edited) in edits.into_iter().enumerate() {
                 let (base_version, mut base_print) = edited.base;
                 let to = edited.copy.as_ref().map_or(item_id, |copy| &copy.item);
@@ -1135,6 +1145,13 @@ impl Folder {
                         tx.execute_batch("ROLLBACK TO folder_edit; RELEASE folder_edit")?;
                         let held_for = Hold::refused_locally(&error);
                         flagged.push(Flagged::of(&file.key, &held_for));
+                        if reread {
+                            tx.execute_batch("ROLLBACK TO folder_save")?;
+                            queued.truncate(before);
+                            sent.clear();
+                            in_copies.clear();
+                        }
+                        tx.execute_batch("RELEASE folder_save")?;
                         let kept = owing.as_ref().or(bound).map(|bound| {
                             let mut kept = bound.clone();
                             kept.lines.retain(|line| !removed.contains(line));
@@ -1142,6 +1159,7 @@ impl Folder {
                             for (generation, on) in sent.drain(..) {
                                 kept.bases.add_sent(generation, on);
                             }
+                            kept.bases.owe(std::mem::take(&mut owed));
                             kept.bases.owe(std::mem::take(&mut in_copies));
                             kept
                         });
@@ -1158,6 +1176,9 @@ impl Folder {
                     other => other?.id,
                 };
                 tx.execute_batch("RELEASE folder_edit")?;
+                owed.retain(|field, _| {
+                    !edit.properties.contains_key(field) && !edit.clear_properties.contains(field)
+                });
                 // folder-documents/version-record-base: an update names its base's fingerprint.
                 if base_version > 0
                     && (withheld || base_print.is_some() || standing.base().is_some())
@@ -1192,6 +1213,7 @@ impl Folder {
                 ));
                 queued.push((id, Some(file.line.unwrap_or(0))));
             }
+            tx.execute_batch("RELEASE folder_save")?;
             if !in_step {
                 for tag in &changes.removed {
                     queued.push((crate::remove_tag_in(tx, item_id, tag)?.id, None));
@@ -1663,6 +1685,11 @@ impl Folder {
         } else {
             bound.blob.clone()
         };
+        let apart = if !changed && bound.writes.refused_edit() {
+            basing::bytes_apart(&*self.core.conn()?, bound, held, catalog)?
+        } else {
+            Default::default()
+        };
         let record = |tx: &Connection, queued: Option<&QueuedWrite>| -> Result<()> {
             let sent = match queued {
                 Some(queued) => {
@@ -1674,7 +1701,10 @@ impl Folder {
                         crate::store::set_base_fingerprint(tx, &queued.id, named)?;
                     }
                     Some((
-                        sending(&queued.id, base_version, None, &file.hash),
+                        Generation {
+                            apart: apart.clone(),
+                            ..sending(&queued.id, base_version, None, &file.hash)
+                        },
                         base.as_ref().and_then(|base| base.on),
                     ))
                 }
@@ -1694,7 +1724,16 @@ impl Folder {
                 }),
                 ..Kept::default()
             };
-            kept.writes.save += i64::from(changed);
+            // An edit of the name or the permission alone carries no bytes, so its answer settles none.
+            if changed && let Some(queued) = queued {
+                kept.writes.save += 1;
+                kept.writes.queued.push(state::Queued {
+                    id: queued.id.clone(),
+                    save: kept.writes.save,
+                    line: None,
+                    default: false,
+                });
+            }
             Self::bind_in(tx, file, &held.id, Default::default(), Vec::new(), kept)
         };
         if changed {
@@ -2235,6 +2274,36 @@ mod tests {
         assert!(older.flag.is_some_and(|flag| {
             flag.contains("this file is older than the item in Marfa. Make the changes in Marfa.")
         }),);
+    }
+
+    // folder-sync/conflict-use-file: a tier asked for again goes out at a line no record proves, and a tag still does not leave.
+    #[test]
+    fn a_tier_asked_for_again_is_sent_at_a_line_unproven() {
+        let conn = crate::store::open_in_memory().unwrap();
+        let held = tagged_item(&["theirs"]);
+        let saved = fields::Lines {
+            tier: Some(crate::model::Tier::Feed),
+            ..tagged(&[])
+        };
+        let send = |record: Option<shown::TagRecord>| {
+            own_changes(
+                &saved,
+                &Standing::Apart(base(1, "f1")),
+                &held,
+                record.as_ref(),
+                Some(1),
+                (&BTreeSet::new(), false),
+            )
+            .changes
+        };
+        assert!(send(None).is_empty());
+        shown::ask_again(&conn, &held, Some(1), |field| field == "tier").unwrap();
+        let sent = send(shown::shown(&conn, &held.id).unwrap().unwrap().tags);
+        assert_eq!(sent.tier, Some(crate::model::Tier::Feed));
+        assert!(
+            sent.removed.is_empty(),
+            "the other writer's tag was removed"
+        );
     }
 
     // folder-files/unproven-copy-tags-kept: a buffer naming a copy's original only adds, even at a line the copy's snapshot proves.

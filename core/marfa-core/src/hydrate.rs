@@ -49,7 +49,8 @@ pub(crate) use queue::lay_queue_over;
 pub(crate) use reached::listing;
 use reached::{Phase, Reached};
 pub(crate) use rows::{
-    drawn_edges, fetch_overflow, hold_row, read_with_edges, read_with_edges_answered, walk_listing,
+    drawn_edges, fetch_overflow, hold_row, read_binned_with_edges, read_with_edges,
+    read_with_edges_answered, walk_listing,
 };
 use rows::{walk, with_overflow};
 pub(crate) use start::NOT_STALE;
@@ -187,6 +188,7 @@ fn attempt(
     // Nothing is cleared until the copy is about to be replaced, so a stop
     // raised before then leaves it as it was.
     crate::catch_up::refuse_if_stopped(stop)?;
+    let mut asked = store::now_millis();
     let events::Head {
         mut instance,
         mut cursor,
@@ -228,6 +230,7 @@ fn attempt(
         _ => declare_on_instance(core, &under_reach, &catalog_rows, stop)?,
     };
     if declared.changed {
+        asked = store::now_millis();
         // A registration or replacement changes the reach, so the head and catalog read before it are stale.
         events::Head {
             instance,
@@ -264,6 +267,7 @@ fn attempt(
     let mut log = LogSince {
         proven: checked.proven,
         shown: (checked.replayed && !store::restored::in_folder(&*core.conn()?)?).then(Vec::new),
+        whole: checked.proven,
     };
     let refused = match restart {
         Some(_) => None,
@@ -331,6 +335,10 @@ fn attempt(
             } else {
                 None
             };
+            let purged = match log.proven && store::restored::in_folder(&*core.conn()?)? {
+                true => replay::purged_since(core, http, &cursor, stop)?,
+                false => None,
+            };
             crate::catch_up::refuse_if_stopped(stop)?;
             let mut conn = core.conn()?;
             let tx = conn.transaction()?;
@@ -387,6 +395,8 @@ fn attempt(
                 if checked_reach.is_some() && checked.replayed {
                     crate::restored_rows::let_go_seen(&tx)?;
                 }
+                let whole = shown.is_some() && log.whole;
+                store::restored::log_read(&tx, whole.then_some(asked))?;
                 store::restored::hold_unseen(&tx, checked_reach)?;
             } else if !store::restored::restore_held(&tx)? {
                 if store::restored::in_folder(&tx)? {
@@ -397,6 +407,7 @@ fn attempt(
                     crate::restored_rows::release_unproven(&tx)?;
                 }
             }
+            crate::folder::descents_broken_by_fill(&tx, purged.as_deref())?;
             if of_instance && !log.proven && store::restored::in_folder(&tx)? {
                 // `folder-setup/restored-aged-history-silent`
                 store::restored::hold_answered(&tx)?;
@@ -775,6 +786,7 @@ fn attempt(
                 edge_types,
                 Some(&store::credential_digest(&http.authorization())),
             )?;
+            store::restored::take_filled_edges(&tx)?;
             store::meta_delete(&tx, store::META_HYDRATE_STATE)?;
             store::meta_delete(&tx, store::META_ITEMS_EXPECTED)?;
             store::meta_delete(&tx, store::META_ITEMS_LISTED)?;

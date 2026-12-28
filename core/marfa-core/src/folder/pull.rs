@@ -211,12 +211,15 @@ pub struct PullReport {
     /// The pull marked a file for the next scan to send, which nothing else asks a watch to run.
     #[serde(skip)]
     pub marked: bool,
+    /// The pull left files until the server says which version of their item it holds.
+    #[serde(skip)]
+    pub unasked: bool,
     /// Why the pull wrote nothing, where the folder's directory is gone.
     pub root_gone: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
-enum NotWritten {
+pub(super) enum NotWritten {
     Unwritten,
     Busy,
     Outside,
@@ -242,7 +245,13 @@ impl PullReport {
         super::turns::tell_first(&mut self.flagged, other.told_once());
     }
 
-    fn not_written(&mut self, why: NotWritten, item: &str, path: &str, reason: impl Into<String>) {
+    pub(super) fn not_written(
+        &mut self,
+        why: NotWritten,
+        item: &str,
+        path: &str,
+        reason: impl Into<String>,
+    ) {
         let (count, flag) = match why {
             NotWritten::Unwritten => (&mut self.unwritten, "unwritten"),
             NotWritten::Busy => (&mut self.busy, "busy"),
@@ -476,6 +485,75 @@ impl Folder {
         }
     }
 
+    // Writes the item to the file it is bound at, and to no other. Answers what a later pull does instead, where it can't.
+    pub(super) fn write_alone(&self, item_id: &str, online: bool) -> Result<Option<String>> {
+        let _log = self.core.long_log()?;
+        if crate::store::restored::stream_unchecked(&*self.core.conn()?)? {
+            return Err(CoreError::StreamIncomplete {
+                reason: CHECKS_PENDING.into(),
+                server: None,
+            });
+        }
+        self.refuse_while_unread()?;
+        let settings = self.settings()?;
+        let (item, bound, left) = {
+            let conn = self.core.conn()?;
+            let item = crate::store::item_by_id(&conn, item_id)?;
+            // As `departing` reads it: a pull leaves the file of an item it can't tell went.
+            let left =
+                !crate::store::item_held(&conn, item_id)? && !crate::store::purged(&conn, item_id)?;
+            (item, state::bound_to_item(&conn, item_id)?, left)
+        };
+        let item = item.filter(|item| settings.holds_state(item.state));
+        let (Some(item), Some(bound)) = (item, bound) else {
+            let said = match left {
+                true => {
+                    "its item is gone, so the file still holds its own text; delete the file, or change it and push to make a new item of it"
+                }
+                false => {
+                    "its item is in the bin or no longer in the folder, so the next push takes the file away"
+                }
+            };
+            return Ok(Some(said.into()));
+        };
+        self.writers.fresh();
+        let (catalog, edge_types) = self.edge_catalog()?;
+        let mut report = PullReport::default();
+        let work = [(item, false)];
+        if online {
+            self.hold_edge_ends(&work, &edge_types, &catalog, false, &mut report.limited)?;
+        }
+        let names = Names::load(&*self.core.conn()?, &catalog, &BoundFiles)?;
+        let context = crate::reach::Context::capture(&*self.core.conn()?)?;
+        let entry = Placing {
+            item: &work[0].0,
+            want: bound.path.clone(),
+            bound: Some(bound),
+            rank: placement::unplaced_rank(true),
+            claim: placement::unplaced_rank(true),
+        };
+        let rendering = Rendering {
+            context: std::cell::RefCell::new(context),
+            catalog: &catalog,
+            edge_types: &edge_types,
+            names: &names,
+            lists: &settings.lists()?,
+            peers: &Peers::of(self, None),
+            members: &self.members(&settings)?,
+            pick: None,
+            in_place: InPlace::of(&self.core),
+        };
+        let withheld = self.withheld()?;
+        self.write_placed(&entry, &rendering, &withheld, None, &mut report)?;
+        drop(rendering);
+        self.forget_inventory();
+        self.flush_landed()
+            .map_err(|error| CoreError::Io(error.to_string()))?;
+        self.settle_retained()?;
+        let left = report.flagged.pop();
+        Ok(left.map(|left| format!("the next push writes the item's text ({})", left.reason)))
+    }
+
     pub(super) fn pull_into(
         &self,
         planning: Option<&mut PullPlan>,
@@ -570,6 +648,10 @@ impl Folder {
             (state::item_ids(&conn)?, carried)
         };
         // Before any file is written: one disproven file stops the whole folder.
+        let unasked = match planning {
+            Some(_) => HashSet::new(),
+            None => self.ask_descents(&context, report)?,
+        };
         for item in items.iter().filter(|item| bound_items.contains(&item.id)) {
             let record = state::records_of(&*self.core.conn()?, &item.id)?
                 .into_iter()
@@ -1010,13 +1092,17 @@ impl Folder {
             pick: pick.as_ref(),
             in_place: InPlace::of(&self.core),
         };
-        let mut refused = HashSet::new();
+        let mut refused: HashSet<String> = HashSet::new();
         let removing: HashSet<String> = state::taken(&*self.core.conn()?)?
             .into_iter()
             .map(|(path, _)| marfa_rules::names::folded(&path))
             .collect();
         for entry in placing {
             context.same_copy(&*self.core.conn()?)?;
+            if unasked.contains(&entry.item.id) {
+                refused.insert(marfa_rules::names::folded(&entry.want));
+                continue;
+            }
             // folder-guards/unmatched-remove-held-unwritten
             if let Some(path) = std::iter::once(entry.want.as_str())
                 .chain(entry.bound.as_ref().map(|bound| bound.path.as_str()))
@@ -1050,7 +1136,14 @@ impl Folder {
             }
         }
         context.same_copy(&*self.core.conn()?)?;
-        self.remove_departed(&members, &settings, &lists, &refused, &rendering, report)?;
+        self.remove_departed(
+            &members,
+            &settings,
+            &lists,
+            (&refused, &unasked),
+            &rendering,
+            report,
+        )?;
         if crate::fault::named("copy-changes-after-pull-effects").is_some() {
             static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             if CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
@@ -1319,7 +1412,6 @@ impl Folder {
         };
         let ours = bound.as_ref().is_some_and(|bound| bound.path == want);
         if let Some(bound) = &bound
-            && bytes_of(item, catalog).is_none()
             && self.deleted_as_agreed(
                 item,
                 bound,
@@ -1594,6 +1686,8 @@ impl Folder {
             .unwrap_or_default();
         writes.deferred_title = None;
         writes.misread = false;
+        // A file with a refused change is written only once it is gone, and shows none of it then.
+        writes.refused.retain(|refused| !refused.change.shown());
         let mut edit_line = bound.as_ref().and_then(|bound| bound.edit_line);
         if carries_frontmatter(Path::new(&want)) && !waiting.is_empty() {
             let mut lifted = false;
@@ -2076,7 +2170,7 @@ impl Folder {
         members: &HashSet<String>,
         settings: &Settings,
         lists: &Lists,
-        refused: &HashSet<String>,
+        (refused, unasked): (&HashSet<String>, &HashSet<String>),
         rendering: &Rendering<'_>,
         report: &mut PullReport,
     ) -> Result<()> {
@@ -2088,6 +2182,7 @@ impl Folder {
         let mut going: Vec<state::Bound> = Vec::new();
         for row in bound {
             if refused.contains(&marfa_rules::names::folded(&row.path))
+                || unasked.contains(&row.item_id)
                 || rendering.pick.is_some_and(|pick| pick.leaves(&row.item_id))
             {
                 continue;
@@ -2379,6 +2474,9 @@ impl Folder {
     ) -> Result<TakenAway> {
         if !plainly_inside(&self.root_dir, &row.path) {
             return Ok(TakenAway::Refused(NOT_INSIDE.into()));
+        }
+        if let Some(why) = super::descent::unasked(&*self.core.conn()?, &row.item_id)? {
+            return Ok(TakenAway::Held(why.into()));
         }
         let ended = self.end_placement(&row.item_id, &row.path)?;
         #[cfg(debug_assertions)]
@@ -2675,8 +2773,8 @@ impl Folder {
             return Ok(true);
         }
         match bytes_of(item, basis.0) {
-            Some(blob) => Ok(bound.agreed_blob(blob) != Some(true)),
-            None => Ok(!self.deleted_as_agreed(item, bound, basis)?),
+            Some(blob) if bound.agreed_blob(blob) == Some(true) => Ok(false),
+            _ => Ok(!self.deleted_as_agreed(item, bound, basis)?),
         }
     }
 
@@ -2690,6 +2788,12 @@ impl Folder {
             || !journaled_for(&*self.core.conn()?, &bound.path, &item.id)?
         {
             return Ok(false);
+        }
+        if bytes_of(item, catalog).is_some() {
+            let known = bound.bases.last_known().map(super::basing::bytes_known_at);
+            return Ok(bound.writes.refused_edit()
+                && known == Some(item.version)
+                && !self.another_write_waits(item, bound)?);
         }
         let line = match carries_frontmatter(Path::new(&bound.path)) {
             true => match bound

@@ -396,11 +396,11 @@ When a conflicted copy a device asked for under `folder-files/unproven-copy-boun
 
 ### `folder-files/unproven-copy-refused`
 
-If the server refuses the conflicted copy a device asks for under `folder-files/unproven-copy-bound`, then a device MUST keep the file bound to the ID it recorded for the copy, asking for no other copy and making no new item of the file.
+If the server refuses the conflicted copy a device asks for under `folder-files/unproven-copy-bound`, then a device MUST keep the file bound to the ID it recorded for the copy, asking for no other copy and making no new item of the file, until the person settles the file (`folder-sync/conflict-use-item`, `folder-sync/conflict-use-file`) or deletes it (`folder-files/unproven-copy-deleted`).
 
 **Reason:** the content stays a blocked write (`device/conflicted-copy-refused`), and a release asks for the copy again under the same ID with a fresh idempotency key (`device/conflicted-copy-released`).
 
-**Tests:** `device/folders-unproven.test.ts › keeps the file bound to its copy when the server refuses the copy, and asks for no other`.
+**Tests:** `device/folders-unproven.test.ts › keeps the file bound to its copy when the server refuses the copy, and asks for no other`, `device/folders-second-save-live.test.ts › settles a file whose conflicted copy the server refused: %s`.
 
 ### `folder-files/unproven-copy-withdrawn`
 
@@ -516,11 +516,11 @@ When a device judges a file it holds under `folder-files/unproven-held` and the 
 
 ### `folder-files/unproven-copy-deleted`
 
-When a file bound to a conflicted copy under `folder-files/unproven-copy-bound` is gone before the device sent the request for the copy, a device MUST withdraw the request and its placement, sending nothing for the original or the copy.
+When a file bound to a conflicted copy under `folder-files/unproven-copy-bound` is gone before the device sent the request for the copy, or after the server refused the request, a device MUST withdraw the request and its placement, sending nothing for the original or the copy.
 
-**Reason:** the copy holds nothing but what the person deleted, and the original was never changed. A request the device sent and has no answer for may have made the copy, so it is kept; once the copy lands, a delete of its file is a delete of the copy, which goes to the bin with its text, and the original is never put in the bin.
+**Reason:** the copy holds nothing but what the person deleted, and the original was never changed. A request the server refused would otherwise wait with no file to settle it, and a copy that an earlier send of it made stays an item of its own. A request the device sent and has no answer for may have made the copy, so it is kept; once the copy lands, a delete of its file is a delete of the copy, which goes to the bin with its text, and the original is never put in the bin.
 
-**Tests:** `device/folders-unproven-restores.test.ts › withdraws the copy of a file deleted before its request was sent, and moves nothing to the bin`, `› keeps the copy of a file deleted after its request went unanswered, which the server may have made, and moves nothing to the bin`.
+**Tests:** `device/folders-unproven-restores.test.ts › withdraws the copy of a file deleted before its request was sent, and moves nothing to the bin`, `› keeps the copy of a file deleted after its request went unanswered, which the server may have made, and moves nothing to the bin`, `device/folders-second-save-live.test.ts › asks no more for a conflicted copy the server refused once its file is deleted, and writes the item's file again`.
 
 ### `folder-files/unproven-held-moved`
 
@@ -1392,7 +1392,7 @@ If another file takes the path of the folder's settings file while a device puts
 
 ### `folder-files/write-kept-reported`
 
-When a device keeps a person's file beside its path or under a name of the form `.marfa-kept-<id>.tmp`, a device MUST report that file in `flagged` with the flag `kept`.
+When a device keeps a person's file beside its path or under a name of the form `.marfa-kept-<id>.tmp`, other than a text it keeps under `folder-sync/conflict-use-item-kept`, a device MUST report that file in `flagged` with the flag `kept`.
 
 **Tests:** `device/folders-contract-extra-c.test.ts › keeps a second save made as the first goes back beside the file, and reports it`, `device/folders-contract-extra-c.test.ts › keeps and reports a file under a name kept for a file moved out of its path, while cleaning an abandoned one`, `device/folders-contract-extra-c.test.ts › keeps a second save of the folder's settings file in the folder's root, and reports it`, `device/folders-contract-extra-c.test.ts › keeps the file it moved out, and does not bring it back, where the person deleted the file a cut-off pull left`, `device/folders-contract-extra-c.test.ts › keeps a second save under its kept name where no numbered name beside the file is free, and reports it`.
 
@@ -1894,7 +1894,15 @@ When a person deletes a bound file whose edit the server refused, a device MUST 
 
 **Reason:** The refused edit never reached the item, and the device reads back the item in its place, so its absence from what the device would write now is no change made elsewhere. Counted as one, a pull would write the file back inside the grace and the person's delete of their own file would never stand. A refused edit spends no version, so a change another device makes to the item's properties moves its version and brings the file back under `folder-files/missing-file-changed-revives`. The server changes tags, state and edges without a version step, so they are still compared, a refused tag or state change aside. A write of the device's own that the server has not answered sits in the working copy at the version it was based on, so while one waits the whole item is compared.
 
-**Tests:** `device/folders-held-links.test.ts › trashes the item of a deleted file whose edit the server refused`, `› writes back a deleted file whose edit the server refused when another device archives its item`.
+**Tests:** `device/folders-held-links.test.ts › trashes the item of a deleted file whose edit the server refused`, `› writes back a deleted file whose edit the server refused when another device archives its item`, `device/folders-refused-bytes-live.test.ts › leaves a picture, $name, deleted whose new bytes the server refused, and writes it again, no longer refused, once its item changes`, `› writes back a picture renamed and then deleted, rather than trash bytes it never showed`.
+
+### `folder-files/missing-refused-edit-revived`
+
+When a pull writes back a missing file that held a refused edit, tag, state or edge line, a device MUST stop flagging the file `refused` for that change.
+
+**Reason:** the file then shows the item and none of what was refused, and a file still held would take no later change.
+
+**Tests:** `device/folders-refused-bytes-live.test.ts › leaves a picture, $name, deleted whose new bytes the server refused, and writes it again, no longer refused, once its item changes`.
 
 ### `folder-files/pull-missing-file-not-written`
 
@@ -2274,11 +2282,11 @@ While an edit, a tag, a state or an edge read from a departed folder item's file
 
 ### `folder-files/refusal-discarded`
 
-When a caller discards a refused edit, tag, state or edge read from a folder's file (`queue-and-verdicts/discard-refused`), a device MUST stop flagging the file `refused` for that write, other than a file larger than the server takes (`folder-guards/over-limit-held`).
+When a caller discards a refused edit, tag, state or edge read from a folder's file, or the refused upload of a file item's new bytes (`queue-and-verdicts/discard-refused`), a device MUST stop flagging the file `refused` for that write, other than a file larger than the server takes (`folder-guards/over-limit-held`).
 
 **Reason:** the discard lets go of what the file holds and the server refused, so the next pull treats the file as one with nothing unsent: it writes the item over the file, or removes the file where the item has left the folder. A write that leaves the queue any other way ends no flag, because nobody let go of it. A file that is too large is flagged for what it holds now, not for one write.
 
-**Tests:** `device/folders-identity.test.ts › lets go of a refused %s once its write is discarded, and writes the item over the file`.
+**Tests:** `device/folders-identity.test.ts › lets go of a refused %s once its write is discarded, and writes the item over the file`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`.
 
 ### `folder-files/reread-file-not-overwritten`
 
@@ -2644,9 +2652,11 @@ When a directory admits a file item on a volume preserving executable permission
 
 ### `folder-files/executable-updated`
 
-When a bound file’s executable permission changes on a volume preserving permissions, a device MUST queue an update carrying the new `executable` value even if the file’s bytes do not change.
+When a bound file’s executable permission changes on a volume preserving permissions, other than while the file holds a refused edit (`folder-documents/refused-edit-kept`), a device MUST queue an update carrying the new `executable` value even if the file’s bytes do not change.
 
-**Tests:** `device/folders.test.ts › keeps a file's executable permission`.
+**Reason:** the next save of a file with a refused edit carries its permission too, and the next scan sends it once the refusal is discarded.
+
+**Tests:** `device/folders.test.ts › keeps a file's executable permission`, `device/folders-refused-bytes-live.test.ts › keeps the bytes a person saved where the server refuses $refused, until the file is $settled`.
 
 ### `folder-files/executable-pulled`
 
@@ -3112,7 +3122,7 @@ When a scan that read the whole directory finds that no file carries a carried i
 
 When a sweep past a missing file's rename grace, or the confirm of its paused removal, would queue deletion of its item under `folder-files/missing-file-trashed`, and another device has changed the file's item in content the file showed while the folder's query still holds the item, a device MUST restore the file from the changed item.
 
-**Reason:** The change is newer than the person's deletion, which no other device has heard of yet, so it wins as it does inside the grace (`folder-files/delete-remote-revives`). A change heard without a pull, or while the move could not be told, shows only once the sweep decides. A file the device holds is settled by the person instead (`folder-files/missing-file-held-write-back`), and one the person trashes goes to the bin with the change, which the bin keeps. The device tells the change from its working copy alone, with no server and no held bytes, so a scan that reaches no server decides it too: a file item by whether its item still names the blob the folder last wrote or sent the file as, and a document by whether its item still shows what the folder last agreed. It decides on everything it read of the item, its version, tags and edges, and queues the deletion only while the working copy still holds exactly that, so a change heard while it decides is decided again rather than trashed with it.
+**Reason:** The change is newer than the person's deletion, which no other device has heard of yet, so it wins as it does inside the grace (`folder-files/delete-remote-revives`). A change heard without a pull, or while the move could not be told, shows only once the sweep decides. A file the device holds is settled by the person instead (`folder-files/missing-file-held-write-back`), and one the person trashes goes to the bin with the change, which the bin keeps. The device tells the change from its working copy alone, with no server and no held bytes, so a scan that reaches no server decides it too: a file item by whether its item still names the blob the folder last wrote or sent the file as, or, where the server refused that blob, as `folder-files/missing-refused-edit-unchanged` says, and a document by whether its item still shows what the folder last agreed. It decides on everything it read of the item, its version, tags and edges, and queues the deletion only while the working copy still holds exactly that, so a change heard while it decides is decided again rather than trashed with it.
 
 **Tests:** `device/folders-one-mac-held.test.ts › writes back a note deleted past the grace whose item another device changed, where the Mac has no other folder`, `device/folders-one-mac-gone-folders.test.ts › trashes no item of a confirmed removal that another device changed since its file went, and writes the file back`.
 

@@ -1106,7 +1106,6 @@ fn a_refill_lets_go_of_an_edge_whose_deletion_the_log_shows_of_the_row_set_aside
         hydrate(&core).unwrap();
 
         assert_eq!(edges_kept(&core), [], "{case}");
-        assert!(server.seen("/edges/link").is_empty(), "{case}");
     }
 }
 

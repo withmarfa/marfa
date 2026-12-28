@@ -63,14 +63,14 @@ pub(super) fn replayed(core: &Core, http: &Http, head: &str, stop: &AtomicBool) 
     )
 }
 
-/// The rows of the events that name an item or an edge asked about, for a copy that holds its cursor. A catch-up can start from that cursor again, so only the transaction that replaces it may record them.
+/// Whether every event could be read, and the rows of those that name an item or an edge asked about, for a copy that holds its cursor. A catch-up can start from that cursor again, so only the transaction that replaces it may record them.
 pub(super) fn logged_since(
     core: &Core,
     http: &Http,
     position: LogPosition,
     head: &str,
     stop: &AtomicBool,
-) -> Result<std::result::Result<Vec<CarriedRow>, HydrateRestart>> {
+) -> Result<std::result::Result<(bool, Vec<CarriedRow>), HydrateRestart>> {
     let asked = store::restored::asked_of_the_log(&*core.conn()?)?;
     let mut rows = Vec::new();
     let read = read_on(core, http, position, head, stop, &mut |kind, payload, _| {
@@ -79,7 +79,43 @@ pub(super) fn logged_since(
         }
         Ok(())
     })?;
-    Ok(read.map(|_| rows))
+    Ok(read.map(|whole| (whole, rows)))
+}
+
+/// The items purged between the last event a folder's copy took and `head`. `None` where the log does not show every event between them.
+pub(super) fn purged_since(
+    core: &Core,
+    http: &Http,
+    head: &str,
+    stop: &AtomicBool,
+) -> Result<Option<Vec<String>>> {
+    let position = {
+        let conn = core.conn()?;
+        match store::place_in_log(&conn)? {
+            Some(place) => Some(place),
+            None => store::log_position(&conn)?,
+        }
+    };
+    let Some(position) = position else {
+        return Ok(None);
+    };
+    let position = LogPosition {
+        progress: None,
+        ..position
+    };
+    let mut purged = Vec::new();
+    let read = read_on(core, http, position, head, stop, &mut |kind, payload, _| {
+        if kind == "item.purged" {
+            purged.extend(payload.item.as_ref().map(|item| item.id.clone()));
+        }
+        Ok(())
+    });
+    match read {
+        Ok(Ok(true)) => Ok(Some(purged)),
+        // An event this release cannot read may be a purge.
+        Ok(_) | Err(CoreError::Decoding(_) | CoreError::CopyExpired { .. }) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Tells `keep` each event after `position`, with how far it read.
@@ -100,7 +136,8 @@ fn read_on(
     'reads: loop {
         catch_up::refuse_if_stopped(stop)?;
         let (held, fingerprint, anchor) = position.reading();
-        let mut opening = crate::restored::Opening::compared(&held, fingerprint, anchor)?;
+        let mut opening =
+            crate::restored::Opening::compared(&*core.conn()?, &held, fingerprint, anchor)?;
         let (from, sent) = (opening.from(), opening.fingerprint().map(str::to_string));
         let checked = sent.is_some();
         let frames = match refused(catch_up::ask_unless_stopped(stop, http, move |http| {

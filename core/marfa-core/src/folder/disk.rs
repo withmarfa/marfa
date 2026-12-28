@@ -211,7 +211,7 @@ impl landing::Ledger for Rows<'_> {
     }
 }
 
-fn named_as(path: &str, name: &str) -> bool {
+pub(super) fn named_as(path: &str, name: &str) -> bool {
     Path::new(path).file_name() == Some(std::ffi::OsStr::new(name))
 }
 
@@ -576,6 +576,7 @@ impl Folder {
     }
 
     pub(super) fn kept_report(&self, walked: &[(WalkRoute, String)]) -> Result<Vec<Flagged>> {
+        self.follow_kept_texts(walked)?;
         let mut report = self.take_kept()?;
         for flagged in self.walked_kept(walked) {
             if !report.iter().any(|kept| kept.path == flagged.path) {
@@ -585,21 +586,53 @@ impl Folder {
         Ok(report)
     }
 
+    // A text the person chose to keep is where its directory was moved to.
+    fn follow_kept_texts(&self, walked: &[(WalkRoute, String)]) -> Result<()> {
+        let conn = self.core.conn()?;
+        let rows = state::retained(&conn)?.into_iter().flatten();
+        for mut row in rows.filter(|row| row.retained.chosen()) {
+            let kept = &row.retained.kept;
+            let at = joined(&row.aside, kept);
+            // A copy of its directory holds the name too.
+            if walked.iter().any(|(_, path)| *path == at) {
+                continue;
+            }
+            let Some((_, path)) = walked.iter().find(|(_, path)| named_as(path, kept)) else {
+                continue;
+            };
+            let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+            if let Ok(place) = self.place_dir(dir).and_then(|place| place.metadata()) {
+                let at = landing::identity(&place);
+                (row.dir, row.dir_at) = (dir.into(), at);
+                (row.aside, row.aside_at) = (dir.into(), at);
+                state::set_retained(&conn, &row)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn walked_kept<'a>(
         &self,
         walked: &'a [(WalkRoute, String)],
     ) -> impl Iterator<Item = Flagged> + 'a {
         let mut retained = self.retained_reasons();
-        walked.iter().map(move |(_, path)| Flagged {
-            path: path.clone(),
-            flag: "kept",
-            reason: retained.remove(path).unwrap_or_else(|| "Marfa moved this file out of its path and could not tell whether it holds a change; check it, and delete it when it is not needed".into()),
-            item: None,
-            over_limit: false,
+        walked.iter().filter_map(move |(_, path)| {
+            let reason = match retained.remove(path) {
+                Some(reason) => reason?,
+                None => "Marfa moved this file out of its path and could not tell whether it holds a change; check it, and delete it when it is not needed".into(),
+            };
+            Some(Flagged {
+                path: path.clone(),
+                flag: "kept",
+                reason,
+                item: None,
+                over_limit: false,
+            })
         })
     }
 
-    fn retained_reasons(&self) -> HashMap<String, String> {
+    // None for a text the person chose to keep, which only `folders kept` lists.
+    fn retained_reasons(&self) -> HashMap<String, Option<String>> {
         let Ok(rows) = self.core.conn().and_then(|conn| state::retained(&conn)) else {
             return HashMap::new();
         };
@@ -614,7 +647,7 @@ impl Folder {
                     } else {
                         retained::retained_reason(&from, retained)
                     };
-                    (path, reason)
+                    (path, (!retained.chosen()).then_some(reason))
                 }
                 Err(row) => {
                     let path = joined(&row.aside, &row.kept);
@@ -623,7 +656,7 @@ impl Folder {
                     } else {
                         retained::UNREAD.into()
                     };
-                    (path, reason)
+                    (path, Some(reason))
                 }
             })
             .collect()

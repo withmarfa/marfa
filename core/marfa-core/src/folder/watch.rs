@@ -999,6 +999,7 @@ impl Folder {
         let judging_cut = drain.judging.cut;
         telling.failing = problem.is_some()
             || judging_cut
+            || pull.unasked
             || pull
                 .limited
                 .is_some_and(|limited| limited.retry_after_seconds.is_none());
@@ -1066,6 +1067,7 @@ impl Folder {
             && !judging_cut
             && !judge_again
             && !pull.marked
+            && !pull.unasked
             && !self.has_unanswered_writes()
             && self
                 .unread_give_ways

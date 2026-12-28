@@ -196,6 +196,7 @@ impl Core {
                 message: format!("{id} is not a write this queue holds"),
             });
         }
+        let _late = self.late_edges()?;
         let batch = row_writes::batch_of(&*self.conn()?, id)?;
         let mut taken = Vec::with_capacity(batch.len());
         for write in &batch {
@@ -245,6 +246,7 @@ impl Core {
         if !row.withdrawable() {
             return Ok(false);
         }
+        let _late = self.late_edges()?;
         let read = drain::read_back(self, &row)?;
         let mut conn = self.conn()?;
         let tx = conn.transaction()?;
@@ -333,14 +335,19 @@ impl Core {
         // Only a create's discard refuses other writes, and a running drain
         // can make any create one whose landing waits for a read, so each
         // waits for the drain to end. The kind is all that cannot change.
-        let create = store::queued_write(&*self.conn()?, id)?
-            .is_some_and(|row| row.kind == WriteKind::CreateItem);
-        let _one = create.then(|| self.one_drain());
+        let kind = store::queued_write(&*self.conn()?, id)?.map(|row| row.kind);
+        let _one = (kind == Some(WriteKind::CreateItem)).then(|| self.one_drain());
         let mut conn = self.conn()?;
         let tx = conn.transaction()?;
         let discarded = store::discard(&tx, id)?;
         if discarded {
             crate::folder::state::let_go_of_refused(&tx, id)?;
+            // A file holds the edit that was refused unsent behind a refused upload, not the upload.
+            if kind == Some(WriteKind::UploadBlob) {
+                for row in store::read_writes(&tx, "WHERE instr(depends_on, ?1) > 0", [id])? {
+                    crate::folder::state::let_go_of_refused(&tx, &row.id)?;
+                }
+            }
         }
         row_writes::flush(&tx)?;
         tx.commit()?;

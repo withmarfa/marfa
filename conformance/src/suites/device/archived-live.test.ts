@@ -177,39 +177,31 @@ it("queues and sends the creation, change, move and removal of an edge with an a
           ...(end === "from" ? { from_id: mine } : { to_id: mine }),
         }),
       )!;
-      const answered = await device.drain();
-      if (end === "from") {
-        expect(answered.ok, label).toBe(false);
-        if (!answered.ok)
-          expect(answered.refusal.code, label).toBe("copy_expired");
-      } else {
-        accepted(value(answered), [moved.id]);
-      }
+      accepted(value(await device.drain()), [moved.id]);
       expect((await client.getEdge(looseId)).data.edge, label).toMatchObject(
         end === "from"
           ? { from_id: mine, to_id: third }
           : { from_id: other, to_id: mine },
       );
 
-      const later = await deviceHolding(`archived-edges-later-${held}-${end}`);
       const changed = value(
-        await later.updateEdge(madeId, {
+        await device.updateEdge(madeId, {
           properties: { note: held },
-          version: value(await later.edge(madeId)).version,
+          version: value(await device.edge(madeId)).version,
         }),
       )!;
-      accepted(value(await later.drain()), [changed.id]);
+      accepted(value(await device.drain()), [changed.id]);
       expect(
         (await client.getEdge(madeId)).data.edge.properties,
         label,
       ).toEqual({ since: held, note: held });
 
       const removed = [
-        value(await later.deleteEdge(madeId)),
-        value(await later.deleteEdge(looseId)),
+        value(await device.deleteEdge(madeId)),
+        value(await device.deleteEdge(looseId)),
       ];
       accepted(
-        value(await later.drain()),
+        value(await device.drain()),
         removed.map((write) => write.id),
       );
       expect((await client.getEdge(madeId)).status, label).toBe(404);

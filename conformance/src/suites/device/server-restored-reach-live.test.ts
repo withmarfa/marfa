@@ -12,6 +12,7 @@ import {
   note,
   put,
   queue,
+  reachMoved,
   sent,
   serverSteps,
   steps,
@@ -21,15 +22,6 @@ import {
   world,
   type World,
 } from "./server-restored.shared.js";
-
-// `reach/moves-type-topology`: every key's reach moves.
-async function reachMoved(client: MarfaClient): Promise<void> {
-  const registered = await client.registerType({
-    id: `user.reach-${randomUUID().slice(0, 8)}`,
-    fields: { title: { type: "string" } },
-  } as never);
-  expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-}
 
 async function expiredByReach(device: CliDevice): Promise<void> {
   const caught = await device.catchUp();
@@ -63,12 +55,12 @@ describe("a server restored behind work this device sent it, where the reach cha
       value(await w.device.catchUp());
       const image = await w.original.image();
 
-      // `reach/moves-edge-from`.
       const moved = await w.client().updateEdge(linked.data.edge.id, {
         from_id: c.id,
         version: linked.data.edge.version,
       });
       expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+      await reachMoved(w.client());
       await expiredByReach(w.device);
       value(await w.device.hydrate(["core.note"], "library"));
 
@@ -461,7 +453,7 @@ describe("a server not restored, where the reach changed", () => {
       expect((await sent(device)).answered).toBe(1);
       const current = await w.client().getItem(edited.id);
       expect(current.ok, JSON.stringify(current.error)).toBe(true);
-      // `reach/moves-retype`.
+      // `reach/moves-retype-across`.
       const retyped = await w.client().updateItem(edited.id, {
         type: "core.task",
         retype: true,
@@ -523,7 +515,7 @@ describe("a server not restored, where the reach changed", () => {
       expect(bookmark.ok, JSON.stringify(bookmark.error)).toBe(true);
       const held = await w.client().getEdge(edge.edge_id ?? "");
       expect(held.ok, JSON.stringify(held.error)).toBe(true);
-      // `reach/moves-edge-from`.
+      // `reach/moves-edge-from-across`.
       const moved = await w.client().updateEdge(edge.edge_id ?? "", {
         from_id: bookmark.data.item.id,
         version: held.data.edge.version,

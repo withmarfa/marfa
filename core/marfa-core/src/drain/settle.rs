@@ -6,7 +6,7 @@ use super::create_edges;
 use super::ends::ends_the_pass;
 use super::read_back::{
     Bin, ReachChange, ReadBack, Unreadable, apply_read_back_unchecked, changes_reach,
-    check_read_back, names_no_row, read_owed, reconcile, restore_settled_overlay,
+    check_read_back, names_no_row, read_owed, reconcile, restore_settled_overlay, take_read_back,
 };
 use super::report::DrainVerdict;
 use super::send::unavailable;
@@ -628,10 +628,18 @@ pub(super) fn settle_success(
     pass: &mut ReachChange,
     seen: Seen,
 ) -> Result<Settled> {
-    let item = if shape == Shape::Item {
+    let mut item = if shape == Shape::Item {
         serde_json::from_str::<WireWriteAnswer>(&answer.body).ok()
     } else {
         None
+    };
+    // Events have come and gone since an answer kept from an earlier pass, so its edges are read again.
+    let reread: Vec<String> = match (&seen, &mut item) {
+        (Seen::Before, Some(item)) => {
+            let edges = item.item.edges.take();
+            edges.into_iter().flatten().map(|(of, _)| of).collect()
+        }
+        _ => Vec::new(),
     };
     let edge = if shape == Shape::Edge {
         serde_json::from_str::<WireEdgeAnswer>(&answer.body).ok()
@@ -781,6 +789,11 @@ pub(super) fn settle_success(
             if !matches!(read, ReadBack::Unread) {
                 store::settle_read_back(tx, owed.subject, &owed.id)?;
             }
+            if row.kind == WriteKind::CreateItem
+                && let Some(parsed) = &item
+            {
+                create_edges::owe_whole(tx, &parsed.item.id, reread.clone())?;
+            }
             store::meta_delete(tx, &receipt_key(&row.id))?;
             Ok(landed)
         })
@@ -914,7 +927,10 @@ pub(super) fn land_item_answer(
     // The receipt can rename a pin, but the fresh response was checked
     // against the exact pre-adoption pin set while this transaction held
     // the writer.
-    apply_read_back_unchecked(conn, read)?;
+    match row.kind {
+        WriteKind::CreateItem => take_read_back(conn, read)?,
+        _ => apply_read_back_unchecked(conn, read)?,
+    }
     // Only once the copy holds the item, which a conflicted copy is made from.
     if let Some(unshown) = unshown {
         decide_edits_behind(conn, row, &parsed.item.id, &unshown)?;
@@ -1017,7 +1033,7 @@ pub(super) fn drop_projected_edges(
 fn take_answered_edges(conn: &rusqlite::Connection, item: &WireItem) -> Result<()> {
     for block in item.edges.iter().flat_map(|edges| edges.values()) {
         for edge in &block.data {
-            store::take_server_edge(conn, edge)?;
+            store::take_late_edge(conn, edge)?;
         }
     }
     Ok(())
@@ -1367,7 +1383,7 @@ pub(super) fn land(
         drop_projected_edges(&tx, row, local, None)?;
     }
     let refused = store::land_on_held_row(&tx, row, id)?;
-    apply_read_back_unchecked(&tx, &read)?;
+    take_read_back(&tx, &read)?;
     let catalog = crate::catalog::load(&tx)?;
     // The read-back lays nothing over a later row the copy already holds, so
     // the work moved onto the server's id above is laid over it here.

@@ -24,17 +24,18 @@ pub(super) fn judged(
     if kind == "stream_cursor" && sent && payload.resume_checked.is_none() {
         return Err(crate::catch_up::resume_unchecked());
     }
+    let ended = |reason: String| {
+        Err(crate::catch_up::divergence(&reason).unwrap_or(HydrateRestart::HeadPastLog))
+    };
     let again = match opening.heard(kind, id, payload) {
-        crate::restored::Heard::Went(_) => return Ok(Err(HydrateRestart::HeadPastLog)),
+        crate::restored::Heard::Went(reason) => return Ok(ended(reason)),
         crate::restored::Heard::Unchecked => return Err(crate::catch_up::resume_unchecked()),
         crate::restored::Heard::AgedOut => return Ok(Err(HydrateRestart::HeadAgedOut)),
         crate::restored::Heard::Again => true,
         crate::restored::Heard::Take => false,
     };
     if let Some(reason) = crate::catch_up::diverged(kind, payload, held) {
-        return Ok(Err(
-            crate::catch_up::divergence(&reason).unwrap_or(HydrateRestart::HeadPastLog)
-        ));
+        return Ok(ended(reason));
     }
     if kind == "reach_changed" {
         return Ok(Err(HydrateRestart::ReachChanged));

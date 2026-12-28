@@ -179,7 +179,7 @@ pub(super) fn position_checked(
     if !position.reads_on() {
         return Ok(unproven);
     }
-    let mut opening = Opening::compared(&cursor, fingerprint, anchor)?;
+    let mut opening = Opening::compared(&*core.conn()?, &cursor, fingerprint, anchor)?;
     let read = if replays {
         super::replay::replayed(core, http, head, stop)?
     } else {
@@ -216,10 +216,12 @@ fn asks_the_log(conn: &rusqlite::Connection) -> Result<bool> {
 }
 
 pub(super) struct LogSince {
-    /// The log still holds the copy's cursor.
+    /// The log holds the event at the copy's cursor.
     pub(super) proven: bool,
     /// Set where the log was read on to the head: what the transaction that replaces the cursor has yet to record of it.
     pub(super) shown: Option<Vec<CarriedRow>>,
+    /// Every event since could be read, so a write none of them shows is one the log lacks.
+    pub(super) whole: bool,
 }
 
 /// `device/hydrate-log-checked`, for the cursor the copy holds.
@@ -272,15 +274,15 @@ pub(super) fn start_compared(
     };
     let went = match place {
         Some(place) => match super::replay::logged_since(core, http, place, built.cursor, stop)? {
-            Ok(rows) => {
-                log.shown = Some(rows);
+            Ok((whole, rows)) => {
+                (log.whole, log.shown) = (whole, Some(rows));
                 None
             }
             Err(went) => Some(went),
         },
         None => log_held(http, &mut opening, &cursor, stop)?,
     };
-    log.proven = went.is_none();
+    log.proven = went.is_none() && (log.shown.is_some() || opening.proven());
     Ok(match (went, planned) {
         (None, planned) => planned,
         (Some(HydrateRestart::ReachChanged), _) => Start::Reread(HydrateRestart::ReachChanged),
@@ -342,7 +344,9 @@ pub(super) fn refill_compared(
         }
         let (fingerprint, anchor) = (refill.fingerprint, store::restored::anchor(&conn)?);
         // A refill owed because the log aged past the cursor compares nothing.
-        if !Opening::compared(&refill.cursor, fingerprint.clone(), anchor.clone())?.compares() {
+        if !Opening::compared(&conn, &refill.cursor, fingerprint.clone(), anchor.clone())?
+            .compares()
+        {
             return Ok(None);
         }
         // The position goes once the fill begins, which then replays the log from its own cursor.
@@ -351,12 +355,16 @@ pub(super) fn refill_compared(
             None => ((refill.cursor, fingerprint, anchor), false),
         }
     };
-    let mut opening = Opening::compared(&cursor, fingerprint, anchor)?;
+    let mut opening = Opening::compared(&*core.conn()?, &cursor, fingerprint, anchor)?;
     let went = match asks {
-        true => super::replay::replayed(core, http, head, stop)?.err(),
+        true => {
+            let read = super::replay::replayed(core, http, head, stop)?;
+            log.whole = read == Ok(true);
+            read.err()
+        }
         false => log_held(http, &mut opening, &cursor, stop)?,
     };
-    log.proven = went.is_none();
+    log.proven = went.is_none() && (asks || opening.proven());
     log.shown = (asks && log.proven).then(Vec::new);
     Ok(match went {
         Some(HydrateRestart::ReachChanged) => Some(Start::Reread(HydrateRestart::ReachChanged)),

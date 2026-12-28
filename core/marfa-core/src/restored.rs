@@ -18,6 +18,7 @@ use crate::wire::{EventPayload, WireEdge, WireItemWithMetadata};
 use crate::{Core, Result};
 use marfa_rules::catalog::Catalog;
 
+mod answers;
 mod order;
 
 use order::LostRow;
@@ -39,6 +40,7 @@ pub(crate) struct Opening {
     /// The log holds the event at the cursor, or the last the copy took.
     proven: bool,
     checked: bool,
+    folder: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -62,12 +64,13 @@ impl Opening {
         Ok(Self {
             generation: crate::reach::generation(conn)?,
             whole: crate::restored_rows::aside::whole(conn)?,
-            ..Self::compared(cursor, store::cursor_fingerprint(conn)?, anchor)?
+            ..Self::compared(conn, cursor, store::cursor_fingerprint(conn)?, anchor)?
         })
     }
 
     /// Compares a cursor with the fingerprint or anchor kept beside it, as an expiry keeps them.
     pub(crate) fn compared(
+        conn: &Connection,
         cursor: &str,
         fingerprint: Option<String>,
         anchor: Option<(u64, String)>,
@@ -84,6 +87,7 @@ impl Opening {
             whole: Vec::new(),
             proven: false,
             checked: false,
+            folder: store::restored::in_folder(conn)?,
         })
     }
 
@@ -99,6 +103,7 @@ impl Opening {
             whole: Vec::new(),
             proven: false,
             checked: true,
+            folder: false,
         }
     }
 
@@ -137,10 +142,14 @@ impl Opening {
 
     pub(crate) fn heard(&mut self, kind: &str, id: Option<&str>, payload: &EventPayload) -> Heard {
         if kind == "stream_cursor" && self.fingerprint.is_some() {
-            if payload.resume_checked.is_none() {
-                return Heard::Unchecked;
-            }
-            self.proven = payload.resume_checked == Some(true);
+            self.proven = match payload.resume_checked {
+                None => return Heard::Unchecked,
+                // `folder-setup/restored-last-event-gone`
+                Some(false) if self.folder => {
+                    return Heard::Went(crate::catch_up::log_aged_past(self.cursor));
+                }
+                Some(proven) => proven,
+            };
         }
         let Some((anchor, print)) = &self.anchor else {
             return match id.and_then(crate::reach::cursor) {
@@ -840,10 +849,37 @@ enum LostEdge {
     Remove(Edge),
 }
 
+impl LostItem {
+    fn content(&self) -> Option<&Item> {
+        match self {
+            LostItem::Create(held)
+            | LostItem::Update {
+                held,
+                content: true,
+                ..
+            } => Some(held),
+            _ => None,
+        }
+    }
+}
+
+impl LostEdge {
+    fn content(&self) -> Option<&Edge> {
+        match self {
+            LostEdge::Create(held) | LostEdge::Update { held, .. } => Some(held),
+            LostEdge::Remove(_) => None,
+        }
+    }
+}
+
 pub(crate) struct Lost {
     items: Vec<LostItem>,
     /// Items judged behind only because the history no longer holds the version the copy held.
     unproven: HashSet<String>,
+    /// Items put back as lost writes laid on what the server holds, with the version and fingerprint the earliest was made from.
+    laid: HashMap<String, (i64, Option<String>)>,
+    /// Answers of a row put back that the server holds and what is put back does not carry.
+    held: Vec<String>,
     edges: Vec<LostEdge>,
     uploads: Vec<(String, String)>,
     taken_items: Vec<Item>,
@@ -898,6 +934,8 @@ impl Lost {
         Self {
             items: items.into_iter().map(LostItem::Create).collect(),
             unproven: HashSet::new(),
+            laid: HashMap::new(),
+            held: Vec::new(),
             edges: Vec::new(),
             uploads: Vec::new(),
             taken_items: Vec::new(),
@@ -1027,6 +1065,24 @@ fn missing_tags(held: &Item, server: &Item) -> Vec<String> {
     missing.sort_unstable();
     missing.dedup();
     missing
+}
+
+/// The state of an item set aside, or the one this device gave it since where the copy had not read that back.
+fn own_state_since(conn: &Connection, held: &Item) -> Result<ItemState> {
+    if let Some((version, answered)) = store::restored::binned_unshown(conn, &held.id)?
+        && held.version <= version
+        && !later(&held.updated_at, &marfa_rules::time::written(answered))
+    {
+        return Ok(ItemState::Trashed);
+    }
+    let since = match held.state {
+        ItemState::Trashed => store::restored::own_state_change(conn, &held.id)?,
+        _ => None,
+    };
+    Ok(match since {
+        Some((state, at)) if later(&at, &held.updated_at) => state,
+        _ => held.state,
+    })
 }
 
 /// The state this device's own kept change gave the item, where the server lost it by time (`device/restored-own-metadata`).
@@ -1398,6 +1454,8 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
     let mut lost = Lost {
         items: Vec::new(),
         unproven: HashSet::new(),
+        laid: HashMap::new(),
+        held: Vec::new(),
         edges: Vec::new(),
         uploads: Vec::new(),
         taken_items: Vec::new(),
@@ -1412,8 +1470,11 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
         Ok(())
     };
     let mut named: HashSet<(Subject, String)> = HashSet::new();
-    for held in held_items {
+    for mut held in held_items {
         named.insert((Subject::Item, held.id.clone()));
+        if !folder {
+            held.state = own_state_since(&*core.conn()?, &held)?;
+        }
         if !store::untaken_creates_for_item(&*core.conn()?, &held.id)?.is_empty() {
             continue;
         }
@@ -1434,6 +1495,9 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
                 && answered_as(&conn, &held.id, held.version, &print)?
             {
                 store::restored::item_unproven(&conn, &held.id)?;
+            }
+            if against == Against::Later {
+                crate::folder::descent_shown(&conn, &held)?;
             }
             store::restored::row_judged(&conn, &held.id)?;
         }
@@ -1532,6 +1596,9 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
             }
         }
     }
+    if !folder && (restored || store::restored::checking(&*core.conn()?)?) {
+        answers::judge(core, http, stop, &mut lost, restored)?;
+    }
     let went_back = restored || !lost.items.is_empty() || !lost.edges.is_empty();
     // A removal is judged apart from the content: keeping content queues no state (`device/restored-state-kept`).
     let mut removed: HashSet<(Subject, String)> = HashSet::new();
@@ -1567,13 +1634,7 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
     let catalog = crate::catalog::load(&*core.conn()?)?;
     let cache = core.cache().ok();
     for item in &lost.items {
-        let (LostItem::Create(held)
-        | LostItem::Update {
-            held,
-            content: true,
-            ..
-        }) = item
-        else {
+        let Some(held) = item.content() else {
             continue;
         };
         let Some(hash) = crate::body::embed::blob_ref_of(&catalog, &held.r#type, &held.properties)
@@ -1667,6 +1728,15 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
     };
     let mut created: HashMap<String, String> = HashMap::new();
     let mut made_print: HashMap<String, Option<String>> = HashMap::new();
+    for item in lost.items.iter().filter_map(LostItem::content) {
+        store::restored::note_put_back(tx, &item.id)?;
+    }
+    for edge in lost.edges.iter().filter_map(LostEdge::content) {
+        store::restored::note_put_back(tx, &edge.id)?;
+    }
+    for write in &lost.held {
+        store::restored::forget_put_back(tx, write)?;
+    }
     // Before the loop, which writes into the copy the order reads.
     let (steps, order, waits) = order::of(tx, lost.items, lost.edges)?;
     let mut writes: Vec<Vec<String>> = vec![Vec::new(); steps.len()];
@@ -1687,7 +1757,7 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
                 keep_update(
                     tx,
                     catalog,
-                    held,
+                    (held, lost.laid.get(&held.id)),
                     server,
                     *content,
                     &bytes_of(held),
@@ -1743,13 +1813,16 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
         if !waiting && !refused_missing {
             continue;
         }
+        let edge_create = row.edge_id.as_ref().and_then(|edge| edge_created.get(edge));
         let creates: Vec<&String> = [&row.item_id, &row.to_id]
             .into_iter()
             .flatten()
             .filter_map(|named| created.get(named))
-            .chain(row.edge_id.as_ref().and_then(|edge| edge_created.get(edge)))
+            .chain(edge_create)
             .collect();
-        if creates.is_empty() {
+        // The server lacks the edge, so with none made again there is nothing to remove.
+        let removed = refused_missing && row.kind == WriteKind::DeleteEdge && edge_create.is_none();
+        if creates.is_empty() || removed {
             continue;
         }
         let mut depends_on = row.depends_on.clone();
@@ -1923,14 +1996,14 @@ fn keep_create(
 fn keep_update(
     tx: &Connection,
     catalog: &Catalog,
-    held: &Item,
+    (held, laid): (&Item, Option<&(i64, Option<String>)>),
     server: &Item,
     content: bool,
     bytes: &[String],
     kept: &mut Vec<String>,
 ) -> Result<()> {
     show_item(tx, catalog, server)?;
-    let edit = Edit {
+    let mut edit = Edit {
         properties: held.properties.clone(),
         base_version: Some(server.version),
         source_id: held
@@ -1950,6 +2023,14 @@ fn keep_update(
         || edit.r#type.is_some()
         || edit.tier.is_some()
         || edit.occurred_at.is_some();
+    // Whole, it would meet each change since that base as a conflict (`device/restored-answer-base`).
+    if laid.is_some() {
+        edit.replace_properties = false;
+        edit.properties
+            .retain(|name, value| server.properties.get(name) != Some(value));
+        let lacks = |name: &&String| !held.properties.contains_key(*name);
+        edit.clear_properties = server.properties.keys().filter(lacks).cloned().collect();
+    }
     let edit = (content && changed).then_some(edit);
     let tags = missing_tags(held, server);
     match own_state_lost(tx, held, server)? {
@@ -1964,7 +2045,7 @@ fn keep_update(
                 (Some(edit), Some(restore)) => {
                     let mut after = bytes.to_vec();
                     after.push(restore.clone());
-                    Some(keep_edit(tx, held, server, edit, &after)?)
+                    Some(keep_edit(tx, (held, laid), server, edit, &after)?)
                 }
                 _ => None,
             };
@@ -1973,7 +2054,7 @@ fn keep_update(
         }
         state => {
             if let Some(edit) = &edit {
-                kept.push(keep_edit(tx, held, server, edit, bytes)?);
+                kept.push(keep_edit(tx, (held, laid), server, edit, bytes)?);
             }
             for tag in &tags {
                 kept.push(queue_tag(tx, held, tag, &[])?);
@@ -1988,25 +2069,31 @@ fn keep_update(
 
 fn keep_edit(
     tx: &Connection,
-    held: &Item,
+    (held, laid): (&Item, Option<&(i64, Option<String>)>),
     server: &Item,
     edit: &Edit,
     depends_on: &[String],
 ) -> Result<String> {
     store::hold_beneath_item(tx, &held.id)?;
+    let (version, print) = laid
+        .cloned()
+        .unwrap_or_else(|| (server.version, server.fingerprint()));
     let update = enqueue(
         tx,
         WriteKind::UpdateItem,
         held,
-        Some(server.version),
-        &edit.payload(server.version)?,
+        Some(version),
+        &edit.payload(version)?,
         depends_on,
     )?;
-    store::set_base_fingerprint(tx, &update, server.fingerprint().as_deref())?;
+    store::set_base_fingerprint(tx, &update, print.as_deref())?;
     // What the edit changes is what a later edit waits with.
     let read = serde_json::json!({ "properties": server.properties });
     store::record_read(tx, &update, &read)?;
     store::restored::keep_recovery(tx, &update, &held.id, Some(held))?;
+    if laid.is_some() {
+        store::restored::set_phase(tx, &update, store::restored::Phase::Merge)?;
+    }
     Ok(update)
 }
 
@@ -2156,13 +2243,16 @@ fn keep_edge_create(tx: &Connection, held: &Edge) -> Result<String> {
 }
 
 fn keep_edge_update(tx: &Connection, held: &Edge, server: &Edge) -> Result<Option<String>> {
+    // `device/restored-edge-lost-only`
+    let mut lost = held.properties.clone();
+    lost.retain(|key, value| server.properties.get(key) != Some(value));
     let edit = EdgeEdit {
-        properties: held.properties.clone(),
+        properties: lost,
         base_version: Some(server.version),
         from_id: (held.from_id != server.from_id).then(|| held.from_id.clone()),
         to_id: (held.to_id != server.to_id).then(|| held.to_id.clone()),
     };
-    if edit.properties == server.properties && edit.from_id.is_none() && edit.to_id.is_none() {
+    if edit.is_empty() {
         if store::refused_older(tx, Subject::Edge, &server.id)? {
             store::place_server_edge(tx, &server.as_wire())?;
         }
@@ -2458,6 +2548,7 @@ mod tests {
             whole: Vec::new(),
             proven: false,
             checked: false,
+            folder: false,
         }
     }
 
@@ -2502,6 +2593,13 @@ mod tests {
             retired.heard("stream_cursor", None, &checked(Some(false))),
             Heard::Take
         );
+        store::meta_set(&conn, crate::folder::settings_file::META_FOLDER, "f").unwrap();
+        let mut followed = Opening::read(&conn, "7", true).unwrap();
+        assert!(matches!(
+            followed.heard("stream_cursor", None, &checked(Some(false))),
+            Heard::Went(reason) if crate::catch_up::divergence(&reason)
+                == Some(crate::model::HydrateRestart::HeadAgedOut)
+        ));
 
         store::set_cursor(&conn, "7", None).unwrap();
         let unprinted = Opening::read(&conn, "7", true).unwrap();

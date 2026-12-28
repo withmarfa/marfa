@@ -7,6 +7,7 @@ mod beneath;
 mod bounded;
 mod conflicts;
 mod default_edges;
+mod descent;
 mod detached;
 mod disk;
 pub mod document;
@@ -53,7 +54,10 @@ mod usage;
 mod walk;
 pub use access::{MACOS_ASKING, MACOS_REFUSED, access_said, access_title, macos_asks_about};
 pub use beneath::BeneathReport;
-pub use conflicts::{CONFLICT, COPIED, UNCOPIED};
+pub use conflicts::{
+    CONFLICT, COPIED, ConflictSettled, ConflictText, ConflictedFile, ConflictsSettled, UNCOPIED,
+};
+pub(crate) use descent::{descent_broken, descent_shown, descents_broken_by_fill};
 pub use detached::AWAY;
 pub use drain::Drained;
 pub(crate) use drain::{hold_unproven_edit, send_links_to_copy, untake_latest_save};
@@ -1952,6 +1956,8 @@ mod addition_tests;
 mod answered_tests;
 #[cfg(test)]
 mod carried_tests;
+#[cfg(test)]
+mod descent_tests;
 #[cfg(all(test, unix))]
 mod detached_tests;
 #[cfg(all(test, unix))]
