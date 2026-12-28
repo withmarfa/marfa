@@ -282,7 +282,7 @@ pub(super) fn start_compared(
         },
         None => log_held(http, &mut opening, &cursor, stop)?,
     };
-    log.proven = went.is_none() && (log.shown.is_some() || opening.proven());
+    log.proven = went.is_none() && (log.shown.is_some() || compared(core, &opening)?);
     Ok(match (went, planned) {
         (None, planned) => planned,
         (Some(HydrateRestart::ReachChanged), _) => Start::Reread(HydrateRestart::ReachChanged),
@@ -290,6 +290,11 @@ pub(super) fn start_compared(
         (Some(HydrateRestart::HeadAgedOut), Start::Fresh(reason)) => Start::Fresh(reason),
         (Some(gap), _) => Start::Fresh(Some(gap)),
     })
+}
+
+/// Whether the log held the event at the cursor. A folder's copy goes on from one that let go of it.
+fn compared(core: &Core, opening: &Opening) -> Result<bool> {
+    Ok(opening.proven() || store::restored::in_folder(&*core.conn()?)?)
 }
 
 fn resume_point(
@@ -362,7 +367,7 @@ pub(super) fn refill_compared(
         }
         false => log_held(http, &mut opening, &cursor, stop)?,
     };
-    log.proven = went.is_none() && (asks || opening.proven());
+    log.proven = went.is_none() && (asks || compared(core, &opening)?);
     log.shown = (asks && log.proven).then(Vec::new);
     Ok(match went {
         Some(HydrateRestart::ReachChanged) => Some(Start::Reread(HydrateRestart::ReachChanged)),
