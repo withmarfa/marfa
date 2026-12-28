@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { withFault } from "../../utils/device-faults.js";
+import { v7 as uuidv7 } from "uuid";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import {
   startHarness,
@@ -3945,6 +3946,79 @@ describe("catch-up keeps the copy to its slice", () => {
       (await device.get("bound")).ok,
       "the item stayed after the move out of the slice was answered, with nothing holding it",
     ).toBe(false);
+  });
+
+  it("lets an item it unpins go once a link that waits on it is answered", async () => {
+    harness = await startHarness("unpin-waiting-link");
+    const { server, device } = harness;
+    const [source, outside] = [uuidv7(), uuidv7()];
+    scriptHydration(server, {
+      head: "10",
+      items: { "core.note": [{ item: { id: source } }] },
+    });
+    server.copyAnswer(
+      "GET",
+      `/items/${outside}`,
+      answers.updated(wireItem({ id: outside, type: "core.bookmark" })),
+    );
+    expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
+    expect((await device.pin(outside)).ok).toBe(true);
+    const link = { source, target: outside, type: "core.related" };
+    expect((await device.createEdge(link)).ok).toBe(true);
+    expect((await device.unpin(outside)).ok).toBe(true);
+    expect((await device.get(outside)).ok).toBe(true);
+
+    scriptWrites(server, {
+      edges: [refusal(400, "validation_error", "Not a link it takes")],
+    });
+    server.copyAnswer(
+      "GET",
+      /^\/edges\/[^/]+$/,
+      refusal(404, "edge_not_found", "No such edge"),
+    );
+    expect((await device.drain()).ok).toBe(true);
+    expect((await device.get(outside)).ok).toBe(false);
+  });
+
+  it("keeps an item shown under a refused edit whose read is still owed when the last link that names it is withdrawn", async () => {
+    harness = await startHarness("refused-edit-read-owed");
+    const { server, device } = harness;
+    const [source, target] = [uuidv7(), uuidv7()];
+    scriptHydration(server, {
+      head: "10",
+      items: {
+        "core.note": [{ item: { id: source } }, { item: { id: target } }],
+      },
+    });
+    expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
+    const link = { source, target, type: "core.related" };
+    expect((await device.createEdge(link)).ok).toBe(true);
+    scriptWrites(server, {
+      edges: [answers.keyReused()],
+      update: [refusal(400, "validation_error", "Not a tier it takes")],
+    });
+    expect((await device.drain()).ok).toBe(true);
+    const moved = await device.update(target, {
+      properties: { title: "mine" },
+      tier: "feed",
+      version: 1,
+    });
+    expect(moved.ok, JSON.stringify(moved)).toBe(true);
+    server.copyAnswer("GET", `/items/${target}`, answers.serverFault());
+    expect((await device.drain()).ok).toBe(true);
+
+    const queued = await device.queue();
+    const verdicts = queued.ok ? queued.value.map((each) => each.verdict) : [];
+    expect(verdicts).toEqual(["blocked", "refused"]);
+    server.copyAnswer(
+      "GET",
+      /^\/edges\/[^/]+$/,
+      refusal(404, "edge_not_found", "No such edge"),
+    );
+    const blocked = queued.ok ? queued.value[0]?.id : undefined;
+    const withdrawn = await device.withdraw(blocked ?? "");
+    expect(withdrawn.ok, JSON.stringify(withdrawn)).toBe(true);
+    expect((await device.get(target)).ok).toBe(true);
   });
 
   it("hydrates again with other edge types held whole, and applies no event of one it no longer holds", async () => {
