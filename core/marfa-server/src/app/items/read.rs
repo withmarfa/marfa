@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 use super::plan::{self, Act, Asked, Gate};
 use super::{
     Door, Item, Keys, Writer, addresses, check_links, extension_documents_text, extension_text,
-    extensions_text, metadata_for, metadata_of, name_of, not_found, rows, summary_of, with_blocks,
+    extensions_text, metadata_for, metadata_of, name_of, not_found, rows, shown_of, summary_of,
+    with_blocks,
 };
 use crate::app::App;
 use crate::app::access::reach::Demand;
@@ -204,6 +205,16 @@ impl<'a, 'c> Reader<'a, 'c> {
         Ok(text)
     }
 
+    fn with_display(&self, mut text: String, row: &Item) -> Result<String> {
+        let shown = shown_of(self.tx, &self.catalog, row, &|type_id| {
+            self.caller.may_name_host(type_id)
+        })?;
+        let display = json!({ "name": shown.name, "preview": shown.preview });
+        text.pop();
+        text.push_str(&format!(",\"display\":{display}}}"));
+        Ok(text)
+    }
+
     fn history_page(&self, row: &Item, after: i64, limit: i64) -> Result<String> {
         let mut page = Page::new(limit);
         let mut last = after;
@@ -243,6 +254,7 @@ pub struct Detail {
     pub neighbors: bool,
     pub writer: bool,
     pub reading: bool,
+    pub display: bool,
 }
 
 #[derive(Default)]
@@ -255,7 +267,7 @@ struct Neighbors {
 }
 
 impl Neighbors {
-    fn fill(&mut self, read: &Reader<'_, '_>, slice: &mut Slice) -> Result<bool> {
+    fn fill(&mut self, read: &Reader<'_, '_>, slice: &mut Slice, display: bool) -> Result<bool> {
         if slice.is_first {
             slice.text.push_str(",\"neighbors\":[");
         }
@@ -282,11 +294,14 @@ impl Neighbors {
             } else {
                 String::new()
             };
+            let mut item = row.answered(&read.read_only, &read.caller, &read.links)?;
+            if display {
+                item = read.with_display(item, &row)?;
+            }
             slice.record(
                 self.held,
                 &format!(
-                    "{{\"item\":{},\"metadata\":{}{listed}}}",
-                    row.answered(&read.read_only, &read.caller, &read.links)?,
+                    "{{\"item\":{item},\"metadata\":{}{listed}}}",
                     metadata_for(read.tx, &row, &read.caller)?
                 ),
             );
@@ -357,6 +372,9 @@ fn around(
     if include.writer {
         item = read.with_writer(item, row)?;
     }
+    if include.display {
+        item = read.with_display(item, row)?;
+    }
     let became = match outlook {
         Some(outlook) => enrichment::reading_of(read.tx, &read.catalog, row, outlook)?,
         None => None,
@@ -395,7 +413,7 @@ pub async fn detail(
             tail = around.tail;
             neighbors.far_ends = around.far_ends;
         }
-        if include.neighbors && !neighbors.fill(read, slice)? {
+        if include.neighbors && !neighbors.fill(read, slice, include.display)? {
             return Ok(false);
         }
         slice.text.push_str(&tail);
@@ -448,20 +466,26 @@ pub struct Many {
     pub hidden: bool,
     pub writer: bool,
     pub reading: bool,
+    pub display: bool,
 }
 
-fn answered(read: &Reader<'_, '_>, row: &Item, edges: bool) -> Result<String> {
-    if !edges {
-        return row.answered(&read.read_only, &read.caller, &read.links);
+fn answered(read: &Reader<'_, '_>, row: &Item, include: &Many) -> Result<String> {
+    let text = if include.edges {
+        row.hydrated(
+            read.tx,
+            &read.read_only,
+            &read.caller,
+            &read.catalog,
+            &read.cursors,
+            &read.links,
+        )?
+    } else {
+        row.answered(&read.read_only, &read.caller, &read.links)?
+    };
+    if include.display {
+        return read.with_display(text, row);
     }
-    row.hydrated(
-        read.tx,
-        &read.read_only,
-        &read.caller,
-        &read.catalog,
-        &read.cursors,
-        &read.links,
-    )
+    Ok(text)
 }
 
 struct Got {
@@ -478,7 +502,7 @@ struct Got {
 
 impl Got {
     fn record(&self, read: &Reader<'_, '_>, row: &Item) -> Result<String> {
-        let mut text = answered(read, row, self.include.edges)?;
+        let mut text = answered(read, row, &self.include)?;
         text.pop();
         if self.include.extensions {
             let held = extensions_text(read.tx, row.seq, |name| {
@@ -597,7 +621,7 @@ pub(crate) fn listed_row(
 ) -> Result<(String, Option<String>)> {
     let row = rows::by_seq(read.tx, seq)?
         .ok_or_else(|| Refusal::internal("a listed item did not read"))?;
-    let mut text = answered(read, &row, include.edges)?;
+    let mut text = answered(read, &row, include)?;
     if include.extensions {
         let held = extensions_text(read.tx, row.seq, |name| {
             read.caller.may_read_extension(name)
@@ -1471,7 +1495,7 @@ pub async fn lookup(
     caller: &Caller,
     type_id: String,
     selector: Selector,
-    edges: bool,
+    include: Many,
 ) -> Result<Sliced> {
     let mut at = 0;
     let mut seen = HashSet::new();
@@ -1507,7 +1531,7 @@ pub async fn lookup(
             if !seen.insert(row.id.clone()) {
                 continue;
             }
-            slice.record(seen.len() - 1, &answered(read, &row, edges)?);
+            slice.record(seen.len() - 1, &answered(read, &row, &include)?);
         }
         let tombstones =
             match keys.filter(|keys| read.caller.may_read_tombstones(&type_id, keys.source())) {

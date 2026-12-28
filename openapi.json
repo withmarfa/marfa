@@ -668,6 +668,16 @@
               }
             ],
             "description": "The sign-in that last changed the item's lifecycle state, named as it was then. `null` if the item has never moved, a server job moved it, or its last move predates this field. Present only where `include` names `writer`."
+          },
+          "display": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ItemDisplay"
+              },
+              {
+                "description": "The item's name and preview, worked out when Marfa answers. Present only where `include` names `display`."
+              }
+            ]
           }
         },
         "required": [
@@ -1077,7 +1087,7 @@
           },
           "name_from_body": {
             "type": "boolean",
-            "description": "Whether an item with no title is named by the first line of its body. `false` where the body is not a name, such as a highlight's passage: such an item is named after what it comes from, or `Untitled`. Defaults to `true`."
+            "description": "Whether an item with no title is named by the first line of its body. `false` where the body is not a name, such as a highlight's passage: such an item is named after what it comes from, or not at all. Defaults to `true`."
           },
           "icon": {
             "type": "string",
@@ -2155,6 +2165,34 @@
           }
         ],
         "description": "A trashed item’s summary and recorded deletion identity."
+      },
+      "ItemDisplay": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 120,
+            "description": "The item's name as plain text: its title, else the item it comments on, is attached to or is an excerpt of, else the first line of its text, else its filename or address. `null` if nothing names it, so choose your own placeholder.",
+            "example": "Comment On Kitchen plan"
+          },
+          "preview": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 240,
+            "description": "The start of the item's text without its Markdown, leaving out the headings it starts with and the line `name` came from. `null` if nothing is left.",
+            "example": "Move the sink under the window."
+          }
+        },
+        "required": [
+          "name",
+          "preview"
+        ],
+        "description": "An item's display is the name and preview to show for it in a list."
       },
       "ItemSummary": {
         "type": "object",
@@ -21302,7 +21340,7 @@
           "Items"
         ],
         "summary": "List items",
-        "description": "Returns a page of the items you can read that match the filters. Hidden items (`system.*` and `app.*`) are left out unless you ask for them with `include=hidden`. Use `include` to add edges, metadata or extensions to each item.",
+        "description": "Returns a page of the items you can read that match the filters. Hidden items (`system.*` and `app.*`) are left out unless you ask for them with `include=hidden`. Use `include` to add more to each item, such as its edges or metadata.",
         "security": [
           {
             "bearerAuth": []
@@ -21478,10 +21516,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "Comma-separated extras. `edges`, `metadata` and `extensions` add that data to each item. `hidden` also returns `system.*` and `app.*` items, which are left out by default; a type filter naming one does the same."
+              "description": "Comma-separated extras. `edges`, `metadata` and `extensions` add that data to each item, and `display` its name and preview. `hidden` also returns `system.*` and `app.*` items, as does a type filter naming one."
             },
             "required": false,
-            "description": "Comma-separated extras. `edges`, `metadata` and `extensions` add that data to each item. `hidden` also returns `system.*` and `app.*` items, which are left out by default; a type filter naming one does the same.",
+            "description": "Comma-separated extras. `edges`, `metadata` and `extensions` add that data to each item, and `display` its name and preview. `hidden` also returns `system.*` and `app.*` items, as does a type filter naming one.",
             "name": "include",
             "in": "query"
           },
@@ -21807,10 +21845,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at edges' other ends. `reading` says what became of a file. `versions` adds a first page of readable snapshots, oldest first. `writer` adds `writer` and `state_writer`."
+              "description": "Comma-separated extras. `backrefs` adds inbound edges. `display` adds a name and preview. `neighbors` adds items at edges' other ends. `reading` says what became of a file. `versions` adds its snapshots. `writer` adds `writer` and `state_writer`."
             },
             "required": false,
-            "description": "Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at edges' other ends. `reading` says what became of a file. `versions` adds a first page of readable snapshots, oldest first. `writer` adds `writer` and `state_writer`.",
+            "description": "Comma-separated extras. `backrefs` adds inbound edges. `display` adds a name and preview. `neighbors` adds items at edges' other ends. `reading` says what became of a file. `versions` adds its snapshots. `writer` adds `writer` and `state_writer`.",
             "name": "include",
             "in": "query"
           },
@@ -25940,10 +25978,11 @@
                     "items": {
                       "type": "string",
                       "enum": [
-                        "edges"
+                        "edges",
+                        "display"
                       ]
                     },
-                    "description": "`edges` adds each item's outbound edges, as `GET /items?include=edges` does."
+                    "description": "`edges` adds each item's outbound edges, as `GET /items?include=edges` does. `display` adds its name and preview."
                   }
                 },
                 "required": [
@@ -26031,7 +26070,7 @@
             }
           },
           "400": {
-            "description": "- `missing_required_field`: `type` is missing.\n- `validation_error`: `type` is malformed, or the body doesn't name exactly one selector, or has more than 500 values, an empty value, an undeclared key, or `links` for a type with no `link_field`.\n- `unknown_type`: `type` isn't registered.\n- `invalid_id`: an ID in `ids` is malformed.",
+            "description": "- `missing_required_field`: `type` is missing.\n- `validation_error`: `type` or `include` is invalid, or the body doesn't name exactly one selector, or has more than 500 values, an empty value, an undeclared key, or `links` for a type with no `link_field`.\n- `unknown_type`: `type` isn't registered.\n- `invalid_id`: an ID in `ids` is malformed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27444,10 +27483,11 @@
                         "metadata",
                         "extensions",
                         "writer",
-                        "hidden"
+                        "hidden",
+                        "display"
                       ]
                     },
-                    "description": "`edges`, `metadata` and `extensions` add that data to each item. `writer` adds each item's current version `writer` and `state_writer`. `hidden` also returns `system.*` and `app.*` items, which are left out by default."
+                    "description": "`edges`, `metadata` and `extensions` add that data to each item, and `display` its name and preview. `writer` adds each item's current version `writer` and `state_writer`. `hidden` also returns `system.*` and `app.*` items."
                   }
                 },
                 "required": [
@@ -29476,6 +29516,16 @@
             "description": "Only return events of this type, or of the event types a wildcard matches. Names one type.",
             "name": "type",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated extras. `display` adds each item's name and preview."
+            },
+            "required": false,
+            "description": "Comma-separated extras. `display` adds each item's name and preview.",
+            "name": "include",
+            "in": "query"
           }
         ],
         "responses": {
@@ -29573,7 +29623,7 @@
             }
           },
           "400": {
-            "description": "- `missing_required_field`: `from` or `to` is missing.\n- `unknown_type`: `type` isn't registered.\n- `validation_error`: a time is unreadable, `to` isn't after `from`, the window is over 400 days, `type` is malformed, or the window holds more than 5,000 occurrences. Then `details` has `max_occurrences`, or `max_days` for the window.",
+            "description": "- `missing_required_field`: `from` or `to` is missing.\n- `unknown_type`: `type` isn't registered.\n- `validation_error`: a time is unreadable, `to` isn't after `from`, the window is over 400 days, `type` or `include` is invalid, or the window holds more than 5,000 occurrences. Then `details` has `max_occurrences`, or `max_days` for the window.",
             "content": {
               "application/json": {
                 "schema": {
@@ -42583,10 +42633,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "Comma-separated extras. `hidden` also returns `system.*` and `app.*` items, which are left out by default. A type filter naming one does the same."
+              "description": "Comma-separated extras. `display` adds each item's name and preview. `hidden` also returns `system.*` and `app.*` items, which are left out by default. A type filter naming one does the same."
             },
             "required": false,
-            "description": "Comma-separated extras. `hidden` also returns `system.*` and `app.*` items, which are left out by default. A type filter naming one does the same.",
+            "description": "Comma-separated extras. `display` adds each item's name and preview. `hidden` also returns `system.*` and `app.*` items, which are left out by default. A type filter naming one does the same.",
             "name": "include",
             "in": "query"
           },
@@ -65142,6 +65192,16 @@
             "description": "The `next_cursor` from the previous page. Leave it out to get the first page.",
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated extras. `display` adds each item's name and preview."
+            },
+            "required": false,
+            "description": "Comma-separated extras. `display` adds each item's name and preview.",
+            "name": "include",
+            "in": "query"
           }
         ],
         "responses": {
@@ -65221,7 +65281,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: `limit` is out of range, `cursor` came from another view or an earlier version of it, or the view holds a setting that can't be listed.\n- `invalid_id`: the ID is invalid.\n- `invalid_transition`: the view is revoked.",
+            "description": "- `validation_error`: `limit` is out of range, `include` names an unknown extra, `cursor` came from another view or an earlier version of it, or the view holds a setting that can't be listed.\n- `invalid_id`: the ID is invalid.\n- `invalid_transition`: the view is revoked.",
             "content": {
               "application/json": {
                 "schema": {

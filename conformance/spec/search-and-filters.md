@@ -478,6 +478,14 @@ When `GET /items` names `include=edges`, the server MUST add to each item its ou
 
 **Tests:** `compliance/links.test.ts › hydrates edges on a lookup as the listing does`, `compliance/envelope.test.ts › carries each hydrated edge block as a page`.
 
+### `search-and-filters/include-unknown`
+
+If `GET /items` names in `include` a value other than `metadata`, `edges`, `extensions`, `display` or `hidden`, then the server MUST answer `400 validation_error` naming `include`.
+
+**Reason:** a misspelled value would otherwise be dropped, and the answer would leave out what the caller asked for without saying so.
+
+**Tests:** `compliance/item-display.test.ts › refuses an include value an operation does not take beside display, naming include`.
+
 ### `search-and-filters/system-named-type`
 
 When `GET /items` names a `type` that is a hidden type written exactly, not as a wildcard (`items/hidden-types`), the server MUST list the items of that type, and of its subtypes that are hidden, that the credential may read.
@@ -1366,6 +1374,14 @@ The server MUST leave hidden items (`items/hidden-types`) out of the matches of 
 
 **Tests:** `compliance/hidden-types.test.ts › leaves an app item out of a search unless the search asks for hidden items`, `› answers a search that names a hidden type with the items of that type, as a listing does`.
 
+### `search-and-filters/search-include-unknown`
+
+If `GET /search` names in `include` a value other than `display` or `hidden`, then the server MUST answer `400 validation_error` naming `include`.
+
+**Reason:** a misspelled value would otherwise be dropped, and the answer would leave out what the caller asked for without saying so.
+
+**Tests:** `compliance/item-display.test.ts › refuses an include value an operation does not take beside display, naming include`.
+
 ### `search-and-filters/search-id-not-text`
 
 The server MUST NOT match an item on its identifier alone.
@@ -1966,9 +1982,17 @@ When `POST /items/lookup` names `ids`, or `source` and `source_ids`, the server 
 
 ### `search-and-filters/lookup-edges`
 
-When `POST /items/lookup` names `include: ["edges"]`, the server MUST add to each item its outbound edges as `GET /items?include=edges` does.
+When `POST /items/lookup` names `edges` in `include`, the server MUST add to each item its outbound edges as `GET /items?include=edges` does.
 
 **Tests:** `compliance/links.test.ts › hydrates edges on a lookup as the listing does`.
+
+### `search-and-filters/lookup-include-unknown`
+
+If `POST /items/lookup` names in `include` a value other than `edges` or `display`, then the server MUST answer `400 validation_error` naming `include`.
+
+**Reason:** a misspelled value would otherwise be dropped, and the answer would leave out what the caller asked for without saying so.
+
+**Tests:** `compliance/item-display.test.ts › refuses an include value an operation does not take beside display, naming include`.
 
 ### `search-and-filters/lookup-type-unreadable`
 

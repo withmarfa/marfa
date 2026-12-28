@@ -671,7 +671,7 @@ marfa items list [OPTIONS]
 | `--occurred-before <TIME>` | Exclusive upper bound on the item's own time, RFC 3339. |
 | `--updated-after <TIME>` | Inclusive lower bound on the modification time: the catch-up filter. |
 | `--updated-before <TIME>` | Exclusive upper bound on the modification time. |
-| `--include <NAME>` | Extra to hydrate onto each item: `edges`, `metadata`. |
+| `--include <NAME>` | Extra to add to each item: `display` (its name and preview), `edges`, `extensions` or `metadata`; `hidden` also returns `system.*` and `app.*` items. Repeatable. |
 | `--limit <LIMIT>` | How many at most. |
 | `--cursor <CURSOR>` | The cursor the previous page answered with. |
 | `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |
@@ -743,7 +743,7 @@ marfa items get [OPTIONS] <ID>
 
 | Option | Description |
 | --- | --- |
-| `--include <NAME>` | Extra to add to the item: `backrefs`, `neighbors`, `reading` (what became of a file item's file), `versions` or `writer`; repeatable. |
+| `--include <NAME>` | Extra to add to the item: `backrefs`, `display` (its name and preview, and each neighbor's), `neighbors`, `reading` (what became of a file item's file), `versions` or `writer`; repeatable. |
 
 ### marfa items link
 
@@ -1085,6 +1085,7 @@ marfa items occurrences [OPTIONS] --from <TIME> --to <TIME>
 | `--from <TIME>` | The window's start, RFC 3339. |
 | `--to <TIME>` | The window's end, RFC 3339. |
 | `--type <TYPE>` | A type identifier to narrow to. |
+| `--include <NAME>` | Extra to add to each item: `display`, its name and preview. |
 
 ### marfa items bulk
 
@@ -1117,7 +1118,7 @@ marfa items bulk-get [OPTIONS] <ID>...
 
 | Option | Description |
 | --- | --- |
-| `--include <NAME>` | Extra to hydrate onto each item: `edges`, `metadata`. |
+| `--include <NAME>` | Extra to add to each item: `display` (its name and preview), `edges`, `extensions`, `metadata` or `writer`; `hidden` also returns `system.*` and `app.*` items. Repeatable. |
 
 ### marfa items counts
 
@@ -1195,7 +1196,7 @@ marfa items lookup [OPTIONS] --type <TYPE>
 | `--source <SOURCE>` | The source the `--source-id` natural keys are under. |
 | `--source-id <ID>` | A natural key's `source_id`; repeat for more. |
 | `--id <ID>` | An item id; repeat for more. |
-| `--include <NAME>` | Extra to hydrate onto each item: `edges`. |
+| `--include <NAME>` | Extra to add to each item: `display` (its name and preview) or `edges`; repeatable. |
 
 ### marfa items tombstones
 
@@ -2261,7 +2262,7 @@ marfa search [OPTIONS] <QUERY>
 | `--updated-before <TIME>` | Exclusive upper bound on the modification time, RFC 3339. |
 | `--sort <FIELD>` | What to order by: `relevance` (the default), `created-at`, `updated-at`, `occurred-at`, `last-activity-at` or `properties.<field>`. |
 | `--direction <DIRECTION>` | `asc` or `desc`; the server's default is best match or newest first. One of `asc`, `desc`. |
-| `--include <NAME>` | Extra to include: `hidden` also returns `system.*` and `app.*` items, which are left out by default. |
+| `--include <NAME>` | `display` adds each item's name and preview; `hidden` also returns `system.*` and `app.*` items, which are left out by default. Repeatable. |
 | `--limit <LIMIT>` | How many at most. |
 | `--cursor <CURSOR>` | The cursor the previous page answered with. |
 | `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |
@@ -3215,6 +3216,7 @@ marfa views items [OPTIONS] <ID>
 
 | Option | Description |
 | --- | --- |
+| `--include <NAME>` | Extra to add to each item: `display`, its name and preview. |
 | `--limit <LIMIT>` | How many at most. |
 | `--cursor <CURSOR>` | The cursor the previous page answered with. |
 | `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |

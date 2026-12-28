@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -300,29 +301,43 @@ fn field_of(sort: &str) -> Result<SortField> {
     SortField::from_str(sort).map_err(|error| invalid_field("sort", error.message))
 }
 
-fn many_of(params: &Params) -> Result<Many> {
-    let mut many = Many::default();
-    for token in params
+fn include_of(params: &Params, taken: &[&str]) -> Result<BTreeSet<String>> {
+    let named: BTreeSet<String> = params
         .one("include")?
         .into_iter()
-        .flat_map(|tokens| tokens.split(','))
-        .map(str::trim)
-    {
-        match token {
-            "" => {}
-            "metadata" => many.metadata = true,
-            "edges" => many.edges = true,
-            "extensions" => many.extensions = true,
-            "hidden" => many.hidden = true,
-            other => {
-                return Err(invalid_field(
-                    "include",
-                    format!("include does not take {other}."),
-                ));
-            }
-        }
+        .flat_map(|names| names.split(','))
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    match named.iter().find(|name| !taken.contains(&name.as_str())) {
+        Some(other) => Err(invalid_field(
+            "include",
+            format!("include does not take {other}."),
+        )),
+        None => Ok(named),
     }
-    Ok(many)
+}
+
+fn many_of(params: &Params) -> Result<Many> {
+    let named = include_of(
+        params,
+        &["metadata", "edges", "extensions", "hidden", "display"],
+    )?;
+    Ok(Many {
+        metadata: named.contains("metadata"),
+        edges: named.contains("edges"),
+        extensions: named.contains("extensions"),
+        hidden: named.contains("hidden"),
+        display: named.contains("display"),
+        ..Many::default()
+    })
+}
+
+pub(super) fn display_only(params: &Params) -> Result<Many> {
+    Ok(Many {
+        display: include_of(params, &["display"])?.contains("display"),
+        ..Many::default()
+    })
 }
 
 fn refuse_order_beside_updated_after(sort: &Sort, sent_sort: Option<&str>) -> Result<()> {
@@ -443,16 +458,8 @@ pub async fn search(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> An
 pub(super) async fn search_from(app: &App, caller: &Caller, params: &Params) -> Result<String> {
     let q = query_of(params)?;
     let mut ask = ask_of(params, active())?;
-    let mut include: Vec<String> = params
-        .one("include")?
-        .into_iter()
-        .flat_map(|tokens| tokens.split(','))
-        .map(|token| token.trim().to_string())
-        .filter(|token| !token.is_empty())
-        .collect();
-    include.sort_unstable();
-    include.dedup();
-    ask.hidden = include.iter().any(|token| token == "hidden");
+    let include = include_of(params, &["display", "hidden"])?;
+    ask.hidden = include.contains("hidden");
     let found = Search {
         q,
         ask,

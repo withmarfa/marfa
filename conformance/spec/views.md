@@ -334,6 +334,14 @@ If a key sends a `cursor` that another view, an earlier version of the view, ano
 
 **Tests:** `compliance/views-items.test.ts › refuses a cursor from another view, another ordering or no listing at all`, `› refuses a cursor an earlier version of the view issued`.
 
+### `views/items-include-unknown`
+
+If `GET /views/{id}/items` names in `include` a value other than `display` (`items/display-operations`), then the server MUST answer `400 validation_error` naming `include`.
+
+**Reason:** a misspelled value would otherwise be dropped, and the answer would leave out what the caller asked for without saying so.
+
+**Tests:** `compliance/item-display.test.ts › refuses an include value an operation does not take beside display, naming include`.
+
 ### `views/items-readable`
 
 The server MUST NOT list in a view an item of a type the key cannot read, other than one that `plugins/reach-list-own` or `plugins/reach-owner-read` opens to a plugin's connector key.
