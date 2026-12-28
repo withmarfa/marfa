@@ -461,7 +461,7 @@ describe("a server not restored, where the reach changed", () => {
       expect((await sent(device)).answered).toBe(1);
       const current = await w.client().getItem(edited.id);
       expect(current.ok, JSON.stringify(current.error)).toBe(true);
-      // `reach/moves-retype`.
+      // `reach/moves-retype-across`.
       const retyped = await w.client().updateItem(edited.id, {
         type: "core.task",
         retype: true,

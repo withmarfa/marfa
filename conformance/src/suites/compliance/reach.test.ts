@@ -162,6 +162,16 @@ async function mint(label: string, body: Partial<ApiKeyRequest> = {}) {
   return result.data;
 }
 
+/** Loses an item that moves from core.note to another type, so the move changes its reach. */
+async function noteReader(label: string): Promise<string> {
+  const reader = await mint(label, {
+    type_permissions: { "core.note": "read" },
+    edge_permissions: { "*": "read" },
+    permissions: [],
+  });
+  return reader.key;
+}
+
 async function seed(body: string, by = client) {
   const result = await by.createItem({
     type: "core.note",
@@ -951,7 +961,8 @@ describe("conditional working-copy reaches", () => {
     });
     expect(edge.ok, JSON.stringify(edge.error)).toBe(true);
     trackEdge(ctx, edge.data.edge.id);
-    const proof = await bootstrap();
+    const reader = await noteReader("retype-reader");
+    const proof = await bootstrap(reader);
     const paths = [
       "/items?include=metadata",
       `/items/${row.id}`,
@@ -963,12 +974,12 @@ describe("conditional working-copy reaches", () => {
       "/keys/current",
     ];
     for (const path of paths) {
-      const response = await request(path, proof.reach);
+      const response = await request(path, proof.reach, reader);
       certified(response, proof.reach);
       await response.json();
     }
     const bulk = { ids: [row.id], include: ["metadata"] };
-    const bulkBefore = await bulkGet(bulk, proof.reach);
+    const bulkBefore = await bulkGet(bulk, proof.reach, reader);
     certified(bulkBefore, proof.reach);
     await bulkBefore.json();
     const retyped = await client.updateItem(row.id, {
@@ -979,13 +990,13 @@ describe("conditional working-copy reaches", () => {
     });
     expect(retyped.ok, JSON.stringify(retyped.error)).toBe(true);
     for (const path of paths) {
-      await changed(await request(path, proof.reach));
+      await changed(await request(path, proof.reach, reader));
     }
-    await changed(await bulkGet(bulk, proof.reach));
-    await changed(await request(`/items/${UNKNOWN_ID}`, proof.reach));
+    await changed(await bulkGet(bulk, proof.reach, reader));
+    await changed(await request(`/items/${UNKNOWN_ID}`, proof.reach, reader));
     await withStream(
       server.apiUrl,
-      server.workingKey,
+      reader,
       {
         query: COPY_QUERY,
         lastEventId: proof.cursor,
@@ -995,9 +1006,17 @@ describe("conditional working-copy reaches", () => {
         await changed(stream.response);
       },
     );
-    const rebuilt = await bootstrap();
+    const rebuilt = await bootstrap(reader);
     expect(rebuilt.reach).not.toBe(proof.reach);
-    certified(await request(`/items/${row.id}`, rebuilt.reach), rebuilt.reach);
+    for (const [id, status] of [
+      [row.id, 404],
+      [target.id, 200],
+    ] as const)
+      certified(
+        await request(`/items/${id}`, rebuilt.reach, reader),
+        rebuilt.reach,
+        status,
+      );
     const key = await mint("narrowed", {
       type_permissions: { "core.note": "read" },
       permissions: [],
@@ -1102,7 +1121,8 @@ describe("conditional working-copy reaches", () => {
 
   it("ends an open copy stream with a no-id detail-free terminal after a structural change", async () => {
     const row = await seed("live structural witness");
-    const stream = await openEventStream(server.apiUrl, server.workingKey, {
+    const reader = await noteReader("terminal-reader");
+    const stream = await openEventStream(server.apiUrl, reader, {
       query: COPY_QUERY,
       connectTimeoutMs: FRAME_BUDGET_MS,
     });
@@ -1466,7 +1486,8 @@ describe("what moves a reach", () => {
 
   it("changes the reach when a bulk write retypes an item, and keeps it when the type is unchanged", async () => {
     const row = await seed("bulk retype witness");
-    const proof = await bootstrap();
+    const reader = await noteReader("bulk-retype-reader");
+    const proof = await bootstrap(reader);
     const same = await client.bulkItems({
       retype: true,
       items: [
@@ -1475,7 +1496,7 @@ describe("what moves a reach", () => {
     });
     expect(same.ok, JSON.stringify(same.error)).toBe(true);
     expect(same.data.counts.updated).toBe(1);
-    await holds(proof);
+    await holds(proof, reader);
     const retyped = await client.bulkItems({
       retype: true,
       items: [
@@ -1488,7 +1509,7 @@ describe("what moves a reach", () => {
     });
     expect(retyped.ok, JSON.stringify(retyped.error)).toBe(true);
     expect(retyped.data.counts.updated).toBe(1);
-    await moves(proof);
+    await moves(proof, reader);
   });
 });
 

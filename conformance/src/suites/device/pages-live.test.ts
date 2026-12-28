@@ -93,8 +93,6 @@ interface Later {
   name: string;
   /** Whether the item is made under the source key of `other`. */
   keyed?: boolean;
-  /** Whether the drain that lands the write ends as an expired copy (`queue-and-verdicts/edge-from-move-one-expiry`). */
-  expires?: boolean;
   /** Queued before the item. */
   ahead?: (made: Made) => Promise<void>;
   /** Queued after it. */
@@ -128,7 +126,6 @@ const behind: Later[] = [
   },
   {
     name: "a retype of the note",
-    expires: true,
     queue: async (made) => {
       // A device refuses the new type while an edge it does not allow is held.
       await unlink(made);
@@ -261,14 +258,8 @@ async function landsAheadOf(later: Later, held: boolean): Promise<void> {
   );
   await later.queue?.(made);
 
-  const drained = await device.drain();
-
-  if (later.expires)
-    expect(drained.ok ? "" : drained.refusal.code).toBe("copy_expired");
-  else {
-    const { undelivered, held } = value(drained);
-    expect(undelivered + held).toBe(0);
-  }
+  const drained = value(await device.drain());
+  expect(drained.undelivered + drained.held).toBe(0);
   expect(
     value(await device.queue()).filter((write) => write.verdict !== "accepted"),
     later.name,

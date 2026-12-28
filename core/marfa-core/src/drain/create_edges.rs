@@ -104,7 +104,9 @@ pub(super) fn read(core: &Core, pass: &ReachChange, stop: &AtomicBool, item: &st
             continue;
         };
         for edge in edges {
-            store::take_server_edge(&tx, edge)?;
+            if store::take_server_edge(&tx, edge)? {
+                store::let_go_of_untaken_edge(&tx, &edge.id)?;
+            }
         }
         for target in &block.targets {
             if edges

@@ -1979,7 +1979,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 .map(|edges| edges.listed.as_slice())
                 .unwrap_or_default();
             edges::judge_retype(&self.edge_writing(), row, &resulting, replaced)?;
-            instance::raise_reach(self.unit.tx())?;
+            instance::count_type_move(self.unit.tx(), &row.type_id, &resulting)?;
             rows::retype_marks(self.unit.tx(), &row.id, &resulting)?;
         }
         let decided = self.referenced(
