@@ -128,12 +128,8 @@ fn serves_now(end_entity: &CertificateDer<'_>, now: UnixTime) -> Result<(), Cert
 
 #[cfg(test)]
 mod tests {
-    use std::net::TcpListener;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
-    use ureq::Agent;
-
-    use super::super::agent::Pinned;
     use super::*;
 
     #[test]
@@ -155,48 +151,5 @@ mod tests {
             let outcome = serves_now(certificate.der(), now);
             assert_eq!(outcome.is_ok(), serves, "{outcome:?}");
         }
-    }
-
-    #[derive(Debug)]
-    struct Slow(Duration);
-
-    impl<In: Transport> Connector<In> for Slow {
-        type Out = In;
-
-        fn connect(
-            &self,
-            _details: &ConnectionDetails,
-            chained: Option<In>,
-        ) -> Result<Option<In>, ureq::Error> {
-            std::thread::sleep(self.0);
-            Ok(chained)
-        }
-    }
-
-    #[test]
-    fn the_handshake_ends_within_the_connections_deadline() {
-        let limit = Duration::from_millis(1000);
-        // The kernel completes TCP connects to a listener that never answers TLS.
-        let silent = TcpListener::bind("127.0.0.1:0").expect("a port");
-        let address = silent.local_addr().expect("an address");
-        let certificate = rcgen::generate_simple_self_signed(vec!["a.test".to_string()])
-            .expect("a certificate")
-            .cert
-            .der()
-            .clone();
-        let config = Agent::config_builder().timeout_global(Some(limit)).build();
-        let connector =
-            ().chain(TcpConnector::default())
-                .chain(Slow(Duration::from_millis(600)))
-                .chain(handshake(certificate).expect("a handshake"));
-        let agent = Agent::with_parts(config, connector, Pinned(vec![address]));
-        let started = Instant::now();
-        let outcome = agent
-            .get(&format!("https://a.test:{}/", address.port()))
-            .call();
-        let elapsed = started.elapsed();
-        assert!(outcome.is_err());
-        assert!(elapsed < limit + Duration::from_millis(300), "{elapsed:?}");
-        drop(silent);
     }
 }

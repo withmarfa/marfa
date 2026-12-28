@@ -9,6 +9,7 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
 use rustls::{CertificateError, DigitallySignedStruct, Error, SignatureScheme};
 use ureq::unversioned::resolver::DefaultResolver;
+use ureq::unversioned::transport::{ConnectionDetails, Connector, TcpConnector, Transport};
 
 use crate::check::Timed;
 use crate::{Handshake, Unchecked, agent_config, configured, connector_through, provider};
@@ -240,6 +241,47 @@ fn a_connection_waits_for_a_check_no_longer_than_its_own_limit_and_says_why_it_e
     };
     let said = error.get_ref().and_then(|error| error.downcast_ref());
     assert_eq!(said, Some(&Unchecked::Unanswered));
+}
+
+#[derive(Debug)]
+struct Slow(Duration);
+
+impl<In: Transport> Connector<In> for Slow {
+    type Out = In;
+
+    fn connect(
+        &self,
+        _: &ConnectionDetails,
+        chained: Option<In>,
+    ) -> Result<Option<In>, ureq::Error> {
+        std::thread::sleep(self.0);
+        Ok(chained)
+    }
+}
+
+#[test]
+fn the_handshake_ends_within_the_connections_deadline() {
+    let limit = Duration::from_millis(1000);
+    // The kernel completes TCP connects to a listener that never answers TLS.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let connector =
+        ().chain(TcpConnector::default())
+            .chain(Slow(Duration::from_millis(600)))
+            .chain(Handshake::with(
+                configured(Arc::new(timed(LONG, || Ok(()))), &[]).unwrap(),
+            ));
+    let config = agent_config()
+        .proxy(None)
+        .timeout_global(Some(limit))
+        .build();
+    let agent = ureq::Agent::with_parts(config, connector, DefaultResolver::default());
+    let began = Instant::now();
+    let outcome = agent.get(format!("https://localhost:{port}/")).call();
+    let elapsed = began.elapsed();
+    assert!(outcome.is_err());
+    assert!(elapsed < limit + Duration::from_millis(300), "{elapsed:?}");
+    drop(silent);
 }
 
 #[test]
