@@ -1304,6 +1304,12 @@ When an export names a filter and no type, and the items the filter matches are 
 
 **Tests:** `cli/items-transfer.test.ts › writes the items a filter selects, and refuses a filter that reaches several types naming them`.
 
+### `transfers/export-view-filter-refused`
+
+If an export names a view whose items the server refuses to list as `views/items-filter-refused` says, then the server MUST end the export as `failed` with that refusal's message in its `error`.
+
+**Tests:** `compliance/stored-filter-refused.test.ts › says why it refuses a stored filter, for a view's items, its groups and an export of it`.
+
 ### `transfers/export-relative-date`
 
 When an export's filter, or the filter of the view it names, holds a relative date, the server MUST count it from today, in the export's `time_zone` or in UTC, when it takes the request.

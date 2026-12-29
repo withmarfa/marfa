@@ -11,6 +11,7 @@ use crate::app::access::Caller;
 use crate::app::catalog::Catalog;
 use crate::app::items::{self, Many, Reader, reading};
 use crate::app::refusal::{Code, Refusal, Result};
+use crate::app::views;
 
 pub const VIEW_TYPE: &str = "system.view";
 
@@ -43,7 +44,12 @@ pub(super) fn ask_of(id: &str, settings: &Map<String, Json>, today: &Today) -> R
     let text = |name: &str| member(name).and_then(Json::as_str).map(str::to_string);
     let states = strings(member("state"));
     let filter = text("filter")
-        .map(|text| Filter::read(text, today).map_err(|_| unlistable(id)))
+        .map(|text| {
+            Filter::read(text, today).map_err(|error| {
+                let message = format!("The filter of view {id} doesn't read. {}", error.message);
+                views::at("/query/filter", message)
+            })
+        })
         .transpose()?;
     Ok(Ask {
         types: strings(member("types")),

@@ -3638,6 +3638,14 @@ When `PATCH /folders/{id}` accepts a settings change, the server MUST preserve e
 
 **Tests:** `compliance/folders.test.ts › changes a folder at its version, merges a stale change to another setting, and refuses one to the same, and refuses a conflict parameter as undeclared`.
 
+### `items/folder-change-filter-kept`
+
+When a change leaves a folder's `query.filter` as it was, the server MUST take the change whether or not `items/folder-setting-invalid` would refuse that filter now.
+
+**Reason:** a release can refuse a filter that an earlier one saved, and a person can still rename the folder that holds it.
+
+**Tests:** `compliance/stored-filter-refused.test.ts › changes a view and a folder that keep a stored filter it refuses, and refuses that filter when it is sent`, `compliance/stored-filter-refused.test.ts › rewrites every setting a type move names beside a stored filter it refuses, and leaves that filter`.
+
 ### `items/folder-change-stale`
 
 When `PATCH /folders/{id}` names a version the folder no longer holds and changes only settings nobody changed since, the server MUST apply it.

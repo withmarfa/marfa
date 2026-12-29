@@ -118,6 +118,12 @@ When `PATCH /views/{id}` names the `version` an active view holds and one or mor
 
 **Tests:** `compliance/views.test.ts › changes a view at its version, merges a stale change to another setting, and refuses one to the same`.
 
+### `views/change-filter-kept`
+
+When `PATCH /views/{id}` names no `query`, the server MUST take the change whether or not the listing grammar refuses the `query.filter` the view holds.
+
+**Tests:** `compliance/stored-filter-refused.test.ts › changes a view and a folder that keep a stored filter it refuses, and refuses that filter when it is sent`.
+
 ### `views/group-clear`
 
 When `PATCH /views/{id}` names the `version` an active view holds and `group` as `null`, the server MUST remove the view's `group`, leave every other setting as held and advance the version.
@@ -349,6 +355,14 @@ When `GET /views/{id}/items` reads a view whose `query.filter` holds a relative 
 **Reason:** a view belongs to no place, so a reader in each zone lists their own today.
 
 **Tests:** `compliance/filter-relative-dates.test.ts › counts from today in the zone the request names, at every door that reads a filter`.
+
+### `views/items-filter-refused`
+
+If the `query.filter` a view holds is one the listing grammar refuses, then the server MUST answer `GET /views/{id}/items` and `GET /views/{id}/groups` with `400 validation_error` and a message that holds the one `GET /items` answers for that `filter`.
+
+**Reason:** a release can refuse a filter that an earlier one saved, such as a relative date in quotes (`search-and-filters/relative-quoted`), and the person who opens the view learns what to write instead.
+
+**Tests:** `compliance/stored-filter-refused.test.ts › says why it refuses a stored filter, for a view's items, its groups and an export of it`.
 
 ### `views/items-readable`
 
