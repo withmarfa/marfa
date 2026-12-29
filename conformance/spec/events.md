@@ -2567,7 +2567,7 @@ Each entry names what it records in `action`. The first table gives the `action`
 | `export.run`                 | The server accepts an export.                                                   | `data`         |
 | `restore_archive`            | The owner restores an archive.                                                  | `data`         |
 | `blob.upload`                | A caller uploads a blob.                                                        | `data`         |
-| `mcp.file_fetch`             | An MCP tool fetches a file from an address.                                     | `data`         |
+| `blob.fetch`                 | A caller, or an MCP tool, asks for a file from a web address, fetched or not.   | `data`         |
 | `items.bulk_action`          | A bulk action is queued.                                                        | `data`         |
 | `items.bulk_action.chunk`    | A bulk action commits a chunk.                                                  | `data`         |
 | `items.bulk_action.cancel`   | A queued bulk action is cancelled.                                              | `data`         |

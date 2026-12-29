@@ -2680,13 +2680,25 @@ When `marfa_create` lands on an item by its `source_id` and names a reverse name
 
 ## Saving a file
 
-`marfa_create` saves a file from a web address in `url`, or from the `download_url` of a file a chat attached in `file`.
+`marfa_create` saves a file from a web address in `url`, or from the `download_url` of a file a chat attached in `file`. The fetch is the one `POST /blobs/fetch` makes, so its limits, its settings and its record are in `blobs.md`, under "Fetching a blob from an address" and the sections after it.
 
 ### `mcp/file-saved`
 
 When `marfa_create` names the address of a file at a public address, the server MUST save the file's bytes as a blob and create an item of the file type its MIME type names, whose `blob_ref` is the blob's hash and whose `source_url` is the address.
 
 **Tests:** `compliance/mcp-scripted.test.ts › saves a file from a public address as a file item with its bytes and address`.
+
+### `mcp/file-not-fetched`
+
+If the server refuses a fetch that `marfa_create` asked for with a reason a `blobs/fetch-` statement names, then the server MUST answer a tool error with code `file_not_fetched` and that reason.
+
+**Tests:** `compliance/mcp-scripted.test.ts › answers each reason a host's answer is refused for with file_not_fetched and that reason`.
+
+### `mcp/file-address-form`
+
+If `marfa_create` names an address that `blobs/fetch-address-form` refuses, then the server MUST answer a tool error with code `file_not_fetched` and reason `bad_url`, without connecting to it.
+
+**Tests:** `compliance/mcp-scripted.test.ts › refuses an address that is not a plain http or https one with reason bad_url, without connecting`.
 
 ### `mcp/file-not-public`
 
@@ -2696,37 +2708,23 @@ If the address `marfa_create` names resolves to an address that is not public, t
 
 **Tests:** `compliance/mcp-scripted.test.ts › refuses a file at a loopback address with file_not_fetched and reason not_public, without connecting`.
 
-### `mcp/file-redirect`
+### `mcp/file-redirect-source`
 
-If the address `marfa_create` names answers with a redirect, then the server MUST answer a tool error with code `file_not_fetched` and reason `redirect` without following it.
+When the server follows a redirect from the address `marfa_create` names (`blobs/fetch-redirect-followed`), the server MUST save the address the call named, not the one it led to, as the `source_url` of the item.
 
-**Tests:** `compliance/mcp-scripted.test.ts › does not follow a redirect, and answers file_not_fetched with reason redirect`.
+**Reason:** the address a redirect leads to often works for a short time only.
 
-### `mcp/fetch-settings`
-
-When an authorized caller replaces or updates the configuration, the server MUST accept `mcp_fetch_enabled` as true or false, `mcp_fetch_max_bytes` as a whole number of bytes of 1 or more, and `mcp_fetch_timeout_seconds` as a whole number of seconds from 1 to 3600.
-
-**Reason:** the owner decides whether agents may make the server fetch files, how large a file it fetches and how long it waits for one. Raising the largest file also needs a longer wait for it, so the time is a setting beside the size. They are stored in the instance and have no environment setting.
-
-**Tests:** `compliance/mcp-scripted.test.ts › applies a stored mcp_fetch_max_bytes and mcp_fetch_enabled to the next fetch without a restart`.
-
-### `mcp/fetch-settings-live`
-
-When a stored `mcp_fetch_enabled`, `mcp_fetch_max_bytes` or `mcp_fetch_timeout_seconds` changes, the server MUST apply the stored value to the next fetch without a restart.
-
-**Reason:** a fetch already running keeps the limits it started with, and the next one follows the owner's change.
-
-**Tests:** `compliance/mcp-scripted.test.ts › applies a stored mcp_fetch_max_bytes and mcp_fetch_enabled to the next fetch without a restart`.
+**Tests:** `compliance/mcp-scripted.test.ts › follows a redirect to the file, and saves the address it was given as source_url`.
 
 ### `mcp/file-too-large`
 
-If the file `marfa_create` names is larger than the stored `mcp_fetch_max_bytes`, then the server MUST answer a tool error with code `file_not_fetched` and reason `too_large`.
+If the file `marfa_create` names is larger than the stored `file_fetch_max_bytes`, then the server MUST answer a tool error with code `file_not_fetched` and reason `too_large`.
 
-**Tests:** `compliance/mcp-scripted.test.ts › refuses a file larger than mcp_fetch_max_bytes with reason too_large and saves nothing`.
+**Tests:** `compliance/mcp-scripted.test.ts › refuses a file larger than file_fetch_max_bytes with reason too_large and saves nothing`.
 
 ### `mcp/file-status`
 
-If the address `marfa_create` names answers with a status other than a success, then the server MUST answer a tool error with code `file_not_fetched`, reason `status` and the status it answered with.
+If the host of a file `marfa_create` names answers a status `blobs/fetch-status` refuses, then the server MUST answer a tool error with code `file_not_fetched`, reason `status` and that status.
 
 **Reason:** a chat's link to an attached file works for a short time, and the agent asks the person to attach the file again.
 
@@ -2778,38 +2776,20 @@ When `marfa_create` answers with `created: false` and the stored item's `blob_re
 
 **Tests:** `compliance/mcp-scripted.test.ts › leaves file out of a repeated save whose stored item holds other bytes`.
 
-### `mcp/file-audited`
-
-When `marfa_create` is asked to fetch a file, whether the fetch succeeds or is refused, the server MUST record an `mcp.file_fetch` audit entry naming the credential as `key_id`, whose `details` carry the address's `scheme` and `host`, the length of its path as `path_length`, the SHA-256 hash of its path in hex as `path_sha256`, the length of its query as `query_length`, and the outcome as `outcome`: `fetched`, or the reason the tool error names.
-
-**Reason:** the instance connects to an address the agent chose, so the owner can see each host it was asked to reach, and match a path they know against its hash.
-
-**Tests:** `compliance/mcp-scripted.test.ts › records each fetch with its scheme, host and outcome, and its path and query only as lengths and a hash`.
-
-### `mcp/file-audit-query`
-
-When the server records an `mcp.file_fetch` audit entry, the server MUST NOT record the text of the address's path or query, or its user information.
-
-**Reason:** a link to a file can carry a token that grants access to the file, in its query or in its path.
-
-**Tests:** `compliance/mcp-scripted.test.ts › records each fetch with its scheme, host and outcome, and its path and query only as lengths and a hash`.
-
 ### `mcp/file-busy`
 
-If `marfa_create` is asked to fetch a file while the server is fetching four files for tools, then the server MUST answer a tool error with code `file_not_fetched` and reason `busy` without connecting to the address.
-
-**Reason:** a fetch holds a connection and a file being written, so the instance bounds how many run at once.
+If `marfa_create` is asked to fetch a file while the server is running four fetches (`blobs/fetch-busy`), then the server MUST answer a tool error with code `file_not_fetched` and reason `busy` without connecting to the address.
 
 **Tests:** `compliance/mcp-scripted.test.ts › refuses a fifth fetch at once with reason busy, without connecting`.
 
 ### `mcp/file-rate-limited`
 
-Where rate limiting is on, if one credential's tool calls ask to fetch more than 30 files within `rate_limit_window_seconds`, then the server MUST answer each further request in that window with a tool error with code `file_not_fetched`, reason `rate_limited` and `retry_after_seconds`, without connecting to the address.
+Where rate limiting is on, if a credential that has asked for 30 fetches within `rate_limit_window_seconds` (`blobs/fetch-allowance-shared`) calls `marfa_create` to fetch a file in that window, then the server MUST answer a tool error with code `file_not_fetched`, reason `rate_limited` and `retry_after_seconds`, without connecting to the address.
 
 **Tests:** `compliance/mcp-scripted.test.ts › refuses a credential's 31st fetch in a window with reason rate_limited, and not another credential's`.
 
 ### `mcp/file-disabled`
 
-While the stored `mcp_fetch_enabled` is false, if `marfa_create` is asked to save a file from `url` or `file`, then the server MUST answer a tool error with code `file_not_fetched` and reason `disabled` without connecting to the address.
+While the stored `file_fetch_enabled` is false, if `marfa_create` is asked to save a file from `url` or `file`, then the server MUST answer a tool error with code `file_not_fetched` and reason `disabled` without connecting to the address.
 
-**Tests:** `compliance/mcp-scripted.test.ts › refuses url and file with reason disabled while mcp_fetch_enabled is false, without connecting`.
+**Tests:** `compliance/mcp-scripted.test.ts › refuses url and file with reason disabled while file_fetch_enabled is false, without connecting`.

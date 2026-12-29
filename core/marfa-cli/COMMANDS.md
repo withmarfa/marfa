@@ -2631,19 +2631,19 @@ marfa blobs [OPTIONS] <COMMAND>
 
 ### marfa blobs upload
 
-Store a file's bytes by content hash.
+Store a file's bytes by content hash. For a web address, the server fetches the file itself, from a public host, and follows up to five redirects.
 
 ```text
-marfa blobs upload [OPTIONS] <FILE>
+marfa blobs upload [OPTIONS] <FILE|URL>
 ```
 
 | Argument | Description |
 | --- | --- |
-| `<FILE>` | The file. |
+| `<FILE\|URL>` | The file, or its `http://` or `https://` address. Put `./` before the name of a file that starts that way. |
 
 | Option | Description |
 | --- | --- |
-| `--mime-type <TYPE>` | The file's MIME type. Guessed from the extension when omitted. |
+| `--mime-type <TYPE>` | The file's MIME type. Guessed from the extension when omitted. Refused with a web address, whose host says what the file is. |
 
 ### marfa blobs download
 

@@ -608,7 +608,7 @@ mod tests {
 
     async fn taken(faults: &Arc<Faults>, host: &str) -> [bool; 3] {
         let url = format!("https://{host}/");
-        let reached = reach(faults, &url.parse().unwrap(), false, Asker::McpFetch).await;
+        let reached = reach(faults, &url.parse().unwrap(), false, Asker::FileFetch("a")).await;
         let (faults_of_notice, notice) = (faults.clone(), url.clone());
         let noticed = tokio::task::spawn_blocking(move || {
             let bound = Duration::from_secs(1);

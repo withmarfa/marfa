@@ -757,9 +757,9 @@ registry! {
     HEARTBEAT_ENABLED: bool = "heartbeat_enabled", Rule::Boolean, "true", "Whether the server sends a heartbeat to heartbeat_url.";
     UPDATE_CHECK_ENABLED: bool = "update_check_enabled", Rule::Boolean, "true", "Whether the server checks GitHub for new Marfa releases every few hours. When off, it makes no request for them and reports no release as newer.";
     EVENT_STREAM_MAX_VIEWERS: u64 = "event_stream_max_viewers", COUNT_OR_NONE, "0", "The most event-stream viewers one server serves at once. 0 sets no limit.";
-    MCP_FETCH_ENABLED: bool = "mcp_fetch_enabled", Rule::Boolean, "true", "Whether MCP tools fetch a file from a web address, or a file a chat attached, to save it. When off, a tool asked to fetch one is refused.";
-    MCP_FETCH_MAX_BYTES: u64 = "mcp_fetch_max_bytes", BYTES, "52428800", "The largest file an MCP tool fetches from a web address to save, in bytes. A larger file is refused and nothing is stored.";
-    MCP_FETCH_TIMEOUT_SECONDS: u64 = "mcp_fetch_timeout_seconds", UP_TO_AN_HOUR, "60", "How long an MCP tool's fetch of a file from a web address may take, from connecting to the last byte, in seconds.";
+    FILE_FETCH_ENABLED: bool = "file_fetch_enabled", Rule::Boolean, "true", "Whether the server fetches a file from a web address to save it, for `POST /blobs/fetch` and for the MCP tool that saves an item, a file a chat attached included. When off, a request to fetch one is refused.";
+    FILE_FETCH_MAX_BYTES: u64 = "file_fetch_max_bytes", BYTES, "52428800", "The largest file the server fetches from a web address, in bytes. A larger file is refused and nothing is stored. A file you upload has no such limit.";
+    FILE_FETCH_TIMEOUT_SECONDS: u64 = "file_fetch_timeout_seconds", UP_TO_AN_HOUR, "60", "How long the server's fetch of a file from a web address may take, from the first lookup to the last byte, in seconds.";
     INBOUND_MAX_BYTES: u64 = "inbound_max_bytes", BYTES, "26214400", "The largest inbound webhook delivery the server stores, in bytes.";
     RATE_LIMIT_INBOUND_REQUESTS: u64 = "rate_limit_inbound_requests", COUNT, "600", "How many requests one inbound endpoint's address takes in each rate-limit window, whatever each is answered.";
     INBOUND_IN_FLIGHT_BYTES: u64 = "inbound_in_flight_bytes", BYTES, "104857600", "The most bytes of inbound webhook deliveries the server holds in memory at once. One source holds at most half.";
@@ -1086,7 +1086,7 @@ mod tests {
             (BACKUP_INTERVAL_SECONDS.entry, rule::YEAR_SECONDS),
             (BLOB_CLEANUP_GRACE_SECONDS.entry, rule::YEAR_SECONDS),
             (RATE_LIMIT_WINDOW_SECONDS.entry, rule::DAY_SECONDS),
-            (MCP_FETCH_TIMEOUT_SECONDS.entry, rule::HOUR_SECONDS),
+            (FILE_FETCH_TIMEOUT_SECONDS.entry, rule::HOUR_SECONDS),
         ] {
             assert!(setting.parse(&most.to_string()).is_ok(), "{}", setting.key);
             assert!(
@@ -1103,7 +1103,7 @@ mod tests {
         }
         for setting in [
             RATE_LIMIT_WINDOW_SECONDS.entry,
-            MCP_FETCH_TIMEOUT_SECONDS.entry,
+            FILE_FETCH_TIMEOUT_SECONDS.entry,
         ] {
             assert!(setting.parse("1").is_ok(), "{}", setting.key);
             assert!(setting.parse("0").is_err(), "{}", setting.key);
