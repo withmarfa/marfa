@@ -70,6 +70,13 @@ impl Notes {
         .unwrap();
     }
 
+    // Whether a removal waits for an answer, and why the file at the path is held.
+    fn asks(&self, path: &str) -> (bool, String) {
+        let status = self.folder.status().unwrap();
+        let file = status.files.into_iter().find(|file| file.path == path);
+        (status.unanswered, file.unwrap().reason.unwrap())
+    }
+
     fn status(&self) -> (usize, usize) {
         let paused = self.folder.status().unwrap().paused;
         (paused.disk, paused.pull)
@@ -198,9 +205,16 @@ fn what_a_confirm_could_not_decide_is_judged_anew_and_no_later_deletion_waits_fo
     assert_eq!(notes.swept().paused, 20);
     notes.remove(20..23);
     assert_eq!(notes.folder.scan().unwrap().paused, 23);
+    let (asks, why) = notes.asks("n20.md");
+    assert!(asks && why.contains("waits for your answer"), "{why}");
     let confirmed = notes.folder.confirm().unwrap();
     assert_eq!((confirmed.deleted, confirmed.unsure.len()), (20, 3));
     assert_eq!(notes.status(), (3, 0));
+    let (asks, why) = notes.asks("n20.md");
+    assert!(
+        !asks && why.contains("the next push or scan judges it"),
+        "{why}"
+    );
 
     notes.remove(30..31);
     let report = notes.swept();
@@ -232,6 +246,8 @@ fn files_a_confirm_could_not_take_away_are_judged_anew() {
     };
     assert_eq!((confirmed.removed, confirmed.refused.len()), (0, 20));
     assert_eq!(notes.status(), (0, 20));
+    let (asks, why) = notes.asks("n00.md");
+    assert!(!asks && why.contains("the next pull judges it"), "{why}");
     notes.set_state(&items[..15], "active");
     let pulled = notes.folder.pull().unwrap();
     assert_eq!((pulled.removed, pulled.paused), (5, 0), "{pulled:?}");
