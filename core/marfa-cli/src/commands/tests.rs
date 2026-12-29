@@ -383,6 +383,38 @@ fn a_bulk_action_wraps_the_filter_and_names_its_action() {
 }
 
 #[test]
+fn a_web_address_is_fetched_by_the_server_and_anything_else_is_a_file() {
+    use std::path::Path;
+    let stored = |file: &str| blobs::store_request(Path::new(file), None).unwrap();
+    for address in [
+        "https://files.example/a.pdf?x=1#top",
+        "http://files.example",
+        "HTTPS://files.example/a.pdf",
+        "http://",
+    ] {
+        let request = stored(address);
+        assert_eq!(request.path(), "/blobs/fetch", "{address}");
+        assert_eq!(body(&request), &json!({ "url": address }));
+        assert!(request.working.is_some(), "{address}");
+    }
+    for file in [
+        "./http://files.example/a.pdf",
+        "http:",
+        "https:/files.example/a.pdf",
+        "ftp://files.example/a.pdf",
+        "docs/http://a.pdf",
+    ] {
+        let request = stored(file);
+        assert_eq!(request.path(), "/blobs", "{file}");
+        assert!(matches!(&request.body, Body::File { path, .. } if path == Path::new(file)));
+    }
+    assert!(matches!(
+        blobs::store_request(Path::new("https://files.example/a"), Some("text/plain")),
+        Err(crate::error::CliError::Usage(_))
+    ));
+}
+
+#[test]
 fn an_attachment_is_an_upload_a_file_item_and_an_edge() {
     let args = items::AttachArgs {
         id: "note".into(),

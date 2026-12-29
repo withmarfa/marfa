@@ -374,6 +374,42 @@ If the server refuses an upload before it reads the file, then the CLI MUST repo
 
 **Tests:** `cli/attach.test.ts › reports the server's refusal of an upload it made before reading the file, not a broken connection`, `cli/archive-blobs.test.ts › reports the refusal of a large archive the server refuses before or while it arrives`.
 
+### `cli/upload-address`
+
+When `marfa blobs upload` is given an argument that starts with `http://` or `https://`, in any case, the CLI MUST send it as the `url` of `POST /blobs/fetch` and print the answer as it prints an upload's.
+
+**Tests:** `cli/upload-address.test.ts › has the server fetch a web address, and prints the answer an upload prints`.
+
+### `cli/upload-address-file`
+
+When `marfa blobs upload` is given an argument that starts with `./`, the CLI MUST upload the file at that path, whatever follows.
+
+**Reason:** a file whose name starts like a web address stays within reach.
+
+**Tests:** `cli/upload-address.test.ts › uploads a file whose name starts like a web address when its path starts with ./`.
+
+### `cli/upload-address-mime-type`
+
+If `marfa blobs upload` is given `--mime-type` with a web address, then the CLI MUST exit 2 with `usage` and send no request.
+
+**Reason:** the host says what its file is (`blobs/fetch-type`), so the flag would be ignored.
+
+**Tests:** `cli/upload-address.test.ts › refuses --mime-type beside a web address with usage, and sends nothing`.
+
+### `cli/upload-address-refused`
+
+If the server answers `409 file_not_fetched` to `marfa blobs upload`, then the CLI MUST exit 1 with the server's code and `details.reason`.
+
+**Tests:** `cli/upload-address.test.ts › reports the reason a file was not fetched`.
+
+### `cli/upload-address-wait`
+
+While the server has not answered `POST /blobs/fetch` and the connection holds, the CLI MUST wait for the answer.
+
+**Reason:** an owner may allow a fetch up to an hour (`blobs/fetch-settings`), so a fixed time limit would report as failed a file the server goes on to store.
+
+**Tests:** `cli/upload-address.test.ts › waits past its usual answer budget for a host the server is still waiting on`.
+
 ### `cli/command-upload-refusal-not-network`
 
 If the server refuses an upload before it reads the file, then the CLI MUST NOT report a network failure.

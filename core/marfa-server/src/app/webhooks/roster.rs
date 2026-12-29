@@ -217,7 +217,7 @@ async fn once(app: &App, listener: &Listener, attention: &Value, delivery_id: &s
     let targets = match outbound::reach(&app.faults, &url, private_allowed, Asker::Delivery(&maker))
         .await
     {
-        Reach::Targets(targets) => targets,
+        Reach::Targets { targets, .. } => targets,
         Reach::Unresolved | Reach::NoSlot => return Tried::Again,
         Reach::NotPublic => {
             tracing::warn!(

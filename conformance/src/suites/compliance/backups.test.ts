@@ -683,7 +683,7 @@ describe("the backup schedule", () => {
       expect((await mine.backupKeys()).length).toBe(1);
 
       const changed = await owner.patchConfig({
-        mcp_fetch_max_bytes: 40_000_000,
+        file_fetch_max_bytes: 40_000_000,
       });
       expect(changed.status, JSON.stringify(changed.error)).toBe(200);
       const after = await runJob<{ outcome: string }>(

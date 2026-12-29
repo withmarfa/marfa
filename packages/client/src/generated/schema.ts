@@ -1652,6 +1652,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/blobs/fetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch a blob from an address
+         * @description Fetches a file from a public web address and stores it as a blob. Marfa follows up to five redirects. The `file_fetch_` settings bound the size and the time. Each credential can run two fetches at once and ask for 30 in a rate-limit window.
+         */
+        post: operations["fetchBlob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/blobs/{hash}": {
         parameters: {
             query?: never;
@@ -7816,7 +7836,7 @@ export interface components {
              */
             object_store_access_key_id?: string;
             /**
-             * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to loopback, private and other addresses that aren't public. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.
+             * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to private addresses, including loopback and its machine's own IPv6 network. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.
              * @default false
              */
             allow_private_addresses?: boolean;
@@ -7941,20 +7961,20 @@ export interface components {
              */
             event_stream_max_viewers?: number;
             /**
-             * @description `true` if MCP tools fetch a file from a web address, or a file a chat attached, to save it. When `false`, a tool asked to fetch one is refused.
+             * @description `true` if Marfa fetches a file from a web address to save it, for `POST /blobs/fetch` or an MCP tool. When `false`, it refuses to.
              * @default true
              */
-            mcp_fetch_enabled?: boolean;
+            file_fetch_enabled?: boolean;
             /**
-             * @description The largest file an MCP tool fetches from a web address to save, in bytes. Marfa refuses a larger file and stores nothing.
+             * @description The largest file Marfa fetches from a web address, in bytes. It refuses a larger file and stores nothing. A file you upload has no such limit.
              * @default 52428800
              */
-            mcp_fetch_max_bytes?: number;
+            file_fetch_max_bytes?: number;
             /**
-             * @description How long an MCP tool's fetch of a file from a web address may take, from connecting to the last byte, in seconds.
+             * @description How long Marfa's fetch of a file from a web address may take, from the first lookup to the last byte, in seconds.
              * @default 60
              */
-            mcp_fetch_timeout_seconds?: number;
+            file_fetch_timeout_seconds?: number;
             /**
              * @description The largest inbound webhook delivery Marfa stores, in bytes.
              * @default 26214400
@@ -9174,10 +9194,10 @@ export interface components {
             next_steps: components["schemas"]["AddressNextStep"][];
             /** @description Whether the new sign-in address answers as this instance, as a write of the change checks it. Present when `requires_confirmation` is `true`. */
             sign_in_address_check?: {
-                /** @description `true` if the new sign-in address answered `GET /` as this instance, `false` if it didn't, and `null` if Marfa didn't ask it. */
+                /** @description `true` if the new sign-in address answered `GET /` as this instance, `false` if it didn't, and `null` if Marfa can't tell. */
                 passed: boolean | null;
                 /**
-                 * @description Why it didn't pass: `unreachable`, nothing answered; `timed_out`, no answer in 5 seconds; `not_this_instance`, something else answered; `needs_recent_sign_in`, the address isn't public and you couldn't make the move. Present if `passed` isn't `true`.
+                 * @description Why it didn't pass: `unreachable`, nothing answered; `timed_out`, no answer in 5 seconds; `not_this_instance`, something else answered; `needs_recent_sign_in`, an address isn't public and you couldn't make the move. Present if `passed` isn't `true`.
                  * @enum {string}
                  */
                 reason?: "unreachable" | "timed_out" | "not_this_instance" | "needs_recent_sign_in";
@@ -12830,6 +12850,23 @@ export interface components {
                  * @enum {string}
                  */
                 code: "folder_copy_not_found" | "item_not_found";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** @description An error response. */
+        FileNotFetchedOrInstanceChangedRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "file_not_fetched" | "instance_changed";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -34032,6 +34069,201 @@ export interface operations {
             };
         };
     };
+    fetchBlob: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ID of the instance you expect, as `GET /` returns it. If another instance answers at this address, Marfa returns `409 instance_changed` and doesn't write. Leave it out to send the request to whichever instance answers. */
+                "X-Marfa-Instance-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description The address of the file: an absolute `http` or `https` URL on the public internet, with no user name or password, and at most 65,000 characters.
+                     * @example https://www.example.com/files/minutes.pdf
+                     */
+                    url: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Returns the blob's `hash`, `mime_type` and `size_bytes`, and `filename` if the host names the file. */
+            201: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "hash": "sha256:3c560b4bf3ab13ccefa449c14ff8c7d8ea94a27bd827db9451e9bead83c2db1a",
+                     *       "mime_type": "application/pdf",
+                     *       "size_bytes": 48213,
+                     *       "filename": "minutes.pdf"
+                     *     }
+                     */
+                    "application/json": {
+                        /** @description The blob's hash: `sha256:` and 64 hexadecimal characters. */
+                        hash: string;
+                        /** @description The MIME type Marfa serves the blob with: the host's `Content-Type` without parameters, or `application/octet-stream` if it sends none. If Marfa already held these bytes, the type of their first upload. */
+                        mime_type: string;
+                        /** @description The blob's size in bytes. */
+                        size_bytes: number;
+                        /** @description The name the host gives the file in `Content-Disposition`, without any folder. Absent if the host names none. */
+                        filename?: string;
+                    };
+                };
+            };
+            /**
+             * @description - `missing_required_field`: `url` is missing.
+             *     - `validation_error`: `url` is not an absolute `http` or `https` URL, has a user name or password, or is longer than 65,000 characters (`details.field` is `url`), or the body has a field this endpoint doesn't take.
+             */
+            400: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MissingRequiredFieldOrValidationErrorRefusal"];
+                };
+            };
+            /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
+            401: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthorizedRefusal"];
+                };
+            };
+            /** @description - `type_not_permitted`: your credential has no write on any registered type. Marfa refuses the request before it connects to the address. */
+            403: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeNotPermittedRefusal"];
+                };
+            };
+            /** @description `request_timeout`: the request body didn't arrive whole within 180 seconds. Nothing changed, and Marfa closed the connection. Send the request again. A body larger than about 21 MiB can't arrive in that time over a 1 Mbit/s link, so send it in smaller requests. */
+            408: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestTimeoutRefusal"];
+                };
+            };
+            /**
+             * @description - `file_not_fetched`: Marfa didn't get the file and stores nothing. `details.reason` says why: `not_public`, `redirect`, `timeout`, `unreachable`, `too_large`, `encoded`, `empty`, `status` (with `details.status`), `busy`, `disabled` or `stopped`.
+             *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
+             */
+            409: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileNotFetchedOrInstanceChangedRefusal"];
+                };
+            };
+            /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
+            412: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractMismatchRefusal"];
+                };
+            };
+            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            413: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestTooLargeRefusal"];
+                };
+            };
+            /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
+            429: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitedRefusal"];
+                };
+            };
+            /** @description `internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write. */
+            500: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalErrorRefusal"];
+                };
+            };
+            /**
+             * @description - `blob_store_unavailable`: a store hasn't finished an earlier write or delete of these bytes, so Marfa can't place them yet. Marfa stores nothing. Try again later.
+             *     - `write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again.
+             */
+            503: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlobStoreUnavailableOrWriteContentionRefusal"];
+                };
+            };
+            /** @description `insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again. */
+            507: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsufficientStorageRefusal"];
+                };
+            };
+        };
+    };
     downloadBlob: {
         parameters: {
             query?: never;
@@ -49864,7 +50096,7 @@ export interface operations {
                      */
                     object_store_access_key_id?: string;
                     /**
-                     * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to loopback, private and other addresses that aren't public. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.
+                     * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to private addresses, including loopback and its machine's own IPv6 network. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.
                      * @default false
                      */
                     allow_private_addresses?: boolean;
@@ -50040,20 +50272,20 @@ export interface operations {
                      */
                     event_stream_max_viewers?: number;
                     /**
-                     * @description `true` if MCP tools fetch a file from a web address, or a file a chat attached, to save it. When `false`, a tool asked to fetch one is refused. Absent: the server's default applies.
+                     * @description `true` if Marfa fetches a file from a web address to save it, for `POST /blobs/fetch` or an MCP tool. When `false`, it refuses to. Absent: the server's default applies.
                      * @default true
                      */
-                    mcp_fetch_enabled?: boolean;
+                    file_fetch_enabled?: boolean;
                     /**
-                     * @description The largest file an MCP tool fetches from a web address to save, in bytes. Marfa refuses a larger file and stores nothing. Absent: the server's default applies.
+                     * @description The largest file Marfa fetches from a web address, in bytes. It refuses a larger file and stores nothing. A file you upload has no such limit. Absent: the server's default applies.
                      * @default 52428800
                      */
-                    mcp_fetch_max_bytes?: number;
+                    file_fetch_max_bytes?: number;
                     /**
-                     * @description How long an MCP tool's fetch of a file from a web address may take, from connecting to the last byte, in seconds. Absent: the server's default applies.
+                     * @description How long Marfa's fetch of a file from a web address may take, from the first lookup to the last byte, in seconds. Absent: the server's default applies.
                      * @default 60
                      */
-                    mcp_fetch_timeout_seconds?: number;
+                    file_fetch_timeout_seconds?: number;
                     /**
                      * @description The largest inbound webhook delivery Marfa stores, in bytes. Absent: the server's default applies.
                      * @default 26214400
@@ -50420,7 +50652,7 @@ export interface operations {
                      */
                     object_store_access_key_id?: string | null;
                     /**
-                     * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to loopback, private and other addresses that aren't public. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`. `null` removes it, so the server's default applies.
+                     * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to private addresses, including loopback and its machine's own IPv6 network. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`. `null` removes it, so the server's default applies.
                      * @default false
                      */
                     allow_private_addresses?: boolean | null;
@@ -50596,20 +50828,20 @@ export interface operations {
                      */
                     event_stream_max_viewers?: number | null;
                     /**
-                     * @description `true` if MCP tools fetch a file from a web address, or a file a chat attached, to save it. When `false`, a tool asked to fetch one is refused. `null` removes it, so the server's default applies.
+                     * @description `true` if Marfa fetches a file from a web address to save it, for `POST /blobs/fetch` or an MCP tool. When `false`, it refuses to. `null` removes it, so the server's default applies.
                      * @default true
                      */
-                    mcp_fetch_enabled?: boolean | null;
+                    file_fetch_enabled?: boolean | null;
                     /**
-                     * @description The largest file an MCP tool fetches from a web address to save, in bytes. Marfa refuses a larger file and stores nothing. `null` removes it, so the server's default applies.
+                     * @description The largest file Marfa fetches from a web address, in bytes. It refuses a larger file and stores nothing. A file you upload has no such limit. `null` removes it, so the server's default applies.
                      * @default 52428800
                      */
-                    mcp_fetch_max_bytes?: number | null;
+                    file_fetch_max_bytes?: number | null;
                     /**
-                     * @description How long an MCP tool's fetch of a file from a web address may take, from connecting to the last byte, in seconds. `null` removes it, so the server's default applies.
+                     * @description How long Marfa's fetch of a file from a web address may take, from the first lookup to the last byte, in seconds. `null` removes it, so the server's default applies.
                      * @default 60
                      */
-                    mcp_fetch_timeout_seconds?: number | null;
+                    file_fetch_timeout_seconds?: number | null;
                     /**
                      * @description The largest inbound webhook delivery Marfa stores, in bytes. `null` removes it, so the server's default applies.
                      * @default 26214400
