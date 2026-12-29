@@ -80,9 +80,12 @@ impl Folder {
         fails
     }
 
-    // The writes too: the next drain asks again for any that still wait, and none may be left.
+    // The writes too where none waits, because no drain would then ask again.
     pub(super) fn heard_well(&self) {
-        self.heard(|heard| (heard.reads_fail, heard.writes_fail) = (false, false));
+        self.heard(|heard| {
+            heard.reads_fail = false;
+            heard.writes_fail = heard.writes_fail && self.has_unanswered_writes();
+        });
     }
 
     // A run is judged by its own answers, not by what an earlier one on this handle met.
@@ -210,5 +213,43 @@ mod tests {
         });
         assert!(read.is_err());
         assert!(says(&folder));
+    }
+
+    #[test]
+    fn a_change_heard_on_the_stream_does_not_end_a_refusal_of_writes_that_still_wait() {
+        let (dir, folder, server) = online_folder(nothing_found());
+        std::fs::write(dir.path().join("typed.md"), "typed\n").unwrap();
+        folder.scan().unwrap();
+        let waits = folder.has_unanswered_writes();
+        server.on("/", vec![scripted::refusal(503, "unavailable")]);
+        folder
+            .hearing_drain(|| {
+                let failed = folder.core.http().unwrap().served().err();
+                drained(failed.map(|error| error.to_string()).as_deref())
+            })
+            .unwrap();
+        assert!(says(&folder));
+        folder.heard_well();
+        assert_eq!((waits, says(&folder)), (true, true));
+    }
+
+    #[test]
+    fn a_restore_check_that_passed_before_a_settings_edit_is_a_usable_answer() {
+        let (_dir, folder, server) = online_folder(nothing_found());
+        let live = vec![
+            scripted::copy_marker("stream_cursor", "10"),
+            scripted::copy_marker("stream_live", "10"),
+        ];
+        server.on(
+            "/events",
+            vec![scripted::stream(live, scripted::Then::End)],
+        );
+        folder.heard_failing(&CoreError::Network("away".into()));
+        folder.begin_run();
+        let _held = folder.core.hold_sends(false);
+        folder
+            .hearing_read(|| folder.core.cleared_to_send(&crate::NEVER_STOPPED))
+            .unwrap();
+        assert!(!says(&folder));
     }
 }

@@ -2874,7 +2874,7 @@ fn describe_status(report: &marfa_core::StatusReport) -> String {
             "; a watch tries again by itself, and `folders push` tries now and says why"
         };
         lines.push(format!(
-            "the last sync got no usable answer from the folder's server: edits wait here, and changes made elsewhere are not written here{again}"
+            "the last sync got no usable answer from the folder's server: edits can still wait here, and changes made elsewhere can be missing here{again}"
         ));
     }
     if report.fingerprints_withheld {

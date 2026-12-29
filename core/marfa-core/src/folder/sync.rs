@@ -328,7 +328,9 @@ impl Folder {
     fn settings_checked(&self) -> Result<(SettingsFileReport, Option<CoreError>)> {
         if self.settings_edit_waits()? {
             self.refuse_if_restored()?;
-            if let Err(error) = self.held_back(self.core.cleared_to_send(&crate::NEVER_STOPPED))? {
+            if let Err(error) = self
+                .held_back(self.hearing_read(|| self.core.cleared_to_send(&crate::NEVER_STOPPED)))?
+            {
                 return Ok((self.settings_edit_unchecked(&error)?, Some(error)));
             }
         }
