@@ -997,6 +997,22 @@ fn a_type_move_that_left_the_old_type_in_use_says_why() {
     )
     .unwrap();
     assert!(blocked.contains("1 setting"), "{blocked}");
+    let refused = types::move_shortfall(
+        "acme.deal",
+        &job(json!({
+            "errored": 0,
+            "remaining": 0,
+            "remaining_hidden": false,
+            "settings_rewritten": false,
+            "settings": [{ "kind": "view", "id": "v1", "field": "query.types" }],
+            "settings_error": { "code": "unknown_type", "message": "Unknown type: acme.contract" },
+        })),
+    )
+    .unwrap();
+    assert!(
+        refused.contains("Unknown type: acme.contract. Deal with these"),
+        "{refused}"
+    );
     assert_eq!(
         types::setting_line(
             &json!({ "kind": "view", "field": "query.filter", "reason": "not_permitted", "message": "Ask its maker." })
