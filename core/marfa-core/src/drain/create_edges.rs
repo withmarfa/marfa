@@ -58,6 +58,10 @@ pub(super) fn owe(conn: &rusqlite::Connection, row: &QueuedWrite, item: &WireIte
     store::meta_set(conn, &key(&item.id), &serde_json::to_string(&owed)?)
 }
 
+pub(super) fn let_go(conn: &rusqlite::Connection, item: &str) -> Result<()> {
+    store::meta_delete(conn, &key(item))
+}
+
 /// Owes the read of every edge of `types`, beside those `owe` recorded: an item the create landed on can hold edges the create did not draw, and the event that brings the item in reads none where the copy holds it.
 pub(super) fn owe_whole(conn: &rusqlite::Connection, item: &str, types: Vec<String>) -> Result<()> {
     if types.is_empty() {

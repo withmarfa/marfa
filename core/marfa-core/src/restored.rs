@@ -1451,6 +1451,14 @@ fn read_to((at, name, data): (u64, Option<String>, String)) -> Result<store::res
 pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Option<Lost>> {
     let folder = store::restored::in_folder(&*core.conn()?)?;
     if !folder {
+        {
+            let mut conn = core.conn()?;
+            let tx = conn.transaction()?;
+            if store::restored::comparing(&tx)? {
+                store::restored::take_answered_ids(&tx)?;
+            }
+            tx.commit()?;
+        }
         read_since(core, http, stop, &[])?;
     }
     let (held_items, held_edges, removals, restored) = {

@@ -1429,22 +1429,6 @@ pub(crate) fn unshown_before(conn: &Connection) -> Result<i64, CoreError> {
     millis(conn, META_UNSHOWN)
 }
 
-/// `note_put_back`, for the creates that named this key, whatever item they landed on.
-pub(crate) fn note_create_put_back(
-    conn: &Connection,
-    source: &str,
-    source_id: &str,
-) -> Result<(), CoreError> {
-    conn.execute_cached(
-        "INSERT OR REPLACE INTO meta (key, value)
-         SELECT ?1 || write_id, 'true' FROM answer_receipts
-          WHERE kind = 'create_item' AND body ->> 'source_id' = ?3
-            AND coalesce(body ->> 'source', ?4) = ?2",
-        [PUT_BACK, source, source_id, crate::model::UNGIVEN_SOURCE],
-    )?;
-    Ok(())
-}
-
 pub(crate) fn note_put_back(conn: &Connection, id: &str) -> Result<(), CoreError> {
     conn.execute_cached(
         "INSERT OR REPLACE INTO meta (key, value)
@@ -1474,15 +1458,73 @@ pub(super) fn copy_purged(conn: &Connection, id: &str) -> Result<(), CoreError> 
     Ok(())
 }
 
-/// An answer the server lost and the copy has yet to take would move a later edit onto the version it gave.
-pub(crate) fn let_go_of_owed(conn: &Connection, lost: &[&Answer]) -> Result<(), CoreError> {
-    for answer in lost {
-        let write = &answer.receipt.write_id;
-        super::meta_delete(
-            conn,
-            &format!("{}{write}", super::verdicts::RECEIPT_PENDING),
-        )?;
+/// Whether the copy had yet to take the answer to the write, which it then never does.
+pub(crate) fn let_go_of_owed(conn: &Connection, write: &str) -> Result<bool, CoreError> {
+    let key = format!("{}{write}", super::verdicts::RECEIPT_PENDING);
+    let owed = super::meta_get(conn, &key)?.is_some();
+    super::meta_delete(conn, &key)?;
+    Ok(owed)
+}
+
+/// Gives each item a create of this device made or landed on the ID the server answered, in the copy and in what was set aside. Until the read after the answer, the copy shows it under an ID that no server holds.
+pub(crate) fn take_answered_ids(conn: &Connection) -> Result<(), CoreError> {
+    let creates: Vec<(String, String)> = conn
+        .prepare_cached(
+            "SELECT queue.item_id, answered.id
+               FROM queue JOIN answer_receipts answered ON answered.write_id = queue.id
+              WHERE queue.kind = 'create_item' AND answered.subject = 'item'
+                AND answered.id <> queue.item_id
+              ORDER BY queue.seq",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (local, answered) in creates {
+        super::adopt_answered_id(conn, &local, &answered)?;
+        conn.prepare_cached("DELETE FROM held_back WHERE subject = 'item' AND id = ?1")?
+            .execute([&local])?;
+        for edge in held_back(conn)?.1 {
+            if edge.from_id == local || edge.to_id == local {
+                hold_edge_at(conn, &edge, &local, &answered)?;
+            }
+        }
     }
+    Ok(())
+}
+
+fn hold_edge_at(
+    conn: &Connection,
+    held: &Edge,
+    local: &str,
+    answered: &str,
+) -> Result<(), CoreError> {
+    let shown =
+        |edge: &Edge| crate::model::projected_edge_id(&edge.from_id, &edge.edge_type, &edge.to_id);
+    let mut moved = held.clone();
+    for end in [&mut moved.from_id, &mut moved.to_id] {
+        if end == local {
+            *end = answered.to_string();
+        }
+    }
+    if held.id == shown(held) {
+        moved.id = shown(&moved);
+    }
+    conn.prepare_cached("DELETE FROM held_back WHERE subject = 'edge' AND id = ?1")?
+        .execute([&held.id])?;
+    // Where the answer named the edge too, it is set aside under the server's ID.
+    conn.prepare_cached(
+        "INSERT INTO held_back (subject, id, row)
+         SELECT 'edge', ?1, ?2
+          WHERE NOT EXISTS (SELECT 1 FROM held_back
+                             WHERE subject = 'edge' AND row ->> 'from_id' = ?3
+                               AND row ->> 'to_id' = ?4 AND row ->> 'edge_type' = ?5)",
+    )?
+    .execute(params![
+        moved.id,
+        serde_json::to_string(&moved)?,
+        moved.from_id,
+        moved.to_id,
+        moved.edge_type
+    ])?;
     Ok(())
 }
 

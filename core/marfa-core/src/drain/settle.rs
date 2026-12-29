@@ -881,6 +881,7 @@ pub(super) fn land_item_answer(
         && let Some(local) = row.item_id.as_deref()
     {
         if local == parsed.item.id
+            && landed.is_none()
             && row.base_version.is_none_or(|base| base == 0)
             && store::held_version(conn, local)?.is_some()
         {

@@ -439,6 +439,30 @@ pub(crate) fn withdraw_read_backs(
     store::withdraw_landed(conn, row)
 }
 
+/// A create whose answer the server lost lands on the item as the server holds it now.
+pub(crate) fn land_lost_create(
+    conn: &rusqlite::Connection,
+    create: &QueuedWrite,
+    server: &crate::model::Item,
+) -> Result<()> {
+    let answer = WireWriteAnswer {
+        item: server.as_wire(),
+        conflict_resolution: None,
+        acknowledged: false,
+    };
+    land_item_answer(
+        conn,
+        create,
+        create.verdict.unwrap_or(Verdict::Accepted),
+        &answer,
+        false,
+        None,
+        &ReadBack::Nothing,
+    )?;
+    // The links it drew are put back by themselves.
+    super::create_edges::let_go(conn, &server.id)
+}
+
 pub(crate) fn finds_made(row: &QueuedWrite, read: &ReadBack) -> bool {
     made_by(row, Some(read)).is_some()
 }

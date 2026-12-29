@@ -14,15 +14,6 @@ pub(super) fn judge(
     let mut rows: BTreeMap<(bool, String), HashSet<String>> = BTreeMap::new();
     let (absent, held_at) = {
         let conn = core.conn()?;
-        for item in &lost.items {
-            // A create the copy still shows under its own ID goes back from there.
-            if let LostItem::Create(held) = item
-                && held.version == 0
-                && let Some(key) = &held.source_id
-            {
-                store::restored::note_create_put_back(&conn, &held.source, key)?;
-            }
-        }
         for (subject, id, write) in store::restored::answers_judged(&conn, restored)? {
             let row = (subject == Subject::Edge, id);
             rows.entry(row).or_default().insert(write);
@@ -148,6 +139,22 @@ fn made_from(
     Ok((version, print))
 }
 
+/// An answer the server lost and the copy has yet to take would move a later edit onto the version it gave. The edits behind a create go on the item as the server holds it.
+fn let_go_of_owed(core: &Core, gone: &[&Answer], server: Option<&Item>) -> Result<()> {
+    let mut conn = core.conn()?;
+    let tx = conn.transaction()?;
+    for Answer { receipt, .. } in gone {
+        if store::restored::let_go_of_owed(&tx, &receipt.write_id)?
+            && receipt.kind == Some(WriteKind::CreateItem)
+            && let Some(server) = server
+            && let Some(create) = store::queued_write(&tx, &receipt.write_id)?
+        {
+            crate::drain::land_lost_create(&tx, &create, server)?;
+        }
+    }
+    Ok(tx.commit()?)
+}
+
 /// Whether a row the copy held already had what this answer left.
 fn taken(receipt: &Receipt, version: i64, print: Option<&str>, at: &str) -> bool {
     let Some((answered, own)) = receipt.content_answered() else {
@@ -245,7 +252,7 @@ fn item(
     let Some(first) = gone.first() else {
         return Ok(());
     };
-    store::restored::let_go_of_owed(&*core.conn()?, &gone)?;
+    let_go_of_owed(core, &gone, server.as_ref())?;
     // An item that was in the bin when the server lost it, say, is not made again (`device/restored-kept`).
     let binned = answers.last().is_some_and(|answer| answer.receipt.removal);
     if server.is_none() && judged.kept.is_none() && (set_aside.is_some() || binned) {
@@ -344,7 +351,7 @@ fn link(
     let Some(first) = gone.first() else {
         return Ok(());
     };
-    store::restored::let_go_of_owed(&*core.conn()?, &gone)?;
+    let_go_of_owed(core, &gone, None)?;
     let kept = judged.kept.and_then(|at| lost.edges[at].content().cloned());
     let made_there = |server: &Edge| {
         first.receipt.base.proven() == Some((server.version, server.fingerprint().as_str()))
