@@ -810,7 +810,7 @@ When a placement read during giving way finds an edge missing from the server, a
 
 When several items claim one path, a device MUST rank existing placements by the later of the edge's creation time and the item's `restored_at`, and then by edge ID, ahead of unplaced items.
 
-**Reason:** an item in the bin keeps its placement (`folder-files/placement-kept-bin`), and a file that took its path meanwhile keeps the path. Every directory reads the same times from the server, so one that never heard the item was in the bin gives the path to the same item.
+**Reason:** an item in the bin keeps its placement (`folder-files/placement-kept-bin`), and a file that the server placed at its path before the restore keeps the path. Every directory reads the same times from the server, so one that never heard the item was in the bin gives the path to the same item.
 
 **Tests:** `device/folders-restored-live.test.ts › numbers a restored item's file beside the one that took its path, on each directory, whatever it heard`, `› keeps a picture that took the path of one in the bin`, `device/folders-placement.test.ts › places a file whose placement another item holds beside it, and writes none where its placement is unsafe`, `device/folders-placement.test.ts › gives a contested path to a placed item before an unplaced one, and to a file already there before a new one`, `device/folders-placement.test.ts › gives a path two Macs made a file at to the item placed there first, the same on every Mac`, `device/folders-contract-extra-c.test.ts › orders equal-time placement collisions by edge ID`.
 
