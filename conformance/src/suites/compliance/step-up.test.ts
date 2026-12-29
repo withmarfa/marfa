@@ -1070,14 +1070,15 @@ describe("the check that the new sign-in address answers as this instance", () =
     }
   });
 
-  it("asks a name only at its addresses outside the machine's own IPv6 network for a caller that could not make the move, and answers needs_recent_sign_in where none is left", async () => {
+  it("asks a name only at its addresses outside the machine's own IPv6 network for a caller that could not make the move, and answers needs_recent_sign_in where none is left or the check does not pass there", async () => {
     const asked = { own: 0, outside: 0 };
+    let answersAs: string = randomUUID();
     const counting =
       (which: keyof typeof asked): RequestListener =>
       (_, response) => {
         asked[which] += 1;
         response.writeHead(200, { "content-type": "application/json" });
-        response.end(JSON.stringify({ instance_id: randomUUID() }));
+        response.end(JSON.stringify({ instance_id: answersAs }));
       };
     const own = await stand(counting("own"));
     const { port } = new URL(own.origin);
@@ -1099,26 +1100,30 @@ describe("the check that the new sign-in address answers as this instance", () =
       );
       return checked.body.sign_in_address_check;
     };
-    const answered = { passed: false, reason: "not_this_instance" };
+    const unknown = { passed: null, reason: "needs_recent_sign_in" };
     try {
       await server.setFault(`resolve:localhost=${OWN}>127.0.0.1`);
       // The witness: the address is asked while no interface is in its prefix.
       await server.setFault("interfaces=2a00:1450:4009:90b::5/64");
-      expect(await check()).toEqual(answered);
+      expect(await check()).toEqual({
+        passed: false,
+        reason: "not_this_instance",
+      });
       expect(asked).toEqual({ own: 1, outside: 0 });
 
       await server.setFault("interfaces=2a00:1450:4009:80b::5/64");
-      expect(await check()).toEqual({
-        passed: null,
-        reason: "needs_recent_sign_in",
-      });
+      expect(await check()).toEqual(unknown);
       expect(asked).toEqual({ own: 1, outside: 0 });
 
       await server.setFault(
         `resolve:localhost=${OWN}>127.0.0.1,93.184.216.34>::1`,
       );
-      expect(await check()).toEqual(answered);
+      expect(await check()).toEqual(unknown);
       expect(asked).toEqual({ own: 1, outside: 1 });
+
+      answersAs = (await call(key, "GET", "/")).body.instance_id as string;
+      expect(await check()).toEqual({ passed: true });
+      expect(asked).toEqual({ own: 1, outside: 2 });
     } finally {
       await server.clearFault();
       await Promise.all([fold(own.server), fold(outside.server)]);
@@ -1164,8 +1169,8 @@ describe("the check that the new sign-in address answers as this instance", () =
         `resolve:localhost=93.184.216.34>::1,${OWN}>127.0.0.1`,
       );
       expect(await check(key, to)).toEqual({
-        passed: false,
-        reason: "unreachable",
+        passed: null,
+        reason: "needs_recent_sign_in",
       });
       expect(await check(access, to)).toEqual({ passed: true });
       const moved = await call(access, "PATCH", "/config", {

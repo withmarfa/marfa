@@ -4223,7 +4223,7 @@ When a key holding `config.manage` sends `POST /config/address-check` with `sign
 
 ### `instance/address-check-instance`
 
-When the server asks the new sign-in address in an address check, the server MUST answer `sign_in_address_check` with `passed` set to `true` when the address passes the check `instance/sign-in-address-check-passed` states, and otherwise `passed` set to `false` with the `reason` that `instance/sign-in-address-check-reason` and `instance/sign-in-address-check-private` give.
+When the server asks the new sign-in address in an address check, the server MUST answer `sign_in_address_check` with `passed` set to `true` when the address passes the check `instance/sign-in-address-check-passed` states, and otherwise, unless `instance/address-check-private-reason` gives the answer, `passed` set to `false` with the `reason` that `instance/sign-in-address-check-reason` and `instance/sign-in-address-check-private` give.
 
 **Reason:** an app shows the person whether the address reaches this instance before it asks them to confirm a move that ends every sign-in.
 
@@ -4235,21 +4235,23 @@ Where `allow_private_addresses` is `false`, if a caller that neither `keys-and-o
 
 **Reason:** the server asks an address on the loopback or a private network only for a caller who could move the sign-in address there.
 
-**Tests:** `compliance/step-up.test.ts › sends no request to an address that is not public for a caller that could not make the move, and answers needs_recent_sign_in, while an app whose owner signed in just now has it asked`, `compliance/step-up.test.ts › asks a name only at its addresses outside the machine's own IPv6 network for a caller that could not make the move, and answers needs_recent_sign_in where none is left`.
+**Tests:** `compliance/step-up.test.ts › sends no request to an address that is not public for a caller that could not make the move, and answers needs_recent_sign_in, while an app whose owner signed in just now has it asked`, `compliance/step-up.test.ts › asks a name only at its addresses outside the machine's own IPv6 network for a caller that could not make the move, and answers needs_recent_sign_in where none is left or the check does not pass there`.
 
 ### `instance/address-check-own-unasked`
 
 Where `allow_private_addresses` is `false`, if a caller that neither `keys-and-oauth/step-up-recent` nor `keys-and-oauth/step-up-socket` admits sends `POST /config/address-check` with a new sign-in address whose name resolves to addresses that `events/address-own-network` counts as not public and to others that are public, then the server MUST send its request to the others alone.
 
-**Tests:** `compliance/step-up.test.ts › asks a name only at its addresses outside the machine's own IPv6 network for a caller that could not make the move, and answers needs_recent_sign_in where none is left`.
+**Reason:** the server asks an address in its machine's own IPv6 network only for a caller who could move the sign-in address there.
+
+**Tests:** `compliance/step-up.test.ts › asks a name only at its addresses outside the machine's own IPv6 network for a caller that could not make the move, and answers needs_recent_sign_in where none is left or the check does not pass there`.
 
 ### `instance/address-check-private-reason`
 
-When the server does not ask a new sign-in address in an address check, as `instance/address-check-private-unasked` states, the server MUST answer `sign_in_address_check` with `passed` set to `null` and `reason` set to `needs_recent_sign_in`.
+When the server does not ask a new sign-in address in an address check, as `instance/address-check-private-unasked` states, or asks it at some of its addresses alone, as `instance/address-check-own-unasked` states, and it does not pass the check there, the server MUST answer `sign_in_address_check` with `passed` set to `null` and `reason` set to `needs_recent_sign_in`.
 
-**Reason:** the app tells the person to sign in again before the address can be checked, since the move itself would ask the same.
+**Reason:** the app tells the person to sign in again before the address can be checked, since the move itself would ask the same. An address the server did not ask may be the one where this instance answers, so a failure at the others does not show that the move would fail.
 
-**Tests:** `compliance/step-up.test.ts › sends no request to an address that is not public for a caller that could not make the move, and answers needs_recent_sign_in, while an app whose owner signed in just now has it asked`, `compliance/step-up.test.ts › asks a name only at its addresses outside the machine's own IPv6 network for a caller that could not make the move, and answers needs_recent_sign_in where none is left`.
+**Tests:** `compliance/step-up.test.ts › sends no request to an address that is not public for a caller that could not make the move, and answers needs_recent_sign_in, while an app whose owner signed in just now has it asked`, `compliance/step-up.test.ts › asks a name only at its addresses outside the machine's own IPv6 network for a caller that could not make the move, and answers needs_recent_sign_in where none is left or the check does not pass there`.
 
 ### `instance/address-check-writes-nothing`
 
