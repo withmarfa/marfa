@@ -90,7 +90,7 @@ impl Reason {
                     .to_string()
             }
             Reason::Timeout => "The host took too long to send the file.".to_string(),
-            Reason::Unreachable => "The host could not be reached, or stopped before the whole file arrived."
+            Reason::Unreachable => "The server could not reach the host, or could not read a whole file from it."
                 .to_string(),
             Reason::TooLarge => "The file is larger than this instance fetches.".to_string(),
             Reason::Encoded => {
