@@ -98,9 +98,15 @@ async function displays(ids: string[]): Promise<Map<string, Display>> {
 const displayOf = async (id: string): Promise<Display> =>
   (await done("GET", `/items/${id}?include=display`)).item.display;
 
+// A type of its own for each run of a test, so a second run registers it again.
+const freshType = (name: string) => `user.${name}-${randomUUID().slice(0, 8)}`;
+
 describe("the shared cases", () => {
-  it("names and previews every shared case and part as a device does, null included", async () => {
+  beforeAll(async () => {
     for (const type of SHARED.types) await done("POST", "/types", type);
+  });
+
+  it("names and previews every shared case and part as a device does, null included", async () => {
     expect(SHARED.cases.length).toBeGreaterThan(0);
     expect(SHARED.parts.length).toBeGreaterThan(0);
     const expected = new Map<string, [string, Display]>();
@@ -364,29 +370,31 @@ describe("untidy items", () => {
   });
 
   it("answers null for a body that is not a string", async () => {
+    const type = freshType("odd");
     await done("POST", "/types", {
-      id: "user.odd",
+      id: type,
       fields: { body: { type: "number" }, title: { type: "string" } },
     });
-    const odd = await made("user.odd", { body: 7 });
-    const titled = await made("user.odd", { body: 7, title: "Seven" });
+    const odd = await made(type, { body: 7 });
+    const titled = await made(type, { body: 7, title: "Seven" });
     expect(await displayOf(odd)).toEqual({ name: null, preview: null });
     expect(await displayOf(titled)).toEqual({ name: "Seven", preview: null });
   });
 
   it("names an item whose type is gone by the fields any type falls back on", async () => {
+    const type = freshType("gone");
     await done("POST", "/types", {
-      id: "user.gone",
+      id: type,
       fields: { heading: { type: "string" }, body: { type: "string" } },
       display_hints: { title_field: "heading" },
     });
-    const left = await made("user.gone", {
+    const left = await made(type, {
       heading: "Its heading",
       body: "# Its body\nThe rest",
     });
     expect((await displayOf(left)).name).toBe("Its heading");
-    const { revision } = await done("GET", "/types/user.gone");
-    await done("DELETE", `/types/user.gone?force=true&revision=${revision}`);
+    const { revision } = await done("GET", `/types/${type}`);
+    await done("DELETE", `/types/${type}?force=true&revision=${revision}`);
     expect(await displayOf(left)).toEqual({
       name: "Its body",
       preview: "The rest",
@@ -396,16 +404,17 @@ describe("untidy items", () => {
 
 it("ends a page of 200 items where the display it adds fills the page's bytes, and leaves out none", async () => {
   const smile = "😀";
-  const path = "/items?type=user.long&limit=200&include=edges,metadata";
+  const type = freshType("long");
+  const path = `/items?type=${type}&limit=200&include=edges,metadata`;
   await done("POST", "/types", {
-    id: "user.long",
+    id: type,
     fields: { title: { type: "string" }, body: { type: "string" } },
   });
   const properties = (letters: number) => ({
     title: smile.repeat(120),
     body: smile.repeat(240) + "a".repeat(letters),
   });
-  const probe = await made("user.long", properties(0));
+  const probe = await made(type, properties(0));
   const { data } = await done("GET", path);
   const bare = Buffer.byteLength(JSON.stringify(data[0]));
   await done("DELETE", `/items/${probe}`);
@@ -415,7 +424,7 @@ it("ends a page of 200 items where the display it adds fills the page's bytes, a
   for (let at = 0; at < 4; at++)
     await done("POST", "/items/bulk", {
       items: Array.from({ length: 50 }, () => ({
-        type: "user.long",
+        type,
         properties: properties(letters),
       })),
     });
