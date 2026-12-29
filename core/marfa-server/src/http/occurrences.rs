@@ -7,7 +7,7 @@ use marfa_rules::time;
 
 use super::answer::{Answer, sliced_answer};
 use super::items::invalid_field;
-use super::listing::Params;
+use super::listing::{Params, display_only};
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::occurrences::{self, MAX_WINDOW_DAYS, Window};
@@ -57,11 +57,12 @@ fn window_of(params: &Params) -> Result<Window> {
         from,
         to,
         type_filter: type_of(params)?,
+        include: display_only(params)?,
     })
 }
 
 pub async fn list(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
-    let params = Params::read(&uri, &["from", "to", "type"], false)?;
+    let params = Params::read(&uri, &["from", "to", "type", "include"], false)?;
     let window = window_of(&params)?;
     let answer = occurrences::read(&app, &caller, window).await?;
     Ok(sliced_answer(answer))

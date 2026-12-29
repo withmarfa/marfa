@@ -364,6 +364,7 @@ fn blob_doors() -> Routes {
     Doors::new()
         .route("/restore", post(restore::restore))
         .route("/blobs", post(blobs::upload))
+        .route("/blobs/fetch", post(blobs::upload_from_address))
         .route("/blobs/stores", get(blobs::stores))
         .route("/blobs/orphans", get(blobs::orphans))
         .route("/blobs/{hash}", get(blobs::download).head(blobs::head))

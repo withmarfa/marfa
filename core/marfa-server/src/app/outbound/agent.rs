@@ -1,6 +1,7 @@
 //! Every `ureq` agent the server builds, from one `Policy`.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use ureq::Agent;
@@ -16,6 +17,7 @@ use ureq::unversioned::transport::{Connector, DefaultConnector, NextTimeout};
 use url::Url;
 
 use super::Lookup;
+use super::unsaid::{Unsaid, noting};
 use crate::app::faults::Faults;
 
 pub struct Policy {
@@ -57,6 +59,11 @@ pub fn agent(policy: Policy) -> Agent {
     assemble(policy, marfa_tls::for_ureq(), DefaultConnector::default())
 }
 
+pub fn agent_noting(policy: Policy, unsaid: Arc<Unsaid>) -> Agent {
+    let connector = noting(DefaultConnector::default(), unsaid);
+    assemble(policy, marfa_tls::for_ureq(), connector)
+}
+
 #[cfg(any(test, feature = "test-hooks"))]
 pub enum Trust {
     #[cfg(test)]
@@ -90,7 +97,7 @@ pub fn agent_trusting(policy: Policy, trust: Trust) -> Result<Agent, ureq::Error
     clippy::disallowed_methods,
     reason = "app::outbound builds every outbound client"
 )]
-fn assemble(policy: Policy, tls: TlsConfig, connector: impl Connector) -> Agent {
+pub(super) fn assemble(policy: Policy, tls: TlsConfig, connector: impl Connector) -> Agent {
     let config = Agent::config_builder()
         .tls_config(tls)
         .https_only(policy.https_only)

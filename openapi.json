@@ -668,6 +668,16 @@
               }
             ],
             "description": "The sign-in that last changed the item's lifecycle state, named as it was then. `null` if the item has never moved, a server job moved it, or its last move predates this field. Present only where `include` names `writer`."
+          },
+          "display": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ItemDisplay"
+              },
+              {
+                "description": "The item's name and preview, worked out when Marfa answers. Present only where `include` names `display`."
+              }
+            ]
           }
         },
         "required": [
@@ -1077,7 +1087,7 @@
           },
           "name_from_body": {
             "type": "boolean",
-            "description": "Whether an item with no title is named by the first line of its body. `false` where the body is not a name, such as a highlight's passage: such an item is named after what it comes from, or `Untitled`. Defaults to `true`."
+            "description": "Whether an item with no title is named by the first line of its body. `false` where the body is not a name, such as a highlight's passage: such an item is named after what it comes from, or not at all. Defaults to `true`."
           },
           "icon": {
             "type": "string",
@@ -2155,6 +2165,34 @@
           }
         ],
         "description": "A trashed item’s summary and recorded deletion identity."
+      },
+      "ItemDisplay": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 120,
+            "description": "The item's name as plain text: its title, else the item it comments on, is attached to or is an excerpt of, else the first line of its text, else its filename or address. `null` if nothing names it, so choose your own placeholder.",
+            "example": "Comment On Kitchen plan"
+          },
+          "preview": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 240,
+            "description": "The start of the item's text without its Markdown, leaving out the headings it starts with and the line `name` came from. `null` if nothing is left.",
+            "example": "Move the sink under the window."
+          }
+        },
+        "required": [
+          "name",
+          "preview"
+        ],
+        "description": "An item's display is the name and preview to show for it in a list."
       },
       "ItemSummary": {
         "type": "object",
@@ -10173,24 +10211,24 @@
             "default": 0,
             "description": "The most event-stream viewers one server serves at once. `0` sets no limit."
           },
-          "mcp_fetch_enabled": {
+          "file_fetch_enabled": {
             "type": "boolean",
             "default": true,
-            "description": "`true` if MCP tools fetch a file from a web address, or a file a chat attached, to save it. When `false`, a tool asked to fetch one is refused."
+            "description": "`true` if Marfa fetches a file from a web address to save it, for `POST /blobs/fetch` or an MCP tool. When `false`, it refuses to."
           },
-          "mcp_fetch_max_bytes": {
+          "file_fetch_max_bytes": {
             "type": "integer",
             "minimum": 1,
             "maximum": 1099511627776,
             "default": 52428800,
-            "description": "The largest file an MCP tool fetches from a web address to save, in bytes. Marfa refuses a larger file and stores nothing."
+            "description": "The largest file Marfa fetches from a web address, in bytes. It refuses a larger file and stores nothing. A file you upload has no such limit."
           },
-          "mcp_fetch_timeout_seconds": {
+          "file_fetch_timeout_seconds": {
             "type": "integer",
             "minimum": 1,
             "maximum": 3600,
             "default": 60,
-            "description": "How long an MCP tool's fetch of a file from a web address may take, from connecting to the last byte, in seconds."
+            "description": "How long Marfa's fetch of a file from a web address may take, from the first lookup to the last byte, in seconds."
           },
           "inbound_max_bytes": {
             "type": "integer",
@@ -20645,6 +20683,42 @@
           "error"
         ],
         "description": "An error response."
+      },
+      "FileNotFetchedOrInstanceChangedRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "file_not_fetched",
+                  "instance_changed"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
       }
     },
     "parameters": {},
@@ -21302,7 +21376,7 @@
           "Items"
         ],
         "summary": "List items",
-        "description": "Returns a page of the items you can read that match the filters. Hidden items (`system.*` and `app.*`) are left out unless you ask for them with `include=hidden`. Use `include` to add edges, metadata or extensions to each item.",
+        "description": "Returns a page of the items you can read that match the filters. Hidden items (`system.*` and `app.*`) are left out unless you ask for them with `include=hidden`. Use `include` to add more to each item, such as its edges or metadata.",
         "security": [
           {
             "bearerAuth": []
@@ -21478,10 +21552,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "Comma-separated extras. `edges`, `metadata` and `extensions` add that data to each item. `hidden` also returns `system.*` and `app.*` items, which are left out by default; a type filter naming one does the same."
+              "description": "Comma-separated extras. `edges`, `metadata` and `extensions` add that data to each item, and `display` its name and preview. `hidden` also returns `system.*` and `app.*` items, as does a type filter naming one."
             },
             "required": false,
-            "description": "Comma-separated extras. `edges`, `metadata` and `extensions` add that data to each item. `hidden` also returns `system.*` and `app.*` items, which are left out by default; a type filter naming one does the same.",
+            "description": "Comma-separated extras. `edges`, `metadata` and `extensions` add that data to each item, and `display` its name and preview. `hidden` also returns `system.*` and `app.*` items, as does a type filter naming one.",
             "name": "include",
             "in": "query"
           },
@@ -21807,10 +21881,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at edges' other ends. `reading` says what became of a file. `versions` adds a first page of readable snapshots, oldest first. `writer` adds `writer` and `state_writer`."
+              "description": "Comma-separated extras: `backrefs` (inbound edges), `display` (name and preview), `neighbors` (items at edges' other ends), `reading` (what became of a file), `versions` (first page, oldest first) and `writer` (`writer` and `state_writer`)."
             },
             "required": false,
-            "description": "Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at edges' other ends. `reading` says what became of a file. `versions` adds a first page of readable snapshots, oldest first. `writer` adds `writer` and `state_writer`.",
+            "description": "Comma-separated extras: `backrefs` (inbound edges), `display` (name and preview), `neighbors` (items at edges' other ends), `reading` (what became of a file), `versions` (first page, oldest first) and `writer` (`writer` and `state_writer`).",
             "name": "include",
             "in": "query"
           },
@@ -25940,10 +26014,11 @@
                     "items": {
                       "type": "string",
                       "enum": [
-                        "edges"
+                        "edges",
+                        "display"
                       ]
                     },
-                    "description": "`edges` adds each item's outbound edges, as `GET /items?include=edges` does."
+                    "description": "`edges` adds each item's outbound edges, as `GET /items?include=edges` does. `display` adds its name and preview."
                   }
                 },
                 "required": [
@@ -26031,7 +26106,7 @@
             }
           },
           "400": {
-            "description": "- `missing_required_field`: `type` is missing.\n- `validation_error`: `type` is malformed, or the body doesn't name exactly one selector, or has more than 500 values, an empty value, an undeclared key, or `links` for a type with no `link_field`.\n- `unknown_type`: `type` isn't registered.\n- `invalid_id`: an ID in `ids` is malformed.",
+            "description": "- `missing_required_field`: `type` is missing.\n- `validation_error`: `type` or `include` is invalid, or the body doesn't name exactly one selector, or has more than 500 values, an empty value, an undeclared key, or `links` for a type with no `link_field`.\n- `unknown_type`: `type` isn't registered.\n- `invalid_id`: an ID in `ids` is malformed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27444,10 +27519,11 @@
                         "metadata",
                         "extensions",
                         "writer",
-                        "hidden"
+                        "hidden",
+                        "display"
                       ]
                     },
-                    "description": "`edges`, `metadata` and `extensions` add that data to each item. `writer` adds each item's current version `writer` and `state_writer`. `hidden` also returns `system.*` and `app.*` items, which are left out by default."
+                    "description": "`edges`, `metadata` and `extensions` add that data to each item, and `display` its name and preview. `writer` adds each item's current version `writer` and `state_writer`. `hidden` also returns `system.*` and `app.*` items."
                   }
                 },
                 "required": [
@@ -29476,6 +29552,16 @@
             "description": "Only return events of this type, or of the event types a wildcard matches. Names one type.",
             "name": "type",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated extras. `display` adds each item's name and preview."
+            },
+            "required": false,
+            "description": "Comma-separated extras. `display` adds each item's name and preview.",
+            "name": "include",
+            "in": "query"
           }
         ],
         "responses": {
@@ -29573,7 +29659,7 @@
             }
           },
           "400": {
-            "description": "- `missing_required_field`: `from` or `to` is missing.\n- `unknown_type`: `type` isn't registered.\n- `validation_error`: a time is unreadable, `to` isn't after `from`, the window is over 400 days, `type` is malformed, or the window holds more than 5,000 occurrences. Then `details` has `max_occurrences`, or `max_days` for the window.",
+            "description": "- `missing_required_field`: `from` or `to` is missing.\n- `unknown_type`: `type` isn't registered.\n- `validation_error`: a time is unreadable, `to` isn't after `from`, the window is over 400 days, `type` or `include` is invalid, or the window holds more than 5,000 occurrences. Then `details` has `max_occurrences`, or `max_days` for the window.",
             "content": {
               "application/json": {
                 "schema": {
@@ -42583,10 +42669,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "Comma-separated extras. `hidden` also returns `system.*` and `app.*` items, which are left out by default. A type filter naming one does the same."
+              "description": "Comma-separated extras. `display` adds each item's name and preview. `hidden` also returns `system.*` and `app.*` items, which are left out by default. A type filter naming one does the same."
             },
             "required": false,
-            "description": "Comma-separated extras. `hidden` also returns `system.*` and `app.*` items, which are left out by default. A type filter naming one does the same.",
+            "description": "Comma-separated extras. `display` adds each item's name and preview. `hidden` also returns `system.*` and `app.*` items, which are left out by default. A type filter naming one does the same.",
             "name": "include",
             "in": "query"
           },
@@ -57174,6 +57260,341 @@
         "x-marfa-local-command": true
       }
     },
+    "/blobs/fetch": {
+      "post": {
+        "operationId": "fetchBlob",
+        "tags": [
+          "Blobs"
+        ],
+        "summary": "Fetch a blob from an address",
+        "description": "Fetches a file from a public web address and stores it as a blob. Marfa follows up to five redirects. The `file_fetch_` settings bound the size and the time. Each credential can run two fetches at once and ask for 30 in a rate-limit window.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "description": "The address of the file: an absolute `http` or `https` URL on the public internet, with no user name or password, and at most 65,000 characters.",
+                    "example": "https://www.example.com/files/minutes.pdf"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Returns the blob's `hash`, `mime_type` and `size_bytes`, and `filename` if the host names the file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "hash": {
+                      "type": "string",
+                      "description": "The blob's hash: `sha256:` and 64 hexadecimal characters."
+                    },
+                    "mime_type": {
+                      "type": "string",
+                      "description": "The MIME type Marfa serves the blob with: the host's `Content-Type` without parameters, or `application/octet-stream` if it sends none. If Marfa already held these bytes, the type of their first upload."
+                    },
+                    "size_bytes": {
+                      "type": "number",
+                      "description": "The blob's size in bytes."
+                    },
+                    "filename": {
+                      "type": "string",
+                      "description": "The name the host gives the file in `Content-Disposition`, without any folder. Absent if the host names none."
+                    }
+                  },
+                  "required": [
+                    "hash",
+                    "mime_type",
+                    "size_bytes"
+                  ]
+                },
+                "example": {
+                  "hash": "sha256:3c560b4bf3ab13ccefa449c14ff8c7d8ea94a27bd827db9451e9bead83c2db1a",
+                  "mime_type": "application/pdf",
+                  "size_bytes": 48213,
+                  "filename": "minutes.pdf"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "400": {
+            "description": "- `missing_required_field`: `url` is missing.\n- `validation_error`: `url` is not an absolute `http` or `https` URL, has a user name or password, or is longer than 65,000 characters (`details.field` is `url`), or the body has a field this endpoint doesn't take.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissingRequiredFieldOrValidationErrorRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "403": {
+            "description": "- `type_not_permitted`: your credential has no write on any registered type. Marfa refuses the request before it connects to the address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeNotPermittedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request body didn't arrive whole within 180 seconds. Nothing changed, and Marfa closed the connection. Send the request again. A body larger than about 21 MiB can't arrive in that time over a 1 Mbit/s link, so send it in smaller requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestTimeoutRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "409": {
+            "description": "- `file_not_fetched`: Marfa didn't get the file and stores nothing. `details.reason` says why: `not_public`, `redirect`, `timeout`, `unreachable`, `too_large`, `encoded`, `empty`, `status` (with `details.status`), `busy`, `disabled` or `stopped`.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileNotFetchedOrInstanceChangedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "412": {
+            "description": "`contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractMismatchRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "413": {
+            "description": "`request_too_large`: the request body is larger than this instance accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestTooLargeRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalErrorRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          },
+          "503": {
+            "description": "- `blob_store_unavailable`: a store hasn't finished an earlier write or delete of these bytes, so Marfa can't place them yet. Marfa stores nothing. Try again later.\n- `write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlobStoreUnavailableOrWriteContentionRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "507": {
+            "description": "`insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsufficientStorageRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Marfa-Instance-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "The ID of the instance you expect, as `GET /` returns it. If another instance answers at this address, Marfa returns `409 instance_changed` and doesn't write. Leave it out to send the request to whichever instance answers."
+          }
+        ],
+        "x-marfa-local-command": true
+      }
+    },
     "/blobs/{hash}": {
       "get": {
         "operationId": "downloadBlob",
@@ -65142,6 +65563,16 @@
             "description": "The `next_cursor` from the previous page. Leave it out to get the first page.",
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated extras. `display` adds each item's name and preview."
+            },
+            "required": false,
+            "description": "Comma-separated extras. `display` adds each item's name and preview.",
+            "name": "include",
+            "in": "query"
           }
         ],
         "responses": {
@@ -65221,7 +65652,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: `limit` is out of range, `cursor` came from another view or an earlier version of it, or the view holds a setting that can't be listed.\n- `invalid_id`: the ID is invalid.\n- `invalid_transition`: the view is revoked.",
+            "description": "- `validation_error`: `limit` is out of range, `include` names an unknown extra, `cursor` came from another view or an earlier version of it, or the view holds a setting that can't be listed.\n- `invalid_id`: the ID is invalid.\n- `invalid_transition`: the view is revoked.",
             "content": {
               "application/json": {
                 "schema": {
@@ -84995,24 +85426,24 @@
                     "default": 0,
                     "description": "The most event-stream viewers one server serves at once. `0` sets no limit. Absent: the server's default applies."
                   },
-                  "mcp_fetch_enabled": {
+                  "file_fetch_enabled": {
                     "type": "boolean",
                     "default": true,
-                    "description": "`true` if MCP tools fetch a file from a web address, or a file a chat attached, to save it. When `false`, a tool asked to fetch one is refused. Absent: the server's default applies."
+                    "description": "`true` if Marfa fetches a file from a web address to save it, for `POST /blobs/fetch` or an MCP tool. When `false`, it refuses to. Absent: the server's default applies."
                   },
-                  "mcp_fetch_max_bytes": {
+                  "file_fetch_max_bytes": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 1099511627776,
                     "default": 52428800,
-                    "description": "The largest file an MCP tool fetches from a web address to save, in bytes. Marfa refuses a larger file and stores nothing. Absent: the server's default applies."
+                    "description": "The largest file Marfa fetches from a web address, in bytes. It refuses a larger file and stores nothing. A file you upload has no such limit. Absent: the server's default applies."
                   },
-                  "mcp_fetch_timeout_seconds": {
+                  "file_fetch_timeout_seconds": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3600,
                     "default": 60,
-                    "description": "How long an MCP tool's fetch of a file from a web address may take, from connecting to the last byte, in seconds. Absent: the server's default applies."
+                    "description": "How long Marfa's fetch of a file from a web address may take, from the first lookup to the last byte, in seconds. Absent: the server's default applies."
                   },
                   "inbound_max_bytes": {
                     "type": "integer",
@@ -86030,15 +86461,15 @@
                     "default": 0,
                     "description": "The most event-stream viewers one server serves at once. `0` sets no limit. `null` removes it, so the server's default applies."
                   },
-                  "mcp_fetch_enabled": {
+                  "file_fetch_enabled": {
                     "type": [
                       "boolean",
                       "null"
                     ],
                     "default": true,
-                    "description": "`true` if MCP tools fetch a file from a web address, or a file a chat attached, to save it. When `false`, a tool asked to fetch one is refused. `null` removes it, so the server's default applies."
+                    "description": "`true` if Marfa fetches a file from a web address to save it, for `POST /blobs/fetch` or an MCP tool. When `false`, it refuses to. `null` removes it, so the server's default applies."
                   },
-                  "mcp_fetch_max_bytes": {
+                  "file_fetch_max_bytes": {
                     "type": [
                       "integer",
                       "null"
@@ -86046,9 +86477,9 @@
                     "minimum": 1,
                     "maximum": 1099511627776,
                     "default": 52428800,
-                    "description": "The largest file an MCP tool fetches from a web address to save, in bytes. Marfa refuses a larger file and stores nothing. `null` removes it, so the server's default applies."
+                    "description": "The largest file Marfa fetches from a web address, in bytes. It refuses a larger file and stores nothing. A file you upload has no such limit. `null` removes it, so the server's default applies."
                   },
-                  "mcp_fetch_timeout_seconds": {
+                  "file_fetch_timeout_seconds": {
                     "type": [
                       "integer",
                       "null"
@@ -86056,7 +86487,7 @@
                     "minimum": 1,
                     "maximum": 3600,
                     "default": 60,
-                    "description": "How long an MCP tool's fetch of a file from a web address may take, from connecting to the last byte, in seconds. `null` removes it, so the server's default applies."
+                    "description": "How long Marfa's fetch of a file from a web address may take, from the first lookup to the last byte, in seconds. `null` removes it, so the server's default applies."
                   },
                   "inbound_max_bytes": {
                     "type": [
@@ -93213,6 +93644,7 @@
       "description": "Bytes stored by content hash, and the stores that hold them.",
       "x-operation-order": [
         "uploadBlob",
+        "fetchBlob",
         "downloadBlob",
         "checkBlob",
         "getBlobUrl",

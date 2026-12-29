@@ -2386,15 +2386,15 @@ Where the instance does not allow private addresses, if a name resolves to addre
 
 Where the instance does not allow private addresses, if every address a name resolves to is one that `events/address-own-network` counts as not public, then the server MUST treat the name as resolving to an address that is not public.
 
-**Tests:** `compliance/webhook-addresses.test.ts › delivers to a name only at its addresses outside the machine's own IPv6 network, and sends nothing where none is left`, `compliance/mcp-scripted.test.ts › refuses a file at a name with only an address in the machine's own IPv6 network, with reason not_public and without connecting`.
+**Tests:** `compliance/webhook-addresses.test.ts › delivers to a name only at its addresses outside the machine's own IPv6 network, and sends nothing where none is left`, `compliance/blob-fetch.test.ts › fetches from a name, and follows a redirect to one, only at an address outside the machine's own IPv6 network`.
 
 ### `events/address-always-judged`
 
-When the server fetches a file that `marfa_create` names or a client ID metadata document, the server MUST judge the address as it does where the instance does not allow private addresses, whatever `allow_private_addresses` says.
+When the server fetches a file from an address that a caller names or a redirect leads to, or a client ID metadata document, the server MUST judge the address as it does where the instance does not allow private addresses, whatever `allow_private_addresses` says.
 
 **Reason:** the setting lets an owner have the server send to receivers on their own network, and gives no reason to fetch what a caller or a page names from there.
 
-**Tests:** `compliance/mcp-scripted.test.ts › refuses a file at a name with only an address in the machine's own IPv6 network, with reason not_public and without connecting`, `compliance/client-document-limits.test.ts › is refused with 400 invalid_client while allow_private_addresses is true, and accepted while no interface is in that prefix`.
+**Tests:** `compliance/blob-fetch.test.ts › fetches from a name, and follows a redirect to one, only at an address outside the machine's own IPv6 network`, `compliance/client-document-limits.test.ts › is refused with 400 invalid_client while allow_private_addresses is true, and accepted while no interface is in that prefix`.
 
 ### `events/address-update`
 
@@ -2607,7 +2607,7 @@ Each entry names what it records in `action`. The first table gives the `action`
 | `export.run`                 | The server accepts an export.                                                   | `data`         |
 | `restore_archive`            | The owner restores an archive.                                                  | `data`         |
 | `blob.upload`                | A caller uploads a blob.                                                        | `data`         |
-| `mcp.file_fetch`             | An MCP tool fetches a file from an address.                                     | `data`         |
+| `blob.fetch`                 | A caller, or an MCP tool, asks for a file from a web address, fetched or not.   | `data`         |
 | `items.bulk_action`          | A bulk action is queued.                                                        | `data`         |
 | `items.bulk_action.chunk`    | A bulk action commits a chunk.                                                  | `data`         |
 | `items.bulk_action.cancel`   | A queued bulk action is cancelled.                                              | `data`         |
