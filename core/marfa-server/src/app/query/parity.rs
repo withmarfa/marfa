@@ -64,7 +64,7 @@ fn catalog_of(corpus: &Value) -> Catalog {
     catalog
 }
 
-fn selected_ids(db: &Connection, catalog: &Catalog, text: &str, today: &Today) -> Vec<String> {
+fn selected_ids(db: &Connection, catalog: &Catalog, text: &str) -> Vec<String> {
     let reach = Reach::testing(
         &[
             "acme.task",
@@ -77,7 +77,7 @@ fn selected_ids(db: &Connection, catalog: &Catalog, text: &str, today: &Today) -
         &[],
     );
     let ask = Ask {
-        filter: Some(Filter::read(text.to_string(), today).unwrap()),
+        filter: Some(Filter::read(text.to_string(), &Today::on(0, Zone::UTC)).unwrap()),
         ..Ask::default()
     };
     let selected = selection(&reach, &ask, catalog, false).unwrap();
@@ -102,7 +102,7 @@ fn the_filters_both_sides_share_select_the_ids_the_working_copy_selects() {
     for case in corpus["filters"].as_array().unwrap() {
         let text = case["filter"].as_str().unwrap();
         assert_eq!(
-            json!(selected_ids(&db, &catalog, text, &Today::on(0, Zone::UTC))),
+            json!(selected_ids(&db, &catalog, text)),
             case["ids"],
             "{text}"
         );
@@ -118,7 +118,7 @@ fn the_ordered_items_are_filtered_and_sorted_as_the_working_copy_does() {
     for case in ordered["filters"].as_array().unwrap() {
         let text = case["filter"].as_str().unwrap();
         assert_eq!(
-            json!(selected_ids(&db, &catalog, text, &Today::on(0, Zone::UTC))),
+            json!(selected_ids(&db, &catalog, text)),
             case["ids"],
             "{text}"
         );
