@@ -52,13 +52,10 @@ const NOTES: WireItemOptions[] = ["Kept", "Archived", "Older"].map(
 );
 const ARCHIVED = ["Archive/Archived.md", "Archive/Older.md"];
 
-async function synced(
-  label: string,
-  settings: Record<string, unknown> = {},
-): Promise<FolderHarness> {
+async function synced(label: string): Promise<FolderHarness> {
   edges = new EdgeDoor();
   harness = await folderHarness(label, {
-    settings: { query: { types: ["core.note"] }, ...settings },
+    settings: { query: { types: ["core.note"] } },
     items: { "core.note": NOTES.map((item) => ({ item })) },
     events: [edges.stream()],
   });
@@ -88,7 +85,7 @@ async function sweptTwice(h: FolderHarness) {
 }
 
 interface Disk {
-  attach(at?: string, disk?: string): void;
+  attach(at?: string): void;
   detach(at?: string): void;
   mount: string;
 }
@@ -96,22 +93,20 @@ interface Disk {
 // With the archived notes moved onto it.
 function diskAtArchive(h: FolderHarness): Disk {
   const mount = join(h.dir, "Archive");
-  const image = (disk: string) => `${h.dir}-${disk}.sparseimage`;
+  const image = `${h.dir}.sparseimage`;
   const hdiutil = (...args: string[]) => {
     const ran = spawnSync("hdiutil", args);
     expect(ran.status, String(ran.stderr)).toBe(0);
   };
-  const attach = (at = mount, disk = "own") => {
-    if (!existsSync(image(disk))) {
-      hdiutil(
-        ...["create", "-size", "64m", "-type", "SPARSE", "-fs", "APFS"],
-        ...["-volname", `conformance-${disk}`, image(disk)],
-      );
-    }
+  const attach = (at = mount) => {
     mkdirSync(at, { recursive: true });
-    hdiutil("attach", image(disk), "-mountpoint", at, "-nobrowse");
+    hdiutil("attach", image, "-mountpoint", at, "-nobrowse");
     detachImageAtCleanup(at);
   };
+  hdiutil(
+    ...["create", "-size", "64m", "-type", "SPARSE", "-fs", "APFS"],
+    ...["-volname", "conformance", image],
+  );
   attach();
   for (const path of ARCHIVED) {
     const [, name] = path.split("/");
@@ -252,71 +247,6 @@ describe("files missing from their paths", () => {
       expect(await heldIn(h)).toEqual([]);
       await pastTheGrace();
       expect((await pushed(h)).trashed).toEqual([ARCHIVED[1]]);
-      detach();
-    },
-  );
-
-  it.each([
-    ["their volume", "own"],
-    ["another volume", "other"],
-  ])(
-    "writes the notes of a restored removal back only once %s is mounted at the place of theirs",
-    ON_MACOS,
-    async (_, disk) => {
-      const h = await synced("detached-restored", {
-        removal_threshold: { files: 1, fraction: 0.1 },
-      });
-      const { attach, detach, mount } = diskAtArchive(h);
-      await pushed(h);
-      for (const path of ARCHIVED) rmSync(join(h.dir, path));
-      expect((await pushed(h)).paused).toBe(2);
-      detach();
-      mkdirSync(mount, { recursive: true });
-
-      const away = await h.folder.restore();
-      expect(
-        away.ok && away.value.not_written_back.map((file) => file.path),
-        JSON.stringify(away),
-      ).toEqual(ARCHIVED);
-      await sweptTwice(h);
-      expect(readdirSync(mount), "a note was written below the volume").toEqual(
-        [],
-      );
-
-      attach(mount, disk);
-      await pushed(h);
-      expect(readdirSync(mount)).toEqual(
-        expect.arrayContaining(ARCHIVED.map((path) => path.split("/")[1])),
-      );
-      expect(deletesOf(h.server, idIn(h, ARCHIVED[0]!)!)).toBe(0);
-      detach();
-    },
-  );
-
-  it(
-    "writes the notes kept with write_back again while their volume is away",
-    ON_MACOS,
-    async () => {
-      const h = await synced("detached-written-back");
-      const { attach, detach, mount } = diskAtArchive(h);
-      await pushed(h);
-      const sent = h.server.requests.length;
-      detach();
-      await expectHeld(h);
-
-      const kept = await h.folder.keepHeld(["Archive"], { writeBack: true });
-      expect(kept.ok && kept.value.written_back, JSON.stringify(kept)).toEqual(
-        ARCHIVED,
-      );
-      expect(ARCHIVED.map((path) => existsSync(join(h.dir, path)))).toEqual([
-        true,
-        true,
-      ]);
-      expect((await sweptTwice(h)).unchanged).toBe(NOTES.length);
-
-      // The volume covers what was written with its own files.
-      attach(mount);
-      await expectBack(h, sent);
       detach();
     },
   );

@@ -234,8 +234,6 @@ impl Folder {
                         &tx,
                         &state::Bound {
                             content_hash: super::removal::PUT_BACK.into(),
-                            // The person asks for the file on this computer, so no pull waits for the volume it was on.
-                            volume: state::Volume::Unrecorded,
                             ..bound
                         },
                     )?;

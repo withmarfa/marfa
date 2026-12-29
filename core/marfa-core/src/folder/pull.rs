@@ -928,19 +928,6 @@ impl Folder {
                 report.not_written(NotWritten::Outside, &item.id, &want, reason);
                 continue;
             }
-            // folder-guards/restore-volume-away
-            if let Some(bound) = &bound
-                && bound.content_hash == super::removal::PUT_BACK
-                && let Some(why) = self.covered_later(&want, &bound.volume)
-            {
-                report.not_written(
-                    NotWritten::Unwritten,
-                    &item.id,
-                    &want,
-                    format!("{why}, so the file waits to be written back"),
-                );
-                continue;
-            }
             if !suited(item, &want, &catalog) {
                 report.not_written(
                     NotWritten::Unsuited,

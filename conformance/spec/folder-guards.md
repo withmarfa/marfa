@@ -484,14 +484,6 @@ If a restore of a paused disk removal fails or stops before its pull writes a mi
 
 **Tests:** `device/folders.test.ts › keeps a restore's missing files out of the bin when its pull %s, and writes them when run again`.
 
-### `folder-guards/restore-volume-away`
-
-If a paused disk removal is restored while no volume is mounted at the directory where the volume a missing file was last read on was, then a device MUST NOT write the file back beneath that directory before a volume is mounted there.
-
-**Reason:** a file written meanwhile would lie beneath the volume once that is mounted again.
-
-**Tests:** `device/folders-detached.test.ts › writes the notes of a restored removal back only once %s is mounted at the place of theirs`.
-
 ### `folder-guards/restore-interrupted-retried`
 
 When a restore runs after one that failed or stopped before its pull wrote a missing file back, the folder's query holds that file's item and the pull can fetch its bytes, a device MUST write that file.
