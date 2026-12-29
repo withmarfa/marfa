@@ -1069,6 +1069,24 @@ it("says the folder's server gave no usable answer after a pull or a send-only p
   expect(await line()).toMatch(/not written here$/);
 });
 
+it("does not call the server unavailable for a push that fails on a full disk", async () => {
+  harness = await folderHarness("health-own-failure");
+  const folder = harness;
+  scriptFolderWrites(folder);
+  expect((await folder.folder.push()).ok).toBe(true);
+  writeFileSync(join(folder.dir, "full.md"), "full\n");
+  expect((await folder.folder.scan()).ok).toBe(true);
+  const queued = await folder.folder.device().queue();
+  if (!queued.ok) throw new Error(JSON.stringify(queued));
+  const write = queued.value.find((entry) => entry.verdict === null);
+  const pushed = await withFault(`store-full-at-answer=${write?.id}`, () =>
+    folder.folder.push(),
+  );
+  expect(pushed.ok ? "pushed" : pushed.refusal.code).toBe("storage_full");
+  expect((await statusOf(folder)).unavailable).toBe(false);
+  expect(latest(folder).problems).toEqual([]);
+});
+
 it("refreshes the newest local observation above a restored backup sequence", async () => {
   harness = await folderHarness("health-restored", {
     statusReport: [

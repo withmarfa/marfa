@@ -222,6 +222,28 @@ fn count(value: usize) -> u64 {
     (value as u64).min(MAX_SAFE)
 }
 
+// folder-sync/report-own-failure: a full disk and the like say nothing of the server, so only what is listed here does.
+fn of_the_server(error: &CoreError) -> bool {
+    match error {
+        CoreError::RenewalFailed(cause) | CoreError::RenewalUnsure { cause, .. } => {
+            of_the_server(cause)
+        }
+        CoreError::StreamIncomplete { reason, server } => {
+            server.is_some() || reason == "read_failed"
+        }
+        CoreError::Network(_)
+        | CoreError::ConnectionRefused { .. }
+        | CoreError::Decoding(_)
+        | CoreError::Unauthorized { .. }
+        | CoreError::CopyExpired { .. }
+        | CoreError::RenewalRefused { .. }
+        | CoreError::SignedOut { .. }
+        | CoreError::ContractMismatch { .. }
+        | CoreError::ServerTooOld { .. } => true,
+        error => error.answer().is_some(),
+    }
+}
+
 fn problem_of(flag: &str) -> Option<Code> {
     match flag {
         "removal"
@@ -525,7 +547,7 @@ impl Folder {
             settings_problem,
         } = observing;
         let hydrating = matches!(error, Some(CoreError::HydrationIncomplete));
-        let error = error.filter(|_| !hydrating);
+        let error = error.filter(|error| of_the_server(error));
         let complete = complete && !hydrating;
         let id = elsewhere::store_id(&self.core)?;
         let previous = State::load(&*self.core.conn()?)?.observed;

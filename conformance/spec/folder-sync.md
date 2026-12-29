@@ -1514,6 +1514,12 @@ If the server cannot be reached, or answers a read of a folder's changes with `4
 
 **Tests:** `device/folder-health.test.ts › does not advance last full success after an offline push with an empty queue`, `› reports unavailable while the server answers a read %s`, `› reports unavailable, and not credential_refused, for a read the server answers 403`.
 
+### `folder-sync/report-own-failure`
+
+If a folder sync fails for a reason of the device's own, such as a full disk, then a device MUST NOT report `unavailable` for it.
+
+**Tests:** `device/folder-health.test.ts › does not call the server unavailable for a push that fails on a full disk`.
+
 ### `folder-sync/report-root-gone`
 
 When a pass reports `root_gone`, a device MUST report the problem `root_gone` with a count of 1.
