@@ -6,7 +6,6 @@ mod rows;
 pub mod write;
 
 use marfa_rules::catalog;
-use marfa_rules::edges::OnDelete;
 use rusqlite::Transaction;
 use serde::Serialize;
 use serde_json::Value;
@@ -106,8 +105,8 @@ const EXCERPT_OF: &str = "excerpt-of";
 
 pub struct NamingHost {
     pub label: String,
+    pub id: String,
     pub type_id: String,
-    pub properties: String,
 }
 
 pub fn naming_host(
@@ -116,24 +115,15 @@ pub fn naming_host(
     id: &str,
     readable: &dyn Fn(&str) -> bool,
 ) -> Result<Option<NamingHost>> {
-    for (edge_type, type_id, properties) in rows::hosts_out_of_bin(tx, id)? {
-        if !readable(&type_id) {
-            continue;
-        }
-        let Some(kind) = catalog.edge_kind(&edge_type) else {
-            continue;
-        };
-        if edge_type == EXCERPT_OF
-            || OnDelete::of(Some(&kind.cascade_on_delete)) == OnDelete::WithHosts
-        {
-            return Ok(Some(NamingHost {
-                label: kind.label.clone(),
-                type_id,
-                properties,
-            }));
-        }
-    }
-    Ok(None)
+    let mut naming = catalog.with_hosts_types();
+    naming.push(EXCERPT_OF);
+    Ok(rows::hosts_out_of_bin(tx, id, &naming)?
+        .into_iter()
+        .filter(|(_, _, type_id)| readable(type_id))
+        .find_map(|(edge_type, id, type_id)| {
+            let label = catalog.edge_kind(&edge_type)?.label.clone();
+            Some(NamingHost { label, id, type_id })
+        }))
 }
 
 pub fn from_type_and_source(tx: &Transaction<'_>, id: &str) -> Result<Option<(String, String)>> {

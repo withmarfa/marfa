@@ -7,12 +7,14 @@ mod slots;
 pub mod store;
 #[cfg(feature = "test-hooks")]
 mod trust;
+mod unsaid;
 
-pub use agent::{Policy, To, UserAgent, agent, notice_agent};
+pub use agent::{Policy, To, UserAgent, agent, agent_noting, notice_agent};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use agent::{Trust, agent_trusting};
-pub use slots::{Asker, deliveries_released, delivery_share_is_free};
+pub use slots::{Asker, Places, deliveries_released, delivery_share_is_free};
 use slots::{BOUND, Lane};
+pub use unsaid::Unsaid;
 
 use std::future::Future;
 use std::io;
@@ -797,7 +799,8 @@ mod tests {
         })
         .await;
         let url = Url::parse(&format!("http://rebind.test:{}/", local.port().unwrap())).unwrap();
-        let Reach::Targets(targets) = reach(&faults, &url, false, Asker::McpFetch).await else {
+        let Reach::Targets(targets) = reach(&faults, &url, false, Asker::FileFetch("a")).await
+        else {
             panic!("the first answer is public");
         };
         let outcome = send(&url, &targets, Duration::from_secs(5)).await;
@@ -811,7 +814,7 @@ mod tests {
         );
         assert_eq!(faults.list()[0].fired, 1);
         assert_eq!(
-            reach(&faults, &url, false, Asker::McpFetch).await,
+            reach(&faults, &url, false, Asker::FileFetch("a")).await,
             Reach::NotPublic
         );
     }
@@ -824,15 +827,15 @@ mod tests {
             .unwrap();
         let url = Url::parse("https://mixed.test/").unwrap();
         assert_eq!(
-            reach(&faults, &url, false, Asker::McpFetch).await,
+            reach(&faults, &url, false, Asker::FileFetch("a")).await,
             Reach::NotPublic
         );
         assert!(
-            matches!(reach(&faults, &url, true, Asker::McpFetch).await, Reach::Targets(found) if found.len() == 2)
+            matches!(reach(&faults, &url, true, Asker::FileFetch("a")).await, Reach::Targets(found) if found.len() == 2)
         );
         let literal = Url::parse("http://[::ffff:127.0.0.1]:9/").unwrap();
         assert_eq!(
-            reach(&faults, &literal, false, Asker::McpFetch).await,
+            reach(&faults, &literal, false, Asker::FileFetch("a")).await,
             Reach::NotPublic
         );
     }

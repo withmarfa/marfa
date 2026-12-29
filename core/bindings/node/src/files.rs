@@ -420,7 +420,7 @@ impl MarfaCore {
     }
 
     /// Removes every file the cache holds that can be fetched again and answers the bytes it took, leaving the budget as it was.
-    /// Keeps the files of attachments, queued uploads and reads in progress, and the part of a file a fetch is writing. Takes nothing and fails where the cache, the queue or the attachments cannot be read; refused to a reading handle.
+    /// Keeps the files of attachments and reads in progress, the files that queued writes upload or name, and the part of a file a fetch is writing. Takes nothing and fails where the cache, the queue or the attachments cannot be read; refused to a reading handle.
     #[napi]
     pub fn remove_fetched_files(&self, env: Env) -> Result<i64> {
         self.inner

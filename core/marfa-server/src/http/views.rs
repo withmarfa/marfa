@@ -9,7 +9,7 @@ use super::body::Bag;
 use super::items::{
     Named, Sent, check_item_id, fingerprint_of, invalid_field, keyed, missing_member, version_of,
 };
-use super::listing::{Params, whole_limit};
+use super::listing::{Params, display_only, whole_limit};
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
@@ -125,12 +125,13 @@ pub async fn items(
     uri: Uri,
 ) -> Answer {
     caller.require_reach()?;
-    let params = Params::read(&uri, &["limit", "cursor"], false)?;
+    let params = Params::read(&uri, &["limit", "cursor", "include"], false)?;
     check_item_id(&id)?;
     let page = ViewPage {
         id,
         limit: whole_limit(&params, VIEW_PAGE, MAX_VIEW_PAGE)?,
         cursor: params.one("cursor")?.map(str::to_string),
+        include: display_only(&params)?,
     };
     let answer = view_items(&app, &caller, page).await?;
     Ok(text_answer(StatusCode::OK, answer))

@@ -295,6 +295,38 @@ fn a_bulk_action_wraps_the_filter_and_names_its_action() {
 }
 
 #[test]
+fn a_web_address_is_fetched_by_the_server_and_anything_else_is_a_file() {
+    use std::path::Path;
+    let stored = |file: &str| blobs::store_request(Path::new(file), None).unwrap();
+    for address in [
+        "https://files.example/a.pdf?x=1#top",
+        "http://files.example",
+        "HTTPS://files.example/a.pdf",
+        "http://",
+    ] {
+        let request = stored(address);
+        assert_eq!(request.path(), "/blobs/fetch", "{address}");
+        assert_eq!(body(&request), &json!({ "url": address }));
+        assert!(request.working.is_some(), "{address}");
+    }
+    for file in [
+        "./http://files.example/a.pdf",
+        "http:",
+        "https:/files.example/a.pdf",
+        "ftp://files.example/a.pdf",
+        "docs/http://a.pdf",
+    ] {
+        let request = stored(file);
+        assert_eq!(request.path(), "/blobs", "{file}");
+        assert!(matches!(&request.body, Body::File { path, .. } if path == Path::new(file)));
+    }
+    assert!(matches!(
+        blobs::store_request(Path::new("https://files.example/a"), Some("text/plain")),
+        Err(crate::error::CliError::Usage(_))
+    ));
+}
+
+#[test]
 fn an_attachment_is_an_upload_a_file_item_and_an_edge() {
     let args = items::AttachArgs {
         id: "note".into(),
@@ -1666,13 +1698,15 @@ fn a_view_takes_its_settings_from_json_and_flags_and_refuses_one_given_twice() {
     assert_eq!(read.method, Method::Get);
     assert_eq!(read.path(), "/items/v1");
 
-    let listed = views::items_request("v1", &PageArgs::default());
+    let listed = views::items_request("v1", &[], &PageArgs::default());
     assert_eq!(listed.method, Method::Get);
     assert_eq!(listed.path(), "/views/v1/items");
     assert_eq!(query(&listed, "limit"), None);
     assert_eq!(query(&listed, "cursor"), None);
+    assert_eq!(query(&listed, "include"), None);
     let paged = views::items_request(
         "v1",
+        &["display".into()],
         &PageArgs {
             all: false,
             limit: Some(5),
@@ -1681,6 +1715,7 @@ fn a_view_takes_its_settings_from_json_and_flags_and_refuses_one_given_twice() {
     );
     assert_eq!(query(&paged, "limit").as_deref(), Some("5"));
     assert_eq!(query(&paged, "cursor").as_deref(), Some("next"));
+    assert_eq!(query(&paged, "include").as_deref(), Some("display"));
 
     let orphans = blobs::orphans_request(&PageArgs {
         all: false,

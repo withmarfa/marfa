@@ -36,6 +36,9 @@ pub enum ViewsCommand {
     Items {
         /// The view's `system.view` id.
         id: String,
+        /// Extra to add to each item: `display`, its name and preview.
+        #[arg(long, value_name = "NAME")]
+        include: Vec<String>,
         #[command(flatten)]
         page: PageArgs,
     },
@@ -171,8 +174,9 @@ pub fn get_request(id: &str) -> Request {
     Request::get(&["items", id])
 }
 
-pub fn items_request(id: &str, page: &PageArgs) -> Request {
+pub fn items_request(id: &str, include: &[String], page: &PageArgs) -> Request {
     Request::get(&["views", id, "items"])
+        .query_list("include", include)
         .query_opt("limit", page.limit.map(|limit| limit.to_string()))
         .query_opt("cursor", page.cursor.clone())
 }
@@ -186,7 +190,7 @@ pub fn run(command: ViewsCommand, remote: &Remote, out: &Printer) -> Result<(), 
         ViewsCommand::Create(args) => create_request(args)?,
         ViewsCommand::Update(args) => update_request(args)?,
         ViewsCommand::Delete { id, idempotency } => delete_request(id, idempotency),
-        ViewsCommand::Items { id, page } => items_request(id, page),
+        ViewsCommand::Items { id, include, page } => items_request(id, include, page),
         ViewsCommand::Get { id } => get_request(id),
         ViewsCommand::Groups { id, time_zone } => groups_request(id, time_zone.as_deref()),
     };

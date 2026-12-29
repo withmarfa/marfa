@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use marfa_rules::search::{MARK_CLOSE, MARK_OPEN, TITLE_WEIGHT, fts_phrases, snippet_html};
 use rusqlite::types::Value;
@@ -28,7 +28,7 @@ pub struct Search {
     pub sort: Sort,
     pub limit: i64,
     pub cursor: Option<String>,
-    pub include: Vec<String>,
+    pub include: BTreeSet<String>,
 }
 
 struct Source {
@@ -547,6 +547,7 @@ fn page(read: &Reader<'_, '_>, secret: &Secret, search: &Search) -> Result<Strin
     let excerpts = snippets(read, &expression, &own)?;
     let include = Many {
         metadata: true,
+        display: search.include.contains("display"),
         ..Many::default()
     };
     let mut data = Vec::with_capacity(shown.len());

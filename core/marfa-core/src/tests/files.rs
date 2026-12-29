@@ -310,6 +310,37 @@ fn a_trim_through_the_writer_keeps_the_bytes_a_reading_handle_is_reading() {
     assert!(!core.blob_held(&hash).unwrap());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn bytes_fetched_for_a_waiting_write_stay_out_of_backups() {
+    // The system excludes its own temporary folders from backups.
+    let area = tempfile::Builder::new()
+        .prefix(".marfa-backup-test-")
+        .tempdir_in(std::env::var_os("HOME").expect("HOME"))
+        .unwrap();
+    let server = crate::scripted::Scripted::start();
+    let core = crate::stop_tests::copy_in_keyed(&server, area.path(), "k");
+    crate::stop_tests::holding_a_catalog(&core);
+    let bytes = "a photo the server holds";
+    let hash = blob::name_of(bytes.as_bytes());
+    let link = format!(r#"{{"url":"{}/bytes/photo"}}"#, server.url());
+    server.on(
+        &format!("/blobs/{hash}/url"),
+        vec![crate::scripted::json(200, &link)],
+    );
+    server.on("/bytes/photo", vec![crate::scripted::json(200, bytes)]);
+    let properties =
+        serde_json::json!({ "title": "photo", "blob_ref": hash, "mime_type": "text/plain" });
+    core.create_item(&Draft {
+        r#type: "core.file".into(),
+        properties: properties.as_object().unwrap().clone(),
+        ..Default::default()
+    })
+    .unwrap();
+    let held = core.blob(&hash).unwrap();
+    assert!(crate::file_cache::tests::excluded(held.path()));
+}
+
 #[cfg(debug_assertions)]
 #[cfg(target_os = "macos")]
 #[test]
