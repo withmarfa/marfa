@@ -336,9 +336,9 @@ If a credential that may upload sends `POST /blobs/fetch` with a body that is no
 
 ### `blobs/fetch-address-form`
 
-If the `url` of `POST /blobs/fetch` is not an absolute `http` or `https` URL, or holds a user name or a password, or a host longer than 253 characters, or is longer than 65,000 characters once its other characters are percent-encoded, then the server MUST answer `400 validation_error` with `details.field` `url`, without connecting to it.
+If the `url` of `POST /blobs/fetch` is not an absolute `http` or `https` URL, or holds a user name or a password, or a host longer than 253 characters, or is longer than 65,000 characters once the characters a URL can't hold are percent-encoded, then the server MUST answer `400 validation_error` with `details.field` `url`, without connecting to it.
 
-**Reason:** what stands before an `@` can make an address look as if it names another host, DNS holds no longer name, and hosts read no address as long as that.
+**Reason:** what stands before an `@` can make an address look as if it names another host, DNS holds no longer name, and few hosts read an address that long.
 
 **Tests:** `compliance/blob-fetch.test.ts › refuses an address that is not a plain http or https one 400, naming url, without connecting`, `› refuses an address longer than 65,000 characters 400, saying that it is too long, without connecting`.
 
