@@ -814,8 +814,17 @@ describe("folder clock and scan boundaries", () => {
     );
     await device.hooks.release("folder-watch-turn");
     await untilHeld(device, "folder-pass-ended");
-    await nextPass(harness);
-    await nextPass(harness);
+    // A pass reads the edit only once the file system reports it, which moving the clock does not hurry.
+    await vi.waitFor(
+      async () => {
+        await nextPass(harness);
+        expect(
+          harness.server.requests.some(({ method }) => method === "PATCH"),
+          "no pass sent the edit",
+        ).toBe(true);
+      },
+      { timeout: 20_000, interval: 50 },
+    );
     await device.hooks.fail("folder-selection-narrow", false);
     const left = readFileSync(join(dir, "one.md"), "utf8");
     expect(await device.hooks.reached("folder-render-missed")).toBe(0);
