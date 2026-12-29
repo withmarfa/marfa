@@ -790,7 +790,7 @@ fn attempt(
                 edge_types,
                 Some(&store::credential_digest(&http.authorization())),
             )?;
-            crate::restored_rows::keep_undeclared(&tx, &catalog)?;
+            crate::restored_rows::keep_undeclared(&tx, &catalog, None)?;
             store::restored::take_filled_edges(&tx)?;
             store::meta_delete(&tx, store::META_HYDRATE_STATE)?;
             store::meta_delete(&tx, store::META_ITEMS_EXPECTED)?;

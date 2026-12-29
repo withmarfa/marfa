@@ -1580,6 +1580,31 @@ pub(crate) fn behind_kept(conn: &Connection, id: &str) -> Result<bool, CoreError
     )?)
 }
 
+/// The kept row writes to these items that still wait.
+pub(crate) fn kept_rows_of(conn: &Connection, items: &[String]) -> Result<Vec<String>, CoreError> {
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT id FROM queue
+              WHERE kind = 'write_rows' AND {WAITING}
+                AND id IN (SELECT write_id FROM row_bases)
+                AND item_id IN (SELECT value FROM json_each(?1))"
+        ))?
+        .query_map([serde_json::to_string(items)?], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
+/// The items that kept restores still have to take out of the bin.
+pub(crate) fn kept_restores(conn: &Connection) -> Result<Vec<String>, CoreError> {
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT item_id FROM queue
+              WHERE kind = 'restore_item' AND {WAITING} AND NOT {STATE_MET}
+                AND id IN (SELECT write_id FROM recoveries WHERE phase <> 'unproven')"
+        ))?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
 /// `device/restored-kept-waits-withdrawn`: whether the write is a kept one the person released, held behind another and never sent.
 pub(crate) fn released_waits(conn: &Connection, row: &QueuedWrite) -> Result<bool, CoreError> {
     Ok(row.verdict == Some(Verdict::Blocked)

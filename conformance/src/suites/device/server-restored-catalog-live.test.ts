@@ -7,6 +7,7 @@ import {
   keptBlocked,
   made,
   note,
+  parentOf,
   put,
   queue,
   sent,
@@ -69,6 +70,64 @@ async function released(w: World): Promise<unknown[]> {
     .map((one) => [one.kind, one.reason]);
 }
 
+interface Gained {
+  w: World;
+  type: string;
+  slice: string[];
+  item: string;
+  image: string;
+}
+
+/** A type that gained its tables since `image`, with an item from before it. */
+async function gained(
+  label: string,
+  tables: Record<string, object> = TABLES,
+): Promise<Gained> {
+  const w = await world(label);
+  const type = `user.${label}`;
+  await register(w.client(), type);
+  const slice = [type, "core.note"];
+  const made = await w.client().createItem({
+    type,
+    tier: "library",
+    properties: { title: "Steps" },
+  } as never);
+  expect(made.status, JSON.stringify(made.error)).toBe(201);
+  value(await w.device.hydrate(slice, "library"));
+  const image = await w.image();
+  await declare(w.client(), type, tables);
+  value(await w.device.catchUp());
+  return { w, type, slice, item: made.data.item.id, image };
+}
+
+/** Takes the restored server's catalog, with no stream to say it was restored. */
+async function catalogAlone(w: World): Promise<void> {
+  w.answerInstead((_method, path) =>
+    path === "/events" ? { status: 503, body: {} } : undefined,
+  );
+  expect(expired(await w.device.catchUp())).not.toBe("copy_expired");
+  w.answerInstead(() => undefined);
+}
+
+/** Writes a row the server takes to a table whose first fill fails. */
+async function wroteUnfilled({ w, type, item }: Gained): Promise<string> {
+  w.answerInstead((method, path) =>
+    method === "GET" && path.endsWith("/tables")
+      ? { status: 503, body: {} }
+      : undefined,
+  );
+  await w.device.holdTable(type, "steps");
+  await w.device.fillTables();
+  const row = uuidv7();
+  value(await w.device.writeRows(item, "steps", [put(row, 1)]));
+  expect((await sent(w.device)).answered).toBe(1);
+  expect(value(await w.device.heldTables()).tables).toMatchObject([
+    { state: "owed" },
+  ]);
+  w.answerInstead(() => undefined);
+  return row;
+}
+
 describe("a server restored to before a type gained a table this device wrote to", () => {
   it.each([
     ["an event showed the write and the table is back first", "catch up"],
@@ -77,23 +136,9 @@ describe("a server restored to before a type gained a table this device wrote to
   ])(
     "keeps the rows of the table where %s",
     async (_, how) => {
-      const label = `table-gained-${how.replace(" ", "-")}`;
-      const w = await world(label);
-      const type = `user.${label}`;
-      await register(w.client(), type);
-      const slice = [type, "core.note"];
-      const made = await w.client().createItem({
-        type,
-        tier: "library",
-        properties: { title: "Steps" },
-      } as never);
-      expect(made.status, JSON.stringify(made.error)).toBe(201);
-      const item = made.data.item.id;
-      value(await w.device.hydrate(slice, "library"));
-      const image = await w.image();
-
-      await declare(w.client(), type, TABLES);
-      value(await w.device.catchUp());
+      const { w, type, slice, item, image } = await gained(
+        `table-gained-${how.replace(" ", "-")}`,
+      );
       value(await w.device.holdTable(type, "steps"));
       const [mine, theirs] = [uuidv7(), uuidv7()] as const;
       const written = await w
@@ -109,12 +154,7 @@ describe("a server restored to before a type gained a table this device wrote to
 
       await w.restore(image);
       if (how === "fill") {
-        // The copy takes the restored server's catalog, and no stream says it was restored.
-        w.answerInstead((_method, path) =>
-          path === "/events" ? { status: 503, body: {} } : undefined,
-        );
-        expect(expired(await w.device.catchUp())).not.toBe("copy_expired");
-        w.answerInstead(() => undefined);
+        await catalogAlone(w);
         value(await w.device.fillTables());
       }
       const found =
@@ -141,6 +181,136 @@ describe("a server restored to before a type gained a table this device wrote to
 
       expect(await released(w)).toEqual([]);
       expect(await serverSteps(w.client(), item)).toEqual(rows);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps the rows of the table where the app lets go of another before a stream finds the restore",
+    async () => {
+      const { w, type, slice, item, image } = await gained("table-let-go", {
+        ...TABLES,
+        others: { columns: { count: { type: "integer" } } },
+      });
+      for (const table of ["steps", "others"])
+        value(await w.device.holdTable(type, table));
+      const row = uuidv7();
+      value(await w.device.writeRows(item, "steps", [put(row, 1)]));
+      await sent(w.device);
+      value(await w.device.catchUp());
+
+      await w.restore(image);
+      await catalogAlone(w);
+      value(await w.device.letGoTable(type, "others"));
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(slice, "library"));
+      expect(await keptBlocked(w.device)).toEqual([["write_rows", item]]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps the row of a table whose first fill failed, through fills before a stream finds the restore",
+    async () => {
+      const before = await gained("table-unfilled");
+      const { w, type, slice, item, image } = before;
+      const row = await wroteUnfilled(before);
+
+      await w.restore(image);
+      await catalogAlone(w);
+      for (let fills = 0; fills < 2; fills += 1)
+        value(await w.device.fillTables());
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(slice, "library"));
+      expect(await keptBlocked(w.device)).toEqual([["write_rows", item]]);
+      await declare(w.client(), type, TABLES);
+      expect(await released(w)).toEqual([]);
+      expect(await serverSteps(w.client(), item)).toEqual({ [row]: 1 });
+    },
+    TIMEOUT,
+  );
+
+  it.each([
+    ["the item was binned", "bin the item"],
+    ["the folder that holds the item was binned", "bin the folder"],
+    ["the item was taken out of the bin first", "unbin the item"],
+  ])(
+    "puts back the rows and the state of the item where %s, however they are released",
+    async (_, how) => {
+      const w = await world(how.replaceAll(" ", "-"));
+      const type = `user.${how.replaceAll(" ", "-")}`;
+      await register(w.client(), type);
+      const slice = [type, "core.note"];
+      const { id: folder } = await note(w.client(), "folder");
+      const { id: item } = (
+        await w.client().createItem({
+          type,
+          tier: "library",
+          properties: { title: "Steps" },
+        } as never)
+      ).data.item;
+      await parentOf(w.client(), folder, item);
+      value(await w.device.hydrate(slice, "library"));
+      const unbins = how.startsWith("unbin");
+      if (unbins) {
+        value(await w.device.deleteItem(item));
+        await sent(w.device);
+        value(await w.device.catchUp());
+      }
+      const image = await w.image();
+
+      await declare(w.client(), type, TABLES);
+      if (unbins) {
+        value(await w.device.restoreItem(item));
+        await sent(w.device);
+      }
+      value(await w.device.catchUp());
+      value(await w.device.holdTable(type, "steps"));
+      value(await w.device.fillTables());
+      const row = uuidv7();
+      value(await w.device.writeRows(item, "steps", [put(row, 1)]));
+      expect((await sent(w.device)).answered).toBe(1);
+      if (!unbins) {
+        value(
+          await w.device.deleteItem(how === "bin the item" ? item : folder),
+        );
+        await sent(w.device);
+      }
+      value(await w.device.catchUp());
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(slice, "library"));
+      const kept = await queue(w.device);
+      const state = kept.find((write) => write.kind !== "write_rows")?.id ?? "";
+      const rows = kept.find((write) => write.kind === "write_rows")?.id ?? "";
+      expect(kept.map(({ id }) => id).sort()).toEqual([state, rows].sort());
+
+      // Alone, the one that goes after the other waits for it.
+      const last = unbins ? rows : state;
+      value(await w.device.release({ id: last }));
+      value(await w.device.drain());
+      const waiting = (await queue(w.device)).find(({ id }) => id === last);
+      expect(waiting?.reason).toBe("awaiting_dependency");
+      // Together, the rows wait for the table, and a trash for the rows.
+      const reasons = (await released(w)).map((write) => String(write)).sort();
+      const waits = unbins
+        ? []
+        : [expect.stringMatching(/,awaiting_dependency$/)];
+      expect(reasons).toEqual([...waits, "write_rows,server_restored"]);
+      await declare(w.client(), type, TABLES);
+      expect(await released(w)).toEqual([]);
+
+      const read = await w
+        .client()
+        .rawRequest<{ item: { state: string } }>(`/items/${item}?state=any`);
+      expect(read.data.item.state).toBe(unbins ? "active" : "trashed");
+      if (!unbins)
+        value(
+          await w.device.restoreItem(how === "bin the item" ? item : folder),
+        );
+      value(await w.device.drain());
+      expect(await serverSteps(w.client(), item)).toEqual({ [row]: 1 });
     },
     TIMEOUT,
   );
@@ -309,6 +479,23 @@ describe("a server never restored, whose owner removed what this device wrote to
       }
     },
     TIMEOUT * 4,
+  );
+
+  it(
+    "queues nothing of a row it wrote to a table whose first fill failed, where the tables fill again before a catch-up",
+    async () => {
+      const before = await gained("unfilled-removed");
+      const { w, type } = before;
+      await wroteUnfilled(before);
+      await declare(w.client(), type);
+      for (let fills = 0; fills < 3; fills += 1) {
+        value(await w.device.fillTables());
+        expect(await queue(w.device)).toEqual([]);
+      }
+      value(await w.device.catchUp());
+      expect(await queue(w.device)).toEqual([]);
+    },
+    TIMEOUT,
   );
 
   it(

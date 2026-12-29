@@ -365,12 +365,7 @@ pub(crate) fn reconcile_all(conn: &Connection) -> Result<()> {
         ),
         params_from_iter(pairs.iter()),
     )?;
-    conn.execute(
-        "DELETE FROM rows_reread WHERE NOT EXISTS (
-           SELECT 1 FROM item_tables t
-            WHERE t.item_id = rows_reread.item_id AND t.name = rows_reread.name)",
-        [],
-    )?;
+    forget_unheld_reread(conn)?;
     conn.execute(
         "DELETE FROM rows_beneath WHERE NOT EXISTS (
            SELECT 1 FROM item_tables t
@@ -457,9 +452,43 @@ pub(crate) fn let_go(conn: &mut Connection, type_id: &str, table: &str) -> Resul
         "DELETE FROM table_choices WHERE type = ?1 AND name = ?2",
         params![type_id, table],
     )? > 0;
-    reconcile_all(&tx)?;
+    drop_unchosen(&tx, type_id, table)?;
+    forget_unheld_reread(&tx)?;
     tx.commit()?;
     Ok(removed)
+}
+
+fn forget_unheld_reread(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "DELETE FROM rows_reread WHERE NOT EXISTS (
+           SELECT 1 FROM item_tables t
+            WHERE t.item_id = rows_reread.item_id AND t.name = rows_reread.name)",
+        [],
+    )?;
+    Ok(())
+}
+
+// Not `reconcile_all`: a table the catalog lacks can be one a restored server lost (`device/table-gone`).
+fn drop_unchosen(conn: &Connection, type_id: &str, table: &str) -> Result<()> {
+    let catalog = crate::catalog::load(conn)?;
+    let left = choices(conn)?;
+    let chosen = |item_type: &str| {
+        left.iter()
+            .any(|(pattern, name)| name == table && names(pattern, item_type, &catalog))
+    };
+    let held: Vec<(String, String)> = conn
+        .prepare(
+            "SELECT t.item_id, i.type FROM item_tables t JOIN items i ON i.id = t.item_id
+              WHERE t.name = ?1",
+        )?
+        .query_map([table], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (item, item_type) in held {
+        if names(type_id, &item_type, &catalog) && !chosen(&item_type) {
+            drop_table(conn, &item, table)?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn held(conn: &Connection) -> Result<HeldTables> {

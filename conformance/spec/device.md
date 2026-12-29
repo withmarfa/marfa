@@ -1894,11 +1894,11 @@ When a device fills again a table whose rows the copy dropped, and finds no rest
 
 ### `device/rows-answered-since-hydration`
 
-When a device fills whole a table whose rows it has not removed under `device/table-read-failed` since the last hydration, a device MUST NOT queue under `device/restored-rows-kept` what a row write left that no event has shown and that the server answered after that hydration.
+When a device fills whole a table whose rows it has not removed under `device/table-read-failed` since the last hydration, or finds as it fills one that the server has no such table, a device MUST NOT queue under `device/restored-rows-kept` or `device/restored-rows-undeclared` what a row write left that no event has shown and that the server answered after that hydration.
 
-**Reason:** a row that another client changed again, after this device's write and before the fill read it, looks like one a restore put back. The copy's cursor is before the events of those writes, so a catch-up that comes next takes them, or finds a write the server lost (`device/expire-rows-lost`), which the hydration that follows puts back. Where another hydration comes before a catch-up, the fill after it compares them.
+**Reason:** a row that another client changed again, after this device's write and before the fill read it, looks like one a restore put back. The copy's cursor is before the events of those writes, so a catch-up that comes next takes them, or finds a write the server lost (`device/expire-rows-lost`), which the hydration that follows puts back. Where another hydration comes before a catch-up, the fill after it compares them. A table the server no longer has says as little: the owner can have removed it after the write.
 
-**Tests:** `device/server-restored-shown-live.test.ts › queues nothing where another client changed it before the fill and the server %s the cursor of a page, with no restore`, `› keeps a patch and a delete once where a restore lost them before the fill and the server %s the cursor of a page`.
+**Tests:** `device/server-restored-catalog-live.test.ts › queues nothing of a row it wrote to a table whose first fill failed, where the tables fill again before a catch-up`, `› keeps the row of a table whose first fill failed, through fills before a stream finds the restore`, `device/server-restored-shown-live.test.ts › queues nothing where another client changed it before the fill and the server %s the cursor of a page, with no restore`, `› keeps a patch and a delete once where a restore lost them before the fill and the server %s the cursor of a page`.
 
 ### `device/restored-checked-before-clear`
 
@@ -2072,7 +2072,7 @@ When a device queues writes under `device/restored-kept`, a device MUST queue th
 
 **Reason:** the person's writes landed in that order, so sent in it again each meets what it met. Each item and edge goes back in one step for all its writes, so a move into the bin needs more than its time: a note moved out of a folder, which was then binned, and moved on goes back in one move answered after the trash, and the trash sent first would take the note into the bin, where the server refuses the move. An edge taken away while both its ends were in the bin was there for the trash to follow, so it goes after.
 
-**Tests:** `device/server-restored-order-live.test.ts › leaves %s as the person left it, released all at once`, `› leaves the notes of a binned folder in the bin where the link to one was removed there`.
+**Tests:** `device/server-restored-order-live.test.ts › leaves %s as the person left it, released all at once`, `› leaves the notes of a binned folder in the bin where the link to one was removed there`, `device/server-restored-catalog-live.test.ts › puts back the rows and the state of the item where %s, however they are released`.
 
 ### `device/restored-kept-waits`
 
@@ -2080,7 +2080,7 @@ While a write queued under `device/restored-kept`, other than a change of state 
 
 **Reason:** the person can release one kept write alone, in any order, and the server would refuse it for a state only the write ahead changes, or bin a note the person had moved out. Held, it goes in the drain that answers the write ahead. It depends on nothing the write ahead makes, so withdrawing that one, or the server refusing it, lets it go. A trash of an item another client binned meanwhile stays kept for the person (`device/restored-lifecycle-changed`), but has nothing left to do that another write could need.
 
-**Tests:** `device/server-restored-order-live.test.ts › leaves %s as the person left it, released one by one from the last`, `› holds a trash until the move out of the folder is sent or withdrawn`, `› puts back a removal whose trash another client made meanwhile`.
+**Tests:** `device/server-restored-order-live.test.ts › leaves %s as the person left it, released one by one from the last`, `› holds a trash until the move out of the folder is sent or withdrawn`, `› puts back a removal whose trash another client made meanwhile`, `device/server-restored-catalog-live.test.ts › puts back the rows and the state of the item where %s, however they are released`.
 
 ### `device/restored-kept-waits-withdrawn`
 
@@ -2158,7 +2158,7 @@ When a device set aside rows of an item's table for a hydration under `device/re
 
 If the server answers a create of an item, a create or update of an edge, or a row write that a device sends under this section `400`, `404 edge_type_not_found` or `404 table_not_found`, then a device MUST keep the write blocked with the reason `server_restored`.
 
-**Reason:** the catalog is restored with the rest, so it can lack the type, the edge type, the table, the field or the column the person's work names. The refusal is about what the server now declares and not about the work. A write that ended `refused` could not be released again, so the work would stay out of reach after the owner or an app declares what was missing. Kept blocked, the person releases it again then, under a fresh key (`device/restored-release-fresh-key`), and the writes that depend on it wait with it.
+**Reason:** the catalog is restored with the rest, so it can lack the type, the edge type, the table, the field or the column the person's work names. The refusal is about what the server now declares or holds and not about the work. A write that ended `refused` could not be released again, so the work would stay out of reach after the owner or an app declares what was missing. Kept blocked, the person releases it again then, under a fresh key (`device/restored-release-fresh-key`), and the writes that depend on it wait with it. A `400 edge_constraint_violation` can also say that another client has since put an edge in the place of the one kept, so the person withdraws the write, or releases it again once the place is free.
 
 **Tests:** `device/server-restored-catalog-live.test.ts › keeps the rows of the table where %s`, `› keeps an item of the type, its edit, its link and its rows, that no event showed, in a slice of %s`.
 
@@ -8194,9 +8194,9 @@ When an item a device holds a table of is purged or leaves the copy, a device MU
 
 When a catch-up or a held stream reaches the head with nothing lost (`device/expire-write-lost`, `device/expire-rows-lost`), and the catalog the device holds does not declare a table it holds of an item, a device MUST remove the rows it holds of that table.
 
-**Reason:** the catalog alone does not say why the table is gone: the owner removed it, or the server was restored to before the type declared it. The log does. A restored server holds another event at the copy's cursor, a log that ends behind it, or no event of a write this device made, and the device finds each before the head, while it still holds the rows to keep (`device/restored-rows-undeclared`). Until then the device refuses a read of the table, as its catalog declares none.
+**Reason:** the catalog alone does not say why the table is gone: the owner removed it, or the server was restored to before the type declared it. The log does. A restored server holds another event at the copy's cursor, a log that ends behind it, or no event of a write this device made, and the device finds each before the head, while it still holds the rows to keep (`device/restored-rows-undeclared`). Until then the device refuses a read of the table, as its catalog declares none, and an app that lets go of another table takes none of its rows.
 
-**Tests:** `device/tables-live.test.ts › removes the rows of a table its type no longer declares`, `device/server-restored-catalog-live.test.ts › removes the rows of a table its type stops declaring, whether an event had shown them or not, and queues nothing then or once the table is back`.
+**Tests:** `device/tables-live.test.ts › removes the rows of a table its type no longer declares`, `device/server-restored-catalog-live.test.ts › removes the rows of a table its type stops declaring, whether an event had shown them or not, and queues nothing then or once the table is back`, `› keeps the rows of the table where the app lets go of another before a stream finds the restore`.
 
 ## Reading a table on a device
 

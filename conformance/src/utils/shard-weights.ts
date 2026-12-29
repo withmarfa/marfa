@@ -169,7 +169,7 @@ export const SHARD_SECONDS: Readonly<Record<string, number>> = {
   "src/suites/device/queue.test.ts": 50,
   "src/suites/device/refill.test.ts": 20,
   "src/suites/device/server-restored-batches-live.test.ts": 55,
-  "src/suites/device/server-restored-catalog-live.test.ts": 55,
+  "src/suites/device/server-restored-catalog-live.test.ts": 85,
   "src/suites/device/server-restored-fill-live.test.ts": 30,
   "src/suites/device/server-restored-fingerprints-live.test.ts": 195,
   "src/suites/device/server-restored-live.test.ts": 275,

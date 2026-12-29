@@ -19,7 +19,7 @@ pub(super) struct Step {
     pub(super) back: TrashBack,
     pub(super) named: Vec<Item>,
     at: i64,
-    names: Vec<String>,
+    pub(super) names: Vec<String>,
     /// The link as the server holds it, and as it goes back.
     left: Option<Edge>,
     joined: Option<Edge>,
@@ -249,6 +249,29 @@ fn trash_follows(types: &HashMap<String, EdgeType>) -> [Vec<&str>; 2] {
         let types = types.values().filter(|held| takes(held) == Some(end));
         types.map(|held| held.id.as_str()).collect()
     })
+}
+
+/// The item and all that a change of its state into or out of the bin takes along.
+pub(super) fn taken_with(tx: &Connection, id: &str) -> Result<Vec<String>> {
+    let types = crate::edge_rules::held_edge_types(tx)?;
+    let [children, parts] = trash_follows(&types);
+    store::restored::led_to(tx, id, &children, &parts)
+}
+
+/// Whether the write puts back rows of an item that a kept restore has yet to take out of the bin.
+pub(crate) fn rows_behind_restore(conn: &Connection, row: &QueuedWrite) -> Result<bool> {
+    let Some(item) = &row.item_id else {
+        return Ok(false);
+    };
+    if row.kind != WriteKind::WriteRows || !crate::kept_rows::kept(conn, &row.id)? {
+        return Ok(false);
+    }
+    for restored in store::restored::kept_restores(conn)? {
+        if taken_with(conn, &restored)?.contains(item) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The steps that must go before each, whatever the times the server gave.
