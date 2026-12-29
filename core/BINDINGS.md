@@ -115,13 +115,26 @@ MARFA_READ_BENCH_ROWS=200000 cargo test --release -p marfa-core --lib read_only_
 
 - An expression is a list of `FilterNode`s and the one `FilterJoin` between them, `All` for `AND` or `Any` for `OR`. The grammar never mixes the two at one level and has no `NOT`.
 - A node is a condition or a group. A group is a `FilterExpression` written in parentheses: an expression holds groups of conditions, and a group holds conditions only, so a group inside a group is refused when the filter is encoded. In the Node binding's JSON form a node carries `kind`, `"condition"` or `"group"`.
-- A condition names a `FilterField` (a system field, a property, a member of a list's entries, `tags`, `status_group`, or an outbound or backref edge type), a `FilterOperator`, and a `FilterValue` (text, a number, a boolean, or for `in` a list of one to fifty of those) exactly where the operator takes one.
+- A condition names a `FilterField` (a system field, a property, a member of a list's entries, `tags`, `status_group`, or an outbound or backref edge type), a `FilterOperator`, and a `FilterValue` (text, a number, a boolean, a relative date, or for `in` a list of one to fifty of those) exactly where the operator takes one.
+- A relative date is a unit (`day`, `week`, `month` or `year`) and an offset of -9999 to 9999 units from today, so `today-7` is `RelativeDate { unit: Day, offset: -7 }`, `.relative(unit: .day, offset: -7)` in Swift and `{ "unit": "day", "offset": -7 }` in Node. It compares with `created_at`, `updated_at`, `occurred_at` and properties, by `eq`, `neq`, `gt`, `gte`, `lt`, `lte` and `in` (`search-and-filters/relative-compare`).
 - A filter holds at most ten conditions, counted across the groups. A group adds none, and an `in` condition counts once whatever the length of its list.
 - `FilterField::operators()` answers the operators the grammar takes on a field.
 
 `FilterExpression::encode()` writes the text and `FilterExpression::decode(text)` reads it, both through the one parser that answers views offline. Each refuses what the server refuses, with the server's `validation_error` and message, including text over 2,048 characters, where a character outside the basic plane counts once. `encode` escapes every quote and backslash in a text value, so any text can be written, and refuses a number that is not finite. Decoding what `encode` wrote gives back the same expression, except the join of a single condition, in an expression or in a group, which the text does not carry and which reads back as `All`. Encoding what `decode` read gives the text's canonical spelling, which the server reads the same way.
 
 Both bindings expose `encode_filter`, `decode_filter` and `filter_operators` (`encodeFilter`, `decodeFilter` and `filterOperators` in Node, which take and answer the model's JSON form). `conformance/fixtures/filter-expressions.json` holds the cases that the core's unit tests, the Node binding's tests and the server's parser are held to.
+
+### Dates relative to today
+
+A local read counts a relative date from today by the device's clock, in the IANA time zone the caller names, or in the device's own zone where it names none (`device/relative-date-zone`). `ListFilters` and `SearchFilters` carry the zone as `time_zone`, and `list_in_view`, `search_in_view` and `view_groups` take it as an argument (`timeZone` in Node and Swift).
+
+A server reads a relative date in UTC unless the request names a `time_zone`. When a request to a server holds one, send the name that `device_zone_name()` answers (`deviceZoneName` in Node and Swift). Where it answers none, ask the caller to name a zone, and don't fall back to UTC.
+
+No write and no change event says that the day has turned. An app that keeps a list open asks for the time at which to read it again:
+
+- `filter_changes_at(filter, time_zone)` answers it for a list or a search with that filter, and `view_changes_at(id, time_zone)` for a held view (`filterChangesAt` and `viewChangesAt` in Node and Swift).
+- The answer is the next start of a day in the zone, in RFC 3339 and UTC, or none where the filter holds no relative date (`device/changes-at`, `device/changes-at-none`).
+- Ask first, and then read the list. An app that reads just before midnight and asks just after it is told the following midnight, and shows the day before until then. Do both again at that time, and when the system reports that the device's time zone or clock has changed.
 
 ## Read a link's parts and what it could name
 
@@ -157,7 +170,7 @@ Each binding takes a `Stop` on the calls that can be stopped, such as a hydratio
 
 ## Show what clearing the opened files frees
 
-`fileCache` gives `removable`, the bytes that `removeFetchedFiles` would take now, for an app that shows a figure beside that action. `held` is higher, because it counts attachments and uploads still waiting (`device/file-removable-reported`).
+`fileCache` gives `removable`, the bytes that `removeFetchedFiles` would take now, for an app that shows a figure beside that action. `held` is higher, because it counts attachments and the bytes that a queued write uploads or names until the server takes the write or the person discards it (`device/file-removable-reported`, `device/file-trim-keeps-queued`).
 
 ## Refuse an edit where the item has moved
 

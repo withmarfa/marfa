@@ -809,7 +809,7 @@ pub(super) async fn ask_token_address(
     let asked = async {
         let targets = match outbound::reach(&app.faults, &url, local, Asker::ConnectorSignIn).await
         {
-            Reach::Targets(targets) => targets,
+            Reach::Targets { targets, .. } => targets,
             Reach::Unresolved | Reach::NoSlot | Reach::NotPublic => {
                 return Err(Failure::Unreachable);
             }

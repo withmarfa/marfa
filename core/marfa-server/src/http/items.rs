@@ -785,6 +785,7 @@ fn detail_of(uri: &Uri) -> Result<Detail> {
                 "neighbors" => detail.neighbors = true,
                 "writer" => detail.writer = true,
                 "reading" => detail.reading = true,
+                "display" => detail.display = true,
                 other => {
                     return Err(invalid_field(
                         "include",
@@ -861,6 +862,7 @@ fn many_of(sent: &Map<String, Value>) -> Result<Many> {
             "edges" => many.edges = true,
             "hidden" => many.hidden = true,
             "writer" => many.writer = true,
+            "display" => many.display = true,
             other => {
                 return Err(invalid_field(
                     "/include",

@@ -351,6 +351,7 @@ export class MarfaClient {
       cursor?: string;
       edge?: Record<string, string>;
       filter?: string;
+      time_zone?: string;
       include?: string;
       backref?: Record<string, string>;
     } = {},
@@ -515,11 +516,12 @@ export class MarfaClient {
 
   async listViewItems(
     id: string,
-    page: { limit?: number; cursor?: string } = {},
+    page: { limit?: number; cursor?: string; time_zone?: string } = {},
   ): Promise<ApiResponse<PaginatedResult<MarfaItem>>> {
     const params = new URLSearchParams();
     if (page.limit !== undefined) params.set("limit", String(page.limit));
     if (page.cursor !== undefined) params.set("cursor", page.cursor);
+    if (page.time_zone !== undefined) params.set("time_zone", page.time_zone);
     const query = params.size > 0 ? `?${params}` : "";
     return this.request<PaginatedResult<MarfaItem>>(
       `/views/${id}/items${query}`,
@@ -615,6 +617,7 @@ export class MarfaClient {
       direction?: "asc" | "desc";
       limit?: number;
       filter?: string;
+      time_zone?: string;
       cursor?: string;
     } = {},
   ): Promise<ApiResponse<PaginatedResult<SearchResult>>> {

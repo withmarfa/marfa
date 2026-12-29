@@ -16,6 +16,9 @@ pub mod sweep;
 pub mod thinning;
 pub mod write;
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use arc_swap::ArcSwap;
 use marfa_rules::catalog::Catalog as Rules;
 use marfa_rules::conflict::ItemFields;
@@ -550,9 +553,46 @@ fn link_in<'a>(field: &str, properties: &'a Map<String, Value>) -> Option<&'a st
         .filter(|value| !value.is_empty())
 }
 
-fn name_of(tx: &Transaction<'_>, catalog: &Catalog, row: &Item, caller: &Caller) -> Result<String> {
+const MOST_HOST_NAMES: usize = 1_000;
+
+// Held for one read transaction only: a host renamed later keeps its old name here.
+#[derive(Default)]
+pub(crate) struct HostNames(RefCell<HashMap<String, String>>);
+
+impl HostNames {
+    fn name(
+        &self,
+        tx: &Transaction<'_>,
+        rules: &Rules,
+        host: &edges::NamingHost,
+    ) -> Result<String> {
+        if let Some(name) = self.0.borrow().get(&host.id) {
+            return Ok(name.clone());
+        }
+        let held = rows::properties_of(tx, &host.id)?
+            .and_then(|text| parsed(&text).ok())
+            .unwrap_or_default();
+        let name = rules
+            .display_name(&host.type_id, &held)
+            .unwrap_or_else(|| UNTITLED.to_string());
+        let mut names = self.0.borrow_mut();
+        if names.len() == MOST_HOST_NAMES {
+            names.clear();
+        }
+        names.insert(host.id.clone(), name.clone());
+        Ok(name)
+    }
+}
+
+fn name_of(
+    tx: &Transaction<'_>,
+    catalog: &Catalog,
+    row: &Item,
+    caller: &Caller,
+    hosts: &HostNames,
+) -> Result<String> {
     let properties = parsed(&row.properties)?;
-    let name = match naming_host(tx, catalog, row, &properties, &|type_id| {
+    let name = match naming_host(tx, catalog, row, &properties, hosts, &|type_id| {
         caller.may_name_host(type_id)
     })? {
         Some((label, host_name)) => display::part_name(&label, &host_name),
@@ -565,12 +605,13 @@ pub(crate) fn shown_of(
     tx: &Transaction<'_>,
     catalog: &Catalog,
     row: &Item,
+    hosts: &HostNames,
     readable: &dyn Fn(&str) -> bool,
 ) -> Result<display::ItemDisplay> {
     let rules = &catalog.rules;
     let properties = parsed(&row.properties)?;
     Ok(
-        match naming_host(tx, catalog, row, &properties, readable)? {
+        match naming_host(tx, catalog, row, &properties, hosts, readable)? {
             Some((label, host_name)) => display::part_display(
                 &properties,
                 rules.body_field(&row.type_id),
@@ -587,21 +628,19 @@ fn naming_host(
     catalog: &Catalog,
     row: &Item,
     properties: &Map<String, Value>,
+    hosts: &HostNames,
     readable: &dyn Fn(&str) -> bool,
 ) -> Result<Option<(String, String)>> {
     let rules = &catalog.rules;
     if display::title_name(properties, rules.title_field(&row.type_id)).is_some() {
         return Ok(None);
     }
-    Ok(
-        edges::naming_host(tx, catalog, &row.id, readable)?.map(|host| {
-            let held = parsed(&host.properties).unwrap_or_default();
-            let host_name = rules
-                .display_name(&host.type_id, &held)
-                .unwrap_or_else(|| UNTITLED.to_string());
-            (host.label, host_name)
-        }),
-    )
+    edges::naming_host(tx, catalog, &row.id, readable)?
+        .map(|host| {
+            let name = hosts.name(tx, rules, &host)?;
+            Ok((host.label, name))
+        })
+        .transpose()
 }
 
 fn summary_of(
@@ -610,12 +649,13 @@ fn summary_of(
     row: &Item,
     links: &Links,
     caller: &Caller,
+    hosts: &HostNames,
 ) -> Result<Value> {
     Ok(json!({
         "id": row.id,
         "type": row.type_id,
         "version": row.version,
-        "name": name_of(tx, catalog, row, caller)?,
+        "name": name_of(tx, catalog, row, caller, hosts)?,
         "source": row.source,
         "created_at": row.created_at,
         "web_url": links.web_url(&row.id),
@@ -892,4 +932,112 @@ pub fn relink_changed(
 
 pub fn drop_tombstones(tx: &Transaction<'_>, type_id: &str) -> Result<()> {
     rows::drop_tombstones(tx, type_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::params;
+
+    use super::*;
+
+    fn held(tx: &Transaction<'_>, id: &str, type_id: &str, properties: &str) {
+        tx.execute(
+            "INSERT INTO items (id, type, state, tier, source, version, schema_version, \
+             occurred_at, created_at, updated_at, last_activity_at, properties) \
+             VALUES (?1, ?2, 'active', 'library', 'test', 1, 1, '2026-01-01T00:00:00.000Z', \
+             '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', \
+             '2026-01-01T00:00:00.000Z', CAST(?3 AS BLOB))",
+            params![id, type_id, properties],
+        )
+        .unwrap();
+    }
+
+    fn linked(tx: &Transaction<'_>, at: u32, from: &str, to: &str, edge_type: &str) {
+        tx.execute(
+            "INSERT INTO edges (id, from_id, to_id, edge_type, properties, version, \
+             created_at, updated_at) VALUES (?1, ?2, ?3, ?4, jsonb('{}'), 1, ?5, ?5)",
+            params![
+                format!("edge-{at}"),
+                from,
+                to,
+                edge_type,
+                format!("2026-01-01T00:00:{at:02}.000Z")
+            ],
+        )
+        .unwrap();
+    }
+
+    fn name(tx: &Transaction<'_>, id: &str, hosts: &HostNames, unread: &str) -> Option<String> {
+        let row = rows::by_id(tx, id).unwrap().unwrap();
+        shown_of(tx, &Catalog::shipped(), &row, hosts, &|type_id| {
+            type_id != unread
+        })
+        .unwrap()
+        .name
+    }
+
+    fn renamed(tx: &Transaction<'_>, id: &str, properties: &str) {
+        tx.execute(
+            "UPDATE items SET properties = CAST(?2 AS BLOB) WHERE id = ?1",
+            params![id, properties],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_part_is_named_by_reading_only_its_oldest_host_the_caller_reads() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&db).unwrap();
+        let tx = db.transaction().unwrap();
+        for (id, type_id) in [
+            ("linked", "core.note"),
+            ("unread", "core.task"),
+            ("host", "core.note"),
+            ("later", "core.note"),
+        ] {
+            held(&tx, id, type_id, &format!(r#"{{"title":"{id}"}}"#));
+        }
+        held(&tx, "part", "core.note", r#"{"body":"Its own"}"#);
+        linked(&tx, 1, "part", "linked", "references");
+        linked(&tx, 2, "part", "unread", "comments-on");
+        linked(&tx, 3, "part", "host", "excerpt-of");
+        linked(&tx, 4, "part", "later", "comments-on");
+        let hosts = HostNames::default();
+        let named = name(&tx, "part", &hosts, "core.task");
+        assert_eq!(named.as_deref(), Some("Excerpt From host"));
+        let read: Vec<String> = hosts.0.borrow().keys().cloned().collect();
+        assert_eq!(read, ["host"]);
+    }
+
+    #[test]
+    fn a_host_is_read_once_for_every_part_a_transaction_names() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&db).unwrap();
+        let tx = db.transaction().unwrap();
+        held(&tx, "host", "core.note", r#"{"title":"Plan"}"#);
+        for (at, part) in [(1, "first"), (2, "second")] {
+            held(&tx, part, "core.note", r#"{"body":"Its own"}"#);
+            linked(&tx, at, part, "host", "comments-on");
+        }
+        let hosts = HostNames::default();
+        assert_eq!(
+            name(&tx, "first", &hosts, "").as_deref(),
+            Some("Comment On Plan")
+        );
+        renamed(&tx, "host", r#"{"title":"Moved"}"#);
+        assert_eq!(
+            name(&tx, "second", &hosts, "").as_deref(),
+            Some("Comment On Plan")
+        );
+        assert_eq!(
+            name(&tx, "second", &hosts, "core.note").as_deref(),
+            Some("Its own"),
+            "a held name reaches no caller that may not read the host"
+        );
+        assert_eq!(
+            name(&tx, "second", &HostNames::default(), "").as_deref(),
+            Some("Comment On Moved"),
+            "a name outlives its transaction"
+        );
+    }
 }

@@ -16,11 +16,16 @@ use crate::remote::request::Request;
 
 #[derive(Debug, Subcommand)]
 pub enum BlobsCommand {
-    /// Store a file's bytes by content hash.
+    /// Store a file's bytes by content hash. For a web address, the server
+    /// fetches the file itself, from a public host, and follows up to five
+    /// redirects.
     Upload {
-        /// The file.
+        /// The file, or its `http://` or `https://` address. Put `./` before
+        /// the name of a file that starts that way.
+        #[arg(value_name = "FILE|URL")]
         file: PathBuf,
         /// The file's MIME type. Guessed from the extension when omitted.
+        /// Refused with a web address, whose host says what the file is.
         #[arg(long, value_name = "TYPE")]
         mime_type: Option<String>,
     },
@@ -65,6 +70,30 @@ pub enum BlobsCommand {
         #[command(flatten)]
         page: PageArgs,
     },
+}
+
+const FETCH_AGAIN: &str =
+    "It is safe to run this again: the same bytes are stored once, whoever sent them.";
+
+fn address_in(file: &Path) -> Option<&str> {
+    let text = file.to_str()?;
+    let (scheme, _) = text.split_once("://")?;
+    ["http", "https"]
+        .iter()
+        .any(|web| scheme.eq_ignore_ascii_case(web))
+        .then_some(text)
+}
+
+pub fn store_request(file: &Path, mime_type: Option<&str>) -> Result<Request, CliError> {
+    match (address_in(file), mime_type) {
+        (Some(_), Some(_)) => Err(CliError::Usage(
+            "--mime-type goes with a file: the host at a web address says what its file is".into(),
+        )),
+        (Some(address), None) => Ok(Request::post(&["blobs", "fetch"])
+            .json(json!({ "url": address }))
+            .working(FETCH_AGAIN)),
+        (None, _) => Ok(upload_request(file, &mime_type_for(file, mime_type))),
+    }
 }
 
 pub fn download_request(hash: &str) -> Request {
@@ -172,8 +201,7 @@ impl<R: io::Read> io::Read for HashingReader<'_, R> {
 pub fn run(command: BlobsCommand, remote: &Remote, out: &Printer) -> Result<(), CliError> {
     match command {
         BlobsCommand::Upload { file, mime_type } => {
-            let mime_type = mime_type_for(&file, mime_type.as_deref());
-            let answer = remote.json(&upload_request(&file, &mime_type))?;
+            let answer = remote.json(&store_request(&file, mime_type.as_deref())?)?;
             out.report(&answer, |answer| {
                 let text = |name: &str| {
                     answer

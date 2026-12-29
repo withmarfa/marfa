@@ -1716,20 +1716,20 @@ async fn a_restore_while_the_clock_is_behind_keeps_its_items_and_a_clear_after_a
     assert!(instance.holds(&wanted));
 
     instance
-        .configure(json!({ "mcp_fetch_timeout_seconds": 30 }))
+        .configure(json!({ "file_fetch_timeout_seconds": 30 }))
         .await;
     instance.app.clock.jump(3 * DAY_MS as i64).unwrap();
     let ahead = instance.everything().await;
     instance.app.clock.jump(-3 * DAY_MS as i64).unwrap();
     instance.forward_days(1);
     instance
-        .configure(json!({ "mcp_fetch_timeout_seconds": null }))
+        .configure(json!({ "file_fetch_timeout_seconds": null }))
         .await;
     let restored = instance.restored(&ahead).await;
     assert_eq!(restored["settings_stored"], json!([]));
     assert_eq!(
         restored["settings_kept"],
-        json!(["mcp_fetch_timeout_seconds"])
+        json!(["file_fetch_timeout_seconds"])
     );
 }
 

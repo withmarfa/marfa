@@ -61,7 +61,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 fetch() {
-  curl --fail --silent --show-error --location --retry 2 --connect-timeout 15 \
+  curl --fail --silent --show-error --location --retry 2 --retry-all-errors --connect-timeout 15 \
     --speed-limit 20000 --speed-time 60 --output "$2" "$1" \
     || fail "could not download $1."
 }

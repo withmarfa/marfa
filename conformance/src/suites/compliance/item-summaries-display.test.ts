@@ -48,11 +48,14 @@ const SHARED = JSON.parse(
   }[];
 };
 
-it("names every shared display case as a device does, and Untitled where a device answers no name", async () => {
+beforeAll(async () => {
   for (const type of SHARED.types) {
     const registered = await key("/types", type);
     expect(registered.status, await registered.text()).toBe(201);
   }
+});
+
+it("names every shared display case as a device does, and Untitled where a device answers no name", async () => {
   expect(SHARED.cases.length).toBeGreaterThan(0);
   for (const { description, type, properties, name } of SHARED.cases) {
     const made = await key("/items", { type, properties });

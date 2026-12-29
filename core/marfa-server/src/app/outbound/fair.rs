@@ -30,7 +30,7 @@ enum Place {
     Served,
 }
 
-pub(super) struct Held {
+pub struct Held {
     pool: Arc<Pool>,
     maker: String,
 }

@@ -166,6 +166,7 @@ mod watch;
 mod watch_tests;
 mod wire;
 mod write;
+mod zone;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -206,8 +207,8 @@ pub fn refuse_inexact_integers(text: &str) -> Result<()> {
     Ok(marfa_rules::integers::refuse_inexact_integers(text)?)
 }
 pub use filter::{
-    EdgeDirection, FilterCondition, FilterExpression, FilterField, FilterJoin, FilterNode,
-    FilterOperator, FilterValue, SystemField,
+    DateBucket, EdgeDirection, FilterCondition, FilterExpression, FilterField, FilterJoin,
+    FilterNode, FilterOperator, FilterValue, RelativeDate, SystemField,
 };
 pub use folder::{
     CaughtPull, CaughtUp, Confirmed, ConflictSettled, ConflictText, ConflictedFile,
@@ -239,6 +240,7 @@ pub use views::{VIEW_TYPE, ViewGroup, ViewRow};
 pub use watch::{Listening, WatchListener};
 #[cfg(debug_assertions)]
 pub use watch::{ReentryAnswers, ReentryProbe};
+pub use zone::device_zone_name;
 
 pub(crate) use edge_writes::{queue_edge, queue_edge_delete};
 #[cfg(test)]

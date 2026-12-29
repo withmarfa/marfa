@@ -1,4 +1,5 @@
-use marfa_rules::filter;
+use marfa_rules::filter::{self, Today};
+use marfa_rules::recurrence::Zone;
 use rusqlite::types::Value;
 
 use super::compile::{Ask, Filter, Sql, States, selection};
@@ -19,10 +20,7 @@ fn reach() -> Reach {
 
 fn filtered(text: &str) -> Ask {
     Ask {
-        filter: Some(Filter {
-            text: text.to_string(),
-            expression: filter::parse(text).unwrap(),
-        }),
+        filter: Some(Filter::read(text.to_string(), &Today::on(0, Zone::UTC)).unwrap()),
         ..Ask::default()
     }
 }
@@ -89,8 +87,8 @@ fn assert_reached(sql: &Sql, ask: &Ask) {
     assert!(holds(sql, SOURCE, 1), "{context}");
     let walks = usize::from(ask.beneath.is_some())
         + ask.filter.as_ref().map_or(0, |filter| {
-            filter
-                .expression
+            filter::parse(filter.text())
+                .unwrap()
                 .terms()
                 .into_iter()
                 .filter(|term| matches!(term, filter::Term::Edge { backref: true, .. }))

@@ -632,14 +632,20 @@ fn page_statements(page: &Page<'_>, from: Option<&Reach>) -> Vec<Sql> {
 pub(super) fn hosts_out_of_bin(
     tx: &Transaction<'_>,
     id: &str,
+    edge_types: &[&str],
 ) -> Result<Vec<(String, String, String)>> {
-    let mut statement = tx.prepare_cached(
-        "SELECT e.edge_type, h.type, json(h.properties) FROM edges e \
-         JOIN items h ON h.id = e.to_id \
-         WHERE e.from_id = ?1 AND h.state <> 'trashed' \
-         ORDER BY e.created_at, e.id",
-    )?;
-    let found = statement.query_map([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    let mut sql = Sql::new(
+        "SELECT e.edge_type, h.id, h.type FROM edges e \
+         JOIN items h ON h.id = e.to_id WHERE e.from_id = ",
+    );
+    sql.bind(id.to_string());
+    sql.push(" AND e.edge_type IN (");
+    sql.list(edge_types);
+    sql.push(") AND h.state <> 'trashed' ORDER BY e.created_at, e.id");
+    let mut statement = tx.prepare_cached(&sql.text)?;
+    let found = statement.query_map(params_from_iter(&sql.values), |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    })?;
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 

@@ -8,6 +8,8 @@ use super::args::{ExportOptions, ItemsExportArgs, RowsExportArgs, export_format,
 use super::download::{Sink, download};
 use super::poll::{self, Sent};
 use super::show::counted;
+use crate::commands::filter_zone;
+use crate::commands::views::items_zone;
 use crate::error::CliError;
 use crate::interrupt;
 use crate::output::{Printer, printable};
@@ -260,6 +262,11 @@ pub fn items_export(args: ItemsExportArgs, remote: &Remote, out: &Printer) -> Re
     if let Some(view) = &args.view {
         path_piece(view, "the view id")?;
     }
+    let asked = args.time_zone.as_deref();
+    let zone = match &args.view {
+        Some(view) => items_zone(view, asked, remote)?,
+        None => filter_zone(asked, args.filter.as_deref())?,
+    };
     let mut export = Map::new();
     export.insert(
         "format".into(),
@@ -272,6 +279,7 @@ pub fn items_export(args: ItemsExportArgs, remote: &Remote, out: &Printer) -> Re
     };
     put("type", &args.type_id);
     put("filter", &args.filter);
+    put("time_zone", &zone);
     put("view", &args.view);
     if guard_formulas {
         export.insert("guard_formulas".into(), json!(true));

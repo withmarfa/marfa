@@ -292,6 +292,12 @@ describe("every door that takes a filter", () => {
       `source in [${Array.from({ length: 51 }, (_, n) => `"v${n}"`).join(",")}]`,
     ],
     ["a list with no in", 'source eq ["a"]'],
+    ["a time compared with a word", 'updated_at gt "banana"'],
+    ["a time compared with a number", "created_at eq 5"],
+    [
+      "a word in a list of times",
+      'occurred_at in ["2026-01-01T00:00:00Z", "banana"]',
+    ],
   ];
 
   it.each(refused)(

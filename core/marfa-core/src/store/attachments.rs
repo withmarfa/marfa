@@ -234,46 +234,16 @@ pub fn set_attachment_miss(
     Ok(())
 }
 
-/// A taken upload may need resending, or hold a refused file's only copy.
-pub fn kept_uploads(conn: &Connection) -> Result<HashSet<String>, CoreError> {
-    let mut statement = conn.prepare(
-        "SELECT DISTINCT blob FROM queue
-          WHERE kind = ?1 AND blob IS NOT NULL
-            AND (verdict IS NULL OR verdict NOT IN (?2, ?3, ?4))",
-    )?;
-    let mut hashes = statement
-        .query_map(
-            [
-                WriteKind::UploadBlob.as_str(),
-                Verdict::Accepted.as_str(),
-                Verdict::Merged.as_str(),
-                Verdict::Conflicted.as_str(),
-            ],
-            |row| row.get::<_, String>(0),
-        )?
-        .collect::<Result<HashSet<_>, _>>()?;
-    hashes.extend(answered_uploads_needed(conn)?.into_values());
-    Ok(hashes)
+#[derive(Default)]
+struct NeededByUntaken {
+    uploads: HashSet<String>,
+    bytes: HashSet<String>,
 }
 
-pub(super) fn answered_uploads_needed(
-    conn: &Connection,
-) -> Result<HashMap<String, String>, CoreError> {
-    let mut uploads = conn
-        .prepare_cached(
-            "SELECT id, blob FROM queue
-              WHERE kind = ?1 AND blob IS NOT NULL AND verdict IS NOT NULL",
-        )?
-        .query_map([WriteKind::UploadBlob.as_str()], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?
-        .collect::<Result<HashMap<String, String>, _>>()?;
-    if uploads.is_empty() {
-        return Ok(uploads);
-    }
-    let mut named: HashSet<String> = HashSet::new();
+fn needed_by_untaken(conn: &Connection) -> Result<NeededByUntaken, CoreError> {
+    let mut needed = NeededByUntaken::default();
     let mut statement = conn.prepare_cached(
-        "SELECT depends_on, CASE WHEN instr(payload, ?5) > 0 THEN payload END FROM queue
+        "SELECT depends_on, payload FROM queue
           WHERE kind <> ?1 AND (verdict IS NULL OR verdict NOT IN (?2, ?3, ?4))",
     )?;
     let mut rows = statement.query([
@@ -281,25 +251,101 @@ pub(super) fn answered_uploads_needed(
         Verdict::Accepted.as_str(),
         Verdict::Merged.as_str(),
         Verdict::Conflicted.as_str(),
-        crate::blob::PREFIX,
     ])?;
     while let Some(row) = rows.next()? {
         if let Some(waits_on) = row.get::<_, Option<String>>(0)? {
-            named.extend(serde_json::from_str::<Vec<String>>(&waits_on)?);
+            needed
+                .uploads
+                .extend(serde_json::from_str::<Vec<String>>(&waits_on)?);
         }
-        if let Some(body) = row.get::<_, Option<String>>(1)? {
-            named.extend(
-                body.split(crate::blob::PREFIX)
-                    .skip(1)
-                    .filter_map(|after| after.get(..64))
-                    .map(str::to_string),
-            );
+        let payload = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+        needed
+            .bytes
+            .extend(digests_in(payload).into_iter().map(str::to_string));
+    }
+    Ok(needed)
+}
+
+// Looks at one letter in 64 until it meets a digit, because a trim reads every waiting write whole. Takes the last 64 digits of a longer run: the escaped `sha256%3a` runs into the digest.
+fn digests_in(text: &str) -> Vec<&str> {
+    const DIGITS: usize = 64;
+    let bytes = text.as_bytes();
+    let is_digit = |byte: &u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    let mut found = Vec::new();
+    let mut at = DIGITS - 1;
+    while at < bytes.len() {
+        if is_digit(&bytes[at]) {
+            let before = bytes[..at].iter().rev().take_while(|b| is_digit(b)).count();
+            let after = bytes[at..].iter().take_while(|b| is_digit(b)).count();
+            at += after;
+            if before + after >= DIGITS {
+                found.extend(text.get(at - DIGITS..at));
+            }
+        }
+        at += DIGITS;
+    }
+    found
+}
+
+/// The hex of the bytes the queue needs: those of an upload not taken, and those a write not taken names or waits on.
+pub fn bytes_queue_needs(conn: &Connection) -> Result<HashSet<String>, CoreError> {
+    let NeededByUntaken { uploads, mut bytes } = needed_by_untaken(conn)?;
+    let mut statement = conn.prepare_cached(
+        "SELECT id, blob, verdict IS NULL OR verdict NOT IN (?2, ?3, ?4) FROM queue
+          WHERE kind = ?1 AND blob IS NOT NULL",
+    )?;
+    let mut rows = statement.query([
+        WriteKind::UploadBlob.as_str(),
+        Verdict::Accepted.as_str(),
+        Verdict::Merged.as_str(),
+        Verdict::Conflicted.as_str(),
+    ])?;
+    while let Some(row) = rows.next()? {
+        if (row.get(2)? || uploads.contains(&row.get::<_, String>(0)?))
+            && let Ok(hex) = crate::blob::hex_of(&row.get::<_, String>(1)?)
+        {
+            bytes.insert(hex.to_string());
         }
     }
-    uploads.retain(|id, hash| {
-        named.contains(id) || crate::blob::hex_of(hash).is_ok_and(|hex| named.contains(hex))
-    });
-    Ok(uploads)
+    Ok(bytes)
+}
+
+/// Of the bytes the queue needs, those an upload in the queue names.
+pub fn uploads_queue_needs(conn: &Connection) -> Result<HashSet<String>, CoreError> {
+    let needed = bytes_queue_needs(conn)?;
+    let uploads = conn
+        .prepare_cached("SELECT blob FROM queue WHERE kind = ?1 AND blob IS NOT NULL")?
+        .query_map([WriteKind::UploadBlob.as_str()], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    Ok(uploads
+        .iter()
+        .filter_map(|hash| crate::blob::hex_of(hash).ok())
+        .filter(|hex| needed.contains(*hex))
+        .map(str::to_string)
+        .collect())
+}
+
+pub(super) fn answered_uploads_needed(conn: &Connection) -> Result<Vec<String>, CoreError> {
+    let answered = conn
+        .prepare_cached(
+            "SELECT id, blob FROM queue
+              WHERE kind = ?1 AND blob IS NOT NULL AND verdict IS NOT NULL",
+        )?
+        .query_map([WriteKind::UploadBlob.as_str()], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<Result<Vec<(String, String)>, _>>()?;
+    if answered.is_empty() {
+        return Ok(Vec::new());
+    }
+    let NeededByUntaken { uploads, bytes } = needed_by_untaken(conn)?;
+    Ok(answered
+        .into_iter()
+        .filter(|(id, hash)| {
+            uploads.contains(id) || crate::blob::hex_of(hash).is_ok_and(|hex| bytes.contains(hex))
+        })
+        .map(|(id, _)| id)
+        .collect())
 }
 
 /// The server refuses a file write from a credential that neither sent its bytes nor may read them (`blobs/proof-file-refused`).
@@ -427,4 +473,25 @@ pub fn send_bytes_again(
         meta_set(conn, &key, "1")?;
     }
     Ok(waits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::digests_in;
+
+    #[test]
+    fn finds_every_digest_a_payload_names_wherever_it_stands() {
+        let [a, b] = ["0a", "f7"].map(|pair| pair.repeat(32));
+        for before in 0..130 {
+            let lead = "é ".repeat(before / 2) + &"-".repeat(before % 2);
+            for text in [
+                format!("{lead}{a} {b}"),
+                format!("{lead}sha256:{a}{lead}\"{b}\""),
+                format!("{lead}sha256%3a{a}, sha256%3A{b}{lead}"),
+            ] {
+                assert_eq!(digests_in(&text), [&a, &b], "{text}");
+            }
+        }
+        assert!(digests_in(&format!("{} {}", &a[1..], &b[1..])).is_empty());
+    }
 }

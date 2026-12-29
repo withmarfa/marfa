@@ -737,7 +737,7 @@ impl Cache {
         let _held = self.hold();
         let kept = kept().map(|kept| kept.contains(hex));
         // Queuing an upload gives its bytes their name under the same hold,
-        // and no trim or let-go takes bytes the queue names.
+        // and no trim or let-go takes the bytes of an upload the queue needs.
         let upload_held = kept == Some(true)
             && self
                 .open_held(hash)

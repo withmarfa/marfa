@@ -19,6 +19,7 @@ pub(crate) fn search(
 ) -> Result<Vec<SearchHit>> {
     let mut clauses: Vec<String> = Vec::new();
     let mut values: Vec<Value> = Vec::new();
+    let zone = crate::zone::named(filters.time_zone.as_deref())?;
     clauses.push(query::LISTED.into());
     query::narrow_by_types(
         catalog,
@@ -56,6 +57,7 @@ pub(crate) fn search(
     filter::narrow(
         filters.filter.as_deref(),
         filters.beneath.as_deref(),
+        zone.as_ref(),
         &store::whole_edge_types(conn)?,
         catalog,
         &mut clauses,

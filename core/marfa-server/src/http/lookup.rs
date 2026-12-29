@@ -8,12 +8,12 @@ use serde_json::{Map, Value};
 
 use super::answer::{Answer, sliced_answer};
 use super::body::JsonBody;
-use super::items::{finished, invalid_field, member, missing_member, text_of};
+use super::items::{finished, invalid_field, member, missing_member, strings_of, text_of};
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::items::write::{self, Change};
-use crate::app::items::{self, Keys, Selector};
+use crate::app::items::{self, Keys, Many, Selector};
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::types::check_id;
 
@@ -103,16 +103,24 @@ fn selector_of(sent: &Map<String, Value>, ids_too: bool) -> Result<Selector> {
     }))
 }
 
-fn edges_asked(sent: &Map<String, Value>) -> Result<bool> {
+fn many_of(sent: &Map<String, Value>) -> Result<Many> {
+    let mut many = Many::default();
     let Some(include) = sent.get("include") else {
-        return Ok(false);
+        return Ok(many);
     };
-    let refused = || invalid_field("/include", "include may name edges.");
-    let include = include.as_array().ok_or_else(refused)?;
-    if include.iter().any(|entry| entry.as_str() != Some("edges")) {
-        return Err(refused());
+    for name in strings_of(include, "/include")? {
+        match name.as_str() {
+            "edges" => many.edges = true,
+            "display" => many.display = true,
+            other => {
+                return Err(invalid_field(
+                    "/include",
+                    format!("include does not take {other}."),
+                ));
+            }
+        }
     }
-    Ok(!include.is_empty())
+    Ok(many)
 }
 
 pub async fn lookup(
@@ -126,8 +134,8 @@ pub async fn lookup(
     let sent = body.object(&LOOKUP_FIELDS).await?;
     let type_id = type_of(&sent)?;
     let selector = selector_of(&sent, true)?;
-    let edges = edges_asked(&sent)?;
-    let answer = items::lookup(&app, &caller, type_id, selector, edges).await?;
+    let include = many_of(&sent)?;
+    let answer = items::lookup(&app, &caller, type_id, selector, include).await?;
     Ok(sliced_answer(answer))
 }
 

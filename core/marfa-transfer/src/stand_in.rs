@@ -195,7 +195,7 @@ fn selects(filter: &FilterExpression, item: &Item) -> bool {
             Some(FilterValue::Text(text)) => json!(text),
             Some(FilterValue::Number(value)) => json!(value),
             Some(FilterValue::Bool(flag)) => json!(flag),
-            Some(FilterValue::List(_)) | None => return false,
+            Some(FilterValue::Relative(_) | FilterValue::List(_)) | None => return false,
         };
         item.properties
             .get(name)
