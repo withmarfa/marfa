@@ -60,7 +60,7 @@ pub async fn counts(
 }
 
 fn in_group(sql: &mut Sql, read: &Reader<'_, '_>, group: &str) -> Result<()> {
-    let expression = filter::parse(&format!("status_group eq \"{group}\"")).map_err(ruled)?;
+    let expression = filter::parse_fixed(&format!("status_group eq \"{group}\"")).map_err(ruled)?;
     let items = Items {
         alias: "i",
         unreadable_properties: false,

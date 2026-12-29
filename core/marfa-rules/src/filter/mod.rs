@@ -3,6 +3,7 @@
 use crate::catalog::STATUS_GROUPS;
 use crate::error::{Result, RuleError};
 use crate::number;
+use crate::recurrence::Zone;
 
 mod model;
 mod relative;
@@ -746,6 +747,15 @@ fn expect<'a>(tokens: &'a [Token], pos: usize, context: &str) -> Result<&'a Toke
 
 pub fn parse(input: &str) -> Result<Expression> {
     parse_with(input, field)
+}
+
+/// An expression that no date changes: one that holds a relative date is refused.
+pub fn parse_fixed(input: &str) -> Result<Settled> {
+    let expression = parse(input)?;
+    if expression.is_relative() {
+        return Err(refused("This filter takes no date relative to today"));
+    }
+    Ok(expression.settled(|| Today::on(0, Zone::UTC)))
 }
 
 /// The fields of a table's rows: `values.<column>`, `id` and `updated_at`.

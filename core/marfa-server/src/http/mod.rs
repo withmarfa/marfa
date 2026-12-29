@@ -58,6 +58,7 @@ mod room;
 mod root;
 mod sources;
 mod tables;
+mod taken;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 #[cfg(test)]

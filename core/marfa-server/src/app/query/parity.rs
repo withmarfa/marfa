@@ -1,5 +1,6 @@
 use marfa_rules::catalog::Catalog as Rules;
-use marfa_rules::filter::parse;
+use marfa_rules::filter::Today;
+use marfa_rules::recurrence::Zone;
 use marfa_rules::wire::WireType;
 use rusqlite::{Connection, params, params_from_iter};
 use serde_json::{Value, json};
@@ -63,7 +64,7 @@ fn catalog_of(corpus: &Value) -> Catalog {
     catalog
 }
 
-fn selected_ids(db: &Connection, catalog: &Catalog, text: &str) -> Vec<String> {
+fn selected_ids(db: &Connection, catalog: &Catalog, text: &str, today: &Today) -> Vec<String> {
     let reach = Reach::testing(
         &[
             "acme.task",
@@ -76,10 +77,7 @@ fn selected_ids(db: &Connection, catalog: &Catalog, text: &str) -> Vec<String> {
         &[],
     );
     let ask = Ask {
-        filter: Some(Filter {
-            text: text.to_string(),
-            expression: parse(text).unwrap(),
-        }),
+        filter: Some(Filter::read(text.to_string(), today).unwrap()),
         ..Ask::default()
     };
     let selected = selection(&reach, &ask, catalog, false).unwrap();
@@ -104,7 +102,7 @@ fn the_filters_both_sides_share_select_the_ids_the_working_copy_selects() {
     for case in corpus["filters"].as_array().unwrap() {
         let text = case["filter"].as_str().unwrap();
         assert_eq!(
-            json!(selected_ids(&db, &catalog, text)),
+            json!(selected_ids(&db, &catalog, text, &Today::on(0, Zone::UTC))),
             case["ids"],
             "{text}"
         );
@@ -120,7 +118,7 @@ fn the_ordered_items_are_filtered_and_sorted_as_the_working_copy_does() {
     for case in ordered["filters"].as_array().unwrap() {
         let text = case["filter"].as_str().unwrap();
         assert_eq!(
-            json!(selected_ids(&db, &catalog, text)),
+            json!(selected_ids(&db, &catalog, text, &Today::on(0, Zone::UTC))),
             case["ids"],
             "{text}"
         );

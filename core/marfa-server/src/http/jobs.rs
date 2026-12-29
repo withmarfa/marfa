@@ -2,13 +2,14 @@ use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::http::{StatusCode, Uri};
-use marfa_rules::{filter, search, time, validation};
+use marfa_rules::{search, time, validation};
 use serde_json::{Map, Value};
 
 use super::answer::{Answer, json_answer};
 use super::body::{Bag, ReadBody};
 use super::items::{Sent, invalid_field, keyed, member, missing_member, one_of, text_of, tier_of};
 use super::query;
+use super::taken::Taken;
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::items::write::{Done, ruled};
@@ -18,7 +19,7 @@ use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::types::{self, Move, check_id};
 
 const COMMON: [&str; 5] = ["action", "filter", "dry_run", "max_items", "enable_fanout"];
-const FILTER: [&str; 8] = [
+const FILTER: [&str; 9] = [
     "type",
     "state",
     "source",
@@ -27,6 +28,7 @@ const FILTER: [&str; 8] = [
     "occurred_after",
     "occurred_before",
     "filter",
+    "time_zone",
 ];
 const MOVE_FIELDS: [&str; 4] = ["to", "properties", "dry_run", "confirm"];
 const STATES: [&str; 4] = ["active", "archived", "trashed", "revoked"];
@@ -142,17 +144,17 @@ fn refuse_empty(filter: &Map<String, Value>) -> Result<()> {
     .with_detail("empty_parameters", empty))
 }
 
-fn ask_of(sent: &Map<String, Value>) -> Result<Ask> {
+fn ask_of(sent: &Map<String, Value>, taken: Taken) -> Result<Ask> {
     let filter = match sent.get("filter") {
         None => Map::new(),
         Some(Value::Object(filter)) => filter.clone(),
         Some(_) => return Err(invalid_field("/filter", "filter must be an object.")),
     };
     refuse_empty(&filter)?;
-    filter_ask(&filter).map_err(|refusal| refusal.within("/filter"))
+    filter_ask(&filter, taken).map_err(|refusal| refusal.within("/filter"))
 }
 
-fn filter_ask(filter: &Map<String, Value>) -> Result<Ask> {
+fn filter_ask(filter: &Map<String, Value>, taken: Taken) -> Result<Ask> {
     let types = match text_of(filter, "type")? {
         Some(type_id) => {
             check_id(&type_id, "/type")?;
@@ -161,14 +163,11 @@ fn filter_ask(filter: &Map<String, Value>) -> Result<Ask> {
         None => Vec::new(),
     };
     let state = one_of(filter, "state", &STATES)?.unwrap_or_else(|| "active".to_string());
-    let expression = match text_of(filter, "filter")? {
-        Some(text) => {
-            let expression =
-                filter::parse(&text).map_err(|error| invalid_field("/filter", error.message))?;
-            Some(Filter { text, expression })
-        }
-        None => None,
-    };
+    let today = taken.today("/time_zone", text_of(filter, "time_zone")?.as_deref())?;
+    let expression = text_of(filter, "filter")?
+        .map(|text| Filter::read(text, &today))
+        .transpose()
+        .map_err(|error| invalid_field("/filter", error.message))?;
     Ok(Ask {
         types,
         states: States::Named(vec![state]),
@@ -276,13 +275,13 @@ fn action_of(name: &str, sent: &Map<String, Value>) -> Result<(Action, Option<Ve
     Ok((action, None))
 }
 
-fn asked_of(body: &ReadBody) -> Result<Asked> {
+fn asked_of(body: &ReadBody, taken: Taken) -> Result<Asked> {
     let sent = body.object(Bag::Patch)?;
     body.refuse_inexact_numbers(Bag::Patch)?;
     let name = required(text_of(&sent, "action")?, "action")?;
     let own = own_fields(&name).unwrap_or_default();
     refuse_undeclared(&sent, own)?;
-    let ask = ask_of(&sent)?;
+    let ask = ask_of(&sent, taken)?;
     let (action, expected) = action_of(&name, &sent)?;
     Ok(Asked {
         ask,
@@ -294,12 +293,17 @@ fn asked_of(body: &ReadBody) -> Result<Asked> {
     })
 }
 
-pub async fn queue(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> Answer {
+pub async fn queue(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    taken: Taken,
+    sent: Sent,
+) -> Answer {
     caller.require_reach()?;
     let (door, who) = (app.clone(), caller.clone());
     keyed(&app, &caller, sent, |claim, uri, body| async move {
         query::only(&uri, &[])?;
-        let asked = asked_of(&body)?;
+        let asked = asked_of(&body, taken)?;
         let (status, body) = jobs::queue(&door, &who, asked, claim).await?;
         Ok(Done { status, body })
     })

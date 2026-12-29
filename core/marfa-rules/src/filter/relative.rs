@@ -173,7 +173,7 @@ impl Settled {
 }
 
 impl Expression {
-    /// `today` is asked for only where the expression holds a relative date.
+    /// Asks for `today` only where the expression holds a relative date.
     pub fn settled(self, today: impl FnOnce() -> Today) -> Settled {
         let today = if self.is_relative() {
             today()

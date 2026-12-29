@@ -1,8 +1,9 @@
 use marfa_rules::filter::sql::{self, Bind, Items, Relation, Sink};
-use marfa_rules::filter::{Expression, Term};
+use marfa_rules::filter::{self, Settled, Term, Today};
 use rusqlite::types::Value;
 use serde_json::{Value as Json, json};
 
+use super::cursor::refused as bad_cursor;
 use super::reach::{Reach, keeps_type};
 use crate::app::access::Level;
 use crate::app::catalog::Catalog;
@@ -77,8 +78,22 @@ pub enum States {
 
 #[derive(Clone, Debug)]
 pub struct Filter {
-    pub text: String,
-    pub expression: Expression,
+    text: String,
+    settled: Settled,
+}
+
+impl Filter {
+    pub fn read(text: String, today: &Today) -> marfa_rules::error::Result<Filter> {
+        let settled = filter::parse(&text)?.settled(|| today.clone());
+        Ok(Filter { text, settled })
+    }
+}
+
+#[cfg(test)]
+impl Filter {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -106,6 +121,47 @@ impl Ask {
         !self.types.is_empty() || self.source.is_some() || rare
     }
 
+    fn today(&self) -> Option<&Today> {
+        self.filter.as_ref()?.settled.today()
+    }
+
+    /// The zone, for a cursor's scope, where the filter's dates count from today in it.
+    pub(super) fn zone(&self) -> Option<String> {
+        self.today()
+            .map(|today| today.zone().name().unwrap_or_default().to_string())
+    }
+
+    /// What a cursor of this ask carries: beside where it continues, the day that relative dates count from.
+    pub(super) fn carried(&self, payload: Json) -> Json {
+        match self.today() {
+            Some(today) => json!([today.day(), payload]),
+            None => payload,
+        }
+    }
+
+    /// Settles the ask on the day `carried` kept, and gives back the rest.
+    pub(super) fn resume(&mut self, carried: Json) -> Result<Json> {
+        let Some(filter) = &mut self.filter else {
+            return Ok(carried);
+        };
+        let Some(today) = filter.settled.today().cloned() else {
+            return Ok(carried);
+        };
+        let Ok([day, payload]) = <[Json; 2]>::try_from(match carried {
+            Json::Array(parts) => parts,
+            _ => Vec::new(),
+        }) else {
+            return Err(bad_cursor());
+        };
+        let day = day.as_i64().ok_or_else(bad_cursor)?;
+        filter.settled = filter
+            .settled
+            .expression()
+            .clone()
+            .settled(|| Today::on(day, today.zone().clone()));
+        Ok(payload)
+    }
+
     pub fn scope(&self) -> Json {
         let sorted = |list: &[String]| {
             let mut sorted = list.to_vec();
@@ -117,20 +173,22 @@ impl Ask {
             States::Every => None,
             States::Named(states) => Some(sorted(states)),
         };
-        json!([
-            sorted(&self.types),
-            self.hidden,
-            states,
-            self.source,
-            self.tier,
-            sorted(&self.tags),
-            self.filter.as_ref().map(|filter| filter.text.as_str()),
-            self.beneath,
-            self.occurred_after,
-            self.occurred_before,
-            self.updated_after,
-            self.updated_before,
-        ])
+        let mut scope = vec![
+            json!(sorted(&self.types)),
+            json!(self.hidden),
+            json!(states),
+            json!(self.source),
+            json!(self.tier),
+            json!(sorted(&self.tags)),
+            json!(self.filter.as_ref().map(|filter| filter.text.as_str())),
+            json!(self.beneath),
+            json!(self.occurred_after),
+            json!(self.occurred_before),
+            json!(self.updated_after),
+            json!(self.updated_before),
+        ];
+        scope.extend(self.zone().map(Json::from));
+        Json::Array(scope)
     }
 }
 
@@ -169,7 +227,7 @@ pub(crate) fn judge_type_within(
 
 pub fn judge_terms(read: &Reader<'_, '_>, ask: &Ask) -> Result<()> {
     if let Some(filter) = &ask.filter {
-        for term in filter.expression.terms() {
+        for term in filter.settled.terms() {
             if let Term::Edge { edge_type, .. } = term {
                 read.caller.require_edge(edge_type, Level::Read)?;
             }
@@ -222,7 +280,7 @@ pub fn selection_shown(
     }
     if let Some(filter) = &ask.filter {
         sql.push(" AND ");
-        expression(&mut sql, &filter.expression, reach, catalog)?;
+        expression(&mut sql, &filter.settled, reach, catalog)?;
     }
     if let Some(root) = &ask.beneath {
         sql.push(" AND ");
@@ -259,7 +317,7 @@ fn beneath(sql: &mut Sql, root: &str, reach: &Reach) {
 
 pub(super) fn expression(
     sql: &mut Sql,
-    expression: &Expression,
+    settled: &Settled,
     reach: &Reach,
     catalog: &Catalog,
 ) -> Result<()> {
@@ -267,7 +325,7 @@ pub(super) fn expression(
         alias: "i",
         unreadable_properties: false,
     };
-    sql::item_filter(sql, expression, &items, &catalog.rules, |sql, relation| {
+    sql::item_filter(sql, settled, &items, &catalog.rules, |sql, relation| {
         match relation {
             Relation::Tag(value) => {
                 // `+` removes text affinity so a number never matches a tag spelled like it.
