@@ -407,6 +407,16 @@ describe("the folder door", () => {
       "/query/filter",
     ],
     [
+      { query: { filter: "properties.due_at lte today" } },
+      "validation_error",
+      "/query/filter",
+    ],
+    [
+      { query: { filter: "tags exists AND updated_at gt this_week-1" } },
+      "validation_error",
+      "/query/filter",
+    ],
+    [
       { first_placement: { "core.note": "/Notes" } },
       "validation_error",
       "/first_placement/core.note",

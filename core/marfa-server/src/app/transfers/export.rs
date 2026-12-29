@@ -479,12 +479,15 @@ async fn items(
     if let Some(type_id) = &type_id {
         run.open(sink, type_id).await?;
     }
+    let time_zone = pull
+        .time_zone
+        .as_ref()
+        .map(|name| ("time_zone".to_string(), name.clone()));
     match &view {
         Some(view) => {
-            let mut pager = Pager::new(
-                format!("/views/{}/items", percent_encoded(view)),
-                vec![("limit".into(), VIEW_PAGE.into())],
-            );
+            let mut query = vec![("limit".to_string(), VIEW_PAGE.to_string())];
+            query.extend(time_zone);
+            let mut pager = Pager::new(format!("/views/{}/items", percent_encoded(view)), query);
             while let Some(page) = pager.next(app, acting).await? {
                 let ids: Vec<&str> = page
                     .iter()
@@ -524,6 +527,7 @@ async fn items(
                 ("include".to_string(), "metadata".to_string()),
                 ("limit".to_string(), ITEM_PAGE.to_string()),
             ]);
+            query.extend(time_zone);
             let mut pager = Pager::new("/items".into(), query);
             while let Some(page) = pager.next(app, acting).await? {
                 for entry in &page {

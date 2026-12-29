@@ -266,7 +266,7 @@ impl Fetch<'_> {
         waited(self.handle, self.app.stopping(), work)
     }
 
-    /// Every DNS answer must be public; only checked addresses may be reached.
+    /// Every address is judged by the outbound path; only those it keeps may be reached.
     fn resolved(&self, url: &Url) -> Result<Vec<SocketAddr>, Reason> {
         let port = url.port_or_known_default().ok_or(Reason::BadUrl)?;
         let maker = self.caller.credential_handle();
@@ -277,7 +277,7 @@ impl Fetch<'_> {
             tokio::time::timeout(time, reaching).await
         })?;
         match reached.map_err(|_| Reason::Timeout)? {
-            Reach::Targets(targets) => Ok(targets
+            Reach::Targets { targets, .. } => Ok(targets
                 .into_iter()
                 .take(MOST_ADDRESSES)
                 .map(|target| SocketAddr::new(target.connected, port))

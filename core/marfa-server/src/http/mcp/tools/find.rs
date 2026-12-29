@@ -10,6 +10,7 @@ use crate::app::access::Caller;
 use crate::app::items;
 use crate::http::listing::{ITEMS_QUERY, Params, SEARCH_QUERY, items_from, search_from};
 use crate::http::mcp::results::{Outcome, Stop};
+use crate::http::taken::Taken;
 
 pub const NAME: &str = "marfa_find";
 
@@ -36,7 +37,9 @@ pub fn definition() -> Definition {
                 "source": { "type": "string", "minLength": 1,
                     "description": "Only items saved by this source." },
                 "filter": { "type": "string", "minLength": 1,
-                    "description": "Only items that match this expression, in the grammar of `GET /items`: conditions such as `properties.status eq \"open\"`, `tags contains \"x\"` or `type in [\"core.note\", \"core.task\"]`, joined by `AND` or by `OR`. Wrap conditions in parentheses to mix the two, as in `(a OR b) AND c`; a group holds no group. At most 10 conditions." },
+                    "description": "Only items that match this expression, in the grammar of `GET /items`: conditions such as `properties.status eq \"open\"`, `tags contains \"x\"` or `type in [\"core.note\", \"core.task\"]`, joined by `AND` or by `OR`. Wrap conditions in parentheses to mix the two, as in `(a OR b) AND c`; a group holds no group. At most 10 conditions. `today`, `this_week`, `this_month` and `this_year`, unquoted, are whole days counted from today, each with an optional number joined to it: `properties.due_at lte today`, `updated_at gt today-7`, `occurred_at eq this_month-1`." },
+                "time_zone": { "type": "string", "minLength": 1,
+                    "description": "The person's IANA time zone, such as Europe/Paris, for dates relative to today in `filter`; UTC when left out." },
                 "state": { "type": "string", "enum": ["active", "archived", "trashed", "any"],
                     "description": "Which items by state; `active` when left out. A search never finds trashed items." },
                 "tier": { "type": "string", "enum": ["library", "feed", "all"],
@@ -327,6 +330,7 @@ pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>)
     for name in [
         "source",
         "filter",
+        "time_zone",
         "tier",
         "updated_after",
         "updated_before",
@@ -350,7 +354,7 @@ pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>)
             add("sort", sort);
             add("q", Some(words));
             let params = Params::from_pairs(pairs, &SEARCH_QUERY)?;
-            let page = parsed(&search_from(app, caller, &params).await?)?;
+            let page = parsed(&search_from(app, caller, &params, Taken::now(app)).await?)?;
             entries_of(&page, true)
         }
         None => {
@@ -366,7 +370,7 @@ pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>)
                 Some(text(&arguments, "direction").unwrap_or_else(|| "desc".to_string())),
             );
             let params = Params::from_pairs(pairs, &ITEMS_QUERY)?;
-            let page = parsed(&items_from(app, caller, &params, false).await?)?;
+            let page = parsed(&items_from(app, caller, &params, false, Taken::now(app)).await?)?;
             entries_of(&page, false)
         }
     };

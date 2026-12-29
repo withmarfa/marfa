@@ -261,6 +261,7 @@ impl State {
                 "format",
                 "type",
                 "filter",
+                "time_zone",
                 "view",
                 "item",
                 "table",

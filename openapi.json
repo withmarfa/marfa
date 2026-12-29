@@ -3,7 +3,7 @@
   "info": {
     "title": "Marfa API",
     "version": "0",
-    "description": "Marfa stores typed records, called items, and the edges between them. This reference describes its HTTP API.\n\n## Authentication\n\nSend a credential in the `Authorization` header as `Bearer <token>`: an API key (`marfa_k1_…`) or the access token of an app someone signed in to (`marfa_at_…`). In this reference, *you* means the credential that sends the request.\n\n## Recent sign-in\n\nRestoring an archive or a backup, moving the sign-in address, changing `allow_private_addresses`, changing where files and backups go (`backup_path` and the `object_store_` settings other than `object_store_secret_access_key`), making a connector host or a fresh link for one, and installing a newer version of a plugin that changes its connector's `code` or `sign_in` also need the owner to have signed in within the last fifteen minutes. An app's access token whose owner signed in longer ago is answered `401 insufficient_user_authentication` with `WWW-Authenticate: Bearer error=\"insufficient_user_authentication\", max_age=\"900\"`, as RFC 9470 describes. Send the owner through `GET /oauth/authorize` with `max_age=900`: Marfa asks them to sign in again, and the tokens the code leads to carry the new sign-in. A refreshed token keeps the time of the sign-in it came from. An API key has no sign-in to renew, so it is refused these acts with `403 app_sign_in_required`, and the private local command makes them without one.\n\n## Local command\n\nAn operation marked `x-marfa-local-command` also answers the private local listener: a Unix socket that only the account running the instance can open. The connection is the proof, so the request carries no credential, and no security scheme here describes it. The `marfa` command line reaches it with `--socket`.\n\n## Permissions\n\nYour credential reads and writes only the types its permissions reach. If you ask by ID for an item you can't read, Marfa answers as if the item doesn't exist. An edge appears in a response only if you can read both its edge type and the item it starts from.\n\n## Pagination\n\nA list returns one page at a time, as `{ \"data\": [...], \"next_cursor\": \"...\" }`. To get the next page, send `next_cursor` back as `cursor`. The last page has `next_cursor: null`. A page ends early once it holds 4 MiB, and can be short or empty for other reasons, and still have more after it, so stop only when `next_cursor` is `null`. A list that can't page answers `{ \"data\": [...] }` alone.\n\n## Answers\n\nAn operation that returns one object returns it bare, and wraps it only where the answer holds more than the object. A delete answers `200` with `{ \"ok\": true }` once the thing is gone, and `200` with the object where the object stays in a new state. No operation answers `204`. Marfa reads and sends an answer larger than 4 MiB in parts, so a later part can show a change made after an earlier one. If it can't finish one, it closes the connection before the end, so send the request again.\n\nRead an answer as it arrives. The answers to your reads that you have yet to read can come to 64 MiB together, and those to your writes to another 64 MiB, not counting answers of 64 KiB or less, exports, event streams and the bytes of a blob. A request past that waits until you read some, and returns `429 rate_limited` and does nothing if it waits longer than 20 seconds.\n\n## Query parameters\n\nEvery operation refuses a query parameter it doesn't recognize with `400 validation_error`, so a misspelled filter can't silently return everything. A boolean parameter is `true` or `false`, and anything else, `1` and `yes` included, is a `400 validation_error`. The `edge[<type>]` and `backref[<type>]` filters on `GET /items` and `GET /items/stats` are recognized for any type. Marfa ignores any parameter that starts with `_`, so use that prefix for a parameter of your own, such as a cache buster. The OAuth operations `GET /oauth/authorize`, `POST /oauth/token`, `POST /oauth/revoke` and `POST /oauth/device-authorization` ignore a parameter they don't recognize, as RFC 6749 requires.\n\n## Errors\n\nAn error answers `{ \"error\": { \"code\": \"...\", \"message\": \"...\", \"details\": {} } }`. Use `code` in your logic: each operation lists the codes it can return, and the `X-Error-Code` header repeats it. `message` is for people and can change. A refusal for faulty values lists each in `details.errors`, an array of entries with a `path` and a `message`. A `path` is a JSON pointer (RFC 6901) to the fault in the JSON Marfa judged, such as `/properties/title` or `/tags/1` in the request body; a fault in a query parameter, a header or a path parameter is its bare name, such as `limit`. Where a refusal also has `details.field`, it names the field the refusal is about. A version conflict also carries the item or edge as it stands now, in `current`, so you can merge and try again.\n\nThe OAuth operations under `/oauth/` answer their own errors in the shape their RFCs define, `{ \"error\": \"...\", \"error_description\": \"...\" }`, with no `X-Error-Code`. A refusal every operation shares, such as `412` or `429`, keeps the shape above.\n\n## Idempotency\n\nA write that takes an `Idempotency-Key` header is safe to retry. Send the same request with the same key, and Marfa returns the first response, with `Idempotency-Replayed: true`, and doesn't write again. A key belongs to the credential that sends it. While the first request with a key is still running, a repeat returns `409 idempotency_key_in_flight` and writes nothing, so retry it. Reusing a key for a different request returns `422 idempotency_key_reused`. Repeating a request after Marfa moves to another contract version returns `422 idempotency_contract_changed`, with the first response's status in `details.original_status`, and doesn't write again.\n\n## Request bodies\n\nA body is JSON, sent with `Content-Type: application/json`. A request that doesn't send its body as JSON returns `400 validation_error` and changes nothing, even if it has no body at all. The exceptions are `POST /blobs`, which takes the bytes of a blob, and `POST /restore`, which takes an archive. `POST /oauth/token`, `POST /oauth/revoke` and `POST /oauth/device-authorization` take a form (`application/x-www-form-urlencoded`), as their RFCs define. `POST /oauth/register` takes JSON, and answers a request that isn't JSON with `400 invalid_client_metadata`.\n\nThe bodies of the requests you have in progress can come to 64 MiB together, not counting uploads and bodies of 64 KiB or less. A request past that waits for the earlier ones, and returns `429 rate_limited` and does nothing if it waits longer than 20 seconds. A body that holds more than 4,194,304 JSON values returns `413 request_too_large`.\n\nThe properties of an item, or of an edge, can come to `max_bulk_request_bytes`, 16 MiB unless the instance sets another. A write that would take them further returns `413 request_too_large`, with the limit in `details.limit_bytes`. An item or edge that already holds more takes a write that adds nothing.\n\n## Time\n\nEvery time is UTC, written as `2026-10-03T09:30:00.000Z`. A time field is named for what happened, such as `created_at`. A filter on a time field pairs `_after` and `_before`, and both leave out the time you give, except `updated_after`, which includes it so that nothing changed at the same moment is skipped. `GET /occurrences` takes a window, `from` and `to`, instead.\n\n## Event stream\n\n`GET /events` sends each change as a frame whose `id:` is its event ID, in the order Marfa made the changes. To resume, reconnect with the last ID you received as `Last-Event-ID`, under any `type` or `edges` filter: Marfa replays what you missed, then sends `stream_live`. Send that frame's `event_fingerprint` as `X-Marfa-Cursor-Fingerprint` too: if Marfa's data directory was restored from an earlier copy since, it answers `409 log_went_back` rather than replay from an ID it has given to another event. Marfa reads your credential again before each batch of frames and every 30 seconds: you receive only what it can read now, and a credential that's revoked or expired ends the stream, so reconnect with a current one. The events of more than 64 KiB that your streams have yet to read can come to 64 MiB together, and the next one waits until you read some, so read each stream as it arrives. Ignore lines that start with `:`.\n\n## Web pages\n\nA web page can connect from a browser with no setup. `POST /oauth/register` and the discovery documents answer any origin, so the page registers itself, then opens the authorization endpoint in a window for the owner to approve. Once the owner approves it, the origin of each redirect URI it registered may call every operation from a browser. Send the access token in `Authorization`: no response allows a browser's credentials.\n\n## Every response\n\nEvery response carries `X-Marfa-Contract`, the version of this contract, which is also this document's version. Every response also carries `X-Request-ID`, which identifies the request if you report a problem. Send `X-Marfa-Contract` on every request but a read of `/` and of `/health`, naming the contract version your client was built for. A request that names another version, or a value that is not a whole number, returns `412 contract_mismatch` and changes nothing. A request that names none is served."
+    "description": "Marfa stores typed records, called items, and the edges between them. This reference describes its HTTP API.\n\n## Authentication\n\nSend a credential in the `Authorization` header as `Bearer <token>`: an API key (`marfa_k1_…`) or the access token of an app someone signed in to (`marfa_at_…`). In this reference, *you* means the credential that sends the request.\n\n## Recent sign-in\n\nRestoring an archive or a backup, moving the sign-in address, changing `allow_private_addresses`, changing where files and backups go (`backup_path` and the `object_store_` settings other than `object_store_secret_access_key`), making a connector host or a fresh link for one, and installing a newer version of a plugin that changes its connector's `code` or `sign_in` also need the owner to have signed in within the last fifteen minutes. An app's access token whose owner signed in longer ago is answered `401 insufficient_user_authentication` with `WWW-Authenticate: Bearer error=\"insufficient_user_authentication\", max_age=\"900\"`, as RFC 9470 describes. Send the owner through `GET /oauth/authorize` with `max_age=900`: Marfa asks them to sign in again, and the tokens the code leads to carry the new sign-in. A refreshed token keeps the time of the sign-in it came from. An API key has no sign-in to renew, so it is refused these acts with `403 app_sign_in_required`, and the private local command makes them without one.\n\n## Local command\n\nAn operation marked `x-marfa-local-command` also answers the private local listener: a Unix socket that only the account running the instance can open. The connection is the proof, so the request carries no credential, and no security scheme here describes it. The `marfa` command line reaches it with `--socket`.\n\n## Permissions\n\nYour credential reads and writes only the types its permissions reach. If you ask by ID for an item you can't read, Marfa answers as if the item doesn't exist. An edge appears in a response only if you can read both its edge type and the item it starts from.\n\n## Pagination\n\nA list returns one page at a time, as `{ \"data\": [...], \"next_cursor\": \"...\" }`. To get the next page, send `next_cursor` back as `cursor`. The last page has `next_cursor: null`. A page ends early once it holds 4 MiB, and can be short or empty for other reasons, and still have more after it, so stop only when `next_cursor` is `null`. A list that can't page answers `{ \"data\": [...] }` alone.\n\n## Answers\n\nAn operation that returns one object returns it bare, and wraps it only where the answer holds more than the object. A delete answers `200` with `{ \"ok\": true }` once the thing is gone, and `200` with the object where the object stays in a new state. No operation answers `204`. Marfa reads and sends an answer larger than 4 MiB in parts, so a later part can show a change made after an earlier one. If it can't finish one, it closes the connection before the end, so send the request again.\n\nRead an answer as it arrives. The answers to your reads that you have yet to read can come to 64 MiB together, and those to your writes to another 64 MiB, not counting answers of 64 KiB or less, exports, event streams and the bytes of a blob. A request past that waits until you read some, and returns `429 rate_limited` and does nothing if it waits longer than 20 seconds.\n\n## Query parameters\n\nEvery operation refuses a query parameter it doesn't recognize with `400 validation_error`, so a misspelled filter can't silently return everything. A boolean parameter is `true` or `false`, and anything else, `1` and `yes` included, is a `400 validation_error`. The `edge[<type>]` and `backref[<type>]` filters on `GET /items` and `GET /items/stats` are recognized for any type. Marfa ignores any parameter that starts with `_`, so use that prefix for a parameter of your own, such as a cache buster. The OAuth operations `GET /oauth/authorize`, `POST /oauth/token`, `POST /oauth/revoke` and `POST /oauth/device-authorization` ignore a parameter they don't recognize, as RFC 6749 requires.\n\n## Errors\n\nAn error answers `{ \"error\": { \"code\": \"...\", \"message\": \"...\", \"details\": {} } }`. Use `code` in your logic: each operation lists the codes it can return, and the `X-Error-Code` header repeats it. `message` is for people and can change. A refusal for faulty values lists each in `details.errors`, an array of entries with a `path` and a `message`. A `path` is a JSON pointer (RFC 6901) to the fault in the JSON Marfa judged, such as `/properties/title` or `/tags/1` in the request body; a fault in a query parameter, a header or a path parameter is its bare name, such as `limit`. Where a refusal also has `details.field`, it names the field the refusal is about. A version conflict also carries the item or edge as it stands now, in `current`, so you can merge and try again.\n\nThe OAuth operations under `/oauth/` answer their own errors in the shape their RFCs define, `{ \"error\": \"...\", \"error_description\": \"...\" }`, with no `X-Error-Code`. A refusal every operation shares, such as `412` or `429`, keeps the shape above.\n\n## Idempotency\n\nA write that takes an `Idempotency-Key` header is safe to retry. Send the same request with the same key, and Marfa returns the first response, with `Idempotency-Replayed: true`, and doesn't write again. A key belongs to the credential that sends it. While the first request with a key is still running, a repeat returns `409 idempotency_key_in_flight` and writes nothing, so retry it. Reusing a key for a different request returns `422 idempotency_key_reused`. Repeating a request after Marfa moves to another contract version returns `422 idempotency_contract_changed`, with the first response's status in `details.original_status`, and doesn't write again.\n\n## Request bodies\n\nA body is JSON, sent with `Content-Type: application/json`. A request that doesn't send its body as JSON returns `400 validation_error` and changes nothing, even if it has no body at all. The exceptions are `POST /blobs`, which takes the bytes of a blob, and `POST /restore`, which takes an archive. `POST /oauth/token`, `POST /oauth/revoke` and `POST /oauth/device-authorization` take a form (`application/x-www-form-urlencoded`), as their RFCs define. `POST /oauth/register` takes JSON, and answers a request that isn't JSON with `400 invalid_client_metadata`.\n\nThe bodies of the requests you have in progress can come to 64 MiB together, not counting uploads and bodies of 64 KiB or less. A request past that waits for the earlier ones, and returns `429 rate_limited` and does nothing if it waits longer than 20 seconds. A body that holds more than 4,194,304 JSON values returns `413 request_too_large`.\n\nThe properties of an item, or of an edge, can come to `max_bulk_request_bytes`, 16 MiB unless the instance sets another. A write that would take them further returns `413 request_too_large`, with the limit in `details.limit_bytes`. An item or edge that already holds more takes a write that adds nothing.\n\n## Time\n\nEvery time is UTC, written as `2026-10-03T09:30:00.000Z`. A time field is named for what happened, such as `created_at`. A filter on a time field pairs `_after` and `_before`, and both leave out the time you give, except `updated_after`, which includes it so that nothing changed at the same moment is skipped. `GET /occurrences` takes a window, `from` and `to`, instead.\n\nA filter expression can also name a date relative to today: `today`, `this_week`, `this_month` or `this_year`, without quotes, with a whole number joined to it where you need one, as in `updated_at gt today-7` or `occurred_at eq this_month-1`. It stands for that whole day, week, month or year, where a date in quotes is its midnight in UTC. Today is the date when you send the request in the time zone that `time_zone` names, or in UTC. The pages after the first keep the first page's date. In a URL, write `+` as `%2B`.\n\n## Event stream\n\n`GET /events` sends each change as a frame whose `id:` is its event ID, in the order Marfa made the changes. To resume, reconnect with the last ID you received as `Last-Event-ID`, under any `type` or `edges` filter: Marfa replays what you missed, then sends `stream_live`. Send that frame's `event_fingerprint` as `X-Marfa-Cursor-Fingerprint` too: if Marfa's data directory was restored from an earlier copy since, it answers `409 log_went_back` rather than replay from an ID it has given to another event. Marfa reads your credential again before each batch of frames and every 30 seconds: you receive only what it can read now, and a credential that's revoked or expired ends the stream, so reconnect with a current one. The events of more than 64 KiB that your streams have yet to read can come to 64 MiB together, and the next one waits until you read some, so read each stream as it arrives. Ignore lines that start with `:`.\n\n## Web pages\n\nA web page can connect from a browser with no setup. `POST /oauth/register` and the discovery documents answer any origin, so the page registers itself, then opens the authorization endpoint in a window for the owner to approve. Once the owner approves it, the origin of each redirect URI it registered may call every operation from a browser. Send the access token in `Authorization`: no response allows a browser's credentials.\n\n## Every response\n\nEvery response carries `X-Marfa-Contract`, the version of this contract, which is also this document's version. Every response also carries `X-Request-ID`, which identifies the request if you report a problem. Send `X-Marfa-Contract` on every request but a read of `/` and of `/health`, naming the contract version your client was built for. A request that names another version, or a value that is not a whole number, returns `412 contract_mismatch` and changes nothing. A request that names none is served."
   },
   "components": {
     "securitySchemes": {
@@ -4224,7 +4224,13 @@
           },
           "filter": {
             "type": "string",
-            "description": "A filter expression, in the grammar `filter` takes on `GET /items`."
+            "description": "A filter expression, in the grammar `filter` takes on `GET /items`. A date relative to today, such as `today-7`, counts from the day you send the request."
+          },
+          "time_zone": {
+            "type": "string",
+            "default": "UTC",
+            "description": "The IANA time zone that sets which day is today for a date relative to today in `filter`.",
+            "example": "Europe/Paris"
           }
         },
         "description": "Which items a bulk action applies to. Each field narrows the match as the same filter does on `GET /items`.",
@@ -8746,7 +8752,7 @@
           },
           "filter": {
             "type": "string",
-            "description": "A filter expression, as on `GET /items`, that narrows what the folder holds."
+            "description": "A filter expression, as on `GET /items`, that narrows what the folder holds. It takes no `backref` term and no date relative to today."
           },
           "beneath": {
             "type": "string",
@@ -10039,7 +10045,7 @@
           },
           "allow_private_addresses": {
             "type": "boolean",
-            "description": "`true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to loopback, private and other addresses that aren't public. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.",
+            "description": "`true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to private addresses, including loopback and its machine's own IPv6 network. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.",
             "default": false
           },
           "enforcement_revision": {
@@ -12834,7 +12840,7 @@
                   "boolean",
                   "null"
                 ],
-                "description": "`true` if the new sign-in address answered `GET /` as this instance, `false` if it didn't, and `null` if Marfa didn't ask it."
+                "description": "`true` if the new sign-in address answered `GET /` as this instance, `false` if it didn't, and `null` if Marfa can't tell."
               },
               "reason": {
                 "type": "string",
@@ -12844,7 +12850,7 @@
                   "not_this_instance",
                   "needs_recent_sign_in"
                 ],
-                "description": "Why it didn't pass: `unreachable`, nothing answered; `timed_out`, no answer in 5 seconds; `not_this_instance`, something else answered; `needs_recent_sign_in`, the address isn't public and you couldn't make the move. Present if `passed` isn't `true`."
+                "description": "Why it didn't pass: `unreachable`, nothing answered; `timed_out`, no answer in 5 seconds; `not_this_instance`, something else answered; `needs_recent_sign_in`, an address isn't public and you couldn't make the move. Present if `passed` isn't `true`."
               }
             },
             "required": [
@@ -20456,6 +20462,11 @@
             "type": "string",
             "description": "A filter expression, as `GET /items` takes. Only the items it matches are written. Archived items are written and items in the bin are left out. Send it with `type` or alone, when every item it matches is of one type, and not with `view`."
           },
+          "time_zone": {
+            "type": "string",
+            "description": "The IANA time zone that sets which day is today for a date relative to today in `filter` or in the view's filter, counted when you send the request. Defaults to UTC. Not for a selection of rows.",
+            "example": "Europe/Paris"
+          },
           "view": {
             "type": "string",
             "description": "The ID of a saved view. Its items are written in the view's order, and they must all be of one type unless `type` names it."
@@ -21451,6 +21462,17 @@
           {
             "schema": {
               "type": "string",
+              "default": "UTC",
+              "description": "The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`."
+            },
+            "required": false,
+            "description": "The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`.",
+            "name": "time_zone",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "description": "An item ID. Only return that item and the items under it by `parent-of` edges, at any depth, walking only through items you can read. Needs read on `parent-of` edges."
             },
             "required": false,
@@ -21654,7 +21676,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: a query parameter is unknown or invalid, `updated_after` comes with a different `sort` or `direction`, `cursor` came from another ordering or listing, or `X-Marfa-Reach` comes without `include=metadata`.\n- `unknown_type`: `type` is a concrete type that nothing registers.",
+            "description": "- `validation_error`: a query parameter is unknown or invalid, `updated_after` comes with a different `sort` or `direction`, `cursor` came from another ordering, listing or time zone, or `X-Marfa-Reach` comes without `include=metadata`.\n- `unknown_type`: `type` is a concrete type that nothing registers.",
             "content": {
               "application/json": {
                 "schema": {
@@ -28965,6 +28987,17 @@
             "required": false,
             "description": "A filter expression. A term naming an edge type, `edge[<type>]` or `backref[<type>]`, needs read on it; `edge[<type>]=<id>` also works as a query parameter. `status_group` matches by status group; `properties.<field>.<member>`, by a list entry.",
             "name": "filter",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "default": "UTC",
+              "description": "The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`."
+            },
+            "required": false,
+            "description": "The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`.",
+            "name": "time_zone",
             "in": "query"
           },
           {
@@ -37289,10 +37322,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own."
+              "description": "Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. It takes no date relative to today."
             },
             "required": false,
-            "description": "Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own.",
+            "description": "Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. It takes no date relative to today.",
             "name": "filter",
             "in": "query"
           },
@@ -38223,10 +38256,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own."
+              "description": "Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. It takes no date relative to today."
             },
             "required": false,
-            "description": "Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own.",
+            "description": "Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. It takes no date relative to today.",
             "name": "filter",
             "in": "query"
           }
@@ -38535,7 +38568,7 @@
                   },
                   "filter": {
                     "type": "string",
-                    "description": "Only group rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own."
+                    "description": "Only group rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. It takes no date relative to today."
                   },
                   "time_zone": {
                     "type": "string",
@@ -42717,6 +42750,17 @@
             "required": false,
             "description": "A filter expression, as on `GET /items`. A term naming an edge type, `edge[<type>]` or `backref[<type>]`, matches by relationship and needs read on that edge type.",
             "name": "filter",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "default": "UTC",
+              "description": "The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`."
+            },
+            "required": false,
+            "description": "The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`.",
+            "name": "time_zone",
             "in": "query"
           },
           {
@@ -65573,6 +65617,17 @@
             "description": "Comma-separated extras. `display` adds each item's name and preview.",
             "name": "include",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "default": "UTC",
+              "description": "The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in the view's filter, such as `today-7`."
+            },
+            "required": false,
+            "description": "The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in the view's filter, such as `today-7`.",
+            "name": "time_zone",
+            "in": "query"
           }
         ],
         "responses": {
@@ -65652,7 +65707,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: `limit` is out of range, `include` names an unknown extra, `cursor` came from another view or an earlier version of it, or the view holds a setting that can't be listed.\n- `invalid_id`: the ID is invalid.\n- `invalid_transition`: the view is revoked.",
+            "description": "- `validation_error`: `limit` is out of range, `include` names an unknown extra, `time_zone` isn't an IANA time zone, `cursor` came from another view, time zone or version of the view, or the view holds a setting that can't be listed.\n- `invalid_id`: the ID is invalid.\n- `invalid_transition`: the view is revoked.",
             "content": {
               "application/json": {
                 "schema": {
@@ -65877,10 +65932,10 @@
             "schema": {
               "type": "string",
               "default": "UTC",
-              "description": "The IANA time zone to bucket dates in, such as `Europe/Paris`."
+              "description": "The IANA time zone, such as `Europe/Paris`, to bucket dates in. It also sets which day is today for a date relative to today in the view's filter."
             },
             "required": false,
-            "description": "The IANA time zone to bucket dates in, such as `Europe/Paris`.",
+            "description": "The IANA time zone, such as `Europe/Paris`, to bucket dates in. It also sets which day is today for a date relative to today in the view's filter.",
             "name": "time_zone",
             "in": "query"
           }
@@ -85178,7 +85233,7 @@
                   },
                   "allow_private_addresses": {
                     "type": "boolean",
-                    "description": "`true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to loopback, private and other addresses that aren't public. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.",
+                    "description": "`true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to private addresses, including loopback and its machine's own IPv6 network. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.",
                     "default": false
                   },
                   "object_store_secret_access_key": {
@@ -86105,7 +86160,7 @@
                       "boolean",
                       "null"
                     ],
-                    "description": "`true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to loopback, private and other addresses that aren't public. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`. `null` removes it, so the server's default applies.",
+                    "description": "`true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to private addresses, including loopback and its machine's own IPv6 network. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`. `null` removes it, so the server's default applies.",
                     "default": false
                   },
                   "object_store_secret_access_key": {

@@ -136,7 +136,7 @@ impl Core {
         store::refuse_unless_usable(&conn)?;
         let catalog = crate::catalog::load(&conn)?;
         let (mut clauses, mut values) = (Vec::new(), Vec::new());
-        settings.narrow(&catalog, &[], &mut clauses, &mut values)?;
+        settings.narrow(None, &catalog, &[], &mut clauses, &mut values)?;
         query::list_where(&conn, &clauses, &values, Sort::default(), None, None)
     }
 
@@ -386,7 +386,7 @@ fn folder_scope(
     let catalog = crate::catalog::load(conn)?;
     settings.refuse_unless_answerable(conn, &catalog)?;
     let (mut clauses, mut values) = (vec![query::LISTED.to_string()], Vec::new());
-    settings.narrow(&catalog, &[], &mut clauses, &mut values)?;
+    settings.narrow(None, &catalog, &[], &mut clauses, &mut values)?;
     Ok((catalog, clauses, values))
 }
 
@@ -400,7 +400,7 @@ pub(crate) fn held_among(
     }
     let catalog = crate::catalog::load(conn)?;
     let (mut clauses, mut values) = (Vec::new(), Vec::new());
-    settings.narrow(&catalog, &[], &mut clauses, &mut values)?;
+    settings.narrow(None, &catalog, &[], &mut clauses, &mut values)?;
     clauses.push(format!("items.id IN ({})", vec!["?"; ids.len()].join(", ")));
     values.extend(ids.iter().cloned().map(Value::String));
     Ok(

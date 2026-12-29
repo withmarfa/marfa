@@ -7,6 +7,7 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, Method, Request, StatusCode, Uri, header};
 use axum::response::Response;
+use marfa_rules::recurrence::Zone;
 use marfa_transfer::read::{Format, values_in};
 use marfa_transfer::{Answer, Method as Verb, Request as Asked, outline};
 use serde_json::{Map, Value};
@@ -17,6 +18,7 @@ use super::body::{Bag, is_over, only_declared};
 use super::caller;
 use super::items::{Sent, invalid_field, keyed, member, text_of};
 use super::query;
+use super::taken::Taken;
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::items::write::Done;
@@ -44,10 +46,11 @@ const IMPORT_FIELDS: [&str; 17] = [
     "confirm",
 ];
 const MORE_FIELDS: [&str; 3] = ["date_formats", "time_zone", "links"];
-const EXPORT_FIELDS: [&str; 7] = [
+const EXPORT_FIELDS: [&str; 8] = [
     "format",
     "type",
     "filter",
+    "time_zone",
     "view",
     "item",
     "table",
@@ -237,6 +240,14 @@ pub(crate) fn pull_of(sent: &Map<String, Value>) -> Result<Pull> {
             "A view is exported as it is; filter is for a selection by type.",
         ));
     }
+    let time_zone = text_of(&sent, "time_zone")?;
+    if one[2] && time_zone.is_some() {
+        return Err(invalid_field(
+            "/time_zone",
+            "time_zone is for a selection of items: the rows of a table are exported as they are.",
+        ));
+    }
+    Zone::asked(time_zone.as_deref()).map_err(|message| invalid_field("/time_zone", message))?;
     let selection = if one[0] {
         Selection::Items {
             type_id: text_of(&sent, "type")?,
@@ -256,6 +267,7 @@ pub(crate) fn pull_of(sent: &Map<String, Value>) -> Result<Pull> {
     Ok(Pull {
         format,
         selection,
+        time_zone,
         guard_formulas,
     })
 }
@@ -385,7 +397,7 @@ pub struct Internal(pub axum::Router);
 
 const STAND_IN: &str = "Bearer transfer";
 
-fn request_of(asked: Asked, caller: Caller) -> Option<Request<Body>> {
+fn request_of(asked: Asked, caller: Caller, taken_ms: i64) -> Option<Request<Body>> {
     let method = match asked.method {
         Verb::Get => Method::GET,
         Verb::Post => Method::POST,
@@ -431,15 +443,16 @@ fn request_of(asked: Asked, caller: Caller) -> Option<Request<Body>> {
         request.headers_mut().insert("idempotency-key", value);
     }
     caller::vouch(request.extensions_mut(), caller);
+    Taken::carry(taken_ms, request.extensions_mut());
     Some(request)
 }
 
 impl Door for Internal {
-    fn send(&self, caller: Caller, asked: Asked) -> Replying<'_> {
+    fn send(&self, caller: Caller, asked: Asked, taken_ms: i64) -> Replying<'_> {
         Box::pin(async move {
             let most_values = asked.most_values;
             let keeps = asked.outline_keeps.clone();
-            let Some(request) = request_of(asked, caller) else {
+            let Some(request) = request_of(asked, caller, taken_ms) else {
                 return Answer::Lost;
             };
             let Ok(response) = self.0.clone().oneshot(request).await;

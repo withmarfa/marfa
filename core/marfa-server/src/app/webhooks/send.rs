@@ -32,6 +32,8 @@ const WAITS_S: [i64; 7] = [1, 5, 25, 125, 625, 3_125, 15_625];
 const HINT_CAP_MS: i64 = 5 * 60 * 1_000;
 
 pub const UNREACHABLE: &str = "The receiver could not be reached.";
+const OWN_UNTRIED: &str = "The receiver could not be reached. Its address in this server's own \
+                           IPv6 network was not tried, because allow_private_addresses is false.";
 pub const TIMED_OUT: &str = "The receiver did not answer in time.";
 pub const REDIRECTED: &str = "The receiver answered with a redirect, which is not followed.";
 pub const NOT_PUBLIC: &str = "The receiver's address is not public.";
@@ -203,6 +205,7 @@ pub fn settle(outcome: &Attempted, cycle_attempt: i64, now_ms: i64) -> Settled {
     };
     match outcome {
         Attempted::NotPublic => given_up(None, NOT_PUBLIC),
+        Attempted::OwnUntried => retried(None, OWN_UNTRIED.to_string(), None),
         Attempted::Sent(Outcome::Unreachable) => retried(None, UNREACHABLE.to_string(), None),
         Attempted::Sent(Outcome::TimedOut) => retried(None, TIMED_OUT.to_string(), None),
         Attempted::Sent(Outcome::Answered {
@@ -233,6 +236,7 @@ pub fn settle(outcome: &Attempted, cycle_attempt: i64, now_ms: i64) -> Settled {
 
 pub enum Attempted {
     NotPublic,
+    OwnUntried,
     Sent(Outcome),
 }
 
@@ -336,8 +340,11 @@ async fn send(app: &App, id: &str, ready: Box<Ready>, maker: &str, spent: bool) 
         .live()
         .get(crate::settings::registry::ALLOW_PRIVATE_ADDRESSES);
     let reached = outbound::reach(&app.faults, &url, private_allowed, Asker::Delivery(maker));
-    let targets = match reached.await {
-        Reach::Targets(targets) => targets,
+    let (targets, own_left_out) = match reached.await {
+        Reach::Targets {
+            targets,
+            own_left_out,
+        } => (targets, own_left_out),
         Reach::Unresolved => return Ok(done(ready, Outcome::Unreachable)),
         Reach::NoSlot if spent => return Ok(done(ready, Outcome::Unreachable)),
         Reach::NoSlot => return Ok(Sending::Deferred),
@@ -375,6 +382,7 @@ async fn send(app: &App, id: &str, ready: Box<Ready>, maker: &str, spent: bool) 
         }
     };
     match outbound::post(&url, &targets, outgoing, ATTEMPT_BOUND, check).await {
+        Ok(Outcome::Unreachable) if own_left_out => Ok(Sending::Done(ready, Attempted::OwnUntried)),
         Ok(outcome) => Ok(done(ready, outcome)),
         Err(Holds::Gone) => Ok(Sending::Gone),
         Err(Holds::Unsent) => Ok(Sending::Unsent),

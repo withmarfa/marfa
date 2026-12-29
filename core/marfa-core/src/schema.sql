@@ -118,6 +118,7 @@ CREATE TABLE IF NOT EXISTS read_backs (
 -- `fingerprint` is the answer's; `base` is what the write was made from: `absent`
 -- for a create, `proven` with `base_version` and `base_fingerprint`, or
 -- `unproven` where the copy held no fingerprint for the version it named.
+-- `known_at_send` is the queue's, for a removal whose answer gives no time.
 CREATE TABLE IF NOT EXISTS answer_receipts (
   write_id TEXT PRIMARY KEY,
   subject TEXT NOT NULL CHECK (subject IN ('item', 'edge')),
@@ -133,7 +134,8 @@ CREATE TABLE IF NOT EXISTS answer_receipts (
   base TEXT CHECK (base IN ('absent', 'proven', 'unproven')),
   base_version INTEGER,
   base_fingerprint TEXT,
-  conflicted_copy_id TEXT
+  conflicted_copy_id TEXT,
+  known_at_send TEXT
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS answer_receipts_subject ON answer_receipts (subject, id);
 CREATE INDEX IF NOT EXISTS answer_receipts_unseen ON answer_receipts (seen, answered_at);
@@ -574,7 +576,9 @@ CREATE TABLE IF NOT EXISTS queue (
   unanswered_sent_at INTEGER,
   claim_anchor INTEGER,
   -- The fingerprint of `base_version` the write names (`device/write-names-fingerprint`).
-  base_fingerprint TEXT
+  base_fingerprint TEXT,
+  -- `device/receipt-bin-time`.
+  known_at_send TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS queue_queued_seq ON queue (queued_seq);
 CREATE TRIGGER IF NOT EXISTS queue_seq_given AFTER INSERT ON queue BEGIN

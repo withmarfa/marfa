@@ -1,5 +1,6 @@
 use marfa_rules::catalog::Catalog as Rules;
-use marfa_rules::filter::parse;
+use marfa_rules::filter::Today;
+use marfa_rules::recurrence::Zone;
 use marfa_rules::wire::WireType;
 use rusqlite::{Connection, params, params_from_iter};
 use serde_json::{Value, json};
@@ -76,10 +77,7 @@ fn selected_ids(db: &Connection, catalog: &Catalog, text: &str) -> Vec<String> {
         &[],
     );
     let ask = Ask {
-        filter: Some(Filter {
-            text: text.to_string(),
-            expression: parse(text).unwrap(),
-        }),
+        filter: Some(Filter::read(text.to_string(), &Today::on(0, Zone::UTC)).unwrap()),
         ..Ask::default()
     };
     let selected = selection(&reach, &ask, catalog, false).unwrap();

@@ -72,6 +72,8 @@ export function asStoreBeforeFieldBases(store: string): void {
   try {
     db.exec(
       [
+        "ALTER TABLE queue DROP COLUMN known_at_send",
+        "ALTER TABLE answer_receipts DROP COLUMN known_at_send",
         "ALTER TABLE row_receipts DROP COLUMN whole",
         "ALTER TABLE row_receipts DROP COLUMN passed",
         `CREATE TABLE row_receipts_past (
