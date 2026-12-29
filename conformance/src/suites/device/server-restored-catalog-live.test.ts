@@ -268,6 +268,7 @@ describe("a server restored to before a type and an edge type were registered", 
   );
 });
 
+// The witness of each absence is above: the same writes, on a server that is restored, are offered back.
 describe("a server never restored, whose owner removed what this device wrote to", () => {
   it(
     "removes the rows of a table its type stops declaring, whether an event had shown them or not, and queues nothing then or once the table is back",
@@ -328,7 +329,6 @@ describe("a server never restored, whose owner removed what this device wrote to
         expect((await sent(device)).answered).toBe(1);
         value(await device.writeRows(item, "steps", [put(uuidv7(), 1)]));
         expect((await sent(device)).answered).toBe(1);
-        await note(w.client(), "written by another client");
 
         if (narrowed) await narrow(w, key, { "core.note": "write" });
         expect((await w.client().deleteType(type, true)).status).toBe(200);
