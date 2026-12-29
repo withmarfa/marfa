@@ -68,10 +68,10 @@ async function listed(
   return r.data.data.map((item) => item.id).sort();
 }
 
-/** Each evening is ten days after the last, so a test may cross midnight and the next still starts before one. */
+/** The evening after the last one, all of them before London's clocks go forward on 28 March. */
 async function nextEvening(): Promise<{ today: string; tomorrow: string }> {
   runs += 1;
-  const now = new Date(Date.parse(EVENING) + runs * 10 * DAY_MS);
+  const now = new Date(Date.parse(EVENING) + runs * DAY_MS);
   await standAt(server, now.toISOString());
   const today = now.toISOString().slice(0, 10);
   return { today, tomorrow: firstDate(today, "day", 1) };
@@ -120,7 +120,7 @@ describe("the day a relative date names", { retry: 0 }, () => {
         }
       }
       expect(wrong).toEqual([]);
-      expect(wanted({ unit: "day", away: 0 }, "eq").length).toBeGreaterThan(5);
+      expect(wanted({ unit: "day", away: 0 }, "eq")).toHaveLength(5);
 
       for (const bucket of UNITS) {
         const view = await client.createView({

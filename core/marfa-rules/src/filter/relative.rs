@@ -167,6 +167,11 @@ impl Settled {
         self.expression.is_relative().then_some(&self.today)
     }
 
+    /// Counts from `day` in the zone already settled on.
+    pub fn count_from(&mut self, day: i64) {
+        self.today.day = day;
+    }
+
     pub(super) fn days(&self, relative: &RelativeDate) -> Days {
         self.today.days(relative)
     }

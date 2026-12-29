@@ -141,25 +141,13 @@ impl Ask {
 
     /// Settles the ask on the day `carried` kept, and gives back the rest.
     pub(super) fn resume(&mut self, carried: Json) -> Result<Json> {
-        let Some(filter) = &mut self.filter else {
+        let relative = |filter: &&mut Filter| filter.settled.today().is_some();
+        let Some(filter) = self.filter.as_mut().filter(relative) else {
             return Ok(carried);
         };
-        let Some(today) = filter.settled.today().cloned() else {
-            return Ok(carried);
-        };
-        let Ok([day, payload]) = <[Json; 2]>::try_from(match carried {
-            Json::Array(parts) => parts,
-            _ => Vec::new(),
-        }) else {
-            return Err(bad_cursor());
-        };
-        let day = day.as_i64().ok_or_else(bad_cursor)?;
-        filter.settled = filter
-            .settled
-            .expression()
-            .clone()
-            .settled(|| Today::on(day, today.zone().clone()));
-        Ok(payload)
+        let day = carried.get(0).and_then(Json::as_i64);
+        filter.settled.count_from(day.ok_or_else(bad_cursor)?);
+        carried.get(1).cloned().ok_or_else(bad_cursor)
     }
 
     pub fn scope(&self) -> Json {

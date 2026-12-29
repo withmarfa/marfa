@@ -692,17 +692,15 @@ fn value(token: &Token, term: &Term, op: Op) -> Result<Literal> {
         TokenKind::Relative(relative) => Literal::Relative(*relative),
         TokenKind::Null => return Err(refuse_null(token, term, op)),
         TokenKind::Identifier(_) | TokenKind::Punct(_) => {
-            let quote = match token.kind {
-                TokenKind::Identifier(_) => ". Text goes in double quotes.",
-                _ => "",
-            };
-            let form = if quote.is_empty() || refuse_relative(token, term).is_err() {
-                String::new()
-            } else {
-                format!(" {FORM}")
+            let help = match token.kind {
+                TokenKind::Identifier(_) if refuse_relative(token, term).is_ok() => {
+                    format!(". Text goes in double quotes. {FORM}")
+                }
+                TokenKind::Identifier(_) => ". Text goes in double quotes.".into(),
+                _ => String::new(),
             };
             return Err(refused(format!(
-                "Expected value at position {}, got \"{}\"{quote}{form}",
+                "Expected value at position {}, got \"{}\"{help}",
                 token.pos, token.raw
             )));
         }

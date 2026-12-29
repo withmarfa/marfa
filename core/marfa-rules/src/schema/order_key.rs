@@ -82,7 +82,7 @@ pub const IS_DATE: &str = "date(v) IS v AND v GLOB '[0-9]*'";
 
 /// The text `v` as whole UTC seconds where `time::epoch_ms` reads it as a date-time, else NULL. Unlike [`datetime_instant_sql`] it takes `t` and `z` in lowercase, cuts a fraction and refuses a UTC year outside 0000 to 9999, as that function does.
 pub fn utc_seconds_sql() -> String {
-    // `z` is where the zone starts, and `at` is what stands between the minutes and the zone.
+    // `zone` is how many characters the zone takes, and `at` is what stands between the minutes and the zone.
     format!(
         "(SELECT CASE WHEN utc BETWEEN {first} AND {last} THEN utc END FROM (\
          SELECT unixepoch(day) + substr(v, 12, 2) * 3600 + substr(v, 15, 2) * 60 + substr(at, 2, 2) - away AS utc FROM (\
