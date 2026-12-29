@@ -184,7 +184,7 @@ fetch_caddy() {
     *) fail "No pinned Caddy for $os $(uname -m)." ;;
   esac
   archive=$work/caddy.tar.gz
-  curl -fsSL --retry 3 -o "$archive" \
+  curl -fsSL --retry 3 --retry-all-errors -o "$archive" \
     "https://github.com/caddyserver/caddy/releases/download/v$caddy_version/caddy_${caddy_version}_$platform.tar.gz"
   [ "$(sha256_of "$archive")" = "$sha" ] || fail "The Caddy $caddy_version archive for $platform does not match its pinned SHA-256."
   mkdir "$work/caddy-bin"
