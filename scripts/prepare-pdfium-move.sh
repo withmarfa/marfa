@@ -104,7 +104,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf "${scratch}"' EXIT
 
 archive_url="https://github.com/${UPSTREAM}/archive/${commit}.tar.gz"
-curl --fail --silent --show-error --location --retry 3 --output "${scratch}/archive.tar.gz" "${archive_url}"
+curl --fail --silent --show-error --location --retry 3 --retry-all-errors --output "${scratch}/archive.tar.gz" "${archive_url}"
 if command -v sha256sum >/dev/null; then
   archive_sha=$(sha256sum "${scratch}/archive.tar.gz" | awk '{ print $1 }')
 else
