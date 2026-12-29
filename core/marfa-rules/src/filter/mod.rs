@@ -684,7 +684,7 @@ fn refuse_null(token: &Token, term: &Term, op: Op) -> RuleError {
     })
 }
 
-fn value(token: &Token, term: &Term, op: Op) -> Result<Literal> {
+fn value(token: &Token, term: &Term, op: Op, rows: bool) -> Result<Literal> {
     Ok(match &token.kind {
         TokenKind::Text(text) => Literal::Text(text.clone()),
         TokenKind::Number(number) => Literal::Number(*number),
@@ -693,8 +693,8 @@ fn value(token: &Token, term: &Term, op: Op) -> Result<Literal> {
         TokenKind::Null => return Err(refuse_null(token, term, op)),
         TokenKind::Identifier(_) | TokenKind::Punct(_) => {
             let help = match token.kind {
-                TokenKind::Identifier(_) if refuse_relative(token, term).is_ok() => {
-                    format!(". Text goes in double quotes. {FORM}")
+                TokenKind::Identifier(_) if !rows && refuse_relative(token, term).is_ok() => {
+                    format!(". {FORM} Text goes in double quotes.")
                 }
                 TokenKind::Identifier(_) => ". Text goes in double quotes.".into(),
                 _ => String::new(),
@@ -729,6 +729,25 @@ fn refuse_relative(token: &Token, term: &Term) -> Result<()> {
     Ok(())
 }
 
+fn quotes_relative(token: &Token, term: &Term) -> bool {
+    let compared = match term {
+        Term::System { column, compare } => is_time(column) || is_range(*compare),
+        Term::Property {
+            op: Op::Compare(compare),
+            ..
+        } => is_range(*compare),
+        _ => false,
+    };
+    compared && matches!(&token.kind, TokenKind::Text(text) if RelativeDate::read(text).is_some())
+}
+
+fn is_range(compare: Compare) -> bool {
+    matches!(
+        compare,
+        Compare::Gt | Compare::Gte | Compare::Lt | Compare::Lte
+    )
+}
+
 fn expect<'a>(tokens: &'a [Token], pos: usize, context: &str) -> Result<&'a Token> {
     tokens.get(pos).ok_or_else(|| {
         let after = pos
@@ -743,7 +762,7 @@ fn expect<'a>(tokens: &'a [Token], pos: usize, context: &str) -> Result<&'a Toke
 }
 
 pub fn parse(input: &str) -> Result<Expression> {
-    parse_with(input, field)
+    parse_with(input, field, false)
 }
 
 /// An expression that no date changes: one that holds a relative date is refused.
@@ -760,13 +779,7 @@ pub const ROW_FIELDS: [&str; 2] = ["id", "updated_at"];
 
 /// An expression over a table's rows, where `values.<column>` reads as a property term. It holds no relative date.
 pub fn parse_rows(input: &str) -> Result<Expression> {
-    let expression = parse_with(input, row_field)?;
-    if expression.is_relative() {
-        return Err(refused(
-            "A filter on a table's rows takes no date relative to today, such as today-7: the rows are not read in a time zone. Compare with a date in double quotes.",
-        ));
-    }
-    Ok(expression)
+    parse_with(input, row_field, true)
 }
 
 fn row_field(token: &Token) -> Result<Field> {
@@ -802,7 +815,7 @@ fn row_field(token: &Token) -> Result<Field> {
     )))
 }
 
-fn parse_with(input: &str, field: fn(&Token) -> Result<Field>) -> Result<Expression> {
+fn parse_with(input: &str, field: fn(&Token) -> Result<Field>, rows: bool) -> Result<Expression> {
     if input.chars().all(char::is_whitespace) {
         return Err(refused("Filter expression cannot be empty"));
     }
@@ -820,6 +833,7 @@ fn parse_with(input: &str, field: fn(&Token) -> Result<Field>) -> Result<Express
         tokens: &tokens,
         pos: 0,
         field,
+        rows,
         conditions: 0,
     }
     .expression(None)
@@ -829,6 +843,7 @@ struct Parser<'a> {
     tokens: &'a [Token],
     pos: usize,
     field: fn(&Token) -> Result<Field>,
+    rows: bool,
     conditions: usize,
 }
 
@@ -950,8 +965,7 @@ impl Parser<'_> {
                 let term = term(field, op)?;
                 let value = if matches!(op, Op::Compare(_)) {
                     let token = expect(self.tokens, self.pos, "value")?;
-                    let literal = value(token, &term, op)?;
-                    checked_literal(token, &term, &literal)?;
+                    let literal = self.literal(token, &term, op)?;
                     self.pos += 1;
                     literal
                 } else {
@@ -968,6 +982,24 @@ impl Parser<'_> {
             )));
         }
         Ok(node)
+    }
+
+    fn literal(&self, token: &Token, term: &Term, op: Op) -> Result<Literal> {
+        let quoted = quotes_relative(token, term);
+        if self.rows && (quoted || token.is_relative()) {
+            return Err(refused(
+                "A filter on a table's rows takes no date relative to today, such as today-7: the rows are not read in a time zone. Compare with a date in double quotes.",
+            ));
+        }
+        if quoted {
+            return Err(refused(format!(
+                "{} at position {} is text, because it is in quotes. Write a date relative to today without quotes, such as today-7, and compare it with created_at, updated_at, occurred_at or properties.<field>",
+                token.raw, token.pos
+            )));
+        }
+        let literal = value(token, term, op, self.rows)?;
+        checked_literal(token, term, &literal)?;
+        Ok(literal)
     }
 
     fn list(&mut self, term: &Term) -> Result<Vec<Literal>> {
@@ -1001,9 +1033,8 @@ impl Parser<'_> {
                         token.pos
                     )));
                 }
-                _ => value(token, term, Op::Compare(Compare::Eq))?,
+                _ => self.literal(token, term, Op::Compare(Compare::Eq))?,
             };
-            checked_literal(token, term, &literal)?;
             self.pos += 1;
             values.push(literal);
             if values.len() > MAX_LIST_VALUES {
@@ -1032,10 +1063,13 @@ impl Parser<'_> {
     }
 }
 
-/// A status group names one the catalog knows, a part compares with true or false, and a relative date with a date.
+/// A status group names one the catalog knows, a part compares with true or false, a time with a time, and a relative date with a date.
 fn checked_literal(token: &Token, term: &Term, literal: &Literal) -> Result<()> {
     if token.is_relative() {
         return refuse_relative(token, term);
+    }
+    if let Term::System { column, compare } = term {
+        system_literal(column, *compare, literal)?;
     }
     if matches!(term, Term::StatusGroup(_))
         && !matches!(literal, Literal::Text(group) if STATUS_GROUPS.contains(&group.as_str()))
@@ -1458,9 +1492,14 @@ mod tests {
             "values.on eq today",
             "(updated_at gt this_week-1 OR values.on exists)",
             "values.on in [\"2026-01-01\", today]",
+            "values.on lt \"today\"",
+            "updated_at eq \"today-7\"",
         ] {
             let refused = parse_rows(relative).unwrap_err();
             assert!(refused.message.contains("relative to today"), "{relative}");
         }
+        assert!(parse_rows("values.on in [\"today\", \"soon\"]").is_ok());
+        let bare = parse_rows("values.on lt yesterday").unwrap_err();
+        assert!(!bare.message.contains(FORM), "{}", bare.message);
     }
 }

@@ -273,6 +273,13 @@ interface Answer {
   } | null;
 }
 
+/** What a refusal says of the filter, which a view's names among its settings. */
+function saidOf(answer: Answer): string {
+  const { message, details } = answer.error!.error;
+  const { errors } = (details ?? {}) as { errors?: { message: string }[] };
+  return errors?.[0]?.message ?? message;
+}
+
 interface Door {
   name: string;
   /** The IDs it selects, or how many where it names none. */
@@ -428,6 +435,42 @@ describe("the doors that read a relative date", () => {
     } finally {
       await mcp.close();
     }
+
+    const filter = `tags contains "${tag}" AND properties.when eq today`;
+    const view = await client.createView({ title: "Due", query: { filter } });
+    expect(view.status, JSON.stringify(view.error)).toBe(201);
+    const schema = await connectMcp(
+      server.apiUrl,
+      server.workingKey,
+      "2026-07-28",
+      "/mcp/schema",
+    );
+    try {
+      for (const selection of [
+        { type: "core.note", filter },
+        { view: view.data.item.id },
+      ]) {
+        for (const [time_zone, titles] of [
+          [LONDON, ["late", "today"]],
+          [KATHMANDU, ["late", "tomorrow"]],
+        ] as const) {
+          const answer = toolResult(
+            await callTool(schema, "marfa_export", {
+              ...selection,
+              format: "json",
+              time_zone,
+            }),
+          ) as { file: { content: string } };
+          const rows = JSON.parse(answer.file.content) as { title: string }[];
+          expect(
+            rows.map((row) => row.title).sort(),
+            `${Object.keys(selection).join()} in ${time_zone}`,
+          ).toEqual(titles);
+        }
+      }
+    } finally {
+      await schema.close();
+    }
   });
 
   it("refuses a time zone that is not an IANA name, whether or not the filter needs one", async () => {
@@ -491,10 +534,56 @@ describe("the doors that read a relative date", () => {
         const said = `${door.name} ${value}: ${JSON.stringify(answer.error)}`;
         expect(answer.status, said).toBe(400);
         expect(answer.error?.error.code, said).toBe("validation_error");
-        expect(JSON.stringify(answer.error), said).toContain(
-          "today, this_week, this_month or this_year",
-        );
-        expect(JSON.stringify(answer.error), said).toContain("today-7");
+        const words = "today, this_week, this_month or this_year";
+        expect(saidOf(answer), said).toContain(words);
+        expect(saidOf(answer), said).toContain("today-7");
+        const advice = saidOf(answer).split(words)[0];
+        expect(advice, said).not.toContain("double quotes");
+      }
+    }
+  });
+
+  it("refuses a relative date in quotes where text would select the wrong items, saying to write it without them", async () => {
+    const tag = freshTag();
+    await seeded(client, tag, { one: TODAY });
+    for (const [quoted, bare] of [
+      ['properties.when lt "today"', "properties.when lt today"],
+      ['properties.when gte "this_week-1"', "properties.when gte this_week-1"],
+      ['type gt "this_year"', undefined],
+      ['created_at eq "today"', "created_at eq today"],
+      ['updated_at neq "this_month+1"', "updated_at neq this_month+1"],
+      ['updated_at contains "today"', undefined],
+      ['occurred_at in ["2031-01-01", "today"]', "occurred_at in [today]"],
+    ] as const) {
+      for (const door of doors(tag)) {
+        const answer = await door.read(quoted);
+        const said = `${door.name} ${quoted}: ${JSON.stringify(answer.error)}`;
+        expect(answer.status, said).toBe(400);
+        expect(answer.error?.error.code, said).toBe("validation_error");
+        expect(saidOf(answer), said).toContain("without quotes");
+        // The witness: the date as the refusal says to write it.
+        if (bare !== undefined)
+          expect((await door.read(bare)).status, bare).toBe(200);
+      }
+    }
+  });
+
+  it("reads a relative date in quotes as text where a property can hold the word", async () => {
+    const tag = freshTag();
+    const held = await seeded(client, tag, { word: "today", date: TODAY });
+    const [word, date] = [...held.keys()];
+    for (const [filter, id] of [
+      ['properties.when eq "today"', word],
+      ['properties.when neq "today"', date],
+      ['properties.when in ["today", "tomorrow"]', word],
+      ['properties.when contains "today"', word],
+      ['properties.when starts_with "today"', word],
+    ] as const) {
+      for (const door of doors(tag)) {
+        const answer = await door.read(filter);
+        const said = `${door.name} ${filter}: ${JSON.stringify(answer.error)}`;
+        expect(answer.status, said).toBe(200);
+        expect([[id], 1], said).toContainEqual(answer.found);
       }
     }
   });

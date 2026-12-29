@@ -1020,9 +1020,11 @@ When a `filter` on `GET /items` or `GET /search` compares `created_at`, `updated
 
 ### `search-and-filters/filter-time-refused`
 
-If a `filter` on `GET /items` or `GET /search` compares `created_at`, `updated_at` or `occurred_at` with `eq`, `neq`, `gt`, `gte`, `lt` or `lte` against a literal that is neither text nor a relative date (`search-and-filters/relative-form`), or is text that is neither an RFC 3339 date-time (`items/occurred-at-form`) nor a date alone as `YYYY-MM-DD`, then the server MUST answer `400 validation_error`.
+If a `filter` compares `created_at`, `updated_at` or `occurred_at` with `eq`, `neq`, `gt`, `gte`, `lt` or `lte` against a literal that is neither text nor a relative date (`search-and-filters/relative-form`), or is text that is neither an RFC 3339 date-time (`items/occurred-at-form`) nor a date alone as `YYYY-MM-DD`, then the server MUST answer `400 validation_error`.
 
-**Tests:** `compliance/canonical-time.test.ts › refuses a time comparison with a literal that is not a timestamp, on every operator, naming validation_error`, `› refuses invalid time comparisons while retaining text operators`.
+**Reason:** a view is refused when it is saved, as at every other door (`search-and-filters/filter-one-grammar`), and not each time it is read.
+
+**Tests:** `compliance/canonical-time.test.ts › refuses a time comparison with a literal that is not a timestamp, on every operator, naming validation_error`, `› refuses invalid time comparisons while retaining text operators`, `compliance/filter-grammar.test.ts › refuses %s at each door with validation_error`.
 
 ### `search-and-filters/filter-time-text`
 
@@ -1066,17 +1068,33 @@ When the value of a condition in a `filter` is `today`, `this_week`, `this_month
 
 ### `search-and-filters/relative-form-refused`
 
-If a `filter` writes a relative date in a form other than `search-and-filters/relative-form` gives, such as `today - 7`, `today-`, `today-07`, `Today`, `this_day` or `tomorrow`, then the server MUST answer `400 validation_error` with a message that shows the form.
+If a `filter` writes a relative date in a form other than `search-and-filters/relative-form` gives, such as `today - 7`, `today-`, `today-07`, `Today`, `this_day` or `tomorrow`, then the server MUST answer `400 validation_error` with a message that shows the form before any other advice.
 
-**Reason:** a person or an agent that guesses another word learns the right one from the refusal.
+**Reason:** a person or an agent that guesses another word learns the right one from the refusal. Told first to put the word in quotes, they would compare with text (`search-and-filters/relative-quoted`).
 
 **Tests:** `compliance/filter-relative-dates.test.ts › refuses every other spelling of a relative date, showing the form to write`.
+
+### `search-and-filters/relative-quoted`
+
+If a `filter` compares any field using `gt`, `gte`, `lt` or `lte`, or `created_at`, `updated_at` or `occurred_at` using any operator, with a double-quoted string that spells a relative date as `search-and-filters/relative-form` gives it, then the server MUST answer `400 validation_error` with a message that says to write the date without quotes.
+
+**Reason:** quotes make it text, and every stored date sorts before the text `today`, so `properties.due_at lt "today"` would select every item with a due date and a bulk action would change them all.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › refuses a relative date in quotes where text would select the wrong items, saying to write it without them`.
+
+### `search-and-filters/relative-quoted-text`
+
+When a `filter` compares `properties.<field>` with such a string using `eq`, `neq`, `in`, `contains` or `starts_with`, the server MUST compare it as text.
+
+**Reason:** a property can hold the word itself, such as a label named `today`.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › reads a relative date in quotes as text where a property can hold the word`.
 
 ### `search-and-filters/calendar-day`
 
 The server MUST take a date alone to be on that date in every time zone, and a date-time to be on the date that a clock in the reader's time zone shows at its instant.
 
-**Reason:** a relative date in a `filter` and a date `bucket` of a view read a value by this one rule, on the server and on a device, so `eq today` selects the items in the view's group for today. A date alone names no instant, so no zone moves it.
+**Reason:** a relative date in a `filter` and a date `bucket` of a view read a value by this one rule, on the server and on a device, so `eq today` selects the items in the view's group for today, and also an item whose list holds a date of today (`search-and-filters/relative-list`). A date alone names no instant, so no zone moves it.
 
 **Tests:** `compliance/filter-relative-dates.test.ts › selects by the reader's calendar on $name`, `compliance/views-groups.test.ts › buckets by %s in the named zone across a clock change, and in UTC with no zone named`.
 
@@ -1120,15 +1138,15 @@ If a `filter` compares a relative date with a field other than `created_at`, `up
 
 ### `search-and-filters/relative-time-zone`
 
-When `GET /items`, `GET /items/stats`, `GET /search`, `GET /views/{id}/items`, `GET /views/{id}/groups`, the filter of `POST /items/bulk-actions` or the `export` of `POST /transfers` names a `time_zone`, the server MUST take today to be the date in that IANA time zone when it takes the request.
+When `GET /items`, `GET /items/stats`, `GET /search`, `GET /views/{id}/items`, `GET /views/{id}/groups`, the filter of `POST /items/bulk-actions` or the `export` of `POST /transfers` names a `time_zone` and sends no `cursor`, the server MUST take today to be the date in that IANA time zone when it takes the request.
 
-**Reason:** today is the reader's, and only the reader knows where they are, so no setting, view or item holds a zone for it.
+**Reason:** today is the reader's, and only the reader knows where they are, so no setting, view or item holds a zone for it. A later page counts from the first page's day (`search-and-filters/relative-cursor`).
 
 **Tests:** `compliance/filter-relative-dates.test.ts › counts from today in the zone the request names, at every door that reads a filter`, `› selects by the reader's calendar on $name`, `› settles the date of an export when it is asked for, of a filter and of a view`.
 
 ### `search-and-filters/relative-utc`
 
-If a request that reads a `filter` names no `time_zone`, then the server MUST take today to be the date in UTC.
+If a request that reads a `filter` names no `time_zone` and sends no `cursor`, then the server MUST take today to be the date in UTC.
 
 **Tests:** `compliance/filter-relative-dates.test.ts › counts from today in UTC where the request names no zone`, `› counts from today in the zone the request names, at every door that reads a filter`.
 

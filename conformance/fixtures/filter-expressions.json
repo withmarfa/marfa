@@ -1276,6 +1276,66 @@
           }
         ]
       }
+    },
+    {
+      "description": "a property compared with a word that also names a relative date",
+      "text": "properties.when eq \"today\"",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "property",
+              "name": "when"
+            },
+            "operator": "eq",
+            "value": "today"
+          }
+        ]
+      }
+    },
+    {
+      "description": "a list that holds such a word and a relative date",
+      "text": "properties.when in [\"today\", today]",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "property",
+              "name": "when"
+            },
+            "operator": "in",
+            "value": [
+              "today",
+              {
+                "unit": "day",
+                "offset": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "description": "text in quotes that only resembles a relative date",
+      "text": "properties.when gt \"today-07\"",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "property",
+              "name": "when"
+            },
+            "operator": "gt",
+            "value": "today-07"
+          }
+        ]
+      }
     }
   ],
   "variants": [
@@ -1809,19 +1869,19 @@
     {
       "description": "another spelling of today",
       "text": "updated_at gt Today",
-      "message": "Expected value at position 14, got \"Today\". Text goes in double quotes. A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1.",
+      "message": "Expected value at position 14, got \"Today\". A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1. Text goes in double quotes.",
       "code": "validation_error"
     },
     {
       "description": "another name for today",
       "text": "properties.due_at eq this_day",
-      "message": "Expected value at position 21, got \"this_day\". Text goes in double quotes. A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1.",
+      "message": "Expected value at position 21, got \"this_day\". A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1. Text goes in double quotes.",
       "code": "validation_error"
     },
     {
       "description": "a name for another day",
       "text": "properties.due_at eq tomorrow",
-      "message": "Expected value at position 21, got \"tomorrow\". Text goes in double quotes. A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1.",
+      "message": "Expected value at position 21, got \"tomorrow\". A date relative to today is today, this_week, this_month or this_year, with a whole number up to 9999 joined to it where you need one, such as today-7 or this_week+1. Text goes in double quotes.",
       "code": "validation_error"
     },
     {
@@ -1877,6 +1937,42 @@
       "text": "properties.due_at starts_with this_year-1",
       "message": "Operator \"starts_with\" does not compare with a date relative to today, such as this_year-1 at position 30. Use: eq, neq, gt, gte, lt, lte, in",
       "code": "validation_error"
+    },
+    {
+      "description": "a relative date in quotes, which a range would compare as text",
+      "text": "properties.due_at lt \"today\"",
+      "code": "validation_error",
+      "message": "\"today\" at position 21 is text, because it is in quotes. Write a date relative to today without quotes, such as today-7, and compare it with created_at, updated_at, occurred_at or properties.<field>"
+    },
+    {
+      "description": "a relative date with a number in quotes after gte",
+      "text": "properties.due_at gte \"this_week-1\"",
+      "code": "validation_error",
+      "message": "\"this_week-1\" at position 22 is text, because it is in quotes. Write a date relative to today without quotes, such as today-7, and compare it with created_at, updated_at, occurred_at or properties.<field>"
+    },
+    {
+      "description": "a relative date in quotes on a field that holds no date",
+      "text": "type gt \"this_year\"",
+      "code": "validation_error",
+      "message": "\"this_year\" at position 8 is text, because it is in quotes. Write a date relative to today without quotes, such as today-7, and compare it with created_at, updated_at, occurred_at or properties.<field>"
+    },
+    {
+      "description": "a relative date in quotes on a time",
+      "text": "created_at eq \"today\"",
+      "code": "validation_error",
+      "message": "\"today\" at position 14 is text, because it is in quotes. Write a date relative to today without quotes, such as today-7, and compare it with created_at, updated_at, occurred_at or properties.<field>"
+    },
+    {
+      "description": "a relative date in quotes on a time, as a fragment",
+      "text": "updated_at contains \"today-7\"",
+      "code": "validation_error",
+      "message": "\"today-7\" at position 20 is text, because it is in quotes. Write a date relative to today without quotes, such as today-7, and compare it with created_at, updated_at, occurred_at or properties.<field>"
+    },
+    {
+      "description": "a relative date in quotes in a list on a time",
+      "text": "occurred_at in [\"2026-01-01\", \"this_month+1\"]",
+      "code": "validation_error",
+      "message": "\"this_month+1\" at position 30 is text, because it is in quotes. Write a date relative to today without quotes, such as today-7, and compare it with created_at, updated_at, occurred_at or properties.<field>"
     }
   ]
 }

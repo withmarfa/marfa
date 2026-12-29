@@ -424,6 +424,8 @@ describe("reading rows", () => {
       "tags exists",
       "values.memo eq today",
       "(updated_at gt today-7 OR values.memo exists)",
+      'values.memo lt "today"',
+      'updated_at eq "today"',
     ]) {
       for (const res of [
         await client.listRows(item, "spend", { filter }),

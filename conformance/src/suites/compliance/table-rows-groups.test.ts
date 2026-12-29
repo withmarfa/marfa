@@ -788,13 +788,16 @@ describe("totals by group", () => {
     expect(
       await refused(item, { group: [by], filter: "values.nope eq 1" }),
     ).toMatchObject({ field: "filter" });
-    expect(
-      await refused(item, {
-        group: [by],
-        filter: "values.on eq today",
-        time_zone: "Europe/London",
-      }),
-    ).toMatchObject({ field: "filter" });
+    for (const filter of ["values.on eq today", 'values.on gt "today"']) {
+      expect(
+        await refused(item, {
+          group: [by],
+          filter,
+          time_zone: "Europe/London",
+        }),
+        filter,
+      ).toMatchObject({ field: "filter" });
+    }
     await refused(item, { group: [by], order: ["rent"] });
     await refused(item, { group: [by], hidden: [null] });
     expect(

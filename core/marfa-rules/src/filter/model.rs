@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Compare, Condition, Expression, Field, Literal, MAX_AWAY, Membership, Node, Op, RelativeDate,
-    Term, membership_op, parse, refused, system_literal, term,
+    Term, membership_op, parse, refused, term,
 };
 use crate::error::Result;
 
@@ -221,7 +221,7 @@ impl FilterCondition {
     }
 
     fn read(term: &Term, value: &Literal) -> Result<FilterCondition> {
-        let (field, operator) = Self::named(term, value)?;
+        let (field, operator) = Self::named(term)?;
         Ok(FilterCondition {
             field,
             operator,
@@ -230,24 +230,20 @@ impl FilterCondition {
     }
 
     fn read_members(term: &Term, values: &[Literal]) -> Result<FilterCondition> {
-        let mut field = None;
-        let mut list = Vec::with_capacity(values.len());
-        for value in values {
-            field = Some(Self::named(term, value)?.0);
-            list.push(FilterValue::read(value).ok_or_else(|| refused("A list holds no null"))?);
-        }
+        let list = values
+            .iter()
+            .map(|value| FilterValue::read(value).ok_or_else(|| refused("A list holds no null")))
+            .collect::<Result<Vec<_>>>()?;
         Ok(FilterCondition {
-            field: field.ok_or_else(|| refused("A list needs at least one value"))?,
+            field: Self::named(term)?.0,
             operator: FilterOperator::In,
             value: Some(FilterValue::List(list)),
         })
     }
 
-    /// The field a term reads and the operator it applies, after the checks that name the value's kind.
-    fn named(term: &Term, value: &Literal) -> Result<(FilterField, FilterOperator)> {
+    fn named(term: &Term) -> Result<(FilterField, FilterOperator)> {
         Ok(match term {
             Term::System { column, compare } => {
-                system_literal(column, *compare, value)?;
                 let name = SystemField::named(column)
                     .ok_or_else(|| refused(format!("Unknown field \"{column}\"")))?;
                 (
