@@ -1,6 +1,6 @@
 use clap::Args;
 
-use super::{PageArgs, StateFilter, TierFilter, state_list};
+use super::{PageArgs, StateFilter, TierFilter, filter_zone, state_list};
 use crate::error::CliError;
 use crate::output::Printer;
 use crate::remote::Remote;
@@ -34,7 +34,9 @@ pub struct SearchArgs {
     #[arg(long)]
     pub filter: Option<String>,
     /// An IANA time zone, such as `Europe/Paris`, for dates relative to today
-    /// in the filter, such as `today-7`; UTC if not given.
+    /// in the filter, such as `today-7`. This computer's own zone if not
+    /// given, not UTC, so a script that needs the same day everywhere names
+    /// one, such as `--time-zone UTC`.
     #[arg(long, value_name = "ZONE")]
     pub time_zone: Option<String>,
     /// Exclusive lower bound on the item's own time, RFC 3339.
@@ -88,7 +90,10 @@ pub fn request(args: &SearchArgs) -> Result<Request, CliError> {
         .query_opt("tier", args.tier.map(TierFilter::as_str))
         .query_list("tags", &args.tags)
         .query_opt("filter", args.filter.clone())
-        .query_opt("time_zone", args.time_zone.clone())
+        .query_opt(
+            "time_zone",
+            filter_zone(args.time_zone.as_deref(), args.filter.as_deref()),
+        )
         .query_opt("occurred_after", args.occurred_after.clone())
         .query_opt("occurred_before", args.occurred_before.clone())
         .query_opt("updated_after", args.updated_after.clone())

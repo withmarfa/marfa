@@ -1586,11 +1586,35 @@ If the file cannot be read, then the CLI MUST fail with an error naming the file
 
 ### `cli/time-zone-sent`
 
-When `marfa items list`, `marfa items bulk-action`, `marfa search`, `marfa views items` or `marfa views groups` is given `--time-zone`, the CLI MUST send it as the operation's `time_zone`.
+When `marfa items list`, `marfa items bulk-action`, `marfa search`, `marfa views items`, `marfa views groups` or `marfa rows groups` is given `--time-zone`, the CLI MUST send it as the operation's `time_zone`.
 
-**Reason:** a relative date in a filter, such as `today-7`, counts from the date where the person is (`search-and-filters/relative-time-zone`).
+**Reason:** a script that needs the same day wherever it runs names one, such as `--time-zone UTC`.
 
-**Tests:** `cli/time-zone.test.ts › reads a relative date in the zone each command names`.
+**Tests:** `cli/time-zone.test.ts › reads a relative date in the zone each command names`, `› groups rows by the day in the machine's own zone, and in the zone the command names`.
+
+### `cli/time-zone-own`
+
+When `marfa views items`, `marfa views groups`, `marfa rows groups` or `marfa items export --view` is given no `--time-zone`, the CLI MUST send the IANA time zone of the machine it runs on, where the machine names one, and not leave the operation to its default of UTC.
+
+**Reason:** today is the reader's (`search-and-filters/relative-time-zone`), and the reader is at this terminal. `TZ` sets the machine's zone for one command, and `marfa device` reads in the same zone (`device/relative-date-zone`).
+
+**Tests:** `cli/time-zone.test.ts › counts from today in the machine's own zone where no command names one`, `› groups rows by the day in the machine's own zone, and in the zone the command names`.
+
+### `cli/time-zone-own-filter`
+
+When `marfa items list`, `marfa items bulk-action`, `marfa items export` or `marfa search` is given a `--filter` that holds a relative date (`search-and-filters/relative-form`) and no `--time-zone`, the CLI MUST send the IANA time zone of the machine it runs on, where the machine names one, and not leave the operation to its default of UTC.
+
+**Reason:** at 20:00 in New York it is already tomorrow in UTC, so a bulk action on what is due before today would take what is due today.
+
+**Tests:** `cli/time-zone.test.ts › counts from today in the machine's own zone where no command names one`.
+
+### `cli/time-zone-left-out`
+
+When `marfa items list`, `marfa items bulk-action`, `marfa items export` or `marfa search` is given no `--time-zone` and no `--filter` that holds a relative date, and an export names no `--view`, the CLI MUST send no `time_zone`.
+
+**Reason:** the command then works with a server that does not know `time_zone`.
+
+**Tests:** `cli/time-zone.test.ts › sends no time zone where nothing it sends counts from today`.
 
 ## Terminal output
 
@@ -3980,7 +4004,7 @@ Where `--output` is not given, the CLI MUST write the export to standard output 
 
 When `marfa items export` starts an export, the CLI MUST send `--type`, `--filter`, `--time-zone`, `--view` and `--guard-formulas` as the export's `type`, `filter`, `time_zone`, `view` and `guard_formulas`.
 
-**Tests:** `cli/time-zone.test.ts › exports what a relative date selects in the zone the command names`, `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`, `› writes the items a filter selects, and refuses a filter that reaches several types naming them`, `cli/rows-transfer.test.ts › counts the cells a spreadsheet may run as formulas, and guards them on request`.
+**Tests:** `cli/time-zone.test.ts › reads a relative date in the zone each command names`, `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`, `› writes the items a filter selects, and refuses a filter that reaches several types naming them`, `cli/rows-transfer.test.ts › counts the cells a spreadsheet may run as formulas, and guards them on request`.
 
 ### `cli/transfer-formula-count`
 

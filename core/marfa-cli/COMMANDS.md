@@ -665,7 +665,7 @@ marfa items list [OPTIONS]
 | `--tier <TIER>` | One tier, or `all`. One of `library`, `feed`, `all`. |
 | `--tag <TAG>` | Items must carry every tag given. |
 | `--filter <FILTER>` | A property filter in the server's filter grammar. |
-| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`; UTC if not given. |
+| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`. This computer's own zone if not given, not UTC, so a script that needs the same day everywhere names one, such as `--time-zone UTC`. |
 | `--sort <SORT>` | The field to order by: `created-at` (the server's default), `updated-at`, `occurred-at`, `last-activity-at` or `properties.<name>`. |
 | `--direction <DIRECTION>` | `asc` or `desc`; the server's default is newest first. One of `asc`, `desc`. |
 | `--occurred-after <TIME>` | Exclusive lower bound on the item's own time, RFC 3339. |
@@ -1245,7 +1245,7 @@ marfa items bulk-action transition [OPTIONS] <STATE>
 | `--occurred-after <TIME>` | Exclusive lower bound on the item's own time, RFC 3339. |
 | `--occurred-before <TIME>` | Exclusive upper bound on the item's own time, RFC 3339. |
 | `--filter <FILTER>` | A property filter in the server's filter grammar. |
-| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`; UTC if not given. |
+| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`. This computer's own zone if not given, not UTC, so a script that needs the same day everywhere names one, such as `--time-zone UTC`. |
 | `--dry-run` | Report what the action would touch and touch nothing. |
 | `--max-items <MAX_ITEMS>` | Refuse if more than this many items match. |
 | `--no-fanout` | Do not deliver the writes to webhooks. |
@@ -1269,7 +1269,7 @@ marfa items bulk-action purge [OPTIONS]
 | `--occurred-after <TIME>` | Exclusive lower bound on the item's own time, RFC 3339. |
 | `--occurred-before <TIME>` | Exclusive upper bound on the item's own time, RFC 3339. |
 | `--filter <FILTER>` | A property filter in the server's filter grammar. |
-| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`; UTC if not given. |
+| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`. This computer's own zone if not given, not UTC, so a script that needs the same day everywhere names one, such as `--time-zone UTC`. |
 | `--dry-run` | Report what the action would touch and touch nothing. |
 | `--max-items <MAX_ITEMS>` | Refuse if more than this many items match. |
 | `--no-fanout` | Do not deliver the writes to webhooks. |
@@ -1294,7 +1294,7 @@ marfa items bulk-action tags [OPTIONS]
 | `--occurred-after <TIME>` | Exclusive lower bound on the item's own time, RFC 3339. |
 | `--occurred-before <TIME>` | Exclusive upper bound on the item's own time, RFC 3339. |
 | `--filter <FILTER>` | A property filter in the server's filter grammar. |
-| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`; UTC if not given. |
+| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`. This computer's own zone if not given, not UTC, so a script that needs the same day everywhere names one, such as `--time-zone UTC`. |
 | `--dry-run` | Report what the action would touch and touch nothing. |
 | `--max-items <MAX_ITEMS>` | Refuse if more than this many items match. |
 | `--no-fanout` | Do not deliver the writes to webhooks. |
@@ -1321,7 +1321,7 @@ marfa items bulk-action tier [OPTIONS] <TIER>
 | `--occurred-after <TIME>` | Exclusive lower bound on the item's own time, RFC 3339. |
 | `--occurred-before <TIME>` | Exclusive upper bound on the item's own time, RFC 3339. |
 | `--filter <FILTER>` | A property filter in the server's filter grammar. |
-| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`; UTC if not given. |
+| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`. This computer's own zone if not given, not UTC, so a script that needs the same day everywhere names one, such as `--time-zone UTC`. |
 | `--dry-run` | Report what the action would touch and touch nothing. |
 | `--max-items <MAX_ITEMS>` | Refuse if more than this many items match. |
 | `--no-fanout` | Do not deliver the writes to webhooks. |
@@ -1345,7 +1345,7 @@ marfa items bulk-action properties [OPTIONS] --patch <JSON>
 | `--occurred-after <TIME>` | Exclusive lower bound on the item's own time, RFC 3339. |
 | `--occurred-before <TIME>` | Exclusive upper bound on the item's own time, RFC 3339. |
 | `--filter <FILTER>` | A property filter in the server's filter grammar. |
-| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`; UTC if not given. |
+| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`. This computer's own zone if not given, not UTC, so a script that needs the same day everywhere names one, such as `--time-zone UTC`. |
 | `--dry-run` | Report what the action would touch and touch nothing. |
 | `--max-items <MAX_ITEMS>` | Refuse if more than this many items match. |
 | `--no-fanout` | Do not deliver the writes to webhooks. |
@@ -1369,7 +1369,7 @@ marfa items bulk-action occurred-at [OPTIONS] --occurred-at <TIME>
 | `--occurred-after <TIME>` | Exclusive lower bound on the item's own time, RFC 3339. |
 | `--occurred-before <TIME>` | Exclusive upper bound on the item's own time, RFC 3339. |
 | `--filter <FILTER>` | A property filter in the server's filter grammar. |
-| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`; UTC if not given. |
+| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`. This computer's own zone if not given, not UTC, so a script that needs the same day everywhere names one, such as `--time-zone UTC`. |
 | `--dry-run` | Report what the action would touch and touch nothing. |
 | `--max-items <MAX_ITEMS>` | Refuse if more than this many items match. |
 | `--no-fanout` | Do not deliver the writes to webhooks. |
@@ -1440,7 +1440,7 @@ marfa items export [OPTIONS] <--type <TYPE>|--filter <FILTER>|--view <ID>>
 | --- | --- |
 | `--type <TYPE>` | The type of the items to write: the columns are its fields. Items of its subtypes are left out and counted. |
 | `--filter <FILTER>` | Only the items a property filter in the server's filter grammar selects. |
-| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter or the view's filter, such as `today-7`; UTC if not given. |
+| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter or the view's filter, such as `today-7`. This computer's own zone if not given, not UTC, so a script that needs the same day everywhere names one, such as `--time-zone UTC`. |
 | `--view <ID>` | Only the items a saved view lists, in its order. |
 | `--format <FORMAT>` | The file's format: `csv`, `tsv`, `json` or `jsonl`. Left out, the extension of `--output` names it, and a CSV file is written otherwise. One of `csv`, `tsv`, `json`, `jsonl`. |
 | `--output <PATH>` | Write the file here, which takes the place of a file already there only once the whole file has arrived. Left out, the file goes to standard output and the report to standard error. |
@@ -2264,7 +2264,7 @@ marfa search [OPTIONS] <QUERY>
 | `--tier <TIER>` | One tier, or `all`. One of `library`, `feed`, `all`. |
 | `--tag <TAG>` | Hits must carry every tag given. |
 | `--filter <FILTER>` | A property filter in the server's filter grammar. |
-| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`; UTC if not given. |
+| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`. This computer's own zone if not given, not UTC, so a script that needs the same day everywhere names one, such as `--time-zone UTC`. |
 | `--occurred-after <TIME>` | Exclusive lower bound on the item's own time, RFC 3339. |
 | `--occurred-before <TIME>` | Exclusive upper bound on the item's own time, RFC 3339. |
 | `--updated-after <TIME>` | Inclusive lower bound on the modification time, RFC 3339. |
@@ -2541,7 +2541,7 @@ marfa rows groups [OPTIONS] --group <FIELD> <ID> <TABLE>
 | --- | --- |
 | `--group <FIELD>` | A column to group by, as `values.<column>`, or `values.<column>:<bucket>` to group a date or datetime column by `day`, `week`, `month` or `year`. Weeks start on Monday. Give it once or twice. |
 | `--filter <FILTER>` | Only the rows this expression matches, in the server's filter grammar, where `values.<column>` names a column. |
-| `--time-zone <ZONE>` | The IANA time zone in which a datetime falls on a date, such as `Europe/Paris`. Unset, the server reads UTC and a device its own zone. |
+| `--time-zone <ZONE>` | The IANA time zone in which a datetime falls on a date, such as `Europe/Paris`. This computer's own zone if not given, not UTC, so a script that needs the same groups everywhere names one, such as `--time-zone UTC`. |
 
 ### marfa rows batches
 
@@ -3226,7 +3226,7 @@ marfa views items [OPTIONS] <ID>
 | Option | Description |
 | --- | --- |
 | `--include <NAME>` | Extra to add to each item: `display`, its name and preview. |
-| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the view's filter, such as `today-7`; UTC if not given. |
+| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the view's filter, such as `today-7`. This computer's own zone if not given, not UTC, so a script that needs the same day everywhere names one, such as `--time-zone UTC`. |
 | `--limit <LIMIT>` | How many at most. |
 | `--cursor <CURSOR>` | The cursor the previous page answered with. |
 | `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |
@@ -3245,7 +3245,7 @@ marfa views groups [OPTIONS] <ID>
 
 | Option | Description |
 | --- | --- |
-| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for date buckets and for dates relative to today in the view's filter; UTC if not given. |
+| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for date buckets and for dates relative to today in the view's filter. This computer's own zone if not given, not UTC, so a script that needs the same groups everywhere names one, such as `--time-zone UTC`. |
 
 ## webhooks
 
@@ -4764,7 +4764,7 @@ marfa device rows groups [OPTIONS] --group <FIELD> <ID> <TABLE>
 | --- | --- |
 | `--group <FIELD>` | A column to group by, as `values.<column>`, or `values.<column>:<bucket>` to group a date or datetime column by `day`, `week`, `month` or `year`. Weeks start on Monday. Give it once or twice. |
 | `--filter <FILTER>` | Only the rows this expression matches, in the server's filter grammar, where `values.<column>` names a column. |
-| `--time-zone <ZONE>` | The IANA time zone in which a datetime falls on a date, such as `Europe/Paris`. Unset, the server reads UTC and a device its own zone. |
+| `--time-zone <ZONE>` | The IANA time zone in which a datetime falls on a date, such as `Europe/Paris`. This computer's own zone if not given, not UTC, so a script that needs the same groups everywhere names one, such as `--time-zone UTC`. |
 
 Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
 

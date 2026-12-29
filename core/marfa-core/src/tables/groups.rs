@@ -2,7 +2,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use marfa_rules::filter::sql::{self, Adding, Bind, Sink};
-use marfa_rules::recurrence::Zone;
 use marfa_rules::row_groups::{
     self, Counted, Grouping, Held, KEY_FUNCTION, Keys, MAX_ROWS, Refused,
 };
@@ -274,11 +273,9 @@ pub(crate) fn groups(
 ) -> Result<Value> {
     let mut body = body.clone();
     if !body.contains_key("time_zone")
-        && let Some(name) = crate::zone::device_zone()
-            .name()
-            .filter(|name| Zone::named(name).is_some())
+        && let Some(name) = crate::zone::device_zone_name()
     {
-        body.insert("time_zone".into(), Value::String(name.into()));
+        body.insert("time_zone".into(), Value::String(name));
     }
     core.lay_rows()?;
     {

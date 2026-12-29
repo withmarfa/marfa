@@ -4,7 +4,7 @@ use clap::{Args, Subcommand};
 use serde_json::{Map, Value, json};
 
 use super::items::IdempotencyArgs;
-use super::{PageArgs, object, read_text};
+use super::{PageArgs, asked_or_own_zone, object, read_text};
 use crate::error::CliError;
 use crate::output::Printer;
 use crate::remote::Remote;
@@ -40,7 +40,9 @@ pub enum ViewsCommand {
         #[arg(long, value_name = "NAME")]
         include: Vec<String>,
         /// An IANA time zone, such as `Europe/Paris`, for dates relative to
-        /// today in the view's filter, such as `today-7`; UTC if not given.
+        /// today in the view's filter, such as `today-7`. This computer's own
+        /// zone if not given, not UTC, so a script that needs the same day
+        /// everywhere names one, such as `--time-zone UTC`.
         #[arg(long, value_name = "ZONE")]
         time_zone: Option<String>,
         #[command(flatten)]
@@ -53,7 +55,9 @@ pub enum ViewsCommand {
         /// The view's `system.view` id.
         id: String,
         /// An IANA time zone, such as `Europe/Paris`, for date buckets and for
-        /// dates relative to today in the view's filter; UTC if not given.
+        /// dates relative to today in the view's filter. This computer's own
+        /// zone if not given, not UTC, so a script that needs the same groups
+        /// everywhere names one, such as `--time-zone UTC`.
         #[arg(long, value_name = "ZONE")]
         time_zone: Option<String>,
     },
@@ -186,13 +190,13 @@ pub fn items_request(
 ) -> Request {
     Request::get(&["views", id, "items"])
         .query_list("include", include)
-        .query_opt("time_zone", time_zone.map(str::to_string))
+        .query_opt("time_zone", asked_or_own_zone(time_zone))
         .query_opt("limit", page.limit.map(|limit| limit.to_string()))
         .query_opt("cursor", page.cursor.clone())
 }
 
 pub fn groups_request(id: &str, time_zone: Option<&str>) -> Request {
-    Request::get(&["views", id, "groups"]).query_opt("time_zone", time_zone.map(str::to_string))
+    Request::get(&["views", id, "groups"]).query_opt("time_zone", asked_or_own_zone(time_zone))
 }
 
 pub fn run(command: ViewsCommand, remote: &Remote, out: &Printer) -> Result<(), CliError> {

@@ -50,6 +50,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use clap::{Args, ValueEnum};
+use marfa_rules::filter;
 use serde_json::{Map, Value};
 
 use crate::error::CliError;
@@ -300,6 +301,21 @@ pub fn pairs(values: &[String], flag: &str) -> Result<Map<String, Value>, CliErr
         map.insert(key.to_string(), Value::String(value.to_string()));
     }
     Ok(map)
+}
+
+pub fn asked_or_own_zone(asked: Option<&str>) -> Option<String> {
+    asked
+        .map(str::to_string)
+        .or_else(marfa_core::device_zone_name)
+}
+
+// An older server refuses a `time_zone`, which it does not know, so a filter that needs none sends none.
+pub fn filter_zone(asked: Option<&str>, filter: Option<&str>) -> Option<String> {
+    let relative = |text| filter::parse(text).is_ok_and(|read| read.is_relative());
+    if asked.is_none() && !filter.is_some_and(relative) {
+        return None;
+    }
+    asked_or_own_zone(asked)
 }
 
 pub fn insert_opt(body: &mut Map<String, Value>, key: &str, value: Option<impl Into<Value>>) {
