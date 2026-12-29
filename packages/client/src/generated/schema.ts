@@ -5283,8 +5283,14 @@ export interface components {
             occurred_after?: string;
             /** @description Upper bound on the same expression, strictly before this. Exclusive, matching its lower twin. */
             occurred_before?: string;
-            /** @description A filter expression, in the grammar `filter` takes on `GET /items`. */
+            /** @description A filter expression, in the grammar `filter` takes on `GET /items`. A date relative to today, such as `today-7`, counts from the day you send the request. */
             filter?: string;
+            /**
+             * @description The IANA time zone whose date today is for dates relative to today in `filter`.
+             * @default UTC
+             * @example Europe/Paris
+             */
+            time_zone?: string;
         };
         /** @description An error response. */
         BulkJobNotFoundRefusal: {
@@ -12728,6 +12734,11 @@ export interface components {
             type?: string;
             /** @description A filter expression, as `GET /items` takes. Only the items it matches are written. Archived items are written and items in the bin are left out. Send it with `type` or alone, when every item it matches is of one type, and not with `view`. */
             filter?: string;
+            /**
+             * @description The IANA time zone whose date today is for dates relative to today in `filter` or in the view's filter. They count from the day you send the request. Defaults to UTC. Not for a selection of rows.
+             * @example Europe/Paris
+             */
+            time_zone?: string;
             /** @description The ID of a saved view. Its items are written in the view's order, and they must all be of one type unless `type` names it. */
             view?: string;
             /** @description The ID of an item that holds a table. Send it with `table`, and with no other selection. */
@@ -12866,6 +12877,8 @@ export interface operations {
                 tags?: string;
                 /** @description A filter expression. A term naming an edge type, `edge[<type>]` or `backref[<type>]`, needs read on it; `edge[<type>]=<id>` also works as a query parameter. `status_group` matches by status group; `properties.<field>.<member>`, by a list entry. */
                 filter?: string;
+                /** @description The IANA time zone, such as `Europe/Paris`, whose date today is for dates relative to today in `filter`, such as `today-7`. */
+                time_zone?: string;
                 /** @description An item ID. Only return that item and the items under it by `parent-of` edges, at any depth, walking only through items you can read. Needs read on `parent-of` edges. */
                 beneath?: string;
                 /** @description Field to sort by: `created_at`, `updated_at`, `occurred_at`, `last_activity_at` or `properties.<field>`. Properties sort by stored value: an enum sorts alphabetically. Defaults to `created_at`, or the trash time for `state=trashed` alone. */
@@ -12970,7 +12983,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `validation_error`: a query parameter is unknown or invalid, `updated_after` comes with a different `sort` or `direction`, `cursor` came from another ordering or listing, or `X-Marfa-Reach` comes without `include=metadata`.
+             * @description - `validation_error`: a query parameter is unknown or invalid, `updated_after` comes with a different `sort` or `direction`, `cursor` came from another ordering, listing or time zone, or `X-Marfa-Reach` comes without `include=metadata`.
              *     - `unknown_type`: `type` is a concrete type that nothing registers.
              */
             400: {
@@ -17425,6 +17438,8 @@ export interface operations {
                 tags?: string;
                 /** @description A filter expression. A term naming an edge type, `edge[<type>]` or `backref[<type>]`, needs read on it; `edge[<type>]=<id>` also works as a query parameter. `status_group` matches by status group; `properties.<field>.<member>`, by a list entry. */
                 filter?: string;
+                /** @description The IANA time zone, such as `Europe/Paris`, whose date today is for dates relative to today in `filter`, such as `today-7`. */
+                time_zone?: string;
                 /** @description An item ID. Only return that item and the items under it by `parent-of` edges, at any depth, walking only through items you can read. Needs read on `parent-of` edges. */
                 beneath?: string;
                 /** @description Only return items whose own time (`occurred_at`, else `created_at`) is after this time. For the modification time, use `updated_after`. */
@@ -25232,6 +25247,8 @@ export interface operations {
                 cursor?: string;
                 /** @description A filter expression, as on `GET /items`. A term naming an edge type, `edge[<type>]` or `backref[<type>]`, matches by relationship and needs read on that edge type. */
                 filter?: string;
+                /** @description The IANA time zone, such as `Europe/Paris`, whose date today is for dates relative to today in `filter`, such as `today-7`. */
+                time_zone?: string;
                 /** @description How to order the results: `relevance` (the default), `created_at`, `updated_at`, `occurred_at`, `last_activity_at` or `properties.<field>`, such as `properties.due_at`. Items without a value for a property come last. */
                 sort?: string;
                 /** @description Sort direction. Defaults to `desc`: best match first under `relevance`, newest or largest first otherwise. Under `relevance`, `asc` puts the worst match first. */
@@ -38546,6 +38563,8 @@ export interface operations {
                 cursor?: string;
                 /** @description Comma-separated extras. `display` adds each item's name and preview. */
                 include?: string;
+                /** @description The IANA time zone, such as `Europe/Paris`, whose date today is for dates relative to today in the view's filter, such as `today-7`. */
+                time_zone?: string;
             };
             header?: never;
             path: {
@@ -38627,7 +38646,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `validation_error`: `limit` is out of range, `include` names an unknown extra, `cursor` came from another view or an earlier version of it, or the view holds a setting that can't be listed.
+             * @description - `validation_error`: `limit` is out of range, `include` names an unknown extra, `time_zone` isn't an IANA time zone, `cursor` came from another view, time zone or version of the view, or the view holds a setting that can't be listed.
              *     - `invalid_id`: the ID is invalid.
              *     - `invalid_transition`: the view is revoked.
              */
@@ -38748,7 +38767,7 @@ export interface operations {
     listViewGroups: {
         parameters: {
             query?: {
-                /** @description The IANA time zone to bucket dates in, such as `Europe/Paris`. */
+                /** @description The IANA time zone, such as `Europe/Paris`, to bucket dates in, and whose date today is for dates relative to today in the view's filter. */
                 time_zone?: string;
             };
             header?: never;
