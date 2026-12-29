@@ -374,6 +374,42 @@ If the server refuses an upload before it reads the file, then the CLI MUST repo
 
 **Tests:** `cli/attach.test.ts › reports the server's refusal of an upload it made before reading the file, not a broken connection`, `cli/archive-blobs.test.ts › reports the refusal of a large archive the server refuses before or while it arrives`.
 
+### `cli/upload-address`
+
+When `marfa blobs upload` is given an argument that starts with `http://` or `https://`, in any case, the CLI MUST send it as the `url` of `POST /blobs/fetch` and print the answer as it prints an upload's.
+
+**Tests:** `cli/upload-address.test.ts › has the server fetch a web address, and prints the answer an upload prints`.
+
+### `cli/upload-address-file`
+
+When `marfa blobs upload` is given an argument that starts with `./`, the CLI MUST upload the file at that path, whatever follows.
+
+**Reason:** a file whose name starts like a web address stays within reach.
+
+**Tests:** `cli/upload-address.test.ts › uploads a file whose name starts like a web address when its path starts with ./`.
+
+### `cli/upload-address-mime-type`
+
+If `marfa blobs upload` is given `--mime-type` with a web address, then the CLI MUST exit 2 with `usage` and send no request.
+
+**Reason:** the host says what its file is (`blobs/fetch-type`), so the flag would be ignored.
+
+**Tests:** `cli/upload-address.test.ts › refuses --mime-type beside a web address with usage, and sends nothing`.
+
+### `cli/upload-address-refused`
+
+If the server answers `409 file_not_fetched` to `marfa blobs upload`, then the CLI MUST exit 1 with the server's code and `details.reason`.
+
+**Tests:** `cli/upload-address.test.ts › reports the reason a file was not fetched`.
+
+### `cli/upload-address-wait`
+
+While the server has not answered `POST /blobs/fetch` and the connection holds, the CLI MUST wait for the answer.
+
+**Reason:** an owner may allow a fetch up to an hour (`blobs/fetch-settings`), so a fixed time limit would report as failed a file the server goes on to store.
+
+**Tests:** `cli/upload-address.test.ts › waits past its usual answer budget for a host the server is still waiting on`.
+
 ### `cli/command-upload-refusal-not-network`
 
 If the server refuses an upload before it reads the file, then the CLI MUST NOT report a network failure.
@@ -1581,6 +1617,60 @@ When the CLI prints a file name or an item title without `--json`, if that name 
 If the file cannot be read, then the CLI MUST fail with an error naming the file and send no upload.
 
 **Tests:** `cli/duplicate-file.test.ts › fails on a file it cannot read, naming the file, before any upload`.
+
+## Reading in a time zone
+
+### `cli/time-zone-sent`
+
+When `marfa items list`, `marfa items bulk-action`, `marfa search`, `marfa views items`, `marfa views groups` or `marfa rows groups` is given `--time-zone`, the CLI MUST send it as the operation's `time_zone`.
+
+**Reason:** a script that needs the same day wherever it runs names one, such as `--time-zone UTC`.
+
+**Tests:** `cli/time-zone.test.ts › reads a relative date in the zone each command names`, `› groups rows by the day in the machine's own zone, and in the zone the command names`.
+
+### `cli/time-zone-own`
+
+When `marfa views groups` or `marfa rows groups` is given no `--time-zone`, the CLI MUST send the IANA time zone of the machine it runs on, and not leave the operation to its default of UTC.
+
+**Reason:** today is the reader's (`search-and-filters/relative-time-zone`), and the reader is at this terminal. `TZ` sets the machine's zone for one command, and `marfa device` reads in the same zone (`device/relative-date-zone`).
+
+**Tests:** `cli/time-zone.test.ts › counts from today in the machine's own zone where no command names one`, `› groups rows by the day in the machine's own zone, and in the zone the command names`.
+
+### `cli/time-zone-own-filter`
+
+When `marfa items list`, `marfa items bulk-action`, `marfa items export` or `marfa search` is given a `--filter` that holds a relative date (`search-and-filters/relative-form`), or `marfa views items` or `marfa items export --view` a view whose `query.filter` holds one, and no `--time-zone`, the CLI MUST send the IANA time zone of the machine it runs on, and not leave the operation to its default of UTC.
+
+**Reason:** at 20:00 in New York it is already tomorrow in UTC, so a bulk action on what is due before today would take what is due today.
+
+**Tests:** `cli/time-zone.test.ts › counts from today in the machine's own zone where no command names one`, `› reads a view before its items or an export of them, and sends a time zone only where its filter counts from today`.
+
+### `cli/time-zone-left-out`
+
+When `marfa items list`, `marfa items bulk-action`, `marfa items export`, `marfa search` or `marfa views items` is given no `--time-zone`, and neither its `--filter` nor the `query.filter` of the view it names holds a relative date, the CLI MUST send no `time_zone`.
+
+**Reason:** the command then works with a server that does not know `time_zone`.
+
+**Tests:** `cli/time-zone.test.ts › sends no time zone where nothing it sends counts from today`, `› reads a view before its items or an export of them, and sends a time zone only where its filter counts from today`.
+
+### `cli/time-zone-view-refused`
+
+If the server refuses the read of a view that `marfa views items` or `marfa items export --view` makes to learn whether its filter holds a relative date, then the CLI MUST fail with that refusal.
+
+**Tests:** `cli/time-zone.test.ts › reads a view before its items or an export of them, and sends a time zone only where its filter counts from today`.
+
+### `cli/time-zone-rule-utc`
+
+Where `TZ` holds a rule that stays at UTC, such as `UTC0`, when a command sends the machine's time zone, the CLI MUST send `UTC`.
+
+**Tests:** `cli/time-zone.test.ts › sends UTC for a rule in TZ that stays there, and refuses any other rule where it would send a zone`.
+
+### `cli/time-zone-unnamed`
+
+If a command would send the machine's time zone and that zone has no IANA name, as with a rule in `TZ` such as `EST5`, then the CLI MUST exit 2 with `usage` and an error that names `--time-zone`, and not send the operation.
+
+**Reason:** the server takes a zone by its name. The zone the platform names is another one than the rule sets, so a bulk action would count from another day than the person at the terminal meant. A command that sends no zone still runs (`cli/time-zone-left-out`).
+
+**Tests:** `cli/time-zone.test.ts › sends UTC for a rule in TZ that stays there, and refuses any other rule where it would send a zone`.
 
 ## Terminal output
 
@@ -3968,9 +4058,9 @@ Where `--output` is not given, the CLI MUST write the export to standard output 
 
 ### `cli/transfer-export-options`
 
-When `marfa items export` starts an export, the CLI MUST send `--type`, `--filter`, `--view` and `--guard-formulas` as the export's `type`, `filter`, `view` and `guard_formulas`.
+When `marfa items export` starts an export, the CLI MUST send `--type`, `--filter`, `--time-zone`, `--view` and `--guard-formulas` as the export's `type`, `filter`, `time_zone`, `view` and `guard_formulas`.
 
-**Tests:** `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`, `› writes the items a filter selects, and refuses a filter that reaches several types naming them`, `cli/rows-transfer.test.ts › counts the cells a spreadsheet may run as formulas, and guards them on request`.
+**Tests:** `cli/time-zone.test.ts › reads a relative date in the zone each command names`, `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`, `› writes the items a filter selects, and refuses a filter that reaches several types naming them`, `cli/rows-transfer.test.ts › counts the cells a spreadsheet may run as formulas, and guards them on request`.
 
 ### `cli/transfer-formula-count`
 

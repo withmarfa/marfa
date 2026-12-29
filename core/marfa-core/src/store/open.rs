@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 33;
+pub const SCHEMA_VERSION: i64 = 34;
 
 pub(crate) const OLDEST_UPGRADED: i64 = 11;
 
@@ -40,7 +40,13 @@ pub(super) const UPGRADES: &[&str] = &[
     FILE_VOLUMES,
     MERGED_BASES,
     ROWS_JUDGED,
+    KNOWN_AT_SEND,
 ];
+
+const KNOWN_AT_SEND: &str = "
+ALTER TABLE queue ADD COLUMN known_at_send TEXT;
+ALTER TABLE answer_receipts ADD COLUMN known_at_send TEXT;
+";
 
 // A table that waited for a comparison with no restore found kept what it was to compare in `held_outcomes` alone.
 const ROWS_JUDGED: &str = "
@@ -616,15 +622,25 @@ fn owe_after_upgrade(conn: &Connection, from: i64) -> Result<(), CoreError> {
 }
 
 pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'static str)> {
-    if (22..=SCHEMA_VERSION).contains(&found) {
+    if found == SCHEMA_VERSION {
         Some((&[], ""))
+    } else if (22..SCHEMA_VERSION).contains(&found) {
+        Some((&["known_at_send"], ""))
     } else if (19..22).contains(&found) {
-        Some((&[], fill_read_last_activity!()))
+        Some((&["known_at_send"], fill_read_last_activity!()))
     } else if (15..19).contains(&found) {
-        Some((&["base_fingerprint"], fill_read_last_activity!()))
+        Some((
+            &["base_fingerprint", "known_at_send"],
+            fill_read_last_activity!(),
+        ))
     } else if found == 14 {
         Some((
-            &["unanswered_sent_at", "claim_anchor", "base_fingerprint"],
+            &[
+                "unanswered_sent_at",
+                "claim_anchor",
+                "base_fingerprint",
+                "known_at_send",
+            ],
             fill_read_last_activity!(),
         ))
     } else if upgraded(found) {
@@ -637,6 +653,7 @@ pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'stat
                 "unanswered_sent_at",
                 "claim_anchor",
                 "base_fingerprint",
+                "known_at_send",
             ],
             concat!(fill_made_for!(), fill_read_last_activity!()),
         ))

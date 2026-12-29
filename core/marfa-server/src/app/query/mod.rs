@@ -33,4 +33,6 @@ pub use views::{VIEW_TYPE, ViewPage, view_items};
 #[cfg(test)]
 mod parity;
 #[cfg(test)]
+mod relative;
+#[cfg(test)]
 mod tests;

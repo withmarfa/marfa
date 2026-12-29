@@ -244,12 +244,100 @@ fn an_item_history_pages_by_limit_and_cursor() {
     assert_eq!(query(&paged, "limit").as_deref(), Some("2"));
     assert_eq!(query(&paged, "cursor").as_deref(), Some("next"));
 
-    let grouped = views::groups_request("v1", None);
+    let grouped = views::groups_request("v1", Some("Europe/Paris")).unwrap();
     assert_eq!(grouped.method, Method::Get);
     assert_eq!(grouped.path(), "/views/v1/groups");
-    assert_eq!(query(&grouped, "time_zone"), None);
-    let zoned = views::groups_request("v1", Some("Europe/Paris"));
-    assert_eq!(query(&zoned, "time_zone").as_deref(), Some("Europe/Paris"));
+    assert_eq!(
+        query(&grouped, "time_zone").as_deref(),
+        Some("Europe/Paris")
+    );
+}
+
+#[test]
+fn a_read_that_names_no_zone_sends_the_machines_own_where_it_counts_from_today() {
+    // SAFETY: One process for each test, so nothing else reads the environment.
+    unsafe { std::env::set_var("TZ", "Asia/Kathmandu") };
+    let own = Some("Asia/Kathmandu");
+    for (filter, asked, sent) in [
+        (Some("updated_at gt today-7"), None, own),
+        (Some("tags in [\"today\"]"), None, None),
+        (Some("updated_at gt Today"), None, None),
+        (None, None, None),
+        (Some("updated_at gt today-7"), Some("UTC"), Some("UTC")),
+        (None, Some("UTC"), Some("UTC")),
+    ] {
+        let (filter, time_zone) = (filter.map(str::to_string), asked.map(str::to_string));
+        let listed = items::list_request(&items::ListArgs {
+            filter: filter.clone(),
+            time_zone: time_zone.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(query(&listed, "time_zone").as_deref(), sent, "{filter:?}");
+        let purge = items::bulk_action_request(&items::BulkActionCommand::Purge {
+            confirm: None,
+            filter: items::BulkFilterArgs {
+                filter: filter.clone(),
+                time_zone,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+        assert_eq!(
+            body(&purge)["filter"]["time_zone"].as_str(),
+            sent,
+            "{filter:?}"
+        );
+    }
+    let grouped = views::groups_request("v1", None).unwrap();
+    assert_eq!(query(&grouped, "time_zone").as_deref(), own);
+    let rows = rows::groups_request(&by_day(None)).unwrap();
+    assert_eq!(body(&rows)["time_zone"].as_str(), own);
+}
+
+fn by_day(time_zone: Option<&str>) -> rows::GroupsArgs {
+    rows::GroupsArgs {
+        item: "i".into(),
+        table: "lines".into(),
+        groups: vec!["values.spent_at:day".into()],
+        filter: None,
+        time_zone: time_zone.map(str::to_string),
+    }
+}
+
+#[test]
+fn a_zone_with_no_name_is_a_usage_error_only_where_a_request_needs_one() {
+    let relative = Some("updated_at gt today-7");
+    // SAFETY: One process for each test, so nothing else reads the environment.
+    unsafe { std::env::set_var("TZ", "UTC0") };
+    assert_eq!(
+        super::filter_zone(None, relative).unwrap().as_deref(),
+        Some("UTC")
+    );
+    for rule in ["EST5", "CET-1CEST,M3.5.0,M10.5.0/3"] {
+        // SAFETY: One process for each test, so nothing else reads the environment.
+        unsafe { std::env::set_var("TZ", rule) };
+        for refused in [
+            super::filter_zone(None, relative).map(|_| ()),
+            views::groups_request("v1", None).map(|_| ()),
+            rows::groups_request(&by_day(None)).map(|_| ()),
+        ] {
+            let refused = refused.unwrap_err();
+            assert!(matches!(refused, CliError::Usage(_)), "{rule}: {refused:?}");
+            assert!(refused.to_string().contains("--time-zone"), "{refused}");
+        }
+        assert_eq!(
+            super::filter_zone(None, Some("tags exists")).unwrap(),
+            None,
+            "{rule}"
+        );
+        let paris = Some("Europe/Paris");
+        assert_eq!(
+            super::filter_zone(paris, relative).unwrap().as_deref(),
+            paris
+        );
+        assert!(rows::groups_request(&by_day(paris)).is_ok(), "{rule}");
+    }
 }
 
 #[test]
@@ -292,6 +380,38 @@ fn a_bulk_action_wraps_the_filter_and_names_its_action() {
         items::bulk_action_request(&items::BulkActionCommand::Cancel { id: "j".into() }).unwrap();
     assert_eq!(cancel.method, Method::Post);
     assert_eq!(cancel.path(), "/items/bulk-actions/jobs/j/cancel");
+}
+
+#[test]
+fn a_web_address_is_fetched_by_the_server_and_anything_else_is_a_file() {
+    use std::path::Path;
+    let stored = |file: &str| blobs::store_request(Path::new(file), None).unwrap();
+    for address in [
+        "https://files.example/a.pdf?x=1#top",
+        "http://files.example",
+        "HTTPS://files.example/a.pdf",
+        "http://",
+    ] {
+        let request = stored(address);
+        assert_eq!(request.path(), "/blobs/fetch", "{address}");
+        assert_eq!(body(&request), &json!({ "url": address }));
+        assert!(request.working.is_some(), "{address}");
+    }
+    for file in [
+        "./http://files.example/a.pdf",
+        "http:",
+        "https:/files.example/a.pdf",
+        "ftp://files.example/a.pdf",
+        "docs/http://a.pdf",
+    ] {
+        let request = stored(file);
+        assert_eq!(request.path(), "/blobs", "{file}");
+        assert!(matches!(&request.body, Body::File { path, .. } if path == Path::new(file)));
+    }
+    assert!(matches!(
+        blobs::store_request(Path::new("https://files.example/a"), Some("text/plain")),
+        Err(crate::error::CliError::Usage(_))
+    ));
 }
 
 #[test]
@@ -698,7 +818,8 @@ fn tables_and_rows_are_reached_at_their_doors() {
         groups: vec!["values.kind".into(), "values.spent_at:month".into()],
         filter: Some("values.amount gt 1".into()),
         time_zone: Some("Europe/London".into()),
-    });
+    })
+    .unwrap();
     assert_eq!(groups.method, Method::Post);
     assert_eq!(groups.path(), "/items/i/tables/lines/groups");
     assert!(!groups.writes, "a read of groups announces no write");
@@ -946,6 +1067,22 @@ fn a_type_move_that_left_the_old_type_in_use_says_why() {
     )
     .unwrap();
     assert!(blocked.contains("1 setting"), "{blocked}");
+    let refused = types::move_shortfall(
+        "acme.deal",
+        &job(json!({
+            "errored": 0,
+            "remaining": 0,
+            "remaining_hidden": false,
+            "settings_rewritten": false,
+            "settings": [{ "kind": "view", "id": "v1", "field": "query.types" }],
+            "settings_error": { "code": "unknown_type", "message": "Unknown type: acme.contract" },
+        })),
+    )
+    .unwrap();
+    assert!(
+        refused.contains("Unknown type: acme.contract. Deal with these"),
+        "{refused}"
+    );
     assert_eq!(
         types::setting_line(
             &json!({ "kind": "view", "field": "query.filter", "reason": "not_permitted", "message": "Ask its maker." })
@@ -1666,13 +1803,16 @@ fn a_view_takes_its_settings_from_json_and_flags_and_refuses_one_given_twice() {
     assert_eq!(read.method, Method::Get);
     assert_eq!(read.path(), "/items/v1");
 
-    let listed = views::items_request("v1", &PageArgs::default());
+    let listed = views::items_request("v1", &[], None, &PageArgs::default());
     assert_eq!(listed.method, Method::Get);
     assert_eq!(listed.path(), "/views/v1/items");
     assert_eq!(query(&listed, "limit"), None);
     assert_eq!(query(&listed, "cursor"), None);
+    assert_eq!(query(&listed, "include"), None);
     let paged = views::items_request(
         "v1",
+        &["display".into()],
+        Some("Europe/Paris".into()),
         &PageArgs {
             all: false,
             limit: Some(5),
@@ -1681,6 +1821,8 @@ fn a_view_takes_its_settings_from_json_and_flags_and_refuses_one_given_twice() {
     );
     assert_eq!(query(&paged, "limit").as_deref(), Some("5"));
     assert_eq!(query(&paged, "cursor").as_deref(), Some("next"));
+    assert_eq!(query(&paged, "include").as_deref(), Some("display"));
+    assert_eq!(query(&paged, "time_zone").as_deref(), Some("Europe/Paris"));
 
     let orphans = blobs::orphans_request(&PageArgs {
         all: false,

@@ -1,14 +1,17 @@
+use std::collections::BTreeSet;
 use std::str::FromStr;
 use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::{StatusCode, Uri};
+use marfa_rules::filter::Today;
 use marfa_rules::query::{SortDirection, SortField, list_entry, refuse_states, type_entries};
-use marfa_rules::{filter, search, time, validation};
+use marfa_rules::{search, time, validation};
 
 use super::answer::{Answer, sliced_answer, text_answer};
 use super::items::invalid_field;
 use super::query;
+use super::taken::Taken;
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::items::Many;
@@ -25,13 +28,14 @@ const STATES: [&str; 4] = ["active", "archived", "trashed", "revoked"];
 const TIERS: [&str; 3] = ["library", "feed", "all"];
 const NARROWING: [&str; 4] = ["type", "source", "tags", "filter"];
 
-pub(super) const ITEMS_QUERY: [&str; 16] = [
+pub(super) const ITEMS_QUERY: [&str; 17] = [
     "type",
     "state",
     "source",
     "tier",
     "tags",
     "filter",
+    "time_zone",
     "beneath",
     "sort",
     "direction",
@@ -43,13 +47,14 @@ pub(super) const ITEMS_QUERY: [&str; 16] = [
     "updated_after",
     "updated_before",
 ];
-const STATS_QUERY: [&str; 13] = [
+const STATS_QUERY: [&str; 14] = [
     "type",
     "state",
     "source",
     "tier",
     "tags",
     "filter",
+    "time_zone",
     "beneath",
     "by",
     "include",
@@ -58,7 +63,7 @@ const STATS_QUERY: [&str; 13] = [
     "updated_after",
     "updated_before",
 ];
-pub(super) const SEARCH_QUERY: [&str; 16] = [
+pub(super) const SEARCH_QUERY: [&str; 17] = [
     "q",
     "type",
     "state",
@@ -69,6 +74,7 @@ pub(super) const SEARCH_QUERY: [&str; 16] = [
     "limit",
     "cursor",
     "filter",
+    "time_zone",
     "sort",
     "direction",
     "occurred_after",
@@ -232,7 +238,12 @@ fn tier_of(params: &Params) -> Result<Option<String>> {
     Ok(Some(tier).filter(|tier| *tier != "all").map(str::to_string))
 }
 
-fn filter_of(params: &Params) -> Result<Option<Filter>> {
+pub(super) fn today_of(params: &Params, taken: Taken) -> Result<Today> {
+    taken.today("time_zone", params.one("time_zone")?)
+}
+
+fn filter_of(params: &Params, taken: Taken) -> Result<Option<Filter>> {
+    let today = today_of(params, taken)?;
     let mut terms: Vec<String> = params
         .one("filter")?
         .map(str::to_string)
@@ -242,10 +253,9 @@ fn filter_of(params: &Params) -> Result<Option<Filter>> {
     if terms.is_empty() {
         return Ok(None);
     }
-    let text = terms.join(" AND ");
-    let expression =
-        filter::parse(&text).map_err(|error| invalid_field("filter", error.message))?;
-    Ok(Some(Filter { text, expression }))
+    Filter::read(terms.join(" AND "), &today)
+        .map(Some)
+        .map_err(|error| invalid_field("filter", error.message))
 }
 
 fn beneath_of(params: &Params) -> Result<Option<String>> {
@@ -259,7 +269,7 @@ fn beneath_of(params: &Params) -> Result<Option<String>> {
     Ok(Some(id.to_string()))
 }
 
-fn ask_of(params: &Params, default: States) -> Result<Ask> {
+fn ask_of(params: &Params, default: States, taken: Taken) -> Result<Ask> {
     let tags = search::filter_tags(
         params
             .one("tags")?
@@ -274,7 +284,7 @@ fn ask_of(params: &Params, default: States) -> Result<Ask> {
         source: params.one("source")?.map(str::to_string),
         tier: tier_of(params)?,
         tags,
-        filter: filter_of(params)?,
+        filter: filter_of(params, taken)?,
         beneath: beneath_of(params)?,
         occurred_after: params.time("occurred_after")?,
         occurred_before: params.time("occurred_before")?,
@@ -300,29 +310,43 @@ fn field_of(sort: &str) -> Result<SortField> {
     SortField::from_str(sort).map_err(|error| invalid_field("sort", error.message))
 }
 
-fn many_of(params: &Params) -> Result<Many> {
-    let mut many = Many::default();
-    for token in params
+fn include_of(params: &Params, taken: &[&str]) -> Result<BTreeSet<String>> {
+    let named: BTreeSet<String> = params
         .one("include")?
         .into_iter()
-        .flat_map(|tokens| tokens.split(','))
-        .map(str::trim)
-    {
-        match token {
-            "" => {}
-            "metadata" => many.metadata = true,
-            "edges" => many.edges = true,
-            "extensions" => many.extensions = true,
-            "hidden" => many.hidden = true,
-            other => {
-                return Err(invalid_field(
-                    "include",
-                    format!("include does not take {other}."),
-                ));
-            }
-        }
+        .flat_map(|names| names.split(','))
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    match named.iter().find(|name| !taken.contains(&name.as_str())) {
+        Some(other) => Err(invalid_field(
+            "include",
+            format!("include does not take {other}."),
+        )),
+        None => Ok(named),
     }
-    Ok(many)
+}
+
+fn many_of(params: &Params) -> Result<Many> {
+    let named = include_of(
+        params,
+        &["metadata", "edges", "extensions", "hidden", "display"],
+    )?;
+    Ok(Many {
+        metadata: named.contains("metadata"),
+        edges: named.contains("edges"),
+        extensions: named.contains("extensions"),
+        hidden: named.contains("hidden"),
+        display: named.contains("display"),
+        ..Many::default()
+    })
+}
+
+pub(super) fn display_only(params: &Params) -> Result<Many> {
+    Ok(Many {
+        display: include_of(params, &["display"])?.contains("display"),
+        ..Many::default()
+    })
 }
 
 fn refuse_order_beside_updated_after(sort: &Sort, sent_sort: Option<&str>) -> Result<()> {
@@ -341,12 +365,12 @@ fn refuse_order_beside_updated_after(sort: &Sort, sent_sort: Option<&str>) -> Re
     Ok(())
 }
 
-pub async fn items(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
+pub async fn items(State(app): State<Arc<App>>, caller: Caller, taken: Taken, uri: Uri) -> Answer {
     caller.require_reach()?;
     let params = Params::read(&uri, &ITEMS_QUERY, true)?;
     Ok(text_answer(
         StatusCode::OK,
-        items_from(&app, &caller, &params, true).await?,
+        items_from(&app, &caller, &params, true, taken).await?,
     ))
 }
 
@@ -355,8 +379,9 @@ pub(super) async fn items_from(
     caller: &Caller,
     params: &Params,
     mapped: bool,
+    taken: Taken,
 ) -> Result<String> {
-    let mut ask = ask_of(params, active())?;
+    let mut ask = ask_of(params, active(), taken)?;
     let include = many_of(params)?;
     ask.hidden = include.hidden;
     let sent_sort = params.one("sort")?;
@@ -387,10 +412,10 @@ fn by_of(params: &Params) -> Result<By> {
     }
 }
 
-pub async fn stats(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
+pub async fn stats(State(app): State<Arc<App>>, caller: Caller, taken: Taken, uri: Uri) -> Answer {
     caller.require_reach()?;
     let params = Params::read(&uri, &STATS_QUERY, true)?;
-    let mut ask = ask_of(&params, States::Every)?;
+    let mut ask = ask_of(&params, States::Every, taken)?;
     ask.hidden = match params.one("include")? {
         None => false,
         Some("hidden") => true,
@@ -431,28 +456,25 @@ fn search_sort_of(params: &Params) -> Result<Sort> {
     })
 }
 
-pub async fn search(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
+pub async fn search(State(app): State<Arc<App>>, caller: Caller, taken: Taken, uri: Uri) -> Answer {
     caller.require_reach()?;
     let params = Params::read(&uri, &SEARCH_QUERY, false)?;
     Ok(text_answer(
         StatusCode::OK,
-        search_from(&app, &caller, &params).await?,
+        search_from(&app, &caller, &params, taken).await?,
     ))
 }
 
-pub(super) async fn search_from(app: &App, caller: &Caller, params: &Params) -> Result<String> {
+pub(super) async fn search_from(
+    app: &App,
+    caller: &Caller,
+    params: &Params,
+    taken: Taken,
+) -> Result<String> {
     let q = query_of(params)?;
-    let mut ask = ask_of(params, active())?;
-    let mut include: Vec<String> = params
-        .one("include")?
-        .into_iter()
-        .flat_map(|tokens| tokens.split(','))
-        .map(|token| token.trim().to_string())
-        .filter(|token| !token.is_empty())
-        .collect();
-    include.sort_unstable();
-    include.dedup();
-    ask.hidden = include.iter().any(|token| token == "hidden");
+    let mut ask = ask_of(params, active(), taken)?;
+    let include = include_of(params, &["display", "hidden"])?;
+    ask.hidden = include.contains("hidden");
     let found = Search {
         q,
         ask,

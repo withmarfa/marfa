@@ -3772,6 +3772,62 @@ async fn binned_through_schema_47(trusted_at: &str) -> HashMap<String, String> {
 }
 
 #[tokio::test]
+async fn a_schema_52_database_upgrades_through_53_keeping_the_fetch_settings_it_stored() {
+    let place = folder();
+    db_open(&options(&place.file, &MIGRATIONS[..52]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+    Connection::open(&place.file)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO settings (key, value) VALUES ('mcp_fetch_enabled', 'false'), \
+             ('mcp_fetch_max_bytes', '1000'), ('trash_retention_days', '7'); \
+             INSERT INTO cleared_settings (name, cleared_at) VALUES \
+             ('mcp_fetch_timeout_seconds', 'then'), ('version_recent_days', 'then');",
+        )
+        .unwrap();
+
+    let rows = |conn: &Connection, sql: &str| -> Vec<(String, String)> {
+        conn.prepare(sql)
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    // The second round is a file whose upgrade landed and whose version did not.
+    for _ in 0..2 {
+        db_open(&options(&place.file, &MIGRATIONS[..53]), Arc::default())
+            .map_err(|f| f.message)
+            .unwrap()
+            .close()
+            .await;
+        assert_eq!(version_of(&place.file), 53);
+        let conn = Connection::open(&place.file).unwrap();
+        assert_eq!(
+            rows(&conn, "SELECT key, value FROM settings ORDER BY key"),
+            [
+                ("file_fetch_enabled", "false"),
+                ("file_fetch_max_bytes", "1000"),
+                ("trash_retention_days", "7"),
+            ]
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+        );
+        assert_eq!(
+            rows(
+                &conn,
+                "SELECT name, cleared_at FROM cleared_settings ORDER BY name"
+            ),
+            ["file_fetch_timeout_seconds", "version_recent_days"]
+                .map(|name| (name.to_string(), "then".to_string()))
+        );
+        conn.pragma_update(None, "user_version", 52).unwrap();
+    }
+}
+
+#[tokio::test]
 async fn a_schema_47_database_upgrades_through_48_holding_each_open_job_to_its_grants_scopes() {
     let place = folder();
     db_open(&options(&place.file, &MIGRATIONS[..47]), Arc::default())

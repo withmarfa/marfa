@@ -242,9 +242,10 @@ pub async fn check_address(app: &App, maker: &Maker, address: &request::Address)
         Reach::NotPublic => Err(invalid(
             "/url",
             "url names a host that is not a public address. An instance whose receivers are on a \
-             private network allows them by setting allow_private_addresses to true.",
+             private network or its own IPv6 network allows them by setting \
+             allow_private_addresses to true.",
         )),
-        Reach::Targets(_) | Reach::Unresolved | Reach::NoSlot => Ok(()),
+        Reach::Targets { .. } | Reach::Unresolved | Reach::NoSlot => Ok(()),
     }
 }
 

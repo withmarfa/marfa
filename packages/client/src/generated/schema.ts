@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * List items
-         * @description Returns a page of the items you can read that match the filters. Hidden items (`system.*` and `app.*`) are left out unless you ask for them with `include=hidden`. Use `include` to add edges, metadata or extensions to each item.
+         * @description Returns a page of the items you can read that match the filters. Hidden items (`system.*` and `app.*`) are left out unless you ask for them with `include=hidden`. Use `include` to add more to each item, such as its edges or metadata.
          */
         get: operations["listItems"];
         put?: never;
@@ -1646,6 +1646,26 @@ export interface paths {
          * @description Stores the request body as a blob and returns its `sha256:` hash. Uploading bytes Marfa already holds returns the same hash, and there is no size limit. To read the blob back, first write its hash into an item, edge or extension.
          */
         post: operations["uploadBlob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/blobs/fetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch a blob from an address
+         * @description Fetches a file from a public web address and stores it as a blob. Marfa follows up to five redirects. The `file_fetch_` settings bound the size and the time. Each credential can run two fetches at once and ask for 30 in a rate-limit window.
+         */
+        post: operations["fetchBlob"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3734,6 +3754,7 @@ export interface components {
             writer?: components["schemas"]["Writer"] | null;
             /** @description The sign-in that last changed the item's lifecycle state, named as it was then. `null` if the item has never moved, a server job moved it, or its last move predates this field. Present only where `include` names `writer`. */
             state_writer?: components["schemas"]["Writer"] | null;
+            display?: components["schemas"]["ItemDisplay"] & unknown;
         };
         /** @description A page of edges. */
         EdgePage: {
@@ -3909,7 +3930,7 @@ export interface components {
             title_field?: string;
             /** @description The field that holds an item's body for display. The field holds Markdown, and a `string` field named here holds up to 1,000,000 Unicode characters unless its `max_length` says otherwise. */
             body_field?: string;
-            /** @description Whether an item with no title is named by the first line of its body. `false` where the body is not a name, such as a highlight's passage: such an item is named after what it comes from, or `Untitled`. Defaults to `true`. */
+            /** @description Whether an item with no title is named by the first line of its body. `false` where the body is not a name, such as a highlight's passage: such an item is named after what it comes from, or not at all. Defaults to `true`. */
             name_from_body?: boolean;
             /** @description The type's icon, as an Iconify ID, `<set>:<name>`, from a pinned version of `lucide` or `simple-icons`, such as `lucide:calendar-days`. On a type read back, the owner's own choice replaces the author's. */
             icon?: string;
@@ -4411,6 +4432,19 @@ export interface components {
                  */
                 name: string;
             } | null;
+        };
+        /** @description An item's display is the name and preview to show for it in a list. */
+        ItemDisplay: {
+            /**
+             * @description The item's name as plain text: its title, else the item it comments on, is attached to or is an excerpt of, else the first line of its text, else its filename or address. `null` if nothing names it, so choose your own placeholder.
+             * @example Comment On Kitchen plan
+             */
+            name: string | null;
+            /**
+             * @description The start of the item's text without its Markdown, leaving out the headings it starts with and the line `name` came from. `null` if nothing is left.
+             * @example Move the sink under the window.
+             */
+            preview: string | null;
         };
         /** @description An item's name, source and creation time, without its content. */
         ItemSummary: {
@@ -5269,8 +5303,14 @@ export interface components {
             occurred_after?: string;
             /** @description Upper bound on the same expression, strictly before this. Exclusive, matching its lower twin. */
             occurred_before?: string;
-            /** @description A filter expression, in the grammar `filter` takes on `GET /items`. */
+            /** @description A filter expression, in the grammar `filter` takes on `GET /items`. A date relative to today, such as `today-7`, counts from the day you send the request. */
             filter?: string;
+            /**
+             * @description The IANA time zone that sets which day is today for a date relative to today in `filter`.
+             * @default UTC
+             * @example Europe/Paris
+             */
+            time_zone?: string;
         };
         /** @description An error response. */
         BulkJobNotFoundRefusal: {
@@ -7223,7 +7263,7 @@ export interface components {
             tier?: "library" | "feed" | "all";
             /** @description The states the folder holds. Absent means both. */
             state?: ("active" | "archived")[];
-            /** @description A filter expression, as on `GET /items`, that narrows what the folder holds. */
+            /** @description A filter expression, as on `GET /items`, that narrows what the folder holds. It takes no `backref` term and no date relative to today. */
             filter?: string;
             /** @description An item ID, or the path of one of the folder's own files, relative to its root, with `/`. The folder holds that item and everything beneath it by `parent-of`. A device replaces a path with its file's item ID once it has sent the file. */
             beneath?: string;
@@ -7796,7 +7836,7 @@ export interface components {
              */
             object_store_access_key_id?: string;
             /**
-             * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to loopback, private and other addresses that aren't public. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.
+             * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to private addresses, including loopback and its machine's own IPv6 network. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.
              * @default false
              */
             allow_private_addresses?: boolean;
@@ -7921,20 +7961,20 @@ export interface components {
              */
             event_stream_max_viewers?: number;
             /**
-             * @description `true` if MCP tools fetch a file from a web address, or a file a chat attached, to save it. When `false`, a tool asked to fetch one is refused.
+             * @description `true` if Marfa fetches a file from a web address to save it, for `POST /blobs/fetch` or an MCP tool. When `false`, it refuses to.
              * @default true
              */
-            mcp_fetch_enabled?: boolean;
+            file_fetch_enabled?: boolean;
             /**
-             * @description The largest file an MCP tool fetches from a web address to save, in bytes. Marfa refuses a larger file and stores nothing.
+             * @description The largest file Marfa fetches from a web address, in bytes. It refuses a larger file and stores nothing. A file you upload has no such limit.
              * @default 52428800
              */
-            mcp_fetch_max_bytes?: number;
+            file_fetch_max_bytes?: number;
             /**
-             * @description How long an MCP tool's fetch of a file from a web address may take, from connecting to the last byte, in seconds.
+             * @description How long Marfa's fetch of a file from a web address may take, from the first lookup to the last byte, in seconds.
              * @default 60
              */
-            mcp_fetch_timeout_seconds?: number;
+            file_fetch_timeout_seconds?: number;
             /**
              * @description The largest inbound webhook delivery Marfa stores, in bytes.
              * @default 26214400
@@ -9154,10 +9194,10 @@ export interface components {
             next_steps: components["schemas"]["AddressNextStep"][];
             /** @description Whether the new sign-in address answers as this instance, as a write of the change checks it. Present when `requires_confirmation` is `true`. */
             sign_in_address_check?: {
-                /** @description `true` if the new sign-in address answered `GET /` as this instance, `false` if it didn't, and `null` if Marfa didn't ask it. */
+                /** @description `true` if the new sign-in address answered `GET /` as this instance, `false` if it didn't, and `null` if Marfa can't tell. */
                 passed: boolean | null;
                 /**
-                 * @description Why it didn't pass: `unreachable`, nothing answered; `timed_out`, no answer in 5 seconds; `not_this_instance`, something else answered; `needs_recent_sign_in`, the address isn't public and you couldn't make the move. Present if `passed` isn't `true`.
+                 * @description Why it didn't pass: `unreachable`, nothing answered; `timed_out`, no answer in 5 seconds; `not_this_instance`, something else answered; `needs_recent_sign_in`, an address isn't public and you couldn't make the move. Present if `passed` isn't `true`.
                  * @enum {string}
                  */
                 reason?: "unreachable" | "timed_out" | "not_this_instance" | "needs_recent_sign_in";
@@ -12714,6 +12754,11 @@ export interface components {
             type?: string;
             /** @description A filter expression, as `GET /items` takes. Only the items it matches are written. Archived items are written and items in the bin are left out. Send it with `type` or alone, when every item it matches is of one type, and not with `view`. */
             filter?: string;
+            /**
+             * @description The IANA time zone that sets which day is today for a date relative to today in `filter` or in the view's filter, counted when you send the request. Defaults to UTC. Not for a selection of rows.
+             * @example Europe/Paris
+             */
+            time_zone?: string;
             /** @description The ID of a saved view. Its items are written in the view's order, and they must all be of one type unless `type` names it. */
             view?: string;
             /** @description The ID of an item that holds a table. Send it with `table`, and with no other selection. */
@@ -12813,6 +12858,23 @@ export interface components {
                 };
             };
         };
+        /** @description An error response. */
+        FileNotFetchedOrInstanceChangedRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "file_not_fetched" | "instance_changed";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
     };
     responses: never;
     parameters: never;
@@ -12852,6 +12914,8 @@ export interface operations {
                 tags?: string;
                 /** @description A filter expression. A term naming an edge type, `edge[<type>]` or `backref[<type>]`, needs read on it; `edge[<type>]=<id>` also works as a query parameter. `status_group` matches by status group; `properties.<field>.<member>`, by a list entry. */
                 filter?: string;
+                /** @description The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`. */
+                time_zone?: string;
                 /** @description An item ID. Only return that item and the items under it by `parent-of` edges, at any depth, walking only through items you can read. Needs read on `parent-of` edges. */
                 beneath?: string;
                 /** @description Field to sort by: `created_at`, `updated_at`, `occurred_at`, `last_activity_at` or `properties.<field>`. Properties sort by stored value: an enum sorts alphabetically. Defaults to `created_at`, or the trash time for `state=trashed` alone. */
@@ -12870,7 +12934,7 @@ export interface operations {
                 limit?: number;
                 /** @description The `next_cursor` from the previous page. Leave it out to get the first page. */
                 cursor?: string;
-                /** @description Comma-separated extras. `edges`, `metadata` and `extensions` add that data to each item. `hidden` also returns `system.*` and `app.*` items, which are left out by default; a type filter naming one does the same. */
+                /** @description Comma-separated extras. `edges`, `metadata` and `extensions` add that data to each item, and `display` its name and preview. `hidden` also returns `system.*` and `app.*` items, as does a type filter naming one. */
                 include?: string;
             };
             header?: {
@@ -12956,7 +13020,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `validation_error`: a query parameter is unknown or invalid, `updated_after` comes with a different `sort` or `direction`, `cursor` came from another ordering or listing, or `X-Marfa-Reach` comes without `include=metadata`.
+             * @description - `validation_error`: a query parameter is unknown or invalid, `updated_after` comes with a different `sort` or `direction`, `cursor` came from another ordering, listing or time zone, or `X-Marfa-Reach` comes without `include=metadata`.
              *     - `unknown_type`: `type` is a concrete type that nothing registers.
              */
             400: {
@@ -13452,7 +13516,7 @@ export interface operations {
     getItem: {
         parameters: {
             query?: {
-                /** @description Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at edges' other ends. `reading` says what became of a file. `versions` adds a first page of readable snapshots, oldest first. `writer` adds `writer` and `state_writer`. */
+                /** @description Comma-separated extras: `backrefs` (inbound edges), `display` (name and preview), `neighbors` (items at edges' other ends), `reading` (what became of a file), `versions` (first page, oldest first) and `writer` (`writer` and `state_writer`). */
                 include?: string;
                 /** @description Read the item only if it is in one of these lifecycle states: one state or a comma-separated list, such as `active,trashed`. Send `any` on its own for every state, the trash included. Without it, you get an item in any state but `trashed`. */
                 state?: string;
@@ -15771,8 +15835,8 @@ export interface operations {
                     source_ids?: string[];
                     /** @description Item IDs to look up, whatever their types. */
                     ids?: string[];
-                    /** @description `edges` adds each item's outbound edges, as `GET /items?include=edges` does. */
-                    include?: "edges"[];
+                    /** @description `edges` adds each item's outbound edges, as `GET /items?include=edges` does. `display` adds its name and preview. */
+                    include?: ("edges" | "display")[];
                 };
             };
         };
@@ -15834,7 +15898,7 @@ export interface operations {
             };
             /**
              * @description - `missing_required_field`: `type` is missing.
-             *     - `validation_error`: `type` is malformed, or the body doesn't name exactly one selector, or has more than 500 values, an empty value, an undeclared key, or `links` for a type with no `link_field`.
+             *     - `validation_error`: `type` or `include` is invalid, or the body doesn't name exactly one selector, or has more than 500 values, an empty value, an undeclared key, or `links` for a type with no `link_field`.
              *     - `unknown_type`: `type` isn't registered.
              *     - `invalid_id`: an ID in `ids` is malformed.
              */
@@ -16610,8 +16674,8 @@ export interface operations {
                 "application/json": {
                     /** @description The IDs of the items to read, at most 100. */
                     ids: string[];
-                    /** @description `edges`, `metadata` and `extensions` add that data to each item. `writer` adds each item's current version `writer` and `state_writer`. `hidden` also returns `system.*` and `app.*` items, which are left out by default. */
-                    include?: ("edges" | "metadata" | "extensions" | "writer" | "hidden")[];
+                    /** @description `edges`, `metadata` and `extensions` add that data to each item, and `display` its name and preview. `writer` adds each item's current version `writer` and `state_writer`. `hidden` also returns `system.*` and `app.*` items. */
+                    include?: ("edges" | "metadata" | "extensions" | "writer" | "hidden" | "display")[];
                 };
             };
         };
@@ -17411,6 +17475,8 @@ export interface operations {
                 tags?: string;
                 /** @description A filter expression. A term naming an edge type, `edge[<type>]` or `backref[<type>]`, needs read on it; `edge[<type>]=<id>` also works as a query parameter. `status_group` matches by status group; `properties.<field>.<member>`, by a list entry. */
                 filter?: string;
+                /** @description The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`. */
+                time_zone?: string;
                 /** @description An item ID. Only return that item and the items under it by `parent-of` edges, at any depth, walking only through items you can read. Needs read on `parent-of` edges. */
                 beneath?: string;
                 /** @description Only return items whose own time (`occurred_at`, else `created_at`) is after this time. For the modification time, use `updated_after`. */
@@ -17710,6 +17776,8 @@ export interface operations {
                 to: string;
                 /** @description Only return events of this type, or of the event types a wildcard matches. Names one type. */
                 type?: string;
+                /** @description Comma-separated extras. `display` adds each item's name and preview. */
+                include?: string;
             };
             header?: never;
             path?: never;
@@ -17808,7 +17876,7 @@ export interface operations {
             /**
              * @description - `missing_required_field`: `from` or `to` is missing.
              *     - `unknown_type`: `type` isn't registered.
-             *     - `validation_error`: a time is unreadable, `to` isn't after `from`, the window is over 400 days, `type` is malformed, or the window holds more than 5,000 occurrences. Then `details` has `max_occurrences`, or `max_days` for the window.
+             *     - `validation_error`: a time is unreadable, `to` isn't after `from`, the window is over 400 days, `type` or `include` is invalid, or the window holds more than 5,000 occurrences. Then `details` has `max_occurrences`, or `max_days` for the window.
              */
             400: {
                 headers: {
@@ -21881,7 +21949,7 @@ export interface operations {
                 limit?: number;
                 /** @description The `next_cursor` from the previous page. Leave it out to get the first page. */
                 cursor?: string;
-                /** @description Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. */
+                /** @description Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. It takes no date relative to today. */
                 filter?: string;
                 /** @description What to sort by: `id`, `updated_at` or `values.<column>`. Defaults to the table's `order` column, or `id` when it names none. Sorting by the `order` column reads only the rows a page answers; another column reads every row. */
                 sort?: string;
@@ -22672,7 +22740,7 @@ export interface operations {
     getTableTotals: {
         parameters: {
             query?: {
-                /** @description Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. */
+                /** @description Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. It takes no date relative to today. */
                 filter?: string;
             };
             header?: never;
@@ -22870,7 +22938,7 @@ export interface operations {
                          */
                         bucket?: "day" | "week" | "month" | "year";
                     }[];
-                    /** @description Only group rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. */
+                    /** @description Only group rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. It takes no date relative to today. */
                     filter?: string;
                     /**
                      * @description The IANA time zone in which a `datetime` falls on a date, for a `bucket`. Defaults to UTC.
@@ -25206,7 +25274,7 @@ export interface operations {
                 source?: string;
                 /** @description Only return items in this tier. Omit it or send `all` for both tiers. */
                 tier?: "library" | "feed" | "all";
-                /** @description Comma-separated extras. `hidden` also returns `system.*` and `app.*` items, which are left out by default. A type filter naming one does the same. */
+                /** @description Comma-separated extras. `display` adds each item's name and preview. `hidden` also returns `system.*` and `app.*` items, which are left out by default. A type filter naming one does the same. */
                 include?: string;
                 /** @description Comma-separated tags. Only return items that carry all of them. At most 100 distinct tags, each at most 128 characters. */
                 tags?: string;
@@ -25216,6 +25284,8 @@ export interface operations {
                 cursor?: string;
                 /** @description A filter expression, as on `GET /items`. A term naming an edge type, `edge[<type>]` or `backref[<type>]`, matches by relationship and needs read on that edge type. */
                 filter?: string;
+                /** @description The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`. */
+                time_zone?: string;
                 /** @description How to order the results: `relevance` (the default), `created_at`, `updated_at`, `occurred_at`, `last_activity_at` or `properties.<field>`, such as `properties.due_at`. Items without a value for a property come last. */
                 sort?: string;
                 /** @description Sort direction. Defaults to `desc`: best match first under `relevance`, newest or largest first otherwise. Under `relevance`, `asc` puts the worst match first. */
@@ -33999,6 +34069,201 @@ export interface operations {
             };
         };
     };
+    fetchBlob: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ID of the instance you expect, as `GET /` returns it. If another instance answers at this address, Marfa returns `409 instance_changed` and doesn't write. Leave it out to send the request to whichever instance answers. */
+                "X-Marfa-Instance-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description The address of the file: an absolute `http` or `https` URL on the public internet, with no user name or password, and at most 65,000 characters.
+                     * @example https://www.example.com/files/minutes.pdf
+                     */
+                    url: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Returns the blob's `hash`, `mime_type` and `size_bytes`, and `filename` if the host names the file. */
+            201: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "hash": "sha256:3c560b4bf3ab13ccefa449c14ff8c7d8ea94a27bd827db9451e9bead83c2db1a",
+                     *       "mime_type": "application/pdf",
+                     *       "size_bytes": 48213,
+                     *       "filename": "minutes.pdf"
+                     *     }
+                     */
+                    "application/json": {
+                        /** @description The blob's hash: `sha256:` and 64 hexadecimal characters. */
+                        hash: string;
+                        /** @description The MIME type Marfa serves the blob with: the host's `Content-Type` without parameters, or `application/octet-stream` if it sends none. If Marfa already held these bytes, the type of their first upload. */
+                        mime_type: string;
+                        /** @description The blob's size in bytes. */
+                        size_bytes: number;
+                        /** @description The name the host gives the file in `Content-Disposition`, without any folder. Absent if the host names none. */
+                        filename?: string;
+                    };
+                };
+            };
+            /**
+             * @description - `missing_required_field`: `url` is missing.
+             *     - `validation_error`: `url` is not an absolute `http` or `https` URL, has a user name or password, or is longer than 65,000 characters (`details.field` is `url`), or the body has a field this endpoint doesn't take.
+             */
+            400: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MissingRequiredFieldOrValidationErrorRefusal"];
+                };
+            };
+            /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
+            401: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthorizedRefusal"];
+                };
+            };
+            /** @description - `type_not_permitted`: your credential has no write on any registered type. Marfa refuses the request before it connects to the address. */
+            403: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeNotPermittedRefusal"];
+                };
+            };
+            /** @description `request_timeout`: the request body didn't arrive whole within 180 seconds. Nothing changed, and Marfa closed the connection. Send the request again. A body larger than about 21 MiB can't arrive in that time over a 1 Mbit/s link, so send it in smaller requests. */
+            408: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestTimeoutRefusal"];
+                };
+            };
+            /**
+             * @description - `file_not_fetched`: Marfa didn't get the file and stores nothing. `details.reason` says why: `not_public`, `redirect`, `timeout`, `unreachable`, `too_large`, `encoded`, `empty`, `status` (with `details.status`), `busy`, `disabled` or `stopped`.
+             *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
+             */
+            409: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileNotFetchedOrInstanceChangedRefusal"];
+                };
+            };
+            /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
+            412: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractMismatchRefusal"];
+                };
+            };
+            /** @description `request_too_large`: the request body is larger than this instance accepts. */
+            413: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestTooLargeRefusal"];
+                };
+            };
+            /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
+            429: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitedRefusal"];
+                };
+            };
+            /** @description `internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write. */
+            500: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalErrorRefusal"];
+                };
+            };
+            /**
+             * @description - `blob_store_unavailable`: a store hasn't finished an earlier write or delete of these bytes, so Marfa can't place them yet. Marfa stores nothing. Try again later.
+             *     - `write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again.
+             */
+            503: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlobStoreUnavailableOrWriteContentionRefusal"];
+                };
+            };
+            /** @description `insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again. */
+            507: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsufficientStorageRefusal"];
+                };
+            };
+        };
+    };
     downloadBlob: {
         parameters: {
             query?: never;
@@ -38528,6 +38793,10 @@ export interface operations {
                 limit?: number;
                 /** @description The `next_cursor` from the previous page. Leave it out to get the first page. */
                 cursor?: string;
+                /** @description Comma-separated extras. `display` adds each item's name and preview. */
+                include?: string;
+                /** @description The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in the view's filter, such as `today-7`. */
+                time_zone?: string;
             };
             header?: never;
             path: {
@@ -38609,7 +38878,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `validation_error`: `limit` is out of range, `cursor` came from another view or an earlier version of it, or the view holds a setting that can't be listed.
+             * @description - `validation_error`: `limit` is out of range, `include` names an unknown extra, `time_zone` isn't an IANA time zone, `cursor` came from another view, time zone or version of the view, or the view holds a setting that can't be listed.
              *     - `invalid_id`: the ID is invalid.
              *     - `invalid_transition`: the view is revoked.
              */
@@ -38730,7 +38999,7 @@ export interface operations {
     listViewGroups: {
         parameters: {
             query?: {
-                /** @description The IANA time zone to bucket dates in, such as `Europe/Paris`. */
+                /** @description The IANA time zone, such as `Europe/Paris`, to bucket dates in. It also sets which day is today for a date relative to today in the view's filter. */
                 time_zone?: string;
             };
             header?: never;
@@ -49827,7 +50096,7 @@ export interface operations {
                      */
                     object_store_access_key_id?: string;
                     /**
-                     * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to loopback, private and other addresses that aren't public. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.
+                     * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to private addresses, including loopback and its machine's own IPv6 network. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.
                      * @default false
                      */
                     allow_private_addresses?: boolean;
@@ -50003,20 +50272,20 @@ export interface operations {
                      */
                     event_stream_max_viewers?: number;
                     /**
-                     * @description `true` if MCP tools fetch a file from a web address, or a file a chat attached, to save it. When `false`, a tool asked to fetch one is refused. Absent: the server's default applies.
+                     * @description `true` if Marfa fetches a file from a web address to save it, for `POST /blobs/fetch` or an MCP tool. When `false`, it refuses to. Absent: the server's default applies.
                      * @default true
                      */
-                    mcp_fetch_enabled?: boolean;
+                    file_fetch_enabled?: boolean;
                     /**
-                     * @description The largest file an MCP tool fetches from a web address to save, in bytes. Marfa refuses a larger file and stores nothing. Absent: the server's default applies.
+                     * @description The largest file Marfa fetches from a web address, in bytes. It refuses a larger file and stores nothing. A file you upload has no such limit. Absent: the server's default applies.
                      * @default 52428800
                      */
-                    mcp_fetch_max_bytes?: number;
+                    file_fetch_max_bytes?: number;
                     /**
-                     * @description How long an MCP tool's fetch of a file from a web address may take, from connecting to the last byte, in seconds. Absent: the server's default applies.
+                     * @description How long Marfa's fetch of a file from a web address may take, from the first lookup to the last byte, in seconds. Absent: the server's default applies.
                      * @default 60
                      */
-                    mcp_fetch_timeout_seconds?: number;
+                    file_fetch_timeout_seconds?: number;
                     /**
                      * @description The largest inbound webhook delivery Marfa stores, in bytes. Absent: the server's default applies.
                      * @default 26214400
@@ -50383,7 +50652,7 @@ export interface operations {
                      */
                     object_store_access_key_id?: string | null;
                     /**
-                     * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to loopback, private and other addresses that aren't public. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`. `null` removes it, so the server's default applies.
+                     * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to private addresses, including loopback and its machine's own IPv6 network. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`. `null` removes it, so the server's default applies.
                      * @default false
                      */
                     allow_private_addresses?: boolean | null;
@@ -50559,20 +50828,20 @@ export interface operations {
                      */
                     event_stream_max_viewers?: number | null;
                     /**
-                     * @description `true` if MCP tools fetch a file from a web address, or a file a chat attached, to save it. When `false`, a tool asked to fetch one is refused. `null` removes it, so the server's default applies.
+                     * @description `true` if Marfa fetches a file from a web address to save it, for `POST /blobs/fetch` or an MCP tool. When `false`, it refuses to. `null` removes it, so the server's default applies.
                      * @default true
                      */
-                    mcp_fetch_enabled?: boolean | null;
+                    file_fetch_enabled?: boolean | null;
                     /**
-                     * @description The largest file an MCP tool fetches from a web address to save, in bytes. Marfa refuses a larger file and stores nothing. `null` removes it, so the server's default applies.
+                     * @description The largest file Marfa fetches from a web address, in bytes. It refuses a larger file and stores nothing. A file you upload has no such limit. `null` removes it, so the server's default applies.
                      * @default 52428800
                      */
-                    mcp_fetch_max_bytes?: number | null;
+                    file_fetch_max_bytes?: number | null;
                     /**
-                     * @description How long an MCP tool's fetch of a file from a web address may take, from connecting to the last byte, in seconds. `null` removes it, so the server's default applies.
+                     * @description How long Marfa's fetch of a file from a web address may take, from the first lookup to the last byte, in seconds. `null` removes it, so the server's default applies.
                      * @default 60
                      */
-                    mcp_fetch_timeout_seconds?: number | null;
+                    file_fetch_timeout_seconds?: number | null;
                     /**
                      * @description The largest inbound webhook delivery Marfa stores, in bytes. `null` removes it, so the server's default applies.
                      * @default 26214400

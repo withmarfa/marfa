@@ -15,6 +15,7 @@ fn list_filters_cross_whole() {
         updated_after: Some("changed after".into()),
         updated_before: Some("changed before".into()),
         filter: Some("tags exists".into()),
+        time_zone: Some("Europe/Paris".into()),
         beneath: Some("root".into()),
         limit: Some(3),
         offset: Some(4),
@@ -36,6 +37,7 @@ fn list_filters_cross_whole() {
             updated_after: Some("changed after".into()),
             updated_before: Some("changed before".into()),
             filter: Some("tags exists".into()),
+            time_zone: Some("Europe/Paris".into()),
             beneath: Some("root".into()),
             limit: Some(3),
             offset: Some(4),
@@ -57,6 +59,7 @@ fn search_filters_cross_whole() {
         updated_after: Some("changed after".into()),
         updated_before: Some("changed before".into()),
         filter: Some("tags exists".into()),
+        time_zone: Some("Europe/Paris".into()),
         beneath: Some("root".into()),
     }
     .into();
@@ -77,6 +80,7 @@ fn search_filters_cross_whole() {
             updated_after: Some("changed after".into()),
             updated_before: Some("changed before".into()),
             filter: Some("tags exists".into()),
+            time_zone: Some("Europe/Paris".into()),
             beneath: Some("root".into()),
         }
     );

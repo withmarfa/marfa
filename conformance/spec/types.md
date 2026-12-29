@@ -1668,11 +1668,19 @@ If the key sending `POST /types/{id}/move` lacks write on the type or on `to` in
 
 ### `types/move-settings`
 
-When no item of the type remains once a type move's job has run, and none of `types/move-settings-refused`, `types/move-settings-blocked`, `types/move-confirm-listed`, `mcp/move-confirm-listed`, `types/move-confirm-refused` and `mcp/move-confirm-refused` holds a setting back, the server MUST rewrite to name `to` instead: a folder's `query.types`, `defaults.type` and `first_placement` key, a view's `query.types`, each `type eq` and `type neq` term naming the type in a folder's or view's `query.filter`, and a webhook's `type_filter` that is exactly the type.
+When no item of the type remains once a type move's job has run, and none of `types/move-filter-refused`, `types/move-settings-refused`, `types/move-settings-blocked`, `types/move-confirm-listed`, `mcp/move-confirm-listed`, `types/move-confirm-refused` and `mcp/move-confirm-refused` holds a setting back, the server MUST rewrite to name `to` instead: a folder's `query.types`, `defaults.type` and `first_placement` key, a view's `query.types`, each `type eq` and `type neq` term naming the type in a folder's or view's `query.filter`, and a webhook's `type_filter` that is exactly the type.
 
 **Reason:** a folder, view or webhook naming a type no item holds anymore would hold nothing, and the person who made it meant the items, not the identifier.
 
 **Tests:** `compliance/type-move.test.ts › rewrites the folders, views and webhooks that name the type once every item has moved`, `› writes nothing on a dry run, and the same move run for real writes`.
+
+### `types/move-filter-refused`
+
+If a folder or view holds a `query.filter` that the listing grammar refuses, then the server MUST leave that filter as it is in a type move and rewrite every other setting that names the type.
+
+**Reason:** a release can refuse a filter that an earlier one saved, and a filter that does not read names no type the server can tell. One such view must not hold back every folder, view and webhook the move would rewrite. The view says why it lists nothing (`views/items-filter-refused`).
+
+**Tests:** `compliance/stored-filter-refused.test.ts › rewrites every setting a type move names beside a stored filter it refuses, and leaves that filter`.
 
 ### `types/move-settings-atomic`
 
@@ -2298,15 +2306,15 @@ When `PUT /types/{id}/icon` or `DELETE /types/{id}/icon` succeeds, the server MU
 
 ## Item names
 
-In these statements, whitespace is a character with the Unicode property `White_Space`, a line ends at CR LF, LF, CR, U+2028 or U+2029, and a control character is one in the Unicode general category `Cc`. So U+0085 is whitespace and a control character but not a line end, and U+FEFF is none of the three. The server and a device's working copy are held to the cases in `conformance/fixtures/item-display.json`.
+In these statements, whitespace is a character with the Unicode property `White_Space`, a line ends at CR LF, LF, CR, U+2028 or U+2029, and a control character is one in the Unicode general category `Cc`. So U+0085 is whitespace and a control character but not a line end, and U+FEFF is none of the three. The server, in its summaries and in an item's `display` (`items/display-name`), and a device's working copy are held to the cases in `conformance/fixtures/item-display.json`.
 
 ### `types/item-name-fields`
 
 When computing the name of an item that `types/item-name-part` does not name, the server MUST use the first property among its effective `display_hints.title_field`, `title`, `name`, effective `display_hints.body_field`, `body`, `text`, `filename`, `url` and `address`, in that order, leaving out effective `display_hints.body_field`, `body` and `text` where its effective `display_hints.name_from_body` is `false`, whose value is a string that produces nonblank text by `types/item-name-markdown` and `types/item-name-text`.
 
-**Reason:** Existing display hints, inherited as in `types/read-display-hint`, let a custom type choose its name without a second naming configuration; a file's existing `title` also holds its filename. A highlight's passage is its body but never its name, however short, so `core.highlight` sets `name_from_body` to `false` and a highlight whose source cannot name it is `Untitled`.
+**Reason:** Existing display hints, inherited as in `types/read-display-hint`, let a custom type choose its name without a second naming configuration; a file's existing `title` also holds its filename. A highlight's passage is its body but never its name, however short, so `core.highlight` sets `name_from_body` to `false` and nothing names a highlight whose source cannot name it.
 
-**Tests:** `compliance/item-summaries.test.ts › names every built-in and custom type with bounded plain text and fallback fields`, `compliance/item-summaries-display.test.ts › names every shared display case as a device does, and Untitled where a device answers no name`, `compliance/item-summaries.test.ts › names a highlight after the item it is an excerpt of, and never by its passage`.
+**Tests:** `compliance/item-summaries.test.ts › names every built-in and custom type with bounded plain text and fallback fields`, `compliance/item-summaries-display.test.ts › names every shared display case as a device does, and Untitled where a device answers no name`, `compliance/item-summaries.test.ts › names a highlight after the item it is an excerpt of, and never by its passage`, `compliance/item-display.test.ts › names and previews every shared case and part as a device does, null included`.
 
 ### `types/item-name-part`
 
@@ -2314,7 +2322,7 @@ When computing the name of an item that is the from item of an edge of a `with-h
 
 **Reason:** a comment or an attached file is read beside its host, so "Comment On Plan" says what it is where its first line would not. An excerpt has no title of its own either, so a highlight is "Excerpt From Thinking, Fast and Slow" rather than its passage, and several highlights may share that name. With no such host or excerpted item, its own fields name it. A device names a part by the same rule (`device/item-name-part`).
 
-**Tests:** `compliance/item-summaries.test.ts › names a part with no title after its oldest host out of the bin, at read time`, `› names every shared part case as a device does`, `› names a highlight after the item it is an excerpt of, and never by its passage`, `› names a part after a host only for a credential that reads the host's type, in the summaries, the bin and a q match`, `compliance/mcp.test.ts › names a part after a host the caller may read, and never after one it may not`, `› names a part by the types the caller may read, whatever its edge access`, `› names a part in the bin after its host out of the bin, as the owner's bin does`, `› names a part after its oldest host when it has more hosts than an item read carries`.
+**Tests:** `compliance/item-summaries.test.ts › names a part with no title after its oldest host out of the bin, at read time`, `› names every shared part case as a device does`, `› names a highlight after the item it is an excerpt of, and never by its passage`, `› names a part after a host only for a credential that reads the host's type, in the summaries, the bin and a q match`, `compliance/mcp.test.ts › names a part after a host the caller may read, and never after one it may not`, `› names a part by the types the caller may read, whatever its edge access`, `› names a part in the bin after its host out of the bin, as the owner's bin does`, `› names a part after its oldest host when it has more hosts than an item read carries`, `compliance/item-display.test.ts › names and previews every shared case and part as a device does, null included`, `› names a part after a host only for a credential that reads the host's type, at each operation`, `› names a part in the bin after its host, and by its own fields once the host is in the bin`.
 
 ### `types/item-name-text`
 
@@ -2322,7 +2330,7 @@ When a name field contains text, the server MUST trim its surrounding whitespace
 
 **Reason:** A device names an item by the same rule (`device/item-name`), so the server and a device show one name for one item.
 
-**Tests:** `compliance/item-summaries.test.ts › names every built-in and custom type with bounded plain text and fallback fields`, `compliance/item-summaries-display.test.ts › names every shared display case as a device does, and Untitled where a device answers no name`.
+**Tests:** `compliance/item-summaries.test.ts › names every built-in and custom type with bounded plain text and fallback fields`, `compliance/item-summaries-display.test.ts › names every shared display case as a device does, and Untitled where a device answers no name`, `compliance/item-display.test.ts › names and previews every shared case and part as a device does, null included`.
 
 ### `types/item-name-markdown`
 
@@ -2330,13 +2338,15 @@ When computing an item's name from its effective `display_hints.body_field`, `bo
 
 **Reason:** A body is Markdown, so a note whose body starts `# Plan` is named `Plan`, and a body that is only Markdown syntax gives no name. The other name fields hold plain text and keep every character.
 
-**Tests:** `compliance/item-summaries-display.test.ts › names every shared display case as a device does, and Untitled where a device answers no name`.
+**Tests:** `compliance/item-summaries-display.test.ts › names every shared display case as a device does, and Untitled where a device answers no name`, `compliance/item-display.test.ts › names and previews every shared case and part as a device does, null included`.
 
 ### `types/item-name-empty`
 
-When no name candidate produces nonblank text, the server MUST return `Untitled` as the item's name.
+When no name candidate produces nonblank text, the server MUST return `Untitled` as the item's name everywhere but in the item's own `display`, where `items/display-name-none` holds.
 
-**Tests:** `compliance/item-summaries.test.ts › names every built-in and custom type with bounded plain text and fallback fields`, `compliance/item-summaries-display.test.ts › names every shared display case as a device does, and Untitled where a device answers no name`.
+**Reason:** a summary and the name of a part say something for an item nothing names, and an item's `display` leaves the placeholder to the app.
+
+**Tests:** `compliance/item-summaries.test.ts › names every built-in and custom type with bounded plain text and fallback fields`, `compliance/item-summaries-display.test.ts › names every shared display case as a device does, and Untitled where a device answers no name`, `compliance/item-display.test.ts › names a part of a host with no name by the host's placeholder, and an empty item by null`.
 
 ### `types/delete-owner`
 

@@ -4,7 +4,7 @@ An occurrence is one time an event happens. A recurring event is one `core.event
 
 ## The calendar operation
 
-`GET /occurrences?from&to` reads the `core.event` items the credential may read, narrowed by `type` as `search-and-filters/type-wildcard` and the rules after it say.
+`GET /occurrences?from&to` reads the `core.event` items the credential may read, narrowed by `type` as `search-and-filters/type-wildcard` and the rules after it say. With `include=display`, each item carries its name and preview (`items/display-operations`).
 
 ### `occurrences/window-expands`
 
@@ -49,6 +49,14 @@ The server MUST read each bound of a window as the instant it names, spelled as 
 If a bound of the window is neither an RFC 3339 date-time with a zone nor a date with no time, such as a date-time with no zone or no seconds, any other string, or a date that does not exist, such as 30 February, then the server MUST answer `400 validation_error` naming the bound in `details.field`.
 
 **Tests:** `compliance/occurrences.test.ts › refuses a bound that is no timestamp, naming which`, `compliance/occurrences-window-bounds.test.ts › refuses an impossible date, a date-time with no zone or no seconds, and a string that is not RFC 3339, naming the bound`.
+
+### `occurrences/include-unknown`
+
+If `GET /occurrences` names in `include` a value other than `display` (`items/display-operations`), then the server MUST answer `400 validation_error` naming `include`.
+
+**Reason:** a misspelled value would otherwise be dropped, and the answer would leave out what the caller asked for without saying so.
+
+**Tests:** `compliance/item-display.test.ts › refuses an include value an operation does not take beside display, naming include`.
 
 ### `occurrences/no-credential`
 

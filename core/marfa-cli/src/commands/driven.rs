@@ -796,6 +796,8 @@ const MISSED: &[&str] = &[
     // `plugins mapping preview --wait` reads the preview the answer names, and the walk's
     // answers name none. Driven by cli/plugins.test.ts.
     "getMappingPreview",
+    // `blobs upload` with a web address: the walk gives it a file. Driven below.
+    "fetchBlob",
     // `keys create` reads the key it bears before it mints.
     "createKey",
     // `folders push`: needs a bound working copy, exercised by the
@@ -968,6 +970,39 @@ fn every_request_a_command_sends_is_one_the_document_publishes() {
         "{sent} requests reached {} operations",
         reached.len()
     );
+}
+
+#[test]
+fn an_upload_from_a_web_address_is_a_request_the_document_publishes() {
+    let server = Server::answering(
+        "400 Bad Request",
+        "",
+        r#"{"error":{"code":"validation_error","message":"refused"}}"#,
+        true,
+    );
+    let run = |more: &[&str]| {
+        let mut line = vec![
+            "marfa",
+            "--json",
+            "--url",
+            &server.url,
+            "--key",
+            "marfa_k1_x",
+        ];
+        line.extend(["blobs", "upload", "https://files.example/a.pdf"]);
+        line.extend(more);
+        crate::run(crate::Cli::try_parse_from(line).unwrap())
+    };
+    assert!(matches!(
+        run(&["--mime-type", "text/plain"]),
+        Err(crate::error::CliError::Usage(_))
+    ));
+    assert!(server.take().is_empty());
+    assert!(run(&[]).is_err());
+    let asked = server.take();
+    assert_eq!(asked.len(), 1);
+    let held = Document::read().held(&asked[0], true).unwrap();
+    assert!(held.starts_with("fetchBlob ("), "{held}");
 }
 
 const PAGES_ITSELF: &[(&str, &str)] = &[
@@ -1145,6 +1180,8 @@ fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
                 "book",
                 "--filter",
                 "year > 1800",
+                "--time-zone",
+                "Europe/London",
                 "--output",
                 &output,
             ],
@@ -1160,6 +1197,8 @@ fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
                 "export",
                 "--view",
                 "01900000-0000-7000-8000-0000000000aa",
+                "--time-zone",
+                "Europe/London",
                 "--output",
                 &output,
                 "--format",

@@ -231,6 +231,9 @@ pub struct SearchFilters {
     /// A `backref` condition is answered only on an edge type the copy holds whole, and refused `invalid` otherwise.
     #[uniffi(default = None)]
     pub filter: Option<String>,
+    /// The IANA time zone in which the filter's relative dates count from today; none is the device's own, and an unknown one is refused `invalid`.
+    #[uniffi(default = None)]
+    pub time_zone: Option<String>,
     /// An item id: that item and every item it reaches along `parent-of` edges, as far as the copy holds them.
     #[uniffi(default = None)]
     pub beneath: Option<String>,
@@ -268,6 +271,9 @@ pub struct ListFilters {
     /// A `backref` condition is answered only on an edge type the copy holds whole, and refused `invalid` otherwise.
     #[uniffi(default = None)]
     pub filter: Option<String>,
+    /// The IANA time zone in which the filter's relative dates count from today; none is the device's own, and an unknown one is refused `invalid`.
+    #[uniffi(default = None)]
+    pub time_zone: Option<String>,
     /// An item id: that item and every item it reaches along `parent-of` edges, as far as the copy holds them.
     #[uniffi(default = None)]
     pub beneath: Option<String>,

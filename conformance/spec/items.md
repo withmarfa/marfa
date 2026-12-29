@@ -1072,7 +1072,7 @@ When `POST /items/bulk-get` names `writer` in `include`, the server MUST answer 
 
 ### `items/bulk-get-include-unknown`
 
-If `POST /items/bulk-get` names in `include` a value other than `edges`, `metadata`, `extensions`, `writer` or `hidden`, then the server MUST answer `400 validation_error`.
+If `POST /items/bulk-get` names in `include` a value other than `edges`, `metadata`, `extensions`, `writer`, `display` or `hidden`, then the server MUST answer `400 validation_error`.
 
 **Reason:** a misspelled value would otherwise be dropped, and the answer would leave out what the caller asked for without saying so.
 
@@ -1080,7 +1080,7 @@ If `POST /items/bulk-get` names in `include` a value other than `edges`, `metada
 
 ### `items/get-include-unknown`
 
-If `GET /items/{id}` names in `include` a value other than `metadata`, `edges`, `backrefs`, `neighbors`, `versions`, `writer` or `reading`, then the server MUST answer `400 validation_error`.
+If `GET /items/{id}` names in `include` a value other than `metadata`, `edges`, `backrefs`, `neighbors`, `versions`, `writer`, `reading` or `display`, then the server MUST answer `400 validation_error`.
 
 **Tests:** `compliance/version-writers.test.ts › refuses an include value it does not know beside writer, on both doors`.
 
@@ -2652,6 +2652,66 @@ If an item line of an archive names a `state_writer` that is neither `null` nor 
 
 **Tests:** `compliance/state-writers-archive.test.ts › refuses an archive that names a malformed state writer`.
 
+## An item's display
+
+An item's `display` is the name and the preview an app shows for it in a list, for an app that holds no working copy. A device answers the same two for an item its copy holds (`device/item-name`, `device/item-preview-field`).
+
+### `items/display-operations`
+
+When a credential names `display` in the `include` of `GET /items/{id}`, `GET /items`, `POST /items/bulk-get`, `POST /items/lookup`, `GET /search`, `GET /views/{id}/items` or `GET /occurrences`, the server MUST carry in each item it answers a `display` holding a `name` and a `preview`, each a string or `null`.
+
+**Reason:** one implementation names and previews an item for every client.
+
+**Tests:** `compliance/item-display.test.ts › answers display on each item where include names it, and never where it does not`, `› names and previews every shared case and part as a device does, null included`, `› ends a page of 200 items where the display it adds fills the page's bytes, and leaves out none`.
+
+### `items/display-neighbors`
+
+When `GET /items/{id}` names both `neighbors` and `display` in `include`, the server MUST carry a `display` in the item of each neighbor.
+
+**Tests:** `compliance/item-display.test.ts › answers display on each neighbor only where include names display beside neighbors`.
+
+### `items/display-opt-in`
+
+When an operation that `items/display-operations` names does not name `display` in `include`, the server MUST NOT carry a `display` in an item.
+
+**Reason:** a part's name comes from its host, so it changes with no write to the part, and a `display` a client kept would go stale with nothing to say so. Computing it also reads each item's body and looks for a host, which the first copy a device reads has no use for.
+
+**Tests:** `compliance/item-display.test.ts › answers display on each item where include names it, and never where it does not`, `› answers display on each neighbor only where include names display beside neighbors`.
+
+### `items/display-include-repeated`
+
+When a query names `display` in `include` more than once in the one list, or with spaces around it, the server MUST answer as it does for `display` named once.
+
+**Tests:** `compliance/item-display.test.ts › reads display named twice, with spaces around it or beside an empty name once`.
+
+### `items/display-name`
+
+The server MUST compute the `name` of an item's `display` by `types/item-name-part`, `types/item-name-fields`, `types/item-name-markdown` and `types/item-name-text`.
+
+**Tests:** `compliance/item-display.test.ts › names and previews every shared case and part as a device does, null included`, `› names a part after a host only for a credential that reads the host's type, at each operation`, `› names a part in the bin after its host, and by its own fields once the host is in the bin`, `› bounds the name and the preview of a body of hundreds of kilobytes with no line end`, `› names an item whose type is gone by the fields any type falls back on`.
+
+### `items/display-name-none`
+
+When no name candidate produces nonblank text, the server MUST answer the `name` of an item's `display` as `null`.
+
+**Reason:** an app chooses its own placeholder, as it does over a working copy (`device/item-name-none`).
+
+**Tests:** `compliance/item-display.test.ts › names and previews every shared case and part as a device does, null included`, `› names a part of a host with no name by the host's placeholder, and an empty item by null`, `› answers null for a body that is not a string`.
+
+### `items/display-preview`
+
+The server MUST compute the `preview` of an item's `display` by `device/item-preview-field` through `device/item-preview-none`, reading the effective display hints from the instance's type registry, and answer `null` where a device answers that the item has no preview.
+
+**Reason:** an app shows the same line for an item whether it reads the item over HTTP or from a working copy.
+
+**Tests:** `compliance/item-display.test.ts › names and previews every shared case and part as a device does, null included`, `› bounds the name and the preview of a body of hundreds of kilobytes with no line end`, `› answers null for a body that is not a string`, `› names an item whose type is gone by the fields any type falls back on`.
+
+### `items/display-preview-part`
+
+When the server names an item by `types/item-name-part`, the server MUST compute the `preview` of its `display` as `device/item-preview-part` states.
+
+**Tests:** `compliance/item-display.test.ts › names and previews every shared case and part as a device does, null included`, `› names a part of a host with no name by the host's placeholder, and an empty item by null`, `› names a part after a host only for a credential that reads the host's type, at each operation`.
+
 ## Bulk writes
 
 `POST /items/bulk` writes a page of entries. Under `atomic: true`, the default, a refused entry rolls the whole page back; under `atomic: false` a refused entry leaves the others. Either way the page is one transaction, which commits once. A refused entry is an entry `errored` on a best-effort page and the page's rollback on an atomic one.
@@ -3007,6 +3067,14 @@ When a key sends `POST /items/bulk-actions` naming an action and a filter and no
 When a bulk-action job runs, the server MUST apply its `transition`, `purge`, `update_tags`, `update_tier`, `update_properties` or `update_occurred_at` to each item the filter matched when the job was queued.
 
 **Tests:** `compliance/bulk.test.ts › transition archives every match (async job path)`, `› purge deletes matching items (with confirm)`, `› update_tags adds and removes`, `› update_tier and update_properties both land`, `› update_occurred_at overrides the item's own time`.
+
+### `items/bulk-action-relative-date`
+
+When the filter of a `POST /items/bulk-actions` request holds a relative date, the server MUST count it from today, in the filter's `time_zone` or in UTC, when it takes the request.
+
+**Reason:** a job that waits past midnight then changes the items its `matched` counted.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › settles the date of a bulk action when it is asked for, not when its job runs`.
 
 ### `items/bulk-action-dry-run`
 
@@ -3570,6 +3638,14 @@ When `PATCH /folders/{id}` accepts a settings change, the server MUST preserve e
 
 **Tests:** `compliance/folders.test.ts › changes a folder at its version, merges a stale change to another setting, and refuses one to the same, and refuses a conflict parameter as undeclared`.
 
+### `items/folder-change-filter-kept`
+
+When a change leaves a folder's `query.filter` as it was, the server MUST take the change whether or not `items/folder-setting-invalid` would refuse that filter now.
+
+**Reason:** a release can refuse a filter that an earlier one saved, and a person can still rename the folder that holds it.
+
+**Tests:** `compliance/stored-filter-refused.test.ts › changes a view and a folder that keep a stored filter it refuses, and refuses that filter when it is sent`, `compliance/stored-filter-refused.test.ts › rewrites every setting a type move names beside a stored filter it refuses, and leaves that filter`.
+
 ### `items/folder-change-stale`
 
 When `PATCH /folders/{id}` names a version the folder no longer holds and changes only settings nobody changed since, the server MUST apply it.
@@ -3640,9 +3716,9 @@ If a request to `POST /folders` or `PATCH /folders/{id}` carries a key that its 
 
 ### `items/folder-setting-followable`
 
-If a `first_placement` directory holds a `..` name, wherever it climbs back, or a folder's `query.filter` holds a `backref` condition, then the server MUST answer `400 validation_error`, naming the setting in `details.errors[0].path`, before it writes anything.
+If a `first_placement` directory holds a `..` name, wherever it climbs back, or a folder's `query.filter` holds a `backref` condition or a relative date (`search-and-filters/relative-form`), then the server MUST answer `400 validation_error`, naming the setting in `details.errors[0].path`, before it writes anything.
 
-**Reason:** a device treats a placement with a `..` name as outside the folder and writes no file there (`folder-files/placement-outside`), and a folder on disk cannot follow a `backref` condition (`folder-setup/search-refuse-unsupported`), so a folder made with either would be stuck on every device.
+**Reason:** a device treats a placement with a `..` name as outside the folder and writes no file there (`folder-files/placement-outside`), and a folder on disk cannot follow a `backref` condition (`folder-setup/search-refuse-unsupported`), so a folder made with either would be stuck on every device. With a relative date, files would leave the disk by time passing alone, and two computers in two time zones would hold different files.
 
 **Tests:** `compliance/folders.test.ts › refuses a malformed setting %j with %s naming %s, on a create and on a change`, `› takes the settings a device can follow, on a create and on a change`.
 

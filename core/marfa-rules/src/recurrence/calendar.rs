@@ -56,6 +56,24 @@ impl Zone {
         (zone.iana_name() == Some(name) && name != "Factory").then(|| Zone::from_time_zone(zone))
     }
 
+    /// UTC where none is named. The message refuses a name [`Zone::named`] does not hold.
+    pub fn asked(name: Option<&str>) -> Result<Zone, String> {
+        name.map_or(Ok(Zone::UTC), |name| {
+            Zone::named(name).ok_or_else(|| {
+                format!("time_zone {name:?} is not an IANA time zone name, such as Europe/Paris.")
+            })
+        })
+    }
+
+    pub fn name(&self) -> Option<&str> {
+        self.zone.iana_name()
+    }
+
+    /// Whether the clocks always read UTC, as the rule `UTC0` in `TZ` sets them under no name.
+    pub fn is_utc(&self) -> bool {
+        self.wall_of(0) == 0 && self.zone.following(Timestamp::MIN).next().is_none()
+    }
+
     pub fn from_time_zone(zone: TimeZone) -> Zone {
         let fixed = zone
             .to_fixed_offset()
@@ -130,6 +148,58 @@ impl Zone {
     pub fn midnight(&self, day: i64) -> i64 {
         self.instant_of(day * DAY)
     }
+
+    fn next_transition(&self, ms: i64) -> Option<i64> {
+        if self.fixed.is_some() {
+            return None;
+        }
+        let after = Timestamp::from_millisecond(ms).ok()?;
+        let next = self.zone.following(after).next()?;
+        Some(next.timestamp().as_millisecond())
+    }
+
+    // The instant the clock would read midnight at the start of `day`, were its offset the one it has at `ms`.
+    fn midnight_from(&self, day: i64, ms: i64) -> i64 {
+        (day * DAY - (self.wall_of(ms) - ms.div_euclid(1000))) * 1000
+    }
+
+    /// The instants at which the date goes from before `day` to `day` or later, or back, in order. There is one, except where a clock change just after midnight reads the day before again.
+    pub fn turns(&self, day: i64) -> Vec<i64> {
+        // No offset reaches two days, so the date is before `day` at the first instant and past it at the last.
+        let last = (day + 2) * DAY * 1000;
+        let mut at = (day - 2) * DAY * 1000;
+        let mut turns = Vec::new();
+        loop {
+            let next = self.next_transition(at).filter(|next| *next < last);
+            if turns.len() % 2 == 0 {
+                let midnight = self.midnight_from(day, at).max(at);
+                if next.is_none_or(|next| midnight < next) {
+                    turns.push(midnight);
+                }
+            } else if self.day_of(at) < day {
+                turns.push(at);
+                continue;
+            }
+            match next {
+                Some(next) => at = next,
+                None => return turns,
+            }
+        }
+    }
+
+    /// The first instant after `ms` with another date.
+    pub fn next_day(&self, ms: i64) -> i64 {
+        let day = self.day_of(ms);
+        let mut at = ms;
+        loop {
+            let midnight = self.midnight_from(day + 1, at);
+            match self.next_transition(at).filter(|next| *next <= midnight) {
+                None => return midnight,
+                Some(next) if self.day_of(next) != day => return next,
+                Some(next) => at = next,
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -153,6 +223,70 @@ mod tests {
         let plain = wall(2026, 7, 3, 9, 30);
         assert_eq!(london.instant_of_exact(plain), Ok(london.instant_of(plain)));
         assert_eq!(Zone::UTC.instant_of_exact(plain), Ok(plain * 1000));
+    }
+
+    fn is_before(turns: &[i64], ms: i64) -> bool {
+        turns.iter().filter(|turn| **turn <= ms).count() % 2 == 0
+    }
+
+    #[test]
+    fn a_days_turns_and_the_next_day_agree_with_the_date_at_every_clock_change() {
+        let first = Timestamp::from_second(days_from_civil(1840, 1, 1) * DAY).unwrap();
+        let last = days_from_civil(2040, 1, 1) * DAY * 1000;
+        let mut turned_back = 0;
+        for name in include_str!("zone-names.txt").lines() {
+            let zone = Zone::named(name).unwrap();
+            let changes = zone.zone.following(first).map(|next| next.timestamp());
+            for at in changes
+                .map(|at| at.as_millisecond())
+                .take_while(|at| *at < last)
+            {
+                let day = zone.day_of(at);
+                let near: Vec<i64> = [-172_800, -90_000, -3_601, -61, -1, 0, 1, 61, 3_601, 90_000]
+                    .iter()
+                    .flat_map(|seconds| [at + seconds * 1000, at + seconds * 1000 + 999])
+                    .collect();
+                for day in day - 2..=day + 2 {
+                    let turns = zone.turns(day);
+                    assert_eq!(turns.len() % 2, 1, "{name} {day}");
+                    assert!(turns.is_sorted(), "{name} {day}");
+                    turned_back += usize::from(turns.len() > 1);
+                    for ms in near
+                        .iter()
+                        .copied()
+                        .chain(turns.iter().flat_map(|t| [t - 1, *t]))
+                    {
+                        let said = is_before(&turns, ms);
+                        assert_eq!(said, zone.day_of(ms) < day, "{name} {day} {ms}");
+                    }
+                }
+                for ms in near {
+                    let next = zone.next_day(ms);
+                    assert!(next > ms, "{name} {ms}");
+                    let day = zone.day_of(ms);
+                    assert_eq!(zone.day_of(next - 1), day, "{name} {ms}");
+                    assert_ne!(zone.day_of(next), day, "{name} {ms}");
+                }
+            }
+        }
+        assert!(
+            turned_back > 0,
+            "a clock change that reads the day before again"
+        );
+    }
+
+    #[test]
+    fn a_day_beyond_every_stored_time_still_turns_once() {
+        for name in ["America/St_Johns", "Asia/Kathmandu", "UTC"] {
+            let zone = Zone::named(name).unwrap();
+            for year in [-8_000, -1, 0, 9_999, 10_000, 12_025, 22_024] {
+                assert_eq!(
+                    zone.turns(days_from_civil(year, 1, 1)).len(),
+                    1,
+                    "{name} {year}"
+                );
+            }
+        }
     }
 
     #[test]

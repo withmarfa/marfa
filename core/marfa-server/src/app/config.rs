@@ -707,7 +707,14 @@ pub fn breaches(
     let before = app.settings.candidate(before);
     let after = Arc::new(app.settings.candidate(after));
     let sign_in = app.addresses_in(after.clone()).sign_in();
-    together::judge(&before, &after, touched, &app.settings.start, Some(sign_in))
+    together::judge(
+        &before,
+        &after,
+        touched,
+        &app.settings.start,
+        Some(sign_in),
+        &app.faults,
+    )
 }
 
 pub fn judge_together(
