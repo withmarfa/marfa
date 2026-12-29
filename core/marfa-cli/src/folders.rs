@@ -2889,7 +2889,7 @@ fn describe_status(report: &marfa_core::StatusReport) -> String {
     }
     if report.paused.disk + report.paused.pull > 0 {
         lines.push(format!(
-            "a large removal waits: {} file(s) gone from the disk, {} whose items left elsewhere; `folders confirm` lets it go, `folders restore` puts them back",
+            "a large removal waits: {} file(s) gone from the disk, {} whose items left elsewhere; `folders confirm` lets it go, `folders restore` puts them back; later ones join it",
             report.paused.disk, report.paused.pull
         ));
     }
@@ -3023,12 +3023,12 @@ pub(crate) fn secret_lines(secrets: &[String]) -> Vec<String> {
 pub fn paused_line(count: usize, from_pull: bool) -> String {
     if from_pull {
         format!(
-            "a large removal waits: {} file(s) left in place whose items left elsewhere; `folders confirm` takes them away, `folders restore` restores the items",
+            "a large removal waits: {} file(s) left in place whose items left elsewhere; `folders confirm` takes them away, `folders restore` restores the items; files whose items leave meanwhile join it",
             count
         )
     } else {
         format!(
-            "a large removal waits: {} delete(s) not sent; `folders confirm` sends them, `folders restore` writes the files back",
+            "a large removal waits: {} delete(s) not sent; `folders confirm` sends them, `folders restore` writes the files back; files deleted meanwhile join it",
             count
         )
     }

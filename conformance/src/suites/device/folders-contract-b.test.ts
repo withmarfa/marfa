@@ -40,6 +40,7 @@ import {
 } from "../../device/marfa-answers.js";
 import {
   folderHarness,
+  folderItem,
   scriptWrites,
   scriptBlob,
   hashOf,
@@ -54,6 +55,7 @@ import {
   type BindingFolderHarness,
 } from "./binding-folders.shared.js";
 import {
+  checkedThenCaught,
   EdgeDoor,
   idIn,
   onCaseSensitiveVolume,
@@ -456,8 +458,12 @@ it("pauses nothing where two passes each remove files under the default threshol
 });
 
 it("keeps what is left of a paused removal paused while its files are put back in two parts, and ends the pause with the last of them", async () => {
+  let raised: Record<string, unknown> = {};
   const made = await bindingFolderHarness("contract-b-pause-stands", {
     items: { "core.note": Array.from({ length: 40 }, (_, n) => row(n)) },
+    events: checkedThenCaught(() =>
+      copyReplay("2", [copyItemEvent("2", "item.updated", raised)]),
+    ),
   });
   harness = made;
   scriptFolderWrites(made, { edges: new EdgeDoor() });
@@ -476,6 +482,13 @@ it("keeps what is left of a paused removal paused while its files are put back i
   };
   move(made.dir, away, 0, 20);
   expect((await looked()).paused).toBe(20);
+  made.settings.settings = {
+    query: { types: ["core.note"] },
+    removal_threshold: { files: 1000, ceiling: 1000 },
+  };
+  made.settings.version = 2;
+  raised = folderItem(made.settings);
+  expect((await made.bound.testCatchUp()).ok).toBe(true);
 
   move(away, made.dir, 0, 14);
   expect((await looked()).paused, "what was left was let go").toBe(6);

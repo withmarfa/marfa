@@ -398,7 +398,7 @@ impl Folder {
             } else if disk.contains(&bound.path) {
                 FileStatus::new(&bound.path, at, "held").because(
                     "removal",
-                    "is gone with more files than the removal threshold lets go at once, so its item is not deleted: `folders confirm` deletes it, and `folders restore` or putting it back cancels that",
+                    "is gone while a large removal waits for your answer, so its item is not deleted: `folders confirm` deletes it, and `folders restore` or putting it back cancels that",
                 )
             } else if bound.content_hash == super::removal::PUT_BACK {
                 FileStatus {
@@ -499,12 +499,12 @@ impl Folder {
             if crate::store::purged(&*self.core.conn()?, &bound.item_id)? {
                 return Ok(entry.because(
                     "removal",
-                    "its item was purged with more files than the removal threshold lets go at once, so the file stays: `folders confirm` takes it away; a purged item cannot be restored",
+                    "its item was purged, and a large removal waits for your answer, so the file stays: `folders confirm` takes it away; a purged item cannot be restored",
                 ));
             }
             return Ok(entry.because(
                 "removal",
-                "its item left elsewhere with more files than the removal threshold lets go at once, so the file stays: `folders confirm` takes it away, and `folders restore` brings its item back",
+                "its item left elsewhere, and a large removal waits for your answer, so the file stays: `folders confirm` takes it away, and `folders restore` brings its item back",
             ));
         }
         let in_copies = bound.bases.sent_to_copies();
