@@ -433,6 +433,8 @@ impl Folder {
         let mut stale = false;
         let mut rate = PassRate::default();
         let mut backoff = Backoff::default();
+        // Apart from `backoff`, which ends once the follow has filled the copy again.
+        let mut refusals = Backoff::default();
         self.forget_inventory();
         let mut touched = Touched::untrusted();
         let mut unread: Option<Wake> = None;
@@ -453,6 +455,7 @@ impl Folder {
                     let due = changed
                         && send_again_at.is_none_or(|at| now >= at)
                         && !backoff.waiting(now)
+                        && !refusals.waiting(now)
                         && gate.due(now);
                     let wait = if due {
                         Duration::ZERO
@@ -485,6 +488,7 @@ impl Folder {
                         touched.hear(dir, &event);
                         changed = true;
                         backoff.reset();
+                        refusals.reset();
                         gate.changed(delivered);
                         #[cfg(debug_assertions)]
                         crate::fault::hold(|| "folder-file-changed");
@@ -572,6 +576,7 @@ impl Folder {
             // No pass runs while the rate limit lasts: a write sent before it ends is refused again.
             if send_again_at.is_some_and(|at| crate::clock::now() < at)
                 || backoff.waiting(crate::clock::now())
+                || refusals.waiting(crate::clock::now())
                 || !gate.due(crate::clock::now())
             {
                 continue;
@@ -635,7 +640,19 @@ impl Folder {
                 Err(WatchError::Core(error)) if AddAgain::of(&error).is_some() => {
                     return Err(self.follow_ended(error));
                 }
-                Err(WatchError::Core(error)) if hydrated_by_the_follow(&error) => true,
+                Err(WatchError::Core(error)) if hydrated_by_the_follow(&error) => {
+                    // The follow hears nothing of a copy that this pass's own request expired.
+                    refill.store(true, Ordering::SeqCst);
+                    if matches!(error, CoreError::CopyExpired { .. }) {
+                        telling.expired += 1;
+                        let wait = refusals.next;
+                        refusals.passed(true, crate::clock::now());
+                        if telling.expired == 2 {
+                            tell(WatchEvent::Retrying { error, wait }).map_err(WatchError::Told)?;
+                        }
+                    }
+                    true
+                }
                 Err(WatchError::Core(error))
                     if super::copy_changed(&error)
                         || super::pull::unchecked_copy(&error)
@@ -652,6 +669,9 @@ impl Folder {
                 }
             };
             backoff.passed(failed, crate::clock::now());
+            if telling.expired == 0 {
+                refusals.reset();
+            }
             telling.settled();
             gate.passed(crate::clock::now());
             self.core.release_cache();
@@ -968,6 +988,7 @@ impl Folder {
                 pull
             }
         };
+        telling.expired = 0;
         let refused = credential_refused(&drain);
         let mut progress = health.lock().expect("follow health lock");
         let failing = drain.report.unavailable.is_some()
@@ -1397,8 +1418,15 @@ fn follow(
         match followed {
             Ok(_) => break,
             Err(CoreError::Canceled) if ended.load(Ordering::SeqCst) => break,
-            Err(error @ CoreError::CopyExpired { .. }) if !needs_adding_again(&error) => {}
-            Err(error) if error.is_environmental() || matches!(error, CoreError::StoreBusy(_)) => {
+            Err(error @ CoreError::CopyExpired { .. })
+                if !needs_adding_again(&error) && (resumed_ok || !super::unproven(&error)) => {}
+            // A pass's request expired the copy as the stream sent an event.
+            Err(error) if super::copy_changed(&error) => {}
+            Err(error)
+                if error.is_environmental()
+                    || super::unproven(&error)
+                    || matches!(error, CoreError::StoreBusy(_)) =>
+            {
                 let (wait, next) = retry_schedule(retry, &error);
                 if said.is_none() || (said == Some(false) && refilling) {
                     let _ = wakes.send(if refilling {
@@ -1772,6 +1800,8 @@ pub(super) struct Telling {
     /// What the drains of passes that waited on `folder-setup/own-write-unread` did, told by the next pass that reads the folder.
     unread: Option<Drained>,
     failing: bool,
+    /// Passes in a row that an answer ended by expiring the copy, with none completed between them.
+    expired: usize,
     gone: bool,
     rejudged: HashSet<String>,
     health_changed: bool,

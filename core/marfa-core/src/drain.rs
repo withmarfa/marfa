@@ -39,6 +39,7 @@ pub(crate) use read_back::{
 };
 pub(crate) use report::Cut;
 pub use report::{DrainReport, DrainVerdict};
+pub(crate) use send::any_owed;
 use send::{Pass, send_queue};
 pub(crate) use settle::against_its_own;
 pub(crate) use unshown::{

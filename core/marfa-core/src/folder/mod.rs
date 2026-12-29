@@ -66,6 +66,7 @@ pub use first::{FirstSync, Synced};
 pub(crate) use judge::hold_to_judge;
 pub(crate) use met::refusals_met;
 pub(crate) use paused::paused;
+use pull::unproven;
 pub use pull::{PullReport, copy_changed};
 pub use removal::{Confirmed, Restored, WrittenBack};
 pub use retained::{KeptDiscarded, KeptFile, KeptForgotten, NotForgotten};

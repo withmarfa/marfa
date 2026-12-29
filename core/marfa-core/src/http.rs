@@ -2772,7 +2772,7 @@ impl Http {
         if !(200..300).contains(&status) {
             let error = self.refused(status, named, &text, retry_after, request_id);
             if conditional.is_some() && named && matches!(status, 403 | 404) && !certified {
-                return Err(crate::reach::invalid());
+                return Err(crate::reach::invalid().told_by(error.answer().map(Box::new)));
             }
             return Err(error);
         }

@@ -28,11 +28,11 @@ fn of_the_server(error: &CoreError) -> bool {
         CoreError::RenewalFailed(cause) | CoreError::RenewalUnsure { cause, .. } => {
             of_the_server(cause)
         }
-        CoreError::CopyExpired { .. } => super::needs_adding_again(error),
+        CoreError::CopyExpired { .. } => super::needs_adding_again(error) || super::unproven(error),
+        CoreError::StreamIncomplete { .. } => !super::copy_changed(error),
         CoreError::Unauthorized { .. } => false,
         CoreError::Network(_)
         | CoreError::ConnectionRefused { .. }
-        | CoreError::StreamIncomplete { .. }
         | CoreError::Decoding(_)
         | CoreError::RenewalRefused { .. }
         | CoreError::SignedOut { .. }
@@ -80,12 +80,20 @@ impl Folder {
         fails
     }
 
-    // The writes too where none waits, because no drain would then ask again.
+    // The writes too where neither a write nor the read after one waits, because no drain would then ask again.
     pub(super) fn heard_well(&self) {
         self.heard(|heard| {
             heard.reads_fail = false;
-            heard.writes_fail = heard.writes_fail && self.has_unanswered_writes();
+            heard.writes_fail =
+                heard.writes_fail && (self.has_unanswered_writes() || self.owes_reads());
         });
+    }
+
+    fn owes_reads(&self) -> bool {
+        self.core
+            .conn()
+            .and_then(|conn| crate::drain::any_owed(&conn))
+            .unwrap_or(true)
     }
 
     // A run is judged by its own answers, not by what an earlier one on this handle met.
@@ -201,6 +209,13 @@ mod tests {
         assert!(says(&folder), "a drain under way as the stream was lost");
         folder.heard_well();
         assert!(!says(&folder));
+    }
+
+    #[test]
+    fn a_read_refused_with_no_proof_is_the_servers_and_a_copy_changed_meanwhile_is_not() {
+        assert!(!of_the_server(&crate::reach::Context::changed()));
+        assert!(!of_the_server(&CoreError::expired("reach_changed")));
+        assert!(of_the_server(&crate::reach::invalid()), "the witness");
     }
 
     #[test]

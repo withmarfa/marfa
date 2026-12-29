@@ -220,6 +220,20 @@ When a folder watch hydration receives an answer no retry can change, the CLI MU
 
 **Tests:** `device/folders.test.ts › ends the watch and says so when its hydration meets an answer no retry changes`.
 
+### `folder-sync/watch-expired-copy-refilled`
+
+When an answer to a request of a folder watch's pass expires the folder's copy, a device MUST fill the copy again without ending the watch.
+
+**Reason:** the stream of changes that the watch holds says nothing of it, so a watch that waited for the stream would send nothing more until another client changed something. Where the next pass meets the same answer, `folder-sync/watch-failing-passes-back-off` spaces the fills. A fill that meets an answer no retry can change ends the watch (`folder-sync/watch-unretryable-failure`).
+
+**Tests:** `device/folders-read-refused-live.test.ts › fills the copy again and goes on watching where the read of its own write is refused %s the write's event`.
+
+### `folder-sync/watch-expired-copy-said`
+
+When a folder watch's pass expires the copy that the watch filled again after the pass before it did, the CLI MUST say once which answer refused the read.
+
+**Tests:** `device/folders-read-refused-live.test.ts › fills the copy again and goes on watching where the read of its own write is refused %s the write's event`.
+
 ### `folder-sync/watch-instance-changed-stops`
 
 If the server at a watched folder's address answers as another Marfa instance than the one the folder's working copy names, then a device MUST end that folder's watch.
@@ -1512,7 +1526,7 @@ If the last read of a folder's changes, or the last drain of its writes, got no 
 
 **Reason:** a `403` on a read is a grant that may not read, which `folder-sync/report-credential-refused` does not cover. `folder-sync/health-hydrating` withholds this report while a copy that answers `hydration_incomplete` fills.
 
-**Tests:** `device/folder-health.test.ts › does not advance last full success after an offline push with an empty queue`, `› reports unavailable while the server answers a read %s`, `› reports unavailable while the server answers a write 503 and its reads well`, `› reports unavailable, and not credential_refused, for a read the server answers 403`, `› says in the folder's status and its report that a watch's stream of changes is answered %s`.
+**Tests:** `device/folder-health.test.ts › does not advance last full success after an offline push with an empty queue`, `› reports unavailable while the server answers a read %s`, `› reports unavailable while the server answers a write 503 and its reads well`, `› reports unavailable, and not credential_refused, for a read the server answers 403`, `› says in the folder's status and its report that a watch's stream of changes is answered %s`, `device/folders-read-refused-live.test.ts › fills the copy again and goes on watching where the read of its own write is refused %s the write's event`.
 
 ### `folder-sync/report-own-failure`
 
