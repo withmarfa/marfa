@@ -225,14 +225,15 @@ describe("an export of a type's items", () => {
       "a guard with csv",
     ).toBe(202);
     expect(
-      await post({ export: { type, format: "tsv", guard_formulas: true } }),
-      "a guard with tsv",
-    ).toBe(202);
-    expect(
       await post({
-        export: { type, format: "tsv", time_zone: "Europe/London" },
+        export: {
+          type,
+          format: "tsv",
+          guard_formulas: true,
+          time_zone: "Europe/London",
+        },
       }),
-      "a type with a time zone",
+      "a guard with tsv, of a type with a time zone",
     ).toBe(202);
   });
 

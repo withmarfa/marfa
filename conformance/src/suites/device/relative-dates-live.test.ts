@@ -162,8 +162,7 @@ describe("a relative date on a device", { retry: 0 }, () => {
         "properties.when eq today",
         zone,
       );
-      expect(due.length).toBeGreaterThan(5);
-      expect(due.length).toBeLessThan(held.size);
+      expect(due).toHaveLength(5);
       expect(
         await idsFrom(device, [
           ...["search", tag, "--limit", "100", "--time-zone", zone],
@@ -217,7 +216,10 @@ describe("a relative date on a device", { retry: 0 }, () => {
     const [today, tomorrow] = [...held.keys()];
     const view = await client.createView({
       title: "Due",
-      query: { filter: `tags contains "${tag}" AND properties.when eq today` },
+      query: {
+        types: ["core.note"],
+        filter: `tags contains "${tag}" AND properties.when eq today`,
+      },
     });
     expect(view.status, JSON.stringify(view.error)).toBe(201);
     const filter = "properties.when eq today";

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { typeCatalog } from "../../device/marfa-answers.js";
 import { bindingHarness, type Followed } from "./binding.shared.js";
 
 /** No command asks when an answer next changes; an app that keeps a list open does. */
@@ -15,6 +16,8 @@ const VIEW = "01a1d26e-1532-70bc-9d15-1c2ae5645708";
 describe("when an answer next changes by date alone", () => {
   it("answers the next start of a day in the zone for a filter and a view that hold a relative date, and nothing for one that holds none", async () => {
     harness = await bindingHarness("binding-changes-at", {
+      hydrate: false,
+      catalog: typeCatalog([{ id: "system.view", version: 0, fields: {} }]),
       items: {
         "system.view": [
           {
@@ -31,6 +34,8 @@ describe("when an answer next changes by date alone", () => {
       },
     });
     const { device } = harness;
+    const hydration = await device.hydrate(["core.note", "system.view"], "all");
+    expect(hydration.ok, JSON.stringify(hydration)).toBe(true);
     const at = async (now: string): Promise<void> => {
       await device.fault(
         `clock-offset=${String(Date.parse(now) - Date.now())}`,
