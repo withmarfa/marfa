@@ -465,51 +465,6 @@ describe("where the server may send", () => {
   );
 
   it(
-    "says in health that an object store's address in the machine's own IPv6 network was not tried when the store cannot be reached at the others",
-    async ({ signal }) => {
-      const server = await bootFreshServer("store-own-untried", PUBLIC_ONLY);
-      try {
-        const { operator } = clientsFor(server);
-        const storeError = async (prefix: string) => {
-          await setFrom(socketOf(server), {
-            object_store_bucket: "own",
-            object_store_region: "garage",
-            object_store_access_key_id: "key",
-            object_store_secret_access_key: "secret",
-            object_store_path_style: true,
-            object_store_endpoint: "http://store.test:9",
-            object_store_prefix: prefix,
-          });
-          return pollUntil(
-            "health to say why the store cannot be used",
-            async () => {
-              const answer = await operator.rawRequest<{
-                backups: { store_error: string | null };
-              }>("/health");
-              const said = answer.data.backups.store_error;
-              return said?.includes(prefix) ? said : undefined;
-            },
-            signal,
-          );
-        };
-        await server.setFault(
-          "resolve:store.test=2a00:1450:4009:80b::1>127.0.0.1,93.184.216.34>127.0.0.1",
-        );
-        // The witness: no address is left out while no interface is in its prefix.
-        await server.setFault("interfaces=2a00:1450:4009:90b::5/64");
-        expect(await storeError("far")).not.toContain(SWITCH);
-        await server.setFault("interfaces=2a00:1450:4009:80b::5/64");
-        expect(await storeError("near")).toContain(
-          `its address in this server's own IPv6 network was not tried, because ${SWITCH} is false`,
-        );
-      } finally {
-        await server.stop();
-      }
-    },
-    FRESH_SERVER_TIMEOUT_MS,
-  );
-
-  it(
     "reaches an object store by virtual host at the bucket before the endpoint's host, and not while that host leads to a private address",
     async ({ signal }) => {
       const endpoint = process.env.MARFA_OBJECT_STORE_ENDPOINT;

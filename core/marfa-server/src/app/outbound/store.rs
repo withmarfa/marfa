@@ -44,7 +44,21 @@ impl Refused {
     }
 
     pub fn in_chain(error: &(dyn Error + 'static)) -> Option<Refused> {
-        in_chain(error).copied()
+        let mut cause = Some(error);
+        while let Some(error) = cause {
+            if let Some(refused) = error.downcast_ref::<Refused>() {
+                return Some(*refused);
+            }
+            if let Some(inner) = error
+                .downcast_ref::<io::Error>()
+                .and_then(io::Error::get_ref)
+                && let Some(refused) = Refused::in_chain(inner)
+            {
+                return Some(refused);
+            }
+            cause = error.source();
+        }
+        None
     }
 
     fn of(uri: &http::Uri) -> Refused {
@@ -55,24 +69,6 @@ impl Refused {
     }
 }
 
-fn in_chain<'a, E: Error + 'static>(error: &'a (dyn Error + 'static)) -> Option<&'a E> {
-    let mut cause = Some(error);
-    while let Some(error) = cause {
-        if let Some(found) = error.downcast_ref::<E>() {
-            return Some(found);
-        }
-        if let Some(inner) = error
-            .downcast_ref::<io::Error>()
-            .and_then(io::Error::get_ref)
-            && let Some(found) = in_chain(inner)
-        {
-            return Some(found);
-        }
-        cause = error.source();
-    }
-    None
-}
-
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.reason())
@@ -81,36 +77,10 @@ impl std::fmt::Display for Refused {
 
 impl Error for Refused {}
 
-#[derive(Debug)]
-pub struct OwnUntried(HttpError);
-
-impl OwnUntried {
-    pub const REASON: &str = "the object store could not be reached, and its address in this \
-                              server's own IPv6 network was not tried, because \
-                              allow_private_addresses is false";
-
-    pub fn is_in_chain(error: &(dyn Error + 'static)) -> bool {
-        in_chain::<OwnUntried>(error).is_some()
-    }
-}
-
-impl std::fmt::Display for OwnUntried {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", OwnUntried::REASON, self.0)
-    }
-}
-
-impl Error for OwnUntried {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        Some(&self.0)
-    }
-}
-
 #[derive(Debug, Default)]
 pub struct Guarded {
     bucket: AtomicBool,
     credentials: AtomicBool,
-    own_left_out: AtomicBool,
 }
 
 impl Guarded {
@@ -184,10 +154,7 @@ impl HttpConnector for Connector {
         let connected = match &self.0 {
             Addresses::Public { faults, guarded } => client(
                 CONNECT_LIMIT,
-                Names::Ours(Arc::new(PublicNames {
-                    faults: faults.clone(),
-                    guarded: guarded.clone(),
-                })),
+                Names::Ours(Arc::new(PublicNames(faults.clone()))),
             )
             .map(|client| {
                 HttpClient::new(RequestsJudged {
@@ -282,41 +249,21 @@ impl HttpService for RequestsJudged {
             .as_ref()
             .is_err_and(|error| Refused::in_chain(error).is_some());
         self.guarded.note(asked, refused);
-        answer.map_err(|error| {
-            if self.guarded.own_left_out.load(Ordering::SeqCst) && unconnected(&error) {
-                HttpError::new(error.kind(), OwnUntried(error))
-            } else {
-                error
-            }
-        })
+        answer
     }
-}
-
-// A connection that timed out is `HttpErrorKind::Timeout`, as an answer that did is.
-fn unconnected(error: &HttpError) -> bool {
-    error
-        .source()
-        .and_then(|cause| cause.downcast_ref::<reqwest::Error>())
-        .is_some_and(reqwest::Error::is_connect)
 }
 
 /// The client's resolver, which fills in the port itself.
 #[derive(Debug)]
-struct PublicNames {
-    faults: Arc<Faults>,
-    guarded: Arc<Guarded>,
-}
+struct PublicNames(Arc<Faults>);
 
 impl Resolve for PublicNames {
     fn resolve(&self, name: Name) -> Resolving {
-        let lookup = Lookup::of(&self.faults, Host::Domain(name.as_str()), 0);
-        let guarded = self.guarded.clone();
+        let lookup = Lookup::of(&self.0, Host::Domain(name.as_str()), 0);
         Box::pin(async move {
             let answered = tokio::task::spawn_blocking(move || lookup.addresses(false))
                 .await
                 .map_err(io::Error::other)?;
-            let own_left_out = answered.as_ref().is_ok_and(|found| found.own_left_out);
-            guarded.own_left_out.store(own_left_out, Ordering::SeqCst);
             match answered {
                 Ok(found) => Ok(Box::new(
                     found
@@ -340,13 +287,6 @@ mod tests {
 
     use super::super::{Asker, Reach, UserAgent, notice_agent, reach};
     use super::*;
-
-    fn public_names(faults: Arc<Faults>) -> PublicNames {
-        PublicNames {
-            faults,
-            guarded: Arc::default(),
-        }
-    }
 
     /// Says every name is the loopback address, as a public name an attacker controls could.
     struct Everywhere(SocketAddr);
@@ -526,7 +466,7 @@ mod tests {
     async fn a_request_to_a_loopback_host_is_refused_before_any_connection() {
         let (at, connections) = counted_listener().await;
         let port = at.port();
-        let service = judging(Arc::new(public_names(Arc::default())));
+        let service = judging(Arc::new(PublicNames(Arc::default())));
         // The witness: the listener does take a connection when nothing refuses it.
         let _ = service
             .client
@@ -630,7 +570,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_refusal_names_its_request_and_holds_until_that_request_passes() {
-        let service = judging(Arc::new(public_names(Arc::default())));
+        let service = judging(Arc::new(PublicNames(Arc::default())));
         let port = answering_listener().await.port();
         let by_lookup = service
             .call(get(&format!("http://localhost:{port}/b/k")))
@@ -687,7 +627,7 @@ mod tests {
         let stored = if host.starts_with('[') {
             fit(&url.parse().unwrap(), &Machine::of(faults))
         } else {
-            public_names(faults.clone())
+            PublicNames(faults.clone())
                 .resolve(host.parse().unwrap())
                 .await
                 .is_ok()

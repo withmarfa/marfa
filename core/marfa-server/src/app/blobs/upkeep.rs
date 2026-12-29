@@ -15,7 +15,7 @@ use crate::app::access::Caller;
 use crate::app::clock::Stamp;
 use crate::app::faults::{HOLD_BLOB_PURGE, Lie};
 use crate::app::housekeeping::{Report, Run};
-use crate::app::outbound::store::{OwnUntried, Refused};
+use crate::app::outbound::store::Refused;
 use crate::app::refusal::Result;
 use crate::app::stored;
 use crate::db::Write;
@@ -664,9 +664,6 @@ pub async fn replicate_one(
 pub(crate) fn object_store_said(error: &io::Error) -> &'static str {
     if let Some(refused) = Refused::in_chain(error) {
         return refused.reason();
-    }
-    if OwnUntried::is_in_chain(error) {
-        return OwnUntried::REASON;
     }
     match error.kind() {
         io::ErrorKind::TimedOut => "the object store did not answer in time",

@@ -4715,17 +4715,9 @@ While the address rules refuse the server's requests to an attached object store
 
 **Tests:** `compliance/store-address-refused.test.ts › keeps an object store it attached before attached while the address rules refuse it, says why in health, attention and the store list, purges nothing, and uses the store again once its host is public`, `› names the credentials fetch, not the store's address, when the address rules refuse it for an object store with no access key, and keeps that store attached`.
 
-### `instance/object-store-own-untried`
-
-Where `allow_private_addresses` is `false`, if the server cannot use an object store because it cannot reach it after leaving out an address of its name as `events/address-own-left-out` states, then the server MUST answer `GET /health` with a `backups.store_error` that says its address in the server's own IPv6 network was not tried and names `allow_private_addresses`.
-
-**Reason:** a store on the server's own network can have a public IPv4 address that its router does not send back inside, so the owner learns that another address was there and which setting has the server try it.
-
-**Tests:** `compliance/destination-addresses.test.ts › says in health that an object store's address in the machine's own IPv6 network was not tried when the store cannot be reached at the others`.
-
 ### `instance/object-store-refused-ends`
 
-When the address rules let through a request to an attached object store after refusing one, the server MUST NOT answer `GET /health` with a `backups.store_error` that names `allow_private_addresses` until they refuse a request to that store again or `instance/object-store-own-untried` has the server name it, whether or not a run of `blob-replicate` has ended since.
+When the address rules let through a request to an attached object store after refusing one, the server MUST NOT answer `GET /health` with a `backups.store_error` that names `allow_private_addresses` until they refuse a request to that store again, whether or not a run of `blob-replicate` has ended since.
 
 **Reason:** the last copy run's refusal says what the store did then, so health that kept repeating it would name an address rule that no longer refuses. A later run of `blob-replicate` that fails for another reason still gives its own error in `backups.store_error`.
 
