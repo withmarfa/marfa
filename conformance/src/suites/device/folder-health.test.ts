@@ -1015,6 +1015,60 @@ it("says in the folder's status and its report that a watch cannot reach the ser
   }
 });
 
+it("stops saying the folder's server gave no usable answer once a pull or a send-only push has one", async () => {
+  harness = await folderHarness("health-answered");
+  const folder = harness;
+  scriptFolderWrites(folder);
+  expect((await folder.folder.push()).ok).toBe(true);
+  const away = async () => {
+    await folder.server.offline();
+    expect((await folder.folder.push()).ok).toBe(true);
+    expect((await statusOf(folder)).unavailable).toBe(true);
+    await folder.server.online();
+  };
+
+  await away();
+  expect((await folder.folder.pullCatchingUp()).ok).toBe(true);
+  expect((await statusOf(folder)).unavailable).toBe(false);
+  expect(latest(folder).problems).toEqual([]);
+
+  await away();
+  writeFileSync(join(folder.dir, "sent.md"), "sent\n");
+  expect((await folder.folder.pushSendOnly()).ok).toBe(true);
+  expect((await statusOf(folder)).unavailable).toBe(false);
+  expect(latest(folder).problems).toEqual([]);
+});
+
+it("says the folder's server gave no usable answer after a pull or a send-only push gets none", async () => {
+  harness = await folderHarness("health-unanswered");
+  const folder = harness;
+  scriptFolderWrites(folder);
+  expect((await folder.folder.push()).ok).toBe(true);
+  const line = async () => {
+    const text = await folder.folder.statusText();
+    if (!text.ok) throw new Error(JSON.stringify(text));
+    return text.value.split("\n").find((one) => one.includes("usable answer from"));
+  };
+
+  await folder.server.offline();
+  expect((await folder.folder.pullCatchingUp()).ok).toBe(true);
+  expect((await statusOf(folder)).unavailable).toBe(true);
+  await folder.server.online();
+  expect((await folder.folder.pullCatchingUp()).ok).toBe(true);
+
+  await folder.server.offline();
+  // With nothing to send, the server is asked nothing, so nothing changes.
+  expect((await folder.folder.pushSendOnly()).ok).toBe(true);
+  expect((await statusOf(folder)).unavailable).toBe(false);
+  writeFileSync(join(folder.dir, "waiting.md"), "waiting\n");
+  expect((await folder.folder.pushSendOnly()).ok).toBe(true);
+  expect((await statusOf(folder)).unavailable).toBe(true);
+
+  expect(await line()).toContain("a watch tries again");
+  expect((await folder.folder.pause()).ok).toBe(true);
+  expect(await line()).toMatch(/not written here$/);
+});
+
 it("refreshes the newest local observation above a restored backup sequence", async () => {
   harness = await folderHarness("health-restored", {
     statusReport: [

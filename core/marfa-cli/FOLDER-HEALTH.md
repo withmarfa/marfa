@@ -24,7 +24,7 @@ Reports contain no local paths, file contents, item IDs, hashes, or raw error me
 
 ## Delivery
 
-`folders push` makes a bounded reporting attempt after its content work, and so do `folders pause` and `folders resume`. `folders watch` sends reports independently of content passes, on meaningful changes and its regular full pass. A reporting failure does not stop content sync or clear a content problem.
+`folders push` makes a bounded reporting attempt after its content work, and so do `folders pause`, `folders resume`, and a `folders pull` that catches up with the server. `folders watch` sends reports independently of content passes, on meaningful changes and its regular full pass. A reporting failure does not stop content sync or clear a content problem.
 
 The local store keeps the newest pending report and its sequence before sending it. A restart retains that report. New observations replace older pending observations; a retry sends the exact payload captured for that attempt. An obsolete receipt cannot remove a newer pending report. A copy restored from an older backup refreshes its local observation and allocates a sequence above the server's last receipt.
 

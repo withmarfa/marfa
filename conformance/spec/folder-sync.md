@@ -1360,9 +1360,9 @@ When a folder watch reports that its server cannot be reached, the CLI MUST iden
 
 While the last sync of a directory got no usable answer from the folder's server, the CLI MUST say so in `folders status`.
 
-**Reason:** the files are compared with the server's last usable answer, so a person reading that they are in step would take a change made elsewhere since then to be here too.
+**Reason:** the files are compared with the server's last usable answer, so a person reading that they are in step would take a change made elsewhere since then to be here too. A `folders pull` and a send-only push are syncs as a push is, and one that asks the server nothing leaves what the last one found.
 
-**Tests:** `device/folder-health.test.ts › says in the folder's status and its report that a watch cannot reach the server, and stops once it answers`.
+**Tests:** `device/folder-health.test.ts › says in the folder's status and its report that a watch cannot reach the server, and stops once it answers`, `› says the folder's server gave no usable answer after a pull or a send-only push gets none`, `› stops saying the folder's server gave no usable answer once a pull or a send-only push has one`.
 
 ### `folder-sync/watch-hydration-notice`
 

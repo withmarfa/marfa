@@ -17,6 +17,9 @@ use crate::http::Renew;
 use crate::model::HydrateReport;
 use crate::{Result, Server};
 
+// What a run's requests to the server came to: `None` where it asked nothing, which changes nothing the report says.
+type Heard = Option<std::result::Result<(), CoreError>>;
+
 /// What one sync of a folder did, step by step.
 #[derive(Debug, Clone)]
 pub struct SyncReport {
@@ -64,8 +67,8 @@ impl Folder {
     pub fn sync(&self) -> Result<Synced> {
         self.refuse_while_stopped()?;
         let result = self.sync_observed();
-        match &result {
-            Ok(Synced::Done(report)) => {
+        self.report_run(&result, |synced| match synced {
+            Synced::Done(report) => {
                 let complete = report.catch_up.is_ok()
                     && report
                         .pull
@@ -107,20 +110,45 @@ impl Folder {
                         }),
                 });
             }
-            Ok(Synced::Waiting(_)) => self.health_observe(false, true, None, None, false),
-            Err(error) => self.health_observe(false, true, None, Some(error), false),
-        }
-        self.health_send();
+            Synced::Waiting(_) => self.health_observe(false, true, None, None, false),
+        });
         if matches!(result, Ok(Synced::Done(_))) {
             let _ = self.reclaim_space(&[]);
         }
         result
     }
 
+    // Every way a command syncs ends here, or `folders status` goes on saying what an earlier run found.
+    fn report_run<T>(&self, result: &Result<T>, observe: impl FnOnce(&T)) {
+        match result {
+            Ok(report) => observe(report),
+            Err(error) => self.health_observe(false, true, None, Some(error), false),
+        }
+        self.health_send();
+    }
+
     /// Catches up with the server, then pulls, and sends nothing. Where the server cannot be reached, pulls the copy as the last catch-up left it and says why in the report; a server found restored stops the folder before any file is written.
     pub fn catch_up_and_pull(&self) -> Result<CaughtPull> {
         self.refuse_while_stopped()?;
         self.refuse_while_waiting()?;
+        let result = self.catch_up_then_pull();
+        self.report_run(&result, |caught| {
+            let failed = caught.catch_up.as_ref().err();
+            let settings = &caught.pull.settings;
+            self.health_observed(Observing {
+                reuse: false,
+                complete: false,
+                reached: failed.is_none(),
+                refresh: true,
+                pull: Some(&caught.pull),
+                error: failed,
+                settings_problem: settings.flagged.is_some() || settings.unwritten.is_some(),
+            });
+        });
+        result
+    }
+
+    fn catch_up_then_pull(&self) -> Result<CaughtPull> {
         let catch_up = match self.catch_up() {
             Ok(caught) => Ok(caught),
             Err(error) if error.is_environmental() => Err(error),
@@ -144,32 +172,34 @@ impl Folder {
         self.refuse_while_stopped()?;
         self.refuse_while_waiting()?;
         let result = self.send_only_observed();
-        match &result {
-            Ok(report) => self.health_observe(
-                false,
-                true,
-                None,
-                stopped_by(&report.drain.report).as_ref(),
-                report.settings.flagged.is_some() || report.settings.unwritten.is_some(),
-            ),
-            Err(error) => self.health_observe(false, true, None, Some(error), false),
-        }
-        self.health_send();
-        result
+        self.report_run(&result, |(report, heard)| {
+            self.health_observed(Observing {
+                reuse: false,
+                complete: false,
+                reached: matches!(heard, Some(Ok(()))),
+                refresh: true,
+                pull: None,
+                error: heard.as_ref().and_then(|heard| heard.as_ref().err()),
+                settings_problem: report.settings.flagged.is_some()
+                    || report.settings.unwritten.is_some(),
+            });
+        });
+        result.map(|(report, _)| report)
     }
 
-    fn send_only_observed(&self) -> Result<SendReport> {
+    fn send_only_observed(&self) -> Result<(SendReport, Heard)> {
         let hydrated = self.resume()?;
         let caught_up = match self.read_own_writes() {
             Err(error) if error.is_environmental() => {
-                return Ok(SendReport {
+                let report = SendReport {
                     hydrated,
                     settings: SettingsFileReport::default(),
                     scan: ScanReport::default(),
                     drain: self.unchecked(&error)?,
                     rebuilt: None,
                     standing: HashSet::new(),
-                });
+                };
+                return Ok((report, Some(Err(error))));
             }
             read => read?,
         };
@@ -181,23 +211,34 @@ impl Folder {
             Some(error) => Err(error),
             None => self.held_back(self.drain_rebuilding(&mut rebuilt))?,
         };
+        let mut unchecked = None;
         let mut drain = match drained {
             Ok(drained) => drained,
-            Err(error) => self.unchecked(&error)?,
+            Err(error) => {
+                let drain = self.unchecked(&error)?;
+                unchecked = Some(error);
+                drain
+            }
         };
         drain.flagged.extend(self.copied_flags()?);
         let standing = state::bound_held_or_refused(&*self.core.conn()?)?
             .into_iter()
             .map(|bound| bound.path)
             .collect();
-        Ok(SendReport {
+        let asked = hydrated.is_some() || caught_up || settings.sent || drain.report.answered > 0;
+        let heard = match unchecked.or_else(|| stopped_by(&drain.report)) {
+            Some(error) => Some(Err(error)),
+            None => asked.then_some(Ok(())),
+        };
+        let report = SendReport {
             hydrated,
             settings,
             scan,
             drain,
             rebuilt,
             standing,
-        })
+        };
+        Ok((report, heard))
     }
 
     fn sync_observed(&self) -> Result<Synced> {
