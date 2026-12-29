@@ -92,10 +92,14 @@ guarded! {
             id: String,
             limit: Option<u32>,
             offset: Option<u32>,
+            time_zone: Option<String>,
         ) -> Result<Listing, MarfaError> {
-            Ok(crate::listing(
-                self.inner.list_in_view_kept(&id, limit, offset)?,
-            ))
+            Ok(crate::listing(self.inner.list_in_view_kept(
+                &id,
+                limit,
+                offset,
+                time_zone.as_deref(),
+            )?))
         }
 
         pub fn search_in_view(
@@ -103,12 +107,23 @@ guarded! {
             query: String,
             id: String,
             limit: u32,
+            time_zone: Option<String>,
         ) -> Result<Found, MarfaError> {
             Ok(crate::found(self.inner.search_in_view_kept(
                 &query,
                 &id,
                 limit as usize,
+                time_zone.as_deref(),
             )?))
+        }
+
+        /// As `filter_changes_at`, for the items and groups of a held view.
+        pub fn view_changes_at(
+            &self,
+            id: String,
+            time_zone: Option<String>,
+        ) -> Result<Option<String>, MarfaError> {
+            Ok(self.inner.view_changes_at(&id, time_zone.as_deref())?)
         }
 
         pub fn view_groups(
@@ -213,7 +228,9 @@ mod tests {
             settings
         );
         assert!(core.view("absent".into()).unwrap().is_none());
-        let listed = core.list_in_view("view".into(), Some(1), Some(1)).unwrap();
+        let listed = core
+            .list_in_view("view".into(), Some(1), Some(1), None)
+            .unwrap();
         assert_eq!(listed.items()[0].id, "a");
         let groups = core
             .view_groups("view".into(), Some("Europe/London".into()))
@@ -222,7 +239,7 @@ mod tests {
         assert_eq!(groups.groups[0].count, 1);
         assert_eq!(groups.groups[1].key, JsonValue::Null);
         assert_eq!(
-            core.search_in_view("Note".into(), "view".into(), 5)
+            core.search_in_view("Note".into(), "view".into(), 5, None)
                 .unwrap()
                 .hits
                 .len(),
@@ -237,7 +254,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            core.list_in_view("view".into(), None, None),
+            core.list_in_view("view".into(), None, None, None),
             Err(MarfaError::Invalid { .. })
         ));
     }

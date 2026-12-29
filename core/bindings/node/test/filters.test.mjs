@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { decodeFilter, encodeFilter, filterOperators } from "../index.js";
+import { decodeFilter, encodeFilter, filterChangesAt, filterOperators } from "../index.js";
 
 // The cases the server's parser and the core's model are both held to.
 const SHARED = JSON.parse(
@@ -97,4 +97,26 @@ test("builds a group and an in list and refuses a group inside a group", () => {
       }),
     { local: { code: "validation_error", details: null } },
   );
+});
+
+test("a relative date crosses as its unit and offset, and says when an answer next changes", () => {
+  const text = "properties.due_at in [today, this_week-1]";
+  const expression = decodeFilter(text);
+  assert.deepEqual(expression.conditions[0], {
+    kind: "condition",
+    field: { kind: "property", name: "due_at" },
+    operator: "in",
+    value: [
+      { unit: "day", offset: 0 },
+      { unit: "week", offset: -1 },
+    ],
+  });
+  assert.equal(encodeFilter(expression), text);
+
+  const next = filterChangesAt(text, "Asia/Kathmandu") ?? "";
+  assert.match(next, /T18:15:00\.000Z$/);
+  const away = Date.parse(next) - Date.now();
+  assert.ok(away > 0 && away <= 86_400_000, next);
+  assert.equal(filterChangesAt('properties.due_at eq "2026-01-01"'), null);
+  assert.throws(() => filterChangesAt(text, "Mars/Olympus"), { local: { code: "invalid", details: null } });
 });

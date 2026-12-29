@@ -106,10 +106,24 @@ pub enum FilterValue {
     Bool {
         value: bool,
     },
-    /// The values of an `in` condition, each text, number or boolean.
+    /// A whole day, week, month or year counted from the reader's today, `offset` units on, from -9999 to 9999.
+    Relative {
+        unit: DateUnit,
+        offset: i32,
+    },
+    /// The values of an `in` condition, none of them a list.
     List {
         values: Vec<FilterValue>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DateUnit {
+    Day,
+    /// Weeks begin on Monday.
+    Week,
+    Month,
+    Year,
 }
 
 guarded! {
@@ -127,6 +141,14 @@ guarded! {
         Ok(marfa_core::FilterExpression::decode(&text)
             .map_err(marfa_core::CoreError::from)?
             .into())
+    }
+}
+
+guarded! {
+    /// When a list or a search with this filter next answers differently by the date alone, as RFC 3339 in UTC: the next start of a day in `time_zone`, or in the device's zone where none is named.
+    /// `nil` where the filter holds no date relative to today.
+    pub fn filter_changes_at(filter: String, time_zone: Option<String>) -> Result<Option<String>, MarfaError> {
+        Ok(marfa_core::filter_changes_at(&filter, time_zone.as_deref())?)
     }
 }
 
@@ -187,6 +209,28 @@ same_enum!(FilterOperator {
     Exists,
     NotExists,
 });
+
+impl From<DateUnit> for marfa_core::DateBucket {
+    fn from(value: DateUnit) -> Self {
+        match value {
+            DateUnit::Day => marfa_core::DateBucket::Day,
+            DateUnit::Week => marfa_core::DateBucket::Week,
+            DateUnit::Month => marfa_core::DateBucket::Month,
+            DateUnit::Year => marfa_core::DateBucket::Year,
+        }
+    }
+}
+
+impl From<marfa_core::DateBucket> for DateUnit {
+    fn from(value: marfa_core::DateBucket) -> Self {
+        match value {
+            marfa_core::DateBucket::Day => DateUnit::Day,
+            marfa_core::DateBucket::Week => DateUnit::Week,
+            marfa_core::DateBucket::Month => DateUnit::Month,
+            marfa_core::DateBucket::Year => DateUnit::Year,
+        }
+    }
+}
 
 impl From<FilterExpression> for marfa_core::FilterExpression {
     fn from(value: FilterExpression) -> Self {
@@ -298,6 +342,12 @@ impl From<FilterValue> for marfa_core::FilterValue {
             FilterValue::Text { value } => marfa_core::FilterValue::Text(value),
             FilterValue::Number { value } => marfa_core::FilterValue::Number(value),
             FilterValue::Bool { value } => marfa_core::FilterValue::Bool(value),
+            FilterValue::Relative { unit, offset } => {
+                marfa_core::FilterValue::Relative(marfa_core::RelativeDate {
+                    unit: unit.into(),
+                    offset,
+                })
+            }
             FilterValue::List { values } => {
                 marfa_core::FilterValue::List(values.into_iter().map(Into::into).collect())
             }
@@ -311,6 +361,10 @@ impl From<marfa_core::FilterValue> for FilterValue {
             marfa_core::FilterValue::Text(value) => FilterValue::Text { value },
             marfa_core::FilterValue::Number(value) => FilterValue::Number { value },
             marfa_core::FilterValue::Bool(value) => FilterValue::Bool { value },
+            marfa_core::FilterValue::Relative(relative) => FilterValue::Relative {
+                unit: relative.unit.into(),
+                offset: relative.offset,
+            },
             marfa_core::FilterValue::List(values) => FilterValue::List {
                 values: values.into_iter().map(Into::into).collect(),
             },
@@ -442,12 +496,22 @@ mod tests {
                     FilterOperator::Gte,
                     Some(FilterValue::Number { value: 2.5 }),
                 ),
+                condition(
+                    FilterField::System {
+                        name: SystemField::UpdatedAt,
+                    },
+                    FilterOperator::Gt,
+                    Some(FilterValue::Relative {
+                        unit: DateUnit::Week,
+                        offset: -1,
+                    }),
+                ),
             ],
         };
         let text = encode_filter(expression.clone()).unwrap();
         assert_eq!(
             text,
-            "properties.emails.address eq \"say \\\"hi\\\", \u{1F389}\" OR backref[in-folder] not_exists OR version gte 2.5"
+            "properties.emails.address eq \"say \\\"hi\\\", \u{1F389}\" OR backref[in-folder] not_exists OR version gte 2.5 OR updated_at gt this_week-1"
         );
         assert_eq!(decode_filter(text).unwrap(), expression);
         assert_eq!(

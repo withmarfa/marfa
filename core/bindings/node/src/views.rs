@@ -207,10 +207,11 @@ impl MarfaCore {
         id: String,
         limit: Option<u32>,
         offset: Option<u32>,
+        time_zone: Option<String>,
     ) -> Result<Listing> {
         let rows = self
             .inner
-            .list_in_view(&id, limit, offset)
+            .list_in_view(&id, limit, offset, time_zone.as_deref())
             .map_err(|error| failure(env, error))?;
         Ok(Listing {
             items: rows
@@ -229,10 +230,16 @@ impl MarfaCore {
         query: String,
         id: String,
         limit: Option<u32>,
+        time_zone: Option<String>,
     ) -> Result<Found> {
         let rows = self
             .inner
-            .search_in_view(&query, &id, limit.unwrap_or(20) as usize)
+            .search_in_view(
+                &query,
+                &id,
+                limit.unwrap_or(20) as usize,
+                time_zone.as_deref(),
+            )
             .map_err(|error| failure(env, error))?;
         Ok(Found {
             hits: rows
@@ -246,6 +253,19 @@ impl MarfaCore {
                 .collect(),
             completeness: rows.completeness.into(),
         })
+    }
+
+    /// As `filterChangesAt`, for the items and groups of a held view.
+    #[napi]
+    pub fn view_changes_at(
+        &self,
+        env: Env,
+        id: String,
+        time_zone: Option<String>,
+    ) -> Result<Option<String>> {
+        self.inner
+            .view_changes_at(&id, time_zone.as_deref())
+            .map_err(|error| failure(env, error))
     }
 
     #[napi]

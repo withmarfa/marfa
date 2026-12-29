@@ -61,6 +61,12 @@ test("offline views preserve settings, sort, groups, search, and refusal reasons
     ],
   });
   assert.equal(core.searchInView("Note", "view", 5).hits.length, 2);
+  assert.equal(core.viewChangesAt("view"), null);
+  db.prepare("UPDATE items SET properties=? WHERE id='view'").run(JSON.stringify({
+    ...settings, query: { ...settings.query, filter: "created_at lt this_year" },
+  }));
+  assert.match(core.viewChangesAt("view", "Asia/Kathmandu") ?? "", /T18:15:00\.000Z$/);
+  assert.equal(core.listInView("view", null, null, "Asia/Kathmandu").items.length, new Date(AT).getUTCFullYear() < new Date().getUTCFullYear() ? 2 : 0);
   db.prepare("UPDATE items SET properties=? WHERE id='view'").run(JSON.stringify({
     ...settings, query: { types: ["core.file"] },
   }));
