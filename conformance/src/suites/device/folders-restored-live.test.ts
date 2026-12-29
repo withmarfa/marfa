@@ -264,3 +264,66 @@ it("gives a retitled note the plain name of an item in the bin", async () => {
   value(await first.push());
   expect(await retitle("Plan")).toEqual(["Plan.md"]);
 });
+
+it("keeps each picture's name when the note of the one at the plain name is deleted and restored before a directory hears", async () => {
+  const folder = await serverFolder();
+  const first = await directory(folder);
+  const lisbon = await saveNote(first, folder, "Trips/Lisbon.md", "the bridge");
+  answered(await client.deleteItem(lisbon.from_id));
+  value(await first.push());
+  const porto = await saveNote(first, folder, "Trips/Porto.md", "the river");
+  answered(await client.restoreItem(lisbon.from_id));
+  for (let push = 0; push < 2; push += 1) value(await first.push());
+  const pictures = { "image (2).png": "the bridge", "image.png": "the river" };
+  expect(picturesOf(first, "Trips")).toEqual(pictures);
+
+  answered(await client.deleteItem(porto.from_id));
+  answered(await client.restoreItem(porto.from_id));
+  for (let push = 0; push < 2; push += 1) value(await first.push());
+  expect(picturesOf(first, "Trips")).toEqual(pictures);
+});
+
+it("follows the placement of a picture numbered beside the path its note names", async () => {
+  const folder = await serverFolder();
+  const first = await directory(folder);
+  const lisbon = await saveNote(first, folder, "Trips/Lisbon.md", "the bridge");
+  answered(await client.deleteItem(lisbon.from_id));
+  value(await first.push());
+  await saveNote(first, folder, "Trips/Porto.md", "the river");
+  answered(await client.restoreItem(lisbon.from_id));
+  for (let push = 0; push < 2; push += 1) value(await first.push());
+  const { id, version } = await placed(folder, "Trips/image (2).png");
+  answered(
+    await client.updateEdge(id, {
+      version,
+      properties: { path: "Trips/image (3).png" },
+    }),
+  );
+  value(await first.push());
+  expect(picturesOf(first, "Trips")).toEqual({
+    "image (3).png": "the bridge",
+    "image.png": "the river",
+  });
+  expect((await placed(folder, "Trips/image (3).png")).id).toBe(id);
+});
+
+it("gives two pictures one pair of names on a directory that slept while the note of one was deleted and restored", async () => {
+  const folder = await serverFolder();
+  const first = await directory(folder);
+  const lisbon = await saveNote(first, folder, "Trips/Lisbon.md", "the bridge");
+  answered(await client.deleteItem(lisbon.from_id));
+  value(await first.push());
+  const porto = await saveNote(first, folder, "Trips/Porto.md", "the river");
+  answered(await client.restoreItem(lisbon.from_id));
+  for (let push = 0; push < 2; push += 1) value(await first.push());
+  const second = await directory(folder);
+
+  answered(await client.deleteItem(porto.from_id));
+  for (let push = 0; push < 2; push += 1) value(await first.push());
+  answered(await client.restoreItem(porto.from_id));
+  for (let push = 0; push < 3; push += 1)
+    for (const at of [first, second]) value(await at.push());
+  const pictures = { "image (2).png": "the bridge", "image.png": "the river" };
+  expect(picturesOf(first, "Trips")).toEqual(pictures);
+  expect(picturesOf(second, "Trips")).toEqual(pictures);
+});

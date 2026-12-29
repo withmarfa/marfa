@@ -887,9 +887,14 @@ impl Folder {
                 _ => None,
             };
             let placed = self.placement(&item.id)?;
-            let Some(want) = embedded
-                .at
-                .get(&item.id)
+            // folder-files/placement-embed-taken
+            let shown_at = embedded.at.get(&item.id).filter(|at| {
+                placed
+                    .as_ref()
+                    .and_then(path_of)
+                    .is_none_or(|path| !placement::is_beside(path, at))
+            });
+            let Some(want) = shown_at
                 .cloned()
                 .or_else(|| {
                     self.path_for(

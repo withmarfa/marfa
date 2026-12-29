@@ -915,19 +915,30 @@ pub(super) fn same_path(one: &str, other: &str) -> bool {
 
 pub(super) const NUMBERS_TRIED: u64 = 10_000;
 
-pub(super) fn beside(path: &str, taken: impl Fn(&str) -> bool) -> Option<String> {
+fn numbered(path: &str, number: u64) -> String {
     let (dir, name) = match path.rsplit_once('/') {
         Some((dir, name)) => (format!("{dir}/"), name),
         None => (String::new(), path),
     };
     let (stem, extension) = super::names::split_extension(name);
     let (stem, _) = super::names::unnumbered(stem);
+    let name = super::names::fitted(stem, &format!(" ({number}){extension}"));
+    format!("{dir}{name}")
+}
+
+pub(super) fn beside(path: &str, taken: impl Fn(&str) -> bool) -> Option<String> {
     (2..2 + NUMBERS_TRIED)
-        .map(|n| {
-            let name = super::names::fitted(stem, &format!(" ({n}){extension}"));
-            format!("{dir}{name}")
-        })
+        .map(|number| numbered(path, number))
         .find(|candidate| !taken(candidate))
+}
+
+pub(super) fn is_beside(path: &str, of: &str) -> bool {
+    let (stem, _) = super::names::split_extension(marfa_rules::names::name_of(path));
+    super::names::unnumbered(stem)
+        .1
+        .and_then(|digits| digits.parse().ok())
+        .filter(|number| *number >= 2)
+        .is_some_and(|number| !same_path(path, of) && same_path(path, &numbered(of, number)))
 }
 
 pub(super) fn suited(item: &Item, path: &str, catalog: &Catalog) -> bool {
@@ -1001,6 +1012,35 @@ mod tests {
         };
         assert_eq!(beside("Note.md", every), None);
         assert_eq!(asked.get(), NUMBERS_TRIED);
+    }
+
+    #[test]
+    fn only_a_name_made_beside_a_path_is_one() {
+        let long = format!("{}.png", "x".repeat(251));
+        let cut = beside(&long, |_| false).unwrap();
+        for (path, of) in [
+            ("Trips/image (2).png", "Trips/image.png"),
+            ("Trips/Image (12).PNG", "Trips/image.png"),
+            ("image (3).png", "image (2).png"),
+            ("README (2)", "README"),
+            (cut.as_str(), long.as_str()),
+        ] {
+            assert!(is_beside(path, of), "{path} beside {of}");
+        }
+        for (path, of) in [
+            ("image.png", "image.png"),
+            ("image (2).png", "image (2).png"),
+            ("image.png", "image (2).png"),
+            ("image (1).png", "image.png"),
+            ("image (02).png", "image.png"),
+            ("image (old).png", "image.png"),
+            ("image (2).jpg", "image.png"),
+            ("image2 (2).png", "image.png"),
+            ("Trips/image (2).png", "Work/image.png"),
+            ("Trips/image (2).png", "image.png"),
+        ] {
+            assert!(!is_beside(path, of), "{path} beside {of}");
+        }
     }
 
     fn moved_and_refused_as_stale(url: String) -> (tempfile::TempDir, Folder) {
