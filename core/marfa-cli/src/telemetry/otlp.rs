@@ -130,18 +130,19 @@ pub fn request(resource: &Resource, spans: &[Finished]) -> Vec<u8> {
 
 /// Follows no redirect, and uses a proxy only for another host, since the post can carry a credential and must not leave this machine in the clear.
 pub fn agent(total: Duration, target: &str) -> ureq::Agent {
-    marfa_core::http::direct_when_local(
-        marfa_tls::agent_config()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            .timeout_global(Some(total))
-            .timeout_connect(Some(total.min(CONNECT_LIMIT)))
-            .user_agent(concat!("marfa/", env!("CARGO_PKG_VERSION"))),
-        target,
+    marfa_tls::agent(
+        marfa_core::http::direct_when_local(
+            marfa_tls::agent_config()
+                .http_status_as_error(false)
+                .max_redirects(0)
+                .max_redirects_will_error(false)
+                .timeout_global(Some(total))
+                .timeout_connect(Some(total.min(CONNECT_LIMIT)))
+                .user_agent(concat!("marfa/", env!("CARGO_PKG_VERSION"))),
+            target,
+        )
+        .build(),
     )
-    .build()
-    .into()
 }
 
 pub struct Poster {

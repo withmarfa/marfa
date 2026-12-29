@@ -139,7 +139,8 @@ function keptTables(dir: string): Record<string, string> {
   }
   dump["folder meta"] = execFileSync("sqlite3", [
     store,
-    "SELECT * FROM meta WHERE key LIKE 'folder%' ORDER BY key",
+    // A refused read is recorded for the status, and is no part of what the folder holds.
+    "SELECT * FROM meta WHERE key LIKE 'folder%' AND key != 'folder_server_unavailable' ORDER BY key",
   ]).toString();
   return dump;
 }
