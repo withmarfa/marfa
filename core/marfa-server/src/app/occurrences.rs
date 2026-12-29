@@ -27,6 +27,7 @@ pub struct Window {
     pub from: i64,
     pub to: i64,
     pub type_filter: Option<String>,
+    pub include: Many,
 }
 
 fn overlaps(start: i64, end: i64, window: &Window) -> bool {
@@ -156,14 +157,14 @@ struct Answer {
 }
 
 impl Unfolded {
-    fn item(&self, read: &Reader<'_, '_>, slice: &Slice) -> Result<String> {
+    fn item(&self, read: &Reader<'_, '_>, slice: &Slice, include: &Many) -> Result<String> {
         if !slice.is_first && !self.stands(read)? {
             return Err(Refusal::new(
                 Code::Conflict,
                 "An event changed while its occurrences were being sent.",
             ));
         }
-        listed(read, self.seq, &Many::default())
+        listed(read, self.seq, include)
     }
 
     fn stands(&self, read: &Reader<'_, '_>) -> Result<bool> {
@@ -196,7 +197,9 @@ pub async fn read(app: &Arc<App>, caller: &Caller, window: Window) -> Result<Sli
             }
             let item = match items.entry(entry.row) {
                 Entry::Occupied(held) => held.into_mut(),
-                Entry::Vacant(empty) => empty.insert(answer.rows[entry.row].item(read, slice)?),
+                Entry::Vacant(empty) => {
+                    empty.insert(answer.rows[entry.row].item(read, slice, &window.include)?)
+                }
             };
             let mut out = format!("{{\"starts_at\":\"{}\"", time::written(entry.start));
             if let Some(end) = entry.end {

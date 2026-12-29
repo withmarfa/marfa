@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * List items
-         * @description Returns a page of the items you can read that match the filters. Hidden items (`system.*` and `app.*`) are left out unless you ask for them with `include=hidden`. Use `include` to add edges, metadata or extensions to each item.
+         * @description Returns a page of the items you can read that match the filters. Hidden items (`system.*` and `app.*`) are left out unless you ask for them with `include=hidden`. Use `include` to add more to each item, such as its edges or metadata.
          */
         get: operations["listItems"];
         put?: never;
@@ -3734,6 +3734,7 @@ export interface components {
             writer?: components["schemas"]["Writer"] | null;
             /** @description The sign-in that last changed the item's lifecycle state, named as it was then. `null` if the item has never moved, a server job moved it, or its last move predates this field. Present only where `include` names `writer`. */
             state_writer?: components["schemas"]["Writer"] | null;
+            display?: components["schemas"]["ItemDisplay"] & unknown;
         };
         /** @description A page of edges. */
         EdgePage: {
@@ -3909,7 +3910,7 @@ export interface components {
             title_field?: string;
             /** @description The field that holds an item's body for display. The field holds Markdown, and a `string` field named here holds up to 1,000,000 Unicode characters unless its `max_length` says otherwise. */
             body_field?: string;
-            /** @description Whether an item with no title is named by the first line of its body. `false` where the body is not a name, such as a highlight's passage: such an item is named after what it comes from, or `Untitled`. Defaults to `true`. */
+            /** @description Whether an item with no title is named by the first line of its body. `false` where the body is not a name, such as a highlight's passage: such an item is named after what it comes from, or not at all. Defaults to `true`. */
             name_from_body?: boolean;
             /** @description The type's icon, as an Iconify ID, `<set>:<name>`, from a pinned version of `lucide` or `simple-icons`, such as `lucide:calendar-days`. On a type read back, the owner's own choice replaces the author's. */
             icon?: string;
@@ -4411,6 +4412,19 @@ export interface components {
                  */
                 name: string;
             } | null;
+        };
+        /** @description An item's display is the name and preview to show for it in a list. */
+        ItemDisplay: {
+            /**
+             * @description The item's name as plain text: its title, else the item it comments on, is attached to or is an excerpt of, else the first line of its text, else its filename or address. `null` if nothing names it, so choose your own placeholder.
+             * @example Comment On Kitchen plan
+             */
+            name: string | null;
+            /**
+             * @description The start of the item's text without its Markdown, leaving out the headings it starts with and the line `name` came from. `null` if nothing is left.
+             * @example Move the sink under the window.
+             */
+            preview: string | null;
         };
         /** @description An item's name, source and creation time, without its content. */
         ItemSummary: {
@@ -12870,7 +12884,7 @@ export interface operations {
                 limit?: number;
                 /** @description The `next_cursor` from the previous page. Leave it out to get the first page. */
                 cursor?: string;
-                /** @description Comma-separated extras. `edges`, `metadata` and `extensions` add that data to each item. `hidden` also returns `system.*` and `app.*` items, which are left out by default; a type filter naming one does the same. */
+                /** @description Comma-separated extras. `edges`, `metadata` and `extensions` add that data to each item, and `display` its name and preview. `hidden` also returns `system.*` and `app.*` items, as does a type filter naming one. */
                 include?: string;
             };
             header?: {
@@ -13452,7 +13466,7 @@ export interface operations {
     getItem: {
         parameters: {
             query?: {
-                /** @description Comma-separated extras. `backrefs` adds inbound edges. `neighbors` adds items at edges' other ends. `reading` says what became of a file. `versions` adds a first page of readable snapshots, oldest first. `writer` adds `writer` and `state_writer`. */
+                /** @description Comma-separated extras: `backrefs` (inbound edges), `display` (name and preview), `neighbors` (items at edges' other ends), `reading` (what became of a file), `versions` (first page, oldest first) and `writer` (`writer` and `state_writer`). */
                 include?: string;
                 /** @description Read the item only if it is in one of these lifecycle states: one state or a comma-separated list, such as `active,trashed`. Send `any` on its own for every state, the trash included. Without it, you get an item in any state but `trashed`. */
                 state?: string;
@@ -15771,8 +15785,8 @@ export interface operations {
                     source_ids?: string[];
                     /** @description Item IDs to look up, whatever their types. */
                     ids?: string[];
-                    /** @description `edges` adds each item's outbound edges, as `GET /items?include=edges` does. */
-                    include?: "edges"[];
+                    /** @description `edges` adds each item's outbound edges, as `GET /items?include=edges` does. `display` adds its name and preview. */
+                    include?: ("edges" | "display")[];
                 };
             };
         };
@@ -15834,7 +15848,7 @@ export interface operations {
             };
             /**
              * @description - `missing_required_field`: `type` is missing.
-             *     - `validation_error`: `type` is malformed, or the body doesn't name exactly one selector, or has more than 500 values, an empty value, an undeclared key, or `links` for a type with no `link_field`.
+             *     - `validation_error`: `type` or `include` is invalid, or the body doesn't name exactly one selector, or has more than 500 values, an empty value, an undeclared key, or `links` for a type with no `link_field`.
              *     - `unknown_type`: `type` isn't registered.
              *     - `invalid_id`: an ID in `ids` is malformed.
              */
@@ -16610,8 +16624,8 @@ export interface operations {
                 "application/json": {
                     /** @description The IDs of the items to read, at most 100. */
                     ids: string[];
-                    /** @description `edges`, `metadata` and `extensions` add that data to each item. `writer` adds each item's current version `writer` and `state_writer`. `hidden` also returns `system.*` and `app.*` items, which are left out by default. */
-                    include?: ("edges" | "metadata" | "extensions" | "writer" | "hidden")[];
+                    /** @description `edges`, `metadata` and `extensions` add that data to each item, and `display` its name and preview. `writer` adds each item's current version `writer` and `state_writer`. `hidden` also returns `system.*` and `app.*` items. */
+                    include?: ("edges" | "metadata" | "extensions" | "writer" | "hidden" | "display")[];
                 };
             };
         };
@@ -17710,6 +17724,8 @@ export interface operations {
                 to: string;
                 /** @description Only return events of this type, or of the event types a wildcard matches. Names one type. */
                 type?: string;
+                /** @description Comma-separated extras. `display` adds each item's name and preview. */
+                include?: string;
             };
             header?: never;
             path?: never;
@@ -17808,7 +17824,7 @@ export interface operations {
             /**
              * @description - `missing_required_field`: `from` or `to` is missing.
              *     - `unknown_type`: `type` isn't registered.
-             *     - `validation_error`: a time is unreadable, `to` isn't after `from`, the window is over 400 days, `type` is malformed, or the window holds more than 5,000 occurrences. Then `details` has `max_occurrences`, or `max_days` for the window.
+             *     - `validation_error`: a time is unreadable, `to` isn't after `from`, the window is over 400 days, `type` or `include` is invalid, or the window holds more than 5,000 occurrences. Then `details` has `max_occurrences`, or `max_days` for the window.
              */
             400: {
                 headers: {
@@ -25206,7 +25222,7 @@ export interface operations {
                 source?: string;
                 /** @description Only return items in this tier. Omit it or send `all` for both tiers. */
                 tier?: "library" | "feed" | "all";
-                /** @description Comma-separated extras. `hidden` also returns `system.*` and `app.*` items, which are left out by default. A type filter naming one does the same. */
+                /** @description Comma-separated extras. `display` adds each item's name and preview. `hidden` also returns `system.*` and `app.*` items, which are left out by default. A type filter naming one does the same. */
                 include?: string;
                 /** @description Comma-separated tags. Only return items that carry all of them. At most 100 distinct tags, each at most 128 characters. */
                 tags?: string;
@@ -38528,6 +38544,8 @@ export interface operations {
                 limit?: number;
                 /** @description The `next_cursor` from the previous page. Leave it out to get the first page. */
                 cursor?: string;
+                /** @description Comma-separated extras. `display` adds each item's name and preview. */
+                include?: string;
             };
             header?: never;
             path: {
@@ -38609,7 +38627,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `validation_error`: `limit` is out of range, `cursor` came from another view or an earlier version of it, or the view holds a setting that can't be listed.
+             * @description - `validation_error`: `limit` is out of range, `include` names an unknown extra, `cursor` came from another view or an earlier version of it, or the view holds a setting that can't be listed.
              *     - `invalid_id`: the ID is invalid.
              *     - `invalid_transition`: the view is revoked.
              */

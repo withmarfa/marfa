@@ -6362,7 +6362,7 @@ If a catch-up fails after it changed the catalog the copy holds, then a device M
 
 ## An item's name and preview
 
-An app shows an item in a list by a name and a line of preview text. Whitespace, a line end and a control character are as `types.md` defines them under its item names, and the Markdown rules from `device/item-preview-frontmatter` through `device/item-preview-unclosed` also decide the name taken from a body (`types/item-name-markdown`). The cases are in `conformance/fixtures/item-display.json`, which the server's names are held to as well.
+An app shows an item in a list by a name and a line of preview text. Whitespace, a line end and a control character are as `types.md` defines them under its item names, and the Markdown rules from `device/item-preview-frontmatter` through `device/item-preview-unclosed` also decide the name taken from a body (`types/item-name-markdown`). The cases are in `conformance/fixtures/item-display.json`, which the server's names and the `display` it answers with an item (`items/display-operations`) are held to as well.
 
 ### `device/item-name`
 
@@ -6392,7 +6392,7 @@ When a device names an item by `device/item-name-part`, a device MUST compute it
 
 When no name candidate produces nonblank text, a device MUST answer that the item has no name.
 
-**Reason:** An app chooses its own placeholder, in its own language and style. The server's `Untitled` (`types/item-name-empty`) is a placeholder in its summaries, not the item's name.
+**Reason:** An app chooses its own placeholder, in its own language and style. The server's `Untitled` (`types/item-name-empty`) is a placeholder in its summaries, not the item's name, and an item's `display` answers none either (`items/display-name-none`).
 
 **Tests:** `device/binding-item-display.test.ts › names and previews every shared case from the copy's catalog, without asking the server`.
 
