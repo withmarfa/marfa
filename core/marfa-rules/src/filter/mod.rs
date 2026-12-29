@@ -1063,7 +1063,6 @@ impl Parser<'_> {
     }
 }
 
-/// A status group names one the catalog knows, a part compares with true or false, a time with a time, and a relative date with a date.
 fn checked_literal(token: &Token, term: &Term, literal: &Literal) -> Result<()> {
     if token.is_relative() {
         return refuse_relative(token, term);
