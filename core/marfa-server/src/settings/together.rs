@@ -88,7 +88,7 @@ pub const TOGETHER: &[Together] = &[
     },
     Together {
         name: "destinations_are_public",
-        description: "While allow_private_addresses is false, heartbeat_url, posthog_host, otel_exporter_otlp_endpoint, otel_exporter_otlp_traces_endpoint, otel_exporter_otlp_logs_endpoint, otel_exporter_otlp_metrics_endpoint and object_store_endpoint cannot be written as a loopback, private or other address that is not public.",
+        description: "While allow_private_addresses is false, heartbeat_url, posthog_host, otel_exporter_otlp_endpoint, otel_exporter_otlp_traces_endpoint, otel_exporter_otlp_logs_endpoint, otel_exporter_otlp_metrics_endpoint and object_store_endpoint cannot be written as a loopback, private or other address that is not public, including one in its machine's own IPv6 network.",
         keys: &[
             "allow_private_addresses",
             "heartbeat_url",
@@ -322,8 +322,9 @@ fn destinations_are_public(judged: &Judged) -> Vec<Breach> {
     .map(|(path, _)| Breach {
         key: path,
         message: format!(
-            "names an address that is not public; allow one by setting allow_private_addresses \
-             to true, from the private local command or an app signed in to within {} minutes",
+            "names an address that is not public, such as a private one or one in this machine's \
+             own IPv6 network; allow one by setting allow_private_addresses to true, from the \
+             private local command or an app signed in to within {} minutes",
             RECENT_SECONDS / 60
         ),
     })
