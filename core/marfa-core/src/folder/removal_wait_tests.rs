@@ -48,6 +48,28 @@ impl Notes {
         self.folder.scan().unwrap()
     }
 
+    fn archive(&self, of: std::ops::Range<usize>) -> Vec<String> {
+        let of = names(of);
+        let items: Vec<String> = of.iter().map(|name| id_at(&self.folder, name)).collect();
+        self.set_state(&items, "archived");
+        items
+    }
+
+    fn set_state(&self, items: &[String], state: &str) {
+        for item in items {
+            set_item_state(&self.folder, item, state);
+        }
+    }
+
+    fn ignore(&self, lists: &str) {
+        let conn = self.folder.core.conn().unwrap();
+        conn.execute(
+            "UPDATE items SET properties = json_set(properties, '$.ignore', json(?1)) WHERE id = ?2",
+            [lists, &self.folder.folder],
+        )
+        .unwrap();
+    }
+
     fn status(&self) -> (usize, usize) {
         let paused = self.folder.status().unwrap().paused;
         (paused.disk, paused.pull)
@@ -152,4 +174,95 @@ fn a_paused_pull_removal_takes_no_file_away_while_its_items_come_back_a_few_at_a
         set_item_state(folder, item, "archived");
     }
     assert_eq!(folder.pull().unwrap().removed, 5);
+}
+
+#[test]
+fn what_a_confirm_could_not_decide_is_judged_anew_and_no_later_deletion_waits_for_it() {
+    let notes = Notes::new(serde_json::json!({}));
+    notes.remove(0..20);
+    assert_eq!(notes.swept().paused, 20);
+    notes.remove(20..23);
+    assert_eq!(notes.folder.scan().unwrap().paused, 23);
+    let confirmed = notes.folder.confirm().unwrap();
+    assert_eq!((confirmed.deleted, confirmed.unsure.len()), (20, 3));
+    assert_eq!(notes.status(), (3, 0));
+
+    notes.remove(30..31);
+    let report = notes.swept();
+    assert_eq!((report.deleted, report.paused), (4, 0), "{report:?}");
+    assert_eq!(notes.status(), (0, 0));
+}
+
+#[test]
+fn what_a_confirm_could_not_decide_waits_again_where_it_is_a_large_removal() {
+    let notes = Notes::new(serde_json::json!({}));
+    notes.remove(0..20);
+    assert_eq!(notes.folder.scan().unwrap().paused, 20);
+    assert_eq!(notes.folder.confirm().unwrap().unsure.len(), 20);
+    assert_eq!(notes.swept().paused, 20);
+    notes.put_back(0..15);
+    let report = notes.swept();
+    assert_eq!((report.deleted, report.paused), (0, 5), "{report:?}");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn files_a_confirm_could_not_take_away_are_judged_anew() {
+    let notes = Notes::new(serde_json::json!({ "state": ["active"] }));
+    let items = notes.archive(0..20);
+    assert_eq!(notes.folder.pull().unwrap().paused, 20);
+    let confirmed = {
+        let _unsupported = crate::fault::fail_on_this_thread("rename-new-unsupported");
+        notes.folder.confirm().unwrap()
+    };
+    assert_eq!((confirmed.removed, confirmed.refused.len()), (0, 20));
+    assert_eq!(notes.status(), (0, 20));
+    notes.set_state(&items[..15], "active");
+    let pulled = notes.folder.pull().unwrap();
+    assert_eq!((pulled.removed, pulled.paused), (5, 0), "{pulled:?}");
+}
+
+#[test]
+fn an_edited_file_leaves_a_paused_pull_removal_once_its_edit_is_sent() {
+    let notes = Notes::new(serde_json::json!({ "state": ["active"] }));
+    let folder = &notes.folder;
+    let items = notes.archive(0..20);
+    assert_eq!(folder.pull().unwrap().paused, 20);
+    let edited = notes.dir.path().join("n00.md");
+    let text = std::fs::read_to_string(&edited).unwrap();
+    std::fs::write(&edited, format!("{text}more words\n")).unwrap();
+    assert_eq!(folder.scan().unwrap().updated, 1);
+    notes.set_state(&items[1..], "active");
+    let pulled = folder.pull().unwrap();
+    assert_eq!((pulled.kept, pulled.paused), (1, 1), "{pulled:?}");
+
+    let conn = folder.core.conn().unwrap();
+    conn.execute("DELETE FROM queue", []).unwrap();
+    drop(conn);
+    let pulled = folder.pull().unwrap();
+    assert_eq!((pulled.kept, pulled.paused), (1, 0), "{pulled:?}");
+    assert!(edited.exists());
+    notes.archive(30..31);
+    assert_eq!(folder.pull().unwrap().removed, 1);
+}
+
+#[test]
+fn a_file_the_lists_leave_out_leaves_a_paused_removal() {
+    let notes = Notes::new(serde_json::json!({}));
+    notes.remove(0..20);
+    assert_eq!(notes.swept().paused, 20);
+    notes.put_back(0..15);
+    notes.ignore("[\"n1*\"]");
+    let report = notes.swept();
+    assert_eq!((report.deleted, report.paused), (0, 0), "{report:?}");
+    assert_eq!(notes.status(), (0, 0));
+
+    let notes = Notes::new(serde_json::json!({ "state": ["active"] }));
+    let items = notes.archive(0..20);
+    assert_eq!(notes.folder.pull().unwrap().paused, 20);
+    notes.set_state(&items[..15], "active");
+    notes.ignore("[\"n1*\"]");
+    let pulled = notes.folder.pull().unwrap();
+    assert_eq!((pulled.removed, pulled.paused), (0, 0), "{pulled:?}");
+    assert_eq!(notes.status(), (0, 0));
 }

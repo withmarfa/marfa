@@ -2078,9 +2078,17 @@ impl Removal {
             Removal::Pull => "folder_paused_pull",
         }
     }
+
+    fn undecided_key(self) -> &'static str {
+        match self {
+            Removal::Disk => "folder_undecided_disk",
+            Removal::Pull => "folder_undecided_pull",
+        }
+    }
 }
 
-pub fn paused(conn: &Connection, removal: Removal) -> Result<Vec<String>, CoreError> {
+/// The files whose removal waits for the person's answer.
+pub fn unanswered(conn: &Connection, removal: Removal) -> Result<Vec<String>, CoreError> {
     list(conn, removal.key())
 }
 
@@ -2296,8 +2304,28 @@ pub fn prune_unheld(
     Ok(())
 }
 
+/// The unanswered files, and those a confirm could not decide.
+pub fn paused(conn: &Connection, removal: Removal) -> Result<Vec<String>, CoreError> {
+    let mut paths = unanswered(conn, removal)?;
+    paths.extend(list(conn, removal.undecided_key())?);
+    paths.sort_unstable();
+    paths.dedup();
+    Ok(paths)
+}
+
 pub fn set_paused(conn: &Connection, removal: Removal, paths: &[String]) -> Result<(), CoreError> {
-    set_list(conn, removal.key(), paths)
+    set_list(conn, removal.key(), paths)?;
+    set_list(conn, removal.undecided_key(), &[])
+}
+
+/// folder-guards/confirm-left-judged-anew
+pub fn set_undecided(
+    conn: &Connection,
+    removal: Removal,
+    paths: &[String],
+) -> Result<(), CoreError> {
+    set_list(conn, removal.undecided_key(), paths)?;
+    set_list(conn, removal.key(), &[])
 }
 
 /// Written only where it changed, since a watch sets it on every pass.

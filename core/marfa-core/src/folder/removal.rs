@@ -141,8 +141,8 @@ impl Folder {
                 .iter()
                 .map(|file| file.path.clone())
                 .collect();
-            state::set_paused(&conn, state::Removal::Disk, &waiting)?;
-            state::set_paused(&conn, state::Removal::Pull, &refused)?;
+            state::set_undecided(&conn, state::Removal::Disk, &waiting)?;
+            state::set_undecided(&conn, state::Removal::Pull, &refused)?;
         }
         self.settle_retained()?;
         Ok(confirmed)
@@ -204,14 +204,14 @@ impl Folder {
                     waiting.push(path.clone());
                     confirmed.unsure.push(Unsure::why(
                         path,
-                        "it went missing less than the rename grace ago, so its removal stays paused for a later confirm to decide",
+                        "it went missing less than the rename grace ago, so its removal stays paused for a later confirm or scan to decide",
                     ));
                     continue;
                 }
                 Ok(false) if let Some(mut away) = away => {
                     waiting.push(path.clone());
                     away.reason.push_str(
-                        ", so its removal waits for a later confirm that can read its place",
+                        ", so its removal waits for a later confirm or scan that can read its place",
                     );
                     confirmed.unsure.push(Unsure::held(path, &away));
                     continue;
@@ -221,7 +221,7 @@ impl Folder {
                     confirmed.unsure.push(Unsure::why(
                         path,
                         format!(
-                            "its path cannot be checked ({error}), and no scan that read it has found it missing for the rename grace, so its removal stays paused for a later confirm to decide"
+                            "its path cannot be checked ({error}), and no scan that read it has found it missing for the rename grace, so its removal stays paused for a later confirm or scan to decide"
                         ),
                     ));
                     continue;
@@ -284,13 +284,17 @@ impl Folder {
         let (missing, pull) = {
             let conn = self.core.conn()?;
             let mut missing = state::paused(&conn, state::Removal::Disk)?;
+            let pull = state::paused(&conn, state::Removal::Pull)?;
+            // Asked for back, so what a confirm left waits again should this stop half way.
+            state::set_paused(&conn, state::Removal::Disk, &missing)?;
+            state::set_paused(&conn, state::Removal::Pull, &pull)?;
             // A restore or keep that failed or stopped before its pull wrote them left these marked.
             for bound in state::every_bound(&conn)? {
                 if bound.content_hash == PUT_BACK && !missing.contains(&bound.path) {
                     missing.push(bound.path);
                 }
             }
-            (missing, state::paused(&conn, state::Removal::Pull)?)
+            (missing, pull)
         };
         let members = self.members(&settings)?;
         let attachments = self.written_with_documents(&settings, &members, &missing)?;

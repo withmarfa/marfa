@@ -132,12 +132,14 @@ impl Rendering<'_> {
     }
 }
 
+const EDIT_WAITS: &str = "an edit of it waits to be sent";
+
 pub(super) enum Departing {
     No,
     Kept,
     Unread(String),
     Yes,
-    // Its item has left, and no file the folder may take away is at its path.
+    // Its item has left, and no file is at its path.
     Absent,
     /// Marked to be put back, never written, and its item has left.
     Unwritten,
@@ -2194,7 +2196,7 @@ impl Folder {
         let mut context = crate::reach::Context::capture(&*self.core.conn()?)?;
         let (bound, of, mut waiting) = {
             let conn = self.core.conn()?;
-            let paused = state::paused(&conn, state::Removal::Pull)?;
+            let paused = state::unanswered(&conn, state::Removal::Pull)?;
             (
                 state::every_bound(&conn)?,
                 state::bound_count(&conn)?,
@@ -2219,7 +2221,13 @@ impl Folder {
                 Departing::Absent => {}
                 Departing::Kept => match self.found_departed(&row, rendering)? {
                     Some(found) => going.push(found),
-                    None => report.kept += 1,
+                    None => {
+                        report.kept += 1;
+                        // An edit that waits can be sent with nobody asked, and its file then go.
+                        if self.untaken_edit(&row)? != Some(EDIT_WAITS) {
+                            waiting.remove(&row.path);
+                        }
+                    }
                 },
                 Departing::Unread(reason) => report.not_written(
                     NotWritten::Unwritten,
@@ -2390,10 +2398,7 @@ impl Folder {
         lists: &Lists,
     ) -> Result<Departing> {
         if !self.writes_at(lists, &row.path) {
-            return Ok(match members.contains(&row.item_id) {
-                true => Departing::No,
-                false => Departing::Absent,
-            });
+            return Ok(Departing::No);
         }
         let departing = self.departing_from(row, &row.path, members, settings)?;
         Ok(match departing {
@@ -2405,19 +2410,18 @@ impl Folder {
     // A pull renders an unsent edit into the file it writes, so a file with the folder's own bytes can hold text the server never took.
     pub(super) fn untaken_edit(&self, row: &state::Bound) -> Result<Option<&'static str>> {
         const MENDING: &str = "an edit of it was held or refused, and mending that is the person's";
-        const WAITING: &str = "an edit of it waits to be sent";
         if row.held.is_some() || row.holds_refusal() {
             return Ok(Some(MENDING));
         }
         if row.untaken() {
-            return Ok(Some(WAITING));
+            return Ok(Some(EDIT_WAITS));
         }
         let conn = self.core.conn()?;
         for queued in row.writes.queued.iter().filter(|queued| !queued.default) {
             let verdict = crate::store::queued_write(&conn, &queued.id)?.map(|row| row.verdict);
             match verdict {
                 Some(None | Some(Verdict::Blocked | Verdict::Dead)) => {
-                    return Ok(Some(WAITING));
+                    return Ok(Some(EDIT_WAITS));
                 }
                 Some(Some(Verdict::Refused)) => return Ok(Some(MENDING)),
                 Some(Some(Verdict::Accepted | Verdict::Merged | Verdict::Conflicted)) | None => {}

@@ -2212,7 +2212,7 @@ impl Folder {
     // A file renamed while its removal waits goes on waiting at its new path.
     fn follow_paused(&self, snapshot: &[state::Bound]) -> Result<()> {
         let conn = self.core.conn()?;
-        let mut paused = state::paused(&conn, state::Removal::Pull)?;
+        let mut paused = state::unanswered(&conn, state::Removal::Pull)?;
         if paused.is_empty() {
             return Ok(());
         }
@@ -2234,7 +2234,6 @@ impl Folder {
         let mut incomplete = scan.incomplete;
         let mut carriers: Option<Carriers> = None;
         let mut uncarried = 0;
-        let mut unreached = HashSet::new();
         let volumes = std::mem::take(&mut scan.walked.volumes);
         // Before a place is looked at, which can add a volume that the walk passed over.
         let walked = volumes.ids();
@@ -2299,7 +2298,6 @@ impl Folder {
                     self.let_go_copy_asked(&bound, Letting::Sweep, true)?;
                 }
                 scan.report.unreached += 1;
-                unreached.insert(path);
                 continue;
             }
             if present.contains(&item_id) {
@@ -2410,7 +2408,7 @@ impl Folder {
         if !incomplete && self.root_gone().is_none() {
             scan.report.swept = true;
             if scan.journal == Journal::Sweep {
-                scan.walk_again = !self.sweep_journal(scan, peers, &unreached)?;
+                scan.walk_again = !self.sweep_journal(scan, peers)?;
             }
         } else {
             self.note_kept_look_passed()?;
@@ -4082,12 +4080,7 @@ impl Folder {
         Ok(())
     }
 
-    fn sweep_journal(
-        &self,
-        scan: &mut ScanState,
-        peers: &Peers<'_>,
-        unreached: &HashSet<String>,
-    ) -> Result<bool> {
+    fn sweep_journal(&self, scan: &mut ScanState, peers: &Peers<'_>) -> Result<bool> {
         let (settings, full, report) = (&scan.settings, scan.full, &mut scan.report);
         let waits = |row: &state::Journaled| {
             scan.waits
@@ -4098,7 +4091,7 @@ impl Folder {
             (
                 state::journaled(&conn)?,
                 state::items_binned_or_gone_while_missing(&conn)?,
-                state::paused(&conn, state::Removal::Disk)?,
+                state::unanswered(&conn, state::Removal::Disk)?,
                 state::bound_count(&conn)?,
             )
         };
@@ -4116,7 +4109,7 @@ impl Folder {
             let mut paths: BTreeSet<&str> = standing
                 .iter()
                 .map(String::as_str)
-                .filter(|path| missing.contains(path) || unreached.contains(*path))
+                .filter(|path| missing.contains(path))
                 .collect();
             let removed = journaled.iter().filter(|row| !waits(row)).count();
             if !paths.is_empty() || settings.removal_threshold.exceeded(removed, of) {

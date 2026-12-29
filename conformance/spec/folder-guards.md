@@ -266,19 +266,27 @@ When owned files in a directory eligible for removal after their items depart ex
 
 ### `folder-guards/removal-pause-stands`
 
-While a removal is paused, a device MUST keep each of its files paused, however few are left, until a person confirms or restores the removal, `folder-files/missing-file-link-held` holds the file, or nothing is left to decide for it: a file gone from the directory is back, at its path or under another name, or its item is in the bin or purged; or a file whose item left elsewhere is gone, or that item is back in the folder.
+While a removal is paused, a device MUST keep each of its files paused, however few are left and whatever `removal_threshold` is then set to, until a person confirms or restores the removal, `folder-files/missing-file-link-held` holds the file, or nothing is left to decide for it: the folder no longer takes its path; a file gone from the directory is back, at its path or under another name, or its item is in the bin or purged; or a file whose item left elsewhere is gone, is kept because the person changed it or an edit of it was refused while none waits to be sent, or that item is back in the folder.
 
-**Reason:** the person has been asked, so what is left of the question waits for the answer. Files copied back from a backup arrive one after another, and a restore that stops part way has marked only some of them: a count made anew at each pass would let the rest go once few enough were left. Raising `removal_threshold` is no answer either.
+**Reason:** the person has been asked, so what is left of the question waits for the answer. Files copied back from a backup arrive one after another, and a restore that stops part way has marked only some of them: a count made anew at each pass would let the rest go once few enough were left. The threshold belongs to the folder, so raising it for one computer would otherwise send a mistaken removal that waits on another.
 
-**Tests:** `device/folders-contract-b.test.ts › keeps what is left of a paused removal paused while its files are put back in two parts, and ends the pause with the last of them`, `› keeps what is left of a paused pull removal paused while its items come back`, `device/folders.test.ts › keeps a restore's missing files out of the bin when it stops between two of them, and writes them when run again`.
+**Tests:** `device/folders-contract-b.test.ts › keeps what is left of a paused removal paused while its files are put back in two parts, and ends the pause with the last of them`, `› keeps what is left of a paused pull removal paused while its items come back`, `› lets go of a file edited here that a paused pull removal holds, once its edit is sent`, `device/folders.test.ts › keeps a restore's missing files out of the bin when it stops between two of them %s, and writes them when run again`.
 
 ### `folder-guards/removal-pause-joins`
 
-While a removal is paused, a device MUST pause with it each file that a pass would otherwise delete or take away for the same reason, however few.
+While a removal is paused and no person has answered it, a device MUST pause with it each file that a pass would otherwise delete or take away for the same reason, however few.
 
 **Reason:** nothing leaves while a removal waits, and one answer settles all of it.
 
 **Tests:** `device/folders-contract-b.test.ts › keeps what is left of a paused removal paused while its files are put back in two parts, and ends the pause with the last of them`, `› keeps what is left of a paused pull removal paused while its items come back`.
+
+### `folder-guards/confirm-left-judged-anew`
+
+When a pass that can decide a file runs after a confirm that kept the file's removal paused, a device MUST judge the file with the rest of what that pass removes, as `folder-guards/removal-threshold` says while no removal is paused.
+
+**Reason:** the person has answered, so what the confirm could not decide is no open question, and a file deleted later does not wait for it.
+
+**Tests:** `device/folders-contract-b.test.ts › judges what a confirm could not decide anew, and holds no later deletion for it`, `device/folders-one-mac-gone-folders.test.ts › keeps a confirmed removal held as unsure while the file's own directory cannot be read`.
 
 ### `folder-guards/confirm-moves-first`
 
@@ -368,7 +376,7 @@ If a paused disk removal is confirmed while part of the directory cannot be read
 
 If a paused disk removal is confirmed before the device has found a missing file missing for the rename grace, then a device MUST keep that file's removal paused and report the file in `unsure`, whether or not the file's path can be read.
 
-**Reason:** a confirm decides each file as the sweep past the grace would (`folder-files/delete-grace`), and inside the grace a move into another folder may not have been read there yet. A path that cannot be read gives no more reason to decide the file early. A pass that cannot read the path does not count toward the grace, because the file may have come back and gone again unseen (`folder-files/missing-file-held-unread-pass`), so a second confirm while the path still cannot be read keeps the removal paused too. A later confirm decides it once the grace is over.
+**Reason:** a confirm decides each file as the sweep past the grace would (`folder-files/delete-grace`), and inside the grace a move into another folder may not have been read there yet. A path that cannot be read gives no more reason to decide the file early. A pass that cannot read the path does not count toward the grace, because the file may have come back and gone again unseen (`folder-files/missing-file-held-unread-pass`), so a second confirm while the path still cannot be read keeps the removal paused too. A later confirm or scan decides it once the grace is over.
 
 **Tests:** `device/folders-one-mac-gone-folders.test.ts › keeps a removal confirmed inside the rename grace paused, and lets it go once the grace is over`, `device/folders-one-mac-gone-folders.test.ts › keeps a confirmed removal paused inside the rename grace while the file's own directory cannot be read`.
 
