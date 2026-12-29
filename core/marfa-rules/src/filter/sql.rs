@@ -228,11 +228,11 @@ fn beside<S: Sink>(
     } else {
         turns.get(1..).unwrap_or_default()
     };
-    for pair in pairs.chunks_exact(2) {
+    for [from, to] in pairs.as_chunks::<2>().0 {
         out.push(" AND (");
-        compared(out, " < ", pair[0]);
+        compared(out, " < ", *from);
         out.push(" OR ");
-        compared(out, " >= ", pair[1]);
+        compared(out, " >= ", *to);
         out.push(")");
     }
 }
