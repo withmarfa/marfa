@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 
 use super::plan::{self, Act, Asked, Gate};
 use super::{
-    Door, Item, Keys, Writer, addresses, check_links, extension_documents_text, extension_text,
-    extensions_text, metadata_for, metadata_of, name_of, not_found, rows, shown_of, summary_of,
-    with_blocks,
+    Door, HostNames, Item, Keys, Writer, addresses, check_links, extension_documents_text,
+    extension_text, extensions_text, metadata_for, metadata_of, name_of, not_found, rows, shown_of,
+    summary_of, with_blocks,
 };
 use crate::app::App;
 use crate::app::access::reach::Demand;
@@ -47,6 +47,7 @@ pub(crate) struct Reader<'a, 'c> {
     pub read_only: ReadOnly,
     pub cursors: Secret,
     pub links: crate::app::item_links::Links,
+    host_names: HostNames,
     faults: &'a Faults,
     certified: bool,
 }
@@ -120,6 +121,7 @@ where
             read_only,
             cursors,
             links,
+            host_names: HostNames::default(),
             faults: &faults,
             certified: demand.is_some(),
         })
@@ -175,6 +177,7 @@ impl<'a, 'c> Reader<'a, 'c> {
             read_only: self.read_only.clone(),
             cursors: self.cursors.clone(),
             links: self.links.clone(),
+            host_names: HostNames::default(),
             faults: self.faults,
             certified: false,
         }
@@ -206,7 +209,7 @@ impl<'a, 'c> Reader<'a, 'c> {
     }
 
     fn with_display(&self, mut text: String, row: &Item) -> Result<String> {
-        let shown = shown_of(self.tx, &self.catalog, row, &|type_id| {
+        let shown = shown_of(self.tx, &self.catalog, row, &self.host_names, &|type_id| {
             self.caller.may_name_host(type_id)
         })?;
         let display = json!({ "name": shown.name, "preview": shown.preview });
@@ -888,9 +891,10 @@ pub async fn captions(
             if super::is_hidden(&row.type_id) || !read.caller.may_read_type(&row.type_id) {
                 continue;
             }
-            let shown = super::shown_of(read.tx, &read.catalog, &row, &|type_id| {
-                read.caller.may_read_type(type_id)
-            })?;
+            let shown =
+                super::shown_of(read.tx, &read.catalog, &row, &read.host_names, &|type_id| {
+                    read.caller.may_read_type(type_id)
+                })?;
             found.insert(
                 id,
                 Caption {
@@ -1130,9 +1134,15 @@ impl<'a, 'c> Reader<'a, 'c> {
                             &row.source,
                         )
                         && (q.is_empty()
-                            || name_of(self.tx, &self.catalog, &row, &self.caller)?
-                                .to_lowercase()
-                                .contains(&q));
+                            || name_of(
+                                self.tx,
+                                &self.catalog,
+                                &row,
+                                &self.caller,
+                                &self.host_names,
+                            )?
+                            .to_lowercase()
+                            .contains(&q));
                     if !listed {
                         return Ok(true);
                     }
@@ -1177,8 +1187,14 @@ impl Reader<'_, '_> {
         let data = page
             .iter()
             .map(|row| {
-                let mut summary =
-                    summary_of(self.tx, &self.catalog, row, &self.links, &self.caller)?;
+                let mut summary = summary_of(
+                    self.tx,
+                    &self.catalog,
+                    row,
+                    &self.links,
+                    &self.caller,
+                    &self.host_names,
+                )?;
                 summary["state"] = json!(row.state);
                 Ok(summary)
             })
@@ -1259,7 +1275,14 @@ pub fn counts_of_types(
 pub async fn summaries(app: &App, caller: &Caller, listing: Listing) -> Result<String> {
     reading(app, caller, move |read| {
         let (data, next) = read.named_page(listing, false, |row| {
-            summary_of(read.tx, &read.catalog, row, &read.links, &read.caller)
+            summary_of(
+                read.tx,
+                &read.catalog,
+                row,
+                &read.links,
+                &read.caller,
+                &read.host_names,
+            )
         })?;
         Ok(json!({ "data": data, "next_cursor": next }).to_string())
     })
@@ -1280,7 +1303,14 @@ pub async fn bin(app: &App, caller: &Caller, listing: Listing) -> Result<String>
     let retention_days = app.settings.live().get(TRASH_RETENTION_DAYS);
     reading(app, caller, move |read| {
         let (data, next) = read.named_page(listing, true, |row| {
-            let mut summary = summary_of(read.tx, &read.catalog, row, &read.links, &read.caller)?;
+            let mut summary = summary_of(
+                read.tx,
+                &read.catalog,
+                row,
+                &read.links,
+                &read.caller,
+                &read.host_names,
+            )?;
             summary["trashed_at"] = json!(row.trashed_at);
             summary["trashed_by"] = json!(row.trashed_by);
             summary["eligible_for_deletion_at"] =
@@ -1423,7 +1453,8 @@ pub async fn purge_preview(app: &App, caller: &Caller, choosing: Choosing) -> Re
         for (going, holding) in plan.purging.iter().zip(&holdings) {
             let item = &going.item;
             if shows(item) {
-                let shown = super::shown_of(read.tx, &read.catalog, item, &readable)?;
+                let shown =
+                    super::shown_of(read.tx, &read.catalog, item, &read.host_names, &readable)?;
                 preview.items.push(Going {
                     id: item.id.clone(),
                     type_id: item.type_id.clone(),

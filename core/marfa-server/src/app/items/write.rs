@@ -27,8 +27,8 @@ use super::plan::{
 };
 use super::rows::{self, Landed, Moved, NewRow};
 use super::{
-    Item, Keys, Selected, Snapshot, Writer, check_keys, link_in, metadata_for, metadata_text,
-    not_found, parsed, summary_of, title_key,
+    HostNames, Item, Keys, Selected, Snapshot, Writer, check_keys, link_in, metadata_for,
+    metadata_text, not_found, parsed, summary_of, title_key,
 };
 use crate::app::App;
 use crate::app::access::{Caller, Level, Permission};
@@ -3187,6 +3187,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             &row,
             &self.unit.links,
             self.caller(),
+            &HostNames::default(),
         )?;
         if row.version != version {
             let conflict = Done {
