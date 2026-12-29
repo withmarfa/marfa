@@ -273,7 +273,7 @@ pub(crate) fn groups(
 ) -> Result<Value> {
     let mut body = body.clone();
     if !body.contains_key("time_zone")
-        && let Some(name) = crate::zone::device_zone_name()
+        && let Some(name) = crate::zone::nearest_zone_name()
     {
         body.insert("time_zone".into(), Value::String(name));
     }

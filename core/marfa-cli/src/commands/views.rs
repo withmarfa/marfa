@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 use serde_json::{Map, Value, json};
 
-use super::items::IdempotencyArgs;
-use super::{PageArgs, asked_or_own_zone, object, read_text};
+use super::items::{self, IdempotencyArgs};
+use super::{PageArgs, asked_or_own_zone, filter_zone, object, read_text};
 use crate::error::CliError;
 use crate::output::Printer;
 use crate::remote::Remote;
@@ -42,7 +42,9 @@ pub enum ViewsCommand {
         /// An IANA time zone, such as `Europe/Paris`, for dates relative to
         /// today in the view's filter, such as `today-7`. This computer's own
         /// zone if not given, not UTC, so a script that needs the same day
-        /// everywhere names one, such as `--time-zone UTC`.
+        /// everywhere names one, such as `--time-zone UTC`. With `--cursor`,
+        /// name the zone the first page was read in if this computer's zone
+        /// has changed since.
         #[arg(long, value_name = "ZONE")]
         time_zone: Option<String>,
         #[command(flatten)]
@@ -185,18 +187,32 @@ pub fn get_request(id: &str) -> Request {
 pub fn items_request(
     id: &str,
     include: &[String],
-    time_zone: Option<&str>,
+    time_zone: Option<String>,
     page: &PageArgs,
 ) -> Request {
     Request::get(&["views", id, "items"])
         .query_list("include", include)
-        .query_opt("time_zone", asked_or_own_zone(time_zone))
+        .query_opt("time_zone", time_zone)
         .query_opt("limit", page.limit.map(|limit| limit.to_string()))
         .query_opt("cursor", page.cursor.clone())
 }
 
-pub fn groups_request(id: &str, time_zone: Option<&str>) -> Request {
-    Request::get(&["views", id, "groups"]).query_opt("time_zone", asked_or_own_zone(time_zone))
+pub fn groups_request(id: &str, time_zone: Option<&str>) -> Result<Request, CliError> {
+    Ok(Request::get(&["views", id, "groups"]).query("time_zone", asked_or_own_zone(time_zone)?))
+}
+
+/// The zone a read of a view's items sends, by [`filter_zone`]'s rule for the filter the view holds.
+pub fn items_zone(
+    id: &str,
+    asked: Option<&str>,
+    remote: &Remote,
+) -> Result<Option<String>, CliError> {
+    if let Some(zone) = asked {
+        return Ok(Some(zone.to_string()));
+    }
+    let view = remote.json(&items::get_request(id, &[]))?;
+    let filter = view.pointer("/item/properties/query/filter");
+    filter_zone(None, filter.and_then(Value::as_str))
 }
 
 pub fn run(command: ViewsCommand, remote: &Remote, out: &Printer) -> Result<(), CliError> {
@@ -209,9 +225,12 @@ pub fn run(command: ViewsCommand, remote: &Remote, out: &Printer) -> Result<(), 
             include,
             time_zone,
             page,
-        } => items_request(id, include, time_zone.as_deref(), page),
+        } => {
+            let zone = items_zone(id, time_zone.as_deref(), remote)?;
+            items_request(id, include, zone, page)
+        }
         ViewsCommand::Get { id } => get_request(id),
-        ViewsCommand::Groups { id, time_zone } => groups_request(id, time_zone.as_deref()),
+        ViewsCommand::Groups { id, time_zone } => groups_request(id, time_zone.as_deref())?,
     };
     let all = matches!(&command, ViewsCommand::Items { page, .. } if page.all);
     let answer = remote.pages(&request, all)?;

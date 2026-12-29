@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { generateId } from "../../generators/items.js";
 import { dateIn, firstDate } from "../../utils/relative-dates.js";
-import { answers } from "../../device/marfa-answers.js";
-import { ScriptedServer } from "../../device/scripted-server.js";
+import { answers, wireItem } from "../../device/marfa-answers.js";
+import {
+  ScriptedServer,
+  type RecordedRequest,
+} from "../../device/scripted-server.js";
 import { cleanup, trackItem, trackType, trackView } from "../../utils/setup.js";
 import { cliContext, unique } from "./harness.js";
 import type { Cli, CliContext, ItemEnvelope } from "./harness.js";
@@ -163,6 +167,10 @@ it("groups rows by the day in the machine's own zone, and in the zone the comman
   expect(await days(ahead!, "--time-zone", "UTC")).toEqual(["2031-06-15"]);
 });
 
+const zoneSent = (request: RecordedRequest): string | undefined =>
+  request.query.get("time_zone") ??
+  /"time_zone":"([^"]*)"/.exec(request.body)?.[1];
+
 it("sends no time zone where nothing it sends counts from today", async () => {
   const [zone] = ZONES;
   const server = await ScriptedServer.start();
@@ -186,11 +194,7 @@ it("sends no time zone where nothing it sends counts from today", async () => {
         await cli.run([...command, ...filter]);
         const requests = server.requests.slice(before);
         expect(requests.length, command.join(" ")).toBeGreaterThan(0);
-        return requests.map(
-          (request) =>
-            request.query.get("time_zone") ??
-            /"time_zone":"([^"]*)"/.exec(request.body)?.[1],
-        );
+        return requests.map(zoneSent);
       };
       // The witness: the same command sends the zone once its filter needs one.
       expect(await sent(FILTER), command.join(" ")).toContain(zone);
@@ -206,5 +210,101 @@ it("sends no time zone where nothing it sends counts from today", async () => {
     }
   } finally {
     await server.stop();
+  }
+});
+
+it("reads a view before its items or an export of them, and sends a time zone only where its filter counts from today", async () => {
+  const [zone] = ZONES;
+  const server = await ScriptedServer.start();
+  const refused = answers.validation("filter", "refused");
+  const id = generateId();
+  let filter: string | undefined;
+  server.answer("GET", `/items/${id}`, () =>
+    answers.updated(
+      wireItem({
+        id,
+        type: "system.view",
+        properties: { title: "Due", query: filter ? { filter } : {} },
+      }),
+    ),
+  );
+  server.answer("GET", `/views/${id}/items`, refused);
+  server.answer("POST", "/transfers", refused);
+  try {
+    const cli = c.cli.at(server.url).withEnv({ TZ: zone });
+    const commands: [string, (view: string) => string[]][] = [
+      [`/views/${id}/items`, (view) => ["views", "items", view]],
+      [
+        "/transfers",
+        (view) => ["items", "export", "--view", view, "--format", "json"],
+      ],
+    ];
+    for (const [door, command] of commands) {
+      const sent = async (...at: string[]): Promise<RecordedRequest[]> => {
+        const before = server.requests.length;
+        await cli.run([...command(id), ...at]);
+        return server.requests.slice(before);
+      };
+      for (const [held, own] of [
+        ["properties.when eq today", zone],
+        ['properties.when eq "2031-06-15"', undefined],
+        [undefined, undefined],
+      ] as const) {
+        filter = held;
+        const requests = await sent();
+        const read = requests.findIndex(
+          (request) => request.pathname === `/items/${id}`,
+        );
+        const asked = requests.findIndex(
+          (request) => request.pathname === door,
+        );
+        expect(read, `${door} ${held}`).toBeGreaterThanOrEqual(0);
+        expect(asked, `${door} ${held}`).toBeGreaterThan(read);
+        expect(zoneSent(requests[asked]!), `${door} ${held}`).toBe(own);
+      }
+      const named = await sent("--time-zone", ZONES[1]!);
+      expect(
+        named.map((request) => [request.pathname, zoneSent(request)]),
+      ).toEqual([[door, ZONES[1]]]);
+
+      const missing = generateId();
+      const refusal = await c.cli.refused(command(missing));
+      expect(refusal.code, door).toBe(1);
+      expect(refusal.envelope.error.server, door).toMatchObject({
+        status: 404,
+        code: "item_not_found",
+      });
+    }
+  } finally {
+    await server.stop();
+  }
+});
+
+it("sends UTC for a rule in TZ that stays there, and refuses any other rule where it would send a zone", async () => {
+  await readsToday(c.cli.withEnv({ TZ: "UTC0" }), "UTC");
+  const groups = ["rows", "groups", generateId(), "visits", "--group"];
+  for (const TZ of ["EST5", "CET-1CEST,M3.5.0,M10.5.0/3"]) {
+    const ruled = c.cli.withEnv({ TZ });
+    for (const command of [
+      ["items", "list", "--tag", tag, ...FILTER],
+      ["search", tag, ...FILTER],
+      ["items", "bulk-action", "tags", "--add", "never", ...FILTER],
+      ["items", "export", "--type", "core.note", ...FILTER],
+      ["items", "export", "--view", view],
+      ["views", "items", view],
+      ["views", "groups", view],
+      [...groups, "values.at:day"],
+    ]) {
+      const refusal = await ruled.refused(command);
+      expect(refusal.code, `${TZ} ${command.join(" ")}`).toBe(2);
+      expect(refusal.envelope.error.code).toBe("usage");
+      expect(refusal.envelope.error.message).toContain("--time-zone");
+    }
+    // The witness: the same rule stands in the way of nothing that needs no zone.
+    const page = await ruled.json<{ data: Row[] }>([
+      ...["items", "list", "--tag", tag],
+    ]);
+    expect(page.data).toHaveLength(5);
+    await readsToday(ruled, "UTC", ["--time-zone", "UTC"]);
   }
 });

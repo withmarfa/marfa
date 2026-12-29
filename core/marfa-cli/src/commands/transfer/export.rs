@@ -8,7 +8,8 @@ use super::args::{ExportOptions, ItemsExportArgs, RowsExportArgs, export_format,
 use super::download::{Sink, download};
 use super::poll::{self, Sent};
 use super::show::counted;
-use crate::commands::{asked_or_own_zone, filter_zone};
+use crate::commands::filter_zone;
+use crate::commands::views::items_zone;
 use crate::error::CliError;
 use crate::interrupt;
 use crate::output::{Printer, printable};
@@ -263,8 +264,8 @@ pub fn items_export(args: ItemsExportArgs, remote: &Remote, out: &Printer) -> Re
     }
     let asked = args.time_zone.as_deref();
     let zone = match &args.view {
-        Some(_) => asked_or_own_zone(asked),
-        None => filter_zone(asked, args.filter.as_deref()),
+        Some(view) => items_zone(view, asked, remote)?,
+        None => filter_zone(asked, args.filter.as_deref())?,
     };
     let mut export = Map::new();
     export.insert(

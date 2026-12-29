@@ -2088,7 +2088,7 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                     filter,
                 } => core.table_totals(&item, &table, filter.as_deref())?,
                 DeviceRowsCommand::Groups(args) => {
-                    core.table_groups(&args.item, &args.table, &args.body())?
+                    core.table_groups(&args.item, &args.table, &args.body(args.time_zone.clone()))?
                 }
                 DeviceRowsCommand::Write { .. } | DeviceRowsCommand::Undo { .. } => {
                     return Err(CliError::Invalid("a row write is not a read".into()));

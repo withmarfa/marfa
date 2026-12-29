@@ -1162,6 +1162,8 @@ fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
                 "export",
                 "--view",
                 "01900000-0000-7000-8000-0000000000aa",
+                "--time-zone",
+                "Europe/London",
                 "--output",
                 &output,
                 "--format",

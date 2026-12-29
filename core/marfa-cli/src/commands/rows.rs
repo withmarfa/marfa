@@ -206,7 +206,7 @@ pub struct GroupsArgs {
 }
 
 impl GroupsArgs {
-    pub fn body(&self) -> Map<String, Value> {
+    pub fn body(&self, time_zone: Option<String>) -> Map<String, Value> {
         let group: Vec<Value> = self
             .groups
             .iter()
@@ -218,19 +218,18 @@ impl GroupsArgs {
         let mut body = Map::new();
         body.insert("group".into(), Value::Array(group));
         insert_opt(&mut body, "filter", self.filter.clone());
-        insert_opt(
-            &mut body,
-            "time_zone",
-            asked_or_own_zone(self.time_zone.as_deref()),
-        );
+        insert_opt(&mut body, "time_zone", time_zone);
         body
     }
 }
 
-pub fn groups_request(args: &GroupsArgs) -> Request {
-    Request::post(&["items", &args.item, "tables", &args.table, "groups"])
-        .json(Value::Object(args.body()))
-        .reading()
+pub fn groups_request(args: &GroupsArgs) -> Result<Request, CliError> {
+    let time_zone = asked_or_own_zone(args.time_zone.as_deref())?;
+    Ok(
+        Request::post(&["items", &args.item, "tables", &args.table, "groups"])
+            .json(Value::Object(args.body(Some(time_zone))))
+            .reading(),
+    )
 }
 
 pub fn list_request(args: &ListArgs) -> Request {
@@ -406,7 +405,7 @@ pub fn run(command: RowsCommand, remote: &Remote, out: &Printer) -> Result<(), C
             table,
             filter,
         } => totals_request(item, table, filter.as_deref()),
-        RowsCommand::Groups(args) => groups_request(args),
+        RowsCommand::Groups(args) => groups_request(args)?,
         RowsCommand::Batches { item, table, page } => batches_request(item, table, page),
         RowsCommand::Undo {
             item,

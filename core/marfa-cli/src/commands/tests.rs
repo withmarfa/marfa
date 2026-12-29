@@ -244,7 +244,7 @@ fn an_item_history_pages_by_limit_and_cursor() {
     assert_eq!(query(&paged, "limit").as_deref(), Some("2"));
     assert_eq!(query(&paged, "cursor").as_deref(), Some("next"));
 
-    let grouped = views::groups_request("v1", Some("Europe/Paris"));
+    let grouped = views::groups_request("v1", Some("Europe/Paris")).unwrap();
     assert_eq!(grouped.method, Method::Get);
     assert_eq!(grouped.path(), "/views/v1/groups");
     assert_eq!(
@@ -289,18 +289,55 @@ fn a_read_that_names_no_zone_sends_the_machines_own_where_it_counts_from_today()
             "{filter:?}"
         );
     }
-    let listed = views::items_request("v1", &[], None, &PageArgs::default());
-    assert_eq!(query(&listed, "time_zone").as_deref(), own);
-    let grouped = views::groups_request("v1", None);
+    let grouped = views::groups_request("v1", None).unwrap();
     assert_eq!(query(&grouped, "time_zone").as_deref(), own);
-    let rows = rows::groups_request(&rows::GroupsArgs {
+    let rows = rows::groups_request(&by_day(None)).unwrap();
+    assert_eq!(body(&rows)["time_zone"].as_str(), own);
+}
+
+fn by_day(time_zone: Option<&str>) -> rows::GroupsArgs {
+    rows::GroupsArgs {
         item: "i".into(),
         table: "lines".into(),
         groups: vec!["values.spent_at:day".into()],
         filter: None,
-        time_zone: None,
-    });
-    assert_eq!(body(&rows)["time_zone"].as_str(), own);
+        time_zone: time_zone.map(str::to_string),
+    }
+}
+
+#[test]
+fn a_zone_with_no_name_is_a_usage_error_only_where_a_request_needs_one() {
+    let relative = Some("updated_at gt today-7");
+    // SAFETY: One process for each test, so nothing else reads the environment.
+    unsafe { std::env::set_var("TZ", "UTC0") };
+    assert_eq!(
+        super::filter_zone(None, relative).unwrap().as_deref(),
+        Some("UTC")
+    );
+    for rule in ["EST5", "CET-1CEST,M3.5.0,M10.5.0/3"] {
+        // SAFETY: One process for each test, so nothing else reads the environment.
+        unsafe { std::env::set_var("TZ", rule) };
+        for refused in [
+            super::filter_zone(None, relative).map(|_| ()),
+            views::groups_request("v1", None).map(|_| ()),
+            rows::groups_request(&by_day(None)).map(|_| ()),
+        ] {
+            let refused = refused.unwrap_err();
+            assert!(matches!(refused, CliError::Usage(_)), "{rule}: {refused:?}");
+            assert!(refused.to_string().contains("--time-zone"), "{refused}");
+        }
+        assert_eq!(
+            super::filter_zone(None, Some("tags exists")).unwrap(),
+            None,
+            "{rule}"
+        );
+        let paris = Some("Europe/Paris");
+        assert_eq!(
+            super::filter_zone(paris, relative).unwrap().as_deref(),
+            paris
+        );
+        assert!(rows::groups_request(&by_day(paris)).is_ok(), "{rule}");
+    }
 }
 
 #[test]
@@ -749,7 +786,8 @@ fn tables_and_rows_are_reached_at_their_doors() {
         groups: vec!["values.kind".into(), "values.spent_at:month".into()],
         filter: Some("values.amount gt 1".into()),
         time_zone: Some("Europe/London".into()),
-    });
+    })
+    .unwrap();
     assert_eq!(groups.method, Method::Post);
     assert_eq!(groups.path(), "/items/i/tables/lines/groups");
     assert!(!groups.writes, "a read of groups announces no write");
@@ -1742,7 +1780,7 @@ fn a_view_takes_its_settings_from_json_and_flags_and_refuses_one_given_twice() {
     let paged = views::items_request(
         "v1",
         &["display".into()],
-        Some("Europe/Paris"),
+        Some("Europe/Paris".into()),
         &PageArgs {
             all: false,
             limit: Some(5),

@@ -665,7 +665,7 @@ marfa items list [OPTIONS]
 | `--tier <TIER>` | One tier, or `all`. One of `library`, `feed`, `all`. |
 | `--tag <TAG>` | Items must carry every tag given. |
 | `--filter <FILTER>` | A property filter in the server's filter grammar. |
-| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`. This computer's own zone if not given, not UTC, so a script that needs the same day everywhere names one, such as `--time-zone UTC`. |
+| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`. This computer's own zone if not given, not UTC, so a script that needs the same day everywhere names one, such as `--time-zone UTC`. With `--cursor`, name the zone the first page was read in if this computer's zone has changed since. |
 | `--sort <SORT>` | The field to order by: `created-at` (the server's default), `updated-at`, `occurred-at`, `last-activity-at` or `properties.<name>`. |
 | `--direction <DIRECTION>` | `asc` or `desc`; the server's default is newest first. One of `asc`, `desc`. |
 | `--occurred-after <TIME>` | Exclusive lower bound on the item's own time, RFC 3339. |
@@ -2264,7 +2264,7 @@ marfa search [OPTIONS] <QUERY>
 | `--tier <TIER>` | One tier, or `all`. One of `library`, `feed`, `all`. |
 | `--tag <TAG>` | Hits must carry every tag given. |
 | `--filter <FILTER>` | A property filter in the server's filter grammar. |
-| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`. This computer's own zone if not given, not UTC, so a script that needs the same day everywhere names one, such as `--time-zone UTC`. |
+| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the filter, such as `today-7`. This computer's own zone if not given, not UTC, so a script that needs the same day everywhere names one, such as `--time-zone UTC`. With `--cursor`, name the zone the first page was read in if this computer's zone has changed since. |
 | `--occurred-after <TIME>` | Exclusive lower bound on the item's own time, RFC 3339. |
 | `--occurred-before <TIME>` | Exclusive upper bound on the item's own time, RFC 3339. |
 | `--updated-after <TIME>` | Inclusive lower bound on the modification time, RFC 3339. |
@@ -3226,7 +3226,7 @@ marfa views items [OPTIONS] <ID>
 | Option | Description |
 | --- | --- |
 | `--include <NAME>` | Extra to add to each item: `display`, its name and preview. |
-| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the view's filter, such as `today-7`. This computer's own zone if not given, not UTC, so a script that needs the same day everywhere names one, such as `--time-zone UTC`. |
+| `--time-zone <ZONE>` | An IANA time zone, such as `Europe/Paris`, for dates relative to today in the view's filter, such as `today-7`. This computer's own zone if not given, not UTC, so a script that needs the same day everywhere names one, such as `--time-zone UTC`. With `--cursor`, name the zone the first page was read in if this computer's zone has changed since. |
 | `--limit <LIMIT>` | How many at most. |
 | `--cursor <CURSOR>` | The cursor the previous page answered with. |
 | `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |

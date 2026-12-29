@@ -69,6 +69,11 @@ impl Zone {
         self.zone.iana_name()
     }
 
+    /// Whether the clocks always read UTC, as the rule `UTC0` in `TZ` sets them under no name.
+    pub fn is_utc(&self) -> bool {
+        self.wall_of(0) == 0 && self.zone.following(Timestamp::MIN).next().is_none()
+    }
+
     pub fn from_time_zone(zone: TimeZone) -> Zone {
         let fixed = zone
             .to_fixed_offset()

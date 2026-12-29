@@ -1594,7 +1594,7 @@ When `marfa items list`, `marfa items bulk-action`, `marfa search`, `marfa views
 
 ### `cli/time-zone-own`
 
-When `marfa views items`, `marfa views groups`, `marfa rows groups` or `marfa items export --view` is given no `--time-zone`, the CLI MUST send the IANA time zone of the machine it runs on, where the machine names one, and not leave the operation to its default of UTC.
+When `marfa views groups` or `marfa rows groups` is given no `--time-zone`, the CLI MUST send the IANA time zone of the machine it runs on, and not leave the operation to its default of UTC.
 
 **Reason:** today is the reader's (`search-and-filters/relative-time-zone`), and the reader is at this terminal. `TZ` sets the machine's zone for one command, and `marfa device` reads in the same zone (`device/relative-date-zone`).
 
@@ -1602,19 +1602,39 @@ When `marfa views items`, `marfa views groups`, `marfa rows groups` or `marfa it
 
 ### `cli/time-zone-own-filter`
 
-When `marfa items list`, `marfa items bulk-action`, `marfa items export` or `marfa search` is given a `--filter` that holds a relative date (`search-and-filters/relative-form`) and no `--time-zone`, the CLI MUST send the IANA time zone of the machine it runs on, where the machine names one, and not leave the operation to its default of UTC.
+When `marfa items list`, `marfa items bulk-action`, `marfa items export` or `marfa search` is given a `--filter` that holds a relative date (`search-and-filters/relative-form`), or `marfa views items` or `marfa items export --view` a view whose `query.filter` holds one, and no `--time-zone`, the CLI MUST send the IANA time zone of the machine it runs on, and not leave the operation to its default of UTC.
 
 **Reason:** at 20:00 in New York it is already tomorrow in UTC, so a bulk action on what is due before today would take what is due today.
 
-**Tests:** `cli/time-zone.test.ts › counts from today in the machine's own zone where no command names one`.
+**Tests:** `cli/time-zone.test.ts › counts from today in the machine's own zone where no command names one`, `› reads a view before its items or an export of them, and sends a time zone only where its filter counts from today`.
 
 ### `cli/time-zone-left-out`
 
-When `marfa items list`, `marfa items bulk-action`, `marfa items export` or `marfa search` is given no `--time-zone` and no `--filter` that holds a relative date, and an export names no `--view`, the CLI MUST send no `time_zone`.
+When `marfa items list`, `marfa items bulk-action`, `marfa items export`, `marfa search` or `marfa views items` is given no `--time-zone`, and neither its `--filter` nor the `query.filter` of the view it names holds a relative date, the CLI MUST send no `time_zone`.
 
 **Reason:** the command then works with a server that does not know `time_zone`.
 
-**Tests:** `cli/time-zone.test.ts › sends no time zone where nothing it sends counts from today`.
+**Tests:** `cli/time-zone.test.ts › sends no time zone where nothing it sends counts from today`, `› reads a view before its items or an export of them, and sends a time zone only where its filter counts from today`.
+
+### `cli/time-zone-view-refused`
+
+If the server refuses the read of a view that `marfa views items` or `marfa items export --view` makes to learn whether its filter holds a relative date, then the CLI MUST fail with that refusal.
+
+**Tests:** `cli/time-zone.test.ts › reads a view before its items or an export of them, and sends a time zone only where its filter counts from today`.
+
+### `cli/time-zone-rule-utc`
+
+Where `TZ` holds a rule that stays at UTC, such as `UTC0`, when a command sends the machine's time zone, the CLI MUST send `UTC`.
+
+**Tests:** `cli/time-zone.test.ts › sends UTC for a rule in TZ that stays there, and refuses any other rule where it would send a zone`.
+
+### `cli/time-zone-unnamed`
+
+If a command would send the machine's time zone and that zone has no IANA name, as with a rule in `TZ` such as `EST5`, then the CLI MUST exit 2 with `usage` and an error that names `--time-zone`, and not send the operation.
+
+**Reason:** the server takes a zone by its name. The zone the platform names is another one than the rule sets, so a bulk action would count from another day than the person at the terminal meant. A command that sends no zone still runs (`cli/time-zone-left-out`).
+
+**Tests:** `cli/time-zone.test.ts › sends UTC for a rule in TZ that stays there, and refuses any other rule where it would send a zone`.
 
 ## Terminal output
 

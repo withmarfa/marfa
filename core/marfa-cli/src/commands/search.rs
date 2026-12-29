@@ -36,7 +36,8 @@ pub struct SearchArgs {
     /// An IANA time zone, such as `Europe/Paris`, for dates relative to today
     /// in the filter, such as `today-7`. This computer's own zone if not
     /// given, not UTC, so a script that needs the same day everywhere names
-    /// one, such as `--time-zone UTC`.
+    /// one, such as `--time-zone UTC`. With `--cursor`, name the zone the first
+    /// page was read in if this computer's zone has changed since.
     #[arg(long, value_name = "ZONE")]
     pub time_zone: Option<String>,
     /// Exclusive lower bound on the item's own time, RFC 3339.
@@ -92,7 +93,7 @@ pub fn request(args: &SearchArgs) -> Result<Request, CliError> {
         .query_opt("filter", args.filter.clone())
         .query_opt(
             "time_zone",
-            filter_zone(args.time_zone.as_deref(), args.filter.as_deref()),
+            filter_zone(args.time_zone.as_deref(), args.filter.as_deref())?,
         )
         .query_opt("occurred_after", args.occurred_after.clone())
         .query_opt("occurred_before", args.occurred_before.clone())
