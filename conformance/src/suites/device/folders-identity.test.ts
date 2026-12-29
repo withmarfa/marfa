@@ -9,6 +9,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -2832,16 +2833,29 @@ describe("what a folder never does to a person's text", () => {
       ],
     });
     scriptFolderWrites(harness);
+    const began = Date.now();
     expect((await harness.folder.pull()).ok).toBe(true);
     const path = join(harness.dir, "Whole.md");
     expect(read(harness, "Whole.md")).toContain("as it was");
     const before = statSync(path).ino;
-    // A Finder tag, say, which only macOS keeps as an attribute.
-    const tags = process.platform === "darwin";
-    if (tags) execFileSync("xattr", ["-w", "com.example.kept", "yes", path]);
+    const onMac = process.platform === "darwin";
+    const created = new Date("2001-09-09T01:46:40Z");
+    if (onMac) {
+      expect(statSync(path).birthtimeMs).toBeGreaterThanOrEqual(began);
+      // A Finder tag, say, which only macOS keeps as an attribute.
+      execFileSync("xattr", ["-w", "com.example.kept", "yes", path]);
+      // APFS moves the creation date back with an earlier modification date.
+      utimesSync(path, created, created);
+      expect(statSync(path).birthtime).toEqual(created);
+    }
     expect((await harness.folder.push()).ok).toBe(true);
     expect(read(harness, "Whole.md")).toContain("changed elsewhere");
-    if (tags) {
+    if (onMac) {
+      expect(
+        statSync(path).birthtime,
+        "a rewrite gave the file a new creation date",
+      ).toEqual(created);
+      expect(statSync(path).mtimeMs).toBeGreaterThanOrEqual(began);
       expect(
         execFileSync("xattr", ["-p", "com.example.kept", path], {
           encoding: "utf8",

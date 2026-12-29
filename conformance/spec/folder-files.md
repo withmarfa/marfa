@@ -1318,6 +1318,14 @@ When a device replaces an existing file, a device MUST retain its supported exte
 
 **Tests:** `device/folders-identity.test.ts › writes a file whole beside it and renames it over, so a failed write leaves the old one`.
 
+### `folder-files/write-creation-date`
+
+When a device on macOS replaces an existing file whose birth time is after the Unix epoch, a device MUST keep the file's creation date where the file system can set one.
+
+**Reason:** Finder and other apps sort files by that date. A file with a birth time of zero or earlier has no identity a scan can use, so its replacement takes the current date.
+
+**Tests:** `device/folders-identity.test.ts › writes a file whole beside it and renames it over, so a failed write leaves the old one`.
+
 ### `folder-files/write-crash-no-edit`
 
 When a file write crashes before its new bytes land, a device MUST NOT send the previous file content as a user edit during recovery.
