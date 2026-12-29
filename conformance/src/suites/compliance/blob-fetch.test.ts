@@ -714,10 +714,17 @@ describe("the limits both doors share", () => {
           () => (finish.length === FETCHES_AT_ONCE ? true : undefined),
           context.signal,
         );
-        expect(refusal(await fetchFrom(door, url))).toEqual(notFetched("busy"));
         expect(toolError(await saveWith(tool, url))).toMatchObject({
           reason: "busy",
         });
+        // Each asks for a fetch, so together they spend the window's 30.
+        for (let n = FETCHES_AT_ONCE + 1; n < FETCHES_PER_WINDOW; n += 1) {
+          const asked = n % 2 === 0 ? url : "http://127.0.0.1/";
+          expect(refusal(await fetchFrom(door, asked))).toEqual(
+            notFetched("busy"),
+          );
+        }
+        expect((await fetchFrom(door, url)).status).toBe(429);
         expect(host.hits()).toBe(FETCHES_AT_ONCE);
       } finally {
         for (const end of finish.splice(0)) end();
@@ -751,6 +758,14 @@ describe("the limits both doors share", () => {
         reason: "rate_limited",
       });
     });
+    try {
+      await change({ file_fetch_enabled: false });
+      expect(refusal(await fetchFrom(spent, inside))).toEqual(
+        notFetched("disabled"),
+      );
+    } finally {
+      await change({ file_fetch_enabled: true });
+    }
     expect(refusal(await fetchFrom(other, inside))).toEqual(
       notFetched("not_public"),
     );

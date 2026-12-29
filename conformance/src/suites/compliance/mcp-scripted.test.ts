@@ -665,7 +665,10 @@ describe("marfa_create's fetches", () => {
       expect(
         toolError(await callTool(mcp, "marfa_create", { url })),
       ).toMatchObject({ code: "file_not_fetched", reason: "disabled" });
-      await change({ file_fetch_enabled: true, file_fetch_timeout_seconds: 30 });
+      await change({
+        file_fetch_enabled: true,
+        file_fetch_timeout_seconds: 30,
+      });
       toolResult(await callTool(mcp, "marfa_create", { url }));
       for (const refused of [
         { file_fetch_max_bytes: 0 },

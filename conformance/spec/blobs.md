@@ -298,7 +298,7 @@ If the `url` of `POST /blobs/fetch` is not an absolute `http` or `https` URL, or
 
 If a request to `POST /blobs/fetch` meets more than one refusal, then the server MUST answer the first in this order: no credential, or one it does not hold, `401 unauthorized`; a credential that may not upload, `403 type_not_permitted`; a query key the operation does not declare, `400 validation_error`; a body `blobs/fetch-body` refuses, `400`; an address `blobs/fetch-address-form` refuses, `400 validation_error`; fetching that is off, `409 file_not_fetched`; a spent allowance, `429 rate_limited`; four fetches already running, `409 file_not_fetched`; an address that is not public, `409 file_not_fetched`.
 
-**Tests:** `compliance/blob-fetch.test.ts › answers the first of two refusals`.
+**Tests:** `compliance/blob-fetch.test.ts › answers the first of two refusals`, `› refuses a fifth fetch at once at both doors, whichever door the four came through`, `› refuses a credential's 31st fetch in a window at both doors, and not another credential's`.
 
 ## When a file is not fetched
 
