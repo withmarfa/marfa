@@ -1046,7 +1046,9 @@ it("says the folder's server gave no usable answer after a pull or a send-only p
   const line = async () => {
     const text = await folder.folder.statusText();
     if (!text.ok) throw new Error(JSON.stringify(text));
-    return text.value.split("\n").find((one) => one.includes("usable answer from"));
+    return text.value
+      .split("\n")
+      .find((one) => one.includes("usable answer from"));
   };
 
   await folder.server.offline();
