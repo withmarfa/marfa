@@ -1356,7 +1356,7 @@ If a row `filter` names a column the table does not declare, or a field other th
 
 ### `tables/rows-filter-relative`
 
-If a row `filter` holds a relative date (`search-and-filters/relative-form`), or one in quotes where `search-and-filters/relative-quoted` refuses it, then the server MUST answer `400 validation_error` naming `filter`, for rows, for totals and for totals by group.
+If a row `filter` holds a relative date (`search-and-filters/relative-form`), one written in another form after its word, such as `today-07`, or one in quotes where `search-and-filters/relative-quoted` refuses it, then the server MUST answer `400 validation_error` naming `filter`, with a message that says a row filter takes no such date, for rows, for totals and for totals by group.
 
 **Reason:** only totals by group take a time zone, so a relative date would mean one day in the groups and another in the rows.
 

@@ -294,7 +294,9 @@ fn edge_ref(word: &str) -> Option<(bool, &str)> {
     edge_type_named(edge_type).then_some((backref, edge_type))
 }
 
-fn tokenize(input: &str) -> Result<Vec<Token>> {
+const ROWS_REFUSE_RELATIVE: &str = "A filter on a table's rows takes no date relative to today, such as today-7: the rows are not read in a time zone. Compare with a date in double quotes.";
+
+fn tokenize(input: &str, rows: bool) -> Result<Vec<Token>> {
     let chars: Vec<char> = input.chars().collect();
     let raw = |from: usize, to: usize| chars[from..to].iter().collect::<String>();
     let mut tokens: Vec<Token> = Vec::new();
@@ -413,6 +415,9 @@ fn tokenize(input: &str) -> Result<Vec<Token>> {
             }
             let word = raw(start, i);
             if RelativeDate::is_word(&word) {
+                if rows {
+                    return Err(refused(ROWS_REFUSE_RELATIVE));
+                }
                 while chars.get(i).is_some_and(|c| {
                     !c.is_whitespace() && !matches!(c, '(' | ')' | '[' | ']' | ',')
                 }) {
@@ -825,7 +830,7 @@ fn parse_with(input: &str, field: fn(&Token) -> Result<Field>, rows: bool) -> Re
             "Filter expression too long ({length} characters). Maximum is {MAX_INPUT_LENGTH}"
         )));
     }
-    let tokens = tokenize(input)?;
+    let tokens = tokenize(input, rows)?;
     if tokens.is_empty() {
         return Err(refused("Filter expression cannot be empty"));
     }
@@ -985,13 +990,10 @@ impl Parser<'_> {
     }
 
     fn literal(&self, token: &Token, term: &Term, op: Op) -> Result<Literal> {
-        let quoted = quotes_relative(token, term);
-        if self.rows && (quoted || token.is_relative()) {
-            return Err(refused(
-                "A filter on a table's rows takes no date relative to today, such as today-7: the rows are not read in a time zone. Compare with a date in double quotes.",
-            ));
-        }
-        if quoted {
+        if quotes_relative(token, term) {
+            if self.rows {
+                return Err(refused(ROWS_REFUSE_RELATIVE));
+            }
             return Err(refused(format!(
                 "{} at position {} is text, because it is in quotes. Write a date relative to today without quotes, such as today-7, and compare it with created_at, updated_at, occurred_at or properties.<field>",
                 token.raw, token.pos
@@ -1489,13 +1491,15 @@ mod tests {
         }
         for relative in [
             "values.on eq today",
+            "values.on gt today-07",
+            "values.on gt today - 7",
             "(updated_at gt this_week-1 OR values.on exists)",
             "values.on in [\"2026-01-01\", today]",
             "values.on lt \"today\"",
             "updated_at eq \"today-7\"",
         ] {
             let refused = parse_rows(relative).unwrap_err();
-            assert!(refused.message.contains("relative to today"), "{relative}");
+            assert_eq!(refused.message, ROWS_REFUSE_RELATIVE, "{relative}");
         }
         assert!(parse_rows("values.on in [\"today\", \"soon\"]").is_ok());
         let bare = parse_rows("values.on lt yesterday").unwrap_err();
