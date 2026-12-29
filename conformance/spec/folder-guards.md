@@ -242,13 +242,13 @@ When a folder assesses a large removal, a device MUST judge only the files that 
 
 ### `folder-guards/disk-removal-paused`
 
-When files missing from a directory exceed the large-removal threshold, including files still inside the grace period, a device MUST count as `paused` each missing file whose item is not in the bin or purged.
+When files missing from a directory exceed the large-removal threshold, counting files still inside the grace period and none whose item is in the bin or purged, a device MUST count those files as `paused`.
 
 **Tests:** `device/folders.test.ts › pauses a large removal made on disk`, `device/folders.test.ts › says a paused removal once while watching`.
 
 ### `folder-guards/disk-removal-paused-deletions-unsent`
 
-When files missing from a directory exceed the large-removal threshold, including files still inside the grace period, a device MUST NOT send their deletions.
+When files missing from a directory exceed the large-removal threshold, counting files still inside the grace period and none whose item is in the bin or purged, a device MUST NOT send their deletions.
 
 **Tests:** `device/folders.test.ts › pauses a large removal made on disk`, `device/folders.test.ts › says a paused removal once while watching`.
 

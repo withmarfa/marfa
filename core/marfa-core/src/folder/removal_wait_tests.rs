@@ -129,6 +129,21 @@ fn a_paused_removal_lets_go_of_a_file_whose_item_went_to_the_bin_elsewhere() {
 }
 
 #[test]
+fn a_missing_file_whose_item_is_in_the_bin_counts_toward_no_removal() {
+    let notes = Notes::new(serde_json::json!({}));
+    let binned: Vec<String> = names(0..11)
+        .iter()
+        .map(|name| id_at(&notes.folder, name))
+        .collect();
+    for item in &binned {
+        trashed_elsewhere(&notes.folder, item);
+    }
+    notes.remove(0..12);
+    let report = notes.swept();
+    assert_eq!((report.deleted, report.paused), (1, 0), "{report:?}");
+}
+
+#[test]
 fn a_paused_pull_removal_takes_no_file_away_while_its_items_come_back_a_few_at_a_time() {
     let notes = Notes::new(serde_json::json!({ "state": ["active"] }));
     let folder = &notes.folder;

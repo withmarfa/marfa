@@ -4111,7 +4111,10 @@ impl Folder {
                 .map(String::as_str)
                 .filter(|path| missing.contains(path))
                 .collect();
-            let removed = journaled.iter().filter(|row| !waits(row)).count();
+            let removed = journaled
+                .iter()
+                .filter(|row| !waits(row) && !left(row))
+                .count();
             if !paths.is_empty() || settings.removal_threshold.exceeded(removed, of) {
                 paths.extend(missing);
             }
