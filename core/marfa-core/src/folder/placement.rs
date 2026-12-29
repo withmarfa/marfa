@@ -9,7 +9,8 @@ use super::{Folder, state};
 use crate::drain::{DrainReport, ReadBack};
 use crate::error::CoreError;
 use crate::model::{
-    BlockedReason, Edge, EdgeDraft, EdgeEdit, Item, QueuedWrite, Subject, Verdict, WriteKind,
+    BlockedReason, Edge, EdgeDraft, EdgeEdit, Item, ItemState, QueuedWrite, Subject, Verdict,
+    WriteKind,
 };
 use crate::{Result, store};
 use marfa_rules::catalog::Catalog;
@@ -113,8 +114,14 @@ impl Folder {
 
     pub(super) fn placed_here(&self) -> Result<HashMap<String, Vec<Edge>>> {
         let mut placed: HashMap<String, Vec<Edge>> = HashMap::new();
+        let trashed = [Value::from(ItemState::Trashed.as_str())];
+        let binned: HashSet<String> =
+            store::ids_where(&*self.core.conn()?, "items", "state = ?", "", "", &trashed)?
+                .into_iter()
+                .collect();
         for edge in self.core.edges_to(&self.folder)? {
-            if edge.edge_type != PLACEMENT_EDGE {
+            // folder-files/placement-bin-no-name
+            if edge.edge_type != PLACEMENT_EDGE || binned.contains(&edge.from_id) {
                 continue;
             }
             if let Some(path) = path_of(&edge).and_then(cleaned) {
@@ -160,8 +167,15 @@ impl Folder {
     }
 
     pub(super) fn end_placement(&self, item_id: &str, leaving: &str) -> Result<usize> {
-        if state::bound_beside(&*self.core.conn()?, item_id, leaving)? {
-            return Ok(0);
+        {
+            let conn = self.core.conn()?;
+            // folder-files/placement-kept-bin
+            let held = store::held_state(&conn, item_id)?;
+            if held.as_deref() == Some(ItemState::Trashed.as_str())
+                || state::bound_beside(&conn, item_id, leaving)?
+            {
+                return Ok(0);
+            }
         }
         if crate::fault::named("end-placement-fails").is_some() {
             return Err(CoreError::Store(
@@ -806,6 +820,13 @@ fn goes_on(error: &CoreError) -> bool {
 
 pub(super) fn rank_of(edge: &Edge) -> Rank {
     let (unread, instant, text) = made(&edge.created_at);
+    (false, false, unread, instant, text, edge.id.clone())
+}
+
+// folder-files/placement-collision-order
+pub(super) fn claim_of(edge: &Edge, item: &Item) -> Rank {
+    let restored = item.restored_at.as_ref().unwrap_or(&edge.created_at);
+    let (unread, instant, text) = made(restored).max(made(&edge.created_at));
     (false, false, unread, instant, text, edge.id.clone())
 }
 

@@ -846,7 +846,7 @@ impl Folder {
                         if path_of(&edge)
                             .is_some_and(|path| placement::same_path(path, &bound.path)) =>
                     {
-                        placement::rank_of(&edge)
+                        placement::claim_of(&edge, item)
                     }
                     _ => placement::unplaced_claim(true, item),
                 };
@@ -937,7 +937,10 @@ impl Folder {
             }
             let settled = bound.as_ref().is_some_and(|bound| bound.path == want);
             let (rank, claim) = match &placed {
-                Some(edge) => (placement::rank_of(edge), placement::rank_of(edge)),
+                Some(edge) => (
+                    placement::claim_of(edge, item),
+                    placement::claim_of(edge, item),
+                ),
                 None => (
                     placement::unplaced_rank(settled),
                     placement::unplaced_claim(settled, item),

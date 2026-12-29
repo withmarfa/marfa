@@ -307,7 +307,7 @@ impl Folder {
                 (bound, held)
             };
             if !held {
-                // The file leaves for good, so its placement ends before its binding.
+                // Before the binding goes, so a failure leaves it for the next pass.
                 self.end_placement(&bound.item_id, path)?;
                 let conn = self.core.conn()?;
                 state::journal_clear(&conn, path, &bound.item_id)?;
