@@ -296,7 +296,7 @@ When the server follows a redirect, the server MUST look up and judge the host i
 
 **Reason:** a host at a public address can redirect to a private one.
 
-**Tests:** `compliance/blob-fetch.test.ts › refuses a redirect to an address that is not public with reason not_public, without connecting`, `› looks a host up and judges it again for each redirect to it`.
+**Tests:** `compliance/blob-fetch.test.ts › refuses a redirect to an address that is not public with reason not_public, without connecting`, `› looks a host up and judges it again for each redirect to it`, `› fetches from a name, and follows a redirect to one, only at an address outside the machine's own IPv6 network`.
 
 ### `blobs/fetch-redirect-bare`
 
@@ -358,7 +358,7 @@ If the server refuses a fetch that `POST /blobs/fetch` asked for with a reason a
 
 ### `blobs/fetch-not-public`
 
-If the host of the address is an IP address that is not public, in any notation a URL takes, then the server MUST refuse the fetch with reason `not_public`, without connecting to it.
+If the host of the address is an IP address that is not public, one that `events/address-own-network` counts included, in any notation a URL takes, then the server MUST refuse the fetch with reason `not_public`, without connecting to it.
 
 **Reason:** a caller must not reach the instance's own machine or network through the server, a cloud host's metadata service included.
 
@@ -366,11 +366,11 @@ If the host of the address is an IP address that is not public, in any notation 
 
 ### `blobs/fetch-name-not-public`
 
-If any address the host's name resolves to is not public, then the server MUST refuse the fetch with reason `not_public`, without connecting to any of them.
+If any address the host's name resolves to is not public, once `events/address-own-left-out` has left out those it does, then the server MUST refuse the fetch with reason `not_public`, without connecting to any of them.
 
 **Reason:** a name that answers one public and one private address would otherwise reach the private one on some attempts.
 
-**Tests:** `compliance/blob-fetch.test.ts › refuses a name when any address it resolves to is not public, without connecting`.
+**Tests:** `compliance/blob-fetch.test.ts › refuses a name when any address it resolves to is not public, without connecting`, `› fetches from a name, and follows a redirect to one, only at an address outside the machine's own IPv6 network`.
 
 ### `blobs/fetch-judged-address`
 

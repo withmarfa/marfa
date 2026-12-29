@@ -2451,13 +2451,15 @@ fn an_extension_write_is_carried_with_the_revision_it_read() {
 
 #[test]
 fn a_set_aside_of_an_older_store_reads_the_records_that_store_kept() {
-    // From before the records: the store proves it kept none.
-    let (_dir, path, queued) = store_built_with(1);
-    store::testing::as_schema_18(&path);
-    damage_table(&path, "items");
-    let done = set_aside(&path);
-    assert_eq!((done.whole, done.record_unread), (true, 0));
-    assert_eq!(verdict_of(&path, &queued[0].id), (None, None));
+    // The second is from before the records, which the store proves it kept none of.
+    for as_schema in [store::testing::as_schema_33, store::testing::as_schema_18] {
+        let (_dir, path, queued) = store_built_with(1);
+        as_schema(&path);
+        damage_table(&path, "items");
+        let done = set_aside(&path);
+        assert_eq!((done.whole, done.record_unread), (true, 0));
+        assert_eq!(verdict_of(&path, &queued[0].id), (None, None));
+    }
 
     // From before an item held its last activity.
     let (_dir, path, id) = store_with_a_kept_edit();

@@ -526,6 +526,43 @@ describe("a fetch the host redirects", () => {
     expect(host.hits()).toBe(3);
   });
 
+  it("fetches from a name, and follows a redirect to one, only at an address outside the machine's own IPv6 network", async () => {
+    const door = await newDoor();
+    const outside = await plain(unique("outside"));
+    let ownHits = 0;
+    await listening(
+      createServer((_req, res) => {
+        ownHits += 1;
+        res.end("own");
+      }),
+      "::1",
+      outside.port,
+    );
+    const outer = await redirecting("outer");
+    const own = "2a00:1450:4009:80b::1>::1";
+    const url = `http://near.test:${String(outside.port)}/file`;
+    const redirect = await outer.at("outer.test", moved(302, url));
+    await server.setFault("interfaces=2a00:1450:4009:80b::5/64");
+    await server.setFault(`resolve:near.test=${own}`);
+    for (const address of [
+      url,
+      redirect,
+      `http://[2a00:1450:4009:80b::1]:${String(outside.port)}/file`,
+    ])
+      expect(refusal(await fetchFrom(door, address)), address).toEqual(
+        notFetched("not_public"),
+      );
+    await server.setFault(`resolve:near.test=${own},${TO_LOOPBACK}`);
+    for (const address of [url, redirect])
+      expect((await fetchFrom(door, address)).status, address).toBe(201);
+    expect([ownHits, outside.hits()]).toEqual([0, 2]);
+    // The witness: the first address is used while no interface is in its prefix.
+    await server.setFault("interfaces=2a00:1450:4009:90b::5/64");
+    for (const address of [url, redirect])
+      expect((await fetchFrom(door, address)).status, address).toBe(201);
+    expect([ownHits, outside.hits()]).toEqual([2, 2]);
+  });
+
   it("follows five redirects, and refuses a sixth with reason redirect", async () => {
     const door = await newDoor();
     const host = await fileHost((req, res) => {

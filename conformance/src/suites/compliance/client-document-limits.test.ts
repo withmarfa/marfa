@@ -23,6 +23,7 @@ let cookie: string;
 
 const CLIENT_HEADER = "x-conformance-client";
 const HOST = "app.client-documents.example";
+const PUBLISHED = "published.client-documents.example";
 const STALLED = "stalled.client-documents.example";
 const MINUTE = 60_000;
 let clients = 0;
@@ -38,10 +39,7 @@ beforeAll(async () => {
   origin = await issuerOrigin(server);
   cookie = await ownerCookie(server, origin);
   await server.setFault(`resolve:${HOST}=10.0.0.1`);
-  documents = await serveClientDocuments(
-    server,
-    "published.client-documents.example",
-  );
+  documents = await serveClientDocuments(server, PUBLISHED);
 }, FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
@@ -279,6 +277,25 @@ function authorizingFor(id: string): Promise<Response> {
     { redirect: "manual", headers: { cookie } },
   );
 }
+
+describe("a client ID metadata document at the machine's own IPv6 network", () => {
+  it("is refused with 400 invalid_client while allow_private_addresses is true, and accepted while no interface is in that prefix", async () => {
+    await server.setFault(
+      `resolve:${PUBLISHED}=2a00:1450:4009:80b::1>127.0.0.1`,
+    );
+    await server.setFault("interfaces=2a00:1450:4009:80b::5/64");
+    try {
+      expect(await refused(await authorizingFor(publish({})))).toBe(
+        "invalid_client",
+      );
+      await server.setFault("interfaces=2a00:1450:4009:90b::5/64");
+      expect((await authorizingFor(publish({}))).status).toBe(302);
+    } finally {
+      await server.clearFault("interfaces");
+      await server.setFault(`resolve:${PUBLISHED}=93.184.216.34>127.0.0.1`);
+    }
+  });
+});
 
 describe("a client ID metadata document that sets an optional member past its bound", () => {
   it.each(OPTIONAL_MEMBERS)(

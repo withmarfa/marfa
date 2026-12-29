@@ -7830,7 +7830,7 @@ export interface components {
              */
             object_store_access_key_id?: string;
             /**
-             * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to loopback, private and other addresses that aren't public. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.
+             * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to private addresses, including loopback and its machine's own IPv6 network. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.
              * @default false
              */
             allow_private_addresses?: boolean;
@@ -9188,10 +9188,10 @@ export interface components {
             next_steps: components["schemas"]["AddressNextStep"][];
             /** @description Whether the new sign-in address answers as this instance, as a write of the change checks it. Present when `requires_confirmation` is `true`. */
             sign_in_address_check?: {
-                /** @description `true` if the new sign-in address answered `GET /` as this instance, `false` if it didn't, and `null` if Marfa didn't ask it. */
+                /** @description `true` if the new sign-in address answered `GET /` as this instance, `false` if it didn't, and `null` if Marfa can't tell. */
                 passed: boolean | null;
                 /**
-                 * @description Why it didn't pass: `unreachable`, nothing answered; `timed_out`, no answer in 5 seconds; `not_this_instance`, something else answered; `needs_recent_sign_in`, the address isn't public and you couldn't make the move. Present if `passed` isn't `true`.
+                 * @description Why it didn't pass: `unreachable`, nothing answered; `timed_out`, no answer in 5 seconds; `not_this_instance`, something else answered; `needs_recent_sign_in`, an address isn't public and you couldn't make the move. Present if `passed` isn't `true`.
                  * @enum {string}
                  */
                 reason?: "unreachable" | "timed_out" | "not_this_instance" | "needs_recent_sign_in";
@@ -50077,7 +50077,7 @@ export interface operations {
                      */
                     object_store_access_key_id?: string;
                     /**
-                     * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to loopback, private and other addresses that aren't public. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.
+                     * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to private addresses, including loopback and its machine's own IPv6 network. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.
                      * @default false
                      */
                     allow_private_addresses?: boolean;
@@ -50633,7 +50633,7 @@ export interface operations {
                      */
                     object_store_access_key_id?: string | null;
                     /**
-                     * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to loopback, private and other addresses that aren't public. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`. `null` removes it, so the server's default applies.
+                     * @description `true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to private addresses, including loopback and its machine's own IPv6 network. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`. `null` removes it, so the server's default applies.
                      * @default false
                      */
                     allow_private_addresses?: boolean | null;

@@ -57,6 +57,7 @@ pub(crate) struct Receipt {
     pub(crate) id: String,
     pub(crate) version: Option<i64>,
     pub(crate) updated_at: Option<String>,
+    pub(crate) known_at_send: Option<String>,
     pub(crate) removal: bool,
     pub(crate) answered_at: i64,
     pub(crate) seen: bool,
@@ -69,8 +70,13 @@ impl Receipt {
     pub(crate) fn stamp(&self) -> Option<Stamp> {
         Some(Stamp {
             version: self.version?,
-            updated_at: self.updated_at.clone().unwrap_or_default(),
+            updated_at: self.changed_at().unwrap_or_default().to_string(),
         })
+    }
+
+    /// The server's time of the change, or for a removal it gave none, the latest one known to come before it (`device/receipt-bin-time`).
+    pub(crate) fn changed_at(&self) -> Option<&str> {
+        self.updated_at.as_deref().or(self.known_at_send.as_deref())
     }
 
     /// A restore or a transition moves no version, so it keeps the state it set alone.
@@ -149,9 +155,14 @@ pub(crate) fn keep_receipt(
         },
         WriteKind::DeleteItem | WriteKind::TrashNamedItem => match (&row.item_id, row.base_version)
         {
-            (Some(id), Some(version)) => {
-                (Subject::Item, id.clone(), Some(version), None, true, None)
-            }
+            (Some(id), Some(version)) => (
+                Subject::Item,
+                id.clone(),
+                Some(version),
+                shown_in_bin(conn, id)?,
+                true,
+                None,
+            ),
             _ => return Ok(()),
         },
         WriteKind::DeleteEdge => match &row.edge_id {
@@ -240,6 +251,20 @@ pub(crate) fn keep_receipt(
     )?;
     super::fill_aside::take_answer(conn, row, subject, &id, removal, answered.as_ref())?;
     let_go_of_events(conn, now, subject, &id)
+}
+
+// A held stream can bring the move before its answer.
+fn shown_in_bin(conn: &Connection, id: &str) -> Result<Option<String>, CoreError> {
+    Ok(conn
+        .query_row_cached(
+            "SELECT row ->> 'updated_at' FROM beneath
+              WHERE subject = 'item' AND id = ?1
+                AND CASE WHEN json_valid(row) THEN row ->> 'state' END = 'trashed'",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
 }
 
 // No event follows an answer that changed nothing (`versions/unchanged-silent`), so the row the copy holds shows it, where the stream brought that row. An edge's earlier write is not read once a later one followed it, so one still unshown keeps this one unshown too.
@@ -541,15 +566,17 @@ fn keep(conn: &Connection, kept: &Kept<'_>, now: i64) -> Result<(), CoreError> {
     conn.prepare_cached(
         "INSERT INTO answer_receipts (write_id, subject, id, version, updated_at, removal, answered_at, seen,
                                       fingerprint, kind, body, base, base_version, base_fingerprint,
-                                      conflicted_copy_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?14, ?8, ?9, ?10, ?11, ?12, ?13, ?15)
+                                      conflicted_copy_id, known_at_send)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?14, ?8, ?9, ?10, ?11, ?12, ?13, ?15,
+                 (SELECT known_at_send FROM queue WHERE id = ?1))
          ON CONFLICT (write_id) DO UPDATE SET
            subject = excluded.subject, id = excluded.id, version = excluded.version,
            updated_at = excluded.updated_at, removal = excluded.removal,
            answered_at = excluded.answered_at, seen = excluded.seen, fingerprint = excluded.fingerprint,
            kind = excluded.kind, body = excluded.body, base = excluded.base,
            base_version = excluded.base_version, base_fingerprint = excluded.base_fingerprint,
-           conflicted_copy_id = excluded.conflicted_copy_id",
+           conflicted_copy_id = excluded.conflicted_copy_id,
+           known_at_send = excluded.known_at_send",
     )?
     .execute(params![
         kept.write_id,
@@ -711,6 +738,10 @@ pub(crate) fn server_gave(
                    WHERE ({back}) AND later.{column} = ?1 AND later.seq > removal.seq
                      AND (later.verdict IS NULL
                           OR later.verdict IN ('accepted', 'merged', 'blocked', 'dead')))
+                AND NOT EXISTS (
+                  SELECT 1 FROM answer_receipts AS answered JOIN items ON items.id = answered.id
+                   WHERE answered.write_id = removal.id
+                     AND items.restored_at > coalesce(answered.updated_at, answered.known_at_send))
               LIMIT 1"
         ))?
         .query_row(params![id], |_| Ok(()))
@@ -1214,7 +1245,7 @@ fn receipts_where(
 ) -> Result<Vec<Receipt>, CoreError> {
     let mut statement = conn.prepare_cached(&format!(
         "SELECT write_id, subject, id, version, updated_at, removal, answered_at, seen,
-                fingerprint, kind, base, base_version, base_fingerprint
+                fingerprint, kind, base, base_version, base_fingerprint, known_at_send
            FROM answer_receipts {clause}"
     ))?;
     let rows = statement
@@ -1236,6 +1267,7 @@ fn receipts_where(
                     row.get::<_, Option<String>>(10)?,
                     row.get::<_, Option<i64>>(11)?,
                     row.get::<_, Option<String>>(12)?,
+                    row.get::<_, Option<String>>(13)?,
                 ),
             ))
         })?
@@ -1244,7 +1276,7 @@ fn receipts_where(
         .map(
             |(
                 (write_id, subject, id, version, updated_at, removal, answered_at, seen),
-                (fingerprint, kind, base, base_version, base_fingerprint),
+                (fingerprint, kind, base, base_version, base_fingerprint, known_at_send),
             )| {
                 Ok(Receipt {
                     write_id,
@@ -1252,6 +1284,7 @@ fn receipts_where(
                     id,
                     version,
                     updated_at,
+                    known_at_send,
                     removal,
                     answered_at,
                     seen,
@@ -2160,6 +2193,16 @@ fn hold_states(conn: &Connection) -> Result<(), CoreError> {
            SELECT id, state, updated_at FROM items",
         [],
     )?;
+    // The removal itself is laid over what the server held after it.
+    conn.execute(
+        "UPDATE held_states SET state = coalesce(
+                  CASE WHEN json_valid(beneath.row) THEN beneath.row ->> 'state' END, state)
+           FROM beneath
+          WHERE beneath.subject = 'item' AND beneath.id = held_states.id
+            AND held_states.id IN (SELECT id FROM answer_receipts
+                                    WHERE subject = 'item' AND removal = 1 AND seen = 0)",
+        [],
+    )?;
     conn.execute(
         &format!(
             "INSERT OR IGNORE INTO held_reaches (from_id, to_id, part)
@@ -2181,8 +2224,37 @@ const PARTS: &str = "JOIN edge_types ON edge_types.id = edges.edge_type
         THEN json_extract(edge_types.json, '$.cascade_on_delete') END = 'with-hosts'";
 
 pub(crate) fn release_held_states(conn: &Connection) -> Result<(), CoreError> {
+    // The copy filled from a restored server holds nothing of what undid the removal, so the next comparison would put it back.
+    if !in_folder(conn)? {
+        conn.execute(
+            "DELETE FROM answer_receipts
+              WHERE subject = 'item' AND removal = 1
+                AND answered_at <= (SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?1)
+                AND EXISTS (
+                  SELECT 1 FROM held_states AS held
+                   WHERE held.id = answer_receipts.id AND held.state <> 'trashed'
+                     AND held.updated_at > coalesce(answer_receipts.updated_at, known_at_send))",
+            [META_HELD_AT],
+        )?;
+    }
     conn.execute_batch("DELETE FROM held_states; DELETE FROM held_reaches;")?;
     super::meta_delete(conn, META_HELD_AT)
+}
+
+/// Whether the record of `device/restored-held-states` has an item in the bin that changed after `since`; `None` where nothing changed it.
+fn binned_after(
+    conn: &Connection,
+    id: &str,
+    since: Option<&str>,
+) -> Result<Option<bool>, CoreError> {
+    // A restored server's row, which the copy takes as it reads a write back, can lack the `restored_at` the copy held, so this errs toward an item that left the bin.
+    Ok(conn
+        .query_row_cached(
+            "SELECT state = 'trashed' FROM held_states WHERE id = ?1 AND updated_at > ?2",
+            params![id, since],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 /// How this device's own trash of an item that a restored server lost goes back.
@@ -2223,31 +2295,15 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
     let Some(receipt) = receipt.filter(|receipt| receipt.answered_at <= taken_at) else {
         return Ok(whole);
     };
-    // No time means no event showed the trash, so by event order the copy saw nothing after it.
-    let trashed_at = receipt
-        .updated_at
-        .as_deref()
-        .and_then(|at| marfa_rules::time::read(at).ok());
-    let held = |id: &str| -> Result<Option<(bool, bool)>, CoreError> {
-        let row: Option<(String, String)> = conn
-            .prepare_cached("SELECT state, updated_at FROM held_states WHERE id = ?1")?
-            .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
-            .optional()?;
-        Ok(row.map(|(state, at)| {
-            let later = trashed_at.is_some_and(|trashed_at| {
-                marfa_rules::time::read(&at).is_ok_and(|changed| changed > trashed_at)
-            });
-            (state == ItemState::Trashed.as_str(), later)
-        }))
-    };
-    if matches!(held(id)?, Some((false, true))) || leaving_bin(conn, id)? {
+    let binned = binned_after(conn, id, receipt.changed_at())?;
+    if binned == Some(false) || leaving_bin(conn, id)? {
         return Ok(TrashBack::Nothing);
     }
-    match held(id)? {
-        Some((true, true)) => return Ok(TrashBack::Alone),
-        _ if alone => return Ok(TrashBack::Alone),
-        _ => {}
+    if binned == Some(true) || alone {
+        return Ok(TrashBack::Alone);
     }
+    // What the trash took can have left the bin before it, and after the time known at the send.
+    let trashed_at = receipt.updated_at.as_deref();
     let mut children = conn.prepare(&format!(
         "SELECT to_id FROM held_reaches WHERE from_id = ?1 AND part = 0
          UNION SELECT edges.to_id FROM edges {CASCADES} AND edges.from_id = ?1"
@@ -2279,7 +2335,9 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
                 if !judged.insert(child.clone()) {
                     continue;
                 }
-                if matches!(held(&child)?, Some((false, true))) || leaving_bin(conn, &child)? {
+                if binned_after(conn, &child, trashed_at)? == Some(false)
+                    || leaving_bin(conn, &child)?
+                {
                     kept = true;
                     continue;
                 }
@@ -2313,7 +2371,7 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
         waiting.retain(|part| !ready.contains(part));
         for part in ready {
             judged.insert(part.clone());
-            if matches!(held(&part)?, Some((false, true))) || leaving_bin(conn, &part)? {
+            if binned_after(conn, &part, trashed_at)? == Some(false) || leaving_bin(conn, &part)? {
                 kept = true;
                 continue;
             }
@@ -3922,17 +3980,15 @@ mod tests {
     }
 }
 
-/// The version this device binned the item at with no event to show it yet, and when the server answered that.
-pub(crate) fn binned_unshown(conn: &Connection, id: &str) -> Result<Option<(i64, i64)>, CoreError> {
-    Ok(conn
-        .query_row_cached(
-            "SELECT coalesce(version, 0), answered_at FROM answer_receipts
-              WHERE subject = 'item' AND id = ?1 AND removal = 1 AND seen = 0
-              ORDER BY answered_at DESC LIMIT 1",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?)
+/// This device's last move of the item into the bin, where no event has shown it.
+pub(crate) fn binned_unshown(conn: &Connection, id: &str) -> Result<Option<Receipt>, CoreError> {
+    Ok(receipts_where(
+        conn,
+        "WHERE subject = 'item' AND id = ?1 AND removal = 1 AND seen = 0
+          ORDER BY answered_at DESC, write_id DESC LIMIT 1",
+        [id],
+    )?
+    .pop())
 }
 
 /// The state this device's last kept restore or transition out of the bin gave an item, and when the server answered it; `None` where it binned the item again since.

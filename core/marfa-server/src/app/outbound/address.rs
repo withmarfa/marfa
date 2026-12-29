@@ -1,9 +1,16 @@
-//! Which addresses are on the public internet.
+//! Which addresses are on the public internet and outside this machine's own IPv6 network.
 
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::Once;
 
 use ipnet::{Ipv4Net, Ipv6Net};
+use nix::ifaddrs::{InterfaceAddress, getifaddrs};
+use nix::net::if_::InterfaceFlags;
 use url::{Host, Url};
+
+use super::Target;
+use crate::app::faults::Faults;
 
 const NOT_PUBLIC_V4: [(Ipv4Addr, u8); 16] = [
     (Ipv4Addr::new(0, 0, 0, 0), 8),
@@ -32,7 +39,7 @@ fn within_v6(ip: Ipv6Addr, network: Ipv6Addr, prefix: u8) -> bool {
     Ipv6Net::new(network, prefix).is_ok_and(|net| net.contains(&ip))
 }
 
-pub fn is_public(ip: IpAddr) -> bool {
+pub fn in_public_range(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => !NOT_PUBLIC_V4.iter().any(|block| within_v4(v4, *block)),
         IpAddr::V6(v6) => public_v6(v6),
@@ -44,12 +51,12 @@ fn public_v6(ip: Ipv6Addr) -> bool {
         return false;
     }
     if let Some(v4) = ip.to_ipv4() {
-        return is_public(IpAddr::V4(v4));
+        return in_public_range(IpAddr::V4(v4));
     }
     let in_prefix = |a, b, c, prefix| within_v6(ip, Ipv6Addr::new(a, b, c, 0, 0, 0, 0, 0), prefix);
     if in_prefix(0x64, 0xff9b, 0, 96) {
         let bytes = ip.octets();
-        return is_public(IpAddr::V4(Ipv4Addr::new(
+        return in_public_range(IpAddr::V4(Ipv4Addr::new(
             bytes[12], bytes[13], bytes[14], bytes[15],
         )));
     }
@@ -67,12 +74,88 @@ fn public_v6(ip: Ipv6Addr) -> bool {
         && !in_prefix(0x3fff, 0, 0, 20)
 }
 
-/// Whether `url`'s host is a literal address that is not public; a name is judged at lookup.
-pub fn names_private_literal(url: &str) -> bool {
-    match Url::parse(url).ok().as_ref().and_then(Url::host) {
-        Some(Host::Ipv4(ip)) => !is_public(IpAddr::V4(ip)),
-        Some(Host::Ipv6(ip)) => !is_public(IpAddr::V6(ip)),
-        Some(Host::Domain(_)) | None => false,
+const WIDEST_OWN_PREFIX: u8 = 48;
+const NARROWEST_OWN_PREFIX: u8 = 56;
+
+// Outside 2000::/3 the ranges alone decide, so an IPv4 address in an IPv6 form is never own.
+fn is_own(ip: IpAddr, held: &[Ipv6Net]) -> bool {
+    let IpAddr::V6(ip) = ip else {
+        return false;
+    };
+    within_v6(ip, Ipv6Addr::new(0x2000, 0, 0, 0, 0, 0, 0, 0), 3)
+        && held.iter().any(|own| {
+            let counted = own
+                .prefix_len()
+                .clamp(WIDEST_OWN_PREFIX, NARROWEST_OWN_PREFIX);
+            within_v6(ip, own.addr(), counted)
+        })
+}
+
+fn held_by(entry: &InterfaceAddress) -> Option<Ipv6Net> {
+    if !entry.flags.contains(InterfaceFlags::IFF_UP) {
+        return None;
+    }
+    let ip = entry.address.as_ref()?.as_sockaddr_in6()?.ip();
+    let prefix = entry
+        .netmask
+        .as_ref()
+        .and_then(|mask| mask.as_sockaddr_in6())
+        .map_or(Ipv6Addr::BITS, |mask| mask.ip().to_bits().leading_ones());
+    Ipv6Net::new(ip, u8::try_from(prefix).ok()?).ok()
+}
+
+fn or_none(read: io::Result<Vec<Ipv6Net>>) -> Vec<Ipv6Net> {
+    static TOLD: Once = Once::new();
+    read.unwrap_or_else(|error| {
+        TOLD.call_once(|| {
+            tracing::warn!(error = %error, "This machine's network interfaces could not be read, so an address is judged by its range alone");
+        });
+        Vec::new()
+    })
+}
+
+pub struct Machine {
+    scripted: Option<Vec<Ipv6Net>>,
+}
+
+impl Machine {
+    pub fn of(faults: &Faults) -> Machine {
+        Machine {
+            scripted: faults.interfaces(),
+        }
+    }
+
+    // Read at each judgment, never kept: a network changes its prefix while the server runs.
+    fn held(&self) -> Vec<Ipv6Net> {
+        self.scripted.clone().unwrap_or_else(|| {
+            or_none(
+                getifaddrs()
+                    .map(|entries| entries.filter_map(|entry| held_by(&entry)).collect())
+                    .map_err(io::Error::from),
+            )
+        })
+    }
+
+    pub fn public_among(&self, mut targets: Vec<Target>) -> Vec<Target> {
+        if !targets.iter().all(|target| in_public_range(target.checked)) {
+            return Vec::new();
+        }
+        let held = self.held();
+        targets.retain(|target| !is_own(target.checked, &held));
+        targets
+    }
+
+    pub fn is_public(&self, ip: IpAddr) -> bool {
+        in_public_range(ip) && !is_own(ip, &self.held())
+    }
+
+    /// Whether `url`'s host is a literal address that is not public; a name is judged at lookup.
+    pub fn names_private_literal(&self, url: &str) -> bool {
+        match Url::parse(url).ok().as_ref().and_then(Url::host) {
+            Some(Host::Ipv4(ip)) => !self.is_public(IpAddr::V4(ip)),
+            Some(Host::Ipv6(ip)) => !self.is_public(IpAddr::V6(ip)),
+            Some(Host::Domain(_)) | None => false,
+        }
     }
 }
 
@@ -100,7 +183,7 @@ mod tests {
         ] {
             for text in [first, last] {
                 let address: IpAddr = text.parse().expect("an address");
-                assert!(!is_public(address), "{text}");
+                assert!(!in_public_range(address), "{text}");
             }
         }
         for text in [
@@ -124,7 +207,7 @@ mod tests {
             "223.255.255.255",
         ] {
             let address: IpAddr = text.parse().expect("an address");
-            assert!(is_public(address), "{text}");
+            assert!(in_public_range(address), "{text}");
         }
     }
 
@@ -154,7 +237,7 @@ mod tests {
             "ff02::1",
         ] {
             let address: IpAddr = text.parse().expect("an address");
-            assert!(!is_public(address), "{text}");
+            assert!(!in_public_range(address), "{text}");
         }
         for text in [
             "::8.8.8.8",
@@ -166,7 +249,7 @@ mod tests {
             "3ffe::1",
         ] {
             let address: IpAddr = text.parse().expect("an address");
-            assert!(is_public(address), "{text}");
+            assert!(in_public_range(address), "{text}");
         }
     }
 
@@ -175,7 +258,7 @@ mod tests {
         fn public_native_ipv6_is_global_unicast(segments in proptest::prelude::any::<[u16; 8]>()) {
             let address = Ipv6Addr::from(segments);
             let nat64 = within_v6(address, Ipv6Addr::new(0x64, 0xff9b, 0, 0, 0, 0, 0, 0), 96);
-            if is_public(IpAddr::V6(address)) && address.to_ipv4().is_none() && !nat64 {
+            if in_public_range(IpAddr::V6(address)) && address.to_ipv4().is_none() && !nat64 {
                 proptest::prop_assert_eq!(segments[0] & 0xe000, 0x2000);
                 proptest::prop_assert!(!address.is_loopback() && !address.is_multicast());
             }
@@ -184,17 +267,17 @@ mod tests {
         #[test]
         fn ipv4_translations_share_the_public_rule(octets in proptest::prelude::any::<[u8; 4]>()) {
             let v4 = Ipv4Addr::from(octets);
-            let expected = is_public(IpAddr::V4(v4));
-            proptest::prop_assert_eq!(is_public(IpAddr::V6(v4.to_ipv6_mapped())), expected);
-            proptest::prop_assert_eq!(is_public(IpAddr::V6(v4.to_ipv6_compatible())), expected);
+            let expected = in_public_range(IpAddr::V4(v4));
+            proptest::prop_assert_eq!(in_public_range(IpAddr::V6(v4.to_ipv6_mapped())), expected);
+            proptest::prop_assert_eq!(in_public_range(IpAddr::V6(v4.to_ipv6_compatible())), expected);
             let [a, b, c, d] = octets;
             let nat64 = Ipv6Addr::new(0x64, 0xff9b, 0, 0, 0, 0, u16::from_be_bytes([a,b]), u16::from_be_bytes([c,d]));
-            proptest::prop_assert_eq!(is_public(IpAddr::V6(nat64)), expected);
+            proptest::prop_assert_eq!(in_public_range(IpAddr::V6(nat64)), expected);
         }
     }
 
     fn public(text: &str) -> bool {
-        is_public(text.parse().expect("an address"))
+        in_public_range(text.parse().expect("an address"))
     }
 
     #[test]
@@ -264,5 +347,101 @@ mod tests {
         ] {
             assert!(public(address), "{address}");
         }
+    }
+
+    fn own(ip: &str, held: &[&str]) -> bool {
+        let held: Vec<Ipv6Net> = held
+            .iter()
+            .map(|text| text.parse().expect("an address and its prefix"))
+            .collect();
+        is_own(ip.parse().expect("an address"), &held)
+    }
+
+    #[test]
+    fn an_address_in_an_interfaces_ipv6_prefix_is_own() {
+        let held = ["2a00:1450:4009:80b::5/64"];
+        assert!(own("2a00:1450:4009:80b::5", &held));
+        assert!(own("2a00:1450:4009:80b:ffff:ffff:ffff:ffff", &held));
+        assert!(!own("2a00:1450:4009:90b::1", &held));
+        assert!(!own("2a00:1450:4009:80b::5", &[]));
+    }
+
+    #[test]
+    fn a_prefix_longer_than_56_bits_counts_as_56() {
+        for held in [
+            "2a00:1450:4009:80b::5/57",
+            "2a00:1450:4009:80b::5/64",
+            "2a00:1450:4009:80b::5/128",
+        ] {
+            assert!(own("2a00:1450:4009:800::1", &[held]), "{held}");
+            assert!(own("2a00:1450:4009:8ff::1", &[held]), "{held}");
+            assert!(!own("2a00:1450:4009:7ff::1", &[held]), "{held}");
+            assert!(!own("2a00:1450:4009:900::1", &[held]), "{held}");
+        }
+    }
+
+    #[test]
+    fn a_prefix_shorter_than_48_bits_counts_as_48() {
+        for held in ["2a00:1450:4009:80b::5/0", "2a00:1450:4009:80b::5/32"] {
+            assert!(own("2a00:1450:4009:1::1", &[held]), "{held}");
+            assert!(!own("2a00:1450:400a::1", &[held]), "{held}");
+        }
+        assert!(own("2a00:1450:4009:1::1", &["2a00:1450:4009::5/48"]));
+        assert!(!own("2a00:1450:4009:100::1", &["2a00:1450:4009::5/56"]));
+    }
+
+    #[test]
+    fn an_ipv4_address_is_never_own_in_any_form() {
+        let held = ["::ffff:8.8.8.8/96", "::8.8.8.8/96", "64:ff9b::808:808/96"];
+        for ip in ["8.8.8.8", "::ffff:8.8.8.8", "::8.8.8.8", "64:ff9b::808:808"] {
+            assert!(!own(ip, &held), "{ip}");
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn an_ipv6_address_is_own_only_when_it_shares_the_counted_prefix(
+            interface in proptest::prelude::any::<u128>(),
+            asked in proptest::prelude::any::<u128>(),
+            shared in 0u32..=128,
+            prefix in 0u8..=128,
+        ) {
+            // The first `shared` bits are the interface's, so near and far neighbors both come up.
+            let kept = u128::MAX.checked_shl(128 - shared).unwrap_or(0);
+            let global = |bits: u128| (bits & (u128::MAX >> 3)) | (1 << 125);
+            let interface = global(interface);
+            let asked = global((interface & kept) | (asked & !kept));
+            let held = Ipv6Net::new(interface.into(), prefix).unwrap();
+            let same = (interface ^ asked).leading_zeros() >= u32::from(prefix.clamp(48, 56));
+            proptest::prop_assert_eq!(is_own(IpAddr::V6(asked.into()), &[held]), same);
+        }
+    }
+
+    #[test]
+    fn the_interfaces_of_this_machine_are_read_with_their_prefixes() {
+        let held = Machine { scripted: None }.held();
+        assert!(
+            held.iter().any(|net| net.addr() == Ipv6Addr::LOCALHOST),
+            "{held:?}"
+        );
+        // A link-local address with a whole-length prefix would mean its mask was not read.
+        for net in held.iter().filter(|net| net.addr().is_unicast_link_local()) {
+            assert!(net.prefix_len() < 128, "{net}");
+        }
+    }
+
+    #[test]
+    fn interfaces_that_cannot_be_read_are_told_once_and_leave_none_held() {
+        let (reader, writer) = io::pipe().unwrap();
+        let told = tracing_subscriber::fmt()
+            .with_writer(std::sync::Mutex::new(writer))
+            .finish();
+        tracing::subscriber::with_default(told, || {
+            for _ in 0..3 {
+                assert!(or_none(Err(io::Error::other("no interfaces"))).is_empty());
+            }
+        });
+        let said = io::read_to_string(reader).unwrap();
+        assert_eq!(said.matches("no interfaces").count(), 1, "{said}");
     }
 }

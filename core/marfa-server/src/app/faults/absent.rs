@@ -55,6 +55,10 @@ impl Faults {
         None
     }
 
+    pub fn interfaces(&self) -> Option<Vec<ipnet::Ipv6Net>> {
+        None
+    }
+
     pub fn stall(&self, _host: &str) -> Option<Duration> {
         None
     }
