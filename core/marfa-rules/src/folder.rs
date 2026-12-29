@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 use crate::catalog::Catalog;
 use crate::edges::depth_inside_folder;
 use crate::error::Code;
-use crate::filter::{EdgeDirection, FilterExpression, FilterField, FilterNode};
+use crate::filter::{self, Term};
 use crate::query::{EVERY_TYPE, StateFault, check_states};
 use crate::{integers, pattern, validation};
 
@@ -221,30 +221,21 @@ fn check_threshold(name: &str, threshold: Threshold) -> Result<(), Violation> {
     Ok(())
 }
 
-fn holds_backref(expression: &FilterExpression) -> bool {
-    expression.conditions.iter().any(|node| match node {
-        FilterNode::Condition(condition) => matches!(
-            condition.field,
-            FilterField::Edge {
-                direction: EdgeDirection::Backref,
-                ..
-            }
-        ),
-        FilterNode::Group(group) => holds_backref(group),
-    })
-}
-
 fn check_filter(text: &str) -> Result<(), Violation> {
-    let expression = FilterExpression::decode(text)
+    let expression = filter::parse(text)
         .map_err(|error| Violation::new("/query/filter", Code::ValidationError, error.message))?;
-    let backref = holds_backref(&expression);
-    if backref {
-        return Err(Violation::invalid(
-            "/query/filter",
-            "A folder's query cannot hold a backref condition: a folder on disk cannot follow one.",
-        ));
-    }
-    Ok(())
+    let unfollowable = if expression.is_relative() {
+        "A folder's query cannot hold a date relative to today, such as today-7: files would come and go on disk by time passing alone."
+    } else if expression
+        .terms()
+        .iter()
+        .any(|term| matches!(term, Term::Edge { backref: true, .. }))
+    {
+        "A folder's query cannot hold a backref condition: a folder on disk cannot follow one."
+    } else {
+        return Ok(());
+    };
+    Err(Violation::invalid("/query/filter", unfollowable))
 }
 
 /// It compiles the lists, so a server runs it before its writer and not inside it.
@@ -691,6 +682,20 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(backref.path, "/query/filter");
+        let relative = check(
+            None,
+            &Settings {
+                filter: Some("type eq \"a.b\" AND (updated_at gt today-7 OR tags exists)"),
+                ..Settings::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(relative.path, "/query/filter");
+        assert!(
+            relative.message.contains("relative to today"),
+            "{}",
+            relative.message
+        );
         assert!(backref.message.contains("backref"), "{backref:?}");
         let grouped = check(
             None,

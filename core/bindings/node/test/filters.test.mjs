@@ -1,5 +1,6 @@
 // @ts-check
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { decodeFilter, encodeFilter, filterOperators } from "../index.js";
@@ -97,4 +98,39 @@ test("builds a group and an in list and refuses a group inside a group", () => {
       }),
     { local: { code: "validation_error", details: null } },
   );
+});
+
+test("a relative date crosses as its unit and offset", () => {
+  const text = "properties.due_at in [today, this_week-1]";
+  const expression = decodeFilter(text);
+  assert.deepEqual(expression.conditions[0], {
+    kind: "condition",
+    field: { kind: "property", name: "due_at" },
+    operator: "in",
+    value: [
+      { unit: "day", offset: 0 },
+      { unit: "week", offset: -1 },
+    ],
+  });
+  assert.equal(encodeFilter(expression), text);
+});
+
+test("names the device's zone only where it has an IANA name", () => {
+  const binding = new URL("../index.js", import.meta.url).href;
+  const script = `
+    import { deviceZoneName } from ${JSON.stringify(binding)};
+    console.log(JSON.stringify(deviceZoneName()));
+  `;
+  for (const [TZ, name] of [
+    ["Asia/Kathmandu", "Asia/Kathmandu"],
+    ["UTC0", "UTC"],
+    ["EST5", null],
+  ]) {
+    const child = spawnSync(process.execPath, ["--input-type=module", "--eval", script], {
+      env: { ...process.env, TZ },
+      encoding: "utf8",
+    });
+    assert.equal(child.status, 0, child.stderr);
+    assert.equal(JSON.parse(child.stdout), name, TZ);
+  }
 });

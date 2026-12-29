@@ -3078,11 +3078,18 @@ impl Folder {
             return Ok(None);
         };
         rendering.context.borrow().check(&*self.core.conn()?)?;
+        let apart = basing::laid_over(
+            &*self.core.conn()?,
+            item,
+            (&bound.path, &bound.bases, bound.presentation.as_ref()),
+            (rendering.catalog, rendering.edge_types),
+        )?;
         let mut bases = bound.bases.clone();
         bases.add_written(
             Generation {
                 bytes: Some(bound.content_hash.clone()),
                 read_back: true,
+                apart,
                 ..Generation::written(
                     line,
                     bases::print_at(&*self.core.conn()?, &item.id, line)?,

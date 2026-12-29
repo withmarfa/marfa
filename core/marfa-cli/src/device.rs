@@ -263,6 +263,10 @@ pub enum DeviceCommand {
         /// server answers `filter`; a `backref` condition is refused unless the copy holds its edge type whole.
         #[arg(long, value_name = "EXPR")]
         filter: Option<String>,
+        /// An IANA time zone for dates relative to today in the filter or the
+        /// view's filter, such as `today-7`; otherwise use the device's zone.
+        #[arg(long, value_name = "ZONE")]
+        time_zone: Option<String>,
         /// Only this item and what it reaches along `parent-of` edges.
         #[arg(long, value_name = "ID")]
         beneath: Option<String>,
@@ -1134,6 +1138,10 @@ pub struct ListArgs {
     /// server answers `filter`; a `backref` condition is refused unless the copy holds its edge type whole.
     #[arg(long, value_name = "EXPR")]
     pub filter: Option<String>,
+    /// An IANA time zone for dates relative to today in the filter or the
+    /// view's filter, such as `today-7`; otherwise use the device's zone.
+    #[arg(long, value_name = "ZONE")]
+    pub time_zone: Option<String>,
     /// Only this item and what it reaches along `parent-of` edges.
     #[arg(long, value_name = "ID")]
     pub beneath: Option<String>,
@@ -1281,7 +1289,8 @@ pub enum DeviceViewsCommand {
     Groups {
         /// The view's `system.view` id.
         id: String,
-        /// An IANA time zone for date buckets; otherwise use the device's zone.
+        /// An IANA time zone for date buckets and for dates relative to today
+        /// in the view's filter; otherwise use the device's zone.
         #[arg(long, value_name = "ZONE")]
         time_zone: Option<String>,
     },
@@ -1645,7 +1654,12 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                 ItemsCommand::List(args) => {
                     if let Some(view) = &args.view {
                         return output::listing(
-                            core.list_in_view(view, args.limit, args.offset)?,
+                            core.list_in_view(
+                                view,
+                                args.limit,
+                                args.offset,
+                                args.time_zone.as_deref(),
+                            )?,
                             json,
                         )
                         .map(|()| Exit::Done);
@@ -1663,6 +1677,7 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                         updated_after: args.updated_after,
                         updated_before: args.updated_before,
                         filter: args.filter,
+                        time_zone: args.time_zone,
                         beneath: args.beneath,
                         limit: args.limit,
                         offset: args.offset,
@@ -1904,13 +1919,19 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
             updated_after,
             updated_before,
             filter,
+            time_zone,
             beneath,
             limit,
             view,
         } => {
             if let Some(view) = view {
                 return output::found(
-                    store.open(None)?.search_in_view(&query, &view, limit)?,
+                    store.open(None)?.search_in_view(
+                        &query,
+                        &view,
+                        limit,
+                        time_zone.as_deref(),
+                    )?,
                     json,
                 )
                 .map(|()| Exit::Done);
@@ -1928,6 +1949,7 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                 updated_after,
                 updated_before,
                 filter,
+                time_zone,
                 beneath,
             };
             let core = store.open(None)?;
@@ -2066,7 +2088,7 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                     filter,
                 } => core.table_totals(&item, &table, filter.as_deref())?,
                 DeviceRowsCommand::Groups(args) => {
-                    core.table_groups(&args.item, &args.table, &args.body())?
+                    core.table_groups(&args.item, &args.table, &args.body(args.time_zone.clone()))?
                 }
                 DeviceRowsCommand::Write { .. } | DeviceRowsCommand::Undo { .. } => {
                     return Err(CliError::Invalid("a row write is not a read".into()));
