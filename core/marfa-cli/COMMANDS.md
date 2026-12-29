@@ -5578,7 +5578,7 @@ marfa folders scan [OPTIONS] <DIR>
 
 ### marfa folders pull
 
-Catch up with the server, then write what its folder's query matches out as files. Sends nothing. Where the server cannot be reached, writes the copy as the last catch-up left it, says why and exits 3; with no server named, writes that copy and says so. Refused where the server was found restored. Where the server limits requests, waits and carries on as `folders push` does.
+Catch up with the server, then write what its folder's query matches out as files. Sends none of your changes. Where the server cannot be reached, writes the copy as the last catch-up left it, says why and exits 3; with no server named, writes that copy and says so. Refused where the server was found restored. Where the server limits requests, waits and carries on as `folders push` does.
 
 ```text
 marfa folders pull [OPTIONS] <DIR>

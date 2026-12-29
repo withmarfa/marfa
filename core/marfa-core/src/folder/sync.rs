@@ -127,7 +127,7 @@ impl Folder {
         self.health_send();
     }
 
-    /// Catches up with the server, then pulls, and sends nothing. Where the server cannot be reached, pulls the copy as the last catch-up left it and says why in the report; a server found restored stops the folder before any file is written.
+    /// Catches up with the server, then pulls, and sends no write. Where the server cannot be reached, pulls the copy as the last catch-up left it and says why in the report; a server found restored stops the folder before any file is written.
     pub fn catch_up_and_pull(&self) -> Result<CaughtPull> {
         self.refuse_while_stopped()?;
         self.refuse_while_waiting()?;
