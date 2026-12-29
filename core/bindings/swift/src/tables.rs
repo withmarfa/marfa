@@ -129,7 +129,7 @@ impl From<RowsAsked> for marfa_core::RowsAsked {
     }
 }
 
-/// The span of dates a grouping of a date or datetime column counts as one.
+/// The span of dates that a grouping of a date column, or a date relative to today in a filter, counts as one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum DateBucket {
     Day,

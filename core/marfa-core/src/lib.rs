@@ -240,7 +240,6 @@ pub use views::{VIEW_TYPE, ViewGroup, ViewRow};
 pub use watch::{Listening, WatchListener};
 #[cfg(debug_assertions)]
 pub use watch::{ReentryAnswers, ReentryProbe};
-pub use zone::filter_changes_at;
 
 pub(crate) use edge_writes::{queue_edge, queue_edge_delete};
 #[cfg(test)]

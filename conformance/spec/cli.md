@@ -1582,6 +1582,16 @@ If the file cannot be read, then the CLI MUST fail with an error naming the file
 
 **Tests:** `cli/duplicate-file.test.ts › fails on a file it cannot read, naming the file, before any upload`.
 
+## Reading in a time zone
+
+### `cli/time-zone-sent`
+
+When `marfa items list`, `marfa items bulk-action`, `marfa search`, `marfa views items` or `marfa views groups` is given `--time-zone`, the CLI MUST send it as the operation's `time_zone`.
+
+**Reason:** a relative date in a filter, such as `today-7`, counts from the date where the person is (`search-and-filters/relative-time-zone`).
+
+**Tests:** `cli/time-zone.test.ts › reads a relative date in the zone each command names`.
+
 ## Terminal output
 
 The CLI draws bold and color for the lines a person reads, on a terminal.
@@ -3968,9 +3978,9 @@ Where `--output` is not given, the CLI MUST write the export to standard output 
 
 ### `cli/transfer-export-options`
 
-When `marfa items export` starts an export, the CLI MUST send `--type`, `--filter`, `--view` and `--guard-formulas` as the export's `type`, `filter`, `view` and `guard_formulas`.
+When `marfa items export` starts an export, the CLI MUST send `--type`, `--filter`, `--time-zone`, `--view` and `--guard-formulas` as the export's `type`, `filter`, `time_zone`, `view` and `guard_formulas`.
 
-**Tests:** `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`, `› writes the items a filter selects, and refuses a filter that reaches several types naming them`, `cli/rows-transfer.test.ts › counts the cells a spreadsheet may run as formulas, and guards them on request`.
+**Tests:** `cli/time-zone.test.ts › exports what a relative date selects in the zone the command names`, `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`, `› writes the items a filter selects, and refuses a filter that reaches several types naming them`, `cli/rows-transfer.test.ts › counts the cells a spreadsheet may run as formulas, and guards them on request`.
 
 ### `cli/transfer-formula-count`
 

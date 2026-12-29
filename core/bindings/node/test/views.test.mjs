@@ -62,6 +62,9 @@ test("offline views preserve settings, sort, groups, search, and refusal reasons
   });
   assert.equal(core.searchInView("Note", "view", 5).hits.length, 2);
   assert.equal(core.viewChangesAt("view"), null);
+  assert.equal(core.filterChangesAt('created_at lt "2026-01-01"'), null);
+  assert.match(core.filterChangesAt("created_at eq today", "Asia/Kathmandu") ?? "", /T18:15:00\.000Z$/);
+  assert.throws(() => core.filterChangesAt("tags exists", "Mars/Olympus"), { local: { code: "invalid", details: null } });
   db.prepare("UPDATE items SET properties=? WHERE id='view'").run(JSON.stringify({
     ...settings, query: { ...settings.query, filter: "created_at lt this_year" },
   }));

@@ -940,7 +940,8 @@ mod tests {
             .map(|_| ()),
             core.list_in_view("view", None, None, Some("Mars/Olympus"))
                 .map(|_| ()),
-            crate::filter_changes_at("tags exists", Some("Mars/Olympus")).map(|_| ()),
+            core.filter_changes_at("tags exists", Some("Mars/Olympus"))
+                .map(|_| ()),
         ] {
             assert!(refused.unwrap_err().to_string().contains("Mars/Olympus"));
         }
@@ -950,8 +951,9 @@ mod tests {
     #[test]
     fn an_answer_changes_by_date_alone_at_the_next_day_of_its_zone() {
         at(NEW_YEARS_EVE);
+        let core = copy();
         let changes =
-            |filter: &str, zone: &str| crate::filter_changes_at(filter, Some(zone)).unwrap();
+            |filter: &str, zone: &str| core.filter_changes_at(filter, Some(zone)).unwrap();
         for (zone, next) in [
             ("Europe/London", "2027-01-01T00:00:00.000Z"),
             ("Asia/Kathmandu", "2027-01-01T18:15:00.000Z"),
@@ -967,7 +969,6 @@ mod tests {
             None
         );
 
-        let core = copy();
         view(
             &core,
             json!({"query": {"filter": "tags exists OR (properties.date lt this_month)"}}),

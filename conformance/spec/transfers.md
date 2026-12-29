@@ -1304,6 +1304,22 @@ When an export names a filter and no type, and the items the filter matches are 
 
 **Tests:** `cli/items-transfer.test.ts › writes the items a filter selects, and refuses a filter that reaches several types naming them`.
 
+### `transfers/export-relative-date`
+
+When an export's filter, or the filter of the view it names, holds a relative date, the server MUST count it from today, in the export's `time_zone` or in UTC, when it takes the request.
+
+**Reason:** an export waits in a queue and reads page by page, so its day is the one the person asked on.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › settles the date of an export when it is asked for, of a filter and of a view`.
+
+### `transfers/export-time-zone-rows`
+
+If an export of the rows of a table names a `time_zone`, then the server MUST answer `400 validation_error` naming `time_zone`.
+
+**Reason:** the rows are written as they are, with no filter, so a zone would change nothing.
+
+**Tests:** `compliance/transfers-export.test.ts › answers 400 to an export with no valid format, selection or guard`.
+
 ### `transfers/export-filter-hidden`
 
 If an export names a filter and no type, then the server MUST leave out the items of a hidden type (`items/hidden-types`), as a listing with that filter does.

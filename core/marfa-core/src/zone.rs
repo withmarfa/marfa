@@ -44,20 +44,24 @@ pub(crate) fn today(zone: Option<&Zone>) -> Today {
     )
 }
 
-/// When a list or a search with this filter next answers differently by the date alone: the next start of a day in `time_zone`, or in the device's zone where none is named. None where the filter holds no date relative to today. An unknown zone is refused `Invalid`.
-pub fn filter_changes_at(filter: &str, time_zone: Option<&str>) -> Result<Option<String>> {
-    let zone = named(time_zone)?;
-    if !parse(filter)?.is_relative() {
-        return Ok(None);
-    }
-    let next = zone
-        .unwrap_or_else(device_zone)
-        .next_day(store::now_millis());
-    Ok(Some(marfa_rules::time::written(next)))
-}
-
 impl Core {
-    /// As [`filter_changes_at`], for the items and groups of a held view.
+    /// When a list or a search with this filter next answers differently by the date alone: the next start of a day in `time_zone`, or in the device's zone where none is named. None where the filter holds no date relative to today. An unknown zone is refused `Invalid`.
+    pub fn filter_changes_at(
+        &self,
+        filter: &str,
+        time_zone: Option<&str>,
+    ) -> Result<Option<String>> {
+        let zone = named(time_zone)?;
+        if !parse(filter)?.is_relative() {
+            return Ok(None);
+        }
+        let next = zone
+            .unwrap_or_else(device_zone)
+            .next_day(store::now_millis());
+        Ok(Some(marfa_rules::time::written(next)))
+    }
+
+    /// As [`Core::filter_changes_at`], for the items and groups of a held view.
     pub fn view_changes_at(&self, id: &str, time_zone: Option<&str>) -> Result<Option<String>> {
         let view = self.view(id)?.ok_or_else(|| crate::views::not_held(id))?;
         match view
@@ -66,7 +70,7 @@ impl Core {
             .and_then(|query| query.get("filter"))
             .and_then(|filter| filter.as_str())
         {
-            Some(filter) => filter_changes_at(filter, time_zone),
+            Some(filter) => self.filter_changes_at(filter, time_zone),
             None => named(time_zone).map(|_| None),
         }
     }

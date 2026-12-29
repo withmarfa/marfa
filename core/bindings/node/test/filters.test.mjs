@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { decodeFilter, encodeFilter, filterChangesAt, filterOperators } from "../index.js";
+import { decodeFilter, encodeFilter, filterOperators } from "../index.js";
 
 // The cases the server's parser and the core's model are both held to.
 const SHARED = JSON.parse(
@@ -99,7 +99,7 @@ test("builds a group and an in list and refuses a group inside a group", () => {
   );
 });
 
-test("a relative date crosses as its unit and offset, and says when an answer next changes", () => {
+test("a relative date crosses as its unit and offset", () => {
   const text = "properties.due_at in [today, this_week-1]";
   const expression = decodeFilter(text);
   assert.deepEqual(expression.conditions[0], {
@@ -112,11 +112,4 @@ test("a relative date crosses as its unit and offset, and says when an answer ne
     ],
   });
   assert.equal(encodeFilter(expression), text);
-
-  const next = filterChangesAt(text, "Asia/Kathmandu") ?? "";
-  assert.match(next, /T18:15:00\.000Z$/);
-  const away = Date.parse(next) - Date.now();
-  assert.ok(away > 0 && away <= 86_400_000, next);
-  assert.equal(filterChangesAt('properties.due_at eq "2026-01-01"'), null);
-  assert.throws(() => filterChangesAt(text, "Mars/Olympus"), { local: { code: "invalid", details: null } });
 });

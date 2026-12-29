@@ -194,6 +194,17 @@ describe("an export of a type's items", () => {
         { export: { type, format: "json", guard_formulas: true } },
       ],
       [
+        "a table with a time zone",
+        {
+          export: {
+            item: "x",
+            table: "t",
+            format: "csv",
+            time_zone: "Europe/London",
+          },
+        },
+      ],
+      [
         "a guard with jsonl",
         { export: { type, format: "jsonl", guard_formulas: true } },
       ],
@@ -216,6 +227,12 @@ describe("an export of a type's items", () => {
     expect(
       await post({ export: { type, format: "tsv", guard_formulas: true } }),
       "a guard with tsv",
+    ).toBe(202);
+    expect(
+      await post({
+        export: { type, format: "tsv", time_zone: "Europe/London" },
+      }),
+      "a type with a time zone",
     ).toBe(202);
   });
 

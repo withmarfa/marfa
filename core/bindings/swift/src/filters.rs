@@ -3,6 +3,7 @@
 
 use crate::MarfaError;
 use crate::guard::guarded;
+use crate::tables::DateBucket;
 
 /// One level of a filter: its conditions and groups, and the one word that joins them.
 /// The grammar joins every one with `AND` or every one with `OR`, never both.
@@ -108,22 +109,13 @@ pub enum FilterValue {
     },
     /// A whole day, week, month or year counted from the reader's today, `offset` units on, from -9999 to 9999.
     Relative {
-        unit: DateUnit,
+        unit: DateBucket,
         offset: i32,
     },
     /// The values of an `in` condition, none of them a list.
     List {
         values: Vec<FilterValue>,
     },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum DateUnit {
-    Day,
-    /// Weeks begin on Monday.
-    Week,
-    Month,
-    Year,
 }
 
 guarded! {
@@ -141,14 +133,6 @@ guarded! {
         Ok(marfa_core::FilterExpression::decode(&text)
             .map_err(marfa_core::CoreError::from)?
             .into())
-    }
-}
-
-guarded! {
-    /// When a list or a search with this filter next answers differently by the date alone, as RFC 3339 in UTC: the next start of a day in `time_zone`, or in the device's zone where none is named.
-    /// `nil` where the filter holds no date relative to today.
-    pub fn filter_changes_at(filter: String, time_zone: Option<String>) -> Result<Option<String>, MarfaError> {
-        Ok(marfa_core::filter_changes_at(&filter, time_zone.as_deref())?)
     }
 }
 
@@ -183,6 +167,12 @@ macro_rules! same_enum {
 }
 
 same_enum!(FilterJoin { All, Any });
+same_enum!(DateBucket {
+    Day,
+    Week,
+    Month,
+    Year,
+});
 same_enum!(EdgeDirection { Outbound, Backref });
 same_enum!(SystemField {
     State,
@@ -209,28 +199,6 @@ same_enum!(FilterOperator {
     Exists,
     NotExists,
 });
-
-impl From<DateUnit> for marfa_core::DateBucket {
-    fn from(value: DateUnit) -> Self {
-        match value {
-            DateUnit::Day => marfa_core::DateBucket::Day,
-            DateUnit::Week => marfa_core::DateBucket::Week,
-            DateUnit::Month => marfa_core::DateBucket::Month,
-            DateUnit::Year => marfa_core::DateBucket::Year,
-        }
-    }
-}
-
-impl From<marfa_core::DateBucket> for DateUnit {
-    fn from(value: marfa_core::DateBucket) -> Self {
-        match value {
-            marfa_core::DateBucket::Day => DateUnit::Day,
-            marfa_core::DateBucket::Week => DateUnit::Week,
-            marfa_core::DateBucket::Month => DateUnit::Month,
-            marfa_core::DateBucket::Year => DateUnit::Year,
-        }
-    }
-}
 
 impl From<FilterExpression> for marfa_core::FilterExpression {
     fn from(value: FilterExpression) -> Self {
@@ -502,7 +470,7 @@ mod tests {
                     },
                     FilterOperator::Gt,
                     Some(FilterValue::Relative {
-                        unit: DateUnit::Week,
+                        unit: DateBucket::Week,
                         offset: -1,
                     }),
                 ),

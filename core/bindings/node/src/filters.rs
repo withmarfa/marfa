@@ -52,14 +52,3 @@ pub fn filter_operators(
         .operators();
     serde_json::to_value(operators).map_err(|error| Error::from_reason(error.to_string()))
 }
-
-/// When a list or a search with this filter next answers differently by the date alone, as RFC 3339 in UTC: the next start of a day in `time_zone`, or in the device's zone where none is named. `null` where the filter holds no date relative to today.
-#[napi]
-pub fn filter_changes_at(
-    env: Env,
-    filter: String,
-    time_zone: Option<String>,
-) -> Result<Option<String>> {
-    marfa_core::filter_changes_at(&filter, time_zone.as_deref())
-        .map_err(|error| failure(env, error))
-}

@@ -3514,11 +3514,11 @@ When a local list or a local search names `beneath` an item, a device MUST answe
 
 ### `device/view-items-parity`
 
-When a caller lists a saved view's items from a copy that holds the view, the view's types, its `parent-of` edges and, where the view's query names a `part` term, every host an edge of a `with-hosts` type from an item of those types reaches, a device MUST answer the same IDs in the same order as `GET /views/{id}/items` answers.
+When a caller lists a saved view's items, naming a time zone where the view's `query.filter` holds a relative date, from a copy that holds the view, the view's types, its `parent-of` edges and, where the view's query names a `part` term, every host an edge of a `with-hosts` type from an item of those types reaches, a device MUST answer the same IDs in the same order as `GET /views/{id}/items` answers for that time zone.
 
 **Reason:** a view that lists one thing on the server and another on a device would give a person two lists under one name. A copy judges a host it does not hold as out of the bin (`device/filter-part-unheld-host`), so without the hosts a part restored on its own while its host stays in the bin is listed by the copy and not by the server.
 
-**Tests:** `device/views-items-live.test.ts › lists a view's items in the order the server does, for each sort and query`.
+**Tests:** `device/views-items-live.test.ts › lists a view's items in the order the server does, for each sort and query`, `device/relative-dates-live.test.ts › selects what the server selects on $name`.
 
 ### `device/view-groups-parity`
 
@@ -7614,7 +7614,7 @@ If a view's `group.by` or `group.bucket` is one that this chapter does not defin
 
 ### `device/view-date-bucket`
 
-When a view buckets a date field by day, week, month, or year, a device MUST group timestamps by their calendar date in the caller's time zone or the device's time zone when none is named, identifying each group by its first date as `YYYY-MM-DD`, with weeks beginning on Monday.
+When a view buckets a date field by day, week, month, or year, a device MUST group each value by the day it is on (`search-and-filters/calendar-day`) in the caller's time zone or the device's time zone when none is named, identifying each group by its first date as `YYYY-MM-DD`, with weeks beginning on Monday.
 
 **Tests:** `device/views.test.ts › buckets %s by local calendar dates across a DST change`, `› uses the device time zone when a caller names none`.
 
@@ -7637,6 +7637,40 @@ When a caller reads a view whose `query.filter` holds an `edge` term or a `sourc
 **Reason:** a view of one folder's items is `edge[in-folder] eq "<folder id>"`, which a working copy answers without the server.
 
 **Tests:** `device/views.test.ts › lists the items holding an edge to one item and those of one source`.
+
+### `device/relative-date`
+
+When a local list, a local search, or a read of a view's items, search or groups reads a filter that holds a relative date (`search-and-filters/relative-form`), a device MUST select the items that the server selects by that filter when the server's today and time zone are the device's.
+
+**Reason:** a list of what is due reads the same with a working copy and without one.
+
+**Tests:** `device/relative-dates-live.test.ts › selects what the server selects on $name`.
+
+### `device/relative-date-zone`
+
+When a local read counts a relative date from today, a device MUST take today to be the date by its own clock in the time zone the caller names, or in the device's own time zone where the caller names none.
+
+**Tests:** `device/relative-dates-live.test.ts › counts from today in the device's own zone when the caller names none, and in the zone a caller names`.
+
+### `device/time-zone-unknown`
+
+If a caller names, for a local list or search or a read of a view, a time zone that is not the name of an IANA time zone, then a device MUST refuse the read with `invalid`, naming it, whether or not a filter holds a relative date.
+
+**Tests:** `device/relative-dates-live.test.ts › counts from today in the device's own zone when the caller names none, and in the zone a caller names`.
+
+### `device/changes-at`
+
+When a caller asks when the answer of a filter or of a held view next changes by the date alone, a device MUST answer the next instant at which the date changes in the time zone the caller names, or in the device's own where it names none.
+
+**Reason:** an app that keeps a list of what is due open reads it again then, and no write or event tells it to.
+
+**Tests:** `device/binding-changes-at.test.ts › answers the next start of a day in the zone for a filter and a view that hold a relative date, and nothing for one that holds none`.
+
+### `device/changes-at-none`
+
+When a caller asks when the answer of a filter or of a held view next changes by the date alone, and the filter holds no relative date, a device MUST answer that it does not.
+
+**Tests:** `device/binding-changes-at.test.ts › answers the next start of a day in the zone for a filter and a view that hold a relative date, and nothing for one that holds none`.
 
 ### `device/view-filter-backref`
 

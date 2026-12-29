@@ -496,15 +496,15 @@ When `GET /items` names a `type` that is a hidden type written exactly, not as a
 
 ## Filter grammar
 
-`GET /items`, `GET /items/stats` and `GET /search` take a `filter` expression, `POST /items/bulk-actions` takes one inside its filter, and a view and a folder take one as `query.filter`. An expression is one or more conditions, `<field> <operator> <value>`, with no value after `exists` and `not_exists` (`search-and-filters/filter-malformed`) and a list after `in` (`search-and-filters/filter-in`), joined by `AND` or `OR`, with conditions grouped in parentheses one level deep (`search-and-filters/filter-group`). Numbers on properties are `search-and-filters/filter-numeric`, times on properties are `search-and-filters/filter-property-instant`, times are `search-and-filters/filter-time-instant`, and the escapes in a string are `search-and-filters/filter-string-escapes`. An edge term is also `edges.md`'s (`edges/filter-edge-full`, `edges/filter-term-hidden`).
+`GET /items`, `GET /items/stats` and `GET /search` take a `filter` expression, `POST /items/bulk-actions` takes one inside its filter, and a view and a folder take one as `query.filter`. An expression is one or more conditions, `<field> <operator> <value>`, with no value after `exists` and `not_exists` (`search-and-filters/filter-malformed`) and a list after `in` (`search-and-filters/filter-in`), joined by `AND` or `OR`, with conditions grouped in parentheses one level deep (`search-and-filters/filter-group`). Numbers on properties are `search-and-filters/filter-numeric`, times on properties are `search-and-filters/filter-property-instant`, times are `search-and-filters/filter-time-instant`, dates counted from today are `search-and-filters/relative-form`, and the escapes in a string are `search-and-filters/filter-string-escapes`. An edge term is also `edges.md`'s (`edges/filter-edge-full`, `edges/filter-term-hidden`).
 
 ### `search-and-filters/filter-one-grammar`
 
-The server MUST hold the `filter` of `GET /items`, `GET /items/stats` and `GET /search`, the `filter` inside the filter of `POST /items/bulk-actions`, and a view's and a folder's `query.filter` to one grammar, except that a folder's `query.filter` refuses every `backref` condition (`items/folder-setting-followable`).
+The server MUST hold the `filter` of `GET /items`, `GET /items/stats` and `GET /search`, the `filter` inside the filter of `POST /items/bulk-actions`, and a view's and a folder's `query.filter` to one grammar, except that a folder's `query.filter` refuses every `backref` condition and every relative date (`items/folder-setting-followable`).
 
 **Reason:** an expression a client learned at one door then selects the same items, or draws the same refusal, at every other.
 
-**Tests:** `compliance/filter-grammar.test.ts › selects the same items by one expression at each door`, `› refuses %s at each door with validation_error`, `› answers an edge term the same on the doors beyond the listing`, `› takes a backref term in a view and refuses it in a folder`.
+**Tests:** `compliance/filter-grammar.test.ts › selects the same items by one expression at each door`, `› refuses %s at each door with validation_error`, `› answers an edge term the same on the doors beyond the listing`, `› takes a backref term in a view and refuses it in a folder`, `compliance/filter-relative-dates.test.ts › counts from today in the zone the request names, at every door that reads a filter`, `compliance/folders.test.ts › refuses a malformed setting %j with %s naming %s, on a create and on a change`.
 
 ### `search-and-filters/filter-unknown-field`
 
@@ -534,7 +534,7 @@ If a `filter` holds a character outside the grammar where a field, an operator, 
 
 ### `search-and-filters/filter-malformed`
 
-If a `filter` holds a field with no operator, an operator that takes a value with none, a value after `exists` or `not_exists`, a value in a form `search-and-filters/filter-value-forms` does not name, a string with no closing quote, two conditions with no join, a join other than upper-case `AND` or `OR`, a join with no condition after it, a parenthesis that opens no group or closes none, a group with no condition in it, or a line break outside a string, then the server MUST answer `400 validation_error`.
+If a `filter` holds a field with no operator, an operator that takes a value with none, a value after `exists` or `not_exists`, a value in a form that neither `search-and-filters/filter-value-forms` nor `search-and-filters/relative-form` names, a string with no closing quote, two conditions with no join, a join other than upper-case `AND` or `OR`, a join with no condition after it, a parenthesis that opens no group or closes none, a group with no condition in it, or a line break outside a string, then the server MUST answer `400 validation_error`.
 
 **Tests:** `compliance/filter-grammar.test.ts › refuses %s at each door with validation_error`.
 
@@ -550,7 +550,7 @@ If a view's or a folder's `query.filter` holds no value or only blanks, then the
 
 When the value of a condition in a `filter` is a double-quoted string, `true`, `false`, or a number written as digits with an optional leading `-` and an optional `.` that may have no digits after it, the server MUST read it as that string, boolean or number.
 
-**Reason:** this says how a value may be written and leaves to each field whether it takes that kind of value, so `5.` reads as `5`. `1e5`, `.5` and `+5` are not numbers here, and a bare word is not a string (`search-and-filters/filter-malformed`).
+**Reason:** this says how a value may be written and leaves to each field whether it takes that kind of value, so `5.` reads as `5`. `1e5`, `.5` and `+5` are not numbers here, and a bare word is not a string (`search-and-filters/filter-malformed`), though four words stand for dates counted from today (`search-and-filters/relative-form`).
 
 **Tests:** `compliance/filter-grammar.test.ts › takes a quoted string, a number and a boolean`, `› refuses %s at each door with validation_error`.
 
@@ -880,7 +880,7 @@ When a `filter` holds `<field> in [<value>, ...]`, the server MUST select the it
 
 **Reason:** `in` is the same as an `OR` of `eq` conditions, so a field takes `in` wherever it takes `eq`, with the same comparison of each value, and `tags` takes it as `contains`.
 
-**Tests:** `compliance/filter-grammar.test.ts › selects the items an OR of eq selects, for a property, a system field and a tag`, `› selects a number or a boolean as eq does, and a single value as eq does`, `› selects an item whose list holds any listed member, and none whose property is absent or null`, `› selects a time field's items as eq does`, `› takes the same untidy spacing as the other conditions, and a list inside a group`.
+**Tests:** `compliance/filter-grammar.test.ts › selects the items an OR of eq selects, for a property, a system field and a tag`, `› selects a number or a boolean as eq does, and a single value as eq does`, `› selects an item whose list holds any listed member, and none whose property is absent or null`, `› selects a time field's items as eq does`, `› takes the same untidy spacing as the other conditions, and a list inside a group`, `compliance/filter-relative-dates.test.ts › reads a quoted date as its midnight in UTC beside a relative date, alone and in one list`.
 
 ### `search-and-filters/filter-in-values`
 
@@ -1020,7 +1020,7 @@ When a `filter` on `GET /items` or `GET /search` compares `created_at`, `updated
 
 ### `search-and-filters/filter-time-refused`
 
-If a `filter` on `GET /items` or `GET /search` compares `created_at`, `updated_at` or `occurred_at` with `eq`, `neq`, `gt`, `gte`, `lt` or `lte` against a literal that is not text, or is text that is neither an RFC 3339 date-time (`items/occurred-at-form`) nor a date alone as `YYYY-MM-DD`, then the server MUST answer `400 validation_error`.
+If a `filter` on `GET /items` or `GET /search` compares `created_at`, `updated_at` or `occurred_at` with `eq`, `neq`, `gt`, `gte`, `lt` or `lte` against a literal that is neither text nor a relative date (`search-and-filters/relative-form`), or is text that is neither an RFC 3339 date-time (`items/occurred-at-form`) nor a date alone as `YYYY-MM-DD`, then the server MUST answer `400 validation_error`.
 
 **Tests:** `compliance/canonical-time.test.ts › refuses a time comparison with a literal that is not a timestamp, on every operator, naming validation_error`, `› refuses invalid time comparisons while retaining text operators`.
 
@@ -1051,6 +1051,108 @@ When a `filter` compares `properties.<field>.<member>` and an item's `<field>` i
 If a `filter` compares `properties.<field>.<member>` with an operator other than `eq` and `in`, or names a property path of more than two names, then the server MUST answer `400 validation_error`.
 
 **Tests:** `compliance/contact-lists.test.ts › refuses %s with validation_error`, `› takes in on a member as eq does, alone and inside a group`.
+
+## A date relative to today
+
+A condition can compare a time with a relative date, such as `today`, `this_week` or `today-7`, which is a whole day, week, month or year counted from the date where the reader is. A quoted date is one instant, its midnight in UTC (`search-and-filters/filter-time-instant`, `search-and-filters/filter-property-instant`), so `eq today` and `eq "2026-12-28"` select different items on that day. An item's own `timezone` says what its value means, not whose today it is.
+
+### `search-and-filters/relative-form`
+
+When the value of a condition in a `filter` is `today`, `this_week`, `this_month` or `this_year` without quotes, alone or joined to `+` or `-` and a whole number from 0 to 9999 with no leading zero, the server MUST read it as the calendar day, week, month or year that is as many units after or before the one that holds today.
+
+**Reason:** `today-7` is the day a week ago and `this_month-1` is last month. A week begins on Monday, as in a view's groups (`device/view-date-bucket`).
+
+**Tests:** `compliance/filter-relative-dates.test.ts › selects by the reader's calendar on $name`.
+
+### `search-and-filters/relative-form-refused`
+
+If a `filter` writes a relative date in a form other than `search-and-filters/relative-form` gives, such as `today - 7`, `today-`, `today-07`, `Today`, `this_day` or `tomorrow`, then the server MUST answer `400 validation_error` with a message that shows the form.
+
+**Reason:** a person or an agent that guesses another word learns the right one from the refusal.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › refuses every other spelling of a relative date, showing the form to write`.
+
+### `search-and-filters/calendar-day`
+
+The server MUST take a date alone to be on that date in every time zone, and a date-time to be on the date that a clock in the reader's time zone shows at its instant.
+
+**Reason:** a relative date in a `filter` and a date `bucket` of a view read a value by this one rule, on the server and on a device, so `eq today` selects the items in the view's group for today. A date alone names no instant, so no zone moves it.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › selects by the reader's calendar on $name`, `compliance/views-groups.test.ts › buckets by %s in the named zone across a clock change, and in UTC with no zone named`.
+
+### `search-and-filters/relative-compare`
+
+When a `filter` compares `created_at`, `updated_at`, `occurred_at` or a property with a relative date, the server MUST select with `eq` the items whose value is on a day (`search-and-filters/calendar-day`) of the unit it names, with `lt` those whose value is on an earlier day, with `gt` those whose value is on a later day, and with `lte` and `gte` those that `eq` selects too.
+
+**Reason:** `lte today` finds what is due today or overdue, and `gt today-7` what changed in the last seven days, today included.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › selects by the reader's calendar on $name`, `› reads created_at, updated_at and an own time that falls back to created_at by the reader's day`, `› reads a quoted date as its midnight in UTC beside a relative date, alone and in one list`.
+
+### `search-and-filters/relative-neq`
+
+When a `filter` compares a value with a relative date using `neq`, the server MUST select the items whose value is present and that `eq` does not select.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › selects by the reader's calendar on $name`, `› reads created_at, updated_at and an own time that falls back to created_at by the reader's day`.
+
+### `search-and-filters/relative-no-date`
+
+When a property holds a value that names no date, the server MUST NOT select the item by a comparison of the property with a relative date using `eq`, `lt`, `lte`, `gt` or `gte`.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › selects by the reader's calendar on $name`.
+
+### `search-and-filters/relative-list`
+
+When a `filter` compares a property whose value is a list with a relative date, the server MUST judge the list by its members with `eq`, `neq` and `in`, and select no list with any other operator, as `search-and-filters/filter-list-member`, `search-and-filters/filter-list-member-neq` and `search-and-filters/filter-range-text` say for a quoted date.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › selects by the reader's calendar on $name`.
+
+### `search-and-filters/relative-far`
+
+If a relative date falls after the year 9999 or before the year 0000, then the server MUST compare it as later or earlier than every value that names a date.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › finds a date past the year 9999 or before the year 0000 after or before every value`.
+
+### `search-and-filters/relative-field-refused`
+
+If a `filter` compares a relative date with a field other than `created_at`, `updated_at`, `occurred_at` and `properties.<field>`, or using `contains` or `starts_with`, then the server MUST answer `400 validation_error`.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › refuses a relative date on a field that holds no date, and with contains and starts_with`.
+
+### `search-and-filters/relative-time-zone`
+
+When `GET /items`, `GET /items/stats`, `GET /search`, `GET /views/{id}/items`, `GET /views/{id}/groups`, the filter of `POST /items/bulk-actions` or the `export` of `POST /transfers` names a `time_zone`, the server MUST take today to be the date in that IANA time zone when it takes the request.
+
+**Reason:** today is the reader's, and only the reader knows where they are, so no setting, view or item holds a zone for it.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › counts from today in the zone the request names, at every door that reads a filter`, `› selects by the reader's calendar on $name`, `› settles the date of an export when it is asked for, of a filter and of a view`.
+
+### `search-and-filters/relative-utc`
+
+If a request that reads a `filter` names no `time_zone`, then the server MUST take today to be the date in UTC.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › counts from today in UTC where the request names no zone`, `› counts from today in the zone the request names, at every door that reads a filter`.
+
+### `search-and-filters/time-zone-unknown`
+
+If an operation `search-and-filters/relative-time-zone` names is sent a `time_zone` that is not the name of an IANA time zone, spelled as the IANA database spells it, then the server MUST answer `400 validation_error` naming `time_zone`, whether or not a filter it reads holds a relative date.
+
+**Reason:** a misspelled zone is found on the first request, not on the day a filter first needs it.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › refuses a time zone that is not an IANA name, whether or not the filter needs one`.
+
+### `search-and-filters/relative-cursor`
+
+When a request to `GET /items`, `GET /search` or `GET /views/{id}/items` sends a `cursor` of a listing whose filter holds a relative date, the server MUST count the date from the day that was today for the first page.
+
+**Reason:** a walk that crosses midnight then neither skips an item nor lists one twice.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › keeps the first page's date through a walk across midnight, and refuses a page in another zone`.
+
+### `search-and-filters/relative-cursor-zone`
+
+If a request to `GET /items`, `GET /search` or `GET /views/{id}/items` sends a `cursor` of a listing whose filter holds a relative date, and names another `time_zone` than the first page did, then the server MUST answer `400 validation_error` with `details.field` `cursor`.
+
+**Tests:** `compliance/filter-relative-dates.test.ts › keeps the first page's date through a walk across midnight, and refuses a page in another zone`.
 
 ## The status group term
 
@@ -1430,11 +1532,11 @@ If a `GET /search` request sends a `cursor` that another listing issued, that an
 
 ### `search-and-filters/search-cursor-parameters`
 
-If a `GET /search` request sends a `cursor` that a search issued under a different `q`, `type`, `state`, `source`, `include`, `tags`, `filter`, `occurred_after`, `occurred_before`, `updated_after`, `updated_before`, `sort` or `direction`, then the server MUST answer `400 validation_error`.
+If a `GET /search` request sends a `cursor` that a search issued under a different `q`, `type`, `state`, `source`, `include`, `tags`, `filter`, `occurred_after`, `occurred_before`, `updated_after`, `updated_before`, `sort` or `direction`, or under a different `time_zone` where its `filter` holds a relative date, then the server MUST answer `400 validation_error`.
 
 **Reason:** a position is meaningful only in the ranking it came from, so a cursor continued under another order or another set of hits would skip or repeat hits with no signal.
 
-**Tests:** `compliance/search-ordering.test.ts › refuses a cursor issued under another sort, direction or filter`, `› refuses a cursor under any other query, type, state, list or time bound`.
+**Tests:** `compliance/search-ordering.test.ts › refuses a cursor issued under another sort, direction or filter`, `› refuses a cursor under any other query, type, state, list or time bound`, `compliance/filter-relative-dates.test.ts › keeps the first page's date through a walk across midnight, and refuses a page in another zone`.
 
 ### `search-and-filters/search-cursor-any-limit`
 

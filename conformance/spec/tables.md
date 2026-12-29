@@ -1354,6 +1354,14 @@ If a row `filter` names a column the table does not declare, or a field other th
 
 **Tests:** `compliance/table-rows-reads.test.ts › filters rows on columns with the item filter grammar`.
 
+### `tables/rows-filter-relative`
+
+If a row `filter` holds a relative date (`search-and-filters/relative-form`), then the server MUST answer `400 validation_error` naming `filter`, for rows, for totals and for totals by group.
+
+**Reason:** only totals by group take a time zone, so a relative date would mean one day in the groups and another in the rows.
+
+**Tests:** `compliance/table-rows-reads.test.ts › filters rows on columns with the item filter grammar`, `compliance/table-rows-groups.test.ts › refuses what the groups door does not take, naming it`.
+
 ### `tables/rows-sort`
 
 When `GET /items/{id}/tables/{table}/rows` names `sort` as `id`, `updated_at` or `values.<column>` and `direction` as `asc` or `desc`, the server MUST answer the rows in that order, a row without the column last in either direction and a tie by `id` ascending.
