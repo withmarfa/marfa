@@ -162,6 +162,48 @@ it("writes a file the person deleted at its earlier path once its item is restor
   }
 });
 
+it("brings back a deleted file whose item changed elsewhere before the deletion reached the server, and says so", async () => {
+  const folder = await serverFolder();
+  const first = await directory(folder, { [PATH]: PLAN, "Gone.md": "Gone.\n" });
+  const id = (await placed(folder, PATH)).from_id;
+  const gone = (await placed(folder, "Gone.md")).from_id;
+  rmSync(join(first.dir, PATH));
+  rmSync(join(first.dir, "Gone.md"));
+  value(await first.push());
+  await pastTheGrace();
+  const { item } = answered(await client.getItem(id));
+  answered(
+    await client.updateItem(id, {
+      version: item.version,
+      properties: { body: "Changed elsewhere.\n" },
+    }),
+  );
+
+  const pushed = value(await first.push());
+  // The witness: the other file's deletion stood.
+  expect(pushed.scan).toMatchObject({ deleted: 1, trashed: ["Gone.md"] });
+  expect(pushed.drain.flagged).toEqual([
+    {
+      path: PATH,
+      flag: "not_trashed",
+      item: id,
+      reason:
+        "its item changed elsewhere before the deletion reached the server, so the item was not trashed, and a pull writes the file again",
+    },
+  ]);
+  const files = filesOf(first);
+  expect(Object.keys(files)).toEqual([PATH]);
+  expect(files[PATH]).toContain("Changed elsewhere.");
+  expect(answered(await client.getItem(id)).item.state).toBe("active");
+  expect((await client.getItem(gone)).status).toBe(404);
+
+  // Nothing is left that would delete the item later.
+  const again = value(await first.push());
+  expect([again.scan.deleted, again.drain.answered]).toEqual([0, 0]);
+  expect(value(await first.device().queue())).toEqual([]);
+  expect(filesOf(first)).toEqual(files);
+});
+
 it("writes the file of an item restored and then archived at its earlier path once the folder holds it again", async () => {
   const folder = await serverFolder(["active"]);
   const first = await directory(folder, { [PATH]: PLAN });

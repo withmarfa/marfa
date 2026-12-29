@@ -4189,6 +4189,7 @@ impl Folder {
                 Missing::Deleted => {
                     report.deleted += 1;
                     report.trashed.push(path);
+                    report.trashed_items.push(item_id);
                 }
                 Missing::Gone | Missing::Carried | Missing::BoundAt(_) => {}
             }

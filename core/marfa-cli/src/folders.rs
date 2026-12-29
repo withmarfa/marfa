@@ -2390,7 +2390,10 @@ pub fn flagged_lines(flagged: &[marfa_core::folder::Flagged]) -> Vec<String> {
                 printable(&file.path),
                 printable(&file.reason)
             ),
-            "behind" | marfa_core::folder::COPIED | marfa_core::folder::UNCOPIED => {
+            "behind"
+            | marfa_core::folder::COPIED
+            | marfa_core::folder::UNCOPIED
+            | marfa_core::folder::NOT_TRASHED => {
                 format!("{}: {}", printable(&file.path), printable(&file.reason))
             }
             "unproven" | "judging" | marfa_core::folder::CONFLICT => format!(

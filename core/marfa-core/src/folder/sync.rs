@@ -175,7 +175,7 @@ impl Folder {
         };
         let _held = self.core.hold_sends(hydrated.is_some() || caught_up);
         let (settings, refused) = self.settings_checked()?;
-        let scan = self.scan_keeping_files()?;
+        let mut scan = self.scan_keeping_files()?;
         let mut rebuilt = None;
         let drained = match refused {
             Some(error) => Err(error),
@@ -190,6 +190,7 @@ impl Folder {
             .into_iter()
             .map(|bound| bound.path)
             .collect();
+        scan.untrash(&mut drain);
         Ok(SendReport {
             hydrated,
             settings,
@@ -298,6 +299,7 @@ impl Folder {
                 }
             }
         }
+        scan.untrash(&mut drain);
         Ok(SyncReport {
             hydrated,
             settings,

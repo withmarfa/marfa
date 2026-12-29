@@ -130,6 +130,7 @@ impl Turn for SyncReport {
         // The pull tells every hold again.
         self.scan.follow(earlier.scan, &HashSet::new());
         self.drain.follow(earlier.drain);
+        self.scan.untrash(&mut self.drain);
         follow_caught(&mut self.catch_up, earlier.catch_up);
         match (&mut self.pull, earlier.pull) {
             (Some(pull), Some(earlier)) => pull.follow(&earlier),
@@ -154,6 +155,7 @@ impl Turn for SendReport {
         self.settings.absorb(&earlier.settings);
         self.scan.follow(earlier.scan, &self.standing);
         self.drain.follow(earlier.drain);
+        self.scan.untrash(&mut self.drain);
     }
 }
 
@@ -256,6 +258,7 @@ impl ScanReport {
             self.waiting = earlier.waiting;
         }
         self.trashed.splice(0..0, earlier.trashed);
+        self.trashed_items.splice(0..0, earlier.trashed_items);
         earlier.flagged.retain(|file| {
             file.told_once()
                 || standing.contains(&file.path)

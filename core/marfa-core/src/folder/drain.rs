@@ -614,7 +614,7 @@ pub struct Drained {
     pub gave_way: usize,
     #[serde(skip)]
     pub(crate) withdrawn: HashSet<String>,
-    /// Files judging bound that keep a line their item's record shows a pull took out.
+    /// Files judging bound that keep a line their item's record shows a pull took out, and deleted files whose item the server kept.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub flagged: Vec<super::Flagged>,
     #[serde(skip)]
@@ -708,6 +708,7 @@ impl Folder {
             self.keep_wait(&report)?;
             self.settle_answers()?;
             flagged.extend(self.conflict_flags()?);
+            flagged.extend(self.let_refused_deletes_go(&mut report, watched)?);
             Ok(gave_way)
         })();
         let drained = |report, (gave_way, withdrawn), flagged| Drained {

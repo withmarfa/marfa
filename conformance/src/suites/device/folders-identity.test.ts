@@ -2032,6 +2032,36 @@ describe("what a pull does with a file whose item stops matching", () => {
     ).toEqual([item.id]);
   });
 
+  it("says that the deletion of a deleted file's item was refused, and writes the file back", async () => {
+    const item = {
+      id: "01a00000-0000-7000-8000-0000000000d6",
+      properties: { title: "Plan", body: "body\n" },
+    };
+    harness = await folderHarness("folder-delete-refused", {
+      items: { "core.note": [{ item }] },
+    });
+    // Before the folder's own door, which deletes.
+    harness.server.answer(
+      "DELETE",
+      `/items/${item.id}`,
+      refusal(403, "type_not_permitted", "This key cannot write core.note"),
+    );
+    scriptFolderWrites(harness);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    rmSync(join(harness.dir, "Plan.md"));
+    expect((await harness.folder.scan()).ok).toBe(true);
+    await pastTheGrace();
+    const pushed = await harness.folder.pushText();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    if (!pushed.ok) return;
+    expect(pushed.value.split("\n")).toContain(
+      "Plan.md: the deletion of its item was refused (type_not_permitted), so the item was not trashed, and a pull writes the file again",
+    );
+    expect(pushed.value).toContain("1 missing, 0 deleted");
+    expect(pushed.value).not.toContain("so its item was trashed");
+    expect(read(harness, "Plan.md")).toContain("body");
+  });
+
   it("takes away a file put back after its delete was journaled, once its item leaves by state, and sends no delete", async () => {
     harness = await folderHarness("folder-put-back-departed", {
       settings: { query: { types: ["core.note"], state: ["active"] } },

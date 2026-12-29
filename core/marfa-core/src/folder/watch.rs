@@ -868,7 +868,7 @@ impl Folder {
         telling.scan_began = Some(crate::clock::now());
         // Earlier than the sweep's own clock, so a grace ending after the sweep passed its file over keeps the ticks running.
         let before_sweep = crate::clock::system_time();
-        let scan = self.scan_watching_within(full, SETTLE, reading)?;
+        let mut scan = self.scan_watching_within(full, SETTLE, reading)?;
         if scan.root_gone.is_some() {
             self.let_go(full, settings, scan, telling, tell)?;
             return Ok(None);
@@ -922,6 +922,7 @@ impl Folder {
         if drain.gave_way > 0 {
             self.forget_inventory();
         }
+        scan.untrash(&mut drain);
         let reached = match &drain.report.unavailable {
             Some(_) if drain.report.limited || !self.server_fails() => None,
             Some(why) => telling.reach(Some(why.clone())),
