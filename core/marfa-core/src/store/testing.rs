@@ -81,6 +81,7 @@ pub fn as_schema_33(path: &std::path::Path) {
         .execute_batch(
             "ALTER TABLE queue DROP COLUMN known_at_send;
              ALTER TABLE answer_receipts DROP COLUMN known_at_send;
+             ALTER TABLE held_states DROP COLUMN restored_at;
              PRAGMA user_version = 33;",
         )
         .unwrap();

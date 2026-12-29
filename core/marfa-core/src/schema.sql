@@ -203,13 +203,14 @@ CREATE TABLE IF NOT EXISTS fill_aside (
   PRIMARY KEY (subject, id)
 ) WITHOUT ROWID;
 
--- The state and time of every item the copy held when it was set aside, as the
+-- The state and times of every item the copy held when it was set aside, as the
 -- server last answered them, and what trashing one would reach: a `part` is
 -- taken only with every host.
 CREATE TABLE IF NOT EXISTS held_states (
   id TEXT PRIMARY KEY,
   state TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  restored_at TEXT
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS held_reaches (

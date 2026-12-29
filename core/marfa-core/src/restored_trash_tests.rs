@@ -57,6 +57,7 @@ fn put(conn: &Connection, rows: &[Row<'_>]) {
     for held in rows {
         let mut item = testing::wire_item(held.id, held.r#type, held.state, BACKUP, json!({}));
         item.updated_at = held.at.into();
+        item.restored_at = (held.at > DELETED).then(|| RESTORED.into());
         item.read_only = held.read_only;
         if held.state == "trashed" {
             item.trashed_at = Some(held.at.into());
@@ -496,6 +497,22 @@ fn an_item_held_out_of_the_bin_from_no_later_than_this_device_s_delete_is_binned
     store::restored::hold_copy(&witness).unwrap();
     filled(&witness, &["p", "c"], &[("p", "c", "parent-of")], true);
     assert_eq!(put_back(&witness, "p"), kinds(&[]));
+}
+
+#[test]
+fn a_note_out_of_the_bin_since_before_its_folder_s_unread_delete_goes_back_there_with_it() {
+    let conn = copy();
+    put(
+        &conn,
+        &[row("p", "active", BACKUP), row("c", "active", RESTORED)],
+    );
+    link(&conn, &[("p", "c", "parent-of")]);
+    deleted(&conn, "p", None);
+    conn.execute("UPDATE answer_receipts SET known_at_send = ?1", [BACKUP])
+        .unwrap();
+    store::restored::hold_copy(&conn).unwrap();
+    filled(&conn, &["p", "c"], &[("p", "c", "parent-of")], true);
+    assert_eq!(put_back(&conn, "p"), kinds(&[("transition_item", "p")]));
 }
 
 #[test]

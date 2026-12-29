@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 
@@ -554,6 +555,7 @@ fn filled(conn: &Connection, receipt: &Receipt) -> Result<Filled> {
 struct HeldItem {
     stamp: Stamp,
     trashed: bool,
+    restored_at: Option<String>,
     fingerprint: Option<String>,
 }
 
@@ -565,6 +567,7 @@ impl HeldItem {
                 updated_at: row.item.updated_at.clone(),
             },
             trashed: row.item.state == ItemState::Trashed.as_str(),
+            restored_at: row.item.restored_at.clone(),
             fingerprint: row.item.fingerprint(),
         }
     }
@@ -576,6 +579,7 @@ impl HeldItem {
                 updated_at: item.updated_at.clone(),
             },
             trashed: item.state == ItemState::Trashed,
+            restored_at: item.restored_at.clone(),
             fingerprint: item.fingerprint(),
         }
     }
@@ -654,6 +658,11 @@ fn says_nothing(error: &CoreError) -> bool {
     }
 }
 
+// Any write moves `updated_at`, and only leaving the bin moves `restored_at` (`items/restored-at`).
+fn undone(removal: &Receipt, restored_at: Option<&str>) -> bool {
+    matches!((restored_at, removal.changed_at()), (Some(left), Some(moved)) if later(left, moved))
+}
+
 // `device/expire-write-lost`: a content write is held where the server holds the answered version and fingerprint, now or in its history, which the caller reads where this finds it lost.
 fn item_lost(receipt: &Receipt, held: Option<&HeldItem>) -> bool {
     match (receipt.removal, held) {
@@ -666,10 +675,15 @@ fn item_lost(receipt: &Receipt, held: Option<&HeldItem>) -> bool {
                 .stamp()
                 .is_some_and(|taken| taken.later_than(&server.stamp)),
         },
-        (true, Some(server)) if !server.trashed => receipt
-            .stamp()
-            .is_none_or(|removed| !server.stamp.later_than(&removed)),
-        (true, _) => false,
+        (true, Some(server)) => {
+            !server.trashed
+                && match receipt.version.cmp(&Some(server.stamp.version)) {
+                    Ordering::Less => false,
+                    Ordering::Equal => !undone(receipt, server.restored_at.as_deref()),
+                    Ordering::Greater => true,
+                }
+        }
+        (true, None) => false,
     }
 }
 
@@ -1069,9 +1083,11 @@ fn missing_tags(held: &Item, server: &Item) -> Vec<String> {
 
 /// The state of an item set aside, or the one this device gave it since where the copy had not read that back.
 fn own_state_since(conn: &Connection, held: &Item) -> Result<ItemState> {
-    if store::restored::binned_unshown(conn, &held.id)?
-        .is_some_and(|binned| (binned.changed_at()).is_some_and(|at| !later(&held.updated_at, at)))
-    {
+    if store::restored::binned_unshown(conn, &held.id)?.is_some_and(|binned| {
+        Some(held.version) <= binned.version
+            && binned.changed_at().is_some()
+            && !undone(&binned, held.restored_at.as_deref())
+    }) {
         return Ok(ItemState::Trashed);
     }
     let since = match held.state {
@@ -2321,6 +2337,7 @@ mod tests {
         HeldItem {
             stamp: at(version, when),
             trashed,
+            restored_at: (!trashed).then(|| when.into()),
             fingerprint: print.map(str::to_string),
         }
     }
@@ -2416,6 +2433,12 @@ mod tests {
             Some(&item_at(3, PAST_TEN, false, None))
         ));
         assert!(!item_lost(&removed, Some(&item_at(4, TEN, false, None))));
+        // Another client's tag on the restored server.
+        let tagged = HeldItem {
+            restored_at: None,
+            ..item_at(3, PAST_TEN, false, None)
+        };
+        assert!(item_lost(&removed, Some(&tagged)));
         assert!(!item_lost(&removed, Some(&item_at(3, TEN, true, None))));
         assert!(!item_lost(&removed, None));
         let unseen = receipt(true, Some(3), None);
@@ -2761,20 +2784,23 @@ mod tests {
     }
 
     #[test]
-    fn an_item_is_binned_last_only_where_nothing_the_device_learned_after_the_first_send_changed_it()
-     {
+    fn an_item_is_binned_last_unless_it_left_the_bin_after_what_the_device_knew_at_the_first_send()
+    {
         for kind in [WriteKind::DeleteItem, WriteKind::TrashNamedItem] {
             let conn = store::testing::conn();
-            let put = |at: &str| {
-                let item = store::testing::note("i", "i", "", at);
+            let put = |at: &str, restored_at: Option<&str>| {
+                let mut item = store::testing::note("i", "i", "", at);
+                item.restored_at = restored_at.map(Into::into);
                 store::upsert_item(&conn, &item, None, &Default::default()).unwrap();
             };
-            let state_at = |at: &str| {
-                put(at);
-                let held = store::items_by_ids(&conn, &["i".into()]).unwrap().remove(0);
+            let state_of = |version: i64, restored_at: Option<&str>| {
+                put(PAST_TEN, restored_at);
+                let mut held = store::items_by_ids(&conn, &["i".into()]).unwrap().remove(0);
+                held.version = version;
                 own_state_since(&conn, &held).unwrap()
             };
-            put(TEN);
+            let state_at = |restored_at| state_of(1, restored_at);
+            put(TEN, None);
             let binned = store::enqueue(
                 &conn,
                 &store::NewWrite {
@@ -2793,25 +2819,28 @@ mod tests {
             .unwrap();
             let answered = || store::restored::keep_receipt(&conn, &binned, None).unwrap();
             store::mark_sent(&conn, &binned.id).unwrap();
-            put(PAST_TEN);
+            put(PAST_TEN, Some(PAST_TEN));
             store::mark_sent(&conn, &binned.id).unwrap();
             answered();
             // The device's own clock, behind the server's and ahead of it.
             for answered_at in [0, i64::MAX] {
                 conn.execute("UPDATE answer_receipts SET answered_at = ?1", [answered_at])
                     .unwrap();
-                assert_eq!(state_at(TEN), ItemState::Trashed);
-                assert_eq!(state_at(PAST_TEN), ItemState::Active);
+                assert_eq!(state_at(None), ItemState::Trashed);
+                assert_eq!(state_at(Some(TEN)), ItemState::Trashed);
+                assert_eq!(state_at(Some(PAST_TEN)), ItemState::Active);
+                // Another client's edit on a restored server.
+                assert_eq!(state_of(2, None), ItemState::Active);
             }
-            // The first attempt was proved to have binned nothing.
+            // As a send under a fresh key is marked.
             store::mark_unsent(&conn, &binned.id).unwrap();
             store::mark_sent(&conn, &binned.id).unwrap();
             answered();
-            assert_eq!(state_at(PAST_TEN), ItemState::Trashed);
+            assert_eq!(state_at(Some(PAST_TEN)), ItemState::Trashed);
             // As a store from before the time was kept has it.
             conn.execute("UPDATE answer_receipts SET known_at_send = NULL", [])
                 .unwrap();
-            assert_eq!(state_at(TEN), ItemState::Active);
+            assert_eq!(state_at(None), ItemState::Active);
         }
     }
 }

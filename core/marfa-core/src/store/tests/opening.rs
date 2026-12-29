@@ -889,7 +889,7 @@ const SHAPES: [&str; 34] = [
     "90449fe19dcedb37",
     "b8e6443e48309c2a",
     "7f4357098d44aceb",
-    "69bea486147b21e9",
+    "7dfeed90bb0c475c",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.

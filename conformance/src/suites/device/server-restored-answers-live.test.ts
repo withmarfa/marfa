@@ -1,5 +1,11 @@
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { advanceClock } from "../../../scripts/marfa-server.js";
+import { CliFolder } from "../../device/cli-adapter.js";
+import { pastTheGrace } from "../../utils/core-waits.js";
+import { tempFolder } from "../../utils/temp-folder.js";
+import { requireBinary } from "./harness.js";
 import {
   note,
   parentOf,
@@ -803,6 +809,145 @@ describe("an answered write the copy never read back", () => {
       value(await w.device.drain());
       value(await w.device.catchUp());
       expect(value(await w.device.get(id)).state).toBe("active");
+    },
+    TIMEOUT,
+  );
+
+  it.each(["before the server went back", "on the restored server"])(
+    "finds a restore that lost a note's move into the bin, where another client tagged the note %s",
+    async (when) => {
+      const w = await world("answer-binned-tagged");
+      const { id } = await note(w.client(), "binned");
+      const tagged = (await note(w.client(), "tagged")).id;
+      value(await w.device.catchUp());
+      const theirTag = async () =>
+        expect((await w.client().addTags(id, ["theirs"])).ok).toBe(true);
+      if (when === "before the server went back") await theirTag();
+      const image = await w.original.image();
+      value(await w.device.addTag(tagged, "mine"));
+      value(await w.device.deleteItem(id));
+      w.answerInstead((method) =>
+        method === "GET" && w.sent.includes(`DELETE /items/${id}`)
+          ? { status: 503, body: {} }
+          : undefined,
+      );
+      await w.device.drain();
+      w.answerInstead(() => undefined);
+      await w.restore(image);
+      if (when === "on the restored server") await theirTag();
+      expect((await w.device.catchUp()).ok).toBe(false);
+      await filled(w);
+      const offers = (await queue(w.device)).filter(
+        (write) => write.reason === "server_restored",
+      );
+      expect(offers.map((write) => [write.kind, write.item_id])).toEqual([
+        ["add_tag", tagged],
+        ["transition_item", id],
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it.each(["heard at once", "heard late"])(
+    "leaves out of the bin a note another client took out of it, where the person edited it on the restored server, their own move there %s",
+    async (when) => {
+      const w = await world("answer-unbinned-edited-there");
+      const { id } = await note(w.client(), "first");
+      const image = await w.original.image();
+      const lost = await note(w.client(), "lost");
+      value(await w.device.catchUp());
+      value(await w.device.deleteItem(id));
+      w.loseAnswers((method) => method === "DELETE" && when === "heard late");
+      await w.device.drain();
+      w.loseAnswers(() => false);
+      expect((await w.client().restoreItem(id)).ok).toBe(true);
+      value(await w.device.drain());
+      if (when === "heard at once") value(await w.device.catchUp());
+      await w.restore(image);
+      await edit(w, id, { body: "typed" });
+      value(await w.device.drain());
+      await filled(w);
+      const offers = (await queue(w.device)).filter(
+        (write) => write.reason === "server_restored",
+      );
+      expect(offers.map((write) => [write.kind, write.item_id])).toEqual([
+        ["create_item", lost.id],
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "stops a folder whose file's delete the restored server lost, where another client had tagged the note",
+    async () => {
+      const w = await world("answer-binned-file");
+      const { id } = await note(w.client(), "binned");
+      const made = await w.client().createFolder({
+        title: "Notes",
+        query: { types: ["core.note"] },
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      const dir = join(tempFolder("marfa-answer-binned-file-"), "Notes");
+      mkdirSync(dir);
+      const folder = new CliFolder(dir, {
+        binary: requireBinary(),
+        url: w.url,
+        key: w.original.workingKey,
+      });
+      value(await folder.add(made.data.item.id));
+      value(await folder.push());
+      const files = () => readdirSync(dir).filter((one) => one.endsWith(".md"));
+      expect(files()).toHaveLength(1);
+      expect((await w.client().addTags(id, ["theirs"])).ok).toBe(true);
+      const image = await w.original.image();
+      rmSync(join(dir, files()[0] ?? ""));
+      w.answerInstead((method) =>
+        method === "GET" && w.sent.includes(`DELETE /items/${id}`)
+          ? { status: 503, body: {} }
+          : undefined,
+      );
+      value(await folder.scan());
+      await pastTheGrace();
+      value(await folder.push());
+      w.answerInstead(() => undefined);
+      expect(w.sent).toContain(`DELETE /items/${id}`);
+      await w.restore(image);
+      await folder.pull();
+      const pushed = await folder.push();
+      expect(pushed.ok ? "" : pushed.refusal.raw).toContain("server_restored");
+      expect(files()).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it.each(["heard at once", "heard late"])(
+    "makes again a note another client took out of the bin, where the person edited it once the server went back, their own move there %s",
+    async (when) => {
+      const w = await world("answer-unbinned-edited");
+      const image = await w.original.image();
+      const { id } = await note(w.client(), "first");
+      value(await w.device.catchUp());
+      value(await w.device.deleteItem(id));
+      w.loseAnswers((method) => method === "DELETE" && when === "heard late");
+      await w.device.drain();
+      w.loseAnswers(() => false);
+      expect((await w.client().restoreItem(id)).ok).toBe(true);
+      value(await w.device.drain());
+      value(await w.device.catchUp());
+      await w.restore(image);
+      await edit(w, id, { body: "typed" });
+      value(await w.device.drain());
+      expect(value(await w.device.get(id)).state).toBe("active");
+      await filled(w);
+      const offers = (await queue(w.device)).filter(
+        (write) => write.reason === "server_restored",
+      );
+      expect(offers.map((write) => [write.kind, write.item_id]).sort()).toEqual(
+        [
+          ["create_item", id],
+          ["update_item", id],
+        ],
+      );
     },
     TIMEOUT,
   );
