@@ -249,6 +249,16 @@ impl Folder {
         self.places(&Volumes::default()).away(path, read)
     }
 
+    // Why a file written at the path now would lie beneath a volume later: its file was read on one, and none is mounted there.
+    pub(super) fn covered_later(&self, path: &str, read: &state::Volume) -> Option<String> {
+        let state::Volume::Mounted { at, .. } = read else {
+            return None;
+        };
+        let now = self.volume_now(path);
+        let mounted = matches!(&now, state::Volume::Mounted { at: now, .. } if now == at);
+        (beneath(path, at) && !mounted).then(|| unmounted(at))
+    }
+
     pub(super) fn volume_now(&self, path: &str) -> state::Volume {
         self.places(&Volumes::default()).volume(path)
     }

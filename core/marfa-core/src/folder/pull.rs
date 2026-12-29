@@ -879,19 +879,6 @@ impl Folder {
                     None => {}
                 }
             }
-            // Written now, it would lie under the volume once that is back.
-            if let Some(bound) = &bound
-                && bound.content_hash == super::removal::PUT_BACK
-                && let Some(away) = places.away(&bound.path, &bound.volume)
-            {
-                report.not_written(
-                    NotWritten::Unwritten,
-                    &item.id,
-                    &bound.path,
-                    format!("{}, so the file waits to be written back", away.reason),
-                );
-                continue;
-            }
             if bound.is_none() && held.contains(&item.id) {
                 continue;
             }
@@ -937,6 +924,19 @@ impl Folder {
             };
             if let Some(reason) = self.not_writing_at(&lists, &want) {
                 report.not_written(NotWritten::Outside, &item.id, &want, reason);
+                continue;
+            }
+            // folder-guards/restore-volume-away
+            if let Some(bound) = &bound
+                && bound.content_hash == super::removal::PUT_BACK
+                && let Some(why) = self.covered_later(&want, &bound.volume)
+            {
+                report.not_written(
+                    NotWritten::Unwritten,
+                    &item.id,
+                    &want,
+                    format!("{why}, so the file waits to be written back"),
+                );
                 continue;
             }
             if !suited(item, &want, &catalog) {

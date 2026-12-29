@@ -2990,7 +2990,7 @@ When the person settles held files with `folders held` or a binding's `trash_hel
 
 When the person keeps a held file with `--write-back`, the folder's query holds its item, no other item's file stands at the held path and no symbolic link leads the path out of the directory, a device MUST write the item's file again at the held path.
 
-**Tests:** `device/folders-one-mac-held.test.ts › holds a file moved to another folder whose unmatched files are then removed, until the person keeps its item and writes it back`, `device/folders-one-mac-moves.test.ts › holds files deleted while another folder could not be read, and writes back the items another device changed once the person keeps them`.
+**Tests:** `device/folders-one-mac-held.test.ts › holds a file moved to another folder whose unmatched files are then removed, until the person keeps its item and writes it back`, `device/folders-one-mac-moves.test.ts › holds files deleted while another folder could not be read, and writes back the items another device changed once the person keeps them`, `device/folders-detached.test.ts › writes the notes kept with write_back again while their volume is away`.
 
 ### `folder-files/missing-file-held-write-back-kept`
 

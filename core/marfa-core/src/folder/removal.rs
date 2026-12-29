@@ -441,7 +441,7 @@ impl Folder {
         self.pull()
     }
 
-    // Whether a pull wrote the marked file; if not, its row is unbound where its place can be read, and a later pull writes it as any unbound item.
+    // Whether a pull wrote the marked file; if not, its row is unbound unless it waits for a volume, and a later pull writes it as any unbound item.
     pub(super) fn settle_put_back(&self, path: &str, item_id: &str) -> Result<bool> {
         let conn = self.core.conn()?;
         // A file at the path proves nothing, since it can be somebody else's: written only where the binding holds the bytes the pull wrote.
@@ -453,7 +453,7 @@ impl Folder {
         }
         if state::bound_at(&conn, path)?
             .filter(|bound| bound.item_id == item_id && bound.content_hash == PUT_BACK)
-            .is_some_and(|bound| self.away_now(path, &bound.volume).is_none())
+            .is_some_and(|bound| self.covered_later(path, &bound.volume).is_none())
         {
             state::unbind(&conn, path)?;
         }

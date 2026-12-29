@@ -478,11 +478,11 @@ If a restore of a paused disk removal fails or stops before its pull writes a mi
 
 ### `folder-guards/restore-volume-away`
 
-If a paused disk removal is restored while the volume a missing file was last read on is not mounted at its place, then a device MUST NOT write the file back before the volume is.
+If a paused disk removal is restored while no volume is mounted at the directory where the volume a missing file was last read on was, then a device MUST NOT write the file back beneath that directory before a volume is mounted there.
 
 **Reason:** a file written meanwhile would lie beneath the volume once that is mounted again.
 
-**Tests:** `device/folders-detached.test.ts › writes the notes of a restored removal back only once their volume is mounted again`.
+**Tests:** `device/folders-detached.test.ts › writes the notes of a restored removal back only once %s is mounted at the place of theirs`.
 
 ### `folder-guards/restore-interrupted-retried`
 

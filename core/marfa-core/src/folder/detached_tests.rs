@@ -804,6 +804,62 @@ fn a_paused_removal_goes_on_waiting_over_the_time_its_volume_is_away() {
 }
 
 #[test]
+fn a_restored_removal_is_written_onto_another_volume_mounted_at_its_place() {
+    let settings = serde_json::json!({
+        "query": { "types": ["core.note"] },
+        "removal_threshold": { "files": 2 },
+    });
+    let mut synced = Synced::with(settings, 4, Some("A"));
+    for name in AWAY {
+        synced.remove(name);
+    }
+    assert_eq!(synced.swept().paused, AWAY.len());
+    synced.eject_leaving_the_mount_point();
+    assert_eq!(synced.folder.restore().unwrap().put_back, 0);
+    synced.mount("B");
+    assert_eq!(synced.folder.pull().unwrap().rewritten, AWAY.len());
+    let report = synced.swept();
+    assert_eq!((report.unchanged, report.missing), (7, 0), "{report:?}");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn held_files_kept_to_be_written_back_are_written_while_their_volume_is_away() {
+    let keep = Settle::Keep { write_back: true };
+    for stopped in [false, true] {
+        let mut synced = Synced::new(Some("A"));
+        let before = synced.items();
+        synced.eject_leaving_the_mount_point();
+        synced.swept();
+        assert_eq!(synced.held(), AWAY);
+        if stopped {
+            // SAFETY: nextest gives each test a process of its own, and this one has started no other thread.
+            unsafe { std::env::set_var("MARFA_TEST_FAULT", "put-back-pull") };
+            let settled = synced.folder.settle_held(&["Archive".into()], keep);
+            // SAFETY: as above.
+            unsafe { std::env::remove_var("MARFA_TEST_FAULT") };
+            assert!(settled.is_err(), "{settled:?}");
+            assert_eq!(synced.folder.pull().unwrap().rewritten, AWAY.len());
+        } else {
+            assert_eq!(synced.settle("Archive", keep).written_back, AWAY);
+        }
+        assert!(
+            AWAY.iter()
+                .all(|name| synced.dir.path().join(name).exists())
+        );
+        let report = synced.swept();
+        assert_eq!((report.unchanged, report.missing), (5, 0), "{report:?}");
+
+        // The volume covers what was written, with its own files as they were.
+        synced.mount("A");
+        let report = synced.swept();
+        assert_eq!((report.created, report.deleted), (0, 0), "{report:?}");
+        assert!(synced.held().is_empty());
+        assert_eq!(synced.items(), before);
+    }
+}
+
+#[test]
 fn an_item_binned_while_its_file_is_away_is_not_made_again() {
     let mut synced = Synced::new(Some("A"));
     let before = synced.items();
