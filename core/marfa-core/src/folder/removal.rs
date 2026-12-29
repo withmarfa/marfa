@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
+use super::to_confirm::{ConfirmKind, refuse_unless_shown};
 use super::{
     Departing, Flagged, Folder, Missing, PullReport, Sweep, Unsure, state, state_conflict,
 };
@@ -24,10 +25,41 @@ pub struct Confirmed {
     pub refused: Vec<Unsure>,
 }
 
-struct Paused {
-    path: String,
-    item_id: String,
+pub(super) struct Paused {
+    pub(super) path: String,
+    pub(super) item_id: String,
     missing_since: Option<String>,
+}
+
+// The items missing at `paths`, whose removal waits.
+pub(super) fn missing_at(conn: &rusqlite::Connection, paths: &[String]) -> Result<Vec<Paused>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut by_path: HashMap<String, Vec<state::Journaled>> = HashMap::new();
+    for row in state::journaled(conn)? {
+        by_path.entry(row.path.clone()).or_default().push(row);
+    }
+    let mut missing = Vec::new();
+    for path in paths {
+        match by_path.get(path) {
+            Some(rows) => missing.extend(rows.iter().map(|row| Paused {
+                path: row.path.clone(),
+                item_id: row.item_id.clone(),
+                missing_since: (!row.held()).then(|| row.missing_since.clone()),
+            })),
+            None => {
+                if let Some(bound) = state::bound_at(conn, path)? {
+                    missing.push(Paused {
+                        path: path.clone(),
+                        item_id: bound.item_id,
+                        missing_since: None,
+                    });
+                }
+            }
+        }
+    }
+    Ok(missing)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -49,7 +81,8 @@ pub struct WrittenBack {
 }
 
 impl Folder {
-    pub fn confirm(&self) -> Result<Confirmed> {
+    /// Lets go of what waits of `kind`, and leaves any other kind waiting. With `digest`, refused `pause_changed`, changing nothing, unless what it answers for is one kind, as the status that gave the digest showed it.
+    pub fn confirm(&self, kind: ConfirmKind, digest: Option<&str>) -> Result<Confirmed> {
         self.refuse_if_gone()?;
         self.refuse_while_stopped()?;
         self.refuse_while_waiting()?;
@@ -57,38 +90,26 @@ impl Folder {
         let copy = crate::reach::Context::capture(&*self.core.conn()?)?;
         let settings = self.settings()?;
         let lists = settings.lists()?;
-        let (disk, pull, held, journaled) = {
+        let removals = kind.takes(ConfirmKind::Removals);
+        // Read once, with the digest: what joins later waits for its own answer.
+        let (paused, pull, held) = {
             let conn = self.core.conn()?;
-            (
-                state::paused(&conn, state::Removal::Disk)?,
-                state::paused(&conn, state::Removal::Pull)?,
-                state::paused_additions(&conn)?,
-                state::journaled(&conn)?,
-            )
+            refuse_unless_shown(&conn, kind, digest)?;
+            let (paused, pull) = if removals {
+                (
+                    missing_at(&conn, &state::paused(&conn, state::Removal::Disk)?)?,
+                    state::paused(&conn, state::Removal::Pull)?,
+                )
+            } else {
+                Default::default()
+            };
+            let held = if kind.takes(ConfirmKind::Additions) {
+                state::paused_additions(&conn)?
+            } else {
+                Vec::new()
+            };
+            (paused, pull, held)
         };
-        let mut by_path: HashMap<String, Vec<state::Journaled>> = HashMap::new();
-        for row in journaled {
-            by_path.entry(row.path.clone()).or_default().push(row);
-        }
-        let mut paused = Vec::new();
-        for path in &disk {
-            match by_path.get(path) {
-                Some(rows) => paused.extend(rows.iter().map(|row| Paused {
-                    path: row.path.clone(),
-                    item_id: row.item_id.clone(),
-                    missing_since: (!row.held()).then(|| row.missing_since.clone()),
-                })),
-                None => {
-                    if let Some(bound) = state::bound_at(&*self.core.conn()?, path)? {
-                        paused.push(Paused {
-                            path: path.clone(),
-                            item_id: bound.item_id,
-                            missing_since: None,
-                        });
-                    }
-                }
-            }
-        }
         let mut confirmed = Confirmed::default();
         let mut waiting = Vec::new();
         // Allowed before the one scan, which then queues them.
@@ -134,7 +155,7 @@ impl Folder {
                 )),
             }
         }
-        {
+        if removals {
             let conn = self.core.conn()?;
             let refused: Vec<String> = confirmed
                 .refused
@@ -573,7 +594,7 @@ mod tests {
         let (_, _registry) = registry::tests::own_registry();
         let paused = paused_over("01a00000-0000-7000-8000-00000000c601", &["original.md"]);
         let folder = &paused.folder;
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
         assert_eq!(deletes_queued(folder).len(), 1);
         assert_eq!(bound_item(folder, "original.md"), None);
@@ -585,7 +606,7 @@ mod tests {
         let paused = paused_over("01a00000-0000-7000-8000-00000000c602", &["original.md"]);
         paused.back("original.md", "moved.md");
         let Paused { folder, items, .. } = &paused;
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
         assert!(confirmed.unsure.is_empty(), "{confirmed:?}");
         assert!(deletes_queued(folder).is_empty(), "a delete was queued");
@@ -613,7 +634,7 @@ mod tests {
             dir, folder, items, ..
         } = &paused;
         let sealed = crate::test_folders::locked(dir.path().join("sub"), 0o000);
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
         let mut unsure: Vec<&str> = confirmed
             .unsure
@@ -638,7 +659,7 @@ mod tests {
         );
         let again = folder.scan().unwrap();
         assert_eq!(again.paused, 1, "{again:?}");
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
         assert_eq!(deletes_queued(folder).len(), 1);
         assert_eq!(bound_item(folder, "gone.md"), None);
@@ -694,7 +715,7 @@ mod tests {
         );
         {
             let _sealed = crate::test_folders::locked(other.path(), 0o000);
-            let confirmed = folder.confirm().unwrap();
+            let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
             assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
             let unsure: Vec<&str> = confirmed
                 .unsure
@@ -730,7 +751,7 @@ mod tests {
         paused.back("sub/original.md", "sub/original.md");
         let folder = &paused.folder;
         let _sealed = crate::test_folders::locked(paused.dir.path().join("sub"), 0o000);
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert!(
             confirmed.unsure.iter().any(|file| file.path == "gone.md"),
             "{confirmed:?}"
@@ -761,7 +782,7 @@ mod tests {
         let folder = &paused.folder;
         {
             let _sealed = crate::test_folders::locked(paused.dir.path().join("sub"), 0o000);
-            let confirmed = folder.confirm().unwrap();
+            let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
             assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
             assert!(
                 confirmed
@@ -814,7 +835,7 @@ mod tests {
         std::fs::write(paused.dir.path().join("Q.md"), "a new note\n").unwrap();
         paused.back("original.md", "q.md");
         let Paused { folder, items, .. } = &paused;
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         // The witness: the file gone under every name is let go.
         assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
         assert_eq!(deletes_queued(folder).len(), 1);
@@ -848,7 +869,7 @@ mod tests {
         );
         paused.back("original.md", "original.bin");
         let Paused { folder, items, .. } = &paused;
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
         assert_eq!(deletes_queued(folder).len(), 1);
         assert_eq!(
@@ -874,7 +895,7 @@ mod tests {
         std::fs::remove_file(paused.dir.path().join("original.bin")).unwrap();
         assert_eq!(folder.scan().unwrap().paused, 1);
         past_the_grace(folder, "original.md");
-        assert_eq!(folder.confirm().unwrap().deleted, 1);
+        assert_eq!(folder.confirm(ConfirmKind::Every, None).unwrap().deleted, 1);
         assert_eq!(deletes_queued(folder).len(), 2);
     }
 
@@ -1337,7 +1358,7 @@ mod tests {
                 "removal_threshold": { "files": 100, "fraction": 1.0 }
             }),
         );
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert_eq!(
             (confirmed.moved, confirmed.deleted),
             (5, 0),
@@ -1371,7 +1392,7 @@ mod tests {
         )
         .unwrap();
         std::os::unix::fs::symlink(away.path().join("sub"), dir.path().join("sub")).unwrap();
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         assert_eq!(confirmed.unsure.len(), 1, "{confirmed:?}");
         assert_eq!(confirmed.deleted, 0, "{confirmed:?}");
         assert!(deletes_queued(folder).is_empty());
@@ -1573,7 +1594,7 @@ mod tests {
         );
 
         folder.pause_sync().unwrap();
-        refused(folder.confirm().map(drop));
+        refused(folder.confirm(ConfirmKind::Every, None).map(drop));
         refused(folder.restore().map(drop));
         refused(folder.remove_unmatched(&["one.md".into()]).map(drop));
         refused(folder.scan().map(drop));

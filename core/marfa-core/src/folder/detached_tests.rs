@@ -761,12 +761,19 @@ fn a_confirm_leaves_a_removal_paused_while_the_volume_is_unmounted() {
     }
     assert_eq!(synced.swept().paused, AWAY.len());
     synced.eject();
-    let confirmed = synced.folder.confirm().unwrap();
+    let confirmed = synced.folder.confirm(ConfirmKind::Every, None).unwrap();
     assert_eq!((confirmed.deleted, confirmed.unsure.len()), (0, 3));
     assert!(synced.held().is_empty(), "{confirmed:?}");
     synced.mount("A");
     assert_eq!(synced.folder.scan().unwrap().paused, AWAY.len());
-    assert_eq!(synced.folder.confirm().unwrap().deleted, AWAY.len());
+    assert_eq!(
+        synced
+            .folder
+            .confirm(ConfirmKind::Every, None)
+            .unwrap()
+            .deleted,
+        AWAY.len()
+    );
 }
 
 #[test]
@@ -844,7 +851,7 @@ fn held_files_do_not_count_toward_the_removal_pause() {
     let report = synced.swept();
     assert_eq!((report.paused, report.deleted), (12, 0), "{report:?}");
     assert_eq!(report.unsure.len(), AWAY.len());
-    let confirmed = synced.folder.confirm().unwrap();
+    let confirmed = synced.folder.confirm(ConfirmKind::Every, None).unwrap();
     assert_eq!(confirmed.deleted, 12, "{confirmed:?}");
     assert_eq!(synced.held(), AWAY);
 }

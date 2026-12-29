@@ -665,7 +665,7 @@ fn a_confirmed_removal_trashes_the_item_of_a_file_replaced_by_a_directory_and_ho
         let held = folder.scan().unwrap();
         assert_eq!(held.paused, 1, "{kind}: {held:?}");
         not_a_file_at(dir.path(), "a.md", kind);
-        let confirmed = folder.confirm().unwrap();
+        let confirmed = folder.confirm(ConfirmKind::Every, None).unwrap();
         if kind > 0 {
             assert_eq!(confirmed.unsure.len(), 1, "{kind}: {confirmed:?}");
             assert!(deletes_queued(&folder).is_empty(), "{kind}: {confirmed:?}");

@@ -125,6 +125,38 @@ pub struct FolderPaused {
     pub outside_query: u64,
 }
 
+/// Which paused files `Folders.confirm` answers for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ConfirmKind {
+    /// Files gone from the disk, and files left in place whose items left the query elsewhere.
+    Removals,
+    /// New files held back by the addition threshold.
+    Additions,
+    /// Both. `FolderStatus` never reports it.
+    Every,
+}
+
+/// The paused files of one kind that wait for the person's answer.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ToConfirm {
+    pub kind: ConfirmKind,
+    pub count: u64,
+    /// Opaque. Pass it to `Folders.confirm` with `kind`, so that it answers only for these files.
+    pub digest: String,
+}
+
+fn to_confirm(waits: marfa_core::ToConfirm) -> ToConfirm {
+    ToConfirm {
+        kind: match waits.kind {
+            marfa_core::ConfirmKind::Removals => ConfirmKind::Removals,
+            marfa_core::ConfirmKind::Additions => ConfirmKind::Additions,
+            marfa_core::ConfirmKind::Every => ConfirmKind::Every,
+        },
+        count: waits.count as u64,
+        digest: waits.digest,
+    }
+}
+
 /// What a folder's first sync will do, read from the folder as it stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct FirstSyncPlan {
@@ -163,6 +195,9 @@ pub struct FolderStatus {
     pub directories: Vec<FlaggedFile>,
     pub files: Vec<FileStatus>,
     pub paused: FolderPaused,
+    /// One entry for each kind that waits for `Folders.confirm`. A removal that a confirm answered for and left paused is in `paused` alone.
+    #[uniffi(default = [])]
+    pub to_confirm: Vec<ToConfirm>,
     /// Set while the folder's first sync waits to be confirmed.
     pub first_sync: Option<WaitingFirstSync>,
     /// The directory's sync is paused with `Folders.pause`.
@@ -722,6 +757,7 @@ guarded! {
                     additions: report.paused.additions as u64,
                     outside_query: report.paused.outside_query as u64,
                 },
+                to_confirm: report.to_confirm.into_iter().map(to_confirm).collect(),
                 first_sync: report.first_sync.map(|waiting| WaitingFirstSync {
                     plan: waiting.plan.map(Into::into),
                 }),
@@ -774,10 +810,20 @@ guarded! {
             Ok(working(&dir, None, None)?.confirm_first_sync()?)
         }
 
-        /// Lets a paused large removal go: its deletes are queued, and files whose items left elsewhere are taken away.
-        /// Refused while the first sync waits.
-        pub fn confirm(&self, dir: String) -> Result<ConfirmedFolder, MarfaError> {
-            let confirmed = working(&dir, None, None)?.confirm()?;
+        /// Answers for the paused files of `kind`, and leaves any other kind paused. For a removal, deletes are queued and files whose items left elsewhere are taken away; held new files are queued as new items.
+        /// With the `digest` that `status` gave for the kind, throws `Validation` with the code `pause_changed`, changing nothing, where other files wait now. Refused while the first sync waits.
+        pub fn confirm(
+            &self,
+            dir: String,
+            kind: ConfirmKind,
+            digest: Option<String>,
+        ) -> Result<ConfirmedFolder, MarfaError> {
+            let kind = match kind {
+                ConfirmKind::Removals => marfa_core::ConfirmKind::Removals,
+                ConfirmKind::Additions => marfa_core::ConfirmKind::Additions,
+                ConfirmKind::Every => marfa_core::ConfirmKind::Every,
+            };
+            let confirmed = working(&dir, None, None)?.confirm(kind, digest.as_deref())?;
             Ok(ConfirmedFolder {
                 deleted: confirmed.deleted as u64,
                 moved: confirmed.moved as u64,
@@ -2107,7 +2153,11 @@ mod tests {
             }),
             ("confirm", {
                 let (folders, path) = (folders.clone(), path.clone());
-                Box::new(move || folders.confirm(path.clone()).map(drop))
+                Box::new(move || {
+                    folders
+                        .confirm(path.clone(), ConfirmKind::Every, None)
+                        .map(drop)
+                })
             }),
             ("restore", {
                 let (folders, path) = (folders.clone(), path.clone());
@@ -2181,7 +2231,11 @@ mod tests {
         let calls: [(&str, Call); 2] = [
             ("confirm", {
                 let (folders, path) = (folders.clone(), path.clone());
-                Box::new(move || folders.confirm(path.clone()).map(drop))
+                Box::new(move || {
+                    folders
+                        .confirm(path.clone(), ConfirmKind::Every, None)
+                        .map(drop)
+                })
             }),
             ("remove", {
                 let (folders, path) = (folders.clone(), path.clone());
@@ -2205,7 +2259,9 @@ mod tests {
         // The witness: the same calls, with nothing holding the folder, do not wait.
         drop(holder);
         let started = Instant::now();
-        folders.confirm(path.clone()).unwrap();
+        folders
+            .confirm(path.clone(), ConfirmKind::Every, None)
+            .unwrap();
         assert!(started.elapsed() < Duration::from_secs(5));
         // Refused before anything changed: the folder is still one.
         assert!(folders.status(path).is_ok());
@@ -2247,7 +2303,9 @@ mod tests {
             let taking = {
                 let (folders, path) = (folders.clone(), path.clone());
                 std::thread::spawn(move || {
-                    folders.confirm(path.clone()).unwrap();
+                    folders
+                        .confirm(path.clone(), ConfirmKind::Every, None)
+                        .unwrap();
                     let bound = Instant::now() + Duration::from_millis(500);
                     loop {
                         match marfa_core::Folder::open(&path, None) {

@@ -288,6 +288,48 @@ When a pass that can decide a file runs after a confirm that kept the file's rem
 
 **Tests:** `device/folders-contract-b.test.ts › judges what a confirm could not decide anew, and holds no later deletion for it`, `device/folders-one-mac-gone-folders.test.ts › keeps a confirmed removal held as unsure while the file's own directory cannot be read`.
 
+### `folder-guards/confirm-one-kind`
+
+When a confirm names a paused removal or paused new files, a device MUST NOT take it as an answer for the other of the two.
+
+**Reason:** the two are answered for different reasons, and an answer meant for new files would otherwise put other files' items in the bin.
+
+**Tests:** `device/folders-confirm.test.ts › answers only for the %s it is told to, and leaves the rest paused`, `device/folders-confirm.test.ts › takes the kind and the digest from an app`.
+
+### `folder-guards/confirm-unnamed`
+
+When `folders confirm` names neither `--removals` nor `--additions`, and only one of a removal and new files waits for an answer, the CLI MUST answer for that one alone.
+
+**Tests:** `device/folders-confirm.test.ts › answers only for the %s it is told to, and leaves the rest paused`.
+
+### `folder-guards/confirm-both-terminal`
+
+When `folders confirm` names neither `--removals` nor `--additions` at a terminal, without `--yes` or `--json`, while a removal and new files both wait, the CLI MUST say what confirming does for each and confirm them only for the answer `y` or `yes` without regard to case.
+
+**Tests:** `device/folders-confirm.test.ts › says at a terminal what it would do for each, and obeys %s`.
+
+### `folder-guards/confirm-both-no-terminal`
+
+If `folders confirm` names neither `--removals` nor `--additions` while a removal and new files both wait, with `--json` or without a terminal, and without `--yes`, then the CLI MUST refuse with `usage`, naming `--removals`, `--additions` and `--yes`, and confirm nothing.
+
+**Reason:** a script that has not said which it means has not agreed to both.
+
+**Tests:** `device/folders-confirm.test.ts › is refused in a script that names neither, and answers for both with --yes`.
+
+### `folder-guards/confirm-both-yes`
+
+When `folders confirm` is given `--yes` and names neither `--removals` nor `--additions`, the CLI MUST answer for a removal and new files that both wait without asking.
+
+**Tests:** `device/folders-confirm.test.ts › is refused in a script that names neither, and answers for both with --yes`.
+
+### `folder-guards/confirm-digest-changed`
+
+If a confirm names a `digest`, and the paused files it would answer for are not exactly those of one entry of `to_confirm` that gives that digest (`folder-guards/status-to-confirm`), then a device MUST refuse with `pause_changed`, giving `to_confirm` as it is now in the details, and change nothing.
+
+**Reason:** files join a pause while the person decides, so an answer to what an app showed earlier could let go of files the person never saw.
+
+**Tests:** `device/folders-confirm.test.ts › is refused once other files wait among the %s, and changes nothing`, `device/folders-confirm.test.ts › takes the kind and the digest from an app`.
+
 ### `folder-guards/confirm-moves-first`
 
 When a paused disk removal is confirmed, a device MUST check other directories on the machine for each missing file.
@@ -548,7 +590,7 @@ When a paused pull removal is restored, a device MUST queue the transition from 
 
 ### `folder-guards/pause-said`
 
-When a folder push reports a paused disk or pull removal, the CLI MUST state the paused count and name `folders confirm` and `folders restore` as the ways to resolve it.
+When a folder push reports a paused disk or pull removal, the CLI MUST state the paused count and name `folders confirm --removals` and `folders restore` as the ways to resolve it.
 
 **Tests:** `device/folders.test.ts › pauses a large removal made on disk`, `device/folders-contract-b.test.ts › says a pull-side removal waits in push output with both ways to resolve it`.
 
@@ -712,6 +754,14 @@ When a device reads a folder’s status, a device MUST report paused disk and pu
 
 **Tests:** `device/folders.test.ts › pauses a large removal from another device`, `device/folders-contract-b.test.ts › pauses only past both default removal thresholds ($missing of $total)`.
 
+### `folder-guards/status-to-confirm`
+
+While paused files wait for an answer, a device MUST give in the status, under `to_confirm`, one entry for a removal and one for new files, each with its `count` and a `digest` that changes whenever a file joins or leaves the entry, its item changes, or it moves between the disk and the pull removal.
+
+**Reason:** what a confirm answered for and could not decide is no open question (`folder-guards/confirm-left-judged-anew`), so it is in `paused` alone.
+
+**Tests:** `device/folders-confirm.test.ts › is refused once other files wait among the %s, and changes nothing`, `device/folders-confirm.test.ts › takes the kind and the digest from an app`.
+
 ### `folder-guards/status-unreached`
 
 When the folder’s lists exclude a bound file, a device MUST report its status as `unreached`.
@@ -818,9 +868,9 @@ While new files are paused, a device MUST report their count as `paused.addition
 
 ### `folder-guards/addition-paused-text`
 
-While new files are paused, a device MUST say so in its text, apart from a paused removal.
+While new files are paused, a device MUST say so in its text, apart from a paused removal, and name `folders confirm --additions` as the way to send them.
 
-**Tests:** `device/folders-additions.test.ts › is held, named apart from a removal in status, and its files stay on the disk`.
+**Tests:** `device/folders-additions.test.ts › is held, named apart from a removal in status, and its files stay on the disk`, `device/folders-confirm.test.ts › answers only for the %s it is told to, and leaves the rest paused`.
 
 ### `folder-guards/addition-paused-edits-go`
 
@@ -830,13 +880,13 @@ While new files are paused, a device MUST go on sending the edits of files it al
 
 ### `folder-guards/addition-confirm`
 
-When a person confirms a folder with paused additions, a device MUST queue the paused files as new items and send them with the next push.
+When a person confirms paused new files, a device MUST queue them as new items and send them with the next push.
 
 **Tests:** `device/folders-additions.test.ts › is sent once confirmed, and not held again`.
 
 ### `folder-guards/addition-confirm-count`
 
-When a person confirms a folder with paused additions, a device MUST report as `added` the number of paused files the confirmation released.
+When a person confirms paused new files, a device MUST report as `added` the number of paused files the confirmation released.
 
 **Reason:** A watch can take the release before the confirming command's own scan does, so the count is of the files released and not of the items that scan makes.
 
@@ -852,7 +902,7 @@ A device MUST count the new files that arrive after a confirmation against `addi
 
 When a push is told to confirm additions, a device MUST send every new file the scan finds, however many.
 
-**Reason:** A script that no one attends has no one to run `folders confirm`.
+**Reason:** A script that no one attends has no one to run `folders confirm --additions`.
 
 **Tests:** `device/folders-additions.test.ts › is sent by a push told to confirm additions`.
 

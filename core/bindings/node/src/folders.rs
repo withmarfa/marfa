@@ -120,6 +120,38 @@ pub struct FolderPaused {
     pub additions: i64,
     pub outside_query: i64,
 }
+/// Which paused files `confirm` answers for.
+#[napi(string_enum = "snake_case")]
+pub enum ConfirmKind {
+    /// Files gone from the disk, and files left in place whose items left the query elsewhere.
+    Removals,
+    /// New files held back by the addition threshold.
+    Additions,
+    /// Both. A status never reports it.
+    Every,
+}
+
+/// The paused files of one kind that wait for the person's answer.
+#[napi(object)]
+pub struct ToConfirm {
+    pub kind: ConfirmKind,
+    pub count: i64,
+    /// Opaque. Pass it to `confirm` with `kind`, so that it answers only for these files.
+    pub digest: String,
+}
+
+fn to_confirm(waits: marfa_core::ToConfirm) -> ToConfirm {
+    ToConfirm {
+        kind: match waits.kind {
+            marfa_core::ConfirmKind::Removals => ConfirmKind::Removals,
+            marfa_core::ConfirmKind::Additions => ConfirmKind::Additions,
+            marfa_core::ConfirmKind::Every => ConfirmKind::Every,
+        },
+        count: count(waits.count as u64),
+        digest: waits.digest,
+    }
+}
+
 #[napi(object)]
 pub struct FirstSyncPlan {
     pub write: i64,
@@ -148,6 +180,8 @@ pub struct FolderStatus {
     pub directories: Vec<FlaggedFile>,
     pub files: Vec<FileStatus>,
     pub paused: FolderPaused,
+    /// One entry for each kind that waits for `confirm`. A removal that a confirm answered for and left paused is in `paused` alone.
+    pub to_confirm: Vec<ToConfirm>,
     pub first_sync: Option<WaitingFirstSync>,
     pub sync_paused: bool,
     pub unwatched: i64,
@@ -527,9 +561,25 @@ impl Folders {
         })
     }
 
+    /// Answers for the paused files of `kind`, and leaves any other kind paused.
+    /// With the `digest` that a status gave for the kind, rejects with `validation`, and `pause_changed` in `local`, changing nothing, where other files wait now.
     #[napi(ts_return_type = "Promise<ConfirmedFolder>")]
-    pub fn confirm(&self, dir: String) -> AsyncTask<ConfirmFolder> {
-        AsyncTask::new(ConfirmFolder { dir, failed: None })
+    pub fn confirm(
+        &self,
+        dir: String,
+        kind: ConfirmKind,
+        digest: Option<String>,
+    ) -> AsyncTask<ConfirmFolder> {
+        AsyncTask::new(ConfirmFolder {
+            dir,
+            kind: match kind {
+                ConfirmKind::Removals => marfa_core::ConfirmKind::Removals,
+                ConfirmKind::Additions => marfa_core::ConfirmKind::Additions,
+                ConfirmKind::Every => marfa_core::ConfirmKind::Every,
+            },
+            digest,
+            failed: None,
+        })
     }
 
     #[napi(ts_return_type = "Promise<RestoredRemoval>")]
@@ -826,6 +876,7 @@ impl Task for ReadFolderStatus {
                     additions: count(report.paused.additions as u64),
                     outside_query: count(report.paused.outside_query as u64),
                 },
+                to_confirm: report.to_confirm.into_iter().map(to_confirm).collect(),
                 first_sync: report.first_sync.map(|waiting| WaitingFirstSync {
                     plan: waiting.plan.map(Into::into),
                 }),
@@ -935,6 +986,8 @@ impl Task for PauseSync {
 
 pub struct ConfirmFolder {
     dir: String,
+    kind: marfa_core::ConfirmKind,
+    digest: Option<String>,
     failed: Option<CoreError>,
 }
 #[napi]
@@ -946,7 +999,7 @@ impl Task for ConfirmFolder {
     }
     fn compute(&mut self) -> Result<Self::Output> {
         (|| -> marfa_core::Result<Self::Output> {
-            let confirmed = working(&self.dir, None)?.confirm()?;
+            let confirmed = working(&self.dir, None)?.confirm(self.kind, self.digest.as_deref())?;
             Ok(ConfirmedFolder {
                 deleted: count(confirmed.deleted as u64),
                 moved: count(confirmed.moved as u64),

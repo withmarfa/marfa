@@ -460,7 +460,7 @@ fn a_file_that_waits_out_a_hold_on_every_item_keeps_what_let_it_in() {
     drop_notes(dir.path(), &names);
     assert_eq!(folder.scan().unwrap().paused_additions, 3);
     let held = hold_for(&folder, EVERY_ITEM, Removing::Trash);
-    folder.confirm().unwrap();
+    folder.confirm(ConfirmKind::Every, None).unwrap();
     let report = folder.scan().unwrap();
     assert_eq!(
         (report.created, report.paused_additions),

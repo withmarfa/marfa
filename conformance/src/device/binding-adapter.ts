@@ -974,6 +974,11 @@ export interface BindingFolderStatus {
     additions: number;
     outsideQuery: number;
   };
+  toConfirm: Array<{
+    kind: "removals" | "additions";
+    count: number;
+    digest: string;
+  }>;
   firstSync?: {
     plan?: { write: number; send: number; beside: number; left: number };
   };
@@ -1085,7 +1090,10 @@ export class BindingFolder {
   confirmFirstSync(): Call<boolean> {
     return this.device.folderCall("confirmFirstSync", this.dir);
   }
-  confirm(): Call<{
+  confirm(
+    kind: "removals" | "additions" | "every" = "every",
+    digest?: string,
+  ): Call<{
     deleted: number;
     moved: number;
     removed: number;
@@ -1093,7 +1101,7 @@ export class BindingFolder {
     unsure: Array<{ path: string; reason: string }>;
     refused: Array<{ path: string; reason: string }>;
   }> {
-    return this.device.folderCall("confirm", this.dir);
+    return this.device.folderCall("confirm", this.dir, kind, digest);
   }
   restore(): Call<{
     putBack: number;

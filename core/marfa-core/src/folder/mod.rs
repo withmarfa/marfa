@@ -80,6 +80,7 @@ mod status;
 mod storage;
 mod sync;
 mod taking_back;
+mod to_confirm;
 mod turns;
 mod watch;
 mod watch_record;
@@ -102,6 +103,7 @@ pub use storage::StorageCause;
 #[cfg(unix)]
 pub use storage::user_home;
 pub use sync::{CaughtPull, Removal, SendReport, SyncReport, UNLISTED_REPORT_KEPT};
+pub use to_confirm::{ConfirmKind, ToConfirm};
 pub use turns::{Limited, Progress, Turn};
 pub use unmatched::{Unmatched, UnmatchedRemoved};
 pub use unsent::{UnsentChange, UnsentChanges, UnsentFile};
@@ -283,7 +285,7 @@ pub struct ScanReport {
     pub directories: Vec<Flagged>,
     pub secrets: Vec<String>,
     pub paused: usize,
-    /// New files held back for confirmation, which `folders confirm` sends.
+    /// New files held back for confirmation, which `folders confirm --additions` sends.
     pub paused_additions: usize,
     /// New files left on disk because the query would not hold them and the
     /// folder's `outside_query` is `hold`.
