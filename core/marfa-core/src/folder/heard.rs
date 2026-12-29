@@ -240,10 +240,7 @@ mod tests {
             scripted::copy_marker("stream_cursor", "10"),
             scripted::copy_marker("stream_live", "10"),
         ];
-        server.on(
-            "/events",
-            vec![scripted::stream(live, scripted::Then::End)],
-        );
+        server.on("/events", vec![scripted::stream(live, scripted::Then::End)]);
         folder.heard_failing(&CoreError::Network("away".into()));
         folder.begin_run();
         let _held = folder.core.hold_sends(false);

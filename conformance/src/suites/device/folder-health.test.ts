@@ -1085,7 +1085,7 @@ it("says the folder's server gave no usable answer after a pull or a send-only p
 
   expect(await line()).toContain("a watch tries again");
   expect((await folder.folder.pause()).ok).toBe(true);
-  expect(await line()).toMatch(/not written here$/);
+  expect(await line()).toMatch(/can be missing here$/);
 });
 
 const REFUSED_STREAMS = [
