@@ -54,7 +54,7 @@ pub async fn send(
     let port = url.port_or_known_default().ok_or(Failed::Unreachable)?;
     let pinned: Vec<SocketAddr> = match outbound::reach(&app.faults, &url, true, Asker::Cloud).await
     {
-        Reach::Targets(targets) => targets
+        Reach::Targets { targets, .. } => targets
             .into_iter()
             .take(MOST_ADDRESSES)
             .map(|target| SocketAddr::new(target.connected, port))

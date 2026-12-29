@@ -234,7 +234,7 @@ impl Feed {
             self.local,
             Asker::Release,
         )) {
-            Reach::Targets(targets) => Ok(targets
+            Reach::Targets { targets, .. } => Ok(targets
                 .into_iter()
                 .take(MOST_ADDRESSES)
                 .map(|target| SocketAddr::new(target.connected, port))

@@ -59,6 +59,7 @@ marfa-proof.workspace = true
 marfa-telemetry.workspace = true
 marfa-tls.workspace = true
 matchit = "0.8"
+nix = { version = "0.31", default-features = false, features = ["net"] }
 object_store = { version = "0.14", default-features = false, features = ["aws"] }
 percent-encoding = "2"
 # The version object_store reads listings with.
