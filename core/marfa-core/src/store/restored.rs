@@ -606,6 +606,15 @@ fn held_print(
     })
 }
 
+/// Whether an event, or a read, has shown every kept answer to a write of the edge.
+pub(crate) fn all_shown(conn: &Connection, edge: &str) -> Result<bool, CoreError> {
+    Ok(
+        !receipts_where(conn, "WHERE subject = 'edge' AND id = ?1", [edge])?
+            .iter()
+            .any(|receipt| !receipt.seen),
+    )
+}
+
 /// The fingerprint the server answered this device's own write at `version` with.
 pub(crate) fn receipt_fingerprint(
     conn: &Connection,
@@ -2436,11 +2445,12 @@ pub(super) fn before_fill(conn: &Connection) -> Result<(), CoreError> {
     // The first set-aside wins: a later fill's cursor is past events the copy never took, and its anchor is gone.
     if log_check(conn)?.is_none() {
         // An expiry dropped the cursor and anchor and kept them as the log position.
+        let kept = super::log_position(conn)?;
         let (cursor, anchor) = match super::meta_get(conn, super::META_EVENT_CURSOR)? {
             Some(cursor) => (Some(cursor), anchor(conn)?),
-            None => match super::refill(conn)? {
-                Some(refill) => (Some(refill.cursor), anchor(conn)?),
-                None => super::log_position(conn)?.map_or((None, None), |position| {
+            None => match (super::refill(conn)?, anchor(conn)?) {
+                (Some(refill), Some(anchor)) => (Some(refill.cursor), Some(anchor)),
+                _ => kept.map_or((None, None), |position| {
                     (Some(position.cursor), position.anchor)
                 }),
             },
@@ -2463,32 +2473,30 @@ pub(super) fn before_fill(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// `device/restored-aged-cursor-checked`: sets aside each item the copy holds at the version and fingerprint the server answered for this device's last kept write to it, before a fill in place replaces it.
+/// `device/restored-aged-cursor-checked` and `device/restored-aged-link-checked`: sets aside each item and edge the copy holds at the version and fingerprint the server answered for this device's last kept write to it, before a fill in place replaces it.
 pub(crate) fn hold_answered(conn: &Connection) -> Result<(), CoreError> {
     hold_states(conn)?;
-    let last: Vec<(String, i64, String)> = conn
+    let last: Vec<(String, String, i64, String)> = conn
         .prepare_cached(&format!(
-            "SELECT id, version, fingerprint FROM (
-               SELECT id, version, fingerprint,
-                      row_number() OVER (PARTITION BY id ORDER BY answered_at DESC, write_id DESC) AS n
+            "SELECT subject, id, version, fingerprint FROM (
+               SELECT subject, id, version, fingerprint,
+                      row_number() OVER (PARTITION BY subject, id
+                                         ORDER BY answered_at DESC, write_id DESC) AS n
                  FROM answer_receipts
-                WHERE subject = 'item' AND removal = 0 AND {}
+                WHERE removal = 0 AND {}
                   AND version IS NOT NULL AND fingerprint IS NOT NULL)
               WHERE n = 1",
             kept("answer_receipts", 1)
         ))?
         .query_map([shown_floor(now_millis())], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
         .collect::<Result<_, _>>()?;
     let mut ids = Vec::new();
-    for (id, version, print) in last {
-        let Some(item) = super::reads::items_by_ids(conn, std::slice::from_ref(&id))?.pop() else {
-            continue;
-        };
-        let held = beneath_item(conn, &id)?.unwrap_or(item);
-        if held.version == version && held.fingerprint().as_deref() == Some(print.as_str()) {
-            ids.push((Subject::Item, id));
+    for (subject, id, version, print) in last {
+        let subject = subject_named(&subject)?;
+        if held_print(conn, subject, &id, version)? == Some(print) {
+            ids.push((subject, id));
         }
     }
     hold_named(conn, &ids)

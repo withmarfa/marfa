@@ -46,7 +46,7 @@ fn replay(events: Vec<String>, live: &str) -> Answer {
 }
 
 fn head(cursor: &str) -> Answer {
-    scripted::stream(vec![opened(cursor, false)], Then::End)
+    scripted::stream(vec![opened(cursor, true)], Then::End)
 }
 
 fn answer(body: Value) -> Answer {
@@ -423,8 +423,14 @@ fn caught_up(copy: &Copy, frames: Vec<String>, live: &str) {
     copy.core.catch_up().unwrap();
 }
 
-/// [`caught_up`], from a log that no longer holds the last event the copy took, which lets nothing go.
+/// [`caught_up`], by a copy that names no last event for the server to compare, which lets nothing go.
 fn caught_up_uncompared(copy: &Copy, frames: Vec<String>, live: &str) {
+    {
+        let conn = copy.core.conn().unwrap();
+        let cursor = store::meta_get(&conn, store::META_EVENT_CURSOR).unwrap();
+        store::set_cursor(&conn, &cursor.unwrap(), None).unwrap();
+        store::restored::forget_anchor_alone(&conn).unwrap();
+    }
     copy.server.on("/events", vec![stream(frames, live, false)]);
     copy.core.catch_up().unwrap();
 }
@@ -536,6 +542,7 @@ fn rows_set_aside_are_let_go_only_once_a_stream_proves_the_log_their_table_was_f
         "owed and filled again since the stream opened"
     );
 
+    store::set_cursor(&copy.core.conn().unwrap(), "11", Some(&printed("11"))).unwrap();
     caught_up(&copy, vec![own_put()], "11");
     assert_eq!(aside(&copy.core), [] as [&str; 0]);
     assert_eq!(

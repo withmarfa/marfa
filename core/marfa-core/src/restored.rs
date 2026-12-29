@@ -40,7 +40,6 @@ pub(crate) struct Opening {
     /// The log holds the event at the cursor, or the last the copy took.
     proven: bool,
     checked: bool,
-    folder: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -64,13 +63,12 @@ impl Opening {
         Ok(Self {
             generation: crate::reach::generation(conn)?,
             whole: crate::restored_rows::aside::whole(conn)?,
-            ..Self::compared(conn, cursor, store::cursor_fingerprint(conn)?, anchor)?
+            ..Self::compared(cursor, store::cursor_fingerprint(conn)?, anchor)?
         })
     }
 
     /// Compares a cursor with the fingerprint or anchor kept beside it, as an expiry keeps them.
     pub(crate) fn compared(
-        conn: &Connection,
         cursor: &str,
         fingerprint: Option<String>,
         anchor: Option<(u64, String)>,
@@ -87,7 +85,6 @@ impl Opening {
             whole: Vec::new(),
             proven: false,
             checked: false,
-            folder: store::restored::in_folder(conn)?,
         })
     }
 
@@ -103,7 +100,6 @@ impl Opening {
             whole: Vec::new(),
             proven: false,
             checked: true,
-            folder: false,
         }
     }
 
@@ -142,14 +138,14 @@ impl Opening {
 
     pub(crate) fn heard(&mut self, kind: &str, id: Option<&str>, payload: &EventPayload) -> Heard {
         if kind == "stream_cursor" && self.fingerprint.is_some() {
-            self.proven = match payload.resume_checked {
+            match payload.resume_checked {
                 None => return Heard::Unchecked,
-                // `folder-setup/restored-last-event-gone`
-                Some(false) if self.folder => {
+                // `device/expire-last-event-gone`
+                Some(false) => {
                     return Heard::Went(crate::catch_up::log_aged_past(self.cursor));
                 }
-                Some(proven) => proven,
-            };
+                Some(true) => self.proven = true,
+            }
         }
         let Some((anchor, print)) = &self.anchor else {
             return match id.and_then(crate::reach::cursor) {
@@ -158,11 +154,7 @@ impl Opening {
             };
         };
         if !self.settled && kind == "catchup_too_old" {
-            let oldest = payload
-                .min_retained_id
-                .as_deref()
-                .and_then(|oldest| oldest.parse::<u64>().ok());
-            return if oldest.is_some_and(|oldest| oldest <= self.cursor.saturating_add(1)) {
+            return if holds_next(payload, self.cursor) {
                 Heard::AgedOut
             } else {
                 Heard::Take
@@ -190,6 +182,14 @@ impl Opening {
             Heard::Take
         }
     }
+}
+
+/// Whether a log that refused a read from before `cursor` can still be read from there.
+fn holds_next(too_old: &EventPayload, cursor: u64) -> bool {
+    let oldest = too_old.min_retained_id.as_deref();
+    oldest
+        .and_then(|oldest| oldest.parse::<u64>().ok())
+        .is_some_and(|oldest| oldest <= cursor.saturating_add(1))
 }
 
 pub(crate) fn forget_anchor(core: &Core) -> Result<()> {
@@ -1131,6 +1131,8 @@ struct Since {
     shown: HashMap<(Subject, String), HashSet<String>>,
     /// The rows whose last event removed them.
     removed: HashSet<(Subject, String)>,
+    /// Every event after the cursor was read.
+    whole: bool,
 }
 
 impl Since {
@@ -1221,7 +1223,7 @@ fn read_since(core: &Core, http: &Http, stop: &AtomicBool, open: &[Receipt]) -> 
         Ok(())
     });
     match read {
-        Ok(true) => {}
+        Ok(true) => since.whole = true,
         // A purge can stand in the part not read.
         Ok(false) => since = Since::default(),
         Err(error) if matches!(error, CoreError::Canceled) || error.is_rate_limited() => {
@@ -1309,7 +1311,7 @@ enum Logged {
     Event(String, Box<EventPayload>),
 }
 
-// Only events after the copy's own last event prove anything, read in one stream that starts with it, or in several that each start with the last event of the one before. Answers whether it read the log to its head.
+// Only events after the copy's own last event prove anything, read in one stream that starts with it, or in several that each start with the last event of the one before. Outside a folder, they are read alone where the log lost that event and holds the next. Answers whether it read the log to its head.
 fn read_log_naming(
     core: &Core,
     http: &Http,
@@ -1325,9 +1327,15 @@ fn read_log_naming(
         return Err(CoreError::Network("restore-check-log-read".into()));
     }
     let bound = LOG_READ_TIMEOUT.min(crate::catch_up::whole_stream(core));
+    let folder = store::restored::in_folder(&*core.conn()?)?;
     let mut renewed = false;
+    let mut last_gone = false;
     'read: loop {
-        let asked = (check.anchor - 1).to_string();
+        let asked = match last_gone {
+            true => check.cursor,
+            false => check.anchor - 1,
+        }
+        .to_string();
         let reader = ask_unless_stopped(stop, http, move |http| {
             http.open_events(Some(&asked), None, bound)
         })?;
@@ -1335,14 +1343,14 @@ fn read_log_naming(
         let opened_under = http.authorization();
         let mut frames = crate::sse::Frames::new(std::io::BufReader::new(reader));
         let mut head = None;
-        let mut anchored = false;
+        let mut anchored = last_gone;
         loop {
             crate::catch_up::refuse_if_stopped(stop)?;
             let frame = match frames.next_frame() {
                 Ok(frame) => frame,
                 Err(error) => match last {
                     Some(read) if crate::catch_up::past_its_bound(&error) => {
-                        check = read_to(read)?;
+                        (check, last_gone) = (read_to(read)?, false);
                         continue 'read;
                     }
                     _ => return Err(CoreError::Network(error.to_string())),
@@ -1376,8 +1384,14 @@ fn read_log_naming(
                         crate::catch_up::renew_for_ended_stream(http, stop, opened_under, ended)?;
                         renewed = true;
                         if let Some(read) = last {
-                            check = read_to(read)?;
+                            (check, last_gone) = (read_to(read)?, false);
                         }
+                        continue 'read;
+                    }
+                    ("catchup_too_old", _)
+                        if !folder && !last_gone && holds_next(&payload, check.cursor) =>
+                    {
+                        last_gone = true;
                         continue 'read;
                     }
                     // Aged out, behind or reached anew, where it is not live.
@@ -1435,9 +1449,10 @@ fn read_to((at, name, data): (u64, Option<String>, String)) -> Result<store::res
 
 pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Option<Lost>> {
     let folder = store::restored::in_folder(&*core.conn()?)?;
-    if !folder {
-        read_since(core, http, stop, &[])?;
-    }
+    let since = match folder {
+        true => Since::default(),
+        false => read_since(core, http, stop, &[])?,
+    };
     let (held_items, held_edges, removals, restored) = {
         let conn = core.conn()?;
         if !store::restored::comparing(&conn)? {
@@ -1531,6 +1546,11 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
         };
         let against = edge_against(&*core.conn()?, &held, server.as_ref(), restored)?;
         match (against, server) {
+            // Another client's delete, in a part of the log not read, leaves the same absence.
+            (Against::Gone, None)
+                if !restored
+                    && !since.whole
+                    && store::restored::all_shown(&*core.conn()?, &held.id)? => {}
             (Against::Later, Some(server))
                 if store::refused_older(&*core.conn()?, Subject::Edge, &held.id)? =>
             {
@@ -2548,7 +2568,6 @@ mod tests {
             whole: Vec::new(),
             proven: false,
             checked: false,
-            folder: false,
         }
     }
 
@@ -2589,14 +2608,8 @@ mod tests {
         );
         // `resume_checked: false` is the server's word that it no longer holds the cursor's event.
         let mut retired = Opening::read(&conn, "7", true).unwrap();
-        assert_eq!(
-            retired.heard("stream_cursor", None, &checked(Some(false))),
-            Heard::Take
-        );
-        store::meta_set(&conn, crate::folder::settings_file::META_FOLDER, "f").unwrap();
-        let mut followed = Opening::read(&conn, "7", true).unwrap();
         assert!(matches!(
-            followed.heard("stream_cursor", None, &checked(Some(false))),
+            retired.heard("stream_cursor", None, &checked(Some(false))),
             Heard::Went(reason) if crate::catch_up::divergence(&reason)
                 == Some(crate::model::HydrateRestart::HeadAgedOut)
         ));

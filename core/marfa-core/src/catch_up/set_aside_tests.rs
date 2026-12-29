@@ -250,6 +250,11 @@ fn a_row_left_set_aside_is_let_go_at_the_head_of_a_log_the_server_compared_alone
         let server = Scripted::start();
         let (_dir, core) = merged(&server);
         left(&core);
+        if !compared {
+            let conn = core.conn().unwrap();
+            store::set_cursor(&conn, "10", None).unwrap();
+            store::restored::forget_anchor_alone(&conn).unwrap();
+        }
         server.on(
             "/events",
             vec![stream(vec![opened("10", compared), live("10")], Then::End)],

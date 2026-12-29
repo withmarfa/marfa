@@ -266,6 +266,7 @@ fn attempt(
     let restart = checked.went.or(restart).or(ended);
     let mut log = LogSince {
         proven: checked.proven,
+        aged: false,
         shown: (checked.replayed && !store::restored::in_folder(&*core.conn()?)?).then(Vec::new),
         whole: checked.proven,
     };
@@ -372,11 +373,8 @@ fn attempt(
                 true => log.shown.as_ref(),
                 false => None,
             };
-            if in_place && !store::refilling(&tx)? {
-                // `device/restored-aged-cursor-checked`
-                if !log.proven {
-                    store::restored::hold_answered(&tx)?;
-                }
+            let refills = in_place && !store::refilling(&tx)?;
+            if refills {
                 crate::reach::owe_refill(&tx)?;
             }
             for row in shown.into_iter().flatten() {
@@ -408,8 +406,9 @@ fn attempt(
                 }
             }
             crate::folder::descents_broken_by_fill(&tx, purged.as_deref())?;
-            if of_instance && !log.proven && store::restored::in_folder(&tx)? {
-                // `folder-setup/restored-aged-history-silent`
+            let compares = refills || of_reach && log.aged || store::restored::in_folder(&tx)?;
+            if of_instance && !log.proven && compares {
+                // `device/restored-aged-cursor-checked`, `folder-setup/restored-aged-history-silent`
                 store::restored::hold_answered(&tx)?;
             }
             if of_instance

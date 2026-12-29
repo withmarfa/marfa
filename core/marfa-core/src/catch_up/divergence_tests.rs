@@ -270,7 +270,7 @@ fn a_resume_the_server_does_not_say_it_compared_ends_loudly_and_keeps_the_copy()
     assert_eq!(stored_cursor(&core).as_deref(), Some("10"));
     assert!(!reach::expired(&core.conn().unwrap()).unwrap());
 
-    // The witness: `resume_checked: false`, a cursor the server no longer holds, is an answer.
+    // `resume_checked: false`, a cursor the server no longer holds, is an answer.
     server.on(
         "/events",
         vec![stream(
@@ -282,8 +282,14 @@ fn a_resume_the_server_does_not_say_it_compared_ends_loudly_and_keeps_the_copy()
             Then::End,
         )],
     );
-    core.catch_up().unwrap();
-    assert_eq!(stored_cursor(&core).as_deref(), Some("11"));
+    match core.catch_up() {
+        Err(CoreError::CopyExpired { reason, .. }) => assert_eq!(
+            divergence(&reason),
+            Some(crate::model::HydrateRestart::HeadAgedOut),
+            "{reason}"
+        ),
+        other => panic!("a resume the server could not compare ended {other:?}"),
+    }
 }
 
 #[test]

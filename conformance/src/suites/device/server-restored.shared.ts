@@ -598,12 +598,13 @@ export async function batchOf(device: CliDevice, id: string): Promise<string> {
 
 /** The earlier rows-only event forces this drain to re-read the rows. */
 
-/** Moves the server's clock and sweeps its log until a replay from `cursor` says it aged out. */
+/** Writes `before` notes, moves the server's clock and sweeps its log until a replay from `cursor` says it aged out. */
 export async function ageLogPast(
   w: World,
   state: string,
   cursor: string,
   signal: AbortSignal,
+  before = 3,
 ): Promise<void> {
   const config = (await w.operator().getConfig()).data as Record<
     string,
@@ -614,7 +615,7 @@ export async function ageLogPast(
     event_log_retention_days: 1,
   });
   expect(set.status, JSON.stringify(set.error)).toBe(200);
-  for (const n of [1, 2, 3]) {
+  for (let n = 1; n <= before; n += 1) {
     await note(w.client(), `written before the log ages ${String(n)}`);
   }
   await advanceClock(state, 2 * DAY_MS);

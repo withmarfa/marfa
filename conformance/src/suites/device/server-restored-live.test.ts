@@ -1880,53 +1880,207 @@ describe("a write a restored server lost, released after another writer changed 
     },
   );
 
+  /** A copy that took this device's edit, a link it made and two notes, and a server put back to before them whose log has let go of exactly the copy's last event. */
+  async function lastEventGone(
+    label: string,
+    signal: AbortSignal,
+    away: (w: World) => Promise<void> = () => Promise.resolve(),
+  ): Promise<{ w: World; id: string; link: string }> {
+    const w = await world(label);
+    const held = await note(w.client(), "before the backup");
+    const other = await note(w.client(), "linked since");
+    value(await w.device.catchUp());
+    const image = await w.original.image();
+    value(
+      await w.device.update(held.id, {
+        properties: { title: "after the backup" },
+        version: held.version,
+      }),
+    );
+    const link = value(
+      await w.device.createEdge({
+        source: held.id,
+        target: other.id,
+        type: "references",
+        properties: { weight: 1 },
+      }),
+    ).edge_id;
+    expect((await sent(w.device)).answered).toBe(2);
+    for (const n of [1, 2]) await note(w.client(), `lost ${String(n)}`);
+    const cursor = value(await w.device.catchUp()).cursor;
+    await away(w);
+
+    await w.restore(image);
+    const edited = await w.client().updateItem(held.id, {
+      properties: { title: "theirs" },
+      version: held.version,
+    });
+    expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+    // The edit and the three notes it writes bring the log to the copy's cursor again.
+    await ageLogPast(w, image, String(Number(cursor) - 1), signal);
+    await nextHeld(w, cursor, signal);
+    return { w, id: held.id, link: link ?? "" };
+  }
+
+  async function nextHeld(
+    w: World,
+    cursor: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const next = await withStream(
+      w.upstream(),
+      w.original.workingKey,
+      { lastEventId: cursor },
+      (stream) =>
+        collectUntil(
+          stream,
+          (seen) => seen.length > 1,
+          "the event after the cursor",
+          signal,
+        ),
+    );
+    expect(next.events[1]?.event).toBe("item.created");
+  }
+
   // The server's clock moves on and its log loses events, which a second
   // run against the same image could not undo.
   it(
     "puts back an edit the stream showed where another writer moved the item on after the restore and the log starts right after the copy's cursor, when the copy is filled again",
     { retry: 0, timeout: TIMEOUT },
     async ({ signal }) => {
-      const w = await world("restored-aged-gap");
-      const held = await note(w.client(), "before the backup");
+      const { w, id } = await lastEventGone("restored-aged-gap", signal);
+      value(await w.device.refill());
+      expect(await keptBlocked(w.device)).toContainEqual(["update_item", id]);
+    },
+  );
+
+  // As above.
+  it.for(["a catch-up", "a held stream", "a held stream opened again"])(
+    "fills the copy again in place and puts back an edit and a link the stream showed, where %s meets a restored server's log that starts right after the copy's cursor",
+    { retry: 0, timeout: TIMEOUT },
+    async (how, { signal }) => {
+      let following: ReturnType<CliDevice["follow"]> | undefined;
+      const { w, id, link } = await lastEventGone(
+        "restored-last-event-gone",
+        signal,
+        async (away) => {
+          if (how !== "a held stream opened again") return;
+          const from = away.sent.length;
+          following = away.device.follow(120);
+          await pollUntil(
+            "the held stream",
+            () =>
+              away.sent.slice(from).includes("GET /events") ? true : undefined,
+            signal,
+          );
+          away.answerInstead(() => ({ status: 503, body: {} }));
+        },
+      );
+      w.answerInstead(() => undefined);
+      const ended =
+        how === "a catch-up"
+          ? await w.device.catchUp()
+          : await (following ?? w.device.follow(5));
+      expect(
+        expired(ended),
+        "the stream went on from an event that the log no longer holds",
+      ).toBe("copy_expired");
+      const filled = value(await w.device.hydrate(["core.note"], "library"));
+      expect(filled.in_place).toBe(true);
+      expect(await keptBlocked(w.device)).toEqual([
+        ["create_edge", link],
+        ["update_item", id],
+      ]);
+      expect(value(await w.device.get(id)).properties.title).toBe(
+        "after the backup",
+      );
+    },
+  );
+
+  // As above.
+  it.for([
+    ["the same slice", ["core.note"]],
+    ["another slice", ["core.note", "core.task"]],
+  ] as const)(
+    "puts back an edit and a link the stream showed, where the copy is hydrated with %s and a restored server's log starts right after its cursor",
+    { retry: 0, timeout: TIMEOUT },
+    async ([, types], { signal }) => {
+      const { w, id, link } = await lastEventGone("hydrated-gap", signal);
+      value(await w.device.hydrate([...types], "library"));
+      expect(await keptBlocked(w.device)).toEqual([
+        ["create_edge", link],
+        ["update_item", id],
+      ]);
+    },
+  );
+
+  // As above.
+  it(
+    "fills the copy once and keeps nothing, where the log of a server that was not restored starts right after the copy's cursor",
+    { retry: 0, timeout: TIMEOUT },
+    async ({ signal }) => {
+      const w = await world("last-event-gone");
+      const [stays, moves, goes, first, second] = await Promise.all(
+        ["stays", "moves on", "goes", "one", "two"].map((title) =>
+          note(w.client(), title),
+        ),
+      );
+      const edge = await w.client().createEdge({
+        from_id: first!.id,
+        to_id: second!.id,
+        edge_type: "references",
+        properties: { weight: 1 },
+      });
+      expect(edge.ok, JSON.stringify(edge.error)).toBe(true);
+      const link = edge.data.edge;
       value(await w.device.catchUp());
-      const image = await w.original.image();
+      for (const { id, version } of [stays!, moves!, goes!])
+        value(
+          await w.device.update(id, {
+            version,
+            properties: { body: "this device's edit" },
+          }),
+        );
       value(
-        await w.device.update(held.id, {
-          properties: { title: "after the backup" },
-          version: held.version,
+        await w.device.updateEdge(link.id, {
+          version: link.version,
+          properties: { weight: 2 },
         }),
       );
-      expect((await sent(w.device)).answered).toBe(1);
-      for (const n of [1, 2, 3]) await note(w.client(), `lost ${String(n)}`);
-      const cursor = value(await w.device.catchUp()).cursor;
-
-      await w.restore(image);
-      const edited = await w.client().updateItem(held.id, {
-        properties: { title: "theirs" },
-        version: held.version,
-      });
-      expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
-      // The edit and the three notes it writes bring the log to the copy's cursor again.
-      await ageLogPast(w, image, String(Number(cursor) - 1), signal);
-      const next = await withStream(
-        w.upstream(),
-        w.original.workingKey,
-        { lastEventId: cursor },
-        (stream) =>
-          collectUntil(
-            stream,
-            (seen) => seen.length > 1,
-            "the event after the cursor",
-            signal,
-          ),
+      expect((await sent(w.device)).answered).toBe(4);
+      const { cursor } = value(await w.device.catchUp());
+      await ageLogPast(
+        w,
+        w.original.stateDir,
+        String(Number(cursor) - 1),
+        signal,
+        0,
       );
-      expect(next.events[1]?.event).toBe("item.created");
+      await nextHeld(w, cursor, signal);
+      const moved = await w.client().getItem(moves!.id);
+      const theirs = await w.client().updateItem(moves!.id, {
+        version: moved.data.item.version,
+        properties: { body: "another client's edit" },
+      });
+      expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+      expect((await w.client().deleteEdge(link.id)).ok).toBe(true);
+      expect((await w.client().deleteItem(goes!.id)).ok).toBe(true);
+      const purged = await w.client().purgeItem(goes!.id);
+      expect(purged.ok, JSON.stringify(purged.error)).toBe(true);
 
-      value(await w.device.refill());
-      expect(await keptBlocked(w.device)).toContainEqual([
-        "update_item",
-        held.id,
-      ]);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      const filled = value(await w.device.hydrate(["core.note"], "library"));
+      expect(filled.in_place).toBe(true);
+      expect(await queue(w.device)).toEqual([]);
+      const fresh = w.deviceWith(w.original.workingKey, "last-event-gone-new");
+      value(await fresh.hydrate(["core.note"], "library"));
+      const held = value(await fresh.list({ limit: 50 }));
+      expect(held.map((item) => item.id)).not.toContain(goes!.id);
+      expect(value(await w.device.list({ limit: 50 }))).toEqual(held);
+
+      await note(w.client(), "after the fill");
+      expect(value(await w.device.catchUp()).applied).toBe(1);
+      value(await w.device.follow(1));
     },
   );
 

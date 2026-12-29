@@ -456,7 +456,7 @@ fn probe(core: &Core, http: &Http, cursor: &str, stop: &AtomicBool) -> Result<()
         let mut opening = match &reached {
             Some(reached) => {
                 let (from, fingerprint, anchor) = reached.reading();
-                crate::restored::Opening::compared(&*core.conn()?, &from, fingerprint, anchor)?
+                crate::restored::Opening::compared(&from, fingerprint, anchor)?
             }
             None => crate::restored::Opening::read(&*core.conn()?, cursor, true)?,
         };
