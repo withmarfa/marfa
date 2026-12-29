@@ -113,23 +113,23 @@ pub async fn list(app: &App, caller: &Caller, listing: Listing) -> Result<String
     let secret = app.cursor_secret.clone();
     let (page, add) = reading(app, caller, move |read| {
         let Listing {
-            ask,
+            mut ask,
             sort,
             limit,
             cursor,
             include,
             mapped,
-        } = &listing;
-        let reach = if *mapped {
+        } = listing;
+        let reach = if mapped {
             let reach = Reach::of_own(read)?;
-            judge_mapped(read, ask)?;
+            judge_mapped(read, &ask)?;
             reach
         } else {
             let reach = Reach::of(read)?;
-            judge(read, ask)?;
+            judge(read, &ask)?;
             reach
         };
-        let order = Order::listing(sort, ask);
+        let order = Order::listing(&sort, &ask);
         let scope = json!([
             "items",
             read.caller.credential_handle(),
@@ -140,10 +140,11 @@ pub async fn list(app: &App, caller: &Caller, listing: Listing) -> Result<String
         let position = cursor
             .as_deref()
             .map(|cursor| {
-                let payload = secret.open(&scope, cursor)?;
+                let payload = ask.resume(secret.open(&scope, cursor)?)?;
                 Position::from_payload(&payload, order.width())
             })
             .transpose()?;
+        let ask = &ask;
         let served = match &sort.field {
             Some(SortField::Property(name)) => {
                 Some((name, sorted::reading(read, &reach, ask, name)?))
@@ -161,7 +162,7 @@ pub async fn list(app: &App, caller: &Caller, listing: Listing) -> Result<String
                     pair,
                     descending,
                     position.as_ref(),
-                    *limit,
+                    limit,
                 )?;
                 (rows, None)
             }
@@ -171,16 +172,16 @@ pub async fn list(app: &App, caller: &Caller, listing: Listing) -> Result<String
                     _ => None,
                 };
                 let selected = selection(&reach, ask, &read.catalog, order.walked())?;
-                let sql = page_sql(&selected, ask, &order, position.as_ref(), *limit);
+                let sql = page_sql(&selected, ask, &order, position.as_ref(), limit);
                 (found(read.tx, &sql, order.width())?, add)
             }
         };
         let page = answered(
             read,
             &rows,
-            *limit,
-            |last| secret.issue(&scope, &last.payload()),
-            |seq| items::listed(read, seq, include),
+            limit,
+            |last| secret.issue(&scope, &ask.carried(last.payload())),
+            |seq| items::listed(read, seq, &include),
         )?;
         Ok((page, add))
     })

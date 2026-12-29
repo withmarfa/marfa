@@ -8,7 +8,9 @@ use serde_json::{Map, Value, json};
 
 use super::duplicate::{self, Added, IfDuplicate};
 use super::transfer;
-use super::{PageArgs, PropertyArgs, StateFilter, TierFilter, insert_opt, object, state_list};
+use super::{
+    PageArgs, PropertyArgs, StateFilter, TierFilter, filter_zone, insert_opt, object, state_list,
+};
 use crate::error::CliError;
 use crate::output::{self, Printer, printable};
 use crate::remote::Remote;
@@ -526,6 +528,13 @@ pub struct ListArgs {
     /// A property filter in the server's filter grammar.
     #[arg(long)]
     pub filter: Option<String>,
+    /// An IANA time zone, such as `Europe/Paris`, for dates relative to today
+    /// in the filter, such as `today-7`. This computer's own zone if not
+    /// given, not UTC, so a script that needs the same day everywhere names
+    /// one, such as `--time-zone UTC`. With `--cursor`, name the zone the first
+    /// page was read in if this computer's zone has changed since.
+    #[arg(long, value_name = "ZONE")]
+    pub time_zone: Option<String>,
     /// The field to order by: `created-at` (the server's default),
     /// `updated-at`, `occurred-at`, `last-activity-at` or `properties.<name>`.
     #[arg(long, value_parser = parse_sort_field)]
@@ -754,6 +763,12 @@ pub struct BulkFilterArgs {
     /// A property filter in the server's filter grammar.
     #[arg(long)]
     pub filter: Option<String>,
+    /// An IANA time zone, such as `Europe/Paris`, for dates relative to today
+    /// in the filter, such as `today-7`. This computer's own zone if not
+    /// given, not UTC, so a script that needs the same day everywhere names
+    /// one, such as `--time-zone UTC`.
+    #[arg(long, value_name = "ZONE")]
+    pub time_zone: Option<String>,
     /// Report what the action would touch and touch nothing.
     #[arg(long)]
     pub dry_run: bool,
@@ -851,6 +866,10 @@ pub fn list_request(args: &ListArgs) -> Result<Request, CliError> {
         .query_opt("tier", args.tier.map(TierFilter::as_str))
         .query_list("tags", &args.tags)
         .query_opt("filter", args.filter.clone())
+        .query_opt(
+            "time_zone",
+            filter_zone(args.time_zone.as_deref(), args.filter.as_deref())?,
+        )
         .query_opt("sort", args.sort.as_ref().map(ToString::to_string))
         .query_opt("direction", args.direction.map(SortDirection::as_str))
         .query_opt("occurred_after", args.occurred_after.clone())
@@ -1203,7 +1222,7 @@ pub fn tombstones_request(
     Request::post(&["items", "tombstones"]).json(Value::Object(body))
 }
 
-fn bulk_filter(args: &BulkFilterArgs) -> Map<String, Value> {
+fn bulk_filter(args: &BulkFilterArgs) -> Result<Map<String, Value>, CliError> {
     let mut filter = Map::new();
     insert_opt(&mut filter, "type", args.type_.clone());
     insert_opt(&mut filter, "state", args.state.map(ItemState::as_str));
@@ -1215,13 +1234,19 @@ fn bulk_filter(args: &BulkFilterArgs) -> Map<String, Value> {
     insert_opt(&mut filter, "occurred_after", args.occurred_after.clone());
     insert_opt(&mut filter, "occurred_before", args.occurred_before.clone());
     insert_opt(&mut filter, "filter", args.filter.clone());
-    filter
+    let zone = filter_zone(args.time_zone.as_deref(), args.filter.as_deref())?;
+    insert_opt(&mut filter, "time_zone", zone);
+    Ok(filter)
 }
 
-fn bulk_action_body(action: &str, filter: &BulkFilterArgs, extra: Map<String, Value>) -> Value {
+fn bulk_action_body(
+    action: &str,
+    filter: &BulkFilterArgs,
+    extra: Map<String, Value>,
+) -> Result<Value, CliError> {
     let mut body = Map::new();
     body.insert("action".into(), Value::String(action.into()));
-    let selected = bulk_filter(filter);
+    let selected = bulk_filter(filter)?;
     if !selected.is_empty() {
         body.insert("filter".into(), Value::Object(selected));
     }
@@ -1233,7 +1258,7 @@ fn bulk_action_body(action: &str, filter: &BulkFilterArgs, extra: Map<String, Va
         body.insert("enable_fanout".into(), Value::Bool(false));
     }
     body.extend(extra);
-    Value::Object(body)
+    Ok(Value::Object(body))
 }
 
 pub fn bulk_action_request(command: &BulkActionCommand) -> Result<Request, CliError> {
@@ -1292,7 +1317,7 @@ pub fn bulk_action_request(command: &BulkActionCommand) -> Result<Request, CliEr
                 "cancel",
             ]));
         }
-    };
+    }?;
     let dry_run = body.get("dry_run") == Some(&Value::Bool(true));
     let request = Request::post(&["items", "bulk-actions"]).json(body);
     Ok(if dry_run { request.reading() } else { request })

@@ -79,6 +79,7 @@ pub struct Ask {
 pub struct Pull {
     pub format: String,
     pub selection: Selection,
+    pub time_zone: Option<String>,
     pub guard_formulas: bool,
 }
 
@@ -121,9 +122,9 @@ impl Job {
 
 pub type Replying<'a> = Pin<Box<dyn Future<Output = Answer> + Send + 'a>>;
 
-// The server's own API, reached in process. A request goes through the layers an outside one does, as the caller it names.
+// The server's own API, reached in process. A request goes through the layers an outside one does, as the caller it names, and its relative dates count from `taken_ms`.
 pub trait Door: Send + Sync {
-    fn send(&self, caller: Caller, request: Request) -> Replying<'_>;
+    fn send(&self, caller: Caller, request: Request, taken_ms: i64) -> Replying<'_>;
 }
 
 struct Held {
@@ -324,6 +325,9 @@ fn pull_json(pull: &Pull) -> Value {
             out.insert("item".into(), json!(item));
             out.insert("table".into(), json!(table));
         }
+    }
+    if let Some(time_zone) = &pull.time_zone {
+        out.insert("time_zone".into(), json!(time_zone));
     }
     if pull.guard_formulas {
         out.insert("guard_formulas".into(), json!(true));

@@ -94,6 +94,7 @@ fn selection(
     let mut clauses: Vec<String> = Vec::new();
     let mut values: Vec<Value> = Vec::new();
     let sort = ordered(filters, sort)?;
+    let zone = crate::zone::named(filters.time_zone.as_deref())?;
 
     clauses.push(LISTED.into());
     // A list of the bin alone is the bin, which holds hidden items as the server's does
@@ -133,6 +134,7 @@ fn selection(
     filter::narrow(
         filters.filter.as_deref(),
         filters.beneath.as_deref(),
+        zone.as_ref(),
         &store::whole_edge_types(conn)?,
         catalog,
         &mut clauses,

@@ -355,6 +355,7 @@ pub(super) struct Acting<'a> {
     pub(super) app: &'a App,
     pub(super) door: &'a dyn super::Door,
     pub(super) held: &'a store::Transfer,
+    pub(super) taken_ms: i64,
 }
 
 impl Acting<'_> {
@@ -366,7 +367,7 @@ impl Acting<'_> {
 
     async fn send(&self, request: Request) -> std::result::Result<Answer, Failure> {
         let caller = self.caller().await?;
-        Ok(self.door.send(caller, request).await)
+        Ok(self.door.send(caller, request, self.taken_ms).await)
     }
 }
 
@@ -375,10 +376,19 @@ async fn transfer(app: &Arc<App>, held: &store::Transfer, machine: Option<Machin
     let Some(door) = app.transfers.door() else {
         return Ran::Stopped;
     };
+    let Some(taken) = Stamp::parsed(&held.created_at) else {
+        let failure = Failure::new(
+            READ_FAILED,
+            "When the transfer was asked for does not read.",
+        );
+        finish_failed(app, id, &failure, None).await;
+        return Ran::Done;
+    };
     let acting = Acting {
         app,
         door: &*door,
         held,
+        taken_ms: taken.ms(),
     };
     let ask = match &held.job {
         Job::Import(ask) => ask,
@@ -1112,7 +1122,7 @@ async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first:
                 Err(failure) => return stopped_unsent(app, id, machine, &failure, None).await,
             }
         };
-        let answer = acting.door.send(caller, request).await;
+        let answer = acting.door.send(caller, request, acting.taken_ms).await;
         let refused = refused_access(&answer);
         let panic_at = writing.then(|| (app.faults.clone(), FAIL_TRANSFER_FEED));
         let (next, stepped) = match feed(machine, answer, panic_at).await {

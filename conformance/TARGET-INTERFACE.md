@@ -275,6 +275,10 @@ stays because that thing is what it checks.
   view to name an app type while the server is stopped. A view door refuses a
   query that names a hidden type, so only a view saved by an earlier release
   holds one.
+- `compliance/stored-filter-refused.test.ts` rewrites the stored
+  `query.filter` of views and a folder to one the listing grammar refuses
+  while the server is stopped. Every door refuses such a filter, so only a
+  view or folder saved by an earlier release holds one.
 - `compliance/views-groups-stored.test.ts` rewrites the stored `sort` of a
   view to name a field no view sorts by, and the stored properties of a note
   to a JSON array, while the server is stopped. A view door refuses such a

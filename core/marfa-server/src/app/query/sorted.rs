@@ -205,6 +205,10 @@ mod tests {
     use crate::db::migrate::MIGRATIONS;
     use marfa_rules::query::property_sort_expression;
 
+    fn today() -> marfa_rules::filter::Today {
+        marfa_rules::filter::Today::on(0, marfa_rules::recurrence::Zone::UTC)
+    }
+
     fn db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         for migration in MIGRATIONS {
@@ -523,10 +527,7 @@ mod tests {
         let text = "source eq \"a\"";
         let others = [
             Ask {
-                filter: Some(Filter {
-                    text: text.to_string(),
-                    expression: marfa_rules::filter::parse(text).unwrap(),
-                }),
+                filter: Some(Filter::read(text.to_string(), &today()).unwrap()),
                 ..Ask::default()
             },
             Ask {

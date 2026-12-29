@@ -32,6 +32,14 @@ Where a slice has a query, and an item of a type and a tier it takes is not pinn
 
 **Tests:** `device/folders-copy-shrink.test.ts › hydrates only the items its query shows, with those in the bin and its conflicted copies`, `› lets an item go when an event takes it out of the query, and holds one an event brings into it`, `› keeps an item a waiting write names when an event takes it out of the query`, `› keeps the to item of a waiting edge write when an event takes it out of the query`, `› keeps the to item of an answered edge write that another waiting write still names`, `› lets go of the to item of an edge write withdrawn after an event took it out of the query`, `› keeps the item an edge of a waiting create points to when an event takes it out of the query`, `› lets go of the item an edge of a create points to once the create is withdrawn`, `› hydrates only the item and everything beneath it, with its parent-of edges whole`.
 
+### `device/slice-query-relative`
+
+If a slice's query would hold a filter with a relative date (`search-and-filters/relative-form`), then a device MUST refuse to hydrate with it.
+
+**Reason:** items would enter and leave the copy by time passing alone, with no event to bring them. A caller outside the device gives a slice its query only through a folder's settings (`folder-setup/copy-holds-query`), which a device refuses first (`folder-setup/search-refuse-unsupported`).
+
+**Tests:** `device/folders.test.ts › refuses a query condition it does not implement`.
+
 ### `device/slice-query-bin`
 
 Where a slice has a query, a device MUST hold an item of a type and a tier the slice takes that is in the bin and that the query's filter matches.
@@ -3432,7 +3440,7 @@ When a local search names a type or tags, a device MUST narrow it as a local lis
 
 ### `device/filter-as-server`
 
-When a local list or a local search names a filter the server's listing grammar takes (`search-and-filters/filter-one-grammar`), a device MUST answer the items the server answers from the same items, except that it refuses a `backref` condition on an edge type the copy does not hold whole (`device/filter-backref`).
+When a local list or a local search names a filter the server's listing grammar takes (`search-and-filters/filter-one-grammar`), a device MUST answer the items the server answers from the same items, except that it refuses a `backref` condition on an edge type the copy does not hold whole (`device/filter-backref`) and counts a relative date from its own today (`device/relative-date-zone`).
 
 **Reason:** a copy that answered one expression otherwise than the server would show one set of items offline and another online for the same question.
 
@@ -3530,11 +3538,11 @@ When a local list or a local search names `beneath` an item, a device MUST answe
 
 ### `device/view-items-parity`
 
-When a caller lists a saved view's items from a copy that holds the view, the view's types, its `parent-of` edges and, where the view's query names a `part` term, every host an edge of a `with-hosts` type from an item of those types reaches, a device MUST answer the same IDs in the same order as `GET /views/{id}/items` answers.
+When a caller lists a saved view's items, naming a time zone where the view's `query.filter` holds a relative date, from a copy that holds the view, the view's types, its `parent-of` edges and, where the view's query names a `part` term, every host an edge of a `with-hosts` type from an item of those types reaches, a device MUST answer the same IDs in the same order as `GET /views/{id}/items` answers for that time zone.
 
 **Reason:** a view that lists one thing on the server and another on a device would give a person two lists under one name. A copy judges a host it does not hold as out of the bin (`device/filter-part-unheld-host`), so without the hosts a part restored on its own while its host stays in the bin is listed by the copy and not by the server.
 
-**Tests:** `device/views-items-live.test.ts › lists a view's items in the order the server does, for each sort and query`.
+**Tests:** `device/views-items-live.test.ts › lists a view's items in the order the server does, for each sort and query`, `device/relative-dates-live.test.ts › selects what the server selects on $name`.
 
 ### `device/view-groups-parity`
 
@@ -7630,7 +7638,7 @@ If a view's `group.by` or `group.bucket` is one that this chapter does not defin
 
 ### `device/view-date-bucket`
 
-When a view buckets a date field by day, week, month, or year, a device MUST group timestamps by their calendar date in the caller's time zone or the device's time zone when none is named, identifying each group by its first date as `YYYY-MM-DD`, with weeks beginning on Monday.
+When a view buckets a date field by day, week, month, or year, a device MUST group each value by the day it is on (`search-and-filters/calendar-day`) in the caller's time zone or the device's time zone when none is named, identifying each group by its first date as `YYYY-MM-DD`, with weeks beginning on Monday.
 
 **Tests:** `device/views.test.ts › buckets %s by local calendar dates across a DST change`, `› uses the device time zone when a caller names none`.
 
@@ -7653,6 +7661,40 @@ When a caller reads a view whose `query.filter` holds an `edge` term or a `sourc
 **Reason:** a view of one folder's items is `edge[in-folder] eq "<folder id>"`, which a working copy answers without the server.
 
 **Tests:** `device/views.test.ts › lists the items holding an edge to one item and those of one source`.
+
+### `device/relative-date`
+
+When a local list, a local search, or a read of a view's items, search or groups reads a filter that holds a relative date (`search-and-filters/relative-form`), a device MUST select the items that the server selects by that filter when the server's today and time zone are the device's.
+
+**Reason:** a list of what is due reads the same with a working copy and without one.
+
+**Tests:** `device/relative-dates-live.test.ts › selects what the server selects on $name`.
+
+### `device/relative-date-zone`
+
+When a local read counts a relative date from today, a device MUST take today to be the date by its own clock in the time zone the caller names, or in the device's own time zone where the caller names none.
+
+**Tests:** `device/relative-dates-live.test.ts › counts from today in the device's own zone when the caller names none, and in the zone a caller names`.
+
+### `device/time-zone-unknown`
+
+If a caller names, for a local list or search or a read of a view, a time zone that is not the name of an IANA time zone, then a device MUST refuse the read with `invalid`, naming it, whether or not a filter holds a relative date.
+
+**Tests:** `device/relative-dates-live.test.ts › counts from today in the device's own zone when the caller names none, and in the zone a caller names`.
+
+### `device/changes-at`
+
+When a caller asks when the answer of a filter or of a held view next changes by the date alone, a device MUST answer the next instant at which the date changes in the time zone the caller names, or in the device's own where it names none.
+
+**Reason:** an app that keeps a list of what is due open reads it again then, and no write or event tells it to.
+
+**Tests:** `device/binding-changes-at.test.ts › answers the next start of a day in the zone for a filter and a view that hold a relative date, and nothing for one that holds none`.
+
+### `device/changes-at-none`
+
+When a caller asks when the answer of a filter or of a held view next changes by the date alone, and the filter holds no relative date, a device MUST answer that it does not.
+
+**Tests:** `device/binding-changes-at.test.ts › answers the next start of a day in the zone for a filter and a view that hold a relative date, and nothing for one that holds none`.
 
 ### `device/view-filter-backref`
 
@@ -7876,9 +7918,9 @@ If a folder write through a working copy cannot reach the server, then a device 
 
 ### `device/folder-write-backref`
 
-If folder settings sent through a working copy carry a `backref` condition, then a device MUST refuse them `invalid` before anything is sent.
+If folder settings sent through a working copy carry a `backref` condition or a relative date (`search-and-filters/relative-form`), then a device MUST refuse them `invalid` before anything is sent.
 
-**Reason:** the server refuses a `backref` condition in a folder's query (`items/folder-setting-followable`), and a device says so before sending, with no server to reach.
+**Reason:** the server refuses both in a folder's query (`items/folder-setting-followable`), and a device says so before sending, with no server to reach.
 
 **Tests:** `device/folder-settings-live.test.ts › refuses settings no folder follows before anything is sent, and fails offline with nothing kept`.
 
