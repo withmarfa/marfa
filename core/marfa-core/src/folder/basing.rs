@@ -14,6 +14,9 @@ use crate::model::{BlockedReason, QueuedWrite, WriteKind};
 
 const BYTES_FIELD: &str = "blob_ref";
 
+// The version a create makes. The queue names it 0 until the create's answer moves the edits based on it (`queue-and-verdicts/as-read-own-create`).
+const MADE: i64 = 1;
+
 fn same(a: Option<&Value>, b: Option<&Value>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => same_value(a, b),
@@ -96,9 +99,12 @@ impl Waiting {
         Ok(Waiting {
             stuck: match row.verdict {
                 None => false,
-                _ => row.blocked_reason() != Some(BlockedReason::CredentialRefused),
+                _ => {
+                    row.blocked_reason() != Some(BlockedReason::CredentialRefused)
+                        && row.reason.as_deref() != Some(crate::model::AWAITING_DEPENDENCY)
+                }
             },
-            version: row.base_version.unwrap_or(0),
+            version: row.base_version.filter(|base| *base != 0).unwrap_or(MADE),
             print: crate::store::base_fingerprint(conn, &row.id)?,
             changes,
             clears,
@@ -119,12 +125,21 @@ impl Waiting {
 // A version of the item and its fingerprint.
 pub(super) type At = (i64, Option<String>);
 
+fn as_queued(base: At, unheard: bool) -> At {
+    match base {
+        (MADE, _) if unheard => (0, None),
+        base => base,
+    }
+}
+
 // What tells which version a save of a field is based on: the newest whose value of it the file showed.
 pub(super) struct Ground {
     // The server's item, beneath whatever waits.
     item: Item,
     print: Option<String>,
     waiting: Vec<Waiting>,
+    // The create whose answer has not come, where the server's item shows that it landed.
+    unheard: Option<Waiting>,
     apart: BTreeMap<String, Apart>,
     // What the file was last known as, whatever waits.
     known: Option<At>,
@@ -142,8 +157,13 @@ impl Ground {
     ) -> Result<Ground> {
         let beneath = server_item(conn, &item.id)?.unwrap_or_else(|| item.clone());
         let mut waiting = Vec::new();
+        let mut unheard = None;
         for row in crate::store::waiting_writes_for_item(conn, &item.id)? {
-            if row.writes_item() {
+            let own_create =
+                row.kind == WriteKind::CreateItem && row.base_version.unwrap_or(0) == 0;
+            if own_create && beneath.version > 0 {
+                unheard = Some(Waiting::of(conn, &row)?);
+            } else if row.writes_item() {
                 waiting.push(Waiting::of(conn, &row)?);
             }
         }
@@ -159,7 +179,9 @@ impl Ground {
             )?,
             known: bases
                 .last_known()
-                .map(|known| (known.version, known.fingerprint.clone())),
+                .map(|known| (known.version, known.fingerprint.clone()))
+                .or_else(|| unheard.is_some().then_some((MADE, None))),
+            unheard,
             title: fields::title_field(catalog, &beneath.r#type).into(),
             name: name_of(path).into(),
             policy: crate::catalog::merge_policy(conn, &beneath.r#type)?,
@@ -254,7 +276,8 @@ impl Ground {
     // The fields a pull writes as a waiting edit asks for them, where the server's item holds them otherwise.
     fn laid_over(&self, shown: &Map<String, Value>) -> BTreeMap<String, Apart> {
         let mut apart = BTreeMap::new();
-        for edit in self.waiting.iter().filter(|edit| edit.version > 0) {
+        let waiting = self.waiting.iter().filter(|edit| edit.version > 0);
+        for edit in self.unheard.iter().chain(waiting) {
             for field in edit.changes.keys().chain(&edit.clears) {
                 if !self.shows(field, shown.get(field)) {
                     let at = self.beneath(edit, field);
@@ -308,6 +331,7 @@ pub(super) struct Changed {
     // What the file still shows apart from the item beside `parts`.
     pub(super) left: BTreeMap<String, Apart>,
     current: At,
+    unheard: bool,
 }
 
 impl Changed {
@@ -373,7 +397,9 @@ impl Changed {
                 read: Some(part.read),
                 base: match &part.copy {
                     Some(copy) => (copy.version, copy.fingerprint.clone()),
-                    None => part.base.unwrap_or_else(current),
+                    None => part
+                        .base
+                        .map_or_else(current, |base| as_queued(base, self.unheard)),
                 },
                 copy: part.copy,
                 properties: part.properties,
@@ -452,7 +478,8 @@ pub(super) fn changed(
     let mut left = ground.apart.clone();
     let mut apart = !left.is_empty();
     let waits = bound.bases.waiting();
-    apart |= waits && ground.waiting.iter().any(|edit| edit.stuck);
+    let passed = |edit: &Waiting| edit.stuck || edit.version < ground.item.version;
+    apart |= waits && (ground.unheard.is_some() || ground.waiting.iter().any(passed));
     let mut untouched = Vec::new();
     for field in names {
         let (was, is) = (shown.get(field), now.get(field));
@@ -550,6 +577,7 @@ pub(super) fn changed(
         apart,
         left,
         current: (ground.item.version, ground.print.clone()),
+        unheard: ground.unheard.is_some(),
     }))
 }
 
@@ -772,10 +800,9 @@ pub(super) fn bytes_base(
     catalog: &Catalog,
 ) -> Result<Option<At>> {
     let shown = bound.blob.clone().map(Value::String);
-    Ok(
-        Ground::of(conn, item, (&bound.path, &bound.bases), catalog)?
-            .base(BYTES_FIELD, shown.as_ref()),
-    )
+    let ground = Ground::of(conn, item, (&bound.path, &bound.bases), catalog)?;
+    let base = ground.base(BYTES_FIELD, shown.as_ref());
+    Ok(base.map(|base| as_queued(base, ground.unheard.is_some())))
 }
 
 // What a new name alone records of a file item's refused bytes: the file doesn't show what the item holds now.
