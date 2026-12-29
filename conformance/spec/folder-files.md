@@ -808,9 +808,19 @@ When a placement read during giving way finds an edge missing from the server, a
 
 ### `folder-files/placement-collision-order`
 
-When several items claim one path, a device MUST rank existing placements by creation time and then edge ID, ahead of unplaced items.
+When several items claim one path, a device MUST rank existing placements by the later of the edge's creation time and the item's `restored_at`, and then by edge ID, ahead of unplaced items.
 
-**Tests:** `device/folders-placement.test.ts › places a file whose placement another item holds beside it, and writes none where its placement is unsafe`, `device/folders-placement.test.ts › gives a contested path to a placed item before an unplaced one, and to a file already there before a new one`, `device/folders-placement.test.ts › gives a path two Macs made a file at to the item placed there first, the same on every Mac`, `device/folders-contract-extra-c.test.ts › orders equal-time placement collisions by edge ID`.
+**Reason:** an item in the bin keeps its placement (`folder-files/placement-kept-bin`), and a file that the server placed at its path before the restore keeps the path. Every directory reads the same times from the server, so one that never heard the item was in the bin gives the path to the same item.
+
+**Tests:** `device/folders-restored-live.test.ts › numbers a restored item's file beside the one that took its path, on each directory, whatever it heard`, `› keeps a picture that took the path of one in the bin`, `device/folders-placement.test.ts › places a file whose placement another item holds beside it, and writes none where its placement is unsafe`, `device/folders-placement.test.ts › gives a contested path to a placed item before an unplaced one, and to a file already there before a new one`, `device/folders-placement.test.ts › gives a path two Macs made a file at to the item placed there first, the same on every Mac`, `device/folders-contract-extra-c.test.ts › orders equal-time placement collisions by edge ID`.
+
+### `folder-files/placement-embed-taken`
+
+When a document's embed gives a file one path, and the file's `in-folder` edge names a numbered sibling of that path, a device MUST write the file at the path its edge names.
+
+**Reason:** the file was numbered because another took the path, and the document still names that path. Without this rule, a picture nobody touched would lose its name when its own note is deleted and restored, and two directories could number the pictures differently and move them without end. The file keeps its number when the path is free again: a directory that slept meanwhile might then have to exchange two files, which `folder-files/placement-swap-waits` forbids.
+
+**Tests:** `device/folders-restored-live.test.ts › keeps each picture's name when the note of the one at the plain name is deleted and restored before a directory hears`, `› follows the placement of a picture numbered beside the path its note names`, `› gives two pictures one pair of names on a directory that slept while the note of one was deleted and restored`.
 
 ### `folder-files/placement-collision-number`
 
@@ -1214,9 +1224,25 @@ Where the server's `in-folder` edge type declares no `form`, a device MUST NOT s
 
 ### `folder-files/placement-end-departure`
 
-When a file leaves a folder because its item was trashed or left the query's states, a device MUST delete that folder's `in-folder` edge for the item.
+When a file leaves a folder because its item left the query's states, other than for the bin, a device MUST delete that folder's `in-folder` edge for the item.
 
-**Tests:** `device/folders-identity.test.ts › ends a folder's placement of an item that is trashed, and places it again on restore`, `device/folders-identity.test.ts › ends a folder's placement of an item that leaves by state, and places it again when it returns`, `device/folders.test.ts › lets a paused file whose item left by state go when the removal is put back, rather than journaling it again`, `cli/folder.test.ts › ends a folder's placement of an item put in the bin, and places it again on restore`.
+**Tests:** `device/folders-identity.test.ts › ends a folder's placement of an item that leaves by state, and places it again when it returns`, `device/folders.test.ts › lets a paused file whose item left by state go when the removal is put back, rather than journaling it again`.
+
+### `folder-files/placement-kept-bin`
+
+When an item whose file a folder holds goes to the bin, by a delete of its file or otherwise, a device MUST keep the folder's `in-folder` edge for the item.
+
+**Reason:** the edge is the only record of the file's path and form that every directory of the folder reads, so the file can go back where it was once the item is restored.
+
+**Tests:** `device/folders-identity.test.ts › keeps a folder's placement of an item that is trashed, and writes its file there again on restore`, `device/folders-identity.test.ts › keeps a folder's placement of an item whose file the person deleted`, `device/folders-contract-c-retry.test.ts › keeps the placement of a missing file already trashed on another device`, `cli/folder.test.ts › keeps a folder's placement of an item put in the bin, and writes its file there again on restore`.
+
+### `folder-files/placement-bin-no-name`
+
+While an item is in the bin, a device MUST count the path its `in-folder` edge names as free.
+
+**Reason:** the path holds no file, so a file a person makes or renames there keeps the name they gave it.
+
+**Tests:** `device/folders-restored-live.test.ts › gives a retitled note the plain name of an item in the bin`.
 
 ### `folder-files/placement-end-transfer`
 
@@ -1224,25 +1250,19 @@ When a file moves to another directory on the machine and its original folder's 
 
 **Tests:** `device/folders-one-mac-moves.test.ts › ends a folder's placement of an item whose file the person moved to the folder that holds it, and keeps it for a file it keeps`, `cli/folder.test.ts › ends a folder's placement of an item whose file the person moved to the folder that holds it, and no sooner`.
 
-### `folder-files/placement-end-delete`
-
-When a scan sends a missing file's item deletion or finds its item already trashed, a device MUST delete that folder's `in-folder` edge for the item.
-
-**Tests:** `device/folders-identity.test.ts › ends a folder's placement of an item whose file the person deleted`, `device/folders-contract-c-retry.test.ts › ends the placement of a missing file already trashed on another device`.
-
 ### `folder-files/placement-last-binding`
 
 When a bound file moves or is renamed within its directory and its placement edge still exists, a device MUST update that `in-folder` edge rather than end it and create another.
 
 **Reason:** A move changes the placement path without creating a new relationship.
 
-**Tests:** `device/binding-folders-placement.test.ts › keeps the existing placement edge when its file moves, and ends it only when the file is deleted`.
+**Tests:** `device/binding-folders-placement.test.ts › keeps the existing placement edge when its file moves, and when the file is deleted`.
 
 ### `folder-files/placement-end-retry`
 
 If ending a departing file's placement fails locally, then a device MUST retain the file's binding so a later pass can retry ending the placement.
 
-**Tests:** `device/folders-identity.test.ts › keeps the file and the placement where ending the placement fails, and ends it at the next push`, `device/folders-identity.test.ts › keeps the binding of a deleted file where ending its placement fails, and ends it at the next push`.
+**Tests:** `device/folders-identity.test.ts › keeps the file and the placement where ending the placement fails, and ends it at the next push`, `device/folders-one-mac-moves.test.ts › ends the placement of a file moved to another folder at the next push where ending it fails`.
 
 ### `folder-files/placement-purge-no-delete`
 
@@ -1266,19 +1286,19 @@ While a folder retains an item's file as `unmatched`, a device MUST retain that 
 
 When a folder's query holds an item again after its placement ended, a device MUST place the item using the current first-placement setting or title as for a new item.
 
-**Tests:** `device/folders-identity.test.ts › ends a folder's placement of an item that is trashed, and places it again on restore`, `cli/folder.test.ts › ends a folder's placement of an item put in the bin, and places it again on restore`.
+**Tests:** `device/folders-identity.test.ts › ends a folder's placement of an item that leaves by state, and places it again when it returns`.
 
 ### `folder-files/placement-end-count`
 
 When a pull queues the end of a placement, a device MUST count that end in the pull report's `ended` field.
 
-**Tests:** `device/folders-one-mac-moves.test.ts › ends a folder's placement of an item whose file the person moved to the folder that holds it, and keeps it for a file it keeps`, `device/folders-identity.test.ts › ends a folder's placement of an item that is trashed, and places it again on restore`, `device/folders-identity.test.ts › ends a folder's placement of an item that leaves by state, and places it again when it returns`, `cli/folder.test.ts › ends a folder's placement of an item put in the bin, and places it again on restore`.
+**Tests:** `device/folders-one-mac-moves.test.ts › ends a folder's placement of an item whose file the person moved to the folder that holds it, and keeps it for a file it keeps`, `device/folders-identity.test.ts › ends a folder's placement of an item that leaves by state, and places it again when it returns`.
 
 ### `folder-files/placement-end-same-push`
 
 When a folder sync's pull ends a placement, a device MUST send that end in the same sync unless `folder-sync/push-server-unavailable`, `folder-sync/push-credential-stopped` or `folder-sync/push-undelivered` prevents a further drain.
 
-**Tests:** `device/folders-one-mac-moves.test.ts › ends a folder's placement of an item whose file the person moved to the folder that holds it, and keeps it for a file it keeps`, `device/folders-identity.test.ts › ends a folder's placement of an item that is trashed, and places it again on restore`.
+**Tests:** `device/folders-one-mac-moves.test.ts › ends a folder's placement of an item whose file the person moved to the folder that holds it, and keeps it for a file it keeps`, `device/folders-identity.test.ts › ends a folder's placement of an item that leaves by state, and places it again when it returns`.
 
 ### `folder-files/placement-end-already-gone`
 
@@ -2240,9 +2260,11 @@ When a folder pull removes a departed item’s file, a device MUST NOT queue del
 
 ### `folder-files/restored-file-written`
 
-When a trashed item is restored into a folder’s query, a device MUST write its file at the next pull.
+When an item that was in the bin is in a folder’s query again, a device MUST write its file at the next pull, at the path its `in-folder` edge names, except as `folder-files/placement-collision-number` and `folder-files/placement-outside-no-write` say.
 
-**Tests:** `device/folders-identity.test.ts › removes a trashed item's file and brings it back on restore`, `device/folders-identity.test.ts › removes the file of an item put in the bin that it found as its item renders, and brings it back on restore`, `device/folders-identity.test.ts › removes the file of an item put in the bin that it found as its item renders at an older version line, and brings it back on restore`.
+**Reason:** the file goes back to the subdirectory it was in, under the name it had, on every directory of the folder.
+
+**Tests:** `device/folders-restored-live.test.ts › writes the file of a restored item at its earlier path on each directory`, `› writes a file the person deleted at its earlier path once its item is restored`, `› writes the file of an item restored and then archived at its earlier path once the folder holds it again`, `device/folders-identity.test.ts › removes a trashed item's file and brings it back on restore`, `device/folders-identity.test.ts › removes the file of an item put in the bin that it found as its item renders, and brings it back on restore`, `device/folders-identity.test.ts › removes the file of an item put in the bin that it found as its item renders at an older version line, and brings it back on restore`.
 
 ### `folder-files/missing-departure-not-pulled`
 

@@ -852,7 +852,7 @@ impl Folder {
                         if path_of(&edge)
                             .is_some_and(|path| placement::same_path(path, &bound.path)) =>
                     {
-                        placement::rank_of(&edge)
+                        placement::claim_of(&edge, item)
                     }
                     _ => placement::unplaced_claim(true, item),
                 };
@@ -893,9 +893,14 @@ impl Folder {
                 _ => None,
             };
             let placed = self.placement(&item.id)?;
-            let Some(want) = embedded
-                .at
-                .get(&item.id)
+            // folder-files/placement-embed-taken
+            let shown_at = embedded.at.get(&item.id).filter(|at| {
+                placed
+                    .as_ref()
+                    .and_then(path_of)
+                    .is_none_or(|path| !placement::is_beside(path, at))
+            });
+            let Some(want) = shown_at
                 .cloned()
                 .or_else(|| {
                     self.path_for(
@@ -943,7 +948,10 @@ impl Folder {
             }
             let settled = bound.as_ref().is_some_and(|bound| bound.path == want);
             let (rank, claim) = match &placed {
-                Some(edge) => (placement::rank_of(edge), placement::rank_of(edge)),
+                Some(edge) => (
+                    placement::claim_of(edge, item),
+                    placement::claim_of(edge, item),
+                ),
                 None => (
                     placement::unplaced_rank(settled),
                     placement::unplaced_claim(settled, item),
