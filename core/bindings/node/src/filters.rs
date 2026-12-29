@@ -12,6 +12,12 @@ fn not_a_model(error: serde_json::Error) -> Error {
     Error::new(Status::InvalidArg, format!("not a filter model: {error}"))
 }
 
+/// The IANA name of the zone a local read counts its days in, for a request to a server to carry. None where the zone has no IANA name.
+#[napi]
+pub fn device_zone_name() -> Option<String> {
+    marfa_core::device_zone_name()
+}
+
 /// The expression's text in the listing grammar, thrown as the server's `validation_error` where the server would refuse it.
 #[napi]
 pub fn encode_filter(

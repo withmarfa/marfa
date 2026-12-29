@@ -118,6 +118,13 @@ pub enum FilterValue {
     },
 }
 
+/// The IANA name of the zone a local read counts its days in, for a request to a server to carry. None where the zone has no IANA name.
+// unguarded: reads the device's zone, with no error in its answer to carry a fault.
+#[uniffi::export]
+pub fn device_zone_name() -> Option<String> {
+    marfa_core::device_zone_name()
+}
+
 guarded! {
     /// The expression's text in the listing grammar, refused with the server's `validation_error` where the server would refuse it.
     pub fn encode_filter(expression: FilterExpression) -> Result<String, MarfaError> {
@@ -409,6 +416,19 @@ mod tests {
             filter_operators(FilterField::Property { name: "x".into() })
                 .contains(&FilterOperator::In)
         );
+    }
+
+    #[test]
+    fn names_the_device_zone_only_where_it_has_an_iana_name() {
+        for (rule, name) in [
+            ("Asia/Kathmandu", Some("Asia/Kathmandu")),
+            ("UTC0", Some("UTC")),
+            ("EST5", None),
+        ] {
+            // SAFETY: One process for each test, so nothing else reads the environment.
+            unsafe { std::env::set_var("TZ", rule) };
+            assert_eq!(device_zone_name().as_deref(), name, "{rule}");
+        }
     }
 
     #[test]

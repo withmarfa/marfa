@@ -128,6 +128,8 @@ Both bindings expose `encode_filter`, `decode_filter` and `filter_operators` (`e
 
 A local read counts a relative date from today by the device's clock, in the IANA time zone the caller names, or in the device's own zone where it names none (`device/relative-date-zone`). `ListFilters` and `SearchFilters` carry the zone as `time_zone`, and `list_in_view`, `search_in_view` and `view_groups` take it as an argument (`timeZone` in Node and Swift).
 
+A server reads a relative date in UTC unless the request names a `time_zone`. When a request to a server holds one, send the name that `device_zone_name()` answers (`deviceZoneName` in Node and Swift). Where it answers none, ask the caller to name a zone, and don't fall back to UTC.
+
 No write and no change event says that the day has turned. An app that keeps a list open asks for the time at which to read it again:
 
 - `filter_changes_at(filter, time_zone)` answers it for a list or a search with that filter, and `view_changes_at(id, time_zone)` for a held view (`filterChangesAt` and `viewChangesAt` in Node and Swift).

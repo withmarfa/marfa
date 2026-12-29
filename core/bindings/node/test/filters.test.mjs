@@ -1,5 +1,6 @@
 // @ts-check
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { decodeFilter, encodeFilter, filterOperators } from "../index.js";
@@ -112,4 +113,24 @@ test("a relative date crosses as its unit and offset", () => {
     ],
   });
   assert.equal(encodeFilter(expression), text);
+});
+
+test("names the device's zone only where it has an IANA name", () => {
+  const binding = new URL("../index.js", import.meta.url).href;
+  const script = `
+    import { deviceZoneName } from ${JSON.stringify(binding)};
+    console.log(JSON.stringify(deviceZoneName()));
+  `;
+  for (const [TZ, name] of [
+    ["Asia/Kathmandu", "Asia/Kathmandu"],
+    ["UTC0", "UTC"],
+    ["EST5", null],
+  ]) {
+    const child = spawnSync(process.execPath, ["--input-type=module", "--eval", script], {
+      env: { ...process.env, TZ },
+      encoding: "utf8",
+    });
+    assert.equal(child.status, 0, child.stderr);
+    assert.equal(JSON.parse(child.stdout), name, TZ);
+  }
 });
