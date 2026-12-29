@@ -3,7 +3,7 @@ use serde_json::{Map, Value, json};
 
 use super::items::IdempotencyArgs;
 use super::transfer;
-use super::{BodySource, PageArgs, object};
+use super::{BodySource, PageArgs, asked_or_own_zone, insert_opt, object};
 use crate::error::CliError;
 use crate::output::Printer;
 use crate::remote::Remote;
@@ -198,13 +198,15 @@ pub struct GroupsArgs {
     #[arg(long)]
     pub filter: Option<String>,
     /// The IANA time zone in which a datetime falls on a date, such as
-    /// `Europe/Paris`. Unset, the server reads UTC and a device its own zone.
+    /// `Europe/Paris`. This computer's own zone if not given, not UTC, so a
+    /// script that needs the same groups everywhere names one, such as
+    /// `--time-zone UTC`.
     #[arg(long, value_name = "ZONE")]
     pub time_zone: Option<String>,
 }
 
 impl GroupsArgs {
-    pub fn body(&self) -> Map<String, Value> {
+    pub fn body(&self, time_zone: Option<String>) -> Map<String, Value> {
         let group: Vec<Value> = self
             .groups
             .iter()
@@ -215,20 +217,19 @@ impl GroupsArgs {
             .collect();
         let mut body = Map::new();
         body.insert("group".into(), Value::Array(group));
-        if let Some(filter) = &self.filter {
-            body.insert("filter".into(), json!(filter));
-        }
-        if let Some(zone) = &self.time_zone {
-            body.insert("time_zone".into(), json!(zone));
-        }
+        insert_opt(&mut body, "filter", self.filter.clone());
+        insert_opt(&mut body, "time_zone", time_zone);
         body
     }
 }
 
-pub fn groups_request(args: &GroupsArgs) -> Request {
-    Request::post(&["items", &args.item, "tables", &args.table, "groups"])
-        .json(Value::Object(args.body()))
-        .reading()
+pub fn groups_request(args: &GroupsArgs) -> Result<Request, CliError> {
+    let time_zone = asked_or_own_zone(args.time_zone.as_deref())?;
+    Ok(
+        Request::post(&["items", &args.item, "tables", &args.table, "groups"])
+            .json(Value::Object(args.body(Some(time_zone))))
+            .reading(),
+    )
 }
 
 pub fn list_request(args: &ListArgs) -> Request {
@@ -404,7 +405,7 @@ pub fn run(command: RowsCommand, remote: &Remote, out: &Printer) -> Result<(), C
             table,
             filter,
         } => totals_request(item, table, filter.as_deref()),
-        RowsCommand::Groups(args) => groups_request(args),
+        RowsCommand::Groups(args) => groups_request(args)?,
         RowsCommand::Batches { item, table, page } => batches_request(item, table, page),
         RowsCommand::Undo {
             item,

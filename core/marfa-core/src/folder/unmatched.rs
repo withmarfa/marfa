@@ -270,6 +270,8 @@ mod tests {
         let file = dir.path().join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "---\ntitle: new\nstate: archived\n---\nbody\n").unwrap();
+        #[cfg(target_os = "macos")]
+        super::super::test_support::created_years_ago(&file);
         assert_eq!(folder.scan().unwrap().created, 1);
         folder.scan().unwrap();
         let id = landed(&folder, path);

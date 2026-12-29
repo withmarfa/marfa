@@ -1782,8 +1782,8 @@ impl Http {
         Ok(root)
     }
 
-    /// The edge types the credential's edge map reads: those `include=counts` gives a count.
-    pub(crate) fn readable_edge_types(
+    /// The registered edge types the credential's edge map does not read: those `include=counts` gives no count.
+    pub(crate) fn unreadable_edge_types(
         &self,
     ) -> Result<std::collections::BTreeSet<String>, CoreError> {
         let plain = Self {
@@ -1795,7 +1795,7 @@ impl Http {
         Ok(page
             .data
             .iter()
-            .filter(|row| row.get("count").is_some_and(|count| !count.is_null()))
+            .filter(|row| row.get("count").is_none_or(serde_json::Value::is_null))
             .filter_map(|row| row.get("id").and_then(serde_json::Value::as_str))
             .map(str::to_string)
             .collect())

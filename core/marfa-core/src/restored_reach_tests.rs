@@ -135,11 +135,14 @@ fn what_a_credential_reads_is_asked_of_the_server_not_its_key() {
         }),
     )
     .unwrap();
-    server.on_query(
-        "/items",
-        "type=core.bookmark",
-        vec![refusal(403, "type_not_permitted")],
-    );
+    for (name, code) in [
+        ("core.bookmark", 403),
+        ("app.gone", 400),
+        ("app.unread", 403),
+    ] {
+        let said = ["unknown_type", "type_not_permitted"][usize::from(code == 403)];
+        server.on_query("/items", &format!("type={name}"), vec![refusal(code, said)]);
+    }
     server.on_query(
         "/items",
         "type=core.note",
@@ -156,26 +159,19 @@ fn what_a_credential_reads_is_asked_of_the_server_not_its_key() {
     let named = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
     let reach = Readable::asked(
         core.http().unwrap(),
-        &catalog(&["core.note", "core.bookmark"], &[]),
-        &named(&["core.bookmark", "core.note", "app.gone"]),
-        &named(&["parent-of", "references"]),
+        &named(&["core.bookmark", "core.note", "app.gone", "app.unread"]),
+        &named(&["parent-of", "references", "app.gone"]),
     )
     .unwrap();
     assert!(reach.reads_type("core.note"));
     assert!(!reach.reads_type("core.bookmark"));
     assert!(
-        !reach.reads_type("app.gone"),
-        "a type the catalog lacks is not asked"
+        reach.reads_type("app.gone") && !reach.reads_type("app.unread"),
+        "a type nothing registers was taken as read, or as unread, without the server's word"
     );
-    assert!(reach.reads_edge_type("references"));
+    assert!(reach.reads_edge_type("references") && reach.reads_edge_type("app.gone"));
     assert!(!reach.reads_edge_type("parent-of"));
     assert!(server.seen("/keys/current").is_empty());
-    assert!(
-        server
-            .seen("/items")
-            .iter()
-            .all(|seen| !seen.query.contains("app.gone"))
-    );
 }
 
 fn followed(conn: &Connection) {
@@ -322,15 +318,8 @@ fn a_key_that_reads_only_a_subtype_reads_as_reading_the_type() {
         )
         .unwrap();
         server.on_query("/items", "type=core.note", vec![listing]);
-        let mut narrowed = catalog(&["core.note"], &[]);
-        narrowed.types.push(testing::wire_type(
-            "core.note.meeting",
-            Some("core.note"),
-            Some("title"),
-        ));
         let reach = Readable::asked(
             core.http().unwrap(),
-            &narrowed,
             &["core.note".to_string()].into(),
             &Default::default(),
         )

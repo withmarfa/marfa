@@ -517,6 +517,11 @@ pub fn move_shortfall(from: &str, job: &Value) -> Option<String> {
             "{} can't be changed",
             plural(blocked, "setting", "settings")
         ));
+    } else if let Some(error) = result.get("settings_error") {
+        why.push(format!(
+            "no setting that names it could be changed: {}",
+            crate::output::printable(field(error, "message").trim_end_matches('.'))
+        ));
     }
     if refused > 0 {
         why.push(format!(
@@ -682,10 +687,11 @@ fn moved_words(args: &MoveArgs, job: &Value) -> String {
             ));
         }
     } else if !settings.is_empty() {
-        lines.push(format!(
-            "these settings still name {}, and change once no item of it remains:",
-            args.from
-        ));
+        let when = match result.get("settings_error") {
+            Some(_) => "",
+            None => ", and change once no item of it remains",
+        };
+        lines.push(format!("these settings still name {}{when}:", args.from));
         lines.extend(
             settings
                 .iter()

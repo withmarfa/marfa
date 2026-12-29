@@ -4,19 +4,17 @@ use std::sync::Arc;
 use marfa_rules::schema::OWN_TABLE;
 use serde_json::{Map, Value, json};
 
-use marfa_rules::recurrence::Zone;
-
 use super::{Definition, item_id, parsed, text, texts};
 use crate::app::access::Caller;
 use crate::app::blobs::Hash;
 use crate::app::items::{self, Detail, Door, Many, file_fields};
 use crate::app::query::view_groups;
-use crate::app::refusal::Refusal;
 use crate::app::{App, tables, types};
 use crate::http::items::check_item_id;
 use crate::http::mcp::results::{
     ANSWER_BUDGET_CHARS, Outcome, Stop, cut_text, fit_list, json_length, text_of,
 };
+use crate::http::taken::Taken;
 
 pub const NAME: &str = "marfa_get";
 
@@ -51,7 +49,7 @@ pub fn definition() -> Definition {
                 "groups": { "type": "boolean",
                     "description": "With one saved view's ID, return only the view's groups, each with the count of items it lists to you, in the view's group order." },
                 "time_zone": { "type": "string", "minLength": 1,
-                    "description": "With groups, the IANA time zone date groups are read in, such as Europe/Paris; UTC when left out." },
+                    "description": "With groups, the IANA time zone that date groups, and dates relative to today in the view's filter, are read in, such as Europe/Paris; UTC when left out." },
             },
             "required": ["ids"],
             "additionalProperties": false,
@@ -437,15 +435,8 @@ async fn groups_of(
         return Err(Stop::invalid("Reading a view's groups takes one ID."));
     };
     check_item_id(id)?;
-    let zone = match zone {
-        None => Zone::UTC,
-        Some(name) => Zone::named(&name).ok_or_else(|| {
-            let message =
-                format!("time_zone {name:?} is not an IANA time zone name, such as Europe/Paris.");
-            Refusal::invalid_at("/time_zone", &message).with_detail("field", "time_zone")
-        })?,
-    };
-    let answered = parsed(&view_groups(app, caller, id.clone(), zone).await?)?;
+    let today = Taken::now(app).today("/time_zone", zone.as_deref())?;
+    let answered = parsed(&view_groups(app, caller, id.clone(), today).await?)?;
     let groups = answered
         .get("groups")
         .and_then(Value::as_array)

@@ -220,7 +220,7 @@ If an unmatched file is missing from the directory or has changed when its remov
 
 ### `folder-guards/removal-threshold`
 
-When a folder assesses a large removal, a device MUST pause it only when its file count exceeds both `removal_threshold.files` and `removal_threshold.fraction` of bound files, defaulting to 10 and 0.25, or exceeds `removal_threshold.ceiling`, defaulting to 100.
+When a folder assesses a removal while none is paused, a device MUST pause it only when its file count exceeds both `removal_threshold.files` and `removal_threshold.fraction` of bound files, defaulting to 10 and 0.25, or exceeds `removal_threshold.ceiling`, defaulting to 100.
 
 **Tests:** `device/folders.test.ts › pauses a large removal made on disk`, `device/folders.test.ts › follows the settings' removal threshold`, `device/folders-contract-b.test.ts › pauses only past both default removal thresholds ($missing of $total)`, `› pauses a pass that removes more than 100 files whatever their share, judging each pass alone`.
 
@@ -242,13 +242,13 @@ When a folder assesses a large removal, a device MUST judge only the files that 
 
 ### `folder-guards/disk-removal-paused`
 
-When files missing from a directory exceed the large-removal threshold, including files still inside the grace period, a device MUST count the missing files as `paused`.
+When files missing from a directory exceed the large-removal threshold, counting files still inside the grace period and none whose item is in the bin or purged, a device MUST count those files as `paused`.
 
 **Tests:** `device/folders.test.ts › pauses a large removal made on disk`, `device/folders.test.ts › says a paused removal once while watching`.
 
 ### `folder-guards/disk-removal-paused-deletions-unsent`
 
-When files missing from a directory exceed the large-removal threshold, including files still inside the grace period, a device MUST NOT send their deletions.
+When files missing from a directory exceed the large-removal threshold, counting files still inside the grace period and none whose item is in the bin or purged, a device MUST NOT send their deletions.
 
 **Tests:** `device/folders.test.ts › pauses a large removal made on disk`, `device/folders.test.ts › says a paused removal once while watching`.
 
@@ -263,6 +263,30 @@ When owned files in a directory eligible for removal after their items depart ex
 When owned files in a directory eligible for removal after their items depart exceed the large-removal threshold, a device MUST count those files as `paused`.
 
 **Tests:** `device/folders.test.ts › pauses a large removal from another device`, `device/folders-contract-b.test.ts › confirms a paused pull removal of %s items`, `device/folders-frontmatter.test.ts › counts toward a large removal when it leaves with its document`.
+
+### `folder-guards/removal-pause-stands`
+
+While a removal is paused, a device MUST keep each of its files paused, however few are left and whatever `removal_threshold` is then set to, until a person confirms or restores the removal, `folder-files/missing-file-link-held` holds the file, or nothing is left to decide for it: the folder no longer takes its path; a file gone from the directory is back, at its path or under another name, or its item is in the bin or purged; or a scan has let go of a file whose item left elsewhere, the file is kept because the person changed it or an edit of it was refused while none waits to be sent, or that item is back in the folder.
+
+**Reason:** the person has been asked, so what is left of the question waits for the answer. Files copied back from a backup arrive one after another, and a restore that stops part way has marked only some of them: a count made anew at each pass would let the rest go once few enough were left. A file that the folder's lists leave out is no part of the question, so if they take it again while it is missing, a pass judges it anew. The threshold belongs to the folder, so raising it for one computer would otherwise send a mistaken removal that waits on another.
+
+**Tests:** `device/folders-contract-b.test.ts › keeps what is left of a paused removal paused while its files are put back in two parts, and ends the pause with the last of them`, `› keeps what is left of a paused pull removal paused while its items come back`, `› lets go of a file edited here that a paused pull removal holds, once its edit is sent`, `device/folders.test.ts › keeps a restore's missing files out of the bin when it stops between two of them %s, and writes them when run again`.
+
+### `folder-guards/removal-pause-joins`
+
+While a removal is paused and no person has answered it, a device MUST pause with it each file that a pass would otherwise delete or take away for the same reason, however few.
+
+**Reason:** nothing leaves while a removal waits, and one answer settles all of it.
+
+**Tests:** `device/folders-contract-b.test.ts › keeps what is left of a paused removal paused while its files are put back in two parts, and ends the pause with the last of them`, `› keeps what is left of a paused pull removal paused while its items come back`.
+
+### `folder-guards/confirm-left-judged-anew`
+
+When a pass that can decide a file runs after a confirm that kept the file's removal paused, a device MUST judge the file with the rest of what that pass removes, as `folder-guards/removal-threshold` says while no removal is paused.
+
+**Reason:** the person has answered, so what the confirm could not decide is no open question, and a file deleted later does not wait for it.
+
+**Tests:** `device/folders-contract-b.test.ts › judges what a confirm could not decide anew, and holds no later deletion for it`, `device/folders-one-mac-gone-folders.test.ts › keeps a confirmed removal held as unsure while the file's own directory cannot be read`.
 
 ### `folder-guards/confirm-moves-first`
 

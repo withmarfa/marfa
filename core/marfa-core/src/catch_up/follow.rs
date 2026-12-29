@@ -528,7 +528,7 @@ pub(super) fn read_stream(
     let mut unsettled = 1;
     crate::busy::transaction(core, context, stop, |tx| {
         crate::tables::forget_reread(tx)?;
-        crate::tables::reconcile_all(tx)
+        crate::tables::owe_declared(tx)
     })?;
     let mut pass = crate::tables::Pass::default();
     let mut filling = pass.owes(&*core.conn()?, now())?;
@@ -658,6 +658,7 @@ pub(super) fn read_stream(
                     }
                     other => other?,
                 }
+                crate::busy::transaction(core, context, stop, crate::tables::reconcile_all)?;
                 if let Some(cursor) = pass_withheld(core, context, &report.cursor, &payload)? {
                     report.cursor = cursor;
                 }

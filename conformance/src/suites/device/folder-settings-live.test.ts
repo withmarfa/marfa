@@ -305,32 +305,35 @@ describe("a copy writes a folder's settings through the folder door", () => {
   });
 
   it("refuses settings no folder follows before anything is sent, and fails offline with nothing kept", async () => {
-    const title = `Backref ${ctx.runId}`;
-    const backref = refused(
-      await device.createFolder({
-        title,
-        query: { filter: "backref[parent-of] exists" },
-      }),
-    );
-    expect(backref.code, backref.raw).toBe("invalid");
-    const listed = await client.listItems({
-      type: FOLDER_TYPE,
-      filter: `properties.title eq "${title}"`,
-    });
-    expect(listed.ok, JSON.stringify(listed.error)).toBe(true);
-    expect(listed.data.data).toEqual([]);
-    // The witness: the server refuses the same settings at its own door, so
-    // no copy is handed a folder it cannot follow, and takes a query whose
-    // edge condition is not a `backref`.
-    const served = await client.createFolder({
-      title,
-      query: { filter: "backref[parent-of] exists" },
-    });
-    expect(served.status, JSON.stringify(served.error)).toBe(400);
-    expect(served.error?.error.code).toBe("validation_error");
+    const title = `Unfollowed ${ctx.runId}`;
+    for (const filter of [
+      "backref[parent-of] exists",
+      "properties.due_at lte today",
+    ]) {
+      const unmade = refused(
+        await device.createFolder({ title, query: { filter } }),
+      );
+      expect(unmade.code, unmade.raw).toBe("invalid");
+      const listed = await client.listItems({
+        type: FOLDER_TYPE,
+        filter: `properties.title eq "${title}"`,
+      });
+      expect(listed.ok, JSON.stringify(listed.error)).toBe(true);
+      expect(listed.data.data).toEqual([]);
+      // The witness: the server refuses the same settings at its own door, so
+      // no copy is handed a folder it cannot follow.
+      const served = await client.createFolder({ title, query: { filter } });
+      expect(served.status, JSON.stringify(served.error)).toBe(400);
+      expect(served.error?.error.code).toBe("validation_error");
+    }
+    // It takes a query whose edge condition is not a `backref`, and one whose
+    // date is quoted.
     await serverFolder({
       title,
-      query: { types: [typeId], filter: "edge[parent-of] exists" },
+      query: {
+        types: [typeId],
+        filter: 'edge[parent-of] exists OR properties.due_at lte "2026-12-28"',
+      },
     });
 
     const offline = copy("offline", "http://127.0.0.1:9");

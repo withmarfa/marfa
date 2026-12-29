@@ -448,26 +448,23 @@ pub(crate) struct Readable {
 impl Readable {
     pub(crate) fn asked(
         http: &crate::http::Http,
-        catalog: &marfa_rules::wire::WireCatalog,
         types: &std::collections::BTreeSet<String>,
         edge_types: &std::collections::BTreeSet<String>,
     ) -> Result<Self> {
         let mut readable = Self::default();
         for name in types {
-            // A listing of a type passes where the key reads only one of its subtypes, so such a key reads as reading it.
-            let unread = !catalog.types.iter().any(|entry| &entry.id == name)
-                || match http.lists(name, crate::model::SliceTier::All) {
-                    Err(CoreError::Forbidden { code, .. }) if code == "type_not_permitted" => true,
-                    Err(error) => return Err(error),
-                    Ok(()) => false,
-                };
-            if unread {
-                readable.unread_types.insert(name.clone());
+            match http.lists(name, crate::model::SliceTier::All) {
+                Err(CoreError::Forbidden { code, .. }) if code == "type_not_permitted" => {
+                    readable.unread_types.insert(name.clone());
+                }
+                // A listing of a type passes where the key reads only one of its subtypes, so such a key reads as reading it. A type the key may read that nothing registers is `unknown_type` (`search-and-filters/type-unknown`).
+                Ok(()) | Err(CoreError::UnknownType { .. }) => {}
+                Err(error) => return Err(error),
             }
         }
         if !edge_types.is_empty() {
-            let read = http.readable_edge_types()?;
-            readable.unread_edge_types = edge_types.difference(&read).cloned().collect();
+            let unread = http.unreadable_edge_types()?;
+            readable.unread_edge_types = edge_types.intersection(&unread).cloned().collect();
         }
         Ok(readable)
     }

@@ -3,11 +3,12 @@ use std::sync::atomic::AtomicBool;
 use super::Fill;
 use super::events::log_held;
 use super::reached::Reached;
+use super::replay::Shown;
 use crate::http::Http;
 use crate::model::{HydrateRestart, SliceTier};
 use crate::restored::Opening;
 use crate::slice::SliceQuery;
-use crate::store::{self, restored::CarriedRow};
+use crate::store;
 use crate::{Core, Result};
 use marfa_rules::wire::WireCatalog;
 
@@ -201,25 +202,23 @@ pub(super) fn position_checked(
 }
 
 /// What the credential reads of the types the kept receipts name, where a copy of this instance is built under another reach.
-pub(super) fn readable_now(
-    core: &Core,
-    http: &Http,
-    catalog: &WireCatalog,
-) -> Result<crate::reach::Readable> {
+pub(super) fn readable_now(core: &Core, http: &Http) -> Result<crate::reach::Readable> {
     let (types, edge_types) = store::restored::receipt_types(&*core.conn()?)?;
-    crate::reach::Readable::asked(http, catalog, &types, &edge_types)
+    crate::reach::Readable::asked(http, &types, &edge_types)
 }
 
 /// `device/hydrate-log-shows-writes`
 fn asks_the_log(conn: &rusqlite::Connection) -> Result<bool> {
-    Ok(!store::restored::in_folder(conn)? && !store::restored::asked_of_the_log(conn)?.is_empty())
+    Ok(!store::restored::in_folder(conn)?
+        && (!store::restored::asked_of_the_log(conn)?.is_empty()
+            || crate::restored_rows::any_unshown(conn)?))
 }
 
 pub(super) struct LogSince {
     /// The log holds the event at the copy's cursor.
     pub(super) proven: bool,
     /// Set where the log was read on to the head: what the transaction that replaces the cursor has yet to record of it.
-    pub(super) shown: Option<Vec<CarriedRow>>,
+    pub(super) shown: Option<Shown>,
     /// Every event since could be read, so a write none of them shows is one the log lacks.
     pub(super) whole: bool,
 }
@@ -274,8 +273,8 @@ pub(super) fn start_compared(
     };
     let went = match place {
         Some(place) => match super::replay::logged_since(core, http, place, built.cursor, stop)? {
-            Ok((whole, rows)) => {
-                (log.whole, log.shown) = (whole, Some(rows));
+            Ok((whole, shown)) => {
+                (log.whole, log.shown) = (whole, Some(shown));
                 None
             }
             Err(went) => Some(went),
@@ -365,7 +364,7 @@ pub(super) fn refill_compared(
         false => log_held(http, &mut opening, &cursor, stop)?,
     };
     log.proven = went.is_none() && (asks || opening.proven());
-    log.shown = (asks && log.proven).then(Vec::new);
+    log.shown = (asks && log.proven).then(Shown::default);
     Ok(match went {
         Some(HydrateRestart::ReachChanged) => Some(Start::Reread(HydrateRestart::ReachChanged)),
         Some(HydrateRestart::HeadPastLog) => Some(Start::Fresh(Some(HydrateRestart::HeadPastLog))),

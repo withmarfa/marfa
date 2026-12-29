@@ -366,6 +366,20 @@ fn check_group(value: &Value, catalog: &Catalog) -> Result<()> {
     Ok(())
 }
 
+// A stored filter can hold what the grammar now refuses, and a write that leaves it must still land.
+pub(crate) fn without_kept_filter(
+    mut settings: Map<String, Value>,
+    held: &Map<String, Value>,
+) -> Map<String, Value> {
+    let filter = |settings: &Map<String, Value>| settings.get("query")?.get("filter").cloned();
+    if filter(&settings) == filter(held)
+        && let Some(Value::Object(query)) = settings.get_mut("query")
+    {
+        query.shift_remove("filter");
+    }
+    settings
+}
+
 pub fn check(settings: &Map<String, Value>, catalog: &Catalog) -> Result<()> {
     if let Some(title) = settings.get("title") {
         check_title(title)?;

@@ -516,9 +516,17 @@ fn a_carrier_gone_with_its_old_path_taken_is_held_for_the_person() {
 
 #[test]
 fn a_departed_carried_item_ends_its_record_and_keeps_the_carrier() {
-    for (edited, sending) in [(false, false), (true, false), (false, true)] {
+    for (state, edited, sending) in [
+        ("trashed", false, false),
+        ("trashed", true, false),
+        ("trashed", false, true),
+        ("archived", false, false),
+    ] {
         let (_, _registry) = registry::tests::own_registry();
         let (dir, folder, a, b) = carried_beneath_another("01a00000-0000-7000-8000-00000000d007");
+        let active =
+            serde_json::json!({ "query": { "types": ["core.note"], "state": ["active"] } });
+        super::test_support::settled_under(&folder, active);
         // The witness: an ordinary item that leaves the folder loses its file to the same pull.
         let c = note(dir.path(), &folder, "third.md", "third words\n");
         settled_queue(&folder);
@@ -530,7 +538,7 @@ fn a_departed_carried_item_ends_its_record_and_keeps_the_carrier() {
         }
         let bytes = read(dir.path(), "note.bin");
         for id in [&a, &c] {
-            super::test_support::set_item_state(&folder, id, "trashed");
+            super::test_support::set_item_state(&folder, id, state);
         }
         let pulled = folder.pull().unwrap();
         assert_eq!((pulled.removed, pulled.kept), (1, 1), "{pulled:?}");
@@ -540,7 +548,7 @@ fn a_departed_carried_item_ends_its_record_and_keeps_the_carrier() {
         let stays = edited || sending;
         assert_eq!(records(&folder).len(), usize::from(stays), "{pulled:?}");
         assert_eq!(pinned(&folder, &a), stays);
-        assert_eq!(folder.placement(&a).unwrap().is_some(), stays);
+        assert_eq!(folder.placement(&a).unwrap().is_some(), state == "trashed");
     }
 }
 

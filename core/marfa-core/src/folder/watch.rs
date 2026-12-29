@@ -1460,17 +1460,22 @@ impl Folder {
             if super::state::stat_of(&conn, &key)?.as_deref() != Some(stat.as_str()) {
                 return Ok(false);
             }
-            super::state::bound_at(&conn, &key)?
+            let Some(bound) = super::state::bound_at(&conn, &key)? else {
+                return Ok(false);
+            };
+            // The last pass found it missing, so its return is news.
+            if super::state::journaled_at(&conn, &key, &bound.item_id)?.is_some() {
+                return Ok(false);
+            }
+            bound
         };
-        Ok(bound.is_some_and(|bound| {
-            bound.identity.as_deref() == Some(identity.as_str())
-                && bound.held.is_none()
-                && !bound.holds_refusal()
-                && !bound.untaken()
-                && self
-                    .read(path)
-                    .is_ok_and(|bytes| super::state::hash(&bytes) == bound.content_hash)
-        }))
+        Ok(bound.identity.as_deref() == Some(identity.as_str())
+            && bound.held.is_none()
+            && !bound.holds_refusal()
+            && !bound.untaken()
+            && self
+                .read(path)
+                .is_ok_and(|bytes| super::state::hash(&bytes) == bound.content_hash))
     }
 
     /// Bound items are excluded to avoid another pass for the echo of an edit this pass sent.

@@ -73,13 +73,14 @@ afterEach(() => {
 
 const fresh = (name: string): string => `${name}-${randomUUID().slice(0, 8)}`;
 
-/** A directory with one file in step at version 1, of a type that keeps both copies of a conflict, or with `linked` of one whose required link no copy can share. */
+/** A directory with one file in step at version 1, of a type that keeps both copies of a conflict, or with `linked` of one whose required link no copy can share. With `lost`, the answer to the file's create never came. */
 async function followed(
   named: string,
   {
     linked = false,
     name = "Note.md",
     pull = true,
+    lost = false,
     front = true,
     titleBy = "keep_both_copies",
     extraBy = "keep_both_copies",
@@ -128,8 +129,10 @@ async function followed(
       ? `---\nurl: https://${label}.example\nnotes: as read\n---\none\n`
       : "one\n",
   );
+  w.loseAnswers((method, asked) => lost && isCreate(method, asked));
   if (pull) value(await folder.push());
   else value(await folder.pushSendOnly());
+  w.loseAnswers(() => false);
   const all = async (): Promise<(Held & { id: string; copy: boolean })[]> => {
     const page = await client.listItems({ type, limit: 100 });
     expect(page.ok, JSON.stringify(page.error)).toBe(true);
@@ -225,6 +228,9 @@ async function followed(
   };
 }
 
+const isCreate = (method: string, path: string): boolean =>
+  method === "POST" && path === "/items";
+
 async function edits(f: Followed): Promise<unknown[][]> {
   return (await queue(f.folder.device()))
     .filter((write) => write.kind === "update_item")
@@ -232,9 +238,9 @@ async function edits(f: Followed): Promise<unknown[][]> {
     .map((write) => [write.verdict, write.reason, write.base_version]);
 }
 
-function refuseEdits(): void {
-  w.answerInstead((method) =>
-    method === "PATCH"
+function refuseEdits(creates = false): void {
+  w.answerInstead((method, asked) =>
+    method === "PATCH" || (creates && isCreate(method, asked))
       ? {
           status: 503,
           body: { error: { code: "service_unavailable", message: "No" } },
@@ -810,6 +816,115 @@ describe("a later save, after what came between it and the one before", () => {
       await f.push(false);
       expect(await f.copies()).toEqual([[`mine [[${second}]]\n`, "as read"]]);
       expect(await f.links()).toEqual({ item: [], copies: [[second]] });
+    },
+    TIMEOUT,
+  );
+});
+
+describe("a save of a new file, where the answer to its create was lost and another writer changed the item", () => {
+  const text: [string, string] = ["one\n", "mine\n"];
+  const saves: [
+    string,
+    Parameters<typeof followed>[1],
+    [from: string, to: string],
+    notes: string | undefined,
+    copies: [string, string | undefined][],
+  ][] = [
+    ["the same text", {}, text, "as read", [["mine\n", "as read"]]],
+    ["another property", {}, ["notes: as read", "notes: mine"], "mine", []],
+    [
+      "a file that no pull had read",
+      { name: "Note.txt", pull: false },
+      text,
+      undefined,
+      [["mine\n", undefined]],
+    ],
+  ];
+  it.each(saves)(
+    "keeps the other writer's changes and the person's, after a pull: %s",
+    async (_, options, change, notes, copies) => {
+      const f = await followed("later-unanswered", { ...options, lost: true });
+      await f.theirs({ title: "Theirs", body: "their text\n" });
+      w.loseAnswers(isCreate);
+      await f.push(false);
+      w.loseAnswers(() => false);
+      const waiting = value(await f.folder.device().queue())
+        .filter(({ verdict }) => verdict === null)
+        .map(({ kind }) => kind);
+      expect(waiting, "the witness: the create has no answer").toContain(
+        "create_item",
+      );
+
+      f.save(change);
+      await f.push(false);
+      expect(await f.item()).toMatchObject({
+        title: "Theirs",
+        body: "their text\n",
+        ...(notes === undefined ? {} : { notes }),
+      });
+      expect(await f.copies()).toEqual(copies);
+      expect(await edits(f)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it.each([["create"], ["edit"]])(
+    "makes no more than two copies, with six saves of text and a property made before the %s was answered",
+    async (unanswered) => {
+      const f = await followed(`later-unanswered-${unanswered}`, {
+        lost: unanswered === "create",
+      });
+      const lose = (method: string, asked: string): boolean =>
+        method === "PATCH" || isCreate(method, asked);
+      if (unanswered === "edit") {
+        f.save(["one\n", "one\ntwo\n"]);
+        w.loseAnswers(lose);
+        await f.push();
+      }
+      await f.theirs({ title: "Theirs", body: "their text\n" });
+      w.loseAnswers(lose);
+      await f.push(false);
+      w.loseAnswers(() => false);
+      refuseEdits(true);
+      const words = ["as read", "first", "second", "third"];
+      for (const [n, word] of words.slice(1).entries()) {
+        f.save(["one\n", `one\n${word}\n`]);
+        await f.push(false);
+        f.save([`notes: ${words[n]}`, `notes: ${word}`]);
+        await f.push(false);
+      }
+      w.answerInstead(() => undefined);
+      await f.push(false);
+      await f.push(false);
+      const item = await f.item();
+      expect(item).toMatchObject({ title: "Theirs", body: "their text\n" });
+      const copies = await f.copies();
+      expect(copies.length).toBeLessThanOrEqual(2);
+      expect(copies.map(([body]) => body)).toContainEqual(
+        expect.stringContaining("one\nthird\nsecond\nfirst\n"),
+      );
+      expect([item.notes, ...copies.map(([, notes]) => notes)]).toContain(
+        "third",
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "makes one version more and no copy where the other writer changed nothing",
+    async () => {
+      const f = await followed("later-unanswered-alone", { lost: true });
+      w.loseAnswers(isCreate);
+      await f.push(false);
+      w.loseAnswers(() => false);
+      f.save(["one\n", "mine\n"]);
+      await f.push(false);
+      expect(await f.item()).toMatchObject({
+        body: "mine\n",
+        notes: "as read",
+      });
+      expect((await w.client().getItem(f.id)).data.item.version).toBe(2);
+      expect(await f.copies()).toEqual([]);
     },
     TIMEOUT,
   );

@@ -1570,6 +1570,7 @@ pub(in crate::folder) mod tests {
                 additions: 0,
                 outside_query: 0,
             },
+            unanswered: true,
             directories: Vec::new(),
             first_sync: None,
             beneath_waiting: None,
