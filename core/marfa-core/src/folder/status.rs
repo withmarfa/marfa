@@ -911,6 +911,7 @@ mod tests {
             inventory: std::sync::Mutex::default(),
             every_addition: std::sync::atomic::AtomicBool::new(false),
             unwatched: std::sync::atomic::AtomicUsize::new(0),
+            heard: Default::default(),
             replaced: None,
             unflushed: Default::default(),
             writers: Default::default(),

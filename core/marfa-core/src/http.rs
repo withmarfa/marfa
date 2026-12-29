@@ -1,6 +1,6 @@
 use std::cell::Cell;
 use std::io::Read;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -186,6 +186,7 @@ pub struct Http {
     renews: bool,
     announces: bool,
     writes_held: Arc<AtomicBool>,
+    answers: Arc<[AtomicU64; 2]>,
 }
 
 static ON_WRITE: OnceLock<fn(&str)> = OnceLock::new();
@@ -562,6 +563,11 @@ pub struct Answer {
     pub request_id: Option<String>,
 }
 
+fn says_nothing(status: u16, named: bool) -> bool {
+    !(200..300).contains(&status)
+        && (!named || status == 429 || crate::error::environmental_status(status))
+}
+
 impl Answer {
     pub fn is_success(&self) -> bool {
         (200..300).contains(&self.status)
@@ -570,10 +576,7 @@ impl Answer {
     /// A refusal that says nothing of the write: the network's, a rate
     /// limit, a failing server, or one naming no contract (`Http::refused`).
     pub fn is_environmental(&self) -> bool {
-        !self.is_success()
-            && (!self.contract_named
-                || self.status == 429
-                || crate::error::environmental_status(self.status))
+        says_nothing(self.status, self.contract_named)
     }
 
     /// Another instance at the address refused the write without applying
@@ -807,6 +810,7 @@ impl Http {
             renews: true,
             announces: true,
             writes_held: Arc::default(),
+            answers: Arc::default(),
         })
     }
 
@@ -880,6 +884,7 @@ impl Http {
             call_budget: Some(Duration::from_secs(2)),
             renew: Arc::new(OnceLock::new()),
             announces: false,
+            answers: Arc::default(),
             ..self.clone()
         })
     }
@@ -1116,7 +1121,12 @@ impl Http {
     }
 
     fn renewed(&self, sent: &str, before: Before<'_>) -> Result<Option<String>, CoreError> {
-        match self.renewal(sent, before) {
+        let unreached = |error: &CoreError| {
+            if error.is_unreachable() {
+                self.count(false);
+            }
+        };
+        match self.renewal(sent, before).inspect_err(unreached) {
             Ok(fresh) => Ok(fresh),
             Err(CoreError::Canceled) => Err(CoreError::Canceled),
             Err(CoreError::Unauthorized { .. }) => Ok(None),
@@ -1262,6 +1272,19 @@ impl Http {
         Ok(())
     }
 
+    // How many requests got a usable answer, and how many got none, or one such as a `429`, a `5xx` or a sign-in page. One whose answer is cut short counts as both.
+    pub(crate) fn answers(&self) -> (u64, u64) {
+        let [unusable, usable] = &*self.answers;
+        (
+            usable.load(Ordering::SeqCst),
+            unusable.load(Ordering::SeqCst),
+        )
+    }
+
+    fn count(&self, usable: bool) {
+        self.answers[usize::from(usable)].fetch_add(1, Ordering::SeqCst);
+    }
+
     /// Identifies a server without identifying a key.
     pub fn origin(&self) -> String {
         origin_of_base(&self.base)
@@ -1269,6 +1292,7 @@ impl Http {
 
     /// Names the server by scheme, host and port only: a gateway's path prefix, a key or a token is never in what a person is shown.
     fn unreached(&self, cause: impl std::error::Error + 'static) -> CoreError {
+        self.count(false);
         let origin = self.base.origin().ascii_serialization();
         if connection_refused(&cause) {
             CoreError::ConnectionRefused { origin }
@@ -2577,6 +2601,18 @@ impl Http {
 
     /// Runs before anything reads the body. A write refused here was sent.
     fn hold<B>(
+        &self,
+        response: &ureq::http::Response<B>,
+        status: u16,
+        write_sent: bool,
+    ) -> Result<(), CoreError> {
+        let held = self.held_to_contract(response, status, write_sent);
+        let named = response.headers().contains_key(CONTRACT_HEADER);
+        self.count(held.is_ok() && !says_nothing(status, named));
+        held
+    }
+
+    fn held_to_contract<B>(
         &self,
         response: &ureq::http::Response<B>,
         status: u16,

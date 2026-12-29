@@ -6,7 +6,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Captured, Folder, PullReport, StatusReport, Walked, elsewhere, identity, state};
+use super::{
+    Captured, Folder, PullReport, StatusReport, Walked, elsewhere, heard, identity, state,
+};
 use crate::http::{Call, CallBody, Method};
 use crate::{CoreError, Result, store};
 
@@ -222,28 +224,6 @@ fn count(value: usize) -> u64 {
     (value as u64).min(MAX_SAFE)
 }
 
-// folder-sync/report-own-failure: a full disk and the like say nothing of the server, so only what is listed here does.
-fn of_the_server(error: &CoreError) -> bool {
-    match error {
-        CoreError::RenewalFailed(cause) | CoreError::RenewalUnsure { cause, .. } => {
-            of_the_server(cause)
-        }
-        CoreError::StreamIncomplete { reason, server } => {
-            server.is_some() || reason == "read_failed"
-        }
-        CoreError::Network(_)
-        | CoreError::ConnectionRefused { .. }
-        | CoreError::Decoding(_)
-        | CoreError::Unauthorized { .. }
-        | CoreError::CopyExpired { .. }
-        | CoreError::RenewalRefused { .. }
-        | CoreError::SignedOut { .. }
-        | CoreError::ContractMismatch { .. }
-        | CoreError::ServerTooOld { .. } => true,
-        error => error.answer().is_some(),
-    }
-}
-
 fn problem_of(flag: &str) -> Option<Code> {
     match flag {
         "removal"
@@ -324,15 +304,13 @@ struct Inputs {
     disk: [u8; 32],
 }
 
-pub(super) struct Observing<'a> {
-    pub(super) reuse: bool,
-    pub(super) complete: bool,
-    /// The server answered what this observation is of. Without it, a server found out of reach before still is.
-    pub(super) reached: bool,
-    pub(super) refresh: bool,
-    pub(super) pull: Option<&'a PullReport>,
-    pub(super) error: Option<&'a CoreError>,
-    pub(super) settings_problem: bool,
+struct Observing<'a> {
+    reuse: bool,
+    complete: bool,
+    refresh: bool,
+    pull: Option<&'a PullReport>,
+    error: Option<&'a CoreError>,
+    settings_problem: bool,
 }
 
 #[derive(Debug)]
@@ -521,18 +499,33 @@ impl Folder {
         error: Option<&CoreError>,
         settings_problem: bool,
     ) {
-        self.health_observed(Observing {
+        let observing = Observing {
             reuse: false,
             complete,
-            reached: false,
             refresh,
             pull,
             error,
             settings_problem,
-        });
+        };
+        let _ = self.health_observe_inner(observing);
     }
 
-    pub(super) fn health_observed(&self, observing: Observing<'_>) {
+    pub(super) fn health_observe_reusing(
+        &self,
+        complete: bool,
+        refresh: bool,
+        pull: Option<&PullReport>,
+        error: Option<&CoreError>,
+        settings_problem: bool,
+    ) {
+        let observing = Observing {
+            reuse: true,
+            complete,
+            refresh,
+            pull,
+            error,
+            settings_problem,
+        };
         let _ = self.health_observe_inner(observing);
     }
 
@@ -540,14 +533,12 @@ impl Folder {
         let Observing {
             reuse,
             complete,
-            reached,
             refresh,
             pull,
             error,
             settings_problem,
         } = observing;
         let hydrating = matches!(error, Some(CoreError::HydrationIncomplete));
-        let error = error.filter(|error| of_the_server(error));
         let complete = complete && !hydrating;
         let id = elsewhere::store_id(&self.core)?;
         let previous = State::load(&*self.core.conn()?)?.observed;
@@ -561,9 +552,12 @@ impl Folder {
             Ok(status) => status.snapshot,
             Err(_) => {
                 let mut snapshot = previous.clone().unwrap_or_default();
-                snapshot
-                    .problems
-                    .retain(|problem| !matches!(problem.code, Code::Unwatched | Code::Paused));
+                snapshot.problems.retain(|problem| {
+                    !matches!(
+                        problem.code,
+                        Code::Unavailable | Code::Unwatched | Code::Paused
+                    )
+                });
                 snapshot.first_sync_waiting = self
                     .awaiting_confirmation()
                     .unwrap_or(snapshot.first_sync_waiting);
@@ -635,30 +629,23 @@ impl Folder {
                 count: count(unwatched),
             });
         }
-        if let Some(error) = error {
+        if heard::unavailable(&conn).unwrap_or(false) {
             snapshot.problems.push(Problem {
-                code: if matches!(error, CoreError::Unauthorized { .. }) {
-                    Code::CredentialRefused
-                } else {
-                    Code::Unavailable
-                },
+                code: Code::Unavailable,
                 count: 1,
             });
         }
-        if !complete
-            && error.is_none()
-            && let Some(previous) = &state.observed
-        {
-            snapshot.problems.extend(
-                previous
-                    .problems
-                    .iter()
-                    .filter(|p| {
-                        p.code == Code::CredentialRefused
-                            || (p.code == Code::Unavailable && !reached)
-                    })
-                    .cloned(),
-            );
+        if matches!(error, Some(CoreError::Unauthorized { .. })) {
+            snapshot.problems.push(Problem {
+                code: Code::CredentialRefused,
+                count: 1,
+            });
+        }
+        if !complete && let Some(previous) = &state.observed {
+            let refused = |problem: &&Problem| problem.code == Code::CredentialRefused;
+            snapshot
+                .problems
+                .extend(previous.problems.iter().filter(refused).cloned());
         }
         let mut problems = BTreeMap::new();
         for problem in snapshot.problems {
@@ -828,9 +815,10 @@ impl Folder {
         let mut digest = Sha256::new();
         digest.update(state::record_digest(&read).ok()?);
         let mut statement = read
-            .prepare("SELECT key, value FROM meta WHERE key NOT IN (?1, ?2) ORDER BY key")
+            .prepare("SELECT key, value FROM meta WHERE key NOT IN (?1, ?2, ?3) ORDER BY key")
             .ok()?;
-        let mut rows = statement.query([META, super::watch::SEND_AGAIN_AT]).ok()?;
+        let unread = [META, super::watch::SEND_AGAIN_AT, heard::META_UNAVAILABLE];
+        let mut rows = statement.query(unread).ok()?;
         while let Some(row) = rows.next().ok()? {
             part(&mut digest, row.get_ref(0).ok()?.as_bytes().ok()?);
             part(&mut digest, row.get_ref(1).ok()?.as_bytes().ok()?);
@@ -890,17 +878,6 @@ impl Folder {
         {
             return Ok(());
         }
-        let error = current.observed.as_ref().and_then(|snapshot| {
-            snapshot.problems.iter().find_map(|p| match p.code {
-                Code::Unavailable => Some(CoreError::Network("unavailable".into())),
-                Code::CredentialRefused => Some(CoreError::Unauthorized {
-                    server: None,
-                    code: "unauthorized".into(),
-                    message: "credential refused".into(),
-                }),
-                _ => None,
-            })
-        });
         let settings = current.observed.as_ref().is_some_and(|snapshot| {
             snapshot
                 .problems
@@ -910,16 +887,41 @@ impl Folder {
         self.health_observe_inner(Observing {
             reuse: false,
             complete: false,
-            reached: false,
             refresh: true,
             pull: None,
-            error: error.as_ref(),
+            error: None,
             settings_problem: settings,
         })
     }
 
     pub(super) fn health_send(&self) {
+        if self.heard_anew(false) && self.health_hears_server().is_err() {
+            self.heard_anew(true);
+        }
         let _ = self.health_send_inner();
+    }
+
+    // While a watch rests or waits nothing observes the folder, and the server can go away or come back.
+    fn health_hears_server(&self) -> Result<()> {
+        let id = elsewhere::store_id(&self.core)?;
+        let conn = self.core.conn()?;
+        let unavailable = heard::unavailable(&conn)?;
+        let mut state = State::load(&conn)?;
+        let Some(mut snapshot) = state.observed.clone() else {
+            return Ok(());
+        };
+        let away = Problem {
+            code: Code::Unavailable,
+            count: 1,
+        };
+        match (snapshot.problems.contains(&away), unavailable) {
+            (false, true) => snapshot.problems.push(away),
+            (true, false) => snapshot.problems.retain(|problem| *problem != away),
+            _ => return Ok(()),
+        }
+        snapshot.problems.sort_by_key(|problem| problem.code);
+        state.reserve(&id, snapshot, false)?;
+        state.save(&conn)
     }
 
     fn health_send_inner(&self) -> Result<()> {
@@ -1186,25 +1188,13 @@ pub(in crate::folder) mod tests {
         assert_eq!(reused_conflicts.unwrap(), conflicts.unwrap());
     }
 
-    fn observed_both_ways(
-        folder: &Folder,
-        complete: bool,
-        error: Option<&CoreError>,
-    ) -> (Snapshot, Snapshot) {
+    fn observed_both_ways(folder: &Folder, complete: bool) -> (Snapshot, Snapshot) {
         let before = State::load(&folder.core.conn().unwrap()).unwrap();
-        folder.health_observed(Observing {
-            reuse: true,
-            complete,
-            reached: false,
-            refresh: true,
-            pull: None,
-            error,
-            settings_problem: false,
-        });
+        folder.health_observe_reusing(complete, true, None, None, false);
         let reused = folder.observed_health().unwrap();
         assert_eq!(status_computed(), 0, "the status was not reused");
         before.save(&folder.core.conn().unwrap()).unwrap();
-        folder.health_observe(complete, true, None, error, false);
+        folder.health_observe(complete, true, None, None, false);
         let computed = folder.observed_health().unwrap();
         assert_eq!(status_computed(), 1);
         let stamped = |mut snapshot: Snapshot| {
@@ -1308,11 +1298,13 @@ pub(in crate::folder) mod tests {
         status_computed();
 
         let unreachable = CoreError::Network("unavailable".into());
-        let (reused, computed) = observed_both_ways(&folder, false, Some(&unreachable));
+        folder.heard_failing(&unreachable);
+        let (reused, computed) = observed_both_ways(&folder, false);
         assert_eq!(reused, computed);
         assert_eq!(problem(&reused, Code::Unavailable), Some(1), "{reused:?}");
 
-        let (reused, computed) = observed_both_ways(&folder, true, None);
+        folder.heard_well();
+        let (reused, computed) = observed_both_ways(&folder, true);
         assert_eq!(reused, computed);
         assert_eq!(problem(&reused, Code::Unavailable), None, "{reused:?}");
         assert!(reused.last_success_at.is_some(), "{reused:?}");
@@ -1712,6 +1704,7 @@ pub(in crate::folder) mod tests {
             inventory: std::sync::Mutex::default(),
             every_addition: std::sync::atomic::AtomicBool::new(false),
             unwatched: std::sync::atomic::AtomicUsize::new(0),
+            heard: Default::default(),
             replaced: None,
             root_dir,
             state_dir,
@@ -1735,13 +1728,8 @@ pub(in crate::folder) mod tests {
             successful.last_success_at.is_some(),
             "a confirmed full pass is the witness"
         );
-        folder.health_observe(
-            false,
-            true,
-            None,
-            Some(&CoreError::Network("private failure".into())),
-            false,
-        );
+        folder.heard_failing(&CoreError::Network("private failure".into()));
+        folder.health_observe(false, true, None, None, false);
         folder.health_observe(false, false, Some(&PullReport::default()), None, false);
         let later = State::load(&folder.core.conn().unwrap()).unwrap();
         assert_eq!(later.last_success_at, successful.last_success_at);
@@ -1782,13 +1770,8 @@ pub(in crate::folder) mod tests {
             .unwrap()
             .last_success_at;
         assert!(succeeded.is_some());
-        folder.health_observe(
-            false,
-            true,
-            None,
-            Some(&CoreError::Network("down".into())),
-            false,
-        );
+        folder.heard_failing(&CoreError::Network("down".into()));
+        folder.health_observe(false, true, None, None, false);
         assert_eq!(codes(&folder), [Code::Unavailable]);
         folder.health_observe(false, true, None, None, true);
         assert!(codes(&folder).contains(&Code::SettingsInvalid));
@@ -1828,13 +1811,8 @@ pub(in crate::folder) mod tests {
     #[test]
     fn a_copy_still_filling_keeps_the_real_problems_it_already_reported() {
         let (_dir, folder) = fixture(None);
-        folder.health_observe(
-            false,
-            true,
-            None,
-            Some(&CoreError::Network("down".into())),
-            false,
-        );
+        folder.heard_failing(&CoreError::Network("down".into()));
+        folder.health_observe(false, true, None, None, false);
         hydrating(&folder, false);
         folder.health_observe(
             false,

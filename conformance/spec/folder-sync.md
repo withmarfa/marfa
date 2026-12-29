@@ -1360,9 +1360,9 @@ When a folder watch reports that its server cannot be reached, the CLI MUST iden
 
 While the last sync of a directory got no usable answer from the folder's server, the CLI MUST say so in `folders status`.
 
-**Reason:** the files are compared with the server's last usable answer, so a person reading that they are in step would take a change made elsewhere since then to be here too. A `folders pull` and a send-only push are syncs as a push is, and one that asks the server nothing leaves what the last one found.
+**Reason:** the files are compared with the server's last usable answer, so a person reading that they are in step would take a change made elsewhere since then to be here too. A watch, a `folders pull`, a send-only push and a push whose first sync waits to be confirmed are syncs as any push is, and one that asks the server nothing leaves what the last one found.
 
-**Tests:** `device/folder-health.test.ts › says in the folder's status and its report that a watch cannot reach the server, and stops once it answers`, `› says the folder's server gave no usable answer after a pull or a send-only push gets none`, `› stops saying the folder's server gave no usable answer once a pull or a send-only push has one`.
+**Tests:** `device/folder-health.test.ts › says in the folder's status and its report that a watch cannot reach the server, and stops once it answers`, `› says in the folder's status and its report that a watch's stream of changes is answered %s`, `› says what the folder's server last answered while the first sync waits to be confirmed`, `› says the folder's server gave no usable answer after a pull or a send-only push gets none`, `› stops saying the folder's server gave no usable answer once a pull or a send-only push has one`.
 
 ### `folder-sync/watch-hydration-notice`
 
@@ -1508,11 +1508,11 @@ If the server answers a write from a folder with `401 unauthorized`, then a devi
 
 ### `folder-sync/report-unavailable`
 
-If the server cannot be reached, or answers a read of a folder's changes with `403`, `429` or a `5xx`, then a device MUST report `unavailable` with a count of 1.
+If the last read of a folder's changes, or the last drain of its writes, got no usable answer from the server (none, one that does not name the contract, a `429` or a `5xx`, or a `403` to the read), then a device MUST report `unavailable` with a count of 1.
 
 **Reason:** a `403` on a read is a grant that may not read, which `folder-sync/report-credential-refused` does not cover. `folder-sync/health-hydrating` withholds this report while a copy that answers `hydration_incomplete` fills.
 
-**Tests:** `device/folder-health.test.ts › does not advance last full success after an offline push with an empty queue`, `› reports unavailable while the server answers a read %s`, `› reports unavailable, and not credential_refused, for a read the server answers 403`.
+**Tests:** `device/folder-health.test.ts › does not advance last full success after an offline push with an empty queue`, `› reports unavailable while the server answers a read %s`, `› reports unavailable while the server answers a write 503 and its reads well`, `› reports unavailable, and not credential_refused, for a read the server answers 403`, `› says in the folder's status and its report that a watch's stream of changes is answered %s`.
 
 ### `folder-sync/report-own-failure`
 
