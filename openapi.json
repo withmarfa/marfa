@@ -12234,7 +12234,7 @@
           },
           "resume_checked": {
             "type": "boolean",
-            "description": "Only on a stream resumed with `X-Marfa-Cursor-Fingerprint`: `true` if Marfa compared the fingerprint with the event at your cursor, and `false` if you sent `none` or the log no longer holds that event, so Marfa compared nothing."
+            "description": "Only on a stream resumed with `X-Marfa-Cursor-Fingerprint`: `true` if Marfa compared the fingerprint with the event at your cursor, and `false` if Marfa compared nothing, because you sent `none` or it no longer has that event's fingerprint."
           },
           "instance_id": {
             "type": "string",
@@ -59612,10 +59612,10 @@
             "schema": {
               "type": "string",
               "pattern": "^([0-9a-f]{32}|none)$",
-              "description": "The `event_fingerprint` or `cursor_fingerprint` that came with your `Last-Event-ID`, to check that the log still holds that event. Send `none` if you have none yet. Only a request with this header gets `cursor_fingerprint` on the markers."
+              "description": "The `event_fingerprint` or `cursor_fingerprint` that came with your `Last-Event-ID`, to check that Marfa wasn't put back to an earlier copy. Send `none` if you have none yet. Only a request with this header gets `cursor_fingerprint` on the markers."
             },
             "required": false,
-            "description": "The `event_fingerprint` or `cursor_fingerprint` that came with your `Last-Event-ID`, to check that the log still holds that event. Send `none` if you have none yet. Only a request with this header gets `cursor_fingerprint` on the markers.",
+            "description": "The `event_fingerprint` or `cursor_fingerprint` that came with your `Last-Event-ID`, to check that Marfa wasn't put back to an earlier copy. Send `none` if you have none yet. Only a request with this header gets `cursor_fingerprint` on the markers.",
             "name": "X-Marfa-Cursor-Fingerprint",
             "in": "header"
           }
@@ -59704,7 +59704,7 @@
             }
           },
           "409": {
-            "description": "- `log_went_back`: the log holds another event at your `Last-Event-ID` than `X-Marfa-Cursor-Fingerprint` names, or none yet, as after its data directory is restored from an earlier copy. Read state again from the API. `details.head` is the latest event's ID.\n- `reach_changed`: the reach in `X-Marfa-Reach` has changed. Rebuild the working copy.",
+            "description": "- `log_went_back`: the event at your `Last-Event-ID` isn't the one `X-Marfa-Cursor-Fingerprint` names, or the log hasn't reached that ID yet, as after its data directory is restored from an earlier copy. Read state again from the API. `details.head` is the latest event's ID.\n- `reach_changed`: the reach in `X-Marfa-Reach` has changed. Rebuild the working copy.",
             "content": {
               "application/json": {
                 "schema": {
