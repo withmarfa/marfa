@@ -850,10 +850,10 @@ fn a_file_moved_back_after_a_pass_missed_it_is_not_one_as_read() {
     assert!(folder.stands_as_read(&note), "the witness");
     let away = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     std::fs::rename(&note, away.path().join("a.md")).unwrap();
-    folder.scan().unwrap();
+    folder.scan_watching(false, Duration::ZERO).unwrap();
     std::fs::rename(away.path().join("a.md"), &note).unwrap();
     assert!(!folder.stands_as_read(&note));
-    folder.scan().unwrap();
+    folder.scan_watching(false, Duration::ZERO).unwrap();
     assert!(folder.stands_as_read(&note));
 }
 
