@@ -169,7 +169,7 @@ pub struct FolderStatus {
     pub sync_paused: bool,
     /// How many directories a watch last found it could not watch, from the folder's last health report.
     pub unwatched: u64,
-    /// The last sync could not reach the folder's server, or the server answered it with trouble of its own.
+    /// The last sync got no usable answer from the folder's server.
     pub unavailable: bool,
     /// The server gives no fingerprints, so the folder is not protected against a restore of the server.
     pub fingerprints_withheld: bool,

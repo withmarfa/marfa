@@ -2808,7 +2808,7 @@ fn describe_status(report: &marfa_core::StatusReport) -> String {
             directories_words(report.unwatched)
         )
     } else if report.unavailable {
-        format!("{in_step} file(s) were in step when the server last answered")
+        format!("{in_step} file(s) were in step when the server last gave a usable answer")
     } else {
         format!("{in_step} file(s) in step")
     };
@@ -2868,10 +2868,14 @@ fn describe_status(report: &marfa_core::StatusReport) -> String {
         );
     }
     if report.unavailable {
-        lines.push(
-            "the last sync could not reach the folder's server: edits wait here, and changes made elsewhere are not written here; a watch tries again by itself, and `folders push` tries now and says why"
-                .into(),
-        );
+        let again = if report.sync_paused {
+            ""
+        } else {
+            "; a watch tries again by itself, and `folders push` tries now and says why"
+        };
+        lines.push(format!(
+            "the last sync got no usable answer from the folder's server: edits wait here, and changes made elsewhere are not written here{again}"
+        ));
     }
     if report.fingerprints_withheld {
         lines.push(

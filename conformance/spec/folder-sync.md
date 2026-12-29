@@ -1358,9 +1358,9 @@ When a folder watch reports that its server cannot be reached, the CLI MUST iden
 
 ### `folder-sync/status-unavailable`
 
-While the last sync of a directory could not reach the folder's server, the CLI MUST say so in `folders status`.
+While the last sync of a directory got no usable answer from the folder's server, the CLI MUST say so in `folders status`.
 
-**Reason:** the files are compared with what the server last answered, so a person reading that they are in step would take a change made elsewhere since then to be here too.
+**Reason:** the files are compared with the server's last usable answer, so a person reading that they are in step would take a change made elsewhere since then to be here too.
 
 **Tests:** `device/folder-health.test.ts › says in the folder's status and its report that a watch cannot reach the server, and stops once it answers`.
 

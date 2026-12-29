@@ -987,7 +987,7 @@ it("says in the folder's status and its report that a watch cannot reach the ser
     if (!report.ok || !text.ok) throw new Error("the status was refused");
     return {
       unavailable: report.value.unavailable,
-      said: text.value.includes("could not reach the folder's server"),
+      said: text.value.includes("no usable answer from the folder's server"),
     };
   };
   const wait = { timeout: 30_000, interval: 100 };
