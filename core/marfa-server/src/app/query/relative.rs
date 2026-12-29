@@ -11,7 +11,7 @@ use super::reach::Reach;
 use crate::app::catalog::Catalog;
 
 const TYPE: &str = "core.note";
-/// Zones whose clocks change at, just after or past midnight, skip a day, or stand off UTC by minutes or seconds.
+// Zones whose clocks change at, just after or past midnight, skip a day, or stand off UTC by minutes or seconds.
 const ZONES: [&str; 12] = [
     "UTC",
     "Europe/London",
@@ -34,7 +34,7 @@ const UNITS: [(DateBucket, &str); 4] = [
 ];
 const OPERATORS: [&str; 7] = ["eq", "neq", "lt", "lte", "gt", "gte", "in"];
 
-/// The clock changes of [`ZONES`] that move a date, and the ends of what a time holds.
+// The clock changes of `ZONES` that move a date, and the ends of what a time holds.
 const NEAR: [&str; 11] = [
     "2026-03-29T01:00:00Z",
     "2026-10-25T01:00:00Z",
@@ -59,7 +59,7 @@ fn instants() -> impl Strategy<Value = i64> {
     prop_oneof![4 => near, 1 => anywhere].prop_map(|ms| ms.clamp(FIRST_MS, LAST_MS))
 }
 
-/// A time as documents write one, and texts one character from it.
+// A time as documents write one, and texts one character from it.
 fn texts() -> impl Strategy<Value = String> {
     let zones = prop_oneof![
         Just("Z".to_string()),
@@ -133,7 +133,6 @@ impl Asked<'_> {
         }
     }
 
-    /// Whether the filter selects an item whose property holds `value`.
     fn selects(&self, value: &Value) -> bool {
         let whole = matches!(self.operator, "eq" | "in" | "neq");
         let judged = match value {
@@ -151,7 +150,6 @@ impl Asked<'_> {
     }
 }
 
-/// Every day from `first` to the last of its bucket.
 fn named_days(unit: DateBucket, first: i64) -> std::ops::Range<i64> {
     first..unit.first_day(first, 1)
 }

@@ -125,13 +125,12 @@ impl Ask {
         self.filter.as_ref()?.settled.today()
     }
 
-    /// The zone, for a cursor's scope, where the filter's dates count from today in it.
     pub(super) fn zone(&self) -> Option<String> {
         self.today()
             .map(|today| today.zone().name().unwrap_or_default().to_string())
     }
 
-    /// What a cursor of this ask carries: beside where it continues, the day that relative dates count from.
+    // What a cursor of this ask carries: beside where it continues, the day that relative dates count from.
     pub(super) fn carried(&self, payload: Json) -> Json {
         match self.today() {
             Some(today) => json!([today.day(), payload]),
@@ -139,7 +138,6 @@ impl Ask {
         }
     }
 
-    /// Settles the ask on the day `carried` kept, and gives back the rest.
     pub(super) fn resume(&mut self, carried: Json) -> Result<Json> {
         let relative = |filter: &&mut Filter| filter.settled.today().is_some();
         let Some(filter) = self.filter.as_mut().filter(relative) else {

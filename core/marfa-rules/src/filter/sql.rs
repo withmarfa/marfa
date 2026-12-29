@@ -206,7 +206,7 @@ pub fn held_property<S: Sink>(
     }
 }
 
-/// The values before a day, or on it and after. Each later pair of turns is a stretch a clock change put back on the other side.
+// The values before a day, or on it and after. Each later pair of turns is a stretch a clock change put back on the other side.
 fn beside<S: Sink>(
     out: &mut S,
     held: &impl Fn(&mut S),
@@ -256,7 +256,6 @@ fn beside_days<S: Sink>(
     }
 }
 
-/// A condition that a time column, which holds UTC text, is on, before or after the days.
 fn column_on_days<S: Sink>(out: &mut S, column: &str, compare: Compare, days: &Days) {
     out.push(if compare == Compare::Neq {
         "NOT ("
@@ -275,7 +274,7 @@ fn column_on_days<S: Sink>(out: &mut S, column: &str, compare: Compare, days: &D
     out.push(")");
 }
 
-/// The day of a value as `group::day_of_text` reads it, which no text that names no date has.
+// The day of a value as `group::day_of_text` reads it, which no text that names no date has.
 fn held_on_days<S: Sink>(
     out: &mut S,
     held: impl Fn(&mut S),

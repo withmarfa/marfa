@@ -4229,7 +4229,7 @@
           "time_zone": {
             "type": "string",
             "default": "UTC",
-            "description": "The IANA time zone whose date today is for dates relative to today in `filter`.",
+            "description": "The IANA time zone that sets which day is today for a date relative to today in `filter`.",
             "example": "Europe/Paris"
           }
         },
@@ -8752,7 +8752,7 @@
           },
           "filter": {
             "type": "string",
-            "description": "A filter expression, as on `GET /items`, that narrows what the folder holds."
+            "description": "A filter expression, as on `GET /items`, that narrows what the folder holds. It takes no `backref` term and no date relative to today."
           },
           "beneath": {
             "type": "string",
@@ -20464,7 +20464,7 @@
           },
           "time_zone": {
             "type": "string",
-            "description": "The IANA time zone whose date today is for dates relative to today in `filter` or in the view's filter. They count from the day you send the request. Defaults to UTC. Not for a selection of rows.",
+            "description": "The IANA time zone that sets which day is today for a date relative to today in `filter` or in the view's filter, counted when you send the request. Defaults to UTC. Not for a selection of rows.",
             "example": "Europe/Paris"
           },
           "view": {
@@ -21427,10 +21427,10 @@
             "schema": {
               "type": "string",
               "default": "UTC",
-              "description": "The IANA time zone, such as `Europe/Paris`, whose date today is for dates relative to today in `filter`, such as `today-7`."
+              "description": "The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`."
             },
             "required": false,
-            "description": "The IANA time zone, such as `Europe/Paris`, whose date today is for dates relative to today in `filter`, such as `today-7`.",
+            "description": "The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`.",
             "name": "time_zone",
             "in": "query"
           },
@@ -28957,10 +28957,10 @@
             "schema": {
               "type": "string",
               "default": "UTC",
-              "description": "The IANA time zone, such as `Europe/Paris`, whose date today is for dates relative to today in `filter`, such as `today-7`."
+              "description": "The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`."
             },
             "required": false,
-            "description": "The IANA time zone, such as `Europe/Paris`, whose date today is for dates relative to today in `filter`, such as `today-7`.",
+            "description": "The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`.",
             "name": "time_zone",
             "in": "query"
           },
@@ -37286,10 +37286,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own."
+              "description": "Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. It takes no date relative to today."
             },
             "required": false,
-            "description": "Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own.",
+            "description": "Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. It takes no date relative to today.",
             "name": "filter",
             "in": "query"
           },
@@ -38220,10 +38220,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own."
+              "description": "Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. It takes no date relative to today."
             },
             "required": false,
-            "description": "Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own.",
+            "description": "Only return rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. It takes no date relative to today.",
             "name": "filter",
             "in": "query"
           }
@@ -38532,7 +38532,7 @@
                   },
                   "filter": {
                     "type": "string",
-                    "description": "Only group rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own."
+                    "description": "Only group rows that match this expression, in the item filter grammar, where `values.<column>` names a column and `id` and `updated_at` are the row's own. It takes no date relative to today."
                   },
                   "time_zone": {
                     "type": "string",
@@ -42720,10 +42720,10 @@
             "schema": {
               "type": "string",
               "default": "UTC",
-              "description": "The IANA time zone, such as `Europe/Paris`, whose date today is for dates relative to today in `filter`, such as `today-7`."
+              "description": "The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`."
             },
             "required": false,
-            "description": "The IANA time zone, such as `Europe/Paris`, whose date today is for dates relative to today in `filter`, such as `today-7`.",
+            "description": "The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in `filter`, such as `today-7`.",
             "name": "time_zone",
             "in": "query"
           },
@@ -65251,10 +65251,10 @@
             "schema": {
               "type": "string",
               "default": "UTC",
-              "description": "The IANA time zone, such as `Europe/Paris`, whose date today is for dates relative to today in the view's filter, such as `today-7`."
+              "description": "The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in the view's filter, such as `today-7`."
             },
             "required": false,
-            "description": "The IANA time zone, such as `Europe/Paris`, whose date today is for dates relative to today in the view's filter, such as `today-7`.",
+            "description": "The IANA time zone, such as `Europe/Paris`, that sets which day is today for a date relative to today in the view's filter, such as `today-7`.",
             "name": "time_zone",
             "in": "query"
           }
@@ -65561,10 +65561,10 @@
             "schema": {
               "type": "string",
               "default": "UTC",
-              "description": "The IANA time zone, such as `Europe/Paris`, to bucket dates in, and whose date today is for dates relative to today in the view's filter."
+              "description": "The IANA time zone, such as `Europe/Paris`, to bucket dates in. It also sets which day is today for a date relative to today in the view's filter."
             },
             "required": false,
-            "description": "The IANA time zone, such as `Europe/Paris`, to bucket dates in, and whose date today is for dates relative to today in the view's filter.",
+            "description": "The IANA time zone, such as `Europe/Paris`, to bucket dates in. It also sets which day is today for a date relative to today in the view's filter.",
             "name": "time_zone",
             "in": "query"
           }

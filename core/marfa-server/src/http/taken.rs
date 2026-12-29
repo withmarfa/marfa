@@ -11,7 +11,7 @@ use super::items::invalid_field;
 use crate::app::App;
 use crate::app::refusal::Result;
 
-/// The time a request's relative dates count from: now, or when the transfer that sends it was asked for.
+// The time a request's relative dates count from: now, or when the transfer that sends it was asked for.
 #[derive(Clone, Copy)]
 pub struct Taken(i64);
 
@@ -24,7 +24,6 @@ impl Taken {
         extensions.insert(Taken(ms));
     }
 
-    /// Today in the zone named at `path`, UTC where none is. An unknown name is refused.
     pub fn today(self, path: &str, time_zone: Option<&str>) -> Result<Today> {
         let zone = Zone::asked(time_zone).map_err(|message| invalid_field(path, message))?;
         Ok(Today::at(self.0, zone))

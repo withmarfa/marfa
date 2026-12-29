@@ -707,7 +707,6 @@ fn value(token: &Token, term: &Term, op: Op) -> Result<Literal> {
     })
 }
 
-/// A relative date compares with a time of the item or with a property.
 fn refuse_relative(token: &Token, term: &Term) -> Result<()> {
     let op = match term {
         Term::System { column, compare } if is_time(column) => Op::Compare(*compare),
@@ -838,7 +837,7 @@ impl Parser<'_> {
         matches!(self.tokens.get(self.pos), Some(Token { kind: TokenKind::Punct(found), .. }) if *found == mark)
     }
 
-    /// `today -7`, and `today+7` where a URL turned the `+` into a space.
+    // `today -7`, and `today+7` where a URL turned the `+` into a space.
     fn form_of_the_date_before(&self) -> String {
         let before = self.pos.checked_sub(1).and_then(|at| self.tokens.get(at));
         match (before, self.tokens.get(self.pos)) {

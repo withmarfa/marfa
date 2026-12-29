@@ -153,7 +153,7 @@ impl Zone {
         Some(next.timestamp().as_millisecond())
     }
 
-    /// The instant the clock would read midnight at the start of `day`, were its offset the one it has at `ms`.
+    // The instant the clock would read midnight at the start of `day`, were its offset the one it has at `ms`.
     fn midnight_from(&self, day: i64, ms: i64) -> i64 {
         (day * DAY - (self.wall_of(ms) - ms.div_euclid(1000))) * 1000
     }

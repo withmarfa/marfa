@@ -113,21 +113,18 @@ impl Today {
     }
 }
 
-/// The days a relative date covers: from `start` to just before `end`.
 pub(super) struct Days {
     pub start: Edge,
     pub end: Edge,
 }
 
-/// The start of a day.
 pub(super) struct Edge {
-    /// The day, as a date alone is stored.
+    // The day, as a date alone is stored.
     pub date: String,
-    /// [`Zone::turns`] of the day.
     pub turns: Vec<i64>,
 }
 
-/// Sorts after every stored date and time, which end at the year 9999.
+// Sorts after every stored date and time, which end at the year 9999.
 const PAST_EVERY: &str = "9999-12-31T24:00:00.000Z";
 
 fn date_bound(day: i64) -> String {
@@ -137,7 +134,7 @@ fn date_bound(day: i64) -> String {
     }
 }
 
-/// A stored time in UTC to compare with, where an instant outside the years 0000 to 9999 is before or after every one.
+// A stored time in UTC to compare with, where an instant outside the years 0000 to 9999 is before or after every one.
 pub(super) fn instant_bound(ms: i64) -> String {
     if ms > LAST_MS {
         PAST_EVERY.into()

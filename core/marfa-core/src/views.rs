@@ -828,7 +828,7 @@ mod tests {
         assert_eq!(rows[0].key, json!("2026-07-01"));
     }
 
-    /// Half an hour before midnight in London on the last day of 2026, when it is 2027 in Kathmandu.
+    // Half an hour before midnight in London on the last day of 2026, when it is 2027 in Kathmandu.
     #[cfg(debug_assertions)]
     const NEW_YEARS_EVE: &str = "2026-12-31T23:30:00Z";
 

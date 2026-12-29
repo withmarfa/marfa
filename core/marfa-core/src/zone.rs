@@ -5,7 +5,6 @@ use marfa_rules::recurrence::Zone;
 
 use crate::{Core, CoreError, Result, store};
 
-/// The zone a caller names, which the copy's reads take as an IANA name.
 pub(crate) fn named(time_zone: Option<&str>) -> Result<Option<Zone>> {
     time_zone
         .map(|name| {
@@ -36,7 +35,6 @@ pub(crate) fn device_zone() -> Zone {
         .unwrap_or(Zone::UTC)
 }
 
-/// Today by the device's clock, in `zone` or else the device's own.
 pub(crate) fn today(zone: Option<&Zone>) -> Today {
     Today::at(
         store::now_millis(),

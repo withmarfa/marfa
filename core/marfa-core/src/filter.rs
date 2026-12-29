@@ -66,7 +66,6 @@ pub(crate) fn is_beneath_sql() -> String {
     )
 }
 
-/// A filter whose members change only as items do, as a slice's must.
 pub(crate) fn check(filter: &str) -> Result<()> {
     let expression = parse(filter)?;
     if expression.is_relative() {
