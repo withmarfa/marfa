@@ -35358,7 +35358,7 @@ export interface operations {
                 "X-Marfa-Reach"?: string;
                 /** @description The ID of the last event you received. Marfa replays every event after it that the log still holds, then goes live. Send it as the stream wrote it. Empty means none, except on a copy stream. */
                 "Last-Event-ID"?: string;
-                /** @description The `event_fingerprint` or `cursor_fingerprint` that came with your `Last-Event-ID`, to check that the server wasn't put back to an earlier copy since. Send `none` if you have none yet. Only a request with this header gets `cursor_fingerprint` on the markers. */
+                /** @description The `event_fingerprint` or `cursor_fingerprint` that came with your `Last-Event-ID`, to check that Marfa wasn't put back to an earlier copy. Send `none` if you have none yet. Only a request with this header gets `cursor_fingerprint` on the markers. */
                 "X-Marfa-Cursor-Fingerprint"?: string;
             };
             path?: never;

@@ -59612,10 +59612,10 @@
             "schema": {
               "type": "string",
               "pattern": "^([0-9a-f]{32}|none)$",
-              "description": "The `event_fingerprint` or `cursor_fingerprint` that came with your `Last-Event-ID`, to check that the server wasn't put back to an earlier copy since. Send `none` if you have none yet. Only a request with this header gets `cursor_fingerprint` on the markers."
+              "description": "The `event_fingerprint` or `cursor_fingerprint` that came with your `Last-Event-ID`, to check that Marfa wasn't put back to an earlier copy. Send `none` if you have none yet. Only a request with this header gets `cursor_fingerprint` on the markers."
             },
             "required": false,
-            "description": "The `event_fingerprint` or `cursor_fingerprint` that came with your `Last-Event-ID`, to check that the server wasn't put back to an earlier copy since. Send `none` if you have none yet. Only a request with this header gets `cursor_fingerprint` on the markers.",
+            "description": "The `event_fingerprint` or `cursor_fingerprint` that came with your `Last-Event-ID`, to check that Marfa wasn't put back to an earlier copy. Send `none` if you have none yet. Only a request with this header gets `cursor_fingerprint` on the markers.",
             "name": "X-Marfa-Cursor-Fingerprint",
             "in": "header"
           }
