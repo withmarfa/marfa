@@ -70,6 +70,14 @@ pub(crate) struct KeyHeld {
     pub(crate) edges: std::collections::BTreeMap<String, WireEdgeBlock>,
 }
 
+fn named_by_id(ids: &[&str]) -> String {
+    let terms: Vec<String> = ids
+        .iter()
+        .map(|id| format!("id eq {}", serde_json::Value::String((*id).to_string())))
+        .collect();
+    terms.join(" OR ")
+}
+
 const RESPONSE_BUDGET: Duration = Duration::from_secs(30);
 const BODY_BUDGET: Duration = Duration::from_secs(60);
 
@@ -1501,17 +1509,44 @@ impl Http {
         Ok((page.data.into_iter()).find(|row| row.item.id == id && row.item.state == "trashed"))
     }
 
+    /// The IDs of these that a listing of the bin answers, whether or not their rows read.
+    pub(crate) fn ids_in_the_bin(
+        &self,
+        ids: &[&str],
+    ) -> Result<std::collections::HashSet<String>, CoreError> {
+        #[derive(serde::Deserialize)]
+        struct Named {
+            id: String,
+        }
+        let limit = ids.len().to_string();
+        let answer: serde_json::Value = self.get_json(
+            &["items"],
+            &[
+                ("state", "trashed"),
+                ("include", "metadata,hidden"),
+                ("limit", &limit),
+                ("filter", &named_by_id(ids)),
+            ],
+        )?;
+        let page: WirePage<serde_json::Value> = serde_json::from_value(answer)?;
+        if page.next_cursor.is_some() {
+            return Err(CoreError::Decoding(
+                "the bin answered part of a page".into(),
+            ));
+        }
+        page.data
+            .into_iter()
+            .map(|row| Ok(serde_json::from_value::<Named>(row["item"].clone())?.id))
+            .collect()
+    }
+
     /// At most `BIN_READ_IDS` ids: a filter takes ten conditions joined by `OR`.
     pub fn trashed_items(&self, ids: &[&str]) -> Result<Vec<WireItemWithMetadata>, CoreError> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
         debug_assert!(ids.len() <= BIN_READ_IDS, "a bin read names too many ids");
-        let filter = ids
-            .iter()
-            .map(|id| format!("id eq {}", serde_json::Value::String((*id).to_string())))
-            .collect::<Vec<_>>()
-            .join(" OR ");
+        let filter = named_by_id(ids);
         let limit = u32::try_from(ids.len()).expect("a bin read names few ids");
         let mut found = Vec::new();
         let mut cursor: Option<String> = None;
@@ -1987,6 +2022,69 @@ impl Http {
             ));
         }
         Ok(rows)
+    }
+
+    /// As `items_by_id`, with no edges, by ID; `None` for a row that does not read.
+    pub(crate) fn items_by_id_each(
+        &self,
+        ids: &[String],
+    ) -> Result<std::collections::HashMap<String, Option<WireItemWithMetadata>>, CoreError> {
+        #[derive(serde::Deserialize)]
+        struct Named {
+            id: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            data: Vec<serde_json::Value>,
+            metadata: Vec<serde_json::Value>,
+            #[serde(default)]
+            listed: Vec<bool>,
+        }
+        let body = serde_json::json!({ "ids": ids, "include": ["metadata", "hidden"] }).to_string();
+        let answer: serde_json::Value = self.read_json(&["items", "bulk-get"], &[], Some(&body))?;
+        let answer: Answer = serde_json::from_value(answer)?;
+        let mut metadata = answer.metadata.into_iter();
+        let mut listed = answer.listed.into_iter();
+        let mut rows = std::collections::HashMap::new();
+        for item in answer.data {
+            let (metadata, listed) = (metadata.next().unwrap_or_default(), listed.next());
+            let Named { id } = serde_json::from_value(item.clone())?;
+            let paired = metadata["item_id"] == id;
+            let row = serde_json::from_value(item)
+                .ok()
+                .zip(serde_json::from_value(metadata).ok())
+                .filter(|_| paired)
+                .map(|(item, metadata)| WireItemWithMetadata {
+                    listed,
+                    item,
+                    metadata,
+                });
+            rows.insert(id, row);
+        }
+        Ok(rows)
+    }
+
+    /// The IDs of these that name an item the credential may read, in any state (`search-and-filters/lookup-by-id`, `search-and-filters/lookup-every-state`). A hidden item is left out (`search-and-filters/lookup-system-left-out`).
+    pub(crate) fn items_looked_up(
+        &self,
+        r#type: &str,
+        ids: &[String],
+    ) -> Result<std::collections::HashSet<String>, CoreError> {
+        #[derive(serde::Deserialize)]
+        struct Found {
+            id: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            data: Vec<Found>,
+        }
+        let plain = Self {
+            reach: None,
+            ..self.clone()
+        };
+        let body = serde_json::json!({ "type": r#type, "ids": ids }).to_string();
+        let answer: Answer = plain.read_json(&["items", "lookup"], &[], Some(&body))?;
+        Ok(answer.data.into_iter().map(|found| found.id).collect())
     }
 
     /// A row of a type the credential may not read, and a hidden row, are left out (`search-and-filters/lookup-unreadable-left-out`, `search-and-filters/lookup-system-left-out`).

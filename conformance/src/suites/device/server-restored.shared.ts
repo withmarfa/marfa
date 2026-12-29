@@ -309,7 +309,7 @@ export async function world(
       if (state === original.stateDir) await original.stop();
       else await stopServer({ state });
       restoredStates.push(image);
-      await bootServer({ state: image });
+      await bootServer({ state: image, env });
       const restored = parseEnvFile(
         readFileSync(join(image, "env"), "utf8"),
       ).MARFA_API_URL;

@@ -1914,6 +1914,29 @@ pub(crate) fn unseen_count(conn: &Connection) -> Result<usize, CoreError> {
     Ok(usize::try_from(count).unwrap_or_default())
 }
 
+/// A type the credential reads: of an item the fill brought, or else one the slice names.
+pub(crate) fn readable_type(conn: &Connection) -> Result<String, CoreError> {
+    let brought = conn
+        .query_row_cached(
+            "SELECT type FROM items
+              WHERE EXISTS (SELECT 1 FROM meta
+                             WHERE key = 'item_listed/' || items.id AND value = 'true')
+              LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(brought) = brought {
+        return Ok(brought);
+    }
+    let slice: Vec<String> = match super::meta_get(conn, super::META_SLICE_TYPES)? {
+        Some(types) => serde_json::from_str(&types)?,
+        None => Vec::new(),
+    };
+    let named = slice.into_iter().find(|name| !name.contains('*'));
+    Ok(named.unwrap_or_else(|| "core.note".into()))
+}
+
 pub(crate) fn removal_receipts(conn: &Connection) -> Result<Vec<Receipt>, CoreError> {
     let mut named: HashSet<(Subject, String)> = HashSet::new();
     Ok(receipts_where(
