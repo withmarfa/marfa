@@ -67,7 +67,7 @@ impl Folder {
     pub fn sync(&self) -> Result<Synced> {
         self.refuse_while_stopped()?;
         let result = self.sync_observed();
-        self.report_run(&result, |synced| match synced {
+        self.record_run(&result, |synced| match synced {
             Synced::Done(report) => {
                 let complete = report.catch_up.is_ok()
                     && report
@@ -112,27 +112,28 @@ impl Folder {
             }
             Synced::Waiting(_) => self.health_observe(false, true, None, None, false),
         });
+        self.health_send();
         if matches!(result, Ok(Synced::Done(_))) {
             let _ = self.reclaim_space(&[]);
         }
         result
     }
 
-    // Every way a command syncs ends here, or `folders status` goes on saying what an earlier run found.
-    fn report_run<T>(&self, result: &Result<T>, observe: impl FnOnce(&T)) {
+    // Every way a command syncs records here, or `folders status` goes on saying what an earlier run found.
+    fn record_run<T>(&self, result: &Result<T>, observe: impl FnOnce(&T)) {
         match result {
             Ok(report) => observe(report),
             Err(error) => self.health_observe(false, true, None, Some(error), false),
         }
-        self.health_send();
     }
 
-    /// Catches up with the server, then pulls, and sends no write. Where the server cannot be reached, pulls the copy as the last catch-up left it and says why in the report; a server found restored stops the folder before any file is written.
+    /// Catches up with the server, then pulls, and sends nothing. Where the server cannot be reached, pulls the copy as the last catch-up left it and says why in the report; a server found restored stops the folder before any file is written.
     pub fn catch_up_and_pull(&self) -> Result<CaughtPull> {
         self.refuse_while_stopped()?;
         self.refuse_while_waiting()?;
         let result = self.catch_up_then_pull();
-        self.report_run(&result, |caught| {
+        // Recorded and not sent (`folder-sync/pull-sends-nothing`): the next run that sends a report carries it.
+        self.record_run(&result, |caught| {
             let failed = caught.catch_up.as_ref().err();
             let settings = &caught.pull.settings;
             self.health_observed(Observing {
@@ -172,7 +173,7 @@ impl Folder {
         self.refuse_while_stopped()?;
         self.refuse_while_waiting()?;
         let result = self.send_only_observed();
-        self.report_run(&result, |(report, heard)| {
+        self.record_run(&result, |(report, heard)| {
             self.health_observed(Observing {
                 reuse: false,
                 complete: false,
@@ -184,6 +185,7 @@ impl Folder {
                     || report.settings.unwritten.is_some(),
             });
         });
+        self.health_send();
         result.map(|(report, _)| report)
     }
 

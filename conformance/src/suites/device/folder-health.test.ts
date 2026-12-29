@@ -1030,7 +1030,6 @@ it("stops saying the folder's server gave no usable answer once a pull or a send
   await away();
   expect((await folder.folder.pullCatchingUp()).ok).toBe(true);
   expect((await statusOf(folder)).unavailable).toBe(false);
-  expect(latest(folder).problems).toEqual([]);
 
   await away();
   writeFileSync(join(folder.dir, "sent.md"), "sent\n");
