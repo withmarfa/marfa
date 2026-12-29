@@ -23,6 +23,8 @@ pub(super) struct Step {
     /// The link as the server holds it, and as it goes back.
     left: Option<Edge>,
     joined: Option<Edge>,
+    /// What a move into the bin takes along, through the links put back too.
+    pub(super) takes: Vec<String>,
 }
 
 impl Step {
@@ -64,6 +66,7 @@ impl Step {
             names,
             left,
             joined,
+            takes: Vec::new(),
         })
     }
 
@@ -119,9 +122,14 @@ pub(super) fn of(tx: &Connection, items: Vec<LostItem>, edges: Vec<LostEdge>) ->
                 steps.push(Step::new(tx, LostRow::Edge(LostEdge::Create(held)))?);
             }
         }
-        let mut waits = waits(tx, &types, &steps)?;
+        let (mut waits, takes) = waits(tx, &types, &steps)?;
         again = match placed(&steps, &mut waits) {
-            Ok(order) => return Ok((steps, order, waits)),
+            Ok(order) => {
+                for (step, takes) in steps.iter_mut().zip(takes) {
+                    step.takes = takes;
+                }
+                return Ok((steps, order, waits));
+            }
             Err(stuck) => stuck,
         };
     }
@@ -251,13 +259,6 @@ fn trash_follows(types: &HashMap<String, EdgeType>) -> [Vec<&str>; 2] {
     })
 }
 
-/// The item and all that a change of its state into or out of the bin takes along.
-pub(super) fn taken_with(tx: &Connection, id: &str) -> Result<Vec<String>> {
-    let types = crate::edge_rules::held_edge_types(tx)?;
-    let [children, parts] = trash_follows(&types);
-    store::restored::led_to(tx, id, &children, &parts)
-}
-
 /// Whether the write puts back rows of an item that a kept restore has yet to take out of the bin.
 pub(crate) fn rows_behind_restore(conn: &Connection, row: &QueuedWrite) -> Result<bool> {
     let Some(item) = &row.item_id else {
@@ -266,20 +267,22 @@ pub(crate) fn rows_behind_restore(conn: &Connection, row: &QueuedWrite) -> Resul
     if row.kind != WriteKind::WriteRows || !crate::kept_rows::kept(conn, &row.id)? {
         return Ok(false);
     }
-    for restored in store::restored::kept_restores(conn)? {
-        if taken_with(conn, &restored)?.contains(item) {
-            return Ok(true);
-        }
+    let restores = store::restored::kept_restores(conn)?;
+    if restores.is_empty() {
+        return Ok(false);
     }
-    Ok(false)
+    let types = crate::edge_rules::held_edge_types(conn)?;
+    let [children, parts] = trash_follows(&types);
+    // Up from the item, against the way a restore goes.
+    let takers = store::restored::led_to(conn, item, &parts, &children)?;
+    Ok(takers.iter().any(|taker| restores.contains(taker)))
 }
 
+/// The steps each waits for, and the items each takes into the bin.
+type Waits = (Vec<BTreeSet<usize>>, Vec<Vec<String>>);
+
 /// The steps that must go before each, whatever the times the server gave.
-fn waits(
-    tx: &Connection,
-    types: &HashMap<String, EdgeType>,
-    steps: &[Step],
-) -> Result<Vec<BTreeSet<usize>>> {
+fn waits(tx: &Connection, types: &HashMap<String, EdgeType>, steps: &[Step]) -> Result<Waits> {
     let mut named: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut left: HashMap<Place<'_>, Vec<usize>> = HashMap::new();
     let mut joined: HashMap<&str, Vec<&Edge>> = HashMap::new();
@@ -317,6 +320,7 @@ fn waits(
     };
     let [children, parts] = trash_follows(types);
     let mut waits = vec![BTreeSet::new(); steps.len()];
+    let mut takes = Vec::with_capacity(steps.len());
     for (at, step) in steps.iter().enumerate() {
         if let LostRow::Item(LostItem::Update {
             held,
@@ -371,11 +375,12 @@ fn waits(
                 waits[at].insert(ahead);
             }
         }
+        takes.push(goes.into_iter().collect());
     }
     for (at, ahead) in waits.iter_mut().enumerate() {
         ahead.remove(&at);
     }
-    Ok(waits)
+    Ok((waits, takes))
 }
 
 #[cfg(test)]

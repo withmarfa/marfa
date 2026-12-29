@@ -1784,12 +1784,9 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             LostRow::Item(LostItem::Remove(_)) if steps[at].back == TrashBack::Nothing => {}
             LostRow::Item(LostItem::Remove(server)) => {
                 let alone = steps[at].back != TrashBack::Whole;
-                let taken = match alone {
-                    true => steps[at].names.clone(),
-                    false => order::taken_with(tx, &server.id)?,
-                };
-                crate::restored_rows::keep_undeclared(tx, catalog, Some(&taken))?;
-                rows_ahead = store::restored::kept_rows_of(tx, &taken)?;
+                let taken = &steps[at].takes;
+                crate::restored_rows::keep_undeclared(tx, catalog, Some(taken))?;
+                rows_ahead = store::restored::kept_rows_of(tx, taken)?;
                 show_item(tx, catalog, server)?;
                 kept.extend(queue_state(tx, server, ItemState::Trashed, alone)?);
                 for held in &steps[at].named {

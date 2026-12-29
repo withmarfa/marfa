@@ -1,6 +1,7 @@
 import { v7 as uuidv7 } from "uuid";
 import { describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
+import type { Outcome, QueuedWrite } from "../../device/protocol.js";
 import {
   copySteps,
   expired,
@@ -128,6 +129,78 @@ async function wroteUnfilled({ w, type, item }: Gained): Promise<string> {
   return row;
 }
 
+interface Kept {
+  w: World;
+  type: string;
+  item: string;
+  folder: string;
+  row: string;
+  kept: QueuedWrite[];
+}
+
+/** An item in a folder, or in another one until it is moved in, on a server put back to between the two lists, before the type gained its table. */
+async function wroteInFolder(
+  label: string,
+  before: string[],
+  after: string[],
+): Promise<Kept> {
+  const w = await world(label);
+  const type = `user.${label}`;
+  await register(w.client(), type);
+  const slice = [type, "core.note"];
+  const { id: folder } = await note(w.client(), "folder");
+  const { id: other } = await note(w.client(), "another folder");
+  const { id: item } = (
+    await w.client().createItem({
+      type,
+      tier: "library",
+      properties: { title: "Steps" },
+    } as never)
+  ).data.item;
+  const held = after.includes("move in") ? other : folder;
+  await parentOf(w.client(), held, item);
+  value(await w.device.hydrate(slice, "library"));
+  const row = uuidv7();
+  const moveIn = async () => {
+    const [link] = value(await w.device.edgesFrom(other)) as {
+      id: string;
+      version: number;
+    }[];
+    return w.device.updateEdge(link?.id ?? "", {
+      from_id: folder,
+      properties: {},
+      version: link?.version,
+    } as never);
+  };
+  const steps: Record<string, () => Promise<Outcome<unknown>>> = {
+    "bin item": () => w.device.deleteItem(item),
+    "bin folder": () => w.device.deleteItem(folder),
+    "unbin item": () => w.device.restoreItem(item),
+    "move in": moveIn,
+    write: () => w.device.writeRows(item, "steps", [put(row, 1)]),
+  };
+  const take = async (step: string) => {
+    const queued = await steps[step]?.();
+    expect(queued?.ok, `${step}: ${JSON.stringify(queued)}`).toBe(true);
+    expect((await sent(w.device)).answered, step).toBe(1);
+    value(await w.device.catchUp());
+  };
+  for (const step of before) await take(step);
+  const image = await w.image();
+  await declare(w.client(), type, TABLES);
+  value(await w.device.catchUp());
+  value(await w.device.holdTable(type, "steps"));
+  for (const step of after) {
+    value(await w.device.fillTables());
+    await take(step);
+  }
+
+  await w.restore(image);
+  expect(expired(await w.device.catchUp())).toBe("copy_expired");
+  value(await w.device.hydrate(slice, "library"));
+  return { w, type, item, folder, row, kept: await queue(w.device) };
+}
+
 describe("a server restored to before a type gained a table this device wrote to", () => {
   it.each([
     ["an event showed the write and the table is back first", "catch up"],
@@ -231,63 +304,36 @@ describe("a server restored to before a type gained a table this device wrote to
   );
 
   it.each([
-    ["the item was binned", "bin the item"],
-    ["the folder that holds the item was binned", "bin the folder"],
-    ["the item was taken out of the bin first", "unbin the item"],
+    ["the item was binned", [], ["write", "bin item"]],
+    ["the folder that holds the item was binned", [], ["write", "bin folder"]],
+    [
+      "the folder it was moved into was binned",
+      [],
+      ["write", "move in", "bin folder"],
+    ],
+    [
+      "the item was taken out of the bin first",
+      ["bin item"],
+      ["unbin item", "write"],
+    ],
   ])(
     "puts back the rows and the state of the item where %s, however they are released",
-    async (_, how) => {
-      const w = await world(how.replaceAll(" ", "-"));
-      const type = `user.${how.replaceAll(" ", "-")}`;
-      await register(w.client(), type);
-      const slice = [type, "core.note"];
-      const { id: folder } = await note(w.client(), "folder");
-      const { id: item } = (
-        await w.client().createItem({
-          type,
-          tier: "library",
-          properties: { title: "Steps" },
-        } as never)
-      ).data.item;
-      await parentOf(w.client(), folder, item);
-      value(await w.device.hydrate(slice, "library"));
-      const unbins = how.startsWith("unbin");
-      if (unbins) {
-        value(await w.device.deleteItem(item));
-        await sent(w.device);
-        value(await w.device.catchUp());
-      }
-      const image = await w.image();
-
-      await declare(w.client(), type, TABLES);
-      if (unbins) {
-        value(await w.device.restoreItem(item));
-        await sent(w.device);
-      }
-      value(await w.device.catchUp());
-      value(await w.device.holdTable(type, "steps"));
-      value(await w.device.fillTables());
-      const row = uuidv7();
-      value(await w.device.writeRows(item, "steps", [put(row, 1)]));
-      expect((await sent(w.device)).answered).toBe(1);
-      if (!unbins) {
-        value(
-          await w.device.deleteItem(how === "bin the item" ? item : folder),
-        );
-        await sent(w.device);
-      }
-      value(await w.device.catchUp());
-
-      await w.restore(image);
-      expect(expired(await w.device.catchUp())).toBe("copy_expired");
-      value(await w.device.hydrate(slice, "library"));
-      const kept = await queue(w.device);
-      const state = kept.find((write) => write.kind !== "write_rows")?.id ?? "";
-      const rows = kept.find((write) => write.kind === "write_rows")?.id ?? "";
-      expect(kept.map(({ id }) => id).sort()).toEqual([state, rows].sort());
+    async (_, before, after) => {
+      const label = after.join("-").replaceAll(" ", "-");
+      const { w, type, item, folder, row, kept } = await wroteInFolder(
+        label,
+        before,
+        after,
+      );
+      const unbins = after.includes("unbin item");
+      const state = kept.find(({ kind }) =>
+        ["delete_item", "restore_item", "transition_item"].includes(kind),
+      );
+      const rows = kept.find(({ kind }) => kind === "write_rows");
+      expect(kept).toHaveLength(after.length);
 
       // Alone, the one that goes after the other waits for it.
-      const last = unbins ? rows : state;
+      const last = (unbins ? rows : state)?.id ?? "";
       value(await w.device.release({ id: last }));
       value(await w.device.drain());
       const waiting = (await queue(w.device)).find(({ id }) => id === last);
@@ -307,9 +353,38 @@ describe("a server restored to before a type gained a table this device wrote to
       expect(read.data.item.state).toBe(unbins ? "active" : "trashed");
       if (!unbins)
         value(
-          await w.device.restoreItem(how === "bin the item" ? item : folder),
+          await w.device.restoreItem(
+            after.includes("bin item") ? item : folder,
+          ),
         );
       value(await w.device.drain());
+      expect(await serverSteps(w.client(), item)).toEqual({ [row]: 1 });
+    },
+    TIMEOUT,
+  );
+
+  it.each([
+    [
+      "the item is in the bin on both sides",
+      ["unbin item", "write", "bin item"],
+    ],
+    ["the person withdraws its way out of the bin", ["unbin item", "write"]],
+  ])(
+    "keeps the rows for another release where %s",
+    async (_, after) => {
+      const { w, type, item, row, kept } = await wroteInFolder(
+        `in-bin-${String(after.length)}`,
+        ["bin item"],
+        after,
+      );
+      for (const { id, kind } of kept)
+        if (kind !== "write_rows") value(await w.device.withdraw(id));
+      await declare(w.client(), type, TABLES);
+      expect(await released(w)).toEqual([["write_rows", "server_restored"]]);
+
+      value(await w.device.restoreItem(item));
+      value(await w.device.drain());
+      expect(await released(w)).toEqual([]);
       expect(await serverSteps(w.client(), item)).toEqual({ [row]: 1 });
     },
     TIMEOUT,
