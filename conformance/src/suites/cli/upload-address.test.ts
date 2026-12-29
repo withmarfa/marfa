@@ -124,6 +124,7 @@ it("waits past its usual answer budget for a host the server is still waiting on
   });
   const set = await owner.patchConfig({ file_fetch_timeout_seconds: 600 });
   expect(set.status, JSON.stringify(set.error)).toBe(200);
+  held = undefined;
   let ended = false;
   const pending = cli
     .run(["--json", "blobs", "upload", `${url}/slow`])
