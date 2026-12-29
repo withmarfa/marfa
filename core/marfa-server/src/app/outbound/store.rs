@@ -660,26 +660,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn every_way_out_refuses_the_machines_own_addresses_and_ipv6_network() {
+    async fn every_way_out_leaves_out_the_machines_own_ipv6_network() {
         let faults = Arc::new(Faults::default());
-        let hosts = [
-            ("93.184.216.34", "[::ffff:93.184.216.34]"),
-            ("2a00:1450:4009:80b::1", "[2a00:1450:4009:80b::1]"),
-        ];
         for (held, public) in [
-            ("93.184.216.35/24,2a00:1450:4009:80c::5/64", true),
+            ("2a00:1450:4009:80c::5/64", true),
             ("93.184.216.34/24,2a00:1450:4009:80b::5/64", false),
         ] {
             faults.set("interfaces", Some(held)).unwrap();
-            for (answer, literal) in hosts {
-                faults.set("resolve:own.test", Some(answer)).unwrap();
-                for host in ["own.test", literal] {
-                    assert_eq!(
-                        taken(&faults, host).await,
-                        [public; 3],
-                        "{host} at {answer} beside {held}"
-                    );
-                }
+            for (host, answers, public) in [
+                ("own.test", "2a00:1450:4009:80b::1", public),
+                ("[2a00:1450:4009:80b::1]", "2a00:1450:4009:80b::1", public),
+                ("own.test", "2a00:1450:4009:80b::1,93.184.216.34", true),
+                ("[::ffff:93.184.216.34]", "93.184.216.34", true),
+            ] {
+                faults.set("resolve:own.test", Some(answers)).unwrap();
+                assert_eq!(
+                    taken(&faults, host).await,
+                    [public; 3],
+                    "{host} at {answers} beside {held}"
+                );
             }
         }
     }

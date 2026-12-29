@@ -268,13 +268,13 @@ describe("where the server may send", () => {
   );
 
   it(
-    "refuses a destination written as an address the machine holds while the switch is off",
+    "refuses a destination written as an address in the machine's own IPv6 network while the switch is off",
     async () => {
       const server = await bootFreshServer("switch-own", PUBLIC_ONLY);
       try {
         const socket = socketOf(server);
-        const url = `http://${PUBLIC_ADDRESS}:9/`;
-        await server.setFault(`interfaces=${PUBLIC_ADDRESS}/24`);
+        const url = "http://[2a00:1450:4009:80b::1]:9/";
+        await server.setFault("interfaces=2a00:1450:4009:80b::5/64");
         for (const key of ["heartbeat_url", "object_store_endpoint"]) {
           const refused = await socket.patchConfig({ [key]: url });
           expect(refused.status, key).toBe(400);
@@ -284,8 +284,8 @@ describe("where the server may send", () => {
           expect(off.status, key).toBe(400);
           await setFrom(socket, { [SWITCH]: false, [key]: null });
         }
-        // The witness: the same address is taken while no interface holds it.
-        await server.setFault("interfaces=127.0.0.1/8");
+        // The witness: the same address is taken while no interface is in that prefix.
+        await server.setFault("interfaces=2a00:1450:4009:80c::5/64");
         await setFrom(socket, { heartbeat_url: url });
       } finally {
         await server.stop();

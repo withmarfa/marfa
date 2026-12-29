@@ -815,10 +815,18 @@ impl Faults {
         lookups.into_iter().nth(at)
     }
 
-    pub fn interfaces(&self) -> Option<Vec<ipnet::IpNet>> {
+    pub fn interfaces(&self) -> Option<Vec<ipnet::Ipv6Net>> {
         let armed = self.armed();
         let fault = armed.iter().find(|fault| fault.name == INTERFACES)?;
-        held(fault.arg.as_deref()?)
+        let held = held(fault.arg.as_deref()?)?;
+        Some(
+            held.into_iter()
+                .filter_map(|net| match net {
+                    ipnet::IpNet::V6(net) => Some(net),
+                    ipnet::IpNet::V4(_) => None,
+                })
+                .collect(),
+        )
     }
 
     pub fn trusted_certificate(&self, host: &str) -> Option<CertificateDer<'static>> {

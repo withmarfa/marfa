@@ -130,7 +130,7 @@ impl Lookup {
         }
     }
 
-    /// Unless `private_allowed`, one address that is not public refuses them all. It may block.
+    /// Unless `private_allowed`, only the addresses that are public. It may block.
     fn addresses(self, private_allowed: bool) -> Result<Vec<Target>, Unanswered> {
         let targets = match self.known {
             Some(known) => known,
@@ -148,16 +148,15 @@ impl Lookup {
         if targets.is_empty() {
             return Err(Unanswered::Empty);
         }
-        if !private_allowed && !all_public(&self.machine, &targets) {
+        if private_allowed {
+            return Ok(targets);
+        }
+        let public = self.machine.public_among(targets);
+        if public.is_empty() {
             return Err(Unanswered::NotPublic);
         }
-        Ok(targets)
+        Ok(public)
     }
-}
-
-pub fn all_public(machine: &Machine, targets: &[Target]) -> bool {
-    let checked: Vec<IpAddr> = targets.iter().map(|target| target.checked).collect();
-    machine.all_public(&checked)
 }
 
 fn scripted(answer: Resolved) -> Vec<Target> {
@@ -835,6 +834,43 @@ mod tests {
             reach(&faults, &literal, false, Asker::McpFetch).await,
             Reach::NotPublic
         );
+    }
+
+    #[tokio::test]
+    async fn a_name_leads_only_to_its_addresses_outside_the_machines_own_network() {
+        let faults = Faults::default();
+        let url = Url::parse("https://near.test/").unwrap();
+        let (own, public) = ("2a00:1450:4009:80b::1", "93.184.216.34");
+        let both = format!("{own},{public}");
+        let mixed = format!("{both},10.0.0.1");
+        let to = |addresses: &[&str]| {
+            Reach::Targets(
+                addresses
+                    .iter()
+                    .map(|address| literal(address.parse().unwrap()))
+                    .collect(),
+            )
+        };
+        for (held, answers, private_allowed, expected) in [
+            (
+                "2a00:1450:4009:80c::5/64",
+                &*both,
+                false,
+                to(&[own, public]),
+            ),
+            ("2a00:1450:4009:80b::5/64", &*both, false, to(&[public])),
+            ("2a00:1450:4009:80b::5/64", &*both, true, to(&[own, public])),
+            ("2a00:1450:4009:80b::5/64", own, false, Reach::NotPublic),
+            ("2a00:1450:4009:80b::5/64", &*mixed, false, Reach::NotPublic),
+        ] {
+            faults.set("interfaces", Some(held)).unwrap();
+            faults.set("resolve:near.test", Some(answers)).unwrap();
+            assert_eq!(
+                reach(&faults, &url, private_allowed, Asker::McpFetch).await,
+                expected,
+                "{answers} beside {held}"
+            );
+        }
     }
 
     #[test]

@@ -2694,7 +2694,7 @@ If the address `marfa_create` names resolves to an address that is not public, t
 
 **Reason:** a tool call must not reach the instance's own network on the caller's behalf.
 
-**Tests:** `compliance/mcp-scripted.test.ts › refuses a file at a loopback address with file_not_fetched and reason not_public, without connecting`, `› refuses a file at an address the machine holds or its IPv6 prefix covers, with reason not_public and without connecting`.
+**Tests:** `compliance/mcp-scripted.test.ts › refuses a file at a loopback address with file_not_fetched and reason not_public, without connecting`, `› refuses a file at a name with only an address in the machine's own IPv6 network, with reason not_public and without connecting`.
 
 ### `mcp/file-redirect`
 

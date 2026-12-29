@@ -1,3 +1,6 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import { createNote } from "../../generators/items.js";
@@ -221,19 +224,17 @@ describe("webhook addresses", () => {
     }
   });
 
-  it("refuses a subscription naming an address the machine holds, or one inside its IPv6 prefix, and takes it once no interface does", async () => {
+  it("refuses a subscription naming an address in the machine's own IPv6 network, and takes an IPv4 address the machine holds", async () => {
     const own = [
-      "93.184.216.34",
-      "[::ffff:93.184.216.34]",
-      "[64:ff9b::5db8:d822]",
       "[2a00:1450:4009:80b::5]",
-      "[2a00:1450:4009:80b::1]",
       "[2a00:1450:4009:80b:ffff::1]",
       // Its interface has a 20-bit prefix, which counts as 48 bits.
       "[2606:4700:4700:9::1]",
     ];
-    const beside = [
-      "93.184.216.35",
+    const others = [
+      "93.184.216.34",
+      "[::ffff:93.184.216.34]",
+      "[64:ff9b::5db8:d822]",
       "[2a00:1450:4009:80c::1]",
       "[2606:4700:4701::1]",
     ];
@@ -257,8 +258,8 @@ describe("webhook addresses", () => {
         expect(refused.error?.error.code, host).toBe("validation_error");
         expect(refused.error?.error.message, host).toContain(SETTING);
       }
-      for (const host of beside) await taken(host);
-      // The witness: the same addresses while no interface holds them.
+      for (const host of others) await taken(host);
+      // The witness: the same addresses while no interface is in their prefix.
       await server!.setFault("interfaces=127.0.0.1/8,::1/128");
       for (const host of own) await taken(host);
     } finally {
@@ -266,27 +267,42 @@ describe("webhook addresses", () => {
     }
   });
 
-  it("delivers to a name until an interface of the machine holds its IPv6 prefix, and not from then on", async ({
+  it("delivers to a name only at its addresses outside the machine's own IPv6 network, and sends nothing where none is left", async ({
     signal,
   }) => {
-    const near = await startReceiver();
-    const port = new URL(near.url).port;
-    await server!.setFault("resolve:near.test=2a00:1450:4009:80b::1>127.0.0.1");
+    const connections = { ipv4: 0, ipv6: 0 };
+    const listening = async (
+      family: keyof typeof connections,
+      host: string,
+      port: number,
+    ) => {
+      const listener = createServer((_req, res) => res.writeHead(204).end());
+      listener.on("connection", () => (connections[family] += 1));
+      await once(listener.listen(port, host), "listening");
+      return listener;
+    };
+    const ipv4 = await listening("ipv4", "127.0.0.1", 0);
+    const { port } = ipv4.address() as AddressInfo;
+    const ipv6 = await listening("ipv6", "::1", port);
+    const inPrefix = "2a00:1450:4009:80b::1>::1";
+    const outside = "93.184.216.34>127.0.0.1";
+    const resolvesTo = (answers: string) =>
+      server!.setFault(`resolve:near.test=${answers}`);
+    const register = () =>
+      working.createWebhook({
+        url: `http://near.test:${String(port)}/hook`,
+        events: ["item.created"],
+      });
+    await resolvesTo(`${inPrefix},${outside}`);
     await server!.setFault("interfaces=2a00:1450:4009:80c::5/64");
-    const created = await working.createWebhook({
-      url: `http://near.test:${port}/hook/near`,
-      events: ["item.created"],
-    });
+    const created = await register();
     expect(created.status, JSON.stringify(created.error)).toBe(201);
     let sent = 0;
-    const deliveryOf = async (body: string) => {
+    const delivery = async () => {
       sent += 1;
-      const note = await working.createItem(
-        createNote({ properties: { body } }),
-      );
-      expect(note.ok).toBe(true);
+      expect((await working.createItem(createNote())).status).toBe(201);
       return pollUntil(
-        `the delivery of ${body} to be settled`,
+        `delivery ${String(sent)} to be settled`,
         async () => {
           const log = await working.listWebhookDeliveries(created.data.id);
           expect(log.ok).toBe(true);
@@ -299,19 +315,35 @@ describe("webhook addresses", () => {
       );
     };
     try {
-      expect((await deliveryOf("while elsewhere")).status).toBe("succeeded");
-      expect(near.received).toHaveLength(1);
-      await server!.setFault("interfaces=2a00:1450:4009:80b::5/64");
-      expect(await deliveryOf("while near")).toMatchObject({
-        status: "failed",
-        error: "The receiver's address is not public.",
-        attempt: 1,
-      });
-      expect(near.received).toHaveLength(1);
+      // The witness: the first address is used while no interface is in its prefix.
+      expect((await delivery()).status).toBe("succeeded");
+      expect(connections).toEqual({ ipv4: 0, ipv6: 1 });
+
+      await server!.setFault(
+        "interfaces=93.184.216.34/24,2a00:1450:4009:80b::5/64",
+      );
+      expect((await delivery()).status).toBe("succeeded");
+      expect(connections).toEqual({ ipv4: 1, ipv6: 1 });
+
+      for (const answers of [
+        inPrefix,
+        `${inPrefix},10.0.0.1>127.0.0.1`,
+        `${inPrefix},${outside},10.0.0.1>127.0.0.1`,
+      ]) {
+        await resolvesTo(answers);
+        expect((await register()).status, answers).toBe(400);
+        expect(await delivery(), answers).toMatchObject({
+          status: "failed",
+          error: "The receiver's address is not public.",
+          attempt: 1,
+        });
+      }
+      expect(connections).toEqual({ ipv4: 1, ipv6: 1 });
     } finally {
       await working.deleteWebhook(created.data.id);
       await server!.clearFault();
-      await near.close();
+      ipv4.close();
+      ipv6.close();
     }
   });
 

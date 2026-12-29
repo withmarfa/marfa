@@ -1068,47 +1068,6 @@ describe("the check that the new sign-in address answers as this instance", () =
     }
   });
 
-  it("moves to an address the machine itself holds for an app whose owner signed in just now, and asks it nothing for a key", async () => {
-    const to = `http://rented.test:${new URL(server.apiUrl).port}`;
-    const check = (credential: string) =>
-      call(credential, "POST", "/config/address-check", {
-        sign_in_address: to,
-      });
-    await server.setFault("resolve:rented.test=93.184.216.34>127.0.0.1");
-    await server.setFault("interfaces=127.0.0.1/8");
-    try {
-      const app = await registerApp(server, SCOPE);
-      const { access } = await connect(app, await signIn());
-      const key = await mint(["config.manage"]);
-      // The witness: a key has the address asked while no interface holds it.
-      expect((await check(key)).body.sign_in_address_check).toEqual({
-        passed: true,
-      });
-
-      await server.setFault("interfaces=93.184.216.34/24");
-      expect((await check(key)).body.sign_in_address_check).toEqual({
-        passed: null,
-        reason: "needs_recent_sign_in",
-      });
-      expect((await check(access)).body.sign_in_address_check).toEqual({
-        passed: true,
-      });
-      const moved = await call(access, "PATCH", "/config", {
-        sign_in_address: to,
-        confirm_sign_in_address_change: true,
-      });
-      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
-      expect(moved.body.sign_in_address).toBe(to);
-    } finally {
-      await server.clearFault();
-      const back = await local("PATCH", "/config", {
-        sign_in_address: origin,
-        confirm_sign_in_address_change: true,
-      });
-      expect(back.status, JSON.stringify(back.body)).toBe(200);
-    }
-  });
-
   it("is skipped for the private local command when the body sets skip_sign_in_address_check, and that field is refused to an app with 403 forbidden", async () => {
     const away = await strangers();
     try {

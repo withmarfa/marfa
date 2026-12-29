@@ -55,7 +55,7 @@ impl Faults {
         None
     }
 
-    pub fn interfaces(&self) -> Option<Vec<ipnet::IpNet>> {
+    pub fn interfaces(&self) -> Option<Vec<ipnet::Ipv6Net>> {
         None
     }
 
