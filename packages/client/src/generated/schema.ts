@@ -7294,7 +7294,7 @@ export interface components {
                 [key: string]: string[];
             };
         };
-        /** @description A removal waits to be confirmed when it takes more than `files` files and more than `fraction` of the folder's files, or more than `ceiling` files. Each scan or pull is judged on the files it removes. */
+        /** @description A removal waits to be confirmed when it takes more than `files` files and more than `fraction` of the folder's files, or more than `ceiling` files. Each scan or pull is judged on the files it removes. While a removal waits, each later one waits with it, and raising the threshold doesn't release it. */
         FolderRemovalThreshold: {
             /** @description A removal exceeding both this count and `fraction` waits for confirmation. The independent `ceiling` also applies. Absent means 10. */
             files?: number;

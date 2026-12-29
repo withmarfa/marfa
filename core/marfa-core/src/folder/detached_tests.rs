@@ -770,6 +770,33 @@ fn a_confirm_leaves_a_removal_paused_while_the_volume_is_unmounted() {
 }
 
 #[test]
+fn a_paused_removal_goes_on_waiting_over_the_time_its_volume_is_away() {
+    let settings = serde_json::json!({
+        "query": { "types": ["core.note"] },
+        "removal_threshold": { "files": 2 },
+    });
+    let mut synced = Synced::with(settings, 4, Some("A"));
+    let before = synced.items();
+    for name in AWAY {
+        synced.remove(name);
+    }
+    assert_eq!(synced.swept().paused, AWAY.len());
+    synced.eject_leaving_the_mount_point();
+    assert_eq!(synced.swept().deleted, 0);
+    synced.mount("A");
+    synced.write(AWAY[0]);
+    let report = synced.swept();
+    assert_eq!((report.deleted, report.paused), (0, 2), "{report:?}");
+
+    synced.eject_leaving_the_mount_point();
+    assert_eq!(synced.folder.restore().unwrap().put_back, 2);
+    assert_eq!(synced.swept().deleted, 0);
+    synced.mount("A");
+    assert_eq!(synced.swept().deleted, 0);
+    assert_eq!(synced.items(), before);
+}
+
+#[test]
 fn an_item_binned_while_its_file_is_away_is_not_made_again() {
     let mut synced = Synced::new(Some("A"));
     let before = synced.items();

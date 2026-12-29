@@ -6040,6 +6040,43 @@ describe("large removals, status and size", () => {
   );
 
   it.each([
+    ["while its removal waits", false],
+    ["after a confirm left them", true],
+  ])(
+    "keeps a restore's missing files out of the bin when it stops between two of them %s, and writes them when run again",
+    async (_, confirmed) => {
+      harness = await sixLessThree("folder-removal-restore-between", tight);
+      const first = await harness.folder.push();
+      expect(first.ok && first.value.scan.paused).toBe(3);
+      if (confirmed) {
+        const early = await harness.folder.confirm();
+        expect(early.ok && early.value.unsure).toHaveLength(3);
+      }
+      await expect(
+        withFault("put-back-mark-crash=2", () => harness!.folder.restore()),
+      ).rejects.toThrow(/could not be run/);
+
+      for (let pass = 0; pass < 2; pass += 1) {
+        const pushed = await harness.folder.push();
+        // Two are left, which the threshold alone would let go.
+        expect(pushed.ok && pushed.value.scan.paused).toBe(2);
+        await pastTheGrace();
+      }
+      expect(deletes(harness), "a file to put back was deleted").toEqual([]);
+
+      const again = await harness.folder.restore();
+      expect(again.ok && again.value.put_back, JSON.stringify(again)).toBe(2);
+      expect((await harness.folder.push()).ok).toBe(true);
+      for (let n = 0; n < 3; n += 1) {
+        expect(existsSync(join(harness.dir, `note-${String(n)}.md`))).toBe(
+          true,
+        );
+      }
+      expect(deletes(harness)).toEqual([]);
+    },
+  );
+
+  it.each([
     ["stopped", "put-back-pull-crash"],
     ["failed", "put-back-pull"],
   ])(

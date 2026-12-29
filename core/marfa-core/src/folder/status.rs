@@ -45,6 +45,9 @@ pub struct FileStatus {
 pub struct StatusReport {
     pub files: Vec<FileStatus>,
     pub paused: Paused,
+    /// Whether a removal in `paused` waits for the person's answer, not only for a pass to judge what a confirm left.
+    #[serde(skip)]
+    pub unanswered: bool,
     pub directories: Vec<Flagged>,
     /// What the last read of the folder said the first sync will do, where it waits to be confirmed; `plan` is empty until a read has.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,6 +129,21 @@ impl FileStatus {
     }
 }
 
+// The files of a removal that waits, each with whether it waits for the person's answer.
+fn waiting_removal(
+    conn: &rusqlite::Connection,
+    removal: state::Removal,
+) -> Result<HashMap<String, bool>> {
+    let unanswered: HashSet<String> = state::unanswered(conn, removal)?.into_iter().collect();
+    let paused = state::paused(conn, removal)?.into_iter();
+    Ok(paused
+        .map(|path| {
+            let asks = unanswered.contains(&path);
+            (path, asks)
+        })
+        .collect())
+}
+
 impl Folder {
     fn refused_create(&self, item_id: &str) -> Result<Option<String>> {
         Ok(self
@@ -198,8 +216,8 @@ impl Folder {
                         state::settled(&row, &self.root_dir).unwrap_or(Some(row))
                     })
                     .collect::<Vec<_>>(),
-                state::paused(&conn, state::Removal::Disk)?,
-                state::paused(&conn, state::Removal::Pull)?,
+                waiting_removal(&conn, state::Removal::Disk)?,
+                waiting_removal(&conn, state::Removal::Pull)?,
                 state::unmatched(&conn)?,
                 state::paused_additions(&conn)?,
                 state::held_outside(&conn)?,
@@ -207,8 +225,6 @@ impl Folder {
         };
         let added: HashSet<String> = added.into_iter().collect();
         let outside: HashSet<String> = outside.into_iter().collect();
-        let disk: HashSet<String> = disk.into_iter().collect();
-        let pull: HashSet<String> = pull.into_iter().collect();
         let unmatched: HashSet<String> = unmatched.into_iter().collect();
         let queue = self.core.queue()?;
         let waiting = crate::store::current_waiting_writes(&*self.core.conn()?, &queue)?;
@@ -395,10 +411,14 @@ impl Folder {
                     dir.flag,
                     format!("{} {}", display_dir(&dir.path), dir.reason),
                 )
-            } else if disk.contains(&bound.path) {
+            } else if let Some(unanswered) = disk.get(&bound.path) {
                 FileStatus::new(&bound.path, at, "held").because(
                     "removal",
-                    "is gone with more files than the removal threshold lets go at once, so its item is not deleted: `folders confirm` deletes it, and `folders restore` or putting it back cancels that",
+                    if *unanswered {
+                        "is gone while a large removal waits for your answer, so its item is not deleted: `folders confirm` deletes it, and `folders restore` or putting it back cancels that"
+                    } else {
+                        "is gone, and a confirm could not decide it yet, so its item is not deleted: the next push or scan judges it again, and putting it back or `folders restore` cancels that"
+                    },
                 )
             } else if bound.content_hash == super::removal::PUT_BACK {
                 FileStatus {
@@ -476,6 +496,10 @@ impl Folder {
             } else {
                 None
             },
+            unanswered: disk
+                .values()
+                .chain(pull.values())
+                .any(|unanswered| *unanswered),
             beneath_waiting: self.beneath_waiting(),
             beneath_waiting_reason: self.beneath_waiting_reason()?,
             sync_paused: false,
@@ -488,23 +512,23 @@ impl Folder {
         &self,
         bound: &state::Bound,
         hash: Option<String>,
-        pull: &HashSet<String>,
+        pull: &HashMap<String, bool>,
         unmatched: &HashSet<String>,
         waiting: &[QueuedWrite],
         (items, catalog): (&Items, &Catalog),
     ) -> Result<FileStatus> {
         let mut entry = FileStatus::new(&bound.path, Some(&bound.item_id), "held");
         let changed = hash.as_deref() != Some(bound.content_hash.as_str());
-        if pull.contains(&bound.path) {
-            if crate::store::purged(&*self.core.conn()?, &bound.item_id)? {
-                return Ok(entry.because(
-                    "removal",
-                    "its item was purged with more files than the removal threshold lets go at once, so the file stays: `folders confirm` takes it away; a purged item cannot be restored",
-                ));
-            }
+        if let Some(unanswered) = pull.get(&bound.path) {
+            let purged = crate::store::purged(&*self.core.conn()?, &bound.item_id)?;
             return Ok(entry.because(
                 "removal",
-                "its item left elsewhere with more files than the removal threshold lets go at once, so the file stays: `folders confirm` takes it away, and `folders restore` brings its item back",
+                match (unanswered, purged) {
+                    (true, true) => "its item was purged, and a large removal waits for your answer, so the file stays: `folders confirm` takes it away; a purged item cannot be restored",
+                    (true, false) => "its item left elsewhere, and a large removal waits for your answer, so the file stays: `folders confirm` takes it away, and `folders restore` brings its item back",
+                    (false, true) => "its item was purged, and a confirm could not take the file away yet: the next pull judges it again; a purged item cannot be restored",
+                    (false, false) => "its item left elsewhere, and a confirm could not take the file away yet: the next pull judges it again",
+                },
             ));
         }
         let in_copies = bound.bases.sent_to_copies();

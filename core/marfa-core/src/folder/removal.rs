@@ -141,8 +141,8 @@ impl Folder {
                 .iter()
                 .map(|file| file.path.clone())
                 .collect();
-            state::set_paused(&conn, state::Removal::Disk, &waiting)?;
-            state::set_paused(&conn, state::Removal::Pull, &refused)?;
+            state::set_undecided(&conn, state::Removal::Disk, &waiting)?;
+            state::set_undecided(&conn, state::Removal::Pull, &refused)?;
         }
         self.settle_retained()?;
         Ok(confirmed)
@@ -284,13 +284,17 @@ impl Folder {
         let (missing, pull) = {
             let conn = self.core.conn()?;
             let mut missing = state::paused(&conn, state::Removal::Disk)?;
+            let pull = state::paused(&conn, state::Removal::Pull)?;
+            // Asked for back, so what a confirm left waits again should this stop half way.
+            state::set_paused(&conn, state::Removal::Disk, &missing)?;
+            state::set_paused(&conn, state::Removal::Pull, &pull)?;
             // A restore or keep that failed or stopped before its pull wrote them left these marked.
             for bound in state::every_bound(&conn)? {
                 if bound.content_hash == PUT_BACK && !missing.contains(&bound.path) {
                     missing.push(bound.path);
                 }
             }
-            (missing, state::paused(&conn, state::Removal::Pull)?)
+            (missing, pull)
         };
         let members = self.members(&settings)?;
         let attachments = self.written_with_documents(&settings, &members, &missing)?;
@@ -320,6 +324,11 @@ impl Folder {
             let conn = self.core.conn()?;
             state::journal_clear(&conn, path, &bound.item_id)?;
             marked.push((path, bound.item_id.clone()));
+            #[cfg(debug_assertions)]
+            if crate::fault::named("put-back-mark-crash") == Some(marked.len().to_string()) {
+                eprintln!("crashing between two marks as MARFA_TEST_FAULT asks");
+                std::process::abort();
+            }
             state::bind(
                 &conn,
                 &state::Bound {
