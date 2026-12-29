@@ -60,7 +60,7 @@ pub fn agent(policy: Policy) -> Agent {
 }
 
 pub fn agent_noting(policy: Policy, unsaid: Arc<Unsaid>) -> Agent {
-    let connector = noting(DefaultConnector::default(), unsaid);
+    let connector = noting(marfa_tls::connector(), unsaid);
     assemble(policy, marfa_tls::for_ureq(), connector)
 }
 
