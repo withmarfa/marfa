@@ -109,6 +109,8 @@ fn text_moved_out() -> Moved {
     let item_id = item_at(&folder, TEXT);
     let before = print(&folder, &item_id);
     assert!(before.is_some());
+    #[cfg(target_os = "macos")]
+    super::test_support::created_years_ago(&root.join(TEXT));
     changed_elsewhere(&folder, &item_id, "changed elsewhere\n");
     pulled_aside(&folder);
     assert_eq!(

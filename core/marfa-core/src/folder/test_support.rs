@@ -576,3 +576,17 @@ impl Drop for OnAnotherVolume {
         FOREIGN_VOLUMES.with(|foreign| foreign.borrow_mut().retain(|(inode, _)| *inode != self.0));
     }
 }
+
+#[cfg(target_os = "macos")]
+pub(super) fn set_created(path: &Path, created: std::time::SystemTime) {
+    use std::os::macos::fs::FileTimesExt;
+    let times = std::fs::FileTimes::new().set_created(created);
+    std::fs::File::open(path).unwrap().set_times(times).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn created_years_ago(path: &Path) -> std::time::SystemTime {
+    let created = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    set_created(path, created);
+    created
+}
