@@ -2450,13 +2450,13 @@ While a document in a folder embeds a readable active or archived file item, or 
 
 ### `folder-documents/embed-path-placement`
 
-When a pull materializes a path embed, a device MUST place its file where the document's link names it.
+When a pull materializes a path embed, a device MUST place its file where the document's link names it, unless `folder-files/placement-embed-taken` applies.
 
 **Tests:** `device/folders-frontmatter.test.ts › writes an embedded file where its link says`.
 
 ### `folder-documents/embed-name-placement`
 
-When a pull materializes a name embed, a device MUST use an existing matching placement or file path, otherwise place a bare name beside the embedding document or a name containing a directory at the directory's root.
+When a pull materializes a name embed, a device MUST use an existing matching placement or file path, otherwise place a bare name beside the embedding document or a name containing a directory at the directory's root, unless `folder-files/placement-embed-taken` applies.
 
 **Tests:** `device/folders-frontmatter.test.ts › writes an embedded file where its link says`, `device/folders-frontmatter.test.ts › writes a file embedded by name where its placement already answers to the name`, `device/folders-frontmatter.test.ts › writes a file embedded by name where another embed's path names it`.
 
