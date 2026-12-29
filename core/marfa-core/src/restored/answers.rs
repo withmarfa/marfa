@@ -139,11 +139,12 @@ fn made_from(
     Ok((version, print))
 }
 
-/// An answer the server lost and the copy has yet to take would move a later edit onto the version it gave. The edits behind a create go on the item as the server holds it.
+/// An answer the server lost and the copy has yet to take would move a later edit onto the version it gave, and the read it owes would let go of the row put back. The edits behind a create go on the item as the server holds it.
 fn let_go_of_owed(core: &Core, gone: &[&Answer], server: Option<&Item>) -> Result<()> {
     let mut conn = core.conn()?;
     let tx = conn.transaction()?;
     for Answer { receipt, .. } in gone {
+        store::settle_read_back(&tx, receipt.subject, &receipt.id)?;
         if store::restored::let_go_of_owed(&tx, &receipt.write_id)?
             && receipt.kind == Some(WriteKind::CreateItem)
             && let Some(server) = server

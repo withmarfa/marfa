@@ -1962,7 +1962,7 @@ When a person releases an edit laid on the server's row of an item under `device
 
 **Reason:** the server merges the edit with what other clients changed since that base. It refuses a field that both changed (`versions/stale-collision`), and the device then keeps a conflicted copy (`device/restored-release-collision`), so neither value is lost. The other fields are the server's own, and sent from that base each would be refused the same way (`versions/collision-same-value`).
 
-**Tests:** `device/server-restored-answers-live.test.ts › keeps an edit the server lost where another client edited the item since, filled again %s`, `› keeps both titles where another client set it too %s`, `› puts back only what a whole edit changed, beside another client's newer body`, `› offers once, %s, what a create changed in the item %s had made under its key, and keeps another client's newer title, where the copy %s`, `› keeps what the person typed over two lost edits of a body the note never had, where both are released at once`.
+**Tests:** `device/server-restored-answers-live.test.ts › keeps an edit the server lost where another client edited the item since, filled again %s`, `› keeps both titles where another client set it too %s`, `› puts back only what a whole edit changed, beside another client's newer body`, `› offers once, as an edit, what a create changed in the item %s had made under its key, and keeps another client's newer title, where the copy %s`, `› keeps what the person typed over two lost edits of a body the note never had, where both are released at once`.
 
 ### `device/restored-copy-again`
 
@@ -2129,6 +2129,38 @@ When the server refuses `invalid_transition` a restore of an item from the bin, 
 **Reason:** a restore lost the removal, and the person then took the item out of the bin, where the server already holds it.
 
 **Tests:** `device/server-restored-order-live.test.ts › keeps nothing of %s`.
+
+### `device/restored-create-answered-id`
+
+When a device compares a copy under `device/restored-kept` or `device/restored-checked-before-clear`, a device MUST take each create of its own that the server answered, and each write it made on the row it showed for that create, as writes to the item whose ID the answer gave, also where the read after the answer did not come back.
+
+**Reason:** a create under a source key is answered with an ID of the server's (`queue-and-verdicts/keyed-create-no-id`), and until the read after the answer the copy shows it under one of its own, which no server holds. Compared under both, one create is offered twice: as a create, and as an edit of the item it landed on. A create put back under the copy's own ID also moves onto that item with the next drain, and hides from a later restore what the person wrote to it since. A create that made its item goes back as a create, and one that landed on an item the server still holds goes back as an edit of it.
+
+**Tests:** `device/server-restored-answers-live.test.ts › offers a lost create once, as an edit of the item its key already named, and then a later edit of the item that another restore loses, where the copy %s`, `› offers once, as an edit, what a create changed in the item %s had made under its key, and keeps another client's newer title, where the copy %s`, `› offers a create with tags once, where the item its key already named never took it`, `› makes again a note made %s and sends %s behind it, where the copy had not read the note back`.
+
+### `device/restored-create-edits-behind`
+
+When a device takes as lost a create that landed on an item the server still holds, a device MUST send the unsent edits behind that create as edits behind a create answered with the item as the server holds it (`queue-and-verdicts/own-create-edit-on-answer`, `queue-and-verdicts/keyed-create-edit-unshown`).
+
+**Reason:** the edits were made on the row of an unread create, at version 0, which the server never mints. The text they replace is the item's, which the copy may never have shown.
+
+**Tests:** `device/server-restored-answers-live.test.ts › sends an edit queued behind a lost create on the item its key already named, and offers the create beside it`.
+
+### `device/restored-create-first`
+
+While a create queued under `device/restored-kept` waits, a device MUST send it before every other write of this device to the same item, also one queued before it.
+
+**Reason:** the other writes wait for the item the create makes, so a create that followed one of them would never go, and neither would they.
+
+**Tests:** `device/server-restored-answers-live.test.ts › makes again a note made %s and sends %s behind it, where the copy had not read the note back`.
+
+### `device/restored-lost-answer-unread`
+
+When a device puts back an item or edge under `device/restored-kept`, a device MUST go on showing it, without the read it still owed after the answer to a write the server lost.
+
+**Reason:** the restored server answers that read `404`, which would take what the device puts back out of the copy until the person releases it. The answer itself would move a later edit onto a version that no server holds.
+
+**Tests:** `device/server-restored-answers-live.test.ts › makes again a note made %s and sends %s behind it, where the copy had not read the note back`.
 
 ### `device/restored-create-source`
 
