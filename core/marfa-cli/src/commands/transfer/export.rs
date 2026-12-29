@@ -272,6 +272,7 @@ pub fn items_export(args: ItemsExportArgs, remote: &Remote, out: &Printer) -> Re
     };
     put("type", &args.type_id);
     put("filter", &args.filter);
+    put("time_zone", &args.time_zone);
     put("view", &args.view);
     if guard_formulas {
         export.insert("guard_formulas".into(), json!(true));

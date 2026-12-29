@@ -1145,6 +1145,8 @@ fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
                 "book",
                 "--filter",
                 "year > 1800",
+                "--time-zone",
+                "Europe/London",
                 "--output",
                 &output,
             ],

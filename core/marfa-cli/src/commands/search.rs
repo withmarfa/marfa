@@ -33,6 +33,10 @@ pub struct SearchArgs {
     /// A property filter in the server's filter grammar.
     #[arg(long)]
     pub filter: Option<String>,
+    /// An IANA time zone, such as `Europe/Paris`, for dates relative to today
+    /// in the filter, such as `today-7`; UTC if not given.
+    #[arg(long, value_name = "ZONE")]
+    pub time_zone: Option<String>,
     /// Exclusive lower bound on the item's own time, RFC 3339.
     #[arg(long, value_name = "TIME")]
     pub occurred_after: Option<String>,
@@ -84,6 +88,7 @@ pub fn request(args: &SearchArgs) -> Result<Request, CliError> {
         .query_opt("tier", args.tier.map(TierFilter::as_str))
         .query_list("tags", &args.tags)
         .query_opt("filter", args.filter.clone())
+        .query_opt("time_zone", args.time_zone.clone())
         .query_opt("occurred_after", args.occurred_after.clone())
         .query_opt("occurred_before", args.occurred_before.clone())
         .query_opt("updated_after", args.updated_after.clone())

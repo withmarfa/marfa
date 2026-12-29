@@ -39,6 +39,10 @@ pub enum ViewsCommand {
         /// Extra to add to each item: `display`, its name and preview.
         #[arg(long, value_name = "NAME")]
         include: Vec<String>,
+        /// An IANA time zone, such as `Europe/Paris`, for dates relative to
+        /// today in the view's filter, such as `today-7`; UTC if not given.
+        #[arg(long, value_name = "ZONE")]
+        time_zone: Option<String>,
         #[command(flatten)]
         page: PageArgs,
     },
@@ -48,8 +52,8 @@ pub enum ViewsCommand {
     Groups {
         /// The view's `system.view` id.
         id: String,
-        /// An IANA time zone for date buckets, such as `Europe/Paris`; UTC if
-        /// not given.
+        /// An IANA time zone, such as `Europe/Paris`, for date buckets and for
+        /// dates relative to today in the view's filter; UTC if not given.
         #[arg(long, value_name = "ZONE")]
         time_zone: Option<String>,
     },
@@ -174,9 +178,15 @@ pub fn get_request(id: &str) -> Request {
     Request::get(&["items", id])
 }
 
-pub fn items_request(id: &str, include: &[String], page: &PageArgs) -> Request {
+pub fn items_request(
+    id: &str,
+    include: &[String],
+    time_zone: Option<&str>,
+    page: &PageArgs,
+) -> Request {
     Request::get(&["views", id, "items"])
         .query_list("include", include)
+        .query_opt("time_zone", time_zone.map(str::to_string))
         .query_opt("limit", page.limit.map(|limit| limit.to_string()))
         .query_opt("cursor", page.cursor.clone())
 }
@@ -190,7 +200,12 @@ pub fn run(command: ViewsCommand, remote: &Remote, out: &Printer) -> Result<(), 
         ViewsCommand::Create(args) => create_request(args)?,
         ViewsCommand::Update(args) => update_request(args)?,
         ViewsCommand::Delete { id, idempotency } => delete_request(id, idempotency),
-        ViewsCommand::Items { id, include, page } => items_request(id, include, page),
+        ViewsCommand::Items {
+            id,
+            include,
+            time_zone,
+            page,
+        } => items_request(id, include, time_zone.as_deref(), page),
         ViewsCommand::Get { id } => get_request(id),
         ViewsCommand::Groups { id, time_zone } => groups_request(id, time_zone.as_deref()),
     };

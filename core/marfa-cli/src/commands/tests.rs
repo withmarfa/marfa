@@ -1666,15 +1666,17 @@ fn a_view_takes_its_settings_from_json_and_flags_and_refuses_one_given_twice() {
     assert_eq!(read.method, Method::Get);
     assert_eq!(read.path(), "/items/v1");
 
-    let listed = views::items_request("v1", &[], &PageArgs::default());
+    let listed = views::items_request("v1", &[], None, &PageArgs::default());
     assert_eq!(listed.method, Method::Get);
     assert_eq!(listed.path(), "/views/v1/items");
     assert_eq!(query(&listed, "limit"), None);
     assert_eq!(query(&listed, "cursor"), None);
     assert_eq!(query(&listed, "include"), None);
+    assert_eq!(query(&listed, "time_zone"), None);
     let paged = views::items_request(
         "v1",
         &["display".into()],
+        Some("Europe/Paris"),
         &PageArgs {
             all: false,
             limit: Some(5),
@@ -1684,6 +1686,7 @@ fn a_view_takes_its_settings_from_json_and_flags_and_refuses_one_given_twice() {
     assert_eq!(query(&paged, "limit").as_deref(), Some("5"));
     assert_eq!(query(&paged, "cursor").as_deref(), Some("next"));
     assert_eq!(query(&paged, "include").as_deref(), Some("display"));
+    assert_eq!(query(&paged, "time_zone").as_deref(), Some("Europe/Paris"));
 
     let orphans = blobs::orphans_request(&PageArgs {
         all: false,

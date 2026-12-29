@@ -1,6 +1,7 @@
 use marfa_rules::catalog::Catalog;
 use marfa_rules::filter::sql::{self, Bind, Items, Relation, Sink};
-use marfa_rules::filter::{Expression, Term, parse};
+use marfa_rules::filter::{Expression, Settled, Term, parse};
+use marfa_rules::recurrence::Zone;
 use rusqlite::Connection;
 use serde_json::{Number, Value};
 
@@ -11,25 +12,27 @@ use crate::model::ListFilters;
 pub(crate) use marfa_rules::filter::reads;
 pub use marfa_rules::filter::{
     EdgeDirection, FilterCondition, FilterExpression, FilterField, FilterJoin, FilterNode,
-    FilterOperator, FilterValue, SystemField,
+    FilterOperator, FilterValue, RelativeDate, SystemField,
 };
+pub use marfa_rules::group::DateBucket;
 
 /// The edge type `beneath` walks: an edge's from item is the parent and its
 /// to item the child.
 pub(crate) const PARENT_OF: &str = "parent-of";
 
-/// An expression the copy cannot answer as the server would is refused, never dropped, but for an edge type the key may not read. A `backref` term is answered only on an edge type the copy holds whole (`store::whole_edge_types`).
+/// An expression the copy cannot answer as the server would is refused, never dropped, but for an edge type the key may not read. A `backref` term is answered only on an edge type the copy holds whole (`store::whole_edge_types`). A relative date counts from today in `zone`, or in the device's zone where that is `None`.
 pub(crate) fn narrow(
     filter: Option<&str>,
     beneath: Option<&str>,
+    zone: Option<&Zone>,
     whole: &[String],
     catalog: &Catalog,
     clauses: &mut Vec<String>,
     values: &mut Vec<Value>,
 ) -> Result<()> {
     if let Some(filter) = filter {
-        let expression = parse(filter)?;
-        clauses.push(expression_clause(&expression, values, whole, catalog)?);
+        let settled = parse(filter)?.settled(|| crate::zone::today(zone));
+        clauses.push(expression_clause(&settled, values, whole, catalog)?);
     }
     if let Some(root) = beneath {
         clauses.push(format!("items.id IN ({})", beneath_walk()));
@@ -63,8 +66,16 @@ pub(crate) fn is_beneath_sql() -> String {
     )
 }
 
+/// A filter whose members change only as items do, as a slice's must.
 pub(crate) fn check(filter: &str) -> Result<()> {
-    expression_clause(&parse(filter)?, &mut Vec::new(), &[], &Catalog::empty()).map(|_| ())
+    let expression = parse(filter)?;
+    if expression.is_relative() {
+        return Err(CoreError::Invalid(
+            "a slice's query cannot hold a date relative to today: rows would come and go in the copy by time passing alone".into(),
+        ));
+    }
+    let settled = expression.settled(|| crate::zone::today(None));
+    expression_clause(&settled, &mut Vec::new(), &[], &Catalog::empty()).map(|_| ())
 }
 
 #[derive(Default)]
@@ -93,7 +104,7 @@ fn value_of(bind: Bind) -> Value {
 }
 
 pub(crate) fn expression_clause(
-    expression: &Expression,
+    settled: &Settled,
     values: &mut Vec<Value>,
     whole: &[String],
     catalog: &Catalog,
@@ -103,7 +114,7 @@ pub(crate) fn expression_clause(
         unreadable_properties: true,
     };
     let mut out = Compiled::default();
-    sql::item_filter(&mut out, expression, &items, catalog, |out, relation| {
+    sql::item_filter(&mut out, settled, &items, catalog, |out, relation| {
         match relation {
             // `+` removes text affinity so a number never matches a tag spelled like it.
             Relation::Tag(value) => {
@@ -224,7 +235,7 @@ mod tests {
     use crate::store;
     use crate::store::testing::*;
     use marfa_rules::catalog::Indexing;
-    use marfa_rules::filter::parse;
+    use marfa_rules::filter::parse_fixed;
 
     #[test]
     fn timestamp_comparisons_normalize_and_validate() {
@@ -232,7 +243,8 @@ mod tests {
             for op in ["eq", "neq", "gt", "gte", "lt", "lte"] {
                 let mut values = Vec::new();
                 let expression =
-                    parse(&format!("{field} {op} \"2026-01-01T01:00:00.500+01:00\"")).unwrap();
+                    parse_fixed(&format!("{field} {op} \"2026-01-01T01:00:00.500+01:00\""))
+                        .unwrap();
                 expression_clause(&expression, &mut values, &[], &Catalog::empty()).unwrap();
                 assert_eq!(values, [Value::String("2026-01-01T00:00:00.500Z".into())]);
                 for invalid in ["42", "true", "null", "\"bad\""] {
@@ -637,7 +649,16 @@ mod tests {
         let mut clauses = Vec::new();
         let mut values = Vec::new();
         let catalog = crate::catalog::load(conn).unwrap();
-        narrow(filter, beneath, &whole, &catalog, &mut clauses, &mut values).unwrap();
+        narrow(
+            filter,
+            beneath,
+            None,
+            &whole,
+            &catalog,
+            &mut clauses,
+            &mut values,
+        )
+        .unwrap();
         let mut ids: Vec<String> = store::items_where(
             conn,
             &clauses.join(" AND "),
@@ -945,6 +966,7 @@ mod tests {
             let Err(CoreError::Invalid(message)) = narrow(
                 Some(filter),
                 None,
+                None,
                 &whole,
                 &Catalog::empty(),
                 &mut clauses,
@@ -957,6 +979,7 @@ mod tests {
         assert!(matches!(
             narrow(
                 Some("backref[x] exists AND title eq 1"),
+                None,
                 None,
                 &["x".to_string()],
                 &Catalog::empty(),

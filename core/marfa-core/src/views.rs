@@ -7,9 +7,10 @@ use crate::catalog::CatalogExt;
 use crate::folder::Settings;
 use crate::model::{Completeness, Item, ItemState, Rows, SearchHit, Shown, SliceTier, Sort};
 use crate::store::Unreadable;
+use crate::zone::device_zone;
 use crate::{Core, CoreError, Result, search, store};
 use marfa_rules::catalog::{Catalog, STATUS_GROUPS};
-use marfa_rules::filter::parse;
+use marfa_rules::filter::parse_fixed;
 use marfa_rules::group::{self, Bucket, EdgeField, Grouping, Tally};
 use marfa_rules::recurrence::Zone;
 
@@ -76,8 +77,9 @@ impl Core {
         id: &str,
         limit: Option<u32>,
         offset: Option<u32>,
+        time_zone: Option<&str>,
     ) -> Result<Rows<(Item, Shown)>> {
-        self.list_in_view_with(id, limit, offset, &mut Unreadable::Refuse)
+        self.list_in_view_with(id, limit, offset, time_zone, &mut Unreadable::Refuse)
     }
 
     pub fn list_in_view_kept(
@@ -85,8 +87,15 @@ impl Core {
         id: &str,
         limit: Option<u32>,
         offset: Option<u32>,
+        time_zone: Option<&str>,
     ) -> Result<Rows<(Item, Shown)>> {
-        self.list_in_view_with(id, limit, offset, &mut Unreadable::Keep(HashMap::new()))
+        self.list_in_view_with(
+            id,
+            limit,
+            offset,
+            time_zone,
+            &mut Unreadable::Keep(HashMap::new()),
+        )
     }
 
     fn list_in_view_with(
@@ -94,10 +103,12 @@ impl Core {
         id: &str,
         limit: Option<u32>,
         offset: Option<u32>,
+        time_zone: Option<&str>,
         unreadable: &mut Unreadable,
     ) -> Result<Rows<(Item, Shown)>> {
+        let zone = crate::zone::named(time_zone)?.unwrap_or_else(device_zone);
         store::read_marked(&mut *self.conn()?, |conn, completeness| {
-            let scope = scope(conn, id, completeness)?;
+            let scope = scope(conn, id, completeness, &zone)?;
             let order = sort_sql(&scope.view.settings, &scope.catalog)?;
             let limit = match (limit, offset) {
                 (None, None) => String::new(),
@@ -128,8 +139,9 @@ impl Core {
         text: &str,
         id: &str,
         limit: usize,
+        time_zone: Option<&str>,
     ) -> Result<Rows<(SearchHit, Shown)>> {
-        self.search_in_view_with(text, id, limit, &mut Unreadable::Refuse)
+        self.search_in_view_with(text, id, limit, time_zone, &mut Unreadable::Refuse)
     }
 
     pub fn search_in_view_kept(
@@ -137,8 +149,15 @@ impl Core {
         text: &str,
         id: &str,
         limit: usize,
+        time_zone: Option<&str>,
     ) -> Result<Rows<(SearchHit, Shown)>> {
-        self.search_in_view_with(text, id, limit, &mut Unreadable::Keep(HashMap::new()))
+        self.search_in_view_with(
+            text,
+            id,
+            limit,
+            time_zone,
+            &mut Unreadable::Keep(HashMap::new()),
+        )
     }
 
     fn search_in_view_with(
@@ -146,10 +165,12 @@ impl Core {
         text: &str,
         id: &str,
         limit: usize,
+        time_zone: Option<&str>,
         unreadable: &mut Unreadable,
     ) -> Result<Rows<(SearchHit, Shown)>> {
+        let zone = crate::zone::named(time_zone)?.unwrap_or_else(device_zone);
         store::read_marked(&mut *self.conn()?, |conn, completeness| {
-            let scope = scope(conn, id, completeness)?;
+            let scope = scope(conn, id, completeness, &zone)?;
             let rows =
                 search::search_where(conn, text, &scope.clauses, scope.values, limit, unreadable)?;
             Ok(Rows { rows, completeness }.map(|hit| {
@@ -162,13 +183,9 @@ impl Core {
     /// A missing zone uses the device's current local zone. An explicit IANA
     /// name lets an app keep the same buckets while presenting another zone.
     pub fn view_groups(&self, id: &str, time_zone: Option<&str>) -> Result<Rows<ViewGroup>> {
-        let named = time_zone
-            .map(|name| {
-                Zone::named(name).ok_or_else(|| invalid(&format!("unknown time zone {name:?}")))
-            })
-            .transpose()?;
+        let zone = crate::zone::named(time_zone)?.unwrap_or_else(device_zone);
         store::read_marked(&mut *self.conn()?, |conn, completeness| {
-            let scope = scope(conn, id, completeness)?;
+            let scope = scope(conn, id, completeness, &zone)?;
             let group = scope.view.settings.get("group");
             let grouping = Grouping::read(group).map_err(|message| invalid(&message))?;
             let by = grouping.by;
@@ -214,7 +231,6 @@ impl Core {
                 scope.clauses.join(" AND ")
             );
             let date_bucket = grouping.date_bucket();
-            let zone = date_bucket.map(|_| named.clone().unwrap_or_else(device_zone));
             let mut statement = conn.prepare(&sql)?;
             let params = key_values
                 .iter()
@@ -234,8 +250,8 @@ impl Core {
                 let mut key: Value = serde_json::from_str(&raw).map_err(|error| {
                     CoreError::Store(format!("cannot read view group: {error}"))
                 })?;
-                if let (Some(bucket), Some(zone)) = (date_bucket, zone.as_ref()) {
-                    key = group::date_key(&key, bucket, zone);
+                if let Some(bucket) = date_bucket {
+                    key = group::date_key(&key, bucket, &zone);
                 }
                 tally
                     .add(key, 1)
@@ -258,15 +274,17 @@ struct Scope {
     values: Vec<Value>,
 }
 
-fn scope(conn: &Connection, id: &str, completeness: Completeness) -> Result<Scope> {
+pub(crate) fn not_held(id: &str) -> CoreError {
+    CoreError::not_held(format!(
+        "view {id} is not held in this working copy: pin it or hydrate with {VIEW_TYPE}"
+    ))
+}
+
+fn scope(conn: &Connection, id: &str, completeness: Completeness, zone: &Zone) -> Result<Scope> {
     if completeness != Completeness::Complete {
         return Err(CoreError::HydrationIncomplete);
     }
-    let item = store::item_by_id(conn, id)?.ok_or_else(|| {
-        CoreError::not_held(format!(
-            "view {id} is not held in this working copy: pin it or hydrate with {VIEW_TYPE}"
-        ))
-    })?;
+    let item = store::item_by_id(conn, id)?.ok_or_else(|| not_held(id))?;
     let view = ViewRow::of(item)?;
     if view.state != ItemState::Active {
         return Err(invalid("a revoked view cannot be evaluated"));
@@ -292,6 +310,7 @@ fn scope(conn: &Connection, id: &str, completeness: Completeness) -> Result<Scop
     let (mut clauses, mut values) = (vec![crate::query::LISTED.to_string()], Vec::new());
     settings
         .narrow(
+            Some(zone),
             &catalog,
             &store::whole_edge_types(conn)?,
             &mut clauses,
@@ -334,7 +353,7 @@ fn presence_sql(
     {
         return Err(not_held_whole(field, edge_type));
     }
-    let expression = parse(&format!("{field} exists"))?;
+    let expression = parse_fixed(&format!("{field} exists"))?;
     let predicate = crate::filter::expression_clause(&expression, values, &held, catalog)?;
     Ok(format!(
         "CASE WHEN {predicate} THEN 'true' ELSE 'false' END"
@@ -344,7 +363,7 @@ fn presence_sql(
 fn status_group_sql(catalog: &Catalog, values: &mut Vec<Value>) -> Result<String> {
     let mut cases = String::new();
     for group in STATUS_GROUPS {
-        let expression = parse(&format!("status_group eq {}", Value::String(group.into())))?;
+        let expression = parse_fixed(&format!("status_group eq {}", Value::String(group.into())))?;
         let predicate = crate::filter::expression_clause(&expression, values, &[], catalog)?;
         cases.push_str(&format!(
             " WHEN {predicate} THEN {}",
@@ -469,19 +488,6 @@ fn sort_sql(settings: &Map<String, Value>, catalog: &Catalog) -> Result<String> 
     Ok(format!("ORDER BY {}", order.join(", ")))
 }
 
-fn device_zone() -> Zone {
-    jiff::tz::reset_system_time_zone_cache();
-    jiff::tz::TimeZone::try_system()
-        .ok()
-        .map(Zone::from_time_zone)
-        .or_else(|| {
-            iana_time_zone::get_timezone()
-                .ok()
-                .and_then(|name| Zone::named(&name))
-        })
-        .unwrap_or(Zone::UTC)
-}
-
 #[cfg(test)]
 mod tests {
     use crate::store::testing::{wire_item, wire_type};
@@ -558,7 +564,7 @@ mod tests {
     }
 
     fn ids(core: &Core) -> Vec<String> {
-        core.list_in_view("view", None, None)
+        core.list_in_view("view", None, None, None)
             .unwrap()
             .rows
             .into_iter()
@@ -623,19 +629,21 @@ mod tests {
         );
         assert_eq!(ids(&core), ["a", "b", "c"]);
         assert_eq!(
-            core.list_in_view("view", Some(1), Some(1)).unwrap().rows[0]
+            core.list_in_view("view", Some(1), Some(1), None)
+                .unwrap()
+                .rows[0]
                 .0
                 .id,
             "b"
         );
         assert!(
-            core.list_in_view("view", Some(0), None)
+            core.list_in_view("view", Some(0), None, None)
                 .unwrap()
                 .rows
                 .is_empty()
         );
         assert!(
-            core.list_in_view("view", Some(u32::MAX), Some(u32::MAX))
+            core.list_in_view("view", Some(u32::MAX), Some(u32::MAX), None)
                 .unwrap()
                 .rows
                 .is_empty()
@@ -820,6 +828,173 @@ mod tests {
         assert_eq!(rows[0].key, json!("2026-07-01"));
     }
 
+    /// Half an hour before midnight in London on the last day of 2026, when it is 2027 in Kathmandu.
+    #[cfg(debug_assertions)]
+    const NEW_YEARS_EVE: &str = "2026-12-31T23:30:00Z";
+
+    #[cfg(debug_assertions)]
+    fn at(time: &str) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        let away = marfa_rules::time::epoch_ms(time).unwrap() - now.as_millis() as i64;
+        // SAFETY: One process for each test, so nothing else reads the environment.
+        unsafe { std::env::set_var("MARFA_TEST_FAULT", format!("clock-offset={away}")) };
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_relative_date_counts_from_today_in_the_named_zone_or_the_devices() {
+        at(NEW_YEARS_EVE);
+        let core = copy();
+        for (id, date) in [
+            ("eve", json!("2026-12-31")),
+            ("new-year", json!("2027-01-01")),
+            ("late", json!("2026-12-31T23:45:00Z")),
+            ("early", json!("2026-12-31T10:00:00+05:45")),
+            ("listed", json!(["2020-01-01", "2027-01-01"])),
+            ("words", json!("soon")),
+            ("none", json!(null)),
+        ] {
+            put(&core, id, json!({"date": date, "title": "note"}), &[]);
+        }
+        view(
+            &core,
+            json!({
+                "query": {"types": ["core.note"], "filter": "properties.date eq today"},
+                "sort": [{"by": "title", "direction": "asc"}],
+            }),
+        );
+        let listed = |filter: &str, zone: Option<&str>| {
+            let filters = crate::ListFilters {
+                filter: Some(filter.into()),
+                time_zone: zone.map(str::to_string),
+                ..Default::default()
+            };
+            let mut ids = core.list_ids(&filters, None).unwrap().rows;
+            ids.sort();
+            ids
+        };
+        let london = Some("Europe/London");
+        let kathmandu = Some("Asia/Kathmandu");
+        for (zone, today) in [
+            (london, vec!["early", "eve", "late"]),
+            (kathmandu, vec!["late", "listed", "new-year"]),
+        ] {
+            assert_eq!(listed("properties.date eq today", zone), today);
+            let mut viewed: Vec<String> = core
+                .list_in_view("view", None, None, zone)
+                .unwrap()
+                .rows
+                .into_iter()
+                .map(|(item, _)| item.id)
+                .collect();
+            viewed.sort();
+            assert_eq!(viewed, today);
+            let mut found: Vec<String> = core
+                .search_in_view("note", "view", 10, zone)
+                .unwrap()
+                .rows
+                .into_iter()
+                .map(|(hit, _)| hit.item.id)
+                .collect();
+            found.sort();
+            assert_eq!(found, today);
+            let filters = crate::SearchFilters {
+                filter: Some("properties.date eq today".into()),
+                time_zone: zone.map(str::to_string),
+                ..Default::default()
+            };
+            assert_eq!(core.search("note", &filters, 10).unwrap().rows.len(), 3);
+            let counted = core.view_groups("view", zone).unwrap().rows;
+            assert_eq!(counted[0].count, 3);
+        }
+        assert_eq!(
+            listed("properties.date neq today", london),
+            ["listed", "new-year", "words"]
+        );
+        assert_eq!(
+            listed("properties.date in [\"2027-01-01\", today]", london),
+            ["early", "eve", "late", "listed", "new-year"]
+        );
+        // SAFETY: One process for each test, so nothing else reads the environment.
+        unsafe { std::env::set_var("TZ", "Asia/Kathmandu") };
+        assert_eq!(
+            listed("properties.date eq today", None),
+            ["late", "listed", "new-year"]
+        );
+        // SAFETY: One process for each test, so nothing else reads the environment.
+        unsafe { std::env::set_var("TZ", "Europe/London") };
+        assert_eq!(
+            listed("properties.date eq today", None),
+            ["early", "eve", "late"]
+        );
+        for refused in [
+            core.list_ids(
+                &crate::ListFilters {
+                    time_zone: Some("Mars/Olympus".into()),
+                    ..Default::default()
+                },
+                None,
+            )
+            .map(|_| ()),
+            core.list_in_view("view", None, None, Some("Mars/Olympus"))
+                .map(|_| ()),
+            crate::filter_changes_at("tags exists", Some("Mars/Olympus")).map(|_| ()),
+        ] {
+            assert!(refused.unwrap_err().to_string().contains("Mars/Olympus"));
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn an_answer_changes_by_date_alone_at_the_next_day_of_its_zone() {
+        at(NEW_YEARS_EVE);
+        let changes =
+            |filter: &str, zone: &str| crate::filter_changes_at(filter, Some(zone)).unwrap();
+        for (zone, next) in [
+            ("Europe/London", "2027-01-01T00:00:00.000Z"),
+            ("Asia/Kathmandu", "2027-01-01T18:15:00.000Z"),
+            ("America/New_York", "2027-01-01T05:00:00.000Z"),
+        ] {
+            assert_eq!(
+                changes("updated_at gt today-7", zone).as_deref(),
+                Some(next)
+            );
+        }
+        assert_eq!(
+            changes("updated_at gt \"2026-12-24\"", "Europe/London"),
+            None
+        );
+
+        let core = copy();
+        view(
+            &core,
+            json!({"query": {"filter": "tags exists OR (properties.date lt this_month)"}}),
+        );
+        assert_eq!(
+            core.view_changes_at("view", Some("Europe/London"))
+                .unwrap()
+                .as_deref(),
+            Some("2027-01-01T00:00:00.000Z")
+        );
+        view(&core, json!({}));
+        assert_eq!(core.view_changes_at("view", None).unwrap(), None);
+        assert!(core.view_changes_at("another", None).is_err());
+
+        for (now, next) in [
+            ("2026-03-28T12:00:00Z", "2026-03-29T00:00:00.000Z"),
+            ("2026-03-29T12:00:00Z", "2026-03-29T23:00:00.000Z"),
+            ("2026-10-25T12:00:00Z", "2026-10-26T00:00:00.000Z"),
+        ] {
+            at(now);
+            assert_eq!(
+                changes("occurred_at eq today", "Europe/London").as_deref(),
+                Some(next)
+            );
+        }
+    }
+
     #[test]
     fn a_datetime_without_seconds_buckets_by_its_day_in_the_views_zone() {
         let core = copy();
@@ -981,7 +1156,7 @@ mod tests {
         link(&core, "e1", "a", "b", "parent-of");
         link(&core, "e2", "a", "c", "parent-of");
         filtered(&core, r#"backref[parent-of] eq "a""#);
-        let refusal = core.list_in_view("view", None, None).unwrap_err();
+        let refusal = core.list_in_view("view", None, None, None).unwrap_err();
         assert!(
             matches!(refusal, crate::CoreError::Invalid(_))
                 && refusal.to_string().contains("backref"),
@@ -1032,7 +1207,7 @@ mod tests {
         assert_eq!(ids(&core), ["d", "c"]);
         filtered(&core, r#"status_group eq "done""#);
         assert!(
-            core.list_in_view("view", None, None)
+            core.list_in_view("view", None, None, None)
                 .unwrap_err()
                 .to_string()
                 .contains("Unknown status group")
@@ -1189,7 +1364,10 @@ mod tests {
         view(&core, json!({}));
         assert_eq!(ids(&core), ["a"]);
         assert_eq!(
-            core.search_in_view("pasta", "view", 10).unwrap().rows.len(),
+            core.search_in_view("pasta", "view", 10, None)
+                .unwrap()
+                .rows
+                .len(),
             1
         );
         assert_eq!(
@@ -1198,13 +1376,13 @@ mod tests {
         );
         store::meta_set(&core.conn().unwrap(), store::META_SLICE_TIER, "library").unwrap();
         assert!(
-            core.list_in_view("view", None, None)
+            core.list_in_view("view", None, None, None)
                 .unwrap_err()
                 .to_string()
                 .contains("all tier")
         );
         assert!(
-            core.search_in_view("pasta", "view", 10)
+            core.search_in_view("pasta", "view", 10, None)
                 .unwrap_err()
                 .to_string()
                 .contains("all tier")
@@ -1223,7 +1401,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            core.list_in_view("view", None, None),
+            core.list_in_view("view", None, None, None),
             Err(crate::CoreError::HydrationIncomplete)
         ));
         assert!(matches!(
@@ -1231,7 +1409,7 @@ mod tests {
             Err(crate::CoreError::HydrationIncomplete)
         ));
         assert!(matches!(
-            core.search_in_view("pasta", "view", 10),
+            core.search_in_view("pasta", "view", 10, None),
             Err(crate::CoreError::HydrationIncomplete)
         ));
         assert!(core.view("view").unwrap().is_some());
@@ -1254,7 +1432,7 @@ mod tests {
             crate::Completeness::Stale
         );
         assert!(matches!(
-            core.list_in_view("view", None, None),
+            core.list_in_view("view", None, None, None),
             Err(crate::CoreError::HydrationIncomplete)
         ));
         assert!(matches!(
@@ -1262,7 +1440,7 @@ mod tests {
             Err(crate::CoreError::HydrationIncomplete)
         ));
         assert!(matches!(
-            core.search_in_view("pasta", "view", 10),
+            core.search_in_view("pasta", "view", 10, None),
             Err(crate::CoreError::HydrationIncomplete)
         ));
     }
@@ -1453,7 +1631,7 @@ mod tests {
         let groups = |core: &Core| core.view_groups("view", None).unwrap().rows[0].count;
         let found = |core: &Core| -> Vec<String> {
             let mut ids: Vec<String> = core
-                .search_in_view("zebra", "view", 10)
+                .search_in_view("zebra", "view", 10, None)
                 .unwrap()
                 .rows
                 .into_iter()

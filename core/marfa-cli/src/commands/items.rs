@@ -526,6 +526,10 @@ pub struct ListArgs {
     /// A property filter in the server's filter grammar.
     #[arg(long)]
     pub filter: Option<String>,
+    /// An IANA time zone, such as `Europe/Paris`, for dates relative to today
+    /// in the filter, such as `today-7`; UTC if not given.
+    #[arg(long, value_name = "ZONE")]
+    pub time_zone: Option<String>,
     /// The field to order by: `created-at` (the server's default),
     /// `updated-at`, `occurred-at`, `last-activity-at` or `properties.<name>`.
     #[arg(long, value_parser = parse_sort_field)]
@@ -754,6 +758,10 @@ pub struct BulkFilterArgs {
     /// A property filter in the server's filter grammar.
     #[arg(long)]
     pub filter: Option<String>,
+    /// An IANA time zone, such as `Europe/Paris`, for dates relative to today
+    /// in the filter, such as `today-7`; UTC if not given.
+    #[arg(long, value_name = "ZONE")]
+    pub time_zone: Option<String>,
     /// Report what the action would touch and touch nothing.
     #[arg(long)]
     pub dry_run: bool,
@@ -851,6 +859,7 @@ pub fn list_request(args: &ListArgs) -> Result<Request, CliError> {
         .query_opt("tier", args.tier.map(TierFilter::as_str))
         .query_list("tags", &args.tags)
         .query_opt("filter", args.filter.clone())
+        .query_opt("time_zone", args.time_zone.clone())
         .query_opt("sort", args.sort.as_ref().map(ToString::to_string))
         .query_opt("direction", args.direction.map(SortDirection::as_str))
         .query_opt("occurred_after", args.occurred_after.clone())
@@ -1215,6 +1224,7 @@ fn bulk_filter(args: &BulkFilterArgs) -> Map<String, Value> {
     insert_opt(&mut filter, "occurred_after", args.occurred_after.clone());
     insert_opt(&mut filter, "occurred_before", args.occurred_before.clone());
     insert_opt(&mut filter, "filter", args.filter.clone());
+    insert_opt(&mut filter, "time_zone", args.time_zone.clone());
     filter
 }
 
